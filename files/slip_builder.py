@@ -37,10 +37,10 @@ build.best_line_families), positive calibrated edge only, plus the
 fixture's final selection when it is itself in the family — one leg
 per fixture, ranked by calibrated edge, cap 10, thin days book short.
 
-Build order (config global.build_order): Tier 1 (three_odds, then
-goal_rush) first, then Tier 5 pools + Tier 4 ticket, then Tier 2 from
-Tier 4, then Tier 3 from Tier 1 + Tier 2 + Tier 5. Tier 1 builds first
-so Tier 3 (which reads Tier 1's built legs) always sees them. The
+Build order (config global.build_order): 3 odds first, Lottery
+second and complete forty when its sanity fence allows (Peter
+23 Dec 2026), then the short accuracy and strategy slips, Bold
+and Long bands, and the shadow and early slips. The
 NONSENIOR slip (tier 6) builds with the Tier 5 group; it is NOT tier 5,
 so its legs never enter the thousand_odds composite rest pool (which
 is the Tier 5 union).
@@ -1518,10 +1518,15 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
             ceiling = float(guard.get("ceiling") or 4.0)
             cap = int(guard.get("cap") or 5)
             total = combined_odds(kept)
+            # Oracle odds3 bridge legs are clean selected legs
+            # of any market, stamped oracle_bridge by the
+            # fallback; thin still bars every leg, and an
+            # unstamped non Tier 1 leg is still filler.
             bad = [l for l in kept
                    if l.get("thin_data")
-                   or l.get("market") != "Over/Under"
-                   or l.get("outcome") != "Over 1.5"]
+                   or (not info.get("oracle_bridge")
+                       and (l.get("market") != "Over/Under"
+                            or l.get("outcome") != "Over 1.5"))]
             if bad or not (2 <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"
@@ -6515,7 +6520,11 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     _all_ids = set()
     for _name in order:
         _built = list(built[_name].get("legs") or [])
-        _pool = pool_for(_name) if len(_built) < _minimum_want(_name) else []
+        # Pool candidates count toward capacity even when the
+        # built slip already meets its minimum: counting built
+        # legs only understates the fixtures the cap can spread
+        # across and scales every reserve down for no reason.
+        _pool = pool_for(_name) if eligible is not None else []
         _ids = {key(leg) for leg in _built + _pool if key(leg)}
         _candidates[_name] = _ids
         _all_ids.update(_ids)
@@ -6525,8 +6534,18 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         if not _want:
             continue
         # Full minimum for small slips, half minimum floor for
-        # large slips; medium duplicate categories allocate in
-        # the main priority loop from remaining capacity.
+        # large slips, and a three leg floor for every other
+        # category. The floor is the permanent fix for the
+        # fresh board of 23 Dec 2026: medium and specialised
+        # categories (Halves, Value, Clean Sheet, Short 5,
+        # Top 8, EV+ Six) had no reserve at all, so generic
+        # extras and small slip reserves spent all three
+        # appearances of their qualified fixtures first and
+        # the overlap cap emptied them. A category with
+        # qualified legs now keeps a floor before any category
+        # spends cap slots on extras. The cap stays three and
+        # no slip is padded: the floor is capped by the
+        # candidate count and ships short when capacity binds.
         if _want <= 3 or n == "steady_5" or \
                 ((cats.get(n) or {}).get("build") or {}).get(
                     "rollover_guard"):
@@ -6534,7 +6553,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         elif n in ("bold_10", "bold_20", "long_50", "long_100"):
             _target = (_want + 1) // 2
         else:
-            continue
+            _target = min(3, _want)
         _effective[n] = min(_target, len(_candidates[n]))
     def _is_rollover(n):
         return bool(((cats.get(n) or {}).get("build") or {}).get(
@@ -6562,12 +6581,18 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         _targets = dict(_effective)
     # three_odds reserves explicitly first (Peter, 23 Dec 2026):
     # the rollover is sorted before Enhanced and every other
-    # clean slip, never by slip size.
+    # clean slip, never by slip size. After the rollovers,
+    # scarce pools reserve first: a category whose qualified
+    # legs are a small subset of the shared pool loses every
+    # fixture if generic categories reserve first, which is
+    # how Clean Sheet and EV+ Six emptied on one qualified
+    # leg each while larger pools still had alternatives.
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
                        else 1 if _is_rollover(n) else 2,
-                       _targets[n], order.index(n)))
+                       len(_candidates[n]), _targets[n],
+                       order.index(n)))
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
@@ -7432,6 +7457,293 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
     return report
 
 
+def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
+    """Oracle odds3 bridge when the Tier 1 pool cannot fill 3 odds.
+
+    Oracle build_odds3 searches value qualified senior legs of
+    any market, three to five legs whose odds multiply to about
+    3.0 with the highest joint chance. The GOAT Tier 1 pool is
+    Over 1.5 only and needs the events inventory for a price, so
+    it shipped empty on days clean selected legs could fill the
+    band (23 Dec 2026: seven qualified Tier 1 legs, best clean
+    combination 1.47, band unreachable; the joint floor was not
+    the binding guard, the narrow pool was). The bridge lowers
+    that pool guard only: clean admitted selected legs of any
+    market, same band [3.00, 4.00), same joint floor, same
+    per leg odds cap, thin and audit fences unchanged, never
+    padded. Enhanced copies the fallback legs when its own pool
+    also failed, keeping its identical leg set exception."""
+    import itertools
+    info = built.get("three_odds") or {}
+    if info.get("legs"):
+        return
+    cats = {c["name"]: c for c in cfg.get("categories") or []}
+    build = (cats.get("three_odds") or {}).get("build") or {}
+    target = float(build.get("product_floor") or 3.0)
+    ceiling = float(build.get("ceiling") or 4.0)
+    joint_floor = float(build.get("joint_floor") or 0.25)
+    band_cap = float(build.get("band_cap") or 2.1)
+    pool = []
+    for leg in ranked_eligible or []:
+        odds = _num(leg.get("odds"))
+        conf = _num(leg.get("confidence"))
+        if odds is None or conf is None or odds > band_cap:
+            continue
+        if is_nonsenior_leg(leg) or leg.get("early_pass_done"):
+            continue
+        if not slip_admission(leg, cfg, "three_odds",
+                              verdict=leg)[0]:
+            continue
+        if _parity is not None and not (
+                _parity.slip_admission_ok("three_odds", leg)
+                and _parity.shippable_proof_ok(leg)):
+            continue
+        pool.append(leg)
+    pool.sort(key=lambda leg: cplus_rank_key(leg, "three_odds"))
+    search = pool[:24]
+    best = None
+    for size in range(2, 6):
+        for combo in itertools.combinations(search, size):
+            if size == 5 and min(
+                    _num(leg.get("confidence")) or 0.0
+                    for leg in combo) < float(
+                        build.get("fifth_min") or 75.0):
+                continue
+            prod = 1.0
+            joint = 1.0
+            for leg in combo:
+                prod *= float(leg["odds"])
+                joint *= float(leg["confidence"]) / 100.0
+            if not (target <= prod < ceiling):
+                continue
+            if joint < joint_floor:
+                continue
+            key = (joint, -size, -abs(prod - target))
+            if best is None or key > best[0]:
+                best = (key, list(combo), prod, joint)
+    if best is None:
+        info.setdefault("notes", []).append(
+            "Oracle odds3 bridge: no clean selected leg "
+            "combination reaches the band either; ships empty "
+            "with the Tier 1 reason, never padded")
+        return
+    _key, legs, prod, joint = best
+    note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
+            "not fill the band, so %d clean selected leg(s) of "
+            "any market fill %.2f odds at %.1f%% joint "
+            "confidence, same band and joint floor, never "
+            "padded" % (len(legs), prod, joint * 100.0))
+    for name in ("three_odds", "three_odds_enhanced"):
+        target_info = built.get(name)
+        if target_info is None or target_info.get("legs"):
+            continue
+        target_info["legs"] = list(legs)
+        target_info["oracle_bridge"] = True
+        target_info["combined_odds"] = prod
+        target_info["shortfall"] = None
+        target_info["empty_reason"] = None
+        target_info.setdefault("notes", []).append(note)
+        disp, renamed, _rnote = achieved_display_name(
+            name, prod, cfg, n_legs=len(legs))
+        target_info["display_name"] = disp
+        target_info["renamed"] = renamed
+
+
+def _complete_fixture_coverage(built, verdicts, eligible,
+                               ineligible, cfg, regen_time=None):
+    """Every selected fixture makes a slip or carries a reason.
+
+    Peter 23 Dec 2026: all selected fixtures make slips, no
+    fixture dropped. Oracle distribution is one leg per
+    fixture with fallthrough to the next qualifying market;
+    GOAT verdicts carry one final pick per fixture, so the
+    bridge is coverage completion into the overlap exempt
+    Lottery ticket, complete forty when its sanity fence
+    allows, plus a named reason for every fixture no slip can
+    take: kickoff inside the buffer, thin data, audit bar,
+    Under direction, clean floor, lottery fence, family or
+    handicap share cap, nonsenior routing, or a full forty.
+    The record rides on the lottery slip and the slips
+    document envelope, so a silent drop fails the checklist.
+    No fence is lowered and no slip is padded."""
+    lottery = built.get("lottery_ticket")
+    if lottery is None:
+        return
+    covered = set()
+    for info in built.values():
+        for leg in info.get("legs") or []:
+            if leg.get("eventId"):
+                covered.add(str(leg["eventId"]))
+    ineligible_reason = {}
+    for verdict, reason in ineligible or []:
+        if isinstance(verdict, dict) and verdict.get("eventId"):
+            ineligible_reason[str(verdict["eventId"])] = reason
+    selected = [v for v in verdicts or []
+                if isinstance(v, dict)
+                and v.get("verdict") == "SELECTION"]
+    no_bet = sum(1 for v in verdicts or []
+                 if isinstance(v, dict)
+                 and v.get("verdict") != "SELECTION")
+    eligible_ids = {str(v["eventId"]) for v in eligible or []
+                    if v.get("eventId")}
+    legs = list(lottery.get("legs") or [])
+    added = 0
+    uncovered = []
+    candidates = sorted(
+        (v for v in selected
+         if str(v.get("eventId")) not in covered
+         and str(v.get("eventId")) in eligible_ids),
+        key=lambda v: cplus_rank_key(v, "lottery_ticket"))
+    for verdict in candidates:
+        if len(legs) >= 40:
+            break
+        if is_nonsenior_leg(verdict) \
+                or verdict.get("early_pass_done"):
+            continue
+        if not slip_admission(verdict, cfg, "lottery_ticket",
+                              verdict=verdict)[0]:
+            continue
+        if _parity is not None and not (
+                _parity.slip_admission_ok(
+                    "lottery_ticket", verdict)
+                and _parity.shippable_proof_ok(verdict)):
+            continue
+        # Lottery is exempt from overlap and concentration caps
+        # (Peter, 23 Dec 2026); concentration is printed, and
+        # the sanity fence in slip_admission still binds.
+        legs = legs + [verdict]
+        covered.add(str(verdict["eventId"]))
+        added += 1
+    if len(legs) < 40:
+        # Peter approved 23 Dec 2026: when the sanity fence
+        # cannot reach forty although forty bookable selected
+        # fixtures exist, Lottery alone falls back to booking
+        # safety fences, labelled speculative. Clean slips keep
+        # every accuracy fence. Booking safety means a real
+        # priced market and outcome, no Under direction, senior
+        # routing kept, thin data and NOT_SUPPORTED audit
+        # still block, and kickoff outside the shared thirty
+        # minute buffer. A stale gate false on an Arbiter
+        # final does not block this labelled tier.
+        from datetime import datetime as _dt, timedelta as _td
+        safety_added = 0
+        for verdict in sorted(
+                (v for v in selected
+                 if str(v.get("eventId")) not in covered),
+                key=lambda v: cplus_rank_key(v, "lottery_ticket")):
+            if len(legs) >= 40:
+                break
+            if is_nonsenior_leg(verdict) \
+                    or verdict.get("early_pass_done"):
+                continue
+            if verdict.get("thin_data") \
+                    or audit_verdict(verdict) == "NOT_SUPPORTED" \
+                    or is_under_direction(verdict):
+                continue
+            if verdict.get("synthetic") or not verdict.get("market") \
+                    or not verdict.get("outcome"):
+                continue
+            try:
+                # Absurd prices stay blocked even on the
+                # booking safety tier: the band relaxes, it
+                # does not disappear.
+                if not 1.0 < float(verdict.get("odds")) <= 5.0:
+                    continue
+                confidence = verdict.get("confidence")
+                if confidence is not None and \
+                        float(confidence) < 20.0:
+                    continue
+                implied = verdict.get("implied_prob")
+                if confidence is not None and implied is not None \
+                        and abs(float(confidence)
+                                - float(implied)) > 40.0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if regen_time is not None:
+                kickoff = verdict.get("kickoff_wat") or \
+                    verdict.get("kickoff_utc")
+                try:
+                    ko = _dt.fromisoformat(
+                        str(kickoff).replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    continue
+                buffer_minutes = (
+                    _board_presentation.BOOKABLE_BUFFER_MINUTES
+                    if _board_presentation is not None else 30)
+                if ko <= regen_time + _td(
+                        minutes=buffer_minutes):
+                    continue
+            leg = dict(verdict)
+            leg["lottery_booking_safety_only"] = True
+            labels = list(leg.get("speculative_labels") or [])
+            if "booking_safety_only" not in labels:
+                labels.append("booking_safety_only")
+            leg["speculative_labels"] = labels
+            legs = legs + [leg]
+            covered.add(str(verdict["eventId"]))
+            safety_added += 1
+        if safety_added:
+            added += safety_added
+            lottery.setdefault("notes", []).append(
+                "Lottery booking safety fallback: %d labelled "
+                "speculative leg(s) added under booking safety "
+                "fences only, because the sanity fence could "
+                "not reach forty although forty bookable "
+                "selected fixtures exist; clean slips unchanged"
+                % safety_added)
+    if added:
+        legs = sort_slip_legs("lottery_ticket", legs, cfg)
+        lottery["legs"] = legs
+        lottery["combined_odds"] = combined_odds(legs)
+        disp, renamed, _rnote = achieved_display_name(
+            "lottery_ticket", lottery["combined_odds"], cfg,
+            n_legs=len(legs))
+        lottery["display_name"] = disp
+        lottery["renamed"] = renamed
+        lottery.setdefault("notes", []).append(
+            "fixture coverage completion: %d uncovered "
+            "selected fixture(s) added to the overlap exempt "
+            "Lottery ticket, complete forty when the sanity "
+            "fence allows, never padded" % added)
+    for verdict in selected:
+        eid = str(verdict.get("eventId") or "")
+        if eid in covered:
+            continue
+        if eid in ineligible_reason:
+            reason = ineligible_reason[eid]
+        elif is_nonsenior_leg(verdict):
+            reason = "nonsenior_routing_not_in_nonsenior_slip"
+        elif _parity is not None:
+            reasons = _parity.admission_reasons(
+                "lottery_ticket", verdict)
+            if reasons:
+                reason = ";".join(reasons)
+            elif len(legs) >= 40:
+                reason = "lottery_full_40"
+            else:
+                reason = ("family_or_handicap_share_cap_or_"
+                          "clean_capacity")
+        elif len(legs) >= 40:
+            reason = "lottery_full_40"
+        else:
+            reason = "clean_capacity"
+        uncovered.append({"eventId": eid, "reason": reason})
+    reason_counts = {}
+    for row in uncovered:
+        reason_counts[row["reason"]] = \
+            reason_counts.get(row["reason"], 0) + 1
+    lottery["fixture_coverage"] = {
+        "selected": len(selected),
+        "covered": len(selected) - len(uncovered),
+        "no_bet": no_bet,
+        "lottery_legs": len(legs),
+        "coverage_added": added,
+        "uncovered": uncovered,
+        "uncovered_reasons": reason_counts,
+    }
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -8171,6 +8483,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
+    # Oracle odds3 bridge runs after the doctrine and
+    # direction passes, which otherwise replace its legs and
+    # drop the product below the band; overlap reserve then
+    # protects the rollover legs like any 3 odds slip.
+    _three_odds_oracle_fallback(out, ranked_eligible, cfg)
     apply_overlap_cap(out, cfg, eligible=ranked_eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
@@ -8237,6 +8554,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
+    _complete_fixture_coverage(out, verdicts, eligible,
+                               ineligible, cfg,
+                               regen_time=regen_time)
     ensure_unique_display_names(out)
     restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
@@ -8555,6 +8875,9 @@ def slips_document(built, display=None):
         })
     return {"build_flags": build_flags(),
             "ranking_flags": ranking_flags(), "slips": slips,
+            "fixture_coverage": (
+                (built.get("lottery_ticket") or {}).get(
+                    "fixture_coverage")),
             "empty_slips": empty_slip_summary(built),
             "fixture_appearances": (
                 _exposure_cap.fixture_appearances(built)

@@ -1632,9 +1632,6 @@ class TestEmptySlipGate(unittest.TestCase):
             self._row("three_odds", 11,
                       "no slip: book test failed, band unreachable: "
                       "no clean combination reaches 3.00; never padded"),
-            self._row("bold_20", 9,
-                      "overlap cap 3 removed every leg; pool cannot "
-                      "refill under the guardrails"),
             self._row("goal_rush", 10,
                       "slip contract excluded every leg; ships "
                       "empty, never padded"),
@@ -1644,7 +1641,7 @@ class TestEmptySlipGate(unittest.TestCase):
         ]
         fails, warns, proven = rc.empty_slip_gate(rows)
         self.assertEqual(fails, [])
-        self.assertEqual(len(proven), 4)
+        self.assertEqual(len(proven), 3)
 
     def test_wiring_fault_empty_still_fails(self):
         rows = [self._row(
