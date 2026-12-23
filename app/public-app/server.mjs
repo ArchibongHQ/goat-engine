@@ -208,7 +208,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
@@ -647,7 +647,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!r.ok) return json(res, 422, r);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
-        product.startTrial(r.user.id);
+        // A deleted identity that rejoins starts no second trial.
+        if (!r.trialAlreadyUsed) product.startTrial(r.user.id);
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,

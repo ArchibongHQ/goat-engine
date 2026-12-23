@@ -7,6 +7,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { getTierPolicy, enforceDelay } from '../backend/chat-tiers/index.js';
 import { lagosDayKey } from './dashboard.mjs';
+import { tombstoneFor } from './local-services.mjs';
 import { queueView } from './refill2.mjs';
 import { parseConvertCommand, createLocalTelegramConverter,
   formatConvertReply, convertUsage } from '../conversion/src/telegram-convert.js';
@@ -262,6 +263,12 @@ export function createChatTelegram({ db, payments, vendors, now = () => Date.now
       return { ok: false, reason: owner ? 'account_self_excluded' : 'link_code_not_recognised_or_expired' };
     }
     if (owner.paused) return { ok: false, reason: 'account_paused' };
+    // SEC-015: a Telegram identity deleted while self-excluded
+    // stays excluded under a fresh web account, and a deleted
+    // trial identity cannot start a second trial after relinking.
+    const tomb = tombstoneFor(db, 'telegram', tgId);
+    if (tomb?.excluded) return { ok: false, reason: 'account_self_excluded' };
+    if (tomb?.trialUsed) owner.trialUsedBeforeDeletion = true;
     const other = linkForTelegram(tgId);
     if (other && other.userId !== pending.userId) return { ok: false, reason: 'telegram_already_linked_to_different_account' };
     const mine = linkForUser(pending.userId);

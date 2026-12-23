@@ -127,7 +127,11 @@ test('export own data only without secrets; delete erases rows, anonymises audit
     assert.equal(del.body.deleted, true);
     assert.equal(del.body.dsr.kind, 'delete');
     assert.ok(Date.parse(del.body.dsr.dueAt) > Date.now());
-    assert.deepEqual(del.body.vendorDeletion, ['clerk:queued_placeholder', 'neon:queued_placeholder']);
+    // Test-change-reason: SEC-015 names the provider step honestly
+    // instead of claiming a queued placeholder deletion.
+    assert.deepEqual(del.body.vendorDeletion, ['clerk:provider_step_required', 'neon:canonical_store_migration']);
+    assert.ok(del.body.receipt.reference);
+    assert.ok(del.body.receipt.retained.length >= 3);
     assert.equal((await call('/api/auth/me', { token: b.token })).status, 401);
     assert.equal((await call('/api/auth/login', { method: 'POST', body: { email: 'del-b@example.com', password: 'password123' } })).status, 401);
   });

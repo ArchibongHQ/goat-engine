@@ -5,7 +5,7 @@
 // No invented picks, codes or wins, ever.
 import { createHash } from 'node:crypto';
 import { getTierPolicy } from '../backend/chat-tiers/index.js';
-import { LEGAL_VERSION } from './local-services.mjs';
+import { LEGAL_VERSION, recordTombstone } from './local-services.mjs';
 import { loadBoard, boardForTier } from './board-feed.mjs';
 import { createStrategyBuilder } from './strategy-builder.mjs';
 import { bankrollSummary } from './subscriber-ledger.mjs';
@@ -235,6 +235,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         user: safeUser,
         entitlement: payments.entitlementFor(userId),
         checkouts: db.data.checkouts.filter((c) => c.userId === userId),
+        // SEC-015: billing-store history is part of the export.
+        billing: stores.billing?.exportFor ? stores.billing.exportFor(userId) : null,
         usage: (db.data.usage || []).filter((x) => x.userId === userId),
         historyEvents: ['query', 'conversion', 'import']
           .flatMap((kind) => historyRows(db.data.historyEvents, userId, kind, 1000)),
@@ -302,7 +304,22 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         dueAt: new Date(t + 30 * 24 * 3600e3).toISOString(),
         completedAt: new Date(t).toISOString() };
       db.data.dsrRequests.push(dsr);
-      if (user.excluded) {
+      // SEC-015: tombstone every identity this account carried
+      // before any row goes, so delete and rejoin cannot reset the
+      // one-time trial or a self exclusion. Hashes and flags only.
+      // A Clerk account has no local email; guarding that here also
+      // fixes the delete crash for excluded Clerk-shaped accounts.
+      const trialUsed = (db.data.trials || []).some((x) => x.userId === userId)
+        || Boolean(user.trialUsedBeforeDeletion);
+      const at = new Date(t).toISOString();
+      const flags = { trialUsed, excluded: Boolean(user.excluded) };
+      recordTombstone(db, 'email', user.email, flags, at);
+      recordTombstone(db, 'clerk', user.clerkId, flags, at);
+      recordTombstone(db, 'telegram', user.telegramId, flags, at);
+      for (const link of db.data.telegramLinks || []) {
+        if (link.userId === userId) recordTombstone(db, 'telegram', link.telegramUserId, flags, at);
+      }
+      if (user.excluded && user.email) {
         const hash = createHash('sha256').update(user.email).digest('hex');
         if (!db.data.exclusionHashes.includes(hash)) db.data.exclusionHashes.push(hash);
       }
@@ -346,6 +363,10 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       stores.loyalty?.eraseUser?.(userId);
       stores.apiKeys?.eraseUser?.(userId);
       stores.pushStore?.eraseUser?.(userId);
+      // SEC-015: the billing store is erased in the same request,
+      // not left behind with a live entitlement.
+      const billingErase = stores.billing?.eraseUser
+        ? stores.billing.eraseUser(userId) : null;
       if (db.purgeSupportThreads) db.purgeSupportThreads(userId);
       else db.data.supportThreads = (db.data.supportThreads || []).filter((t) => t.userId !== userId);
       db.data.telegramLinks = (db.data.telegramLinks || []).filter((l) => l.userId !== userId);
@@ -356,8 +377,31 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
       db.audit('dashboard.account_deleted', {}, t);
       db.save();
-      return { ok: true, deleted: true, dsr,
-        vendorDeletion: ['clerk:queued_placeholder', 'neon:queued_placeholder'] };
+      // Deletion receipt: what went, what is retained and why, and
+      // the provider step this code cannot do itself. Clerk holds
+      // the sign-in identity; deleting or disabling it there needs
+      // the provider admin route with Peter-held credentials, so
+      // it is named here instead of claimed. The tombstones above
+      // stop a rejoin resetting trial or exclusion meanwhile.
+      const receipt = {
+        reference: dsr.id,
+        deletedAt: new Date(t).toISOString(),
+        retained: [
+          { recordClass: 'identity tombstone hashes',
+            reason: 'Stops delete and rejoin resetting the one-time Free Trial or a self exclusion. Hash and flags only, no plain identifier.' },
+          { recordClass: 'billing checkout rows, identity replaced',
+            reason: 'Money records for reconciliation and dispute handling. Final retention period sits in the legal record.' },
+          { recordClass: 'anonymised audit actions',
+            reason: 'Action and time stay for integrity; identity is removed.' },
+        ],
+        billing: billingErase,
+        providerSteps: [
+          'clerk: delete or disable the Clerk user through the provider admin route (credential held by Peter); not done by this request.',
+          'neon: canonical store rows follow the same tombstone and retention rules when the store migration lands.',
+        ],
+      };
+      return { ok: true, deleted: true, dsr, receipt,
+        vendorDeletion: ['clerk:provider_step_required', 'neon:canonical_store_migration'] };
     },
   };
 }

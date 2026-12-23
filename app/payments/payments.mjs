@@ -834,6 +834,44 @@ export function createPayments({
     },
     // Q22: what the user can see. No secrets, no card data, ever.
     billingAudit: (userId) => auditLog.filter((e) => e.userId === userId).map((e) => ({ ...e })),
+    // SEC-015 export mirror: billing history belongs in the data
+    // export, not only in this store.
+    exportFor(userId) {
+      return {
+        checkouts: [...checkouts.values()].filter((c) => c.userId === userId)
+          .map((c) => ({ ...c })),
+        audit: auditLog.filter((e) => e.userId === userId).map((e) => ({ ...e })),
+        snapshot: snapshot(userId),
+      };
+    },
+    // SEC-015 deletion reaches this store. Entitlement, usage,
+    // dispute count and credited-board marks go. Checkout rows are
+    // money records, so they stay for reconciliation with the
+    // identity replaced by a deleted marker; the retention reason
+    // is named on the deletion receipt and the final retention
+    // period is the legal record decision. Audit identity goes.
+    // Seen event ids stay: they are the replay guard and carry no
+    // identity.
+    eraseUser(userId) {
+      const hadEntitlement = entitlements.delete(userId);
+      let anonymisedCheckouts = 0;
+      for (const c of checkouts.values()) {
+        if (c.userId === userId) { c.userId = 'deleted-account'; anonymisedCheckouts += 1; }
+      }
+      for (const key of [...usage.keys()]) {
+        if (key.startsWith(`${userId}|`)) usage.delete(key);
+      }
+      for (const key of [...creditedBoards]) {
+        if (key.startsWith(`${userId}|`)) creditedBoards.delete(key);
+      }
+      disputes.delete(userId);
+      let anonymisedAudit = 0;
+      for (const e of auditLog) {
+        if (e.userId === userId) { e.userId = null; anonymisedAudit += 1; }
+      }
+      mismatches = mismatches.filter((m) => m.userId !== userId);
+      return { ok: true, hadEntitlement, anonymisedCheckouts, anonymisedAudit };
+    },
   };
 
   if (store) {
@@ -871,10 +909,10 @@ export function createPayments({
       };
     };
     for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
-      'redeemConfirmCard', 'adminGrant', 'adminRefund']) wrapSync(n, true);
+      'redeemConfirmCard', 'adminGrant', 'adminRefund', 'eraseUser']) wrapSync(n, true);
     for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
     for (const n of ['mismatchQueue', 'reconciliationReport',
-      'pendingPaymentScreen', 'billingAudit']) wrapSync(n, false);
+      'pendingPaymentScreen', 'billingAudit', 'exportFor']) wrapSync(n, false);
     wrapAsync('startCheckout');
     wrapAsync('pollPending');
   }
