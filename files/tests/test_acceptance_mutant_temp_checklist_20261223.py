@@ -254,6 +254,42 @@ class SuiteCapTest(unittest.TestCase):
         self.assertGreaterEqual(acceptance.SUITE_TIMEOUT_S, 1500)
 
 
+class LiveSyncTestsTest(unittest.TestCase):
+    def test_live_sync_carries_tests_and_removes_stale(self):
+        # Live proof 23 Dec 2026: acceptance ran the suite in the
+        # live files dir, where tests were stale against live code
+        # (494 test files against 570 in the repo, 138 failures).
+        # Live sync must carry the tests with the code and remove
+        # stale test files the repo no longer has.
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+        import sync_live_from_repo
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "repo")
+            live = os.path.join(td, "live")
+            os.makedirs(os.path.join(repo, "tests", "fixtures"))
+            os.makedirs(os.path.join(live, "tests"))
+            with open(os.path.join(repo, "tests", "test_new.py"),
+                      "w") as f:
+                f.write("# new\n")
+            with open(os.path.join(repo, "tests", "run_tests.py"),
+                      "w") as f:
+                f.write("# runner\n")
+            with open(os.path.join(repo, "tests", "fixtures", "a.json"),
+                      "w") as f:
+                f.write("{}")
+            with open(os.path.join(live, "tests", "test_stale.py"),
+                      "w") as f:
+                f.write("# stale\n")
+            copied, removed = sync_live_from_repo.sync_tests(repo, live)
+            self.assertTrue(os.path.exists(
+                os.path.join(live, "tests", "test_new.py")))
+            self.assertTrue(os.path.exists(
+                os.path.join(live, "tests", "fixtures", "a.json")))
+            self.assertFalse(os.path.exists(
+                os.path.join(live, "tests", "test_stale.py")))
+            self.assertIn("tests/test_stale.py", removed)
+
+
 class ManifestSyncTest(unittest.TestCase):
     def test_acceptance_is_in_gate_manifest(self):
         # acceptance.py is executed, not imported, so it sat outside
