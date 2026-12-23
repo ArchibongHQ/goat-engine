@@ -169,6 +169,10 @@ TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
 ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
 GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED.
+SUPPORT_RESPONSE_WINDOW_HOURS is optional: set it only when the
+support response window and staffing rota are decided. Unset, the
+cancellation and credit desk copy says plainly that the window is
+not published yet.
 
 Signed board bundle, required in deployed mode: the board feed
 reads `signed-bundle.json` from GOAT_BOARD_DIR and nothing else.
