@@ -795,13 +795,63 @@ def apply_to_verdicts(result, rows, now=None):
                     new["specifier"] = final["specifier"]
                     new["outcome"] = final["outcome"]
                     new["odds"] = final["odds"]
-                    new["confidence"] = round(
-                        final["probability"] * 100, 1)
-                    new["implied_prob"] = round(
-                        100 / final["odds"], 2)
-                    new["ev_value"] = round(
-                        (final["probability"] * final["odds"] - 1)
-                        * 100, 2)
+                    # Restamp every derived claim field from
+                    # the chosen leg. Keeping the board leg
+                    # c_hat, raw probability and edge fields
+                    # beside Oracle odds quarantined 45 of 46
+                    # Oracle picks as edge inconsistent on
+                    # 23 Dec 2026 and collapsed clean coverage.
+                    # Oracle stays exactly imported. The
+                    # Arbiter still chooses only. This joining
+                    # stamp only makes the chosen leg coherent.
+                    core = chosen_card.get("core") or {}
+                    probability = float(final["probability"]) * 100
+                    fair = core.get("fair_probability")
+                    implied = (float(fair) * 100
+                               if isinstance(fair, (int, float))
+                               and 0 < float(fair) < 1
+                               else 100 / float(final["odds"]))
+                    raw = core.get("raw_probability")
+                    raw_probability = (
+                        float(raw) * 100
+                        if isinstance(raw, (int, float))
+                        and 0 < float(raw) < 1 else probability)
+                    new["confidence"] = probability
+                    new["c_hat"] = probability
+                    new["confidence_calibrated"] = probability
+                    new["raw_prob"] = raw_probability
+                    new["p_model_pct"] = probability
+                    new["p_win_pct"] = probability
+                    new["p_lose_pct"] = 100 - probability
+                    new["implied_prob"] = implied
+                    new["p_fair_live"] = implied
+                    new["value_edge"] = probability - implied
+                    new["raw_edge"] = raw_probability - implied
+                    new["claimed_raw_edge_pts"] = new["raw_edge"]
+                    ev_pct = core.get("ev_pct")
+                    new["ev_value"] = (
+                        float(ev_pct)
+                        if isinstance(ev_pct, (int, float))
+                        else probability * float(final["odds"])
+                        - 100)
+                    if isinstance(final.get("slip_score"),
+                                  (int, float)):
+                        new["slip_score"] = final["slip_score"]
+                        new["combined_score"] = final["slip_score"]
+                    age_s = core.get("odds_age_s")
+                    if isinstance(age_s, (int, float)):
+                        new["odds_age_hours"] = float(age_s) / 3600
+                    # Push, rederivation and ranking fields
+                    # decided for the board leg must not judge
+                    # the chosen leg. Clear them. Later stages
+                    # recompute what they need from the final.
+                    for stale in (
+                            "p_push_pct", "p_push", "p_draw",
+                            "recomputed_prob", "lb_chance",
+                            "lb_rank_score", "live_rank_score",
+                            "ranking_edge", "bound_market",
+                            "bound_outcome", "bound_odds"):
+                        new.pop(stale, None)
                     if isinstance(final.get("lower_bound_ev"),
                                   (int, float)):
                         new["lb_ev"] = final["lower_bound_ev"]
