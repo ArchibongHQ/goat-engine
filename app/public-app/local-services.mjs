@@ -571,6 +571,13 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       if (db.data.webhookEvents.includes(event.id)) return { ok: true, deduped: true, entitlementGranted: false };
       const checkout = db.data.checkouts.find((c) => c.reference === event.reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
+      // Paid is terminal. A replay under a fresh event id, or a
+      // late failure event for a paid checkout, grants nothing and
+      // moves nothing: entitlement is granted once per checkout.
+      if (checkout.status === 'paid') {
+        db.data.webhookEvents.push(event.id); db.save();
+        return { ok: true, deduped: true, entitlementGranted: false };
+      }
       if (event.type !== 'charge.success' || event.status !== 'success') {
         db.data.webhookEvents.push(event.id); checkout.status = 'failed'; db.save();
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
@@ -585,7 +592,14 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
+      db.save();
       return { ok: true, entitlementGranted: true, entitlement };
+    },
+    // Reference lookup for the webhook fence: does this server know
+    // the checkout at all, before any outbound provider verify.
+    checkoutState(reference) {
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
+      return checkout ? { reference: checkout.reference, status: checkout.status } : null;
     },
     // Local only: stands in for the provider calling the webhook after a
     // hosted checkout. Clearly labelled, grants through the webhook path.

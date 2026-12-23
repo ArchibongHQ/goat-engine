@@ -17,6 +17,10 @@ import { createTrackingAlerts } from './tracking-alerts.mjs';
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
 export const REFERRAL_CAP = 10;
+// Farming brake: at most this many rewarded claims per referrer in
+// any rolling day. The lifetime cap alone let ten fresh accounts
+// mint thirty free days in one sitting.
+export const REFERRAL_DAILY_CAP = 3;
 export const FOUNDING_CAP = 50;
 // CP-02: a guest gets one free conversion a day, no sign up. One is
 // the whole offer, so the cap is visible before and after the run.
@@ -40,7 +44,8 @@ export function referralPage() {
     + 'You get 3 extra days for every friend who joins, up to 10 friends.</p>'
     + '<ul><li>Extra days add to the pass you already have.</li>'
     + '<li>No cash, no points trick. Days only.</li>'
-    + '<li>One claim per person. You cannot claim your own code.</li></ul>'
+    + '<li>One claim per person. You cannot claim your own code.</li>'
+    + '<li>At most 3 rewarded friends a day, so fresh accounts cannot farm days in one sitting.</li></ul>'
     + '<p>Sign in to see your code and link on <a href="/api/referral">your referral page data</a>.</p>'
     + '<p>18+ only. Analysis only, no profit promise.</p>');
 }
@@ -320,6 +325,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       return { ok: true, code: row.code, link: `/referral?ref=${row.code}`,
         giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cap: REFERRAL_CAP,
         joined: row.claimedBy.length, daysEarned: row.claimedBy.length * REFERRAL_DAYS,
+        dailyCap: REFERRAL_DAILY_CAP,
+        rewardedToday: (row.claimLog || []).filter((c) => now() - c.at < DAY).length,
         claimed: Boolean(row.claimedCode),
         note: 'Give 3 days, get 3 days per friend, up to 10 friends. Days only, never cash.' };
     },
@@ -330,6 +337,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       if (!owner) return { ok: false, reason: 'referral_code_unknown' };
       if (owner.userId === userId) return { ok: false, reason: 'referral_self_claim' };
       if (owner.claimedBy.length >= REFERRAL_CAP) return { ok: false, reason: 'referral_cap_reached' };
+      owner.claimLog = (owner.claimLog || []).filter((c) => now() - c.at < DAY);
+      if (owner.claimLog.length >= REFERRAL_DAILY_CAP) {
+        return { ok: false, reason: 'referral_daily_limit',
+          note: 'At most 3 rewarded friends a day. This code can reward again tomorrow; no days were granted or lost.' };
+      }
+      owner.claimLog.push({ userId, at: now() });
       owner.claimedBy.push(userId);
       mine.claimedCode = owner.code;
       const friend = grantDays(userId, REFERRAL_DAYS, 'referral');

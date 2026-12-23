@@ -236,17 +236,6 @@ const payload={slips};if($('popularDate').value)payload.date=$('popularDate').va
 const r=await api('/api/slip/popular',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
 const b=r.body;
 $('popularOut').textContent=b.ok?[...b.lines,'',...b.slips.flatMap(s=>[s.rank+'. '+s.sourceBookmaker+' '+s.sourceCode+' conversions:',...s.conversions.map(e=>'  '+e.bookmaker+': '+e.status+(e.code?' '+e.code:''))]),'',b.label].join('\n'):('Refused: '+(b.reason||b.error||r.status)+'. Each slip needs a listed bookmaker, a code, a load count and legs.')}
-async function trialPreview(){let legs=parseField('trialLegs','trialOut','Legs');if(legs===undefined)return
-const opt=await api('/api/trial/preview/opt-in',{method:'POST',headers:authHeaders(),body:'{}'});
-if(opt.status!==200){$('trialStatus').textContent='Trial status: sign in under Account first. Your one preview is still unused.';$('trialOut').textContent='Sign in under Account first.';return}
-const conf=await api('/api/trial/preview/confirm',{method:'POST',headers:authHeaders(),body:JSON.stringify({token:opt.body.token})});
-if(conf.status!==200){$('trialOut').textContent=JSON.stringify(conf.body,null,2);return}
-const r=await api('/api/trial/conversion-preview',{method:'POST',headers:authHeaders(),body:JSON.stringify({legs,idempotencyKey:'ui-'+Date.now()})});
-const b=r.body;
-$('trialStatus').textContent=b.status==='preview'?'Trial status: preview ready below. No code minted. No quota charged.':'Trial status: preview refused. Read the reason below. No code minted and no quota charged.';
-$('trialOut').textContent=b.status==='preview'
-?b.legs.map((l,i)=>(i+1)+'. '+l.selection+' ('+l.market+'): '+(l.ok?'carries over as '+l.targetMarket:'needs a fix')+' ['+l.flags.join(', ')+']').join('\n')+'\nNo code minted. No quota charged. '+b.upgrade
-:JSON.stringify(b,null,2)}
 async function enablePush(){const cfg=await api('/api/push/config');
 if(!cfg.body.configured){$('pushOut').textContent=cfg.body.gated;return}
 if(!('serviceWorker' in navigator)||!('PushManager' in window)){$('pushOut').textContent='Notifications are not supported in this browser.';return}
@@ -330,7 +319,7 @@ async function clerkComplete(){if(!clerkReady)return;if(!clerkRequireDeclaration
 async function clerkSignOut(){if(clerkReady&&window.Clerk)await Clerk.signOut();
 token='';localStorage.removeItem('goatToken');sessionStorage.removeItem('goatClerkAge18');
 clerkOut('Signed out. The app session on this device was cleared.')}
-const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,bestPriceTool,personalRecordsTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,trialPreview,viewSlipTool};
+const ACTIONS={clerkOAuth,clerkPhoneStart,clerkCodeVerify,clerkComplete,clerkSignOut,addBankroll,buildStrategy,buildTicket,checkout,compareOddsTool,dashAction,deleteAccount,deleteConversations,earn,enablePush,exportConversations,exportData,fanOutTool,findFixture,guestConvert,importPaste,loadBankroll,loadBoard,loadCodes,loadDailyBoard,loadDashboard,loadOnboarding,loadRewards,loadSupportThreads,login,makeShareCard,marginTool,bonusTool,tiltTool,guardrailTool,bestPriceTool,personalRecordsTool,me,mergeSlipTool,photoTextTool,popularTool,register,reportProblem,saveSettings,sendChat,splitSlipTool,submitChallenge,submitCode,tgStart,tgUnlink,viewSlipTool};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-action]');if(!b)return;const a=b.dataset.action;if(a==='go-account'){location.hash='#account';return}
 if(b.dataset.hold&&!b.dataset.holdDone){e.preventDefault();return}
 const f=ACTIONS[a];if(!f)return;

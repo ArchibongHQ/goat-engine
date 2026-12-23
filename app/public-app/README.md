@@ -286,13 +286,11 @@ node e2e-localhost.mjs                             # Peter e2e path, BASE_URL en
   mapping table conversion uses. Only 1x2 carries today. No
   route is live proven, Betway conversion is refused and no Betway link is offered, and the proven
   wording: SportyBet is the source. 6 conversion targets are built in local shape only: Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet. Betway is listed, conversion to Betway is refused and no Betway link is offered. 0 live routes are proven.
-- Free Trial conversion preview (Q19): double opt-in
-  (`/api/trial/preview/opt-in`, `/confirm`), then one preview at
-  `POST /api/trial/conversion-preview`. Per-leg report, no code
-  minted, no quota charged, replay with the same idempotency key
-  returns the same result, a second preview is refused. Leg
-  availability is not checked live; that stays gated on the
-  conversion adapters and counsel clearance.
+- Free Trial value boundary (C-19, PROD-043): the 3 odds slip code,
+  one code one time, and nothing else. The old conversion preview
+  routes (`/api/trial/preview/opt-in`, `/confirm`,
+  `/api/trial/conversion-preview`) return 410 for every caller, so
+  no preview value sits beside the one code rule.
 - Help (Q31): `GET /api/help` articles render in the Help section
   with the report-a-problem form (`POST /api/support/report-problem`,
   signed-in only, support tag required).

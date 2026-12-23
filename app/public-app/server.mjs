@@ -27,7 +27,7 @@ import { createProduct, referralPage, cancelPage, liveScoresPage } from './produ
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { cspWithClerkHost, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
-import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
+import { onboardingPayload, createPushStore } from './first-run.mjs';
 import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
@@ -252,8 +252,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
   const ticketTools = createTicketTools({ boardFor: loadCurrentBoard });
-  // Q84/Q86/Q19 first-run wiring: onboarding map, push shape, one
-  // Free Trial conversion preview. In-memory until Neon
+  // Q84/Q86 first-run wiring: onboarding map and push shape.
+  // In-memory until Neon
   // persistence lands at deploy; gated pieces say so.
   const pushStore = createPushStore({ env });
   // B53 lifecycle alerts (Q32 plus Q86 gate): expiry from server
@@ -263,10 +263,6 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     expiryFor: (userId) => payments.entitlementFor(userId)?.expiresAt
       ?? product.trialStatus(userId).trial?.expiresAt ?? null,
     pushConfig: () => pushStore.config(),
-  });
-  const trialPreview = createTrialPreviewWiring({
-    now: () => now().getTime(),
-    trialWindow: (userId) => product.trialStatus(userId).trial,
   });
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
@@ -523,33 +519,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           : pushStore.unsubscribe(user.id, body.endpoint);
         return json(res, r.ok ? 200 : 422, r);
       }
-      // Q19: one Free Trial conversion preview. Double opt-in, then
-      // a per-leg report with no code minted and no quota charged.
-      if (path === '/api/trial/preview/opt-in' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        return json(res, 200, trialPreview.requestOptIn(user.id));
-      }
-      if (path === '/api/trial/preview/confirm' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = trialPreview.confirmOptIn(user.id, body.token);
-        return json(res, r.status === 'opted-in' ? 200 : 422, r);
-      }
-      if (path === '/api/trial/conversion-preview' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        if (!Array.isArray(body.legs) || body.legs.length === 0 || body.legs.length > 50)
-          return json(res, 422, { error: 'legs_required', note: 'Send 1 to 50 legs: fixtureId, market, selection per leg.' });
-        if (!body.idempotencyKey) return json(res, 422, { error: 'idempotency_key_required' });
-        const r = await trialPreview.preview({
-          user, entitlement: payments.entitlementFor(user.id),
-          legs: body.legs, idempotencyKey: String(body.idempotencyKey),
-        });
-        return json(res, r.status === 'preview' ? 200 : 422, r);
+      // C-19 / PROD-043: Free Trial value is the 3 odds slip code,
+      // one code one time, and nothing else. The conversion preview
+      // was extra free value beside that rule, so its routes are
+      // retired for every caller, trial or paid. Conversion itself
+      // stays behind paid entitlement on the convert routes, and
+      // the capped guest conversion stays its own public tool.
+      if ((path === '/api/trial/preview/opt-in'
+        || path === '/api/trial/preview/confirm'
+        || path === '/api/trial/conversion-preview') && req.method === 'POST') {
+        return json(res, 410, { ok: false, error: 'trial_preview_removed',
+          note: 'Free Trial value is the 3 odds slip code, shown one time only. There is no trial preview. Paid plans convert codes for real.' });
       }
       // B53 lifecycle alerts: own consent, pending reminders and
       // mock outbox only. Identity from the session; expiry from
@@ -740,6 +720,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
           const reference = body.data?.reference;
+          // Fence before any outbound provider call: a forged call
+          // with an invented reference must not spend provider
+          // quota. The provider signature header must be present
+          // and the reference must name a checkout this server
+          // created; entitlement still comes only from the
+          // provider verify result matching amount and currency.
+          if (!req.headers['x-paystack-signature']
+            || !payments.checkoutState(reference)) {
+            return json(res, 422, { ok: false, reason: 'unknown_reference',
+              entitlementGranted: false });
+          }
           const verified = await vendors.payments.paystackVerify(reference);
           const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
           return json(res, r.ok ? 200 : 422, r);
