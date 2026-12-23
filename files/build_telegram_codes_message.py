@@ -406,8 +406,9 @@ def build(run_dir, date, old_code_specs=None, now=None):
 
     selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
     no_bets = [v for v in verdicts if v.get("verdict") != "SELECTION"]
-    weekday = datetime.strptime(date, "%Y-%m-%d").strftime("%A")
-    day = datetime.strptime(date, "%Y-%m-%d")
+    # Fresh run labels carry a suffix after the calendar date.
+    day = datetime.strptime(str(date)[:10], "%Y-%m-%d")
+    weekday = day.strftime("%A")
     header_date = "%s %d %s %d" % (weekday, day.day,
                                    day.strftime("%b"), day.year)
 
