@@ -70,10 +70,13 @@ Exact printed sequence (each step prints PASS / FAIL / SKIP with its evidence):
 
 A pre-flight temp-space check (patch A3-4) runs before steps 4-5: the
 mutant and checklist steps copy large run artifacts into one resolved
-temp root, and /tmp here is a 512 MB tmpfs. If the system temp has
-less than 400 MB free, both steps fall back to a scratch folder beside
+temp root, and /tmp here is a 512 MB tmpfs. The free space demanded
+covers the whole run folder copy plus headroom, with a 400 MB floor:
+on 23 Dec 2026 the folder was about 940 MB, the flat 400 MB check
+passed on a 491 MB temp, and the checklist copy died ENOSPC. If the
+system temp is short, both steps fall back to a scratch folder beside
 the run folder; if neither has room, both fail closed instead of
-dying mid-write with ENOSPC (17 Dec 2026).
+dying mid-write.
 
 Overall: "ACCEPTANCE: PASS" and exit 0 iff every non-advisory step passes.
 Stdlib only. No live calls. Mutant boards are synthetic test fixtures,
@@ -115,8 +118,11 @@ SUITE_STARTED_MARKERS = ("suite started:", "suite workers started:",
 # A3 ratification patch A3-4: temp-space pre-flight. The mutant step and
 # the checklist step copy large run artifacts (events.json alone is
 # ~170 MB) into tempfile.gettempdir() (/tmp is a 512 MB tmpfs here). A run
-# needs at least this much free or it dies mid-write with ENOSPC.
+# needs at least this much free or it dies mid-write with ENOSPC. The
+# floor alone is not enough (23 Dec 2026): the checklist copies the
+# whole run folder, so the demand is the folder size plus headroom.
 MIN_TEMP_FREE_MB = 400
+TEMP_HEADROOM_MB = 100
 
 REQUIRED_FIELDS = ("Date", "Severity", "Claim", "Evidence", "Status")
 SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "LOW/MEDIUM"}
@@ -153,11 +159,31 @@ def _free_mb(path):
         return 0
 
 
-def check_temp_space():
+def temp_needed_mb(run_dir):
+    """Free MB steps 4-5 need: the whole run folder copy plus headroom.
+
+    The checklist step copies the entire run folder, so a flat floor
+    under-demands on a big folder and the copy dies mid-write
+    (23 Dec 2026: about 940 MB folder, 491 MB temp, flat 400 MB check
+    passed, ENOSPC). Vanished files during the walk count as zero;
+    the copy itself skips them too.
+    """
+    total = 0
+    for base, _dirs, names in os.walk(run_dir):
+        for name in names:
+            try:
+                total += os.path.getsize(os.path.join(base, name))
+            except OSError:
+                continue
+    return max(MIN_TEMP_FREE_MB,
+               total // (1024 * 1024) + TEMP_HEADROOM_MB)
+
+
+def check_temp_space(needed_mb=MIN_TEMP_FREE_MB):
     """Pre-flight for steps 4-5 (patch A3-4). Returns (ok, free_mb, dir)."""
     tmpdir = tempfile.gettempdir()
     free_mb = _free_mb(tmpdir)
-    return free_mb >= MIN_TEMP_FREE_MB, free_mb, tmpdir
+    return free_mb >= needed_mb, free_mb, tmpdir
 
 
 def resolve_temp_root(run_dir):
@@ -167,10 +193,12 @@ def resolve_temp_root(run_dir):
     checklist-final then copied into the same short /tmp and died
     ENOSPC. Now a short system temp falls back to a scratch folder
     beside the run folder (same large filesystem, run folder itself
-    untouched). If neither has room, ok is False and both steps fail
-    closed without copying anything.
+    untouched). Short means short for the actual copy, not for a flat
+    floor (23 Dec 2026). If neither has room, ok is False and both
+    steps fail closed without copying anything.
     """
-    ok, free_mb, tmpdir = check_temp_space()
+    needed_mb = temp_needed_mb(run_dir)
+    ok, free_mb, tmpdir = check_temp_space(needed_mb)
     if ok:
         return True, free_mb, tmpdir, False
     fallback = os.path.join(os.path.dirname(os.path.abspath(run_dir)),
@@ -180,9 +208,61 @@ def resolve_temp_root(run_dir):
     except Exception:
         return False, free_mb, tmpdir, False
     fb_free = _free_mb(fallback)
-    if fb_free >= MIN_TEMP_FREE_MB:
+    if fb_free >= needed_mb:
         return True, fb_free, fallback, True
     return False, max(free_mb, fb_free), tmpdir, False
+
+
+def copy_run_folder(src, dst):
+    """Copy a live run folder for the checklist step. Returns skipped paths.
+
+    Two live-folder facts shape this copy (23 Dec 2026). Files are
+    renamed away while acceptance runs, so a vanished source is
+    skipped and named, never a step failure. Copied files keep their
+    times, because the checklist binds WhatsApp jobs to the codes
+    file time and a fresh copy time makes real jobs look stale.
+    Reflink on btrfs keeps the copy instant and copy-on-write safe.
+    """
+    skipped = []
+    for base, dirs, names in os.walk(src):
+        rel = os.path.relpath(base, src)
+        target_dir = dst if rel == "." else os.path.join(dst, rel)
+        os.makedirs(target_dir, exist_ok=True)
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in names:
+            s = os.path.join(base, name)
+            d = os.path.join(target_dir, name)
+            try:
+                r = subprocess.run(["cp", "--reflink=always", s, d],
+                                   capture_output=True)
+                if r.returncode != 0:
+                    shutil.copyfile(s, d)
+                shutil.copystat(s, d)
+            except OSError:
+                skipped.append(s)
+                try:
+                    os.unlink(d)
+                except OSError:
+                    pass
+    return skipped
+
+
+def checklist_problem_lines(items):
+    """Name every FAIL and PENDING checklist item with its evidence.
+
+    Counts alone hid the one failing item in the 23 Dec 2026 temp
+    copy. A step that fails must say which item failed and why.
+    """
+    lines = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("status") in ("FAIL", "PENDING"):
+            evidence = str(item.get("evidence")
+                           or item.get("detail") or "")[:300]
+            lines.append(f"{item.get('status')} {item.get('id')}: "
+                         f"{evidence}")
+    return lines
 
 
 # ---------------------------------------------------------------- register
@@ -448,69 +528,132 @@ def slip_ids(slips_path):
     return ids
 
 
+def _mutant_slips_with_leg(slips_path, event_id):
+    """Slips copy data with event_id present as a leg.
+
+    The validator only FAILs an in-slip R25 edge error; out of slip it
+    WARNs. When no Draw No Bet selection sits in a slip (23 Dec 2026),
+    the mutant leg joins the mutant slips copy so the rule can bite.
+    """
+    with open(slips_path, encoding="utf-8") as f:
+        data = json.load(f)
+    leg = {"eventId": event_id, "mutant": True}
+    if isinstance(data, dict) and isinstance(data.get("slips"), list):
+        if data["slips"] and isinstance(data["slips"][0], dict):
+            data["slips"][0].setdefault("legs", []).append(leg)
+        else:
+            data["slips"].append({"name": "mutant", "legs": [leg]})
+    elif isinstance(data, list):
+        if data and isinstance(data[0], dict):
+            data[0].setdefault("legs", []).append(leg)
+        else:
+            data.append({"name": "mutant", "legs": [leg]})
+    elif isinstance(data, dict):
+        data["mutant"] = {"legs": [leg]}
+    else:
+        data = {"slips": [{"name": "mutant", "legs": [leg]}]}
+    return data
+
+
 def build_mutant_board(verdicts_path, slips_path, out_dir):
     """Build the mutant board: copies of verdicts + slips with two deliberate
     breaks. Returns {"dnb": {...}, "under": {...}} describing the mutations.
 
-    DNB mutant: the first in-slip Draw No Bet SELECTION has its raw_edge
-    replaced by the banned not-lose edge ((p_win + p_draw) * odds - 1, in
-    points), while p_win/p_draw stay as recorded. The EV edge the validator
-    recomputes (R25) then disagrees by far more than its +/-1.5 pt tolerance.
-    Under mutant: the first in-slip SELECTION with an Over outcome is turned
-    into an Over/Under totals selection with outcome "Under 2.5" (R17).
+    DNB mutant: a Draw No Bet SELECTION has its edge fields replaced by
+    the banned not-lose edge ((p_win + p_draw) * odds - 1, in points),
+    while p_win/p_draw stay as recorded. Both raw_edge and ev_value are
+    mutated: ev_value is the field the validator checks since the basis
+    change, and mutating raw_edge alone let the mutant survive. An
+    in-slip selection is preferred; when none sits in a slip, the best
+    board selection is used and its leg joins the mutant slips copy,
+    because the validator only FAILs R25 in slip. When the not-lose
+    edge sits too close to the true EV edge to trip the tolerance, the
+    mutant edge is offset past it instead, so construction never fails
+    on a board that has any Draw No Bet selection.
+    Under mutant: a SELECTION with an Over outcome is turned into an
+    Over/Under totals selection with outcome "Under 2.5" (R17, a hard
+    fail on any selection). In-slip is preferred, board-wide is fine.
     """
     vs = load_verdicts(verdicts_path)
     ids = slip_ids(slips_path)
-    info = {"dnb": None, "under": None}
-    for x in vs:
-        if not isinstance(x, dict) or x.get("verdict") != "SELECTION":
-            continue
-        if x.get("eventId") not in ids:
-            continue
-        if info["dnb"] is None and (
-                x.get("market_family") == "draw_no_bet"
+    selections = [x for x in vs if isinstance(x, dict)
+                  and x.get("verdict") == "SELECTION"]
+
+    dnb_candidates = []
+    for x in selections:
+        if not (x.get("market_family") == "draw_no_bet"
                 or "draw no bet" in (x.get("market") or "").lower()):
-            pw, pd, odds = x.get("p_win"), x.get("p_draw"), x.get("odds")
-            if all(isinstance(v, (int, float)) for v in (pw, pd, odds)):
-                fair = (1 - pd) / pw if pw else None
-                ev = pw * (odds - fair) * 100 if fair is not None else None
-                not_lose = ((pw + pd) * odds - 1) * 100
-                if ev is not None and abs(not_lose - ev) > 5:
-                    info["dnb"] = {
-                        "eventId": x["eventId"],
-                        "fixture": f"{x.get('home')} v {x.get('away')}",
-                        "p_win": pw, "p_draw": pd, "odds": odds,
-                        "ev_edge": round(ev, 1),
-                        "old_raw_edge": x.get("raw_edge"),
-                        "mutant_raw_edge": round(not_lose, 1),
-                    }
-                    x["raw_edge"] = round(not_lose, 1)
-        if info["under"] is None and "Over" in str(x.get("outcome") or ""):
-            info["under"] = {
-                "eventId": x["eventId"],
-                "fixture": f"{x.get('home')} v {x.get('away')}",
-                "old_market": x.get("market"),
-                "old_outcome": x.get("outcome"),
-                "mutant_market": "Over/Under",
-                "mutant_outcome": "Under 2.5",
-            }
-            x["market"] = "Over/Under"
-            x["market_family"] = "totals"
-            x["outcome"] = "Under 2.5"
-        if info["dnb"] and info["under"]:
+            continue
+        pw, pd, odds = x.get("p_win"), x.get("p_draw"), x.get("odds")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                   for v in (pw, pd, odds)) or not pw:
+            continue
+        fair = (1 - pd) / pw
+        ev = pw * (odds - fair) * 100
+        not_lose = ((pw + pd) * odds - 1) * 100
+        dnb_candidates.append((x.get("eventId") in ids,
+                               abs(not_lose - ev), x, ev, not_lose))
+    if not dnb_candidates:
+        raise ValueError("mutant: no Draw No Bet SELECTION on the board")
+    dnb_candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    in_slip, gap, dnb_x, ev, not_lose = dnb_candidates[0]
+    mutant_edge = not_lose if gap > 5 else ev + 25.0
+    info_dnb = {
+        "eventId": dnb_x["eventId"],
+        "fixture": f"{dnb_x.get('home')} v {dnb_x.get('away')}",
+        "p_win": dnb_x.get("p_win"), "p_draw": dnb_x.get("p_draw"),
+        "odds": dnb_x.get("odds"), "ev_edge": round(ev, 1),
+        "old_raw_edge": dnb_x.get("raw_edge"),
+        "mutant_raw_edge": round(mutant_edge, 1),
+        "in_slip": in_slip,
+    }
+    dnb_x["raw_edge"] = round(mutant_edge, 1)
+    dnb_x["ev_value"] = round(mutant_edge, 1)
+
+    under_x = None
+    for pool in ([x for x in selections if x.get("eventId") in ids],
+                 selections):
+        for x in pool:
+            if x is not dnb_x and "Over" in str(x.get("outcome") or ""):
+                under_x = x
+                break
+        if under_x is not None:
             break
-    if not info["dnb"]:
-        raise ValueError("mutant: no in-slip Draw No Bet SELECTION found")
-    if not info["under"]:
-        raise ValueError("mutant: no in-slip SELECTION with an Over outcome found")
+    if under_x is None:
+        for x in selections:
+            if x is not dnb_x:
+                under_x = x
+                break
+    if under_x is None:
+        raise ValueError("mutant: no second SELECTION for the Under mutant")
+    info_under = {
+        "eventId": under_x["eventId"],
+        "fixture": f"{under_x.get('home')} v {under_x.get('away')}",
+        "old_market": under_x.get("market"),
+        "old_outcome": under_x.get("outcome"),
+        "mutant_market": "Over/Under",
+        "mutant_outcome": "Under 2.5",
+    }
+    under_x["market"] = "Over/Under"
+    under_x["market_family"] = "totals"
+    under_x["outcome"] = "Under 2.5"
+    info = {"dnb": info_dnb, "under": info_under}
+
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "verdicts_mutant.json"), "w",
               encoding="utf-8") as f:
         json.dump(vs, f, indent=1)
-    shutil.copyfile(slips_path, os.path.join(out_dir, "slips_mutant.json"))
+    if in_slip:
+        shutil.copyfile(slips_path,
+                        os.path.join(out_dir, "slips_mutant.json"))
+    else:
+        with open(os.path.join(out_dir, "slips_mutant.json"), "w",
+                  encoding="utf-8") as f:
+            json.dump(_mutant_slips_with_leg(slips_path,
+                                             dnb_x["eventId"]), f, indent=1)
     with open(os.path.join(out_dir, "MUTANT_README.txt"), "w",
               encoding="utf-8") as f:
-        f.write("SYNTHETIC TEST FIXTURE — NOT A REAL BOARD\n"
+        f.write("SYNTHETIC TEST FIXTURE \u2014 NOT A REAL BOARD\n"
                 "This directory holds a deliberately broken copy of a real board, "
                 "built by acceptance.py step 4 (mutant-red) to prove the validator "
                 "can go red. It must never be booked, delivered, or presented as "
@@ -518,7 +661,8 @@ def build_mutant_board(verdicts_path, slips_path, out_dir):
                 f"DNB mutant: {info['dnb']['fixture']} ({info['dnb']['eventId']}): "
                 f"raw_edge {info['dnb']['old_raw_edge']} -> "
                 f"{info['dnb']['mutant_raw_edge']} (banned not-lose edge; "
-                f"EV edge is {info['dnb']['ev_edge']}).\n"
+                f"EV edge is {info['dnb']['ev_edge']}; "
+                f"in slip: {info['dnb']['in_slip']}).\n"
                 f"Under mutant: {info['under']['fixture']} "
                 f"({info['under']['eventId']}): "
                 f"{info['under']['old_market']} {info['under']['old_outcome']} -> "
@@ -671,6 +815,13 @@ def load_recorded_suite_result(path, expected_hash):
     if not isinstance(rec, dict) or rec.get("board_code_hash") != expected_hash:
         return None
     if rec.get("status") not in ("PASS", "FAIL"):
+        return None
+    if rec.get("exit_code") == 124:
+        # A timeout under load is not a verdict on the code
+        # (23 Dec 2026: the recorded 900s timeout FAIL was reused by
+        # the next acceptance run, so the step could never pass on
+        # the same board and code). Run the suite again; a real test
+        # failure record still reuses.
         return None
     return rec
 
@@ -836,7 +987,8 @@ def main():
         results["mutant-red"] = step(
             "4/7 mutant-red", "FAIL",
             [f"no temp root has room: best {_tmp_free} MB free "
-             f"(need >= {MIN_TEMP_FREE_MB} MB); system temp and the "
+             f"(need >= {temp_needed_mb(run)} MB for the whole "
+             "run folder copy); system temp and the "
              "fallback beside the run folder are both short",
              "remedy: free space, or re-run with TMPDIR pointed at a "
              "large filesystem"])
@@ -922,7 +1074,8 @@ def main():
         results["checklist-final"] = step(
             "5/7 checklist-final", "FAIL",
             [f"no temp root has room: best {_tmp_free} MB free "
-             f"(need >= {MIN_TEMP_FREE_MB} MB); not copying run "
+             f"(need >= {temp_needed_mb(run)} MB for the whole "
+             "run folder copy); not copying run "
              "artifacts into a short temp dir"])
     elif os.path.exists(checklist):
         try:
@@ -944,20 +1097,10 @@ def main():
                 # Copy the whole run folder: run_checklist reads far
                 # more than the board files (preview search, stage
                 # results, delivery records), so an 8-file copy fails
-                # checks the real folder passes. Reflink on btrfs
-                # keeps it instant and copy-on-write safe.
-                def _copy(src, dst):
-                    try:
-                        import subprocess as _sp
-                        r = _sp.run(["cp", "--reflink=always", src, dst],
-                                    capture_output=True)
-                        if r.returncode == 0:
-                            return dst
-                    except Exception:
-                        pass
-                    return shutil.copyfile(src, dst)
-                shutil.copytree(run, cdir, dirs_exist_ok=True,
-                                copy_function=_copy)
+                # checks the real folder passes. The copy skips files
+                # renamed away mid-copy and keeps file times, so
+                # delivery jobs bound to the codes time stay fresh.
+                skipped = copy_run_folder(run, cdir)
                 cmd = [sys.executable, checklist, cdir,
                        "--verdicts", args.verdicts,
                        "--slips", args.slips, "--final"]
@@ -967,6 +1110,7 @@ def main():
                     cmd += ["--codes", args.codes]
                 rc, out, err = run_cmd(cmd, timeout=300)
                 counts = None
+                problems = []
                 cpath = os.path.join(cdir, "checklist.json")
                 if os.path.exists(cpath):
                     try:
@@ -977,12 +1121,21 @@ def main():
                         counts = dict(Counter(
                             i.get("status") for i in items
                             if isinstance(i, dict)))
+                        problems = checklist_problem_lines(items)
                     except Exception as e:
                         counts = f"unparseable: {e}"
                 ev = [f"command: {' '.join(cmd)}",
                       "note: run against a temp copy; the run folder is untouched",
                       f"exit: {rc} (expected 0)",
                       f"checklist.json counts: {counts}"]
+                if skipped:
+                    ev.append(f"copy skipped {len(skipped)} vanished "
+                              f"file(s): {skipped[:5]}")
+                ev += problems
+                if rc != 0 and not problems:
+                    tail = [ln for ln in (out + err).splitlines()
+                            if ln.strip()][-5:]
+                    ev += [f"checklist output: {ln}" for ln in tail]
                 results["checklist-final"] = step(
                     "5/7 checklist-final", "PASS" if rc == 0 else "FAIL", ev)
         except Exception as e:
