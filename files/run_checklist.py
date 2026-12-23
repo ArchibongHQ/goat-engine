@@ -3764,11 +3764,13 @@ def main():
         return found, stale
 
     wa_board, wa_board_stale = wa_jobs_for(
-        ("goat-board-whatsapp", "goat-replacement-board-whatsapp"),
+        ("goat-board-whatsapp", "goat-replacement-board-whatsapp",
+         "goat-early-whatsapp"),
         check_codes=True)
     wa_fx, wa_fx_stale = wa_jobs_for(
         ("goat-all-fixtures-whatsapp",
-         "goat-replacement-all-fixtures-whatsapp"))
+         "goat-replacement-all-fixtures-whatsapp",
+         "goat-early-fixtures-whatsapp"))
     if wa_board and wa_fx:
         set_("wa-deliver", "PASS",
              f"WhatsApp runonce jobs for this board ({run_date}): "
