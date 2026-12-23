@@ -3202,6 +3202,29 @@ def _family_synthetic_leg(v, fam, line):
     _restore_recorded_best_line_raw_prob(leg, line)
     if _parity is not None:
         _parity.stamp_parity(leg, v)
+    if not leg.get("goal_verifier") and \
+            (leg.get("parity") or {}).get("ok"):
+        # Exact-leg audit producer: analysis audits the selected
+        # pick only, while the slip contract excludes synthetic
+        # legs without an audit bound to this exact leg. The
+        # deterministic parity record is that audit:
+        # direction, evidence floor, calibration and lb_ev all
+        # judged on this leg itself. Stamp it bound
+        # to market, specifier, outcome and odds, with its basis
+        # named. A parity failure stamps nothing and ships never.
+        leg["goal_verifier"] = {"evidence_audit": {
+            "verdict": leg.get("evidence_verdict"),
+            "audited_market": leg["market"],
+            "audited_specifier": leg["specifier"],
+            "audited_outcome": leg["outcome"],
+            "audited_odds": leg.get("odds"),
+            "basis": "parity_exact_leg",
+            "evidence": (
+                "Parity exact-leg audit: direction agrees, evidence "
+                "%s, c_hat %s, lb_ev %s"
+                % (leg.get("evidence_verdict"), leg.get("c_hat"),
+                   leg.get("lb_ev"))),
+        }}
     if v.get("track") is not None:
         leg["track"] = v["track"]
     return leg
@@ -4320,6 +4343,24 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
                 leg["odds_age_hours"] = line["odds_age_hours"]
     if _parity is not None:
         _parity.stamp_parity(leg, v)
+    if not leg.get("goal_verifier") and \
+            (leg.get("parity") or {}).get("ok"):
+        # Exact-leg audit producer, as in _family_synthetic_leg:
+        # stamp the deterministic parity record bound to this
+        # Over 1.5 leg. A parity failure stamps nothing.
+        leg["goal_verifier"] = {"evidence_audit": {
+            "verdict": leg.get("evidence_verdict"),
+            "audited_market": leg["market"],
+            "audited_specifier": leg["specifier"],
+            "audited_outcome": leg["outcome"],
+            "audited_odds": leg.get("odds"),
+            "basis": "parity_exact_leg",
+            "evidence": (
+                "Parity exact-leg audit: direction agrees, "
+                "evidence %s, c_hat %s, lb_ev %s"
+                % (leg.get("evidence_verdict"), leg.get("c_hat"),
+                   leg.get("lb_ev"))),
+        }}
     if v.get("track") is not None:
         leg["track"] = v["track"]
     # F5b: a Tier 1 synthetic leg is an Over 1.5 totals leg, so the
@@ -4331,6 +4372,45 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             [leg], sharp_closes, missing_reason=sharp_missing_reason,
             include_raw_close=sharp_include_raw_close)
     return leg
+
+
+def _tier1_parity_admitted(ranked, verdict_by_id, cat_name):
+    """Pool legs whose synthetic Over 1.5 leg can actually ship.
+
+    The parity gate judges non-verdict legs at record time, after
+    the optimizer has chosen. On 23 Dec 2026 it removed one leg
+    from a 4 leg 3.03 slip, leaving 2.33, and the rollover guard
+    emptied both three odds slips although clean legs remained.
+    Judging the same synthetic leg here, before any accumulation
+    or optimization, means selection only ever searches shippable
+    legs. Returns (admitted, {eventId: [reason, ...]}).
+    """
+    if _parity is None:
+        return list(ranked or []), {}
+    admitted, excluded = [], {}
+    for r in ranked or []:
+        eid = str(r.get("eventId") or "")
+        verdict = (verdict_by_id or {}).get(eid) or \
+            (verdict_by_id or {}).get(r.get("eventId"))
+        if not isinstance(verdict, dict):
+            excluded[eid] = ["verdict_absent"]
+            continue
+        leg = _tier1_synthetic_leg(verdict, r)
+        reasons = list((leg.get("parity") or {}).get("reasons")
+                       or [])
+        if not _parity.shippable_proof_ok(leg):
+            reasons.append("proof_missing")
+        if not _parity.verdict_r25_ok(verdict):
+            reasons.append("verdict_r25")
+        _parity.ensure_lb_fields(leg)
+        if not _parity.slip_admission_ok(cat_name, leg):
+            reasons.extend(_parity.admission_reasons(cat_name, leg)
+                           or ["slip_admission"])
+        if reasons:
+            excluded[eid] = sorted(set(reasons))
+        else:
+            admitted.append(r)
+    return admitted, excluded
 
 
 def _tier1_gates(r, build, thin, early, stakes_label, league_table,
@@ -5000,26 +5080,22 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
         enforce_strict_tier=enforce_strict_tier)
     qualified = len(ranked)
     # Fill to the name: accumulate from admitted Tier 1 legs only,
-    # judged on the synthetic Over 1.5 leg's own numbers (c_hat at
-    # the live price), so a below-floor leg never leaves 3 odds /
-    # Goal Rush short while admitted legs sit in the pool.
+    # judged on the synthetic Over 1.5 leg itself (parity, proof,
+    # R25 and the clean lb_ev floor), so a leg the record-time
+    # parity gate would remove never enters selection and leaves
+    # 3 odds / Goal Rush short while admitted legs sit in the pool.
     if _parity is not None and ranked:
-        _admitted = []
-        for _r in ranked:
-            _probe = {"c_hat": _r.get("c_hat"),
-                      "confidence": _r.get("c_hat"),
-                      "odds": _r.get("ft_over15_odds"),
-                      "implied_prob": _r.get("p_market_pct"),
-                      "thin_data": False}
-            _parity.ensure_lb_fields(_probe)
-            if _parity.slip_admission_ok(cat["name"], _probe):
-                _admitted.append(_r)
-        if len(_admitted) < len(ranked):
+        _admitted, _excluded = _tier1_parity_admitted(
+            ranked, verdict_by_id, cat["name"])
+        if _excluded:
             notes.append(
-                "clean-slip fill: %d of %d Tier 1 pool leg(s) below "
-                "the clean lb_ev floor, excluded before the take; "
-                "slip fills from the %d admitted leg(s)"
-                % (len(ranked) - len(_admitted), len(ranked),
+                "parity pool fill: %d of %d Tier 1 pool leg(s) "
+                "excluded before selection (%s); slip fills from "
+                "the %d admitted leg(s)"
+                % (len(_excluded), len(ranked),
+                   "; ".join("%s: %s" % (eid, ",".join(why))
+                             for eid, why in sorted(
+                                 _excluded.items())),
                    len(_admitted)))
         ranked = _admitted
     # F-352 goals-rich: shadow logs would-be accumulate, shipped
@@ -5500,13 +5576,15 @@ def _slip_leg_set(legs):
 # an earlier slip: family products defined by their market
 # family (F-342), plus the P1-P7 accuracy family, nested by
 # design, each shape booking under its own category with the
-# identity noted (19 Dec 2026). One shared set, so the dedup
-# and every board invariant judge the same categories.
+# identity noted (19 Dec 2026). Enhanced three odds ships daily
+# beside the live slip by owner order, so an identical choice
+# keeps its legs too. One shared set, so the dedup and every
+# board invariant judge the same categories.
 KEEP_LEGS_CATEGORIES = frozenset({
     "match_result_10", "halves_10", "corners_10", "xg_10",
     "defensible_10", "single_pick", "top_3_slip_score",
     "top_5_slip_score", "top_8_slip_score", "non_under_three",
-    "singles_basket"})
+    "singles_basket", "three_odds_enhanced"})
 
 
 def apply_exact_duplicate_dedup(built):
@@ -6344,6 +6422,12 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # the admitted pool cannot fill it.
     def _minimum_want(name):
         build = (cats.get(name) or {}).get("build") or {}
+        if build.get("rollover_guard"):
+            # Reserve every chosen leg, not the optimizer minimum:
+            # reserving two of four legs let the cap strip a third
+            # fixture on 23 Dec 2026, dropping 3.03 to 2.23 and
+            # emptying the priority slip.
+            return len(built[name].get("legs") or [])
         return (build.get("exact_legs") or build.get("n")
                 or build.get("min_legs")
                 or (build.get("optimizer") or {}).get("min_legs")
@@ -6373,20 +6457,32 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # Full minimum for small slips, half minimum floor for
         # large slips; medium duplicate categories allocate in
         # the main priority loop from remaining capacity.
-        if _want <= 3 or n == "steady_5":
+        if _want <= 3 or n == "steady_5" or \
+                ((cats.get(n) or {}).get("build") or {}).get(
+                    "rollover_guard"):
             _target = _want
         elif n in ("bold_10", "bold_20", "long_50", "long_100"):
             _target = (_want + 1) // 2
         else:
             continue
         _effective[n] = min(_target, len(_candidates[n]))
+    def _is_rollover(n):
+        return bool(((cats.get(n) or {}).get("build") or {}).get(
+            "rollover_guard"))
+
     _capacity = len(_all_ids) * cap
     _total_want = sum(_effective.values())
     if _total_want and _capacity and _total_want > _capacity:
-        _targets = {n: max(1, round(w * _capacity / _total_want))
-                    if w else 0 for n, w in _effective.items()}
+        # Rollover slips keep every chosen leg; larger slips
+        # absorb the cap instead of scaling the priority slip
+        # below its band.
+        _targets = {n: (w if _is_rollover(n) else
+                        max(1, round(w * _capacity / _total_want))
+                        if w else 0)
+                    for n, w in _effective.items()}
         while sum(_targets.values()) > _capacity:
-            _trim = max((n for n in _targets if _targets[n] > 1),
+            _trim = max((n for n in _targets
+                         if _targets[n] > 1 and not _is_rollover(n)),
                         key=lambda n: (_targets[n], -order.index(n)),
                         default=None)
             if _trim is None:
@@ -6396,7 +6492,8 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         _targets = dict(_effective)
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
-        key=lambda n: (_targets[n], order.index(n)))
+        key=lambda n: (0 if _is_rollover(n) else 1,
+                       _targets[n], order.index(n)))
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
