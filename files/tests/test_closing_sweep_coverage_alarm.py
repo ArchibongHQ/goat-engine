@@ -177,3 +177,24 @@ class TestCoverageAlarmDueOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestClosingCoverageGuardWiring(unittest.TestCase):
+    def test_gate_and_cron_cannot_silently_drop_the_fix(self):
+        # Derived guard: this suite must stay in the pull request
+        # gate, and the live cron body must keep the exact
+        # --run-dir command, or the 23 Dec 2026 alarm can return
+        # through wiring drift alone.
+        root = os.path.dirname(FILES_DIR)
+        with open(os.path.join(root, "scripts",
+                               "local-ci-gate.sh")) as fh:
+            gate = fh.read()
+        self.assertIn(
+            "files.tests.test_closing_sweep_coverage_alarm", gate)
+        cron_path = os.path.join(
+            root, "crons", "minutely",
+            "goat-closing-sweep-t20__interval@5m.md")
+        with open(cron_path) as fh:
+            cron = fh.read()
+        self.assertIn("--run-dir <run-dir>", cron)
+        self.assertIn("--fixtures <run-dir>/fixtures.json", cron)
