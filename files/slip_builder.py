@@ -6466,13 +6466,23 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         else:
             continue
         _effective[n] = min(_target, len(_candidates[n]))
+    def _is_rollover(n):
+        return bool(((cats.get(n) or {}).get("build") or {}).get(
+            "rollover_guard"))
+
     _capacity = len(_all_ids) * cap
     _total_want = sum(_effective.values())
     if _total_want and _capacity and _total_want > _capacity:
-        _targets = {n: max(1, round(w * _capacity / _total_want))
-                    if w else 0 for n, w in _effective.items()}
+        # Rollover slips keep every chosen leg; larger slips
+        # absorb the cap instead of scaling the priority slip
+        # below its band.
+        _targets = {n: (w if _is_rollover(n) else
+                        max(1, round(w * _capacity / _total_want))
+                        if w else 0)
+                    for n, w in _effective.items()}
         while sum(_targets.values()) > _capacity:
-            _trim = max((n for n in _targets if _targets[n] > 1),
+            _trim = max((n for n in _targets
+                         if _targets[n] > 1 and not _is_rollover(n)),
                         key=lambda n: (_targets[n], -order.index(n)),
                         default=None)
             if _trim is None:
@@ -6482,7 +6492,8 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         _targets = dict(_effective)
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
-        key=lambda n: (_targets[n], order.index(n)))
+        key=lambda n: (0 if _is_rollover(n) else 1,
+                       _targets[n], order.index(n)))
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
