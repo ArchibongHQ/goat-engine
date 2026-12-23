@@ -193,6 +193,18 @@ test('secretScan: obvious fake fixture values pass, real-looking keys still flag
   assert.equal(ops.secretScan(fixture + '\nsk_' + 'live_1234567890abcdef').ok, false);
 });
 
+test('secretScan: vendor status fixture is plainly fake, scanner unchanged', () => {
+  // Regression, 23 Dec 2026: this fixture assigned a long literal to a
+  // secret named constant with no fake marker dominating the value, so
+  // the inherited CI scan flagged it as a generic api_key assignment.
+  // The fixture value is the fix. The scanner rule stays as strict.
+  const text = readFileSync(
+    new URL('../../admin-ui/test/vendor-status.test.mjs', import.meta.url), 'utf8');
+  assert.deepEqual(ops.secretScan(text), { ok: true, hits: [] });
+  assert.equal(
+    ops.secretScan(text + '\napi_key = "' + 'Z'.repeat(24) + '"').ok, false);
+});
+
 test('review fix: backup drill restores to disk, 0600, hash not beside ciphertext', async () => {
   const { statSync } = await import('node:fs');
   const dir = mkdtempSync(join(tmpdir(), 'goat-ops-fix-'));
