@@ -94,10 +94,10 @@ ENTRY = ("### F-999 — Test finding\n\n"
 class TimeoutTest(unittest.TestCase):
     """A3-1: the suite step must not time out on the grown suite."""
 
-    def test_suite_timeout_is_900(self):
-        # Measured 1 Dec 2026: 513 tests take ~563s; the old 300s timeout
-        # killed the suite step on every run (acceptance exit 124).
-        self.assertEqual(acceptance.SUITE_TIMEOUT_S, 900)
+    def test_suite_timeout_covers_measured_suite(self):
+        # Measured 23 Dec 2026: 7806 tests took 694s to 1017s; the
+        # old 900s timeout killed live acceptance (exit 124).
+        self.assertEqual(acceptance.SUITE_TIMEOUT_S, 1500)
 
 
 class SuiteResultParseTest(unittest.TestCase):
