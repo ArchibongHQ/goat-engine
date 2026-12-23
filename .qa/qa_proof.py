@@ -137,13 +137,20 @@ def _source_files(source_roots):
         candidates = [root] if root.is_file() else sorted(
             root.rglob("*.py"))
         for path in candidates:
-            parts = set(path.parts)
+            # Judge test and cache folders by their position inside
+            # the named source root, never by the absolute prefix.
+            # A source root that itself sits under a folder called
+            # tests (the suite temp folder does) is still source the
+            # caller named, while a tests folder inside the measured
+            # tree stays excluded.
+            relative = (Path(path.name) if root.is_file()
+                        else path.relative_to(root))
+            parts = set(relative.parts)
             if "__pycache__" in parts or "tests" in parts:
                 continue
             if path.name.startswith("test_"):
                 continue
-            key = (path.name if root.is_file()
-                   else path.relative_to(root).as_posix())
+            key = relative.as_posix()
             if key in files.values():
                 key = root.name + "/" + key
             files[str(path)] = key
