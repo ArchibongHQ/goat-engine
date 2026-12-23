@@ -5765,6 +5765,12 @@ def apply_exact_duplicate_dedup(built):
                if n in built and n not in _order]
     _order += [n for n in built if n not in _order]
     for name in _order:
+        if name == "singles_basket":
+            # Separate one-leg codes, never one combined code:
+            # the basket set cannot duplicate a combined slip,
+            # and the basket itself is never emptied as a
+            # duplicate of a combined slip.
+            continue
         info = built[name]
         legs = info.get("legs") or []
         if not legs:

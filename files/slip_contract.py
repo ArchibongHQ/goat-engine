@@ -110,6 +110,17 @@ HISTORICAL_P_CATEGORY = {
 RETIRED_CATEGORIES = frozenset({
     "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
     "non_under_three", "verified_three", "plus_line_away_five"})
+
+
+def p_category_for(category):
+    """P label for an active or historical category.
+
+    Retired P3 to P6 categories never build on a new board, but a
+    historical booking record or manifest must keep its original
+    label instead of losing it to None.
+    """
+    return (P_CATEGORY.get(category)
+            or HISTORICAL_P_CATEGORY.get(category))
 WAT = timezone(timedelta(hours=1), "WAT")
 
 
@@ -382,8 +393,9 @@ def metrics_line(category, legs, metrics=None, cfg=None):
     if str(category or "").endswith("_slip_score"):
         line += ("; Slip Score v1.0 weights provisional "
                  "pending owner approval")
-    if str(category or "") in P_CATEGORY:
-        # D2/D10 (19 Dec 2026): trial label on every P slip.
+    if p_category_for(str(category or "")):
+        # D2/D10 (19 Dec 2026): trial label on every P slip,
+        # including a historical retired P slip being read back.
         line += ("; trial slip, 14 scored days, kill below "
                  "-7 units, not approved permanent")
     if label == "lottery":
@@ -1261,7 +1273,7 @@ def _manifest_slip(entry, date=None):
         "slip_id": slip_id,
         "slip_key": "%s:%s" % (date, slip_id) if date else slip_id,
         "p_category": entry.get("p_category")
-        or P_CATEGORY.get(category),
+        or p_category_for(category),
         "category": category,
         "display_name": entry.get("display_name"),
         "code": entry.get("code"),
@@ -1418,7 +1430,7 @@ def manifest_entries_from_log(log, display_to_category=None):
         entries.append(dict(
             base, legs=legs, singles_index=idx,
             slip_id=stable_slip_id(category, idx),
-            p_category=P_CATEGORY.get(category),
+            p_category=p_category_for(category),
             bound_odds={str(l.get("eventId")): l.get("bound_odds")
                         for l in legs if l.get("bound_odds")}))
     return entries

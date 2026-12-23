@@ -232,13 +232,32 @@ class TestStrategyBuild(unittest.TestCase):
                                     b["ceiling"], name)
 
     def test_overlap_cap_three_clean_slips(self):
-        counts = Counter()
+        # Test-change-reason: Peter exempted the eight optional
+        # categories from the overlap cap only on 23 Dec 2026
+        # at 18:22 WAT. Halves 10, Value Picks and Clean Sheet
+        # in this strategy set are optional, so the cap of
+        # three binds the core strategy slips. Any leg above
+        # three across the whole set must owe the excess to
+        # those named optional slips alone.
+        optional = {"halves_10", "value_picks", "clean_sheet"}
+        core_counts = Counter()
+        all_counts = Counter()
+        optional_counts = Counter()
         for name in STRATEGY_12:
             for leg in self.built[name]["legs"]:
-                counts[(leg["eventId"], leg.get("market"),
-                        leg.get("outcome"))] += 1
-        self.assertTrue(counts)
-        self.assertLessEqual(max(counts.values()), 3)
+                key = (leg["eventId"], leg.get("market"),
+                       leg.get("outcome"))
+                all_counts[key] += 1
+                if name in optional:
+                    optional_counts[key] += 1
+                else:
+                    core_counts[key] += 1
+        self.assertTrue(core_counts)
+        self.assertLessEqual(max(core_counts.values()), 3)
+        for key, total in all_counts.items():
+            if total > 3:
+                self.assertLessEqual(
+                    total - optional_counts[key], 3, key)
 
     def test_no_under_or_gg_no_anywhere(self):
         for name, slip in self.built.items():

@@ -391,7 +391,11 @@ def _canonical_slip_key(key, internal_by_name):
     proved an exact-key lookup misses across the forms.
     """
     base, _, part = str(key or "").partition("_part")
-    canon = (internal_by_name or {}).get(base, base)
+    # Historical display fallback, twin of book_slips_api.py:
+    # Corners 10 renamed to Corners Rush 10 on 23 Dec 2026 must
+    # still resolve to corners_10 in old journals.
+    canon = ((internal_by_name or {}).get(base)
+             or _FALLBACK_DISPLAY_TO_INTERNAL.get(base, base))
     return f"{canon}_part{part}" if part else canon
 
 
@@ -1728,7 +1732,7 @@ def _main():
             "category": _cat,
             "slip_id": _require_contract().stable_slip_id(
                 _cat, _idx),
-            "p_category": _require_contract().P_CATEGORY.get(_cat),
+            "p_category": _require_contract().p_category_for(_cat),
             "requested": len(legs), "booked": len(sels),
             "ticket_legs": code_info["ticket_legs"],
             "totalOdds": total,

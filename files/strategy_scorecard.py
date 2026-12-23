@@ -55,7 +55,11 @@ def load_config(path=None):
 # history under the old label keeps counting toward the same
 # category trial. Steady 2 became Double Pick on 19 Dec 2026;
 # the key steady_2 and the definition did not change.
-LEGACY_DISPLAY_ALIASES = {"Steady 2": "steady_2"}
+LEGACY_DISPLAY_ALIASES = {"Steady 2": "steady_2",
+                          # Corners 10 renamed Corners Rush 10
+                          # on 23 Dec 2026; booked history under
+                          # the old label still counts.
+                          "Corners 10": "corners_10"}
 
 
 def category_index(cfg):

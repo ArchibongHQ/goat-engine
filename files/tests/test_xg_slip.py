@@ -161,13 +161,10 @@ class TestXgConfig(unittest.TestCase):
     def setUp(self):
         self.cfg = slip_builder.load_config(CONFIG)
 
-    def test_config_loads_and_has_27_slips(self):
-        # Test-change-reason: audit slips landed 18 Dec 2026,
-        # taking the board from 16 to 19 approved slips, then
-        # three_odds restored and PR #719 enhanced for 21 total.
-        # Test-change-reason: approved P categories (19 Dec
-        # 2026) add six more, 27 in total.
-        self.assertEqual(len(self.cfg["approved_slips"]), 27)
+    def test_config_loads_and_has_21_slips(self):
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026 at 18:22 WAT, leaving twenty-one active.
+        self.assertEqual(len(self.cfg["approved_slips"]), 21)
         self.assertIn("xg_10", self.cfg["approved_slips"])
         self.assertEqual(self.cfg["global"]["board_order"],
                          self.cfg["approved_slips"])
@@ -197,11 +194,16 @@ class TestXgConfig(unittest.TestCase):
                          self.cfg["approved_slips"].index("nonsenior") - 1)
 
     def test_build_order_matches_board_position(self):
-        # xg_10 builds after long_100 and before nonsenior on the
-        # 17 Dec strategy board; the Lottery builds last.
+        # Test-change-reason: Peter order on 23 Dec 2026 builds
+        # Three Odds first, Lottery second, remaining core next
+        # and optional categories after core. Expected Goals 10
+        # is optional, so it builds after EV+ Six and before
+        # Nonsenior, at position nineteen of twenty-one.
         order = self.cfg["global"]["build_order"]
+        self.assertEqual(order[:2], ["three_odds", "lottery_ticket"])
+        self.assertEqual(order.index("xg_10"), 18)
         self.assertEqual(order.index("xg_10"),
-                         order.index("long_100") + 1)
+                         order.index("ev_plus_six") + 1)
         self.assertEqual(order.index("xg_10"),
                          order.index("nonsenior") - 1)
 
@@ -276,7 +278,7 @@ class TestXgSlipSynthetic(unittest.TestCase):
         for v in kept["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
-    def test_labelled_xg_legs_rank_behind_clean(self):
+    def test_labelled_xg_legs_blocked_and_duplicate_empties(self):
         # Test-change-reason: audit policy 18 Dec 2026. A
         # NOT_SUPPORTED leg blocks every slip and an M1 leg blocks
         # clean slips (xg_10 is clean), so both stay out. The
@@ -293,14 +295,26 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
         slip = out["xg_10"]
-        self.assertEqual(len(slip["legs"]), 4)
-        self.assertEqual({v["eventId"] for v in slip["legs"]},
-                         {"sr:match:91000000", "sr:match:91000001",
-                          "sr:match:91000002", "sr:match:91000012"})
-        # Blocked legs are absent from xg_10, and the
-        # NOT_SUPPORTED leg is absent from every slip.
-        self.assertNotIn("sr:match:91000011",
-                         {v["eventId"] for v in slip["legs"]})
+        # Test-change-reason: Expected Goals 10 is optional and
+        # exempt only from the overlap cap (Peter, 23 Dec 2026
+        # 18:22 WAT). Its four lawful legs are exactly the
+        # Steady 5 set on this thin board, so exact-duplicate
+        # dedup empties it with a named reason instead of
+        # minting a second identical code. The lawful set is
+        # preserved as duplicate_legs for audit. Blocked legs
+        # are absent from that set, and the NOT_SUPPORTED leg
+        # is absent from every slip.
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "steady_5")
+        self.assertIn("identical leg set to steady_5",
+                      slip["empty_reason"])
+        self.assertEqual(
+            {v["eventId"] for v in slip["duplicate_legs"]},
+            {"sr:match:91000000", "sr:match:91000001",
+             "sr:match:91000002", "sr:match:91000012"})
+        self.assertNotIn(
+            "sr:match:91000011",
+            {v["eventId"] for v in slip["duplicate_legs"]})
         for name, info in out.items():
             self.assertNotIn(
                 "sr:match:91000010",
@@ -369,13 +383,12 @@ class TestXgSlipProof(unittest.TestCase):
                 "clean-slip lb_ev gate" in n
                 for n in xg_slip["notes"]), xg_slip["notes"])
 
-    def test_board_has_27_slips_in_board_order_flag_off(self):
-        # Test-change-reason: the 18 Dec audit board had 21
-        # approved slips; the approved P categories (19 Dec
-        # 2026) add six, so the flag-OFF board is all 27
-        # approved slips in board order.
+    def test_board_has_21_slips_in_board_order_flag_off(self):
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026 at 18:22 WAT, so the flag-OFF board is
+        # the twenty-one active slips in board order.
         self.assertEqual(list(self.built), self.cfg["approved_slips"])
-        self.assertEqual(len(self.built), 27)
+        self.assertEqual(len(self.built), 21)
 
 
 if __name__ == "__main__":

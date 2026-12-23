@@ -185,11 +185,18 @@ class TestCleanLbEv(unittest.TestCase):
         self.assertEqual(
             (lp.CLEAN_CATEGORIES & approved)
             | lp.LABEL_ONLY_CATEGORIES, approved)
+        # Test-change-reason: the six categories Peter retired
+        # on 23 Dec 2026 at 18:22 WAT join the older retired
+        # names in CLEAN_CATEGORIES, so historical boards keep
+        # the same clean floor while new boards never build them.
         self.assertEqual(
             lp.CLEAN_CATEGORIES - approved,
             frozenset({"top_5", "hundred_odds",
                        "thousand_odds", "twenty_thousand_odds",
-                       "defensible_10", "match_result_10"}))
+                       "defensible_10", "match_result_10",
+                       "top_3_slip_score", "top_5_slip_score",
+                       "top_8_slip_score", "non_under_three",
+                       "verified_three", "plus_line_away_five"}))
 
     def test_slip_gate_enforces_clean_on_former_label_only(self):
         for category in self.FORMER_LABEL_ONLY:

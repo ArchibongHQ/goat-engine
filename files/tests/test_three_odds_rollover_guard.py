@@ -227,10 +227,14 @@ class TestParityPoolBeforeOptimizer(unittest.TestCase):
         self.assertGreaterEqual(
             slip_builder.combined_odds(kept), 3.0)
 
-    def test_identical_enhanced_keeps_its_legs(self):
-        # Enhanced ships daily beside live three_odds (Peter,
-        # 18 Dec 2026). When both methods choose the same clean
-        # legs, dedup must not empty Enhanced as a duplicate.
+    def test_identical_enhanced_empties_as_duplicate(self):
+        # Test-change-reason: Peter final classification on
+        # 23 Dec 2026 at 18:22 WAT exempts optional categories
+        # from the overlap cap only. Exact-duplicate dedup
+        # still binds Enhanced, so an identical leg set empties
+        # with a named duplicate reason and mints no second
+        # code. The full builder may refill a distinct lawful
+        # combination; this unit proves the dedup step itself.
         legs = [leg("a", odds=1.28), leg("b", odds=1.31),
                 leg("c", odds=1.33), leg("d", odds=1.36)]
         built = {
@@ -238,9 +242,16 @@ class TestParityPoolBeforeOptimizer(unittest.TestCase):
             "three_odds_enhanced": {
                 "legs": [dict(row) for row in legs], "notes": []},
         }
-        slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(
-            len(built["three_odds_enhanced"]["legs"]), 4)
+        pairs = slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(pairs,
+                         [("three_odds_enhanced", "three_odds")])
+        enhanced = built["three_odds_enhanced"]
+        self.assertEqual(len(enhanced["legs"]), 0)
+        self.assertEqual(len(enhanced["duplicate_legs"]), 4)
+        self.assertEqual(enhanced["duplicate_of"], "three_odds")
+        self.assertIn("identical leg set to three_odds",
+                      enhanced["empty_reason"])
+        self.assertEqual(len(built["three_odds"]["legs"]), 4)
 
     def test_synthetic_leg_carries_exact_leg_audit(self):
         # The slip contract excludes synthetic legs without an
