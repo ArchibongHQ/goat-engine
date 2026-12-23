@@ -10,7 +10,7 @@ import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
 import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hub/src/code-hub.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
-import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
+import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION, identityHash } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
@@ -187,7 +187,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
+    ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
+    supportWindowHours,
     getBoard: loadCurrentBoard,
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
     // Decision 58: live scores by Gemini grounded search. Null when
@@ -609,6 +612,49 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.ok ? 200 : r.reason === 'thread_not_found' ? 404 : 422, r);
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
+      // C-27 account recovery. Sign-in identity is Clerk, so the
+      // first recovery path is Clerk itself: sign in again with the
+      // same Google, Apple, Facebook, X, phone or username method,
+      // or recover that account with its provider. A locked-out
+      // subscriber who lost that method too gets a support intake
+      // reference here. Intake grants nothing and proves nothing:
+      // staff must verify identity against the Clerk contact on
+      // file before any account change, never by persuasion in
+      // chat. The reply is identical whether or not the contact
+      // matches an account, and the contact is stored hashed only.
+      if (path === '/api/auth/recovery' && req.method === 'GET') {
+        return json(res, 200, { ok: true, provider: 'Clerk',
+          steps: [
+            'Sign in again with the same method you joined with: Google, Apple, Facebook, X, phone or username. Clerk keeps that identity, so a lost app session needs no reset here.',
+            'If you lost that method, recover it with its provider first, for example your Google or Apple account recovery.',
+            'If you cannot recover the method, send a recovery request and quote the reference. Support verifies identity against the Clerk contact on file before any change.',
+          ],
+          requestRoute: '/api/auth/recovery/request',
+          note: 'Support never resets access from chat claims alone, and a recovery request never issues a session.' });
+      }
+      if (path === '/api/auth/recovery/request' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['contact', 'note']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
+        if (contact.length < 3 || contact.length > 120) {
+          return json(res, 422, { error: 'contact_required',
+            note: 'Send the email or phone number on your Clerk account.' });
+        }
+        db.data.recoveryRequests = (db.data.recoveryRequests || [])
+          .filter((r) => now().getTime() - r.createdAtMs < 30 * 24 * 3600e3)
+          .slice(-999);
+        const reference = `REC-${randomBytes(3).toString('hex').toUpperCase()}`;
+        db.data.recoveryRequests.push({ reference,
+          contactHash: identityHash('recovery-contact', contact),
+          note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '',
+          status: 'pending-identity-proof',
+          createdAtMs: now().getTime() });
+        db.audit('auth.recovery_requested', { reference }, now().getTime());
+        db.save();
+        return json(res, 202, { ok: true, reference,
+          note: 'Recovery request received. If the contact matches an account, support verifies identity against the Clerk contact on file and answers through that contact. Quote your reference. This request alone changes nothing and issues no session.' });
+      }
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (deployed) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
@@ -1232,6 +1278,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
+        || path === '/api/billing/credit-claim'
         || path === '/api/convert/fan-out' || path === '/api/convert/fan-out/job'
         || path === '/api/live-scores/track'
         || path.startsWith('/api/live-scores/watch')
@@ -1258,8 +1305,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/billing/cancel' && req.method === 'POST') {
           // Decision 48 hard wall: no self-serve cancel exists. The
-          // request opens a support thread, entitlement is untouched.
-          return json(res, 403, product.requestCancel(user.id));
+          // request opens a support thread with a structured
+          // reason, entitlement is untouched.
+          const extra = unknownFields(body, ['reason']);
+          if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+          const r = product.requestCancel(user.id, { reason: body.reason ?? null });
+          return json(res, r.reason === 'cancel_reason_unknown' ? 422 : 403, r);
+        }
+        if (path === '/api/billing/credit-claim' && req.method === 'POST') {
+          const extra = unknownFields(body, ['receiptReference', 'reason', 'detail']);
+          if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+          const r = product.creditClaim(user.id, body);
+          return json(res, r.ok ? 201 : 422, r);
         }
         if (path === '/api/live-scores/track' && req.method === 'POST') {
           const r = await product.liveScoresTracked(body.legs);

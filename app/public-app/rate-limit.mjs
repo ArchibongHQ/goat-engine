@@ -40,7 +40,7 @@ export function policyFor(method, path) {
   if (!WRITE_METHODS.has(method) || !path.startsWith('/api/')) return null;
   if (path.includes('/webhook')) return null;
   let name = 'write';
-  if (['/api/auth/login', '/api/auth/register', '/api/auth/telegram/redeem', '/api/auth/clerk-session'].includes(path)) name = 'auth';
+  if (['/api/auth/login', '/api/auth/register', '/api/auth/telegram/redeem', '/api/auth/clerk-session', '/api/auth/recovery/request'].includes(path)) name = 'auth';
   else if (['/api/convert/guest', '/api/share-card', '/api/slip/view',
     '/api/slip/compare-odds', '/api/slip/best-price', '/api/slip/merge', '/api/slip/split',
     '/api/slip/photo-text', '/api/slip/fan-out', '/api/research/margin',
@@ -50,7 +50,7 @@ export function policyFor(method, path) {
   else if (path === '/api/chat' || path === '/api/board-chat') name = 'chat';
   else if (path.startsWith('/api/support/')) name = 'support';
   else if (['/api/payments/checkout', '/api/payments/verify-reference',
-    '/api/billing/checkout', '/api/billing/cancel'].includes(path)) name = 'money';
+    '/api/billing/checkout', '/api/billing/cancel', '/api/billing/credit-claim'].includes(path)) name = 'money';
   return { name, ...RATE_LIMIT_POLICIES[name] };
 }
 
