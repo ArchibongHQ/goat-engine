@@ -72,10 +72,14 @@ class TestLotteryRootCauses(unittest.TestCase):
         self.assertFalse(leg_parity.slip_admission_ok(
             "lottery_ticket", self._leg(thin_data=True)))
 
-    def test_lottery_unaligned_excluded_at_admission(self):
-        self.assertFalse(leg_parity.slip_admission_ok(
+    def test_lottery_unaligned_labelled_not_excluded(self):
+        # Peter, 23 Dec 2026: story disagreement labels the
+        # Lottery leg; sanity fences still decide admission.
+        self.assertTrue(leg_parity.slip_admission_ok(
             "lottery_ticket",
-            self._leg(story_exact_match=False, story_aligned_fallthrough=False)))
+            self._leg(story_exact_match=False,
+                      story_aligned_fallthrough=False,
+                      story_disagrees=True)))
 
     def test_lottery_short_price_excluded_at_admission(self):
         self.assertFalse(leg_parity.slip_admission_ok(
@@ -90,7 +94,7 @@ class TestLotteryRootCauses(unittest.TestCase):
         lot = [c for c in cats if c.get("name") == "lottery_ticket"][0]
         build = lot["build"]
         self.assertTrue(build.get("exclude_thin_data") is True)
-        self.assertFalse(build.get("quota"), "40 is a ceiling, not a quota")
+        self.assertFalse(build.get("quota"), "40 is a target from eligible pool, never padded")
         self.assertTrue(build.get("shortfall_when_short") is True)
         self.assertTrue("thin" in lot["note"].lower())
 

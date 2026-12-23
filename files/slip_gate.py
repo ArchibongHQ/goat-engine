@@ -59,7 +59,7 @@ HANDICAP_FAMILIES = frozenset({
 # general family cap cannot apply (the handicap cap still does).
 FAMILY_CAP_EXEMPT = frozenset({
     "three_odds", "goal_rush", "match_result_10", "halves_10",
-    "corners_10", "clean_sheet"})
+    "corners_10", "clean_sheet", "lottery_ticket"})
 # Rollover guard (Peter, 20 Dec 2026): the 3 odds slip and its
 # Enhanced paired trial mint no code with a thin leg, a padded
 # filler leg, or a final product below the [3.00, 4.00) band.
@@ -147,7 +147,8 @@ def leg_definition_ok(category, leg, cfg=None):
             category in ROLLOVER_GUARD_CATEGORIES:
         # Tier 1 definition: match Over/Under, outcome Over 1.5 only.
         return _leg_market(leg) == "Over/Under" and outcome == "Over 1.5"
-    if family == "corners" and category != "corners_10":
+    if family == "corners" and category not in (
+            "corners_10", "lottery_ticket"):
         return False
     families = build.get("best_line_families")
     if families:
@@ -395,7 +396,8 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                         f"exceeds cap {cap:.0%}")
     handicap_n = sum(1 for leg, _ in pairs if _is_handicap(leg))
     hcap = handicap_cap_for(cfg)
-    if pairs and handicap_n > _max_capped_legs(len(pairs), hcap):
+    if category != "lottery_ticket" and pairs and \
+            handicap_n > _max_capped_legs(len(pairs), hcap):
         violations.append(
             f"handicap cap: {handicap_n}/{len(pairs)} handicap legs "
             f"({handicap_n / len(pairs):.0%}) exceeds cap {hcap:.0%}")
@@ -542,8 +544,8 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     band = _band(category, cfg)
     while kept:
         before = len(kept)
-        while kept and sum(1 for leg, _ in kept
-                           if _is_handicap(leg)) > \
+        while category != "lottery_ticket" and kept and sum(
+                1 for leg, _ in kept if _is_handicap(leg)) > \
                 _max_capped_legs(len(kept), hcap):
             if not _drop_last(_is_handicap, "handicap_cap"):
                 break
@@ -697,7 +699,7 @@ def validate_slip_blocking(category, legs, verdicts_by_id=None, cfg=None):
             violations.append(
                 "slip blocking: %s leg %s blocked (%s)"
                 % (cat, leg.get("eventId"), ", ".join(reasons)))
-        elif cat == "lottery_ticket" and _sb.speculative_labels(
+        elif cat == "lottery_ticket" and _sb.lottery_speculative_labels(
                 v or leg, cfg) and not leg.get("speculative"):
             violations.append(
                 "slip blocking: lottery leg %s is speculative but "

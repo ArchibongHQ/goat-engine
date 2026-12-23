@@ -6,9 +6,10 @@ Wisla analysed 3.10 bound 1.69 drifted past any sane reprice;
 a clean-sheet leg analysed 1.23 conf 37 bound 2.40 was both
 incoherent and drifted; Monaco 1.02 and Al-Ittihad 1.03 sat
 below any useful band. The fence: Lottery admits only odds
-1.10-2.50, confidence at least 50%, story aligned or aligned
-fall-through, lb_ev at least -0.35; quota is a ceiling, ships
-short, never pads, label stays. Bind drift over 25% either way
+1.10-2.50, confidence at least 50% and lb_ev at least -0.35.
+Story disagreement is a speculative label, not a fence
+(Peter, 23 Dec 2026: fill forty eligible fixtures second,
+after 3 odds). Ships short, never pads, label stays. Bind drift over 25% either way
 drops with backfill unless the edge re-evaluated at the bound
 price passes the slip gate. Confidence versus de-vigged implied
 over 25 points quarantines the leg from every slip that day.
@@ -89,15 +90,14 @@ class TestLotteryFenceUnits(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("lottery_odds_out_of_band", reasons)
         self.assertIn("lottery_confidence_below_50", reasons)
-        self.assertIn("lottery_story_unaligned", reasons)
+        self.assertNotIn("lottery_story_unaligned", reasons)
 
     def test_xelaju_3_00_unaligned_rejected(self):
         x = leg("xelaju", "Xelaju", "Opponent", odds=3.00, conf=58.0,
                 implied=31.0, lb_ev=-0.05, aligned=False)
         ok, reasons = parity.lottery_fence(x)
         self.assertFalse(ok)
-        self.assertIn("lottery_odds_out_of_band", reasons)
-        self.assertIn("lottery_story_unaligned", reasons)
+        self.assertEqual(reasons, ["lottery_odds_out_of_band"])
 
     def test_monaco_and_al_ittihad_below_band_rejected(self):
         for name, odds in (("Monaco", 1.02), ("Al-Ittihad", 1.03)):
@@ -145,12 +145,12 @@ class TestLotteryFenceUnits(unittest.TestCase):
             self.assertFalse(ok, reason)
             self.assertIn(reason, reasons)
 
-    def test_missing_story_rejected(self):
-        v = leg()
+    def test_missing_story_is_label_not_fence(self):
+        v = leg(aligned=False)
         del v["story_pick"]
-        ok, reasons = parity.lottery_fence(v)
-        self.assertFalse(ok)
-        self.assertIn("lottery_story_unaligned", reasons)
+        self.assertEqual(parity.lottery_fence(v), (True, []))
+        self.assertIn("story_unaligned",
+                      slip_builder.lottery_speculative_labels(v, CFG))
 
 
 class TestCoherenceQuarantine(unittest.TestCase):
@@ -244,7 +244,7 @@ class TestBuilderAdmission(unittest.TestCase):
         ids = [l["eventId"] for l in lottery["legs"]]
         self.assertEqual(sorted(ids), ["ok0", "ok1", "ok2"])
         notes = " ".join(lottery.get("notes") or [])
-        self.assertIn("books short", notes + str(
+        self.assertIn("pool shortfall", notes + str(
             lottery.get("shortfall") or ""))
         # Label stays: kept legs fail the clean gate, so the face
         # label must be present.

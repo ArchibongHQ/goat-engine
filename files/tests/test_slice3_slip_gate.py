@@ -107,9 +107,14 @@ class TestPostBackfillCaps(unittest.TestCase):
         legs = [leg(f"e{i}", family="team_totals") for i in range(4)] \
             + [leg(f"x{i}", family=f"fam{i}") for i in range(6)]
         rec = slip_gate.validate_post_backfill(
-            "lottery_ticket", legs, requested=10, cfg=CFG)
+            "defensible_10", legs, requested=10, cfg=CFG)
         self.assertFalse(rec["ok"])
         self.assertIn("family cap", "; ".join(rec["violations"]))
+        # Lottery coverage ticket is concentration exempt
+        # (Peter, 23 Dec 2026): same legs, no family cap.
+        rec = slip_gate.validate_post_backfill(
+            "lottery_ticket", legs, requested=10, cfg=CFG)
+        self.assertNotIn("family cap", "; ".join(rec["violations"]))
         themed = [leg(f"m{i}", family="1x2", market="1X2",
                       outcome="Home") for i in range(10)]
         rec = slip_gate.validate_post_backfill(

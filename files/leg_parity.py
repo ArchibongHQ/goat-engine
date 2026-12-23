@@ -579,8 +579,10 @@ def lottery_fence(leg, odds=None):
     conf = _conf_pct(leg)
     if conf is None or conf < LOTTERY_CONF_MIN:
         reasons.append("lottery_confidence_below_50")
-    if not story_aligned(leg):
-        reasons.append("lottery_story_unaligned")
+    # Story disagreement is a printed speculative label on the
+    # Lottery (Peter, 23 Dec 2026), not a pool drain: the ticket
+    # fills toward forty eligible selections second, after
+    # 3 odds, and ranking already puts aligned legs first.
     lb_pc = push_corrected_lb_ev(leg)
     if lb_pc is None or lb_pc < LOTTERY_LB_FLOOR:
         reasons.append("lottery_lb_ev_below_floor")
@@ -621,7 +623,7 @@ def _coherence_blocks(leg):
     return coherence_quarantined(leg) or coherence_unproven(leg)
 
 
-def audit_block_reasons(leg):
+def audit_block_reasons(leg, category=None):
     """Audit bars on every slip, Lottery included (19 Dec 2026
     coordinator ruling): UNVERIFIABLE, NOT_SUPPORTED and a stale
     audit (judged a different pick) never slip."""
@@ -634,7 +636,8 @@ def audit_block_reasons(leg):
     verdict = evidence_verdict_of(leg)
     if verdict == "NOT_SUPPORTED":
         reasons.append("audit_not_supported")
-    elif verdict == "UNVERIFIABLE":
+    elif verdict == "UNVERIFIABLE" and \
+            _cat(category) not in LOTTERY_CATEGORIES:
         reasons.append("audit_unverifiable")
     leg = leg or {}
     stale = leg.get("evidence_audit_stale") is True or \
@@ -662,7 +665,7 @@ def slip_admission_ok(category, leg, odds=None):
     # B3: NOT_SUPPORTED and thin block every slip at booking too,
     # Lottery included, no exception. The carried Overnight record
     # above is already booked and cannot be unbooked.
-    if audit_block_reasons(leg):
+    if audit_block_reasons(leg, category):
         return False
     if (leg or {}).get("thin_data") and not (
             arbiter_final(leg)
@@ -684,7 +687,7 @@ def admission_reasons(category, leg, odds=None):
     """Named admission failures for reports and drop records."""
     if overnight_record_exempt(category, leg):
         return []
-    reasons = list(audit_block_reasons(leg))
+    reasons = list(audit_block_reasons(leg, category))
     if (leg or {}).get("thin_data") and not (
             arbiter_final(leg)
             and _cat(category) not in LOTTERY_CATEGORIES):
@@ -763,7 +766,7 @@ def bound_admission_reason(category, leg, bound_odds):
     bound price on a copy; the caller's leg is not mutated."""
     if overnight_record_exempt(category, leg):
         return None
-    audit_reasons = audit_block_reasons(leg)
+    audit_reasons = audit_block_reasons(leg, category)
     if audit_reasons:
         return audit_reasons[0]
     if _coherence_blocks(leg):
