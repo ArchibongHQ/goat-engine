@@ -314,7 +314,7 @@ Chief Executive Officer may then ship and deploy an allowed repair
 automatically after independent review, exact head gate, tests, and
 health proof, with a Slack notice to Peter. Boundary, money,
 credential, and standing rule work stops and waits for Peter. Agent
-runtime choice remains pending. Task creation defaults off, and no Paperclip
+runtime and model are Paperclip decisions and God Mode names none for connected execution. Task creation defaults off, and no Paperclip
 address or credential is read by this setting.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,

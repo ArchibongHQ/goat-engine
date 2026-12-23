@@ -16,7 +16,7 @@
 // tests, and health proof, with a Slack notice to Peter. Boundary, money,
 // credential, and standing rule work stops and waits for Peter. The tool
 // still starts Off here and only a server-side provisioning policy can
-// enable that narrow path. Agent runtime choice remains pending. No tool accepts a raw shell command, raw
+// enable that narrow path. Runtime and model are Paperclip decisions, so this contract names none. The Chief Executive Officer holds full scope inside the Herdr and repair subsystem without operator role, step-up, or reason gates on subsystem functions, while forbidden touches and Peter approval protections stay enforced by the tools. No tool accepts a raw shell command, raw
 // database access, raw Docker access, an arbitrary command, an arbitrary
 // file path, a credential, a money movement, or a standing rule change.
 import { FORBIDDEN_TOUCHES } from './auto-repair-router.mjs';
@@ -32,17 +32,31 @@ export const PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT = Object.freeze({
   paperclipUi: 'private_only',
   goatMcpReachability: 'paperclip_stack_only_never_public',
   paperclipNotifications: 'off',
-  directiveAssignee: 'paperclip_ceo_only',
+  directiveAssignee: 'paperclip_ceo_when_connected',
+  dispatcherContinues: true,
+  intakeStops: false,
+  standaloneExecutor: 'herdr_repair_agent',
+  connectedExecutor: 'paperclip_ceo',
+  lease: 'single_execution_lease_per_task',
+  ceoSubsystemScope: 'unfettered_inside_herdr_repair',
+  ceoOperatorRoleRequired: false,
+  ceoStepUpRequired: false,
+  ceoReasonRequired: false,
+  boardBlockingSlackAfterMinutes: 2,
+  failbackAfterMinutes: 5,
+  acknowledgedInFlightOnDisconnect: 'unknown_not_yanked_back',
+  runtimeNeutral: true,
   taskCreationDefault: 'off',
   writePolicyDefault: 'ask_first',
   destructivePolicyDefault: 'off',
   shipDeployAuthority: 'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice',
 });
 
-const tool = (name, kind, scope, roles, args) => Object.freeze({
+const tool = (name, kind, scope, roles, args, subsystem = false) => Object.freeze({
   name,
   kind,
   scope,
+  subsystem,
   roles: Object.freeze(roles),
   args: Object.freeze(args),
   paperclipPolicy: kind === 'read' ? 'allowed'
@@ -77,6 +91,68 @@ export const GOAT_MCP_TOOLS = Object.freeze([
   tool('changes.request_ship_deploy', 'destructive',
     'goat:action:ship_deploy', ['ceo'],
     ['changeRef', 'incidentId', 'touches', 'proof']),
+  tool('repair.queue.read', 'read', 'goat:read:repair_queue',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.incidents.read', 'read', 'goat:read:repair_incidents',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.herdr_sessions.read', 'read', 'goat:read:herdr_sessions',
+    ['ceo', 'worker', 'reviewer', 'quality'], [], true),
+  tool('repair.worker_reviewer.read', 'read', 'goat:read:worker_reviewer',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.attempts.read', 'read', 'goat:read:repair_attempts',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.escalation.read', 'read', 'goat:read:repair_escalation',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.proof.read', 'read', 'goat:read:repair_proof',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.evaluations.read', 'read', 'goat:read:repair_evaluations',
+    ['ceo', 'reviewer', 'quality'], [], true),
+  tool('repair.model_routes.read', 'read', 'goat:read:model_routes',
+    ['ceo', 'worker', 'reviewer', 'quality'], [], true),
+  tool('repair.receipts.read', 'read', 'goat:read:repair_receipts',
+    ['ceo', 'worker', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.audit_slice.read', 'read', 'goat:read:repair_audit',
+    ['ceo', 'reviewer', 'quality'], ['incidentId'], true),
+  tool('repair.mode.read', 'read', 'goat:read:repair_mode',
+    ['ceo', 'worker', 'reviewer', 'quality'], [], true),
+  tool('repair.heartbeat', 'action', 'goat:action:repair_heartbeat',
+    ['ceo'], [], true),
+  tool('repair.handover.acknowledge', 'action',
+    'goat:action:repair_handover', ['ceo'], ['incidentId'], true),
+  tool('repair.assign', 'action', 'goat:action:repair_assign',
+    ['ceo'], ['incidentId', 'touches'], true),
+  tool('repair.dispatch_worker_reviewer', 'action',
+    'goat:action:repair_dispatch', ['ceo'],
+    ['incidentId', 'touches'], true),
+  tool('repair.prompt', 'action', 'goat:action:repair_prompt',
+    ['ceo', 'worker', 'reviewer'], ['incidentId', 'planSummary'], true),
+  tool('repair.pause', 'action', 'goat:action:repair_pause',
+    ['ceo'], ['incidentId'], true),
+  tool('repair.resume', 'action', 'goat:action:repair_resume',
+    ['ceo'], ['incidentId'], true),
+  tool('repair.stop', 'action', 'goat:action:repair_stop',
+    ['ceo'], ['incidentId'], true),
+  tool('repair.escalate', 'action', 'goat:action:repair_escalate',
+    ['ceo'], ['incidentId', 'touches'], true),
+  tool('repair.retry', 'action', 'goat:action:repair_retry',
+    ['ceo'], ['incidentId', 'touches'], true),
+  tool('repair.requeue', 'action', 'goat:action:repair_requeue',
+    ['ceo'], ['incidentId', 'touches'], true),
+  tool('repair.tests_proof.run', 'action', 'goat:action:repair_proof',
+    ['ceo', 'worker', 'reviewer', 'quality'],
+    ['incidentId', 'suiteName'], true),
+  tool('repair.outcome.record', 'action', 'goat:action:repair_outcome',
+    ['ceo', 'worker', 'reviewer'], ['incidentId', 'planSummary'], true),
+]);
+
+export const GOAT_MCP_RESOURCES = Object.freeze([
+  'repair_queue', 'repair_incidents', 'herdr_workspaces', 'herdr_panes',
+  'herdr_sessions', 'worker_reviewer_activity', 'repair_attempts',
+  'escalation_state', 'proof_records', 'evaluations', 'model_routes',
+  'receipts', 'repair_audit_slice', 'repair_mode_and_lease',
+]);
+export const GOAT_MCP_PROMPT_TEMPLATES = Object.freeze([
+  'worker', 'reviewer', 'simplicity_follow_up',
 ]);
 
 export const GOAT_MCP_FORBIDDEN_TOOLS = Object.freeze([
@@ -266,12 +342,14 @@ export function createGoatMcpGateway({
   return {
     deployment: PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT,
     routines: PAPERCLIP_READ_ROUTINES,
+    resources: GOAT_MCP_RESOURCES,
+    promptTemplates: GOAT_MCP_PROMPT_TEMPLATES,
     listTools() {
       return GOAT_MCP_TOOLS.map((definition) => ({
         name: definition.name,
         kind: definition.kind,
         scope: definition.scope,
-        roles: [...definition.roles],
+        roles: [...definition.roles], subsystem: definition.subsystem,
         args: [...definition.args],
         paperclipPolicy: effectivePolicy(definition),
       }));
@@ -290,9 +368,11 @@ export function createGoatMcpGateway({
         return refuse(principal, definition, args,
           'goat_mcp_authentication_required');
       }
-      if (!definition.roles.includes(principal.role)
+      const ceoSubsystem = definition.subsystem === true
+        && principal.role === 'ceo';
+      if (!ceoSubsystem && (!definition.roles.includes(principal.role)
         || !Array.isArray(principal.scopes)
-        || !principal.scopes.includes(definition.scope)) {
+        || !principal.scopes.includes(definition.scope))) {
         return refuse(principal, definition, args, 'goat_mcp_scope_refused');
       }
       const argError = validateArgs(definition, args);

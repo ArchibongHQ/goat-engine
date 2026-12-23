@@ -28,26 +28,26 @@ const event = {
   gateResult: 'failed',
 };
 
-test('dispatch driver defaults to none and only named classes opt in', () => {
-  assert.equal(resolveDispatchDriver('presentation'), 'none');
-  assert.equal(resolveDispatchDriver('presentation', {}), 'none');
+test('Paperclip task creation defaults off and only named classes opt in', () => {
+  assert.equal(resolveDispatchDriver('presentation'), 'off');
+  assert.equal(resolveDispatchDriver('presentation', {}), 'off');
   assert.equal(resolveDispatchDriver('presentation', {
-    presentation: 'paperclip', coding: 'herdr',
+    presentation: 'paperclip', coding: 'paperclip',
   }), 'paperclip');
   assert.equal(resolveDispatchDriver('coding', {
     presentation: 'paperclip',
-  }), 'none');
+  }), 'off');
   assert.equal(resolveDispatchDriver('presentation', {
     presentation: 'surprise',
-  }), 'none');
+  }), 'off');
 });
 
-test('default none and forbidden repairs create no Paperclip issue', async () => {
+test('task creation off and forbidden repairs create no Paperclip issue', async () => {
   const client = createFakePaperclipClient();
   const store = createPaperclipMappingStore();
   const held = await dispatchRepairViaPaperclip(event, { client, mappingStore: store });
   assert.equal(held.ok, false);
-  assert.equal(held.stage, 'driver_none');
+  assert.equal(held.stage, 'task_creation_held_seam');
   assert.equal(client.calls.length, 0);
   assert.equal(store.list().length, 0);
 
@@ -145,7 +145,7 @@ test('issue body carries evidence by reference and strips sensitive fields', () 
   assert.equal(issue.triage.owner, 'paperclip_ceo');
   assert.equal('workerRole' in issue, false);
   assert.equal('review' in issue, false);
-  assert.match(issue.description, /Chief Executive Officer only/);
+  assert.match(issue.description, /Chief Executive Officer when connected/);
   assert.match(issue.description, /may ship and deploy an allowed repair automatically/);
   assert.equal('model' in issue, false);
   assert.equal(text.includes('workerKind'), false);
@@ -233,7 +233,7 @@ test('corrupt mapping store blocks dispatch instead of risking a duplicate', asy
 test('injected Paperclip proof covers held, refused, duplicate, and down states', async () => {
   const proof = await injectedPaperclipProof();
   assert.equal(proof.ok, true);
-  assert.equal(proof.defaultDriver, 'none');
+  assert.equal(proof.defaultDriver, 'off');
   assert.equal(proof.issuesCreated, 1);
   assert.equal(proof.forbiddenCreatedIssue, false);
   assert.equal(proof.downState, 'paperclip_unavailable');
@@ -243,8 +243,15 @@ test('server exposes Paperclip as not configured and dispatch held by default', 
   const server = createApp({ env: {
     ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
     herdrClient: {
-      status: async () => ({ ok: false, error: 'missing' }),
-      listAgents: async () => ({ ok: false, error: 'missing' }),
+      status: async () => ({ ok: true, result: { version: 'proof' } }),
+      listAgents: async () => ({ ok: true, result: { agents: [] } }),
+      createWorkspace: async () => ({ ok: true, result: {
+        workspace: { workspace_id: 'w1' },
+        root_pane: { pane_id: 'w1:p1' } } }),
+      splitPane: async () => ({ ok: true, result: {
+        pane: { pane_id: 'w1:p2' } } }),
+      startAgent: async () => ({ ok: true, result: {} }),
+      promptAgent: async () => ({ ok: true, result: {} }),
     },
   } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -263,16 +270,20 @@ test('server exposes Paperclip as not configured and dispatch held by default', 
     const view = await call('/api/agents', { token: operator.body.token });
     assert.equal(view.status, 200);
     assert.equal(view.body.paperclip.state, 'not_configured');
-    assert.equal(view.body.paperclip.defaultDriver, 'none');
+    assert.equal(view.body.paperclip.defaultDriver, 'off');
+    assert.equal(view.body.paperclip.dispatcherContinues, true);
+    assert.equal(view.body.paperclip.intakeStops, false);
+    assert.equal(view.body.paperclip.standaloneExecutor, 'herdr_repair_agent');
     assert.equal(view.body.paperclip.dispatchEnabled, false);
     assert.equal(view.body.paperclip.readOnly, true);
     assert.equal(view.body.paperclip.notifications, 'off');
     assert.equal(view.body.paperclip.deepLinks.tasks, '/companies/goat-company/issues');
-    assert.equal(view.body.paperclip.owners.agentRegistry, 'paperclip');
+    assert.equal(view.body.paperclip.owners.agentRegistry, 'paperclip_internal_connected');
+    assert.equal(view.body.paperclip.owners.dispatcher, 'god_mode_always');
     assert.equal(view.body.paperclip.owners.incidentBoundaries, 'god_mode');
-    assert.equal(view.body.paperclip.owners.bridge, 'translation_only');
+    assert.equal(view.body.paperclip.owners.bridge, 'translation_and_handover_only');
     assert.equal(view.body.paperclip.directiveAssignee,
-      'paperclip_ceo_only');
+      'paperclip_ceo_when_connected');
     assert.deepEqual(view.body.paperclip.deployment
       .sharedPrivateNetworkMembers,
     ['god_mode_server', 'paperclip_server']);
@@ -292,33 +303,38 @@ test('server exposes Paperclip as not configured and dispatch held by default', 
       method: 'POST', token: operator.body.token,
       body: { ...event, reason: 'prove Paperclip stays held' } });
     assert.equal(held.status, 409);
-    assert.equal(held.body.stage, 'driver_none');
-    const herdrHeld = await call('/api/agents/dispatch-repair', {
+    assert.equal(held.body.stage, 'task_creation_held_seam');
+    const herdrDispatched = await call('/api/agents/dispatch-repair', {
       method: 'POST', token: operator.body.token,
-      body: { ...event, reason: 'prove Herdr dispatch retired held' } });
-    assert.equal(herdrHeld.status, 409);
-    assert.equal(herdrHeld.body.stage, 'retired_flag_off');
-    const promptHeld = await call('/api/agents/prompt', {
+      body: { ...event, task: 'Fix the joining fault.',
+        reason: 'prove standalone Herdr dispatch remains' } });
+    assert.equal(herdrDispatched.status, 200,
+      JSON.stringify(herdrDispatched.body));
+    assert.equal(herdrDispatched.body.stage, 'dispatched');
+    const prompted = await call('/api/agents/prompt', {
       method: 'POST', token: operator.body.token,
       body: { target: 'worker-proof', text: 'hello',
-        reason: 'prove Herdr prompt retired held' } });
-    assert.equal(promptHeld.status, 409);
-    assert.equal(promptHeld.body.stage, 'retired_flag_off');
+        reason: 'prove standalone Herdr prompt remains' } });
+    assert.equal(prompted.status, 200, JSON.stringify(prompted.body));
+    assert.equal(prompted.body.ok, true);
   } finally {
     server.close();
   }
 });
 
 
-test('one owner per function and sync back carries freshness without task text', async () => {
-  assert.equal(PAPERCLIP_FUNCTION_OWNERS.agentRegistry, 'paperclip');
-  assert.equal(PAPERCLIP_FUNCTION_OWNERS.taskAssignment, 'paperclip');
-  assert.equal(PAPERCLIP_FUNCTION_OWNERS.modelChoice, 'paperclip');
-  assert.equal(PAPERCLIP_FUNCTION_OWNERS.agentBudgets, 'paperclip');
+test('dual-mode owners and sync back carries freshness without task text', async () => {
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.agentRegistry, 'paperclip_internal_connected');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.taskAssignment, 'paperclip_ceo_connected');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.modelChoice, 'paperclip_decision_connected');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.agentBudgets, 'paperclip_decision_connected');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.dispatcher, 'god_mode_always');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.standaloneRepair, 'herdr_repair_agent');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.connectedRepair, 'paperclip_ceo');
   assert.equal(PAPERCLIP_FUNCTION_OWNERS.incidentBoundaries, 'god_mode');
   assert.equal(PAPERCLIP_FUNCTION_OWNERS.operatorAlerts, 'god_mode_slack');
   assert.equal(PAPERCLIP_FUNCTION_OWNERS.paperclipNotifications, 'off');
-  assert.equal(PAPERCLIP_FUNCTION_OWNERS.bridge, 'translation_only');
+  assert.equal(PAPERCLIP_FUNCTION_OWNERS.bridge, 'translation_and_handover_only');
 
   const store = createPaperclipMappingStore();
   const client = createFakePaperclipClient();

@@ -1461,7 +1461,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       sweepIncidents().catch(() => {});
     }, incidentSweepMs);
     timer.unref?.();
-  }  const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
+  }
   // A written reason is text a person typed: no coercion of objects,
   // arrays, numbers or booleans, and zero-width format characters alone
   // are blank. Same rule the liveproof guard enforces, so the direct
@@ -2673,13 +2673,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
           permission: 'agents:operate', reason: body.reason,
           mutation: true }); if (!session) return;
-        if (env.herdrDispatchEnabled !== true) {
-          audit(session, 'agents.herdr_dispatch_retired_held',
-            String(body.target || body.trigger || 'agents'), body.reason,
-            { stage: 'retired_flag_off' });
-          return json(res, 409, { ok: false,
-            error: 'herdr_dispatch_retired_held', stage: 'retired_flag_off' });
-        }
         const result = await dispatchRepairViaHerdr(body, {
           client: herdrClient, cwd: env.HERDR_WORKSPACE_CWD || null,
           now: now().getTime(),
@@ -2732,13 +2725,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
           permission: 'agents:operate', reason: body.reason,
           mutation: true }); if (!session) return;
-        if (env.herdrDispatchEnabled !== true) {
-          audit(session, 'agents.herdr_prompt_retired_held',
-            String(body.target || 'agents'), body.reason,
-            { stage: 'retired_flag_off' });
-          return json(res, 409, { ok: false,
-            error: 'herdr_prompt_retired_held', stage: 'retired_flag_off' });
-        }
         const target = String(body.target || '').trim();
         const text = body.simplicityOnly
           ? PROMPT_TEMPLATES.simplicity

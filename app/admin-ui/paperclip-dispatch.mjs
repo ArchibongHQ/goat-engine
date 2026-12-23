@@ -1,62 +1,75 @@
-// Paperclip dispatch adapter for God Mode, built before the server exists.
+// Paperclip seam for God Mode dual-mode repair. Seam only until Peter
+// answers the fake-build timing question and provisioning proof passes.
 //
-// Paperclip is not set up yet. One virtual private server will host
-// isolated Docker stacks with separate networks, volumes, databases,
-// environment, secrets, resource limits, and domains. One shared private
-// network joins only the God Mode server and the Paperclip server. No
-// client stack joins it, no stack reaches another database, the Paperclip
-// interface stays private, and the GOAT Model Context Protocol endpoint is
-// reachable only from the Paperclip stack, never publicly. Hosting,
-// purchase, and agent runtime stay Peter's decisions, and Codex and
-// OpenCode stay uninstalled.
+// One server will host isolated Docker stacks with separate networks,
+// volumes, databases, environment, secrets, resource limits, and domains.
+// One shared private network joins only the God Mode server and the
+// Paperclip server. No client stack joins it, no stack reaches another
+// database, the Paperclip interface stays private, and the GOAT Model
+// Context Protocol endpoint is reachable only from the Paperclip stack,
+// never publicly. Runtime, model, adapter, org chart, budgets, and
+// routines inside Paperclip are Paperclip decisions. God Mode names none
+// of them for connected execution.
 //
-// This module therefore ships inert. The driver defaults to none for every
-// task class. No public address is accepted. No credential is read from the
-// environment, stored, logged, returned, or placed in an issue body. A real
-// client can only be injected server side after provisioning, secure capture,
-// read-only sync proof, and then single-class dispatch proof, in that order.
+// Herdr and repair remain as built. The dispatcher never stops detecting,
+// queueing, and forming tasks. Standalone, the repair agent executes
+// itself. Connected, the dispatcher keeps passing each task and defined
+// function to the Paperclip Chief Executive Officer to execute and manage,
+// task by task with acknowledgement and one execution lease per task.
+// The Chief Executive Officer is unfettered inside Herdr and repair,
+// without operator role, step-up, or reason gates on subsystem functions.
+// The tools still refuse forbidden touches and stop boundary, money,
+// credential, and standing rule matters for Peter. Board-blocking silence
+// escalates on Slack at two minutes, new and unacknowledged work fails
+// back after five minutes without heartbeat, and acknowledged in-flight
+// work reads unknown. Peter can force either mode.
 //
-// God Mode and the backend maintain status as built. No repair or fix on
-// the GOAT backend is driven by GOAT's own agents. Every notification,
-// task, and directive goes idempotently to the Paperclip Chief Executive
-// Officer only. The Chief Executive Officer triages and delegates inside
-// Paperclip and may direct backend changes through the narrow Model
-// Context Protocol contract. Peter decided the Chief Executive Officer
-// may ship and deploy an allowed repair automatically after independent
-// review, exact head gate, tests, and health proof, with a Slack notice
-// to Peter. Boundary, money, credential, and standing rule work stops
-// and waits for Peter. Write tools still start Ask first or Off until
-// provisioning policy is set, and agent runtime choice remains pending. One incident gets one
-// Paperclip issue, even across retries and restarts.
+// Task creation defaults off for every class. No public address is
+// accepted. No credential is read, stored, logged, returned, or placed in
+// a task body. A real client can only be injected server side after
+// provisioning, secure capture, read-only sync proof, and then
+// single-class dispatch proof, in that order. One incident gets one
+// Paperclip task, even across retries and restarts.
 import { classifyRepair, FORBIDDEN_TOUCHES } from './auto-repair-router.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { SLIM_AGENT_INSTRUCTIONS } from './herdr-agents.mjs';
 import { PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT } from './goat-mcp-policy.mjs';
 
-export const DISPATCH_DRIVERS = Object.freeze(['none', 'herdr', 'paperclip']);
-export const PAPERCLIP_DEFAULT_DRIVER = 'none';
+// Task creation opt-in only. Standalone execution is the repair agent
+// itself, never a held driver. Connected execution passes to the Chief
+// Executive Officer. No class creates a Paperclip task by default.
+export const DISPATCH_DRIVERS = Object.freeze(['off', 'paperclip']);
+export const PAPERCLIP_DEFAULT_DRIVER = 'off';
 
-// One owner for every function. The bridge translates only. It is not a
-// second task board, dispatcher, agent registry, model router, or budget.
+// Dual-mode ownership. Paperclip owns its internal registry, org chart,
+// assignment, runtime, model, budgets, and routines when connected.
+// Standalone Herdr surfaces remain God Mode surfaces as built. The
+// dispatcher always belongs to God Mode and never stops.
 export const PAPERCLIP_FUNCTION_OWNERS = Object.freeze({
-  agentRegistry: 'paperclip',
-  orgChart: 'paperclip',
-  taskAssignment: 'paperclip',
-  agentWakeAndRun: 'paperclip',
-  workerReviewerPairing: 'paperclip',
-  modelChoice: 'paperclip',
-  agentBudgets: 'paperclip',
-  agentRoutines: 'paperclip',
-  taskReviewAndClosure: 'paperclip',
+  dispatcher: 'god_mode_always',
+  repairExecution: 'dual_mode_single_lease',
+  standaloneRepair: 'herdr_repair_agent',
+  connectedRepair: 'paperclip_ceo',
+  herdrDispatchBoard: 'god_mode_herdr_standalone_exposed_to_ceo_connected',
+  workerReviewerPairing: 'god_mode_herdr_standalone_paperclip_internal_connected',
+  modelRoutes: 'god_mode_standalone_paperclip_decision_connected',
+  agentRegistry: 'paperclip_internal_connected',
+  orgChart: 'paperclip_internal_connected',
+  taskAssignment: 'paperclip_ceo_connected',
+  agentWakeAndRun: 'paperclip_internal_connected',
+  modelChoice: 'paperclip_decision_connected',
+  agentBudgets: 'paperclip_decision_connected',
+  agentRoutines: 'paperclip_decision_connected',
+  taskReviewAndClosure: 'paperclip_ceo_connected',
   incidentDetection: 'god_mode',
   incidentBoundaries: 'god_mode',
-  boundaryApproval: 'god_mode',
+  boundaryApproval: 'peter',
   productAccessAndPrivacy: 'god_mode',
   operatorAlerts: 'god_mode_slack',
   paperclipNotifications: 'off',
   incidentClosure: 'god_mode',
   evaluations: 'god_mode',
-  bridge: 'translation_only',
+  bridge: 'translation_and_handover_only',
 });
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
@@ -455,7 +468,7 @@ export function buildPaperclipIssue(event = {}, {
     .includes(event.directiveKind) ? event.directiveKind : 'incident';
   const lines = [
     'God Mode ' + directiveKind + ' reference: ' + incidentId,
-    'Assignee: Paperclip Chief Executive Officer only. Triage and delegate '
+    'Assignee: Paperclip Chief Executive Officer when connected. Triage and delegate '
       + 'inside Paperclip. God Mode assigns no worker directly.',
     'God Mode evidence path: /operations/incidents/' + incidentId,
     'Trigger: ' + trigger,
@@ -528,7 +541,13 @@ export function buildPaperclipStatus({
     readOnly: true,
     source: 'paperclip',
     notifications: 'off',
-    directiveAssignee: 'paperclip_ceo_only',
+    directiveAssignee: 'paperclip_ceo_when_connected',
+    dispatcherContinues: true,
+    intakeStops: false,
+    standaloneExecutor: 'herdr_repair_agent',
+    connectedExecutor: 'paperclip_ceo',
+    lease: 'single_execution_lease_per_task',
+    taskCreationDefault: 'off',
     deployment: PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT,
     goatMcp: {
       reachability: 'paperclip_stack_only_never_public',
@@ -554,7 +573,7 @@ export function buildPaperclipStatus({
     lastSyncAt: Number.isFinite(syncMs)
       ? new Date(syncMs).toISOString() : null,
     note: !configured
-      ? 'Paperclip is not set up yet. Dispatch defaults to none.'
+      ? 'Paperclip is not set up yet. Standalone Herdr repair executes itself and Paperclip task creation defaults off.'
       : state === 'available'
         ? 'Read-only Paperclip sync is fresh. Dispatch still needs its own proof.'
         : 'Paperclip state is unknown or stale, never healthy by assumption.',
@@ -587,7 +606,7 @@ export async function dispatchRepairViaPaperclip(event = {}, {
   if (driver !== 'paperclip') {
     audit('agents.paperclip_dispatch_held', { driver, taskClass });
     return { ok: false, driver, assignment,
-      stage: driver === 'herdr' ? 'driver_herdr' : 'driver_none',
+      stage: 'task_creation_held_seam',
       error: 'paperclip_dispatch_not_enabled' };
   }
   if (!assignment.ok) {
@@ -763,7 +782,7 @@ export async function injectedPaperclipProof() {
   const issuesCreated = client.calls
     .filter((call) => call.method === 'createIssue').length;
   return {
-    ok: held.stage === 'driver_none'
+    ok: held.stage === 'task_creation_held_seam'
       && dispatched.ok && duplicate.stage === 'duplicate_refused'
       && !refused.ok && issuesCreated === 1
       && down.error === 'paperclip_unavailable',

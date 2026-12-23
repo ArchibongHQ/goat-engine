@@ -6,6 +6,8 @@ import {
   GOAT_MCP_TOOLS,
   PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT,
   PAPERCLIP_READ_ROUTINES,
+  GOAT_MCP_PROMPT_TEMPLATES,
+  GOAT_MCP_RESOURCES,
 } from '../goat-mcp-policy.mjs';
 
 const principal = (role, scopes) => ({
@@ -27,8 +29,17 @@ test('deployment contract isolates stacks and keeps Paperclip private', () => {
   assert.equal(contract.paperclipUi, 'private_only');
   assert.equal(contract.goatMcpReachability,
     'paperclip_stack_only_never_public');
-  assert.equal(contract.directiveAssignee, 'paperclip_ceo_only');
+  assert.equal(contract.directiveAssignee, 'paperclip_ceo_when_connected');
   assert.equal(contract.taskCreationDefault, 'off');
+  assert.equal(contract.dispatcherContinues, true);
+  assert.equal(contract.intakeStops, false);
+  assert.equal(contract.ceoSubsystemScope, 'unfettered_inside_herdr_repair');
+  assert.equal(contract.ceoOperatorRoleRequired, false);
+  assert.equal(contract.ceoStepUpRequired, false);
+  assert.equal(contract.ceoReasonRequired, false);
+  assert.equal(contract.boardBlockingSlackAfterMinutes, 2);
+  assert.equal(contract.failbackAfterMinutes, 5);
+  assert.equal(contract.runtimeNeutral, true);
   assert.equal(contract.writePolicyDefault, 'ask_first');
   assert.equal(contract.destructivePolicyDefault, 'off');
   assert.equal(contract.shipDeployAuthority, 'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice');
@@ -262,4 +273,44 @@ test('routines are read only, report anomalies to the CEO, and duplicate nothing
     assert.ok(routine.tools.every((name) => readTools.has(name)),
       routine.name);
   }
+});
+
+
+test('Herdr repair subsystem is exposed wholly to CEO with tool protections', async () => {
+  for (const resource of ['repair_queue', 'herdr_workspaces', 'herdr_panes',
+    'worker_reviewer_activity', 'repair_attempts', 'escalation_state',
+    'proof_records', 'evaluations', 'model_routes', 'receipts',
+    'repair_audit_slice', 'repair_mode_and_lease']) {
+    assert.ok(GOAT_MCP_RESOURCES.includes(resource), resource);
+  }
+  assert.deepEqual(GOAT_MCP_PROMPT_TEMPLATES,
+    ['worker', 'reviewer', 'simplicity_follow_up']);
+  const names = GOAT_MCP_TOOLS.filter((item) => item.subsystem)
+    .map((item) => item.name);
+  for (const name of ['repair.queue.read', 'repair.herdr_sessions.read',
+    'repair.worker_reviewer.read', 'repair.handover.acknowledge',
+    'repair.dispatch_worker_reviewer', 'repair.prompt', 'repair.pause',
+    'repair.resume', 'repair.stop', 'repair.escalate', 'repair.retry',
+    'repair.requeue', 'repair.tests_proof.run', 'repair.outcome.record']) {
+    assert.ok(names.includes(name), name);
+  }
+  let calls = 0;
+  const gateway = createGoatMcpGateway({ handlers: {
+    'repair.queue.read': async () => { calls += 1; return { queue: [] }; },
+    'repair.assign': async () => { calls += 1; return { assigned: true }; },
+  } });
+  // CEO needs no scope list inside the subsystem. Authentication, policy,
+  // argument checks, and forbidden touches still apply.
+  const bareCeo = { authenticated: true, role: 'ceo', scopes: [],
+    agentId: 'ceo-agent', taskId: 'task-1' };
+  const read = await gateway.call({ principal: bareCeo,
+    tool: 'repair.queue.read', args: { incidentId: 'incident-1' } });
+  assert.equal(read.ok, true);
+  const forbidden = await gateway.call({ principal: bareCeo,
+    tool: 'repair.assign',
+    args: { incidentId: 'incident-1', touches: ['oracle_code'] },
+    approval: { approvalId: 'approval-1', approvedByRole: 'ceo' } });
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.error, 'goat_mcp_forbidden_touch');
+  assert.equal(calls, 1);
 });
