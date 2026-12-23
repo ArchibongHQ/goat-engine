@@ -69,7 +69,7 @@ class ManifestEntrypoints(unittest.TestCase):
                      "early_integrity_shadow.py",
                      "book_early_slips.py",
                      "closing_sweep_state.py",
-                     "backup_to_r2.py",
+                     "backup_to_r2.py", "backup_worker.js",
                      "backup_to_dropbox.py"):
             self.assertIn(name, names)
 
