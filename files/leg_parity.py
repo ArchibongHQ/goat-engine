@@ -535,6 +535,15 @@ def story_aligned(leg):
     to the recorded flags, never to aligned-by-default."""
     if not isinstance(leg, dict):
         return False
+    # Slip legs strip the story_fallthrough record, so the
+    # recomputed definition cannot see a chosen fall-through.
+    # The recorded aligned fall-through flag with no story
+    # disagreement is the proof that travelled with the leg.
+    # Without this, a story aligned lottery leg false failed
+    # parity on the 23 Dec 2026 board.
+    if leg.get("story_aligned_fallthrough") is True and \
+            leg.get("story_disagrees") is False:
+        return True
     try:
         import story_gate
         return bool(story_gate.is_aligned(leg))
