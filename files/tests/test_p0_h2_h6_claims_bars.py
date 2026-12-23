@@ -21,9 +21,14 @@ class TestH2(unittest.TestCase):
 
     def test_counts(self):
         items = cc.load()["items"]
-        self.assertEqual(sum(i["class"] == "HARD" for i in items), 21)
+        # 22 HARD: postbook-quality joined on 23 Dec 2026 as the
+        # approved hard gate on the booked board before delivery.
+        self.assertEqual(sum(i["class"] == "HARD" for i in items), 22)
+        by_id = {i["id"]: i for i in items}
+        self.assertEqual(by_id["postbook-quality"]["class"], "HARD")
+        self.assertTrue(by_id["postbook-quality"]["blocking"])
         # 12 SOFT: +paired-feed-recorded (14 Dec harm-feed wiring,
-        # non-blocking WARN; HARD count unchanged at 21)
+        # non-blocking WARN)
         self.assertEqual(sum(i["class"] == "SOFT" for i in items), 12)
 
     def test_silent_reclassification_detected(self):
