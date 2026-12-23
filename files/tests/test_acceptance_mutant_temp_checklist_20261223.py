@@ -316,6 +316,16 @@ class SuiteGateDirTest(unittest.TestCase):
                     acceptance.suite_gate_dir(live), live)
 
 
+class StepTimeoutTest(unittest.TestCase):
+    def test_checklist_and_validator_caps_cover_load(self):
+        # Live proof 23 Dec 2026: checklist counts were 20 PASS,
+        # 10 WARN, 3 N/A, but the step timed out at 300s under box
+        # load over 12. Caps must cover contended runs and stay
+        # fail-closed.
+        self.assertGreaterEqual(acceptance.CHECKLIST_TIMEOUT_S, 900)
+        self.assertGreaterEqual(acceptance.VALIDATOR_TIMEOUT_S, 600)
+
+
 class ManifestSyncTest(unittest.TestCase):
     def test_acceptance_is_in_gate_manifest(self):
         # acceptance.py is executed, not imported, so it sat outside
