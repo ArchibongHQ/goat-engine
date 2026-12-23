@@ -265,6 +265,25 @@ boot and every change is written back atomically, so those records
 survive a restart. Leave it unset for in-memory only. A corrupt or
 wrong-shaped records file is named in health instead of silently
 resetting the records.
+ADMIN_INCIDENT_QUEUE_PATH is optional: set it to a private file
+path and the incident auto-caller queue survives restart, so a
+detected break is never lost or dispatched twice after a crash.
+Leave it unset and the queue sits beside ADMIN_RECORDS_PATH when
+that is set, otherwise in memory only. A corrupt queue file blocks
+queue mutation and is named in health. ADMIN_INCIDENT_SWEEP_MS is
+optional: set it to the detector sweep interval in milliseconds
+and the auto-caller sweeps joined operations records on that timer
+with no operator call. Leave it unset or zero for manual sweep
+only. GOAT_PREFLIGHT_PATH is optional: it points at the board
+preflight record, and a record reading not ok raises a preflight
+incident. GOAT_SEQUENCER_HEARTBEAT_PATH is optional: it points at
+the board sequencer heartbeat file, and a heartbeat older than
+fifteen minutes raises a sequencer death incident.
+GOAT_PUBLIC_HEALTH_URL is optional: the auto-caller probes that
+loopback health address each sweep and raises a health port
+incident when it does not answer. GOAT_PUBLIC_HEALTH_PORT names
+the port in that incident and defaults to 8788. None of these is
+a secret, and none belongs in the public compose file.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.

@@ -57,7 +57,7 @@ run_admin() {
   if [ -z "${ADMIN_UI_LOCAL_PASSWORD_HASH:-}" ] && [ -z "${ADMIN_UI_LOCAL_PASSWORD:-}" ] && [ ! -f "$hash_file" ]; then
     echo "[supervisor] admin first-run setup mode: open http://127.0.0.1:${ADMIN_PORT:-8789} and set the admin password"
   fi
-  run_bounded admin env ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" ADMIN_CONTROLS_PATH="${ADMIN_CONTROLS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/controls.json}" ADMIN_RECORDS_PATH="${ADMIN_RECORDS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/records.json}" ADMIN_ACCESS_PATH="${ADMIN_ACCESS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/access.json}" PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
+  run_bounded admin env ADMIN_AUDIT_LOG_PATH="${ADMIN_AUDIT_LOG_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/audit.jsonl}" ADMIN_CONTROLS_PATH="${ADMIN_CONTROLS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/controls.json}" ADMIN_RECORDS_PATH="${ADMIN_RECORDS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/records.json}" ADMIN_ACCESS_PATH="${ADMIN_ACCESS_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/access.json}" ADMIN_INCIDENT_QUEUE_PATH="${ADMIN_INCIDENT_QUEUE_PATH:-${GOAT_ADMIN_STATE_DIR:-$HOME/.local/state/goat-admin}/incident-queue.json}" ADMIN_INCIDENT_SWEEP_MS="${ADMIN_INCIDENT_SWEEP_MS:-60000}" GOAT_PUBLIC_HEALTH_URL="${GOAT_PUBLIC_HEALTH_URL:-http://127.0.0.1:${PORT:-8788}/health}" PORT="${ADMIN_PORT:-8789}" node app/admin-ui/server.mjs
 }
 
 run_app &

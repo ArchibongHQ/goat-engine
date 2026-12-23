@@ -378,6 +378,33 @@ ready only after targeted tests pass, it joins the serial queue in
 named order, it merges only on an exact head gate pass, and failed
 tests roll it back.
 
+Detection is automatic. The incident auto-caller sweeps the joined
+operations records on a timer and raises withheld board, preflight
+failure, health port failure, sequencer death, gate failure, booking
+journal mismatch, missing delivery receipt, coverage collapse, vendor
+error spike, model cap or timeout, and scoring anomaly into one
+durable serial queue with trigger, target, task, touches, severity,
+and evidence references. No operator call is needed. Duplicate
+detector firings, retries, and restarts produce one task under one
+execution lease. A forbidden touch refuses before dispatch and waits
+for Peter. Every raise, queueing, refusal, dispatch, handover, and
+outcome writes an audit entry, and Slack is the only alert channel.
+
+The dispatcher never stops. Standalone, it passes each formed task
+to the Herdr worker and reviewer build as built. Connected, it keeps
+passing formed tasks to the Paperclip Chief Executive Officer to
+execute and manage, with full scope inside the Herdr and repair
+subsystem and the forbidden touch and Peter approval protections
+still enforced by the tools. The handover seam is prepared only
+until the interface scope is approved and Paperclip is provisioned,
+so connected mode without an approved seam queues honestly by name
+and never fakes a handover. On disconnect, new and unacknowledged
+tasks fail back to standalone execution after five minutes without
+heartbeat, board blocking tasks escalate to Peter on Slack at two
+minutes, and acknowledged in-flight tasks read unknown rather than
+being yanked back mid-flight. Agent runtime choice belongs to
+Paperclip, so God Mode stays runtime neutral.
+
 ## Agents and APIs section
 
 The dedicated Agents and APIs section is managed by Herdr. Herdr keeps real worker and reviewer agent terminals in its background server, reports whether each agent is working, blocked, done, idle, or unknown, and exposes a command line interface and a local socket application programming interface over the same control surface. The dashboard server calls the Herdr command line program with argument arrays and no shell, after role based access checks, and writes an audit entry for every view and action. The local Herdr socket is never exposed by the dashboard.

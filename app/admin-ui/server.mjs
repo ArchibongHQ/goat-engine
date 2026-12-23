@@ -20,7 +20,7 @@
 // admin never reads a smaller exclusion count than the truth.
 import { createServer } from 'node:http';
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
+  existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -46,6 +46,9 @@ import {
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
 import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
+import {
+  createIncidentDispatcher, createIncidentQueueStore,
+} from './incident-auto-caller.mjs';
 import { buildEvaluations, loadEvaluationRecords, regressionGate, injectedRegressionProof } from './evaluations.mjs';
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
@@ -268,6 +271,10 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/operations/personal-record', minRole: 'support', permission: 'support:operate' },
   { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true, permission: 'operations:export' },
   { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator', permission: 'operations:operate' },
+  { method: 'GET', path: '/api/operations/auto-repair-proof', minRole: 'operator', permission: 'operations:operate' },
+  { method: 'POST', path: '/api/operations/auto-repair', minRole: 'operator', stepUp: true, permission: 'operations:operate' },
+  { method: 'GET', path: '/api/operations/incident-queue', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'POST', path: '/api/operations/incident-sweep', minRole: 'operator', stepUp: true, permission: 'operations:operate' },
   { method: 'GET', path: '/api/agents', minRole: 'operator', permission: 'agents:view' },
   { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator', permission: 'agents:view' },
   { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
@@ -1250,6 +1257,139 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     binary: env.HERDR_BIN || 'herdr',
     session: env.HERDR_SESSION || null, timeoutMs: 8000 });
   const agentDispatchBoard = [];
+  // Incident auto-caller. Detectors sweep the joined operations
+  // records and raise breaks into one durable serial queue with
+  // no operator call. The dispatcher never stops: standalone it
+  // passes tasks to the Herdr worker and reviewer build as built,
+  // connected it passes formed tasks to the Paperclip Chief
+  // Executive Officer through the handover seam. The seam stays
+  // unapproved until Peter answers the interface scope question,
+  // so no handover function is injected here and connected mode
+  // would queue honestly by name. Slack is the only alert channel
+  // and sound stays section scoped through the router.
+  const incidentQueuePath = env.ADMIN_INCIDENT_QUEUE_PATH
+    || (recordsPath ? join(dirname(recordsPath), 'incident-queue.json') : null);
+  const incidentDispatcher = createIncidentDispatcher({
+    store: createIncidentQueueStore({ path: incidentQueuePath,
+      now: () => now().getTime() }),
+    auditStore: auditLog,
+    herdrClient,
+    paperclipHandover: env.paperclipHandover || null,
+    mode: env.paperclipHandover ? 'paperclip_connected' : 'standalone',
+    cwd: env.HERDR_WORKSPACE_CWD || null,
+    now: () => now().getTime(),
+    notify: async (note) => {
+      if (!effectiveRestrictions(godModeRestrictions, now().getTime())
+        .alert_routing.enabled) return;
+      await notificationRouter.route({ severity: note.severity,
+        source: 'incident-auto-caller', section: 'agents',
+        soundUsers: soundAllowlist('agents') });
+      try { persistAccess(); } catch { /* named in health */ }
+    },
+  });
+  const incidentSnapshot = async () => {
+    if (env.incidentSnapshot) return env.incidentSnapshot;
+    const operations = buildOperations({
+      dailyRunsDir: defaultDailyRunsDir(env), now: now().getTime(),
+      deliveryLedgerPath: env.GOAT_DELIVERY_LEDGER_PATH || null,
+      backupManifestPath: env.GOAT_BACKUP_MANIFEST_PATH || null,
+      injected: { modelReceipts: env.modelReceipts || [] } });
+    const run = operations.runs[0] || null;
+    const stageOf = (name) => run?.stages.find((x) => x.name === name) || null;
+    const release = stageOf('release_gate');
+    const booking = stageOf('booking');
+    const deliveryStage = stageOf('delivery');
+    const identity = stageOf('identity_matching');
+    const acquisition = stageOf('acquisition');
+    const accuracy = stageOf('scoring')?.detail?.accuracy || null;
+    const deadSources = identity?.detail?.deadSources || [];
+    const snapshot = {};
+    if (run?.withheld?.open) {
+      snapshot.withheld = { open: true, date: run.date,
+        causes: run.withheld.causes, ref: `withheld_${run.date}.json` };
+    } else if (release?.state === 'failed') {
+      snapshot.gate = { passed: false,
+        failedChecks: release.detail?.failingChecks?.length
+          ? release.detail.failingChecks : ['release_gate'],
+        ref: 'checklist.json' };
+    }
+    if ((booking?.detail?.failures || 0) > 0) {
+      snapshot.bookingJournal = { mismatch: true, ref: 'booking-journal' };
+    }
+    if ((deliveryStage?.detail?.failures || 0) > 0) {
+      snapshot.delivery = {
+        expected: (deliveryStage.detail.receipts || 0)
+          + deliveryStage.detail.failures,
+        receipts: deliveryStage.detail.receipts || 0,
+        missingRefs: ['delivery-ledger'] };
+    }
+    if (deadSources.length) {
+      snapshot.vendor = { errors: deadSources.length, threshold: 0,
+        name: 'data-sources', ref: 'producer_health.json' };
+    }
+    const oddsShare = acquisition?.detail?.oddsPresentShare;
+    if (typeof oddsShare === 'number' && oddsShare < 0.25) {
+      snapshot.coverage = { share: oddsShare, floor: 0.25,
+        ref: 'coverage.json' };
+    }
+    const capped = (env.modelReceipts || []).some((r) =>
+      /cap|timeout/i.test(String(r?.fallbackReason || r?.error || '')));
+    if (capped) snapshot.model = { capped: true, ref: 'model-receipts' };
+    if (accuracy && (accuracy.decidedLegs || 0) >= 20
+      && typeof accuracy.hitRate === 'number'
+      && typeof accuracy.claimedConfidence === 'number') {
+      const norm = (v) => (v > 1 ? v / 100 : v);
+      if (norm(accuracy.hitRate) < norm(accuracy.claimedConfidence) - 0.25) {
+        snapshot.scoring = { anomaly: true,
+          detail: 'hit rate far below claimed confidence on settled legs',
+          ref: 'scoring-artifact' };
+      }
+    }
+    if (env.GOAT_PREFLIGHT_PATH && existsSync(env.GOAT_PREFLIGHT_PATH)) {
+      try {
+        const preflight = JSON.parse(
+          readFileSync(env.GOAT_PREFLIGHT_PATH, 'utf8'));
+        if (preflight && preflight.ok === false) {
+          snapshot.preflight = { ok: false, ref: 'preflight-record' };
+        }
+      } catch { snapshot.preflight = { ok: false, ref: 'preflight-record' }; }
+    }
+    if (env.GOAT_SEQUENCER_HEARTBEAT_PATH) {
+      let alive = false;
+      try {
+        alive = now().getTime()
+          - statSync(env.GOAT_SEQUENCER_HEARTBEAT_PATH).mtimeMs < 15 * 60000;
+      } catch { alive = false; }
+      if (!alive) {
+        snapshot.sequencer = { alive: false, ref: 'sequencer-heartbeat' };
+      }
+    }
+    if (env.GOAT_PUBLIC_HEALTH_URL) {
+      let ok = false;
+      try {
+        const probe = await fetch(env.GOAT_PUBLIC_HEALTH_URL,
+          { signal: AbortSignal.timeout(3000) });
+        ok = probe.ok;
+      } catch { ok = false; }
+      snapshot.healthPorts = [{ port: env.GOAT_PUBLIC_HEALTH_PORT || 8788,
+        ok, ref: 'public-health' }];
+    }
+    return snapshot;
+  };
+  const sweepIncidents = async () => {
+    const snapshot = await incidentSnapshot();
+    const result = await incidentDispatcher.sweep(snapshot);
+    await incidentDispatcher.tick();
+    return result;
+  };
+  const incidentSweepMs = Number(env.ADMIN_INCIDENT_SWEEP_MS) || 0;
+  if (incidentSweepMs > 0) {
+    incidentDispatcher.recover().catch(() => {});
+    const timer = setInterval(() => {
+      sweepIncidents().catch(() => {});
+    }, incidentSweepMs);
+    timer.unref?.();
+  }
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
@@ -1812,6 +1952,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           recordsStore: recordsStatus, accessStore: accessStatus,
           auditStore: auditRetention,
           buildId, counts: counts(),
+          incidentQueue: { store: incidentDispatcher.storeStatus(),
+            mode: incidentDispatcher.mode(),
+            open: incidentDispatcher.queue()
+              .filter((i) => !['done', 'failed', 'refused']
+                .includes(i.state)).length },
         });
       }
 
@@ -2248,8 +2393,49 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             model: assignment.model || null, checker: assignment.checker || null,
             needsPeterApproval: Boolean(assignment.needsPeterApproval),
             refusedTouch: assignment.refusedTouch || null });
-        if (!assignment.ok) return json(res, 403, { ok: false, assignment });
-        return json(res, 200, { ok: true, assignment });
+        const raised = await incidentDispatcher.raise({
+          trigger: body.trigger, target: body.target || body.trigger,
+          task: body.task || `Manual repair request: ${body.trigger}`,
+          touches: Array.isArray(body.touches) ? body.touches : [],
+          action: body.action || null,
+          breakClass: body.breakClass || null,
+          evidenceRefs: Array.isArray(body.evidenceRefs)
+            ? body.evidenceRefs : ['manual-endpoint'],
+          idempotencyKey: body.idempotencyKey || undefined,
+        }, { source: 'manual-endpoint' });
+        if (!assignment.ok) {
+          return json(res, 403, { ok: false, assignment,
+            queueItem: raised.item });
+        }
+        const dispatch = await incidentDispatcher.dispatchQueued();
+        const queueItem = incidentDispatcher.queue()
+          .find((row) => row.id === raised.item.id) || raised.item;
+        return json(res, 200, { ok: true, assignment, queueItem,
+          duplicate: raised.duplicate, dispatch: dispatch.reason || null });
+      }
+      if (path === '/api/operations/incident-queue' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
+        audit(session, 'operations.incident_queue_view', 'incident-queue',
+          'Viewed incident auto-caller queue', {});
+        return json(res, 200, { ok: true,
+          mode: incidentDispatcher.mode(),
+          store: incidentDispatcher.storeStatus(),
+          queue: incidentDispatcher.queue() });
+      }
+      if (path === '/api/operations/incident-sweep' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'operations:operate', reason: body.reason, mutation: true }); if (!session) return;
+        const result = await sweepIncidents();
+        audit(session, 'operations.incident_sweep', 'incident-queue',
+          body.reason, { raised: result.raised.length,
+            duplicates: result.raised.filter((r) => r.duplicate).length,
+            mode: result.mode });
+        return json(res, 200, { ok: true, mode: result.mode,
+          raised: result.raised.map((r) => ({ id: r.item.id,
+            trigger: r.item.trigger, state: r.item.state,
+            duplicate: r.duplicate })),
+          queue: result.queue });
       }
       if (path === '/api/operations/personal-record' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
@@ -3588,6 +3774,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   server.adminState = state;
   server.trinityDashboard = trinityDashboard;
   server.auditStore = auditLog;
+  server.incidentDispatcher = incidentDispatcher;
   return server;
 }
 
