@@ -65,6 +65,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
+import arbiter_judge
 import arbiter_live
 import arbiter_producers
 
@@ -994,7 +995,9 @@ def main(argv=None):
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
     args = parser.parse_args(argv)
-    result, rows, selected = build(args.run_dir, future_only=not args.all_fixtures)
+    result, rows, selected = build(
+        args.run_dir, future_only=not args.all_fixtures,
+        checker=arbiter_judge.default_judge_checker())
     record_path = os.path.join(args.run_dir, "arbiter_record.json")
     verdicts_path = os.path.join(args.run_dir, "verdicts_arbiter.json")
     with open(record_path, "w", encoding="utf-8") as fh:

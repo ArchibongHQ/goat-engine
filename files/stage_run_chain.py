@@ -82,6 +82,7 @@ STAGE_FILES = (
     "arbiter_core.py", "arbiter_card.py", "arbiter_slips.py",
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
     "arbiter_producer.py", "arbiter_producers.py",
+    "arbiter_judge.py", "trinity_router.py", "trinity_config.json",
     "arbiter_config.json",
     # Judge model resolution: arbiter_core imports this at module
     # load, so an unstaged run folder cannot import the Arbiter
