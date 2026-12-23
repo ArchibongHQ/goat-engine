@@ -2,11 +2,11 @@
 // run folders so the admin overview and board runs screens can show
 // real run history. It returns counts and status only. It never
 // returns slip codes, fixture picks, credentials, or file paths.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { discoverDatedRuns } from './run-date.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DATE_FOLDER = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_RUNS = 14;
 
 function readJson(path) {
@@ -33,12 +33,23 @@ export function defaultDailyRunsDir(env = process.env) {
   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
 }
 
-function summariseRun(root, date) {
-  const folder = join(root, date);
+function summariseRun(root, runId, date) {
+  const folder = join(root, runId);
   const codes = readJson(join(folder, 'codes.json'));
   const verdictsDocument = readJson(join(folder, 'verdicts.json'));
   const checklist = readJson(join(folder, 'checklist.json'));
-  const withheld = readJson(join(folder, `withheld_${date}.json`));
+  const withheldNames = [...new Set([`withheld_${date}.json`,
+    `withheld_${runId}.json`])];
+  let withheld = null;
+  for (const name of withheldNames) {
+    withheld = readJson(join(folder, name));
+    if (withheld) break;
+  }
+  if (!withheld && withheldNames.some((name) =>
+    existsSync(join(folder, name)))) {
+    withheld = { fixed: false, status: 'unreadable',
+      failing_checks: [{ name: 'withheld_record_unreadable' }] };
+  }
   const verdicts = Array.isArray(verdictsDocument?.verdicts)
     ? verdictsDocument.verdicts
     : [];
@@ -62,7 +73,7 @@ function summariseRun(root, date) {
     ? checklist.summary
     : {};
   const incident = withheld ? {
-    id: cleanText(withheld.run_id, 80) || `withheld-${date}`,
+    id: cleanText(withheld.run_id, 80) || `withheld-${runId}`,
     title: `Withheld board for ${date}`,
     date,
     status: withheldOpen ? 'open' : 'fixed',
@@ -81,7 +92,8 @@ function summariseRun(root, date) {
   } : null;
   return {
     run: {
-      id: `daily-run-${date}`,
+      id: `daily-run-${runId}`,
+      runId,
       date: cleanText(codes?.date || verdictsDocument?.date || withheld?.date, 32) || date,
       status,
       fixtures: verdicts.length || null,
@@ -111,14 +123,10 @@ export function loadBoardRunHistory({ dir = defaultDailyRunsDir(), limit = MAX_R
       note: 'No local daily run folder was found, so the admin screens show an honest empty board history.',
     };
   }
-  let dates;
+  let discovered;
   try {
-    dates = readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && DATE_FOLDER.test(entry.name))
-      .map((entry) => entry.name)
-      .sort()
-      .reverse()
-      .slice(0, Math.max(1, Math.min(limit, MAX_RUNS)));
+    discovered = discoverDatedRuns(dir,
+      Math.max(1, Math.min(limit, MAX_RUNS)));
   } catch {
     return {
       status: 'unreadable',
@@ -127,7 +135,7 @@ export function loadBoardRunHistory({ dir = defaultDailyRunsDir(), limit = MAX_R
       note: 'The local daily run folder could not be read, so the admin screens show an honest empty board history.',
     };
   }
-  const summaries = dates.map((date) => summariseRun(dir, date));
+  const summaries = discovered.map((run) => summariseRun(dir, run.runId, run.date));
   return {
     status: summaries.length ? 'loaded' : 'empty',
     runs: summaries.map((item) => item.run),

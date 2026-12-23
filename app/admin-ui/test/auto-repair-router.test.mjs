@@ -17,38 +17,75 @@ test('every approved detection trigger and severity class exists', () => {
     'data_corrupting', 'degraded_quality', 'cosmetic']);
 });
 
-test('default model assignment follows break class', () => {
-  assert.equal(assignRepair({ trigger: 'sequencer_death' }).model, 'deterministic_code');
-  const code = assignRepair({ trigger: 'gate_failure', breakClass: 'joining_plumbing_code' });
+test('dual mode assignment: standalone executes, connected passes to CEO runtime-neutral', () => {
+  const det = assignRepair({ trigger: 'sequencer_death', action: 'restart' });
+  assert.equal(det.mode, 'standalone');
+  assert.equal(det.owner, 'god_mode_deterministic');
+  assert.equal(det.model, 'deterministic_code');
+  assert.equal(det.dispatcherContinues, true);
+  assert.equal(det.intakeStops, false);
+  const code = assignRepair({ trigger: 'gate_failure',
+    breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing' });
+  assert.equal(code.owner, 'herdr_repair_agent');
   assert.equal(code.model, 'glm-5.3');
   assert.equal(code.checker, 'kimi-k3.1-pro');
-  assert.equal(assignRepair({ trigger: 'scoring_anomaly' }).model, 'failure_loop_maker');
-  assert.equal(assignRepair({ trigger: 'dashboard_injected_failure', breakClass: 'presentation' }).model, 'flash');
-  assert.equal(assignRepair({ trigger: 'health_port_failure', breakClass: 'subscriber_facing' }).model, 'helium');
+  assert.equal(code.needsPaperclipCeo, false);
+  const connected = assignRepair({ trigger: 'gate_failure',
+    breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing' },
+  { mode: 'connected' });
+  assert.equal(connected.owner, 'paperclip_ceo');
+  assert.equal(connected.executor, 'paperclip_ceo');
+  assert.equal(connected.model, null);
+  assert.equal(connected.checker, null);
+  assert.equal(connected.needsPaperclipCeo, true);
+  assert.equal(connected.dispatcherContinues, true);
+  assert.equal(assignRepair({ trigger: 'sequencer_death' }).model,
+    'deterministic_code');
+  assert.equal(assignRepair({ trigger: 'scoring_anomaly' }).model,
+    'failure_loop_maker');
+  assert.equal(assignRepair({ trigger: 'dashboard_injected_failure',
+    breakClass: 'presentation' }).model, 'flash');
+  assert.equal(assignRepair({ trigger: 'health_port_failure',
+    breakClass: 'subscriber_facing' }).model, 'helium');
+  const connectedDet = assignRepair(
+    { trigger: 'sequencer_death', action: 'restart' }, { mode: 'connected' });
+  assert.equal(connectedDet.owner, 'paperclip_ceo');
+  assert.equal(connectedDet.model, null);
 });
 
 test('forbidden touches refuse and wait for Peter', () => {
   for (const touch of ['oracle_code', 'arbiter_behaviour', 'under_gg_no_ban',
     'slip_fences', 'free_trial_value', 'headline_odds_bands',
     'money_movement', 'credentials', 'standing_rule']) {
-    const result = assignRepair({ trigger: 'gate_failure', touches: [touch] });
-    assert.equal(result.ok, false, touch);
-    assert.equal(result.needsPeterApproval, true, touch);
-    assert.equal(result.refusedTouch, touch);
+    for (const mode of ['standalone', 'connected']) {
+      const result = assignRepair(
+        { trigger: 'gate_failure', touches: [touch] }, { mode });
+      assert.equal(result.ok, false, `${mode} ${touch}`);
+      assert.equal(result.needsPeterApproval, true, `${mode} ${touch}`);
+      assert.equal(result.refusedTouch, touch);
+    }
   }
 });
 
-test('escalation moves one rung and ends with Peter', () => {
+test('escalation keeps standalone ladder and connected CEO then Peter', () => {
   let assignment = assignRepair({ trigger: 'dashboard_injected_failure', breakClass: 'presentation' });
   assignment = escalateRepair(assignment, 'low_confidence');
+  assert.equal(assignment.owner, 'herdr_repair_agent');
   assert.equal(assignment.model, 'glm-5.3');
   assignment = escalateRepair(assignment, 'checker_disagreement');
   assert.equal(assignment.model, 'kimi-k3.1-pro');
   assignment = escalateRepair(assignment, 'repeated_failure');
   assert.equal(assignment.model, 'helium');
   assignment = escalateRepair(assignment, 'authority_exhausted');
-  assert.equal(assignment.model, 'peter');
+  assert.equal(assignment.owner, 'peter');
   assert.equal(assignment.needsPeterApproval, true);
+
+  let connected = assignRepair({ trigger: 'gate_failure',
+    action: 'fix_joining_plumbing' }, { mode: 'connected' });
+  connected = escalateRepair(connected, 'authority_exhausted');
+  assert.equal(connected.owner, 'peter');
+  assert.equal(connected.model, null);
+  assert.equal(connected.needsPeterApproval, true);
 });
 
 test('injected break repairs inside boundaries, tests, and audits', async () => {
@@ -67,13 +104,35 @@ test('injected break repairs inside boundaries, tests, and audits', async () => 
   assert.equal(auditStore.verify().ok, true);
 });
 
+test('agent repair executes standalone and hands over connected without double execution', async () => {
+  const auditStore = createMemoryAuditStore();
+  let runs = 0;
+  const handlers = { fix_joining_plumbing: async () => {
+    runs += 1; return { ok: true }; } };
+  const standalone = await executeRepair(
+    { trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing' },
+    { auditStore, handlers, runTests: async () => ({ ok: true }) });
+  assert.equal(standalone.ok, true);
+  assert.equal(standalone.assignment.owner, 'herdr_repair_agent');
+  assert.equal(runs, 1);
+  const connected = await executeRepair(
+    { trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing' },
+    { auditStore, handlers, mode: 'connected',
+      runTests: async () => ({ ok: true }) });
+  assert.equal(connected.ok, false);
+  assert.equal(connected.handedOver, true);
+  assert.equal(connected.status, 'handed_to_paperclip_ceo');
+  assert.equal(connected.assignment.owner, 'paperclip_ceo');
+  assert.equal(runs, 1);
+});
+
 test('failed tests roll back and never become merge ready', async () => {
   const auditStore = createMemoryAuditStore();
   let rolledBack = false;
   const result = await executeRepair(
-    { trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing' },
+    { trigger: 'sequencer_death', action: 'rebuild_derived_records' },
     { auditStore,
-      handlers: { fix_joining_plumbing: async () => ({ ok: true, rollback: async () => { rolledBack = true; } }) },
+      handlers: { rebuild_derived_records: async () => ({ ok: true, rollback: async () => { rolledBack = true; } }) },
       runTests: async () => ({ ok: false, passed: 1, failed: 2 }) });
   assert.equal(result.ok, false);
   assert.equal(result.mergeReady, false);

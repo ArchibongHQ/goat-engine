@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryAuditStore } from '../audit-store.mjs';
@@ -330,6 +330,62 @@ test('server sweep raises with no operator call and manual endpoint still works'
     assert.equal(queue.body.queue.length, 3);
     const health = await call('/health');
     assert.equal(health.body.incidentQueue.mode, 'standalone');
+  } finally {
+    server.close();
+  }
+});
+
+
+test('server detector reads latest suffixed withheld folder, no false green', async () => {
+  const { createApp } = await import('../server.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'incident-withheld-'));
+  const plain = join(root, '2026-12-23');
+  const revised = join(root, '2026-12-23-revised');
+  mkdirSync(plain); mkdirSync(revised);
+  const earlier = new Date('2026-12-23T10:00:00Z');
+  const withheldAt = new Date('2026-12-23T16:00:00Z');
+  const touchedLater = new Date('2026-12-23T17:00:00Z');
+  writeFileSync(join(plain, 'verdicts.json'),
+    JSON.stringify({ verdicts: [] }));
+  utimesSync(join(plain, 'verdicts.json'), earlier, earlier);
+  utimesSync(plain, touchedLater, touchedLater);
+  const withheldPath = join(revised, 'withheld_2026-12-23-revised.json');
+  writeFileSync(withheldPath, JSON.stringify({
+    fixed: false, status: 'withheld',
+    failing_checks: [{ id: 'slip-build' }],
+  }));
+  utimesSync(withheldPath, withheldAt, withheldAt);
+  const herdr = fakeHerdr();
+  const server = createApp({ env: {
+    ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
+    GOAT_DAILY_RUNS_DIR: root,
+    herdrClient: herdr,
+  } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, { method = 'GET', token, body } = {}) => {
+    const response = await fetch(base + path, { method,
+      headers: { 'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status,
+      body: await response.json().catch(() => ({})) };
+  };
+  try {
+    const operator = await call('/api/auth/login', { method: 'POST',
+      body: { password: 'local-admin-placeholder', username: 'operator' } });
+    const token = operator.body.token;
+    await call('/api/auth/step-up', { method: 'POST', token,
+      body: { password: 'local-admin-placeholder' } });
+    const swept = await call('/api/operations/incident-sweep', {
+      method: 'POST', token, body: { reason: 'suffixed withheld proof' } });
+    assert.equal(swept.status, 200, JSON.stringify(swept.body));
+    const withheld = swept.body.queue
+      .find((item) => item.trigger === 'withheld_board');
+    assert.ok(withheld, JSON.stringify(swept.body.raised));
+    assert.equal(withheld.target, 'board-2026-12-23');
+    assert.deepEqual(withheld.evidenceRefs,
+      ['2026-12-23-revised/withheld_2026-12-23-revised.json']);
   } finally {
     server.close();
   }

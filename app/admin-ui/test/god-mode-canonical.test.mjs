@@ -133,3 +133,44 @@ test('small groups are suppressed and demonstration panels are marked', () => {
   assert.equal(demo.internal.demonstration, true);
   assert.equal(demo.external.demonstration, true);
 });
+
+test('latest suffixed withheld record wins over touched plain folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'god-mode-withheld-'));
+  const plain = join(root, '2026-12-23');
+  const revised = join(root, '2026-12-23-revised');
+  const invalid = join(root, '2026-13-40-revised');
+  mkdirSync(plain); mkdirSync(revised); mkdirSync(invalid);
+  const earlier = new Date('2026-12-23T10:00:00Z');
+  const withheldAt = new Date('2026-12-23T16:00:00Z');
+  const touchedLater = new Date('2026-12-23T17:00:00Z');
+  write(plain, 'verdicts.json', { verdicts: [] }, earlier);
+  utimesSync(plain, touchedLater, touchedLater);
+  write(revised, 'withheld_2026-12-23-revised.json', {
+    fixed: false, status: 'withheld',
+    failing_checks: [{ id: 'slip-build' }],
+  }, withheldAt);
+  write(invalid, 'withheld_2026-13-40.json', { fixed: false }, touchedLater);
+  const ops = buildOperations({ dailyRunsDir: root,
+    now: Date.parse('2026-12-23T17:30:00+01:00') });
+  assert.equal(ops.runs[0].runId, '2026-12-23-revised');
+  assert.equal(ops.runs[0].date, '2026-12-23');
+  assert.equal(ops.runs[0].withheld.open, true);
+  assert.equal(ops.runs[0].withheld.source,
+    'withheld_2026-12-23-revised.json');
+  assert.equal(ops.runs.some((run) => run.runId.includes('2026-13-40')),
+    false);
+  assert.notEqual(ops.runs[0].stages
+    .find((stage) => stage.name === 'release_gate').state, 'passed');
+});
+
+test('unreadable withheld record in suffixed folder reads open, never green', () => {
+  const root = mkdtempSync(join(tmpdir(), 'god-mode-withheld-corrupt-'));
+  const fresh = join(root, '2026-12-23-fresh');
+  mkdirSync(fresh);
+  writeFileSync(join(fresh, 'withheld_2026-12-23.json'), '{broken');
+  const ops = buildOperations({ dailyRunsDir: root,
+    now: Date.parse('2026-12-23T17:30:00+01:00') });
+  assert.equal(ops.runs[0].withheld.open, true);
+  assert.deepEqual(ops.runs[0].withheld.causes,
+    ['withheld_record_unreadable']);
+});

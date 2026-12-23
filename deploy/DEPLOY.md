@@ -265,6 +265,17 @@ boot and every change is written back atomically, so those records
 survive a restart. Leave it unset for in-memory only. A corrupt or
 wrong-shaped records file is named in health instead of silently
 resetting the records.
+ADMIN_AGENT_REPAIR_PATH is optional: set it to a private file
+path and the serial auto-repair queue survives restart with mode,
+executor, and lease state. Leave it unset and the queue sits beside
+ADMIN_RECORDS_PATH when that is set, otherwise in memory only. A
+corrupt queue file blocks repair mutation and is named in health.
+PAPERCLIP_CONNECTED is optional and defaults unset, meaning
+standalone Herdr repair executes itself. Set it to 1 only after
+Paperclip provisioning, secure capture, read-only sync proof, and
+single-class handover proof pass, with the handover seam injected
+server side. It is a mode switch, never a credential, and connected
+mode without an injected seam queues honestly by name.
 ADMIN_INCIDENT_QUEUE_PATH is optional: set it to a private file
 path and the incident auto-caller queue survives restart, so a
 detected break is never lost or dispatched twice after a crash.

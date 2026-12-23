@@ -220,6 +220,9 @@ export function createIncidentQueueStore({ path = null,
           action: text(input.action, 80),
           severity: text(input.severity, 80),
           breakClass: text(input.breakClass, 80),
+          mode: text(input.mode, 40),
+          executor: text(input.executor, 80),
+          leaseState: text(input.leaseState, 80),
           evidenceRefs: refs(input.evidenceRefs),
           state: text(input.state, 40) || 'queued',
           seamState: text(input.seamState, 80),
@@ -244,7 +247,8 @@ export function createIncidentQueueStore({ path = null,
         const item = data.queue.find((row) => row.id === id);
         if (!item) return null;
         for (const key of ['state', 'seamState', 'dispatchError',
-          'nextRetryAt', 'escalatedAt', 'outcome', 'refusedTouch']) {
+          'nextRetryAt', 'escalatedAt', 'outcome', 'refusedTouch',
+          'mode', 'executor', 'leaseState']) {
           if (patch[key] !== undefined) item[key] = patch[key];
         }
         if (patch.lease !== undefined) {
@@ -295,7 +299,9 @@ export function createIncidentDispatcher({
     ['dispatched', 'acknowledged'].includes(item.state)) || null;
 
   async function raise(input = {}, { source = 'detector' } = {}) {
-    const assignment = assignRepair(input);
+    const assignment = assignRepair(input, {
+      mode: currentMode === 'paperclip_connected'
+        ? 'connected' : 'standalone' });
     const severity = assignment.severity
       || TRIGGERS[input.trigger]?.severity || 'degraded_quality';
     const { item, duplicate } = store.enqueue({
@@ -305,6 +311,10 @@ export function createIncidentDispatcher({
           input.target || '', input.task || '',
           ...(input.touches || [])])}`,
       breakClass: assignment.breakClass || input.breakClass || null,
+      mode: assignment.mode || 'standalone',
+      executor: assignment.executor || assignment.owner || null,
+      leaseState: assignment.mode === 'connected'
+        ? 'awaiting_ceo_acknowledgement' : 'leased',
       state: assignment.ok ? 'queued' : 'refused',
       needsPeterApproval: !assignment.ok,
       refusedTouch: assignment.refusedTouch || null,

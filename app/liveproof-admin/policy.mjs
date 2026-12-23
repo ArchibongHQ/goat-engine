@@ -111,6 +111,9 @@ export const MUTATIONS = [
   // until Peter approves installing it. They join the ready matrix then.
   { id: 'agents.dispatch-repair', method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', auditAction: 'agents.repair_dispatched', status: 'blocked-herdr-missing' },
   { id: 'agents.prompt', method: 'POST', path: '/api/agents/prompt', minRole: 'operator', auditAction: 'agents.prompted', status: 'blocked-herdr-missing' },
+  { id: 'agents.auto-repair-detect', method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', auditAction: 'auto_repair.detected', status: 'ready' },
+  { id: 'agents.auto-repair-execute', method: 'POST', path: '/api/agents/auto-repair/execute', minRole: 'operator', auditAction: 'agents.auto_repair_executed', status: 'ready' },
+  { id: 'agents.auto-repair-escalate', method: 'POST', path: '/api/agents/auto-repair/escalate', minRole: 'operator', auditAction: 'auto_repair.escalated', status: 'ready' },
 ].map((m) => ({
   reasonRequired: true, stepUpRequired: true, ...m, auditRequired: true,
 }));

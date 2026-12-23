@@ -45,10 +45,15 @@ import {
   requestExport, injectedFailureProof, summarizeBusiness, PURPOSES, OWNER_ROLE,
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
-import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
+import {
+  assignRepair, detectRepairTriggers, escalateRepair, executeRepair,
+  injectedBreakProof, repairDailyScore,
+} from './auto-repair-router.mjs';
 import {
   createIncidentDispatcher, createIncidentQueueStore,
 } from './incident-auto-caller.mjs';
+import { createAgentRepairStore } from './agent-repair-state.mjs';
+import { createRepairController } from './repair-controller.mjs';
 import { buildEvaluations, loadEvaluationRecords, regressionGate, injectedRegressionProof } from './evaluations.mjs';
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
@@ -279,6 +284,9 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator', permission: 'agents:view' },
   { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
+  { method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
+  { method: 'POST', path: '/api/agents/auto-repair/execute', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
+  { method: 'POST', path: '/api/agents/auto-repair/escalate', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'GET', path: '/api/evaluations', minRole: 'viewer', permission: 'evaluations:view' },
   { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator', permission: 'evaluations:operate' },
   { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true, permission: 'evaluations:operate' },
@@ -1256,6 +1264,45 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const herdrClient = env.herdrClient || createHerdrClient({
     binary: env.HERDR_BIN || 'herdr',
     session: env.HERDR_SESSION || null, timeoutMs: 8000 });
+  // The serial auto-repair queue is durable beside the other admin
+  // records. The dispatcher never stops detecting, queueing, and forming
+  // tasks. Standalone, Herdr and repair execute themselves. Connected,
+  // each task passes to the Paperclip Chief Executive Officer under one
+  // execution lease. A corrupt file is named in health and blocks repair
+  // mutation. It never resets to an empty queue and hides a detected break.
+  const agentRepairPath = env.ADMIN_AGENT_REPAIR_PATH
+    || (recordsPath ? join(dirname(recordsPath), 'agent-repair.json') : null);
+  const agentRepairStore = createAgentRepairStore({
+    path: agentRepairPath, now: () => now().getTime() });
+  const repairController = env.repairController || createRepairController({
+    now: () => now().getTime(), auditStore: auditLog,
+    notifySlack: typeof env.repairSlackNotify === 'function'
+      ? env.repairSlackNotify : null,
+    connected: env.PAPERCLIP_CONNECTED === '1' || Boolean(env.paperclipHandover),
+  });
+  let repairExecutionActive = false;
+  const agentRepairDay = () => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now());
+    const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${value.year}-${value.month}-${value.day}`;
+  };
+  const agentDailyScore = () => {
+    try {
+      return repairDailyScore(auditLog.entries(), { day: agentRepairDay() });
+    } catch {
+      return { day: agentRepairDay(), timeZone: 'Africa/Lagos',
+        detected: null, assigned: null, repaired: null, testsPassed: null,
+        refused: null, failed: null, rolledBack: null, escalated: null,
+        note: 'Daily repair score is unknown because the audit record could not be read.' };
+    }
+  };
+  const agentRepairUnavailable = (res) => fail(res, 503,
+    'agent_repair_store_corrupt', {
+      hint: 'The saved agent repair state could not be read. Nothing was changed. Repair the state file, then retry.',
+    });
   const agentDispatchBoard = [];
   // Incident auto-caller. Detectors sweep the joined operations
   // records and raise breaks into one durable serial queue with
@@ -1263,9 +1310,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // passes tasks to the Herdr worker and reviewer build as built,
   // connected it passes formed tasks to the Paperclip Chief
   // Executive Officer through the handover seam. The seam stays
-  // unapproved until Peter answers the interface scope question,
-  // so no handover function is injected here and connected mode
-  // would queue honestly by name. Slack is the only alert channel
+  // Seam only until Peter answers the fake-build timing question
+  // and provisioning proof passes, so no handover function is
+  // injected by default and connected mode queues honestly by
+  // name. Slack is the only alert channel
   // and sound stays section scoped through the router.
   const incidentQueuePath = env.ADMIN_INCIDENT_QUEUE_PATH
     || (recordsPath ? join(dirname(recordsPath), 'incident-queue.json') : null);
@@ -1275,7 +1323,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     auditStore: auditLog,
     herdrClient,
     paperclipHandover: env.paperclipHandover || null,
-    mode: env.paperclipHandover ? 'paperclip_connected' : 'standalone',
+    mode: repairController.effectiveMode() === 'connected'
+      ? 'paperclip_connected' : 'standalone',
     cwd: env.HERDR_WORKSPACE_CWD || null,
     now: () => now().getTime(),
     notify: async (note) => {
@@ -1295,6 +1344,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       backupManifestPath: env.GOAT_BACKUP_MANIFEST_PATH || null,
       injected: { modelReceipts: env.modelReceipts || [] } });
     const run = operations.runs[0] || null;
+    const latestDateRuns = run
+      ? operations.runs.filter((row) => row.date === run.date) : [];
+    const withheldRun = latestDateRuns
+      .filter((row) => row.withheld?.open)
+      .sort((a, b) => (b.withheld.mtimeMs || 0)
+        - (a.withheld.mtimeMs || 0))[0] || null;
     const stageOf = (name) => run?.stages.find((x) => x.name === name) || null;
     const release = stageOf('release_gate');
     const booking = stageOf('booking');
@@ -1304,9 +1359,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     const accuracy = stageOf('scoring')?.detail?.accuracy || null;
     const deadSources = identity?.detail?.deadSources || [];
     const snapshot = {};
-    if (run?.withheld?.open) {
-      snapshot.withheld = { open: true, date: run.date,
-        causes: run.withheld.causes, ref: `withheld_${run.date}.json` };
+    if (withheldRun) {
+      snapshot.withheld = { open: true, date: withheldRun.date,
+        causes: withheldRun.withheld.causes,
+        ref: `${withheldRun.runId}/${withheldRun.withheld.source}` };
     } else if (release?.state === 'failed') {
       snapshot.gate = { passed: false,
         failedChecks: release.detail?.failingChecks?.length
@@ -1389,8 +1445,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       sweepIncidents().catch(() => {});
     }, incidentSweepMs);
     timer.unref?.();
-  }
-  const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
+  }  const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
 
   // A written reason is text a person typed: no coercion of objects,
   // arrays, numbers or booleans, and zero-width format characters alone
@@ -1956,7 +2011,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             mode: incidentDispatcher.mode(),
             open: incidentDispatcher.queue()
               .filter((i) => !['done', 'failed', 'refused']
-                .includes(i.state)).length },
+                .includes(i.state)).length },          agentRepairStore: agentRepairStore.status,
+          repairControl: repairController.snapshot(),
         });
       }
 
@@ -2385,7 +2441,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
           permission: 'operations:operate', reason: body.reason, mutation: true }); if (!session) return;
-        const assignment = assignRepair(body);
+        const assignment = assignRepair(body, { mode: repairController.effectiveMode() });
         audit(session, assignment.ok ? 'auto_repair.assigned' : 'auto_repair.refused',
           String(body.target || body.trigger || 'auto-repair'), body.reason,
           { trigger: body.trigger || null, severity: assignment.severity || null,
@@ -2533,7 +2589,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           agents: listed.ok ? liveAgents : [],
           receipts: env.modelReceipts || [],
           tokenPass: env.tokenPass || null,
-          repairQueue: agentDispatchBoard,
+          repairQueue: agentRepairStore.queue(),
+          dailyRepairScore: agentDailyScore(),
+          repairState: { status: agentRepairStore.status,
+            durable: agentRepairStore.status === 'durable' },
+          repairControl: repairController.tick(now().getTime()),
           now: now().getTime(),
         });
         audit(session, 'agents.view', 'herdr-agents-console',
@@ -2567,16 +2627,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             return routed;
           },
         });
-        agentDispatchBoard.unshift({
-          trigger: body.trigger || null,
-          severity: result.assignment?.severity || null,
-          breakClass: result.assignment?.breakClass || null,
-          worker: result.pairing?.workerKind || result.assignment?.model || null,
-          reviewer: result.pairing?.reviewerKind || result.assignment?.checker || null,
-          state: result.stage, target: body.target || null,
-          needsPeterApproval: Boolean(result.needsPeterApproval
-            || result.assignment?.needsPeterApproval),
-        });
         audit(session, result.ok ? 'agents.repair_dispatched'
           : 'agents.repair_dispatch_refused',
         String(body.target || body.trigger || 'agents'), body.reason,
@@ -2603,6 +2653,349 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             error: result.error || null });
         return json(res, result.ok ? 200 : 502,
           { ok: result.ok, error: result.error || null, target });
+      }
+      if (path === '/api/agents/auto-repair/detect' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        if (agentRepairStore.status === 'corrupt') return agentRepairUnavailable(res);
+        const actionByTrigger = {
+          withheld_board: 'retry', health_failure: 'restart',
+          booking_mismatch: 'rebuild_derived_records',
+          delivery_failure: 'retry', vendor_spike: 'retry',
+          scoring_anomaly: 'rebuild_derived_records',
+        };
+        const events = detectRepairTriggers(body.signals || {});
+        const queued = [];
+        try {
+          for (const event of events) {
+            const assignment = assignRepair({
+              ...event, action: actionByTrigger[event.trigger] },
+            { mode: repairController.effectiveMode() });
+            const item = agentRepairStore.enqueue({
+              ...event, action: actionByTrigger[event.trigger],
+              owner: assignment.owner || null,
+              mode: assignment.mode || repairController.effectiveMode(),
+              executor: assignment.executor || assignment.owner || null,
+              leaseState: assignment.mode === 'connected'
+                ? 'awaiting_ceo_acknowledgement' : 'leased',
+              executionScope: assignment.executionScope || null,
+              directiveTarget: assignment.directiveTarget || null,
+              model: assignment.model || null,
+              checker: assignment.checker || null,
+              state: assignment.ok ? 'queued' : 'refused',
+              needsPeterApproval: Boolean(assignment.needsPeterApproval),
+            });
+            if (assignment.ok) {
+              repairController.enqueue({ id: item.id, severity: event.severity,
+                trigger: event.trigger, action: item.action,
+                target: event.target });
+            }
+            queued.push(item);
+            audit(session, 'auto_repair.detected', event.target, body.reason,
+              { trigger: event.trigger, severity: event.severity,
+                breakClass: event.breakClass, queueId: item.id,
+                queuePosition: item.queuePosition, outcome: 'detected' });
+          }
+        } catch { return agentRepairUnavailable(res); }
+        return json(res, 201, { ok: true, events, queued,
+          queue: agentRepairStore.queue(), dailyRepairScore: agentDailyScore(),
+          repairControl: repairController.snapshot() });
+      }
+      if (path === '/api/agents/auto-repair/execute' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        if (agentRepairStore.status === 'corrupt') return agentRepairUnavailable(res);
+        if (!body.queueId) return fail(res, 422, 'repair_queue_id_required', {
+          hint: 'Repair executes or hands over a detected queue item only. The dispatcher keeps queueing in both modes.' });
+        if (repairExecutionActive) {
+          return json(res, 409, { ok: false, error: 'repair_already_running',
+            queue: agentRepairStore.queue(),
+            note: 'Repairs run one at a time in named order.' });
+        }
+        const queueItem = agentRepairStore.queue()
+          .find((item) => item.id === body.queueId) || null;
+        if (!queueItem) return fail(res, 404, 'repair_queue_item_not_found');
+        const waiting = agentRepairStore.queue()
+          .filter((item) => ['queued', 'running'].includes(item.state));
+        if (!waiting.some((item) => item.id === queueItem.id)) {
+          return json(res, 409, { ok: false,
+            error: 'repair_queue_item_not_waiting',
+            queue: agentRepairStore.queue() });
+        }
+        if (queueItem.id !== waiting[0].id) {
+          return json(res, 409, { ok: false, error: 'serial_queue_wait',
+            queuePosition: queueItem.queuePosition,
+            headQueueId: waiting[0].id,
+            queue: agentRepairStore.queue(),
+            note: 'Repairs run one at a time in named order. Execute the waiting head first.' });
+        }
+        const action = body.action || queueItem.action;
+        const event = {
+          trigger: queueItem.trigger,
+          breakClass: queueItem.breakClass,
+          severity: queueItem.severity,
+          action, target: queueItem.target,
+          touches: Array.isArray(body.touches) ? body.touches : [],
+        };
+        const repairMode = repairController.effectiveMode();
+        if (repairMode === 'connected') {
+          const assignment = assignRepair(event, { mode: repairMode });
+          if (!assignment.ok) {
+            agentRepairStore.updateQueue(queueItem.id, {
+              state: 'refused', outcome: 'refused_for_peter',
+              error: assignment.error, needsPeterApproval: true,
+              mode: repairMode, executor: 'peter',
+              leaseState: 'refused_forbidden_touch',
+            });
+            audit(session, 'agents.auto_repair_execution_refused',
+              String(event.target || event.trigger || 'auto-repair'),
+              body.reason, { queueId: queueItem.id, mode: repairMode,
+                error: assignment.error,
+                refusedTouch: assignment.refusedTouch || null });
+            return json(res, 403, { ok: false, assignment, audited: true,
+              queue: agentRepairStore.queue(),
+              queueItem: agentRepairStore.queue()
+                .find((item) => item.id === queueItem.id) || null,
+              repairControl: repairController.snapshot() });
+          }
+          const handed = repairController.enqueue({
+            id: queueItem.id, severity: queueItem.severity,
+            trigger: queueItem.trigger, action, target: queueItem.target });
+          agentRepairStore.updateQueue(queueItem.id, {
+            state: 'waiting_paperclip_ceo',
+            outcome: 'awaiting_ceo_acknowledgement', error: null,
+            owner: 'paperclip_ceo', mode: repairMode,
+            executor: 'paperclip_ceo',
+            leaseState: handed.task?.leaseState
+              || 'awaiting_ceo_acknowledgement',
+            executionScope: assignment.executionScope,
+            directiveTarget: 'paperclip_ceo', model: null, checker: null,
+            needsPeterApproval: false,
+          });
+          audit(session, 'agents.auto_repair_handed_to_paperclip_ceo',
+            String(event.target || event.trigger || 'auto-repair'),
+            body.reason, { queueId: queueItem.id, mode: repairMode,
+              executor: 'paperclip_ceo', action });
+          return json(res, 202, { ok: true, handedOver: true,
+            status: 'awaiting_ceo_acknowledgement', assignment,
+            audited: true, scope: 'paperclip_ceo_execution',
+            queue: agentRepairStore.queue(),
+            queueItem: agentRepairStore.queue()
+              .find((item) => item.id === queueItem.id) || null,
+            repairControl: repairController.snapshot(),
+            dailyRepairScore: agentDailyScore() });
+        }
+        if (['fix_joining_plumbing', 'add_regression_tests'].includes(action)) {
+          const assignment = assignRepair(event, { mode: 'standalone' });
+          if (!assignment.ok) {
+            agentRepairStore.updateQueue(queueItem.id, {
+              state: 'refused', outcome: 'refused_for_peter',
+              error: assignment.error, needsPeterApproval: true,
+              mode: 'standalone', executor: 'peter',
+              leaseState: 'refused_forbidden_touch',
+            });
+            return json(res, 403, { ok: false, assignment, audited: true,
+              queue: agentRepairStore.queue(),
+              queueItem: agentRepairStore.queue()
+                .find((item) => item.id === queueItem.id) || null });
+          }
+          repairController.enqueue({ id: queueItem.id,
+            severity: queueItem.severity, trigger: queueItem.trigger,
+            action, target: queueItem.target });
+          const dispatched = await dispatchRepairViaHerdr({
+            ...event,
+            task: body.task || `Repair ${event.trigger} on ${event.target || 'the named target'}.`,
+          }, {
+            client: herdrClient, cwd: env.HERDR_WORKSPACE_CWD || null,
+            now: now().getTime(), auditStore: auditLog,
+          });
+          agentRepairStore.updateQueue(queueItem.id, {
+            state: dispatched.ok ? 'dispatched_herdr' : 'failed',
+            outcome: dispatched.ok ? 'standalone_herdr_dispatched'
+              : (dispatched.error || dispatched.stage || 'dispatch_failed'),
+            error: dispatched.ok ? null
+              : (dispatched.error || dispatched.stage || 'dispatch_failed'),
+            owner: 'herdr_repair_agent', mode: 'standalone',
+            executor: 'herdr_repair_agent',
+            leaseState: dispatched.ok ? 'leased' : 'dispatch_failed',
+            executionScope: assignment.executionScope,
+            directiveTarget: 'herdr_repair_agent',
+            model: assignment.model, checker: assignment.checker,
+            attempts: (queueItem.attempts || 0) + 1,
+            needsPeterApproval: Boolean(dispatched.needsPeterApproval),
+          });
+          audit(session, dispatched.ok
+            ? 'agents.auto_repair_dispatched_standalone'
+            : 'agents.auto_repair_dispatch_refused',
+          String(event.target || event.trigger || 'auto-repair'),
+          body.reason, { queueId: queueItem.id, mode: 'standalone',
+            executor: 'herdr_repair_agent', action,
+            stage: dispatched.stage || null,
+            error: dispatched.error || null });
+          return json(res, dispatched.ok ? 202 : 403, {
+            ok: dispatched.ok, dispatched: dispatched.ok,
+            status: dispatched.ok ? 'dispatched_herdr' : 'dispatch_failed',
+            assignment, dispatch: dispatched, audited: true,
+            scope: 'standalone_herdr_repair',
+            queue: agentRepairStore.queue(),
+            queueItem: agentRepairStore.queue()
+              .find((item) => item.id === queueItem.id) || null,
+            repairControl: repairController.snapshot(),
+            dailyRepairScore: agentDailyScore() });
+        }
+        const snapshot = agentRepairStore.snapshot();
+        let executionScope = 'repair_queue';
+        const internalHandler = async (assignment) => {
+          const external = env.deterministicRepairHandlers?.[assignment.action]
+            || (assignment.action === 'rebuild'
+              ? env.deterministicRepairHandlers?.rebuild_derived_records : null);
+          if (typeof external === 'function') {
+            executionScope = 'injected_deterministic_handler';
+            const result = await external(assignment, event, {
+              queueItem, store: agentRepairStore });
+            return { scope: executionScope, ...result,
+              rollback: result?.rollback || (async () => {
+                agentRepairStore.restore(snapshot);
+              }) };
+          }
+          const outcomeByAction = {
+            restart: 'restart_requested', retry: 'retry_requested',
+            requeue: 'requeued', rebuild: 'derived_records_rebuilt',
+            rebuild_derived_records: 'derived_records_rebuilt',
+          };
+          if (!outcomeByAction[assignment.action]) {
+            return { ok: false, error: 'unknown_repair_action',
+              scope: 'repair_queue',
+              note: 'Deterministic repair covers restart, retry, requeue, and rebuild. Agent repair actions dispatch through Herdr standalone or pass to the Paperclip Chief Executive Officer when connected.' };
+          }
+          agentRepairStore.updateQueue(queueItem.id, {
+            state: 'running', attempts: (queueItem.attempts || 0) + 1,
+            outcome: outcomeByAction[assignment.action],
+            rollbackState: 'available' });
+          return { ok: true, scope: 'repair_queue',
+            rollback: async () => { agentRepairStore.restore(snapshot); } };
+        };
+        repairExecutionActive = true;
+        let result;
+        try {
+          result = await executeRepair(event, {
+            auditStore: auditLog,
+            handlers: {
+              restart: internalHandler, retry: internalHandler,
+              requeue: internalHandler, rebuild: internalHandler,
+              rebuild_derived_records: internalHandler,
+            },
+            runTests: typeof env.repairTestRunner === 'function'
+              ? env.repairTestRunner
+              : async () => ({ ok: agentRepairStore.status !== 'corrupt'
+                  && auditLog.verify().ok,
+                passed: 1,
+                check: 'repair queue persisted and audit chain verifies' }),
+            now: now().getTime(), mode: 'standalone',
+          });
+        } finally {
+          repairExecutionActive = false;
+        }
+        try {
+          agentRepairStore.updateQueue(queueItem.id, {
+            state: result.ok ? 'done'
+              : result.needsPeterApproval ? 'refused'
+              : result.needsPaperclipCeo ? 'waiting_paperclip_ceo' : 'failed',
+            outcome: result.ok ? 'repaired'
+              : result.needsPeterApproval ? 'refused_for_peter'
+              : result.needsPaperclipCeo ? 'needs_paperclip_ceo'
+              : (result.error || 'failed'),
+            error: result.ok ? null : (result.error || 'failed'),
+            needsPeterApproval: Boolean(result.needsPeterApproval),
+            gateState: result.mergeReady ? 'exact_head_gate_pending'
+              : 'not_merge_ready',
+            rollbackState: result.rolledBack ? 'rolled_back' : 'available',
+            mode: 'standalone', executor: 'god_mode_deterministic',
+            leaseState: result.ok ? 'released' : 'leased',
+          });
+          if (result.ok) {
+            repairController.enqueue({ id: queueItem.id,
+              severity: queueItem.severity, trigger: queueItem.trigger,
+              action, target: queueItem.target });
+            repairController.complete(queueItem.id, {
+              executor: 'herdr_repair_agent', outcome: 'repaired' });
+          }
+        } catch { return agentRepairUnavailable(res); }
+        audit(session, result.ok ? 'agents.auto_repair_executed'
+          : 'agents.auto_repair_execution_refused',
+          String(event.target || event.trigger || 'auto-repair'), body.reason,
+          { trigger: event.trigger || null, severity: event.severity || null,
+            breakClass: event.breakClass || null, action,
+            queueId: queueItem.id, scope: executionScope,
+            needsPeterApproval: Boolean(result.needsPeterApproval),
+            mergeReady: Boolean(result.mergeReady),
+            rolledBack: Boolean(result.rolledBack), error: result.error || null });
+        return json(res, result.ok ? 200 : 403, { ...result,
+          audited: true, scope: executionScope,
+          rollbackState: result.rolledBack ? 'rolled_back' : 'available',
+          gateState: result.mergeReady ? 'exact_head_gate_pending'
+            : 'not_merge_ready',
+          queue: agentRepairStore.queue(),
+          queueItem: agentRepairStore.queue()
+            .find((item) => item.id === queueItem.id) || null,
+          dailyRepairScore: agentDailyScore() });
+      }
+      if (path === '/api/agents/auto-repair/escalate' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        if (agentRepairStore.status === 'corrupt') return agentRepairUnavailable(res);
+        const queueItem = body.queueId
+          ? agentRepairStore.queue().find((item) => item.id === body.queueId) : null;
+        if (!queueItem) return fail(res, 404, 'repair_queue_item_not_found');
+        const repairMode = repairController.effectiveMode();
+        const base = assignRepair({ trigger: queueItem.trigger,
+          breakClass: queueItem.breakClass, action: queueItem.action,
+          target: queueItem.target }, { mode: repairMode });
+        if (!base.ok) return json(res, 403, { ok: false, assignment: base });
+        const current = { ...base,
+          owner: queueItem.escalation?.owner || queueItem.owner || base.owner,
+          model: queueItem.escalation?.model ?? queueItem.model ?? base.model,
+          checker: queueItem.escalation?.checker
+            ?? queueItem.checker ?? base.checker,
+          rungsTried: queueItem.escalation?.rungsTried
+            || base.rungsTried || [queueItem.owner || base.owner] };
+        const escalation = escalateRepair(current,
+          body.escalationReason || body.reason, { mode: repairMode });
+        let updatedQueue;
+        try {
+          updatedQueue = agentRepairStore.updateQueue(queueItem.id, {
+            owner: escalation.owner, mode: escalation.mode,
+            executor: escalation.executor || escalation.owner,
+            leaseState: escalation.owner === 'paperclip_ceo'
+              ? 'awaiting_ceo_acknowledgement'
+              : escalation.owner === 'peter' ? 'waiting_peter' : 'leased',
+            executionScope: escalation.executionScope,
+            directiveTarget: escalation.directiveTarget,
+            model: escalation.model, checker: escalation.checker,
+            needsPeterApproval: escalation.needsPeterApproval,
+            gateState: queueItem.gateState || 'pending_exact_head_gate',
+            rollbackState: queueItem.rollbackState || 'available',
+            escalation,
+          });
+        } catch { return agentRepairUnavailable(res); }
+        audit(session, 'auto_repair.escalated',
+          String(queueItem.target || queueItem.trigger || 'auto-repair'), body.reason,
+          { trigger: queueItem.trigger, severity: queueItem.severity,
+            breakClass: queueItem.breakClass, fromOwner: current.owner,
+            toOwner: escalation.owner, checker: escalation.checker,
+            needsPeterApproval: escalation.needsPeterApproval,
+            queueId: queueItem.id, outcome: 'escalated' });
+        return json(res, 200, { ok: true, escalation,
+          queueItem: updatedQueue, queue: agentRepairStore.queue(),
+          gateState: queueItem.gateState || 'pending_exact_head_gate',
+          rollbackState: queueItem.rollbackState || 'available',
+          dailyRepairScore: agentDailyScore() });
       }
       if (path === '/api/evaluations' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'evaluations:view' }); if (!session) return;
