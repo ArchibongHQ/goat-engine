@@ -6724,9 +6724,33 @@ def restamp_final_honesty(built, cfg=None, consensus=None):
         legs = info.get("legs") or []
         if name == "singles_basket":
             # Ten separate codes: no accumulator honesty figure
-            # over the set may ever be quoted.
-            info["honesty"] = {"slip": name, "status": "singles",
-                               "n_legs": len(legs), "flags": []}
+            # over the set may ever be quoted. The standard
+            # honesty keys still ride on the slip, with the
+            # accumulator fields named singles and empty, and
+            # consensus screened per leg as on every slip.
+            if _HONESTY_AVAILABLE:
+                honesty = slip_honesty.honesty_for_slip(
+                    name, legs, combined_odds=None,
+                    consensus=consensus)
+                honesty["acca_gap"] = {
+                    "status": "singles", "n_legs": len(legs),
+                    "claimed": None, "honest": None,
+                    "implied_prob": None, "flag": False}
+                honesty["robust_edge"] = {
+                    "status": "singles", "dominated": False}
+                honesty["flags"] = [
+                    f for f in honesty.get("flags") or []
+                    if f != "acca_gap"]
+            else:
+                honesty = {"slip": name, "status": "unavailable",
+                           "acca_gap": {"status": "singles"},
+                           "robust_edge": {"status": "singles"},
+                           "consensus": {"status": "no_consensus",
+                                         "legs": []},
+                           "flags": []}
+            honesty["status"] = "singles"
+            honesty["n_legs"] = len(legs)
+            info["honesty"] = honesty
             continue
         if _HONESTY_AVAILABLE:
             honesty = slip_honesty.honesty_for_slip(
