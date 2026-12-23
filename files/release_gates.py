@@ -361,10 +361,74 @@ def _is_synthetic_leg(leg):
     whose verdict selected something else, so it reconciles
     internally against its own exact-leg audit. Reconciling
     it against the fixture card judges the wrong market,
-    probability and audit. Every other leg, family best-line
-    legs included, keeps the normal card reconciliation."""
+    probability and audit."""
     return isinstance(leg, dict) and \
         leg.get("sourced_from") == "tier1_calibrated_pool"
+
+
+def _family_best_line_family(leg):
+    """The recorded family for a best-line leg, else None.
+
+    A family best-line leg books an evaluated line that is not
+    the board pick, for example a Goal Rush Over 1.5 leg on a
+    fixture whose pick is Draw No Bet. Card identity lookup
+    therefore finds no matching card by construction. The
+    validator already reconciles such a leg against the
+    verdict recorded best line. This gate must do the same,
+    plus the exact-leg audit, and fail closed on any drift.
+    """
+    if not isinstance(leg, dict):
+        return None
+    sourced = str(leg.get("sourced_from") or "")
+    if sourced == "totals_best_line":
+        return "totals"
+    if sourced.startswith("family_best_line:"):
+        return sourced.split(":", 1)[1] or None
+    return None
+
+
+def _is_exact_leg(leg):
+    """True for a leg judged on its own exact identity."""
+    return _is_synthetic_leg(leg) or \
+        _family_best_line_family(leg) is not None
+
+
+def family_leg_reconciliation(leg, card):
+    """Mismatch reasons for one family best-line leg.
+
+    Fail closed: the fixture card must exist, it must record
+    a best line for the claimed family, and the leg must match
+    that recorded line on market, market identifier, specifier,
+    outcome, odds and recorded raw probability. The leg must
+    also pass the internal exact-leg audit checks. Nothing is
+    borrowed from the board pick, which is a different leg.
+    """
+    out = list(synthetic_leg_reconciliation(leg))
+    family = _family_best_line_family(leg)
+    if not isinstance(card, dict):
+        return out + ["family_leg_card_missing"]
+    best_line = ((card.get("evaluated_families") or {})
+                 .get(family) or {}).get("best_line")
+    if not isinstance(best_line, dict):
+        return out + ["family_best_line_missing"]
+    recorded = (str(best_line.get("market") or "").strip(),
+                str(best_line.get("specifier") or "").strip(),
+                str(best_line.get("outcome") or "").strip())
+    if recorded != leg_identity(leg)[1:]:
+        out.append("family_best_line_identity_mismatch")
+    if str(best_line.get("market_id") or "") != \
+            str(leg.get("market_id") or ""):
+        out.append("family_best_line_market_id_mismatch")
+    recorded_odds = _num(best_line.get("odds"))
+    if recorded_odds is None or \
+            recorded_odds != _num(leg.get("odds")):
+        out.append("family_best_line_odds_mismatch")
+    recorded_raw = _num(best_line.get("raw_prob"))
+    leg_raw = _num(leg.get("raw_prob"))
+    if recorded_raw is None or leg_raw is None or \
+            abs(recorded_raw - leg_raw) > 0.11:
+        out.append("family_best_line_probability_mismatch")
+    return list(dict.fromkeys(out))
 
 
 def synthetic_leg_reconciliation(leg):
@@ -396,9 +460,9 @@ def synthetic_leg_reconciliation(leg):
         out.append("synthetic_leg_odds_age_missing")
     if not str(leg.get("confidence_basis") or "").strip():
         out.append("synthetic_leg_confidence_basis_missing")
-    if not _is_synthetic_leg(leg):
+    if not _is_exact_leg(leg):
         return out
-    # Internal probability truth for a Tier 1 leg: the printed
+    # Internal probability truth for an exact leg: the printed
     # confidence is c_hat, and value_edge is that confidence
     # minus the de-vigged implied probability, the one edge
     # definition the quarantine check below also judges. The
@@ -631,7 +695,7 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
     cfg = _cfg(cfg)
     t = cfg["thresholds"]
     out = []
-    synthetic = _is_synthetic_leg(leg)
+    synthetic = _is_exact_leg(leg)
     if synthetic:
         out.extend(synthetic_leg_reconciliation(leg))
     source = leg if synthetic or _audit_labels(leg) \
@@ -737,6 +801,8 @@ def release_gate(board, cfg=None):
     # Exact leg identity, market name plus specifier plus
     # outcome, so two picks on one fixture both reconcile.
     by_identity = {leg_identity(c): c for c in cards}
+    by_event = {str(c.get("eventId") or ""): c for c in cards
+                if c.get("eventId")}
     booking = _parse_time(board.get("booking_time")
                           or board.get("generated_at"))
     checks = {name: [] for name in (
@@ -821,11 +887,23 @@ def release_gate(board, cfg=None):
                 "%s has %d legs, maximum is %d"
                 % (category, len(legs), t["max_legs_per_slip"]))
         for leg in legs:
-            synthetic = _is_synthetic_leg(leg)
-            card = None if synthetic else \
-                by_identity.get(leg_identity(leg))
+            synthetic = _is_exact_leg(leg)
+            family = _family_best_line_family(leg)
+            if family is not None:
+                card = by_event.get(str(leg.get("eventId") or ""))
+            elif synthetic:
+                card = None
+            else:
+                card = by_identity.get(leg_identity(leg))
             label = "%s %s" % (category, leg_identity(leg)[3])
-            if synthetic:
+            if family is not None:
+                # Recorded best line plus exact-leg audit, fail
+                # closed. The board pick is a different leg and
+                # never substitutes for this one.
+                for reason in family_leg_reconciliation(leg, card):
+                    checks["reconciliation"].append(
+                        label + ": " + reason)
+            elif synthetic:
                 # Internal exact-leg reconciliation, fail closed:
                 # missing or mismatched audit withholds, and the
                 # fixture card never substitutes for this leg.
