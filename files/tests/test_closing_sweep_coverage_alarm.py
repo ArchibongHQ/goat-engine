@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Coverage alarm must measure only fixtures whose window closed.
+
+23 Dec 2026: state first initialised at 08:50 WAT for a board whose
+two early fixtures kicked off at 02:00 and 03:00 WAT, with the rest
+still ahead. Coverage counted all 86 fixtures, so the alarm fired
+at 0 percent all morning even though 84 fixtures were not yet due.
+A price the T-20 sweep captured at 20 minutes to kickoff also never
+entered state, because the state window is 25 to 35 minutes, so a
+captured fixture was then named missed. No price is invented here:
+an early fixture with no captured price stays missed and counts.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES_DIR = os.path.dirname(HERE)
+sys.path.insert(0, FILES_DIR)
+
+from closing_sweep_state import ClosingSweep  # noqa: E402
+
+WAT = timezone(timedelta(hours=1))
+NOW = datetime(2026, 12, 23, 8, 50, tzinfo=WAT)
+
+
+def fixture(fid, minutes):
+    return {"fixture_id": fid, "kickoff": NOW + timedelta(minutes=minutes)}
+
+
+class TestCoverageAlarmDueOnly(unittest.TestCase):
+    def test_future_fixtures_do_not_trip_alarm(self):
+        fixtures = [fixture("early", -411)] + [
+            fixture("later%d" % i, 120 + i) for i in range(20)]
+        with tempfile.TemporaryDirectory() as root:
+            sweep = ClosingSweep(os.path.join(root, "state.json"))
+            sweep.tick(fixtures, NOW, lambda f: None)
+            cov = sweep.coverage(fixtures, now=NOW)
+        self.assertEqual(cov["total"], 1)
+        self.assertEqual(cov["captured"], 0)
+        self.assertTrue(cov["alarm"])
+        self.assertIn("state initialized", cov["missed"]["early"])
+
+    def test_no_alarm_before_any_window_closes(self):
+        fixtures = [fixture("a", 180), fixture("b", 240)]
+        with tempfile.TemporaryDirectory() as root:
+            sweep = ClosingSweep(os.path.join(root, "state.json"))
+            sweep.tick(fixtures, NOW, lambda f: None)
+            cov = sweep.coverage(fixtures, now=NOW)
+        self.assertEqual(cov["total"], 0)
+        self.assertFalse(cov["alarm"])
+
+    def test_price_captured_outside_state_window_is_absorbed(self):
+        # T-20 capture: 20 minutes to kickoff, inside the sweep
+        # window but outside the 25 to 35 minute state window.
+        fixtures = [fixture("a", 20), fixture("b", 180)]
+        with tempfile.TemporaryDirectory() as root:
+            sweep = ClosingSweep(os.path.join(root, "state.json"))
+            sweep.tick(fixtures, NOW, lambda f: None,
+                       captured_prices={"a": 1.90})
+            cov = sweep.coverage(fixtures, now=NOW)
+        self.assertEqual(cov["captured"], 1)
+        self.assertEqual(cov["total"], 1)
+        self.assertFalse(cov["alarm"])
+        self.assertNotIn("a", cov["missed"])
+
+    def test_cli_early_fixture_with_captured_price_no_alarm(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixtures_path = os.path.join(root, "fixtures.json")
+            captured_path = os.path.join(root, "captured.json")
+            with open(fixtures_path, "w") as fh:
+                json.dump([
+                    {"fixture_id": "early",
+                     "kickoff": "2026-12-23T02:00:00+01:00"},
+                    {"fixture_id": "later",
+                     "kickoff": "2026-12-23T20:00:00+01:00"}], fh)
+            with open(captured_path, "w") as fh:
+                json.dump({"early": 1.90}, fh)
+            out = subprocess.run(
+                [sys.executable,
+                 os.path.join(FILES_DIR, "closing_sweep_state.py"),
+                 "--fixtures", fixtures_path,
+                 "--captured", captured_path,
+                 "--state", os.path.join(root, "state.json"),
+                 "--now", "2026-12-23T08:50:00+01:00"],
+                capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        doc = json.loads(out.stdout)
+        self.assertEqual(doc["coverage"]["captured"], 1)
+        self.assertEqual(doc["coverage"]["total"], 1)
+        self.assertFalse(doc["coverage"]["alarm"])
+
+
+if __name__ == "__main__":
+    unittest.main()
