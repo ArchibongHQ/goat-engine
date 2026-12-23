@@ -121,6 +121,78 @@ class OracleExactlyImported(unittest.TestCase):
         self.assertEqual(result["summary"]["chosen"], 1)
         self.assertEqual(result["summary"]["reject_both"], 0)
 
+    def test_oracle_final_restamps_derived_claim_fields(self):
+        # 23 Dec 2026 fresh board: Arbiter chose Oracle on 46
+        # fixtures, but the applied rows kept GOAT c_hat, raw
+        # probability and edge fields beside Oracle odds and
+        # confidence. Release gate quarantined 45 of 46 Oracle
+        # picks as edge inconsistent, clean coverage collapsed
+        # to 16 unique fixtures, and the board withheld. The
+        # joining layer must restamp every derived claim field
+        # from the chosen leg. Oracle stays exactly imported
+        # and Arbiter still chooses only.
+        stale = row()
+        stale.update({
+            "c_hat": 72.0, "raw_prob": 72.0,
+            "value_edge": 4.0, "raw_edge": 4.0,
+            "ev_value": 0.8, "p_push_pct": 0.0,
+            "p_win_pct": 72.0, "p_lose_pct": 28.0,
+        })
+
+        final = {
+            "event_id": "sr:1", "market": "Both Teams To Score",
+            "specifier": "", "outcome": "Yes", "odds": 1.85,
+            "probability": 0.58, "lower_bound_ev": 0.07,
+            "chosen_engine": "oracle", "agreement": False,
+            "thin_data": False, "data_tier": "full",
+            "market_family": "BTTS",
+        }
+        card = {
+            "leg": {"market_name": "Both Teams To Score",
+                    "specifier": "", "outcome": "Yes"},
+            "decision": "pick", "no_bet_reason": None,
+            "core": {
+                "engine_version": oracle_adapter.ORACLE_VERSION,
+                "raw_probability": 0.58,
+                "fair_probability": 0.52,
+                "ev_pct": 7.3,
+                "audit": {"status": "SUPPORTED",
+                          "method": "rederived_from_bucket_evidence"},
+            },
+        }
+        result = {"fixtures": [{
+            "event_id": "sr:1", "final_pick": final,
+            "record": {"path": "factcheck", "reason": "judge",
+                       "slip_eligible": True, "gate_failures": []},
+            "goat_card": {"leg": None, "decision": "pick",
+                          "core": {}},
+            "oracle_card": card, "presentation": None,
+        }]}
+        rows = [stale]
+        self.assertEqual(
+            result["fixtures"][0]["final_pick"]["chosen_engine"],
+            "oracle")
+        applied = producer.apply_to_verdicts(result, rows)[0]
+        self.assertEqual(applied["market"],
+                         "Both Teams To Score")
+        self.assertAlmostEqual(applied["confidence"], 58.0)
+        self.assertAlmostEqual(applied["c_hat"], 58.0)
+        self.assertAlmostEqual(applied["raw_prob"], 58.0)
+        self.assertAlmostEqual(
+            applied["value_edge"],
+            applied["confidence"] - applied["implied_prob"],
+            places=6)
+        self.assertAlmostEqual(applied["raw_edge"],
+                               applied["value_edge"], places=6)
+        self.assertAlmostEqual(
+            applied["ev_value"],
+            (applied["c_hat"] * applied["odds"] - 100.0),
+            places=6)
+        import release_gates
+        self.assertEqual(
+            release_gates.quarantine_check(applied)["reasons"],
+            [])
+
     def test_oracle_no_pick_travels_and_goat_stands(self):
         result, rows, _selected = build(
             oracle_results=oracle_no_pick())
