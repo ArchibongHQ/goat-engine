@@ -29,7 +29,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden;overflow-x:clip;padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
 ::selection{background:var(--green);color:#00101F}a{color:inherit}
 :focus-visible{outline:2px solid var(--green2);outline-offset:3px;border-radius:6px}
-.wrap{max-width:1180px;margin:0 auto;padding:0 24px}section{scroll-margin-top:92px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px} .wrap,.ch-wrap,.hub-wrap{padding-left:max(24px,env(safe-area-inset-left,0px));padding-right:max(24px,env(safe-area-inset-right,0px))}section{scroll-margin-top:92px}
 h1,h2,h3{font-family:var(--disp);line-height:1.04;letter-spacing:-.02em;margin:0}
 h2{font-size:clamp(32px,4.8vw,54px);font-weight:800}
 .lede{color:var(--muted);font-size:clamp(17px,2vw,20px);max-width:680px}
@@ -1741,7 +1741,7 @@ body.site-motion-paused .liquid-orb,body.site-motion-paused .gravity-on .grav-ch
 <div class="hero-grid">
 <div>
 <span class="badge"><span class="pulse" aria-hidden="true"></span> Defter · For Nigerian football punters</span>
-<h1>Analyse. Check. Book. <span class="grad">Minus the stress.</span></h1>
+<h1 id="homeTitle" tabindex="-1">Analyse. Check. Book. <span class="grad">Minus the stress.</span></h1>
 <p class="lede">Cut down bet losses. Let Defter analyse your daily fixtures, match the stats narrative to the right market, and hand you a ready-to-load SportyBet slip code with full match reasoning. Conversion to other bookies is stated plainly below: 0 live routes are proven today.</p>
 <div class="hero-ctas">
 <a class="btn btn-primary" href="#">Try Free Trial</a>
@@ -3485,7 +3485,7 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
    if(returning){
     var id=returnId||(location.hash?location.hash.slice(1):'');
     var target=id&&id!=='top'?document.getElementById(id):null;
-    if(target)target.scrollIntoView(); else jumpTop();
+    if(target)target.scrollIntoView(); else { jumpTop(); var homeTitleEl=document.getElementById('homeTitle'); if(homeTitleEl){ try{ homeTitleEl.focus({preventScroll:true}); }catch(err){} } }
    }
   }
  }
@@ -3644,6 +3644,8 @@ document.querySelectorAll('[data-legal]').forEach(function(btn){
   page.hidden=true;
   document.body.classList.remove('hub-open');
   document.title=homeTitle;
+  var homeTitleEl=document.getElementById('homeTitle');
+  if(homeTitleEl){ try{ homeTitleEl.focus({preventScroll:true}); }catch(err){} }
  }
  window.__closeCodeHub=closeHub;
  function route(){
