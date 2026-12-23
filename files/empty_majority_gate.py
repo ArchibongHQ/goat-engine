@@ -71,6 +71,7 @@ DISPLAY_ALIASES = {
     "corners_rush_10": "corners_10",
     "singles_basket_separate_codes": "singles_basket",
     "ev_6": "ev_plus_six",
+    "ev_six": "ev_plus_six",
     "ev_plus_6": "ev_plus_six",
     "top_3_by_slip_score": "top_3_slip_score",
     "top_3_by_slip_score_provisional": "top_3_slip_score",

@@ -714,7 +714,7 @@
    "nonsenior",
    "overnight"
   ],
-  "build_order_note": "Peter, 23 Dec 2026 18:22 WAT: twenty-one active categories. Three Odds builds first, Lottery second, remaining core categories next, optional categories after core. Optional categories are exempt only from the three-appearance overlap cap. Maximum legs, clean admission, thin, audit, parity, proof, direction bans, kickoff buffer, category fences, concentration caps unless already exempt, exact-duplicate dedup, booking identity and reload verification still bind. Lottery remains overlap exempt. Six retired categories are not built on new boards.",
+  "build_order_note": "Peter, 23 Dec 2026 18:22 WAT: twenty-one active categories. Three Odds builds first, Lottery second, remaining core categories next, optional categories after core. Optional categories are exempt only from the three-appearance overlap cap. Maximum legs, clean admission, thin, audit, parity, proof, direction bans, kickoff buffer, category fences, concentration caps unless already exempt, exact-duplicate dedup, booking identity and reload verification still bind. Lottery remains overlap exempt. Six retired categories are not built on new boards. Build order and overlap priority order are not identical: build order runs every active category, overlap priority reserves core categories only.",
   "combined_odds_cap": {
    "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10); band slips, Lottery, shadow/early slips, single_pick and singles_basket exempt",
    "cap": 1000.0,

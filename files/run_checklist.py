@@ -3051,7 +3051,11 @@ def main():
                   or "all selections" in n.lower() or "ladder" in n.lower()]
         if banned:
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
-        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
+        # Corners 10 is the pre-23-Dec-2026 display name of the
+        # same corners_10 category, now Corners Rush 10. The old
+        # spelling stays readable on historical boards; it is
+        # not a twenty-second category.
+        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES and n != "Corners 10"]
         if unknown:
             fail_problems.append(f"category names not in the approved {len(APPROVED_CATEGORIES)}: {unknown}")
         # Empty-rate audit: rate always in evidence; a silent
