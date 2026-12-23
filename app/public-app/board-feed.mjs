@@ -7,7 +7,16 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATEGORY_DEFS } from '../board-product/src/index.js';
+import { verify } from 'node:crypto';
+import { CATEGORY_DEFS, fingerprint } from '../board-product/src/index.js';
+import { canonicalJson } from '../bundle-bridge/src/schema.js';
+
+// Signed bundle contract for deployed mode (W0-05). The publisher
+// signs one envelope holding the board date, this category version,
+// the thirteen category rows, and the codes and verdicts documents.
+// Anything else reads unknown and serves no codes.
+export const BOARD_CATEGORY_VERSION = 'approved-13-v1';
+export const SIGNED_BUNDLE_FILE = 'signed-bundle.json';
 
 // Approved 13 user categories only. Shadow and retired rows are stripped
 // and reported without a code. Overnight is an early Odogwu row only.
@@ -203,13 +212,7 @@ export function runFolderUniverse(dir) {
   return universe.length ? universe : null;
 }
 
-export function loadBoard({ dir = findBoardDir() } = {}) {
-  if (!dir || !existsSync(join(dir, 'codes.json'))) {
-    return { status: 'empty', reason: 'no_board_published', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
-  }
-  const codes = readJson(join(dir, 'codes.json'));
-  if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
-  const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
+function buildBoard(codes, verdictsDoc, dir, source) {
   const verdicts = Array.isArray(verdictsDoc.verdicts) ? verdictsDoc.verdicts : [];
   const slipById = new Map();
   const present = new Map();
@@ -279,17 +282,94 @@ export function loadBoard({ dir = findBoardDir() } = {}) {
     date: verdictsDoc.date || codes.date || null,
     run: codes.date || null,
     generatedAt: codes.generated_at_utc || verdictsDoc.generated_at_utc || null,
-    source: 'local-run-folder',
+    source,
     slips, freeTrialSlip, earlyOvernight, shadowStripped, retiredStripped, fixtures, feelingLucky,
     coverage: boardCoverage(fixtures,
       Array.isArray(verdictsDoc.fixture_universe_event_ids)
         ? verdictsDoc.fixture_universe_event_ids
         : Array.isArray(codes.fixture_universe_event_ids)
           ? codes.fixture_universe_event_ids
-          : runFolderUniverse(dir)),
+          : dir ? runFolderUniverse(dir) : null),
     counts: { fixtures: fixtures.length, selections: selections.length, noBets: fixtures.length - selections.length, bookedSlips: slips.filter((s) => s.code).length },
     note: 'Clean slips ship short or empty, never padded. Negative lower-bound EV legs ship only on the labelled Lottery slip.',
   };
+}
+
+
+const unknownBoard = (reason) => ({ status: 'unknown', reason, date: null,
+  slips: [], fixtures: [], coverage: boardCoverage([]),
+  counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 },
+  note: 'Board state is unknown. No codes are served from an unverified board.' });
+
+// Deployed means staging or production in any mode slot, the same
+// spellings the environment gate accepts, or the explicit signed
+// board switch. Local mode keeps the labelled run folder read.
+export function boardRequiresSignedBundle(env = {}) {
+  if (['1', 'true', 'yes', 'on'].includes(
+    String(env.GOAT_BOARD_REQUIRE_SIGNED ?? '').trim().toLowerCase())) return true;
+  return ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT'].some((slot) =>
+    ['production', 'prod', 'staging', 'stage', 'preview'].includes(
+      String(env[slot] ?? '').trim().toLowerCase()));
+}
+
+const lagosDate = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
+
+// Verify before any field is read. Signature, fingerprint, key id,
+// issue and expiry times, board date for today in Lagos, category
+// version and the exact thirteen category ids all sit inside or
+// beside the signed payload. One failure means unknown, no codes.
+// Reads never consume the sequence, so a second read of the same
+// genuine bundle still serves instead of reading as a replay.
+function loadSignedBoard(dir, env, now) {
+  const path = dir ? join(dir, SIGNED_BUNDLE_FILE) : null;
+  if (!path || !existsSync(path)) return unknownBoard('signed_bundle_missing');
+  const publicKey = String(env.BUNDLE_SIGNING_PUBLIC_KEY || '')
+    .replace(/\\n/g, '\n').trim();
+  if (!publicKey) return unknownBoard('signed_bundle_key_missing');
+  const envelope = readJson(path);
+  const payload = envelope?.payload;
+  const nowMs = (now instanceof Date ? now : new Date(now ?? Date.now())).getTime();
+  const issuedMs = Date.parse(envelope?.issuedAt);
+  const expiresMs = Date.parse(envelope?.expiresAt);
+  const categoryIds = Array.isArray(payload?.categories)
+    ? payload.categories.map((c) => c?.category) : [];
+  const ok = envelope && payload && typeof payload === 'object'
+    && envelope.algorithm === 'Ed25519'
+    && typeof envelope.signature === 'string' && envelope.signature
+    && (!env.BUNDLE_SIGNING_KEY_ID || envelope.keyId === env.BUNDLE_SIGNING_KEY_ID)
+    && Number.isInteger(envelope.sequence) && envelope.sequence >= 1
+    && Number.isFinite(issuedMs) && issuedMs <= nowMs + 5 * 60 * 1000
+    && Number.isFinite(expiresMs) && expiresMs > nowMs
+    && payload.date === lagosDate(nowMs)
+    && payload.categoryVersion === BOARD_CATEGORY_VERSION
+    && categoryIds.length === CATEGORY_DEFS.length
+    && CATEGORY_DEFS.every((c) => categoryIds.includes(c.category))
+    && payload.codes && typeof payload.codes === 'object'
+    && payload.codes.date === payload.date
+    && payload.verdicts && typeof payload.verdicts === 'object'
+    && (!payload.verdicts.date || payload.verdicts.date === payload.date)
+    && envelope.fingerprint === fingerprint(payload);
+  if (!ok) return unknownBoard('signed_bundle_unverified');
+  const { signature, algorithm, ...signed } = envelope;
+  let verified = false;
+  try {
+    verified = verify(null, Buffer.from(canonicalJson(signed)), publicKey,
+      Buffer.from(signature, 'base64'));
+  } catch { verified = false; }
+  if (!verified) return unknownBoard('signed_bundle_unverified');
+  return { ...buildBoard(payload.codes, payload.verdicts, null, 'signed-bundle'),
+    bundleSequence: envelope.sequence, bundleKeyId: envelope.keyId ?? null };
+}
+
+export function loadBoard({ dir = findBoardDir(), env = process.env, now = new Date() } = {}) {
+  if (boardRequiresSignedBundle(env)) return loadSignedBoard(dir, env, now);
+  if (!dir || !existsSync(join(dir, 'codes.json'))) {
+    return { status: 'empty', reason: 'no_board_published', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+  }
+  const codes = readJson(join(dir, 'codes.json'));
+  if (!codes) return { status: 'withheld', reason: 'board_unreadable', date: null, slips: [], fixtures: [], coverage: boardCoverage([]), counts: { fixtures: 0, selections: 0, noBets: 0, bookedSlips: 0 } };
+  const verdictsDoc = readJson(join(dir, 'verdicts.json')) || {};
+  return buildBoard(codes, verdictsDoc, dir, 'local-run-folder');
 }
 
 // Promise 13: tiered daily report shape. Sections name what the tier

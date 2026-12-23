@@ -3,6 +3,11 @@
 # never this file. Full env contract: deploy/DEPLOY.md.
 # The admin UI is not in this compose file and must never get a
 # public domain. Admin access is Cloudflare Tunnel plus Access.
+# One isolated stack per project (W0-06): this stack has its own
+# private network, volume, environment, secrets and limits. No
+# other project joins this network, and this stack joins no other
+# project network. The only shared private network on the host
+# joins God Mode and Paperclip, and it is not defined here.
 services:
   web:
     build:
@@ -19,6 +24,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Resource limits keep one stack from starving its neighbours
+    # on the shared host. Raise them only with load figures.
+    mem_limit: "1g"
+    cpus: "1.0"
+    pids_limit: 256
     logging:
       driver: json-file
       options:
@@ -31,11 +41,18 @@ services:
       GOAT_LOCAL_DB: "/data/local-db.json"
       GOAT_PAYMENTS_STORE_PATH: "/data/payments.json"
       GOAT_BOARD_DIR: "/data/board"
+      # Deployed board feed is signed bundle only (W0-05). The
+      # public key value comes from Coolify secrets by name only.
+      GOAT_BOARD_REQUIRE_SIGNED: "1"
+      BUNDLE_SIGNING_PUBLIC_KEY: ${BUNDLE_SIGNING_PUBLIC_KEY}
+      BUNDLE_SIGNING_KEY_ID: ${BUNDLE_SIGNING_KEY_ID}
       # Set in Coolify secrets only, names in DEPLOY.md:
       # vendor keys, database URL, webhook secrets.
       # Live payments stay off until entity, counsel, compliance pass.
     volumes:
       - app-data:/data
+    networks:
+      - defter-private
     expose:
       - "8788"
     healthcheck:
@@ -45,3 +62,7 @@ services:
       retries: 3
 volumes:
   app-data:
+networks:
+  defter-private:
+    name: defter-private
+    driver: bridge

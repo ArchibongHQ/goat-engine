@@ -156,6 +156,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       .replace("script-src 'self'", "script-src 'self' https://www.clarity.ms")
       .replace("connect-src 'self'", "connect-src 'self' https://www.clarity.ms")
     : cspWithClerkHost(clerkPage.frontendApi);
+  const loadCurrentBoard = () => loadBoard({
+    ...(boardDir === undefined ? {} : { dir: boardDir }), env, now: now() });
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
@@ -186,7 +188,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
-    getBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }),
+    getBoard: loadCurrentBoard,
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
     // Decision 58: live scores by Gemini grounded search. Null when
     // no helper or key is configured, so tracking stays honestly
@@ -199,16 +201,16 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // time only, through the account reveal record. An anonymous or
   // expired read sees no code at all.
   const boardViewFor = (tier, userId = null) => {
-    const board = loadBoard(boardDir === undefined ? {} : { dir: boardDir });
+    const board = loadCurrentBoard();
     if (tier !== 'free-trial') return boardForTier(board, tier);
     if (!userId) return boardForTier(board, 'free-trial');
     const reveal = product.revealFreeTrialCode(userId, board);
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }), privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
-    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadBoard(boardDir === undefined ? {} : { dir: boardDir }), tier), message) });
+    promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
   // closed inside createPayments. Webhook secret is the provider
   // secret in test mode, the local placeholder otherwise.
@@ -249,7 +251,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   };
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
-  const ticketTools = createTicketTools({ boardFor: () => loadBoard(boardDir === undefined ? {} : { dir: boardDir }) });
+  const ticketTools = createTicketTools({ boardFor: loadCurrentBoard });
   // Q84/Q86/Q19 first-run wiring: onboarding map, push shape, one
   // Free Trial conversion preview. In-memory until Neon
   // persistence lands at deploy; gated pieces say so.
@@ -628,14 +630,14 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
       if (path === '/api/auth/register' && req.method === 'POST') {
-        if (production) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
+        if (deployed) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password', 'ageDeclared18', 'legalVersion']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
         const r = auth.register(body); if (r.ok) { try { await vendors.email.send({ to: r.user.email, subject: 'Welcome to GOAT AI', text: 'Your local beta account is ready.' }); } catch (e) { await vendors.errors.capture(e, { route: 'register-welcome-email' }); } } return json(res, r.ok ? 201 : 422, r);
       }
       if (path === '/api/auth/login' && req.method === 'POST') {
-        if (production) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
+        if (deployed) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         const extra = unknownFields(body, ['email', 'password']);
         if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
