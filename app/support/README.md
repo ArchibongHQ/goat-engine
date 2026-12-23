@@ -1,5 +1,7 @@
 # Support system (local stub)
 
+> Stop-fix marker, 23 December 2026: this support stub is not a separate support surface. The launch support desk is in app threads with the God Mode queue under C-05 and C-20 in `docs/canonical-decisions-2026-12-23.md`. The rules recorded here port into that desk, then this stub retires as a surface. Staffing names and response windows are the blocked exact fact in that record. Nothing is deleted by this marker.
+
 Phase 1 foundations structure for P1-33. Local only. **No live sending**.
 
 - Instant acknowledgement for every tier (fixed template; ticket content is

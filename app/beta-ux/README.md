@@ -1,5 +1,7 @@
 # GOAT beta public app and dashboard UX (slice 6)
 
+> Reference only, 23 December 2026: this beta prototype is not a subscriber surface and receives no fixes. The canonical subscriber surface and dashboard are `app/public-app/` under C-02 and C-03 in `docs/canonical-decisions-2026-12-23.md`. Keep this prototype only as an accessibility reference for focus, labels, targets, and contrast. Proof here proves nothing for a paying subscriber. Nothing is deleted by this marker.
+
 Local only. No hosting, no money, no publish. Open index.html in a browser.
 Screens: home and pricing, first ten minutes with immediate trial pick,
 dashboard, profile, subscription, settings, account, help, responsible

@@ -1,5 +1,7 @@
 # Stake.com — Fixture Mapping and Booking Guide
 
+> Superseded note, 23 December 2026: stake booking is not a product path in the canonical record. Booking means generating a share code, never placing a bet and never staking money, per `docs/canonical-decisions-2026-12-23.md` and the README. This guide is history and probe record only. Do not build a stake booking product from it without a new explicit decision.
+
 **Status:** Probed and verified 1 Dec 2026 (~01:30–02:45 WAT). All times in this guide are WAT (Africa/Lagos) unless marked UTC.
 **Purpose:** The exact method for mapping the pipeline's fixtures to Stake.com and booking them there — and an honest statement of what is and is not possible.
 **Related docs:** `daily-oracle-plan-final-2026-12-01.md` §4 (odds comparison), the Stake probe (1 Dec ~02:07 WAT), the stake.com browser check (1 Dec ~02:26 WAT).

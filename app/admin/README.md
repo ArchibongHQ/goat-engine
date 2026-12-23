@@ -1,5 +1,7 @@
 # GOAT AI admin skeleton (Phase 1 foundations, Slice C)
 
+> Stop-fix marker, 23 December 2026: this admin skeleton is not the admin surface. The canonical admin surface is `app/admin-ui/`, God Mode, under C-04 in `docs/canonical-decisions-2026-12-23.md`. Its pair dashboard route and kill switch registry shape port into God Mode, then this skeleton archives after the port check. Do not fix or prove operator actions here. Nothing is deleted by this marker.
+
 Zone-5 admin surface, local/staging only. No live auth provider, no accounts,
 no spend, no subscriber data. `verify(token)` is injected (mock in tests;
 Clerk + Headscale in Slice D). Destination: `app/admin/` in goat-engine.

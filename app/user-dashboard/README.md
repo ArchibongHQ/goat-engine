@@ -1,5 +1,7 @@
 # GOAT AI user dashboard (local beta)
 
+> Stop-fix marker, 23 December 2026: this second dashboard is not the subscriber dashboard. The canonical dashboard sits inside `app/public-app/` under C-02 and C-03 in `docs/canonical-decisions-2026-12-23.md`. Do not fix or prove subscriber journeys here, and never mistake its tier preview for real entitlement. It archives after a screen by screen port check. Nothing is deleted by this marker.
+
 Standalone subscriber dashboard, built and tested locally end to end.
 No hosting, no domain, no real money, no subscriber data, no new
 dependencies. Vendor keys plug in through env at deploy, never in code.

@@ -1,5 +1,7 @@
 # Deploy: Coolify on Hetzner, domain usedefter.app
 
+> Superseded note, 23 December 2026: the settled host wording below is superseded by C-10 and C-18 in `docs/canonical-decisions-2026-12-23.md`. One server with Docker and Coolify isolated stacks and Cloudflare edge is accepted. Provider, size, and exact total are blocked on load figures and exact quotes for Euronodes Lisbon with burn in beside Hetzner fallback. This guide is rewritten as the buy day runbook before buy day. Until then, read the host, price, and location lines below as history, not instruction. Nothing here authorises spend.
+
 Settled 17 Dec 2026. Domain usedefter.app at Cloudflare, $8.20 first
 year, $14.20 renewal, free privacy, not bought yet. Host: one Hetzner
 VPS for all projects, Docker plus Coolify, CPX22 Helsinki, 2 vCPU,
