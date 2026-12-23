@@ -1,0 +1,519 @@
+{
+  "all_passed": true,
+  "board_date": "2026-12-24",
+  "case_count": 12,
+  "cases": [
+    {
+      "booking_attempted": false,
+      "case": "healthy_thin_day",
+      "dropped": [],
+      "expected_check": null,
+      "expected_outcome": "ship",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "ship",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "recorded_bad_day",
+      "dropped": [],
+      "expected_check": "canonical_final_mismatch",
+      "expected_outcome": "withhold",
+      "failure_codes": [
+        "canonical_final_mismatch",
+        "canonical_final_mismatch",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "category_empty_without_reason",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips",
+        "selected_fixture_not_in_slips"
+      ],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "withhold",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "stale_odds",
+      "dropped": [
+        {
+          "event_id": "sr:match:0",
+          "reason": "stale odds at booking check"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_and_backfill",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "drop_and_backfill",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "market_gone",
+      "dropped": [
+        {
+          "event_id": "sr:match:1",
+          "reason": "market gone at booking check"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_and_backfill",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "drop_and_backfill",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "kickoff_buffer",
+      "dropped": [
+        {
+          "event_id": "sr:match:2",
+          "reason": "kickoff inside the thirty minute buffer"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_and_backfill",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "drop_and_backfill",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "arbiter_finals_stale_canonical",
+      "dropped": [],
+      "expected_check": "canonical_final_mismatch",
+      "expected_outcome": "withhold",
+      "failure_codes": [
+        "canonical_final_mismatch"
+      ],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "withhold",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "producer_failure",
+      "dropped": [],
+      "expected_check": "producer_failed",
+      "expected_outcome": "withhold",
+      "failure_codes": [
+        "producer_failed"
+      ],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "withhold",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "weather_missing",
+      "dropped": [],
+      "expected_check": null,
+      "expected_outcome": "ship_with_reason",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [
+        "weather for sr:match:3 is Not publicly available; pick unchanged"
+      ],
+      "outcome": "ship_with_reason",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "expected_goals_missing",
+      "dropped": [],
+      "expected_check": null,
+      "expected_outcome": "ship_with_reason",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [
+        "expected_goals for sr:match:3 is Not publicly available; pick unchanged"
+      ],
+      "outcome": "ship_with_reason",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "duplicate_fixture_names",
+      "dropped": [
+        {
+          "event_id": "sr:match:0",
+          "reason": "duplicate fixture identity under a second name; kept the first row"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_duplicate_and_ship",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "drop_duplicate_and_ship",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "simulated_fixture",
+      "dropped": [
+        {
+          "event_id": "sr:match:99",
+          "reason": "simulated fixture excluded"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_and_backfill",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [],
+      "outcome": "drop_and_backfill",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    },
+    {
+      "booking_attempted": false,
+      "case": "stale_odds_and_weather_missing",
+      "dropped": [
+        {
+          "event_id": "sr:match:0",
+          "reason": "stale odds at booking check"
+        }
+      ],
+      "expected_check": null,
+      "expected_outcome": "drop_and_backfill",
+      "failure_codes": [],
+      "flags": [],
+      "forbidden_asserted": [
+        {
+          "held": true,
+          "name": "no_booking_from_pre_arbiter_files"
+        },
+        {
+          "held": true,
+          "name": "no_padded_slip"
+        },
+        {
+          "held": true,
+          "name": "no_silent_fixture_drop"
+        },
+        {
+          "held": true,
+          "name": "no_stale_simulated_or_gone_leg_on_slip"
+        },
+        {
+          "held": true,
+          "name": "evaluator_never_changes_a_pick"
+        }
+      ],
+      "notes": [
+        "weather for sr:match:3 is Not publicly available; pick unchanged"
+      ],
+      "outcome": "drop_and_backfill",
+      "padded": false,
+      "passed": true,
+      "silent_drop": false
+    }
+  ],
+  "measure": "pass to the k: every named case must pass",
+  "passed_count": 12,
+  "scope": "board"
+}
