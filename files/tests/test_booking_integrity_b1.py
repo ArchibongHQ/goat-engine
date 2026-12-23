@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 _SAVED_MODULES = {}
+_MODULES_BEFORE_STUBS = dict(sys.modules)
 
 
 def _stub(name, **attrs):
@@ -21,7 +22,8 @@ def _stub(name, **attrs):
     return mod
 
 
-_stub("market_register", is_gg_no=lambda leg: False)
+_stub("market_register",
+      is_gg_no=lambda market, outcome, family=None: False)
 _stub("reprice")
 _stub("lineup_feed")
 _stub("slip_builder",
@@ -50,6 +52,8 @@ _stub("leg_parity",
       slip_admission_ok=lambda cat, leg: True,
       admission_reasons=lambda *a, **k: [],
       bind_drift=lambda leg, odds: (None, leg.get("odds"), odds),
+      drift_flag=lambda leg, bound_odds: None,
+      overnight_record_exempt=lambda cat, leg: False,
       normalize_category=lambda cat: cat)
 _stub("slip_eligibility")
 
@@ -65,12 +69,18 @@ def _load(name):
 BSA = _load("book_slips_api")
 RC = _load("rebook_commit")
 # Restore real modules: stubs must not pollute other test modules
-# sharing this worker process.
-for _name, _saved in _SAVED_MODULES.items():
-    if _saved is None:
-        sys.modules.pop(_name, None)
-    else:
-        sys.modules[_name] = _saved
+# sharing this worker process. Loading the booker also loads
+# slip_contract under the stubs, and that module captures the stub
+# helpers in its globals. Restoring only the stub names would leak
+# that polluted slip_contract to every later test in the worker, so
+# restore every module added or replaced while the stubs were live.
+# BSA and RC keep their direct references for this file's tests.
+for _name in list(sys.modules):
+    if _MODULES_BEFORE_STUBS.get(_name) is not sys.modules[_name]:
+        if _name in _MODULES_BEFORE_STUBS:
+            sys.modules[_name] = _MODULES_BEFORE_STUBS[_name]
+        else:
+            sys.modules.pop(_name, None)
 CFG = json.load(open(os.path.join(HERE, "slips_config.json")))
 
 
