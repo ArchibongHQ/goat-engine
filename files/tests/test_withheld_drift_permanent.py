@@ -193,8 +193,9 @@ class ManifestEntrypoints(unittest.TestCase):
 
 
     def test_entrypoint_import_closures_are_in_manifest(self):
-        # run_manifest, run_checklist, send_telegram and
-        # morning_scoring are manifest entrypoints, but an entrypoint
+        # run_manifest, run_checklist, send_telegram,
+        # morning_scoring, build_report and both bookers are
+        # manifest entrypoints, but an entrypoint
         # alone does not travel safely. Every local module it can
         # import, directly or through a sibling, must be in the
         # manifest or live sync can leave that module stale or
@@ -215,7 +216,8 @@ class ManifestEntrypoints(unittest.TestCase):
                 modules[name] = rel
         seen = set()
         queue = ["run_manifest", "run_checklist", "send_telegram",
-                 "morning_scoring"]
+                 "morning_scoring", "build_report",
+                 "book_slips_api", "book_main_slips"]
         while queue:
             current = queue.pop(0)
             if current in seen:

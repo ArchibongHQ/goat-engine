@@ -17,6 +17,8 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
 import producer_health  # noqa: E402
+import run_date  # noqa: E402
+import run_manifest  # noqa: E402
 import run_checklist  # noqa: E402
 import slip_builder as sb  # noqa: E402
 
@@ -130,6 +132,66 @@ class FreshFolderNames(unittest.TestCase):
             # poison every later run.
             self.assertFalse(os.path.exists(
                 os.path.join(td, "scored_share.json")))
+
+
+class FreshSuffixNaming(unittest.TestCase):
+    """23 Dec 2026: the fresh run folder is 2026-12-23-fresh.
+
+    The report crashed parsing that label as a date, the booker
+    wrote booking_2026-12-23-fresh.json and a suffixed journal,
+    and the checklist looked for all_fixtures under the suffixed
+    name. One calendar date must come out of every suffixed label,
+    in every entrypoint, or the seam reopens at the next suffix.
+    """
+
+    def test_calendar_date_strips_any_suffix(self):
+        self.assertEqual(run_date.calendar_date("2026-12-23-fresh"),
+                         "2026-12-23")
+        self.assertEqual(run_date.calendar_date("2026-12-23-revised-1254"),
+                         "2026-12-23")
+        self.assertEqual(run_date.calendar_date("2026-12-23"),
+                         "2026-12-23")
+        self.assertIsNone(run_date.calendar_date("fresh-1104"))
+        self.assertIsNone(run_date.calendar_date("2026-13-40-fresh"))
+
+    def test_checklist_run_date_from_suffixed_folder(self):
+        run = os.path.join(tempfile.gettempdir(), "daily-runs",
+                           "2026-12-23-fresh")
+        self.assertEqual(run_checklist.run_date_for(run), "2026-12-23")
+        self.assertEqual(run_date.run_date(run), "2026-12-23")
+
+    def test_booking_names_use_calendar_date(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, "2026-12-23-fresh")
+            os.makedirs(run)
+            self.assertEqual(
+                os.path.basename(run_date.default_journal_path(run)),
+                "booking_2026-12-23_journal.json")
+            self.assertEqual(
+                os.path.basename(run_date.discover_booking_file(run)),
+                "booking_2026-12-23.json")
+
+    def test_legacy_suffixed_journal_still_guards_rebooking(self):
+        # A journal written before the fix holds live codes. The
+        # plain name must not orphan it and mint duplicates.
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, "2026-12-23-fresh")
+            os.makedirs(run)
+            legacy = os.path.join(
+                run, "booking_2026-12-23-fresh_journal.json")
+            with open(legacy, "w") as fh:
+                json.dump({"slips": {}}, fh)
+            self.assertEqual(run_date.default_journal_path(run), legacy)
+            booking = os.path.join(run, "booking_2026-12-23-fresh.json")
+            with open(booking, "w") as fh:
+                json.dump({"slips": {}}, fh)
+            self.assertEqual(run_date.discover_booking_file(run), booking)
+
+    def test_manifest_run_date_from_suffixed_folder(self):
+        manifest = run_manifest.build_manifest(
+            "/tmp/daily-runs/2026-12-23-fresh", [], [], None,
+            cost={"total_usd": 0}, on_cap_breach="record")
+        self.assertEqual(manifest["run_date"], "2026-12-23")
 
 
 class XgRecorderCleanup(unittest.TestCase):
