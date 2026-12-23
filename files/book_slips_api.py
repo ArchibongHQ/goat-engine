@@ -1087,6 +1087,7 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     if want_legs:
         max_legs = min(max_legs, want_legs)
     added, drops = [], []
+    cap_blocked_candidates = 0
     _dropped_current_ids = set()
     if category is not None:
         _kept_current = []
@@ -1241,12 +1242,17 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                    sg._max_capped_legs(prospective, cap)
                    for f, cap in
                    sg.family_cap_for(category, cfg).items()):
+                # Named in the shortfall, never a silent skip:
+                # 23 Dec 2026 Long/Lottery shortfalls said only
+                # pool exhausted while caps blocked the pool.
+                cap_blocked_candidates += 1
                 continue
             if sg._is_handicap(cand):
                 h_n = sum(1 for l, _ in legs
                           if sg._is_handicap(l)) + 1
                 if h_n > sg._max_capped_legs(
                         prospective, sg.handicap_cap_for(cfg)):
+                    cap_blocked_candidates += 1
                     continue
         est_odds = cand.get("odds")
         if ceiling is not None and isinstance(est_odds, (int, float)) \
@@ -1393,10 +1399,18 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     elif floor is None and len(legs) < want_legs:
         shortfall = (
             f"shortfall: {len(legs)} of {want_legs} legs after "
-            f"backfill — pool exhausted; ships short, never padded")
+            f"backfill — pool exhausted"
+            + (f", {cap_blocked_candidates} cap-blocked "
+               f"candidate(s) skipped"
+               if cap_blocked_candidates else "")
+            + "; ships short, never padded")
+    if shortfall and floor is not None and cap_blocked_candidates:
+        shortfall += (f"; {cap_blocked_candidates} cap-blocked "
+                      f"candidate(s) skipped")
     return {"legs": legs, "added": added, "drops": drops,
             "candidates_dropped": sum(
                 1 for d in drops if d.get("stage") != "bind"),
+            "cap_blocked_candidates": cap_blocked_candidates,
             "shortfall": shortfall,
             "total_odds": round(total(), 2) if legs else None}
 
