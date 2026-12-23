@@ -64,6 +64,13 @@ def sha_file(path):
     return h.hexdigest()
 
 
+class TestParseRunDate(unittest.TestCase):
+    def test_fresh_suffix_parses_calendar_date(self):
+        self.assertEqual(
+            br.parse_run_date("2026-12-23-fresh").strftime("%Y-%m-%d"),
+            "2026-12-23")
+
+
 class ChecklistSectionCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

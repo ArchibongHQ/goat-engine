@@ -218,6 +218,17 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
          "PENDING": "#57606a", "N/A": "#57606a"}
 
 
+def parse_run_date(value):
+    """Calendar date from a run label like 2026-12-23-fresh.
+
+    Fresh and revised run folders carry a suffix after the date.
+    The weekday must still compute from the date itself, never
+    crash the report after the release gate has passed.
+    """
+    text = str(value or "2026-12-01")
+    return datetime.strptime(text[:10], "%Y-%m-%d")
+
+
 def load(name, default=None):
     path = os.path.join(BASE, name)
     if not os.path.exists(path):
@@ -4974,7 +4985,8 @@ def main(argv=None):
     notes = verdicts_data.get("notes") or []
     run_date_str = verdicts_data.get("date", "2026-12-01")
     verifier_swaps_html = verifier_swaps_section(run_date_str)
-    vdata = load("verifier_result_%s.json" % run_date_str, None)
+    vdata = load("verifier_result_%s.json" % run_date_str, None) \
+        or load("verifier_result_%s.json" % str(run_date_str)[:10], None)
     if vdata:
         _vk = {}
         for _r in ((load("verifier_swaps_%s.json" % run_date_str, None) or {}).get("records") or []):
@@ -4986,7 +4998,7 @@ def main(argv=None):
         verifier_line = "<p><b>Verifier:</b> not run for this board.</p>"
     checklist_html = checklist_section()
     # Weekday is always COMPUTED from the run date — never hardcoded.
-    run_date = datetime.strptime(verdicts_data.get("date", "2026-12-01"), "%Y-%m-%d")
+    run_date = parse_run_date(verdicts_data.get("date"))
     report_date_long = run_date.strftime("%A %-d %B %Y")  # e.g. Tuesday 1 December 2026
     revised_banner = ""
     revised_title = ""
