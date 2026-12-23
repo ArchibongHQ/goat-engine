@@ -228,6 +228,15 @@
       "dated": "2026-12-14"
     },
     {
+      "id": "postbook-quality",
+      "stage": "C. Slips & booking",
+      "class": "HARD",
+      "blocking": true,
+      "ship_rule": "FAIL stops shipment; PENDING stops a --final run",
+      "owner": "booking owner",
+      "dated": "2026-12-23"
+    },
+    {
       "id": "rep-build",
       "stage": "D. Report & delivery",
       "class": "HARD",

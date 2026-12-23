@@ -118,6 +118,7 @@ from datetime import datetime, timezone, date, timedelta
 from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededError
 import board_presentation  # dash guard for the checklist fragment
 import run_date as _run_date  # one calendar date from any run label
+import postbooking_quality  # booked and rendered board quality gate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -3685,6 +3686,48 @@ def main():
                  f"{n_cards} fixture cards = {len(vs)} verdicts; Selection/No-bet badges match the tally")
     else:
         set_("rep-build", "N/A", "no report.html for this run (re-run / booking-only board); the checklist section ships in the next full report")
+    # --- C2. Post-booking quality (Peter user-eye QA, 23 Dec
+    # 2026): pre-booking gates passed 15 unique slip fixtures,
+    # booking drops left 9 unique booked fixtures, 13 of 27
+    # categories empty, Long 50 one leg at 1.31, Bold 20 under a
+    # stale achieved name, and internal notes printed as long
+    # visible report text. Judge the booked and rendered result
+    # here, after booking and before delivery. A FAIL is hard:
+    # correct the board or withhold it, never pad a slip.
+    if bk_err or s_err:
+        set_("postbook-quality", "FAIL",
+             "cannot judge booked quality: %s"
+             % (bk_err or s_err))
+    elif not booking:
+        set_("postbook-quality", "PENDING",
+             "no booking file yet, check after booking")
+    else:
+        _postbook_html = html_text if rep and os.path.exists(rep) else ""
+        _postbook = postbooking_quality.assess_postbooking(
+            sdata, booking, vs, _postbook_html)
+        _metrics = _postbook["metrics"]
+        _evidence = (
+            "%d unique booked fixture(s) from %d eligible "
+            "selection(s); %d of %d categories empty after "
+            "booking; %d coded booking entr%s"
+            % (_metrics["unique_booked"],
+               _metrics["eligible_selections"],
+               _metrics["empty_categories"],
+               _metrics["categories"],
+               _metrics["coded_entries"],
+               "y" if _metrics["coded_entries"] == 1 else "ies"))
+        if _postbook["failures"]:
+            set_("postbook-quality", "FAIL",
+                 _evidence + "; " + "; ".join(_postbook["failures"]),
+                 {"postbooking_quality": _postbook})
+        elif _postbook["warnings"]:
+            set_("postbook-quality", "WARN",
+                 _evidence + "; " + "; ".join(_postbook["warnings"]),
+                 {"postbooking_quality": _postbook})
+        else:
+            set_("postbook-quality", "PASS", _evidence,
+                 {"postbooking_quality": _postbook})
+
     # --- D. Report & delivery, step 9B: the all-fixtures file ---
     # (fixtures plan §6; pipeline step 9B, Peter 2 Dec 2026). The file
     # must never block the board, so this item is NON-blocking in the

@@ -2266,6 +2266,28 @@ def _slip_code(codes, slip, display=None):
     return ""
 
 
+def slip_note_html(note):
+    """Short reader note visible, full internal detail closed.
+
+    Slip notes carry config history, pool counts and gate detail
+    for audit. Printing them whole made the 23 Dec 2026 fresh
+    report read as scattered internal text. The first short
+    sentence stays visible. The full note stays available in a
+    closed details element, never deleted.
+    """
+    text = " ".join(str(note or "").split())
+    if len(text) <= 360:
+        return f"<br><span class='meta'>{esc(text)}</span>"
+    first = text.split(". ", 1)[0].strip()
+    if len(first) > 280:
+        first = first[:277].rstrip() + "..."
+    elif not first.endswith("."):
+        first += "."
+    return (f"<br><span class='meta'>{esc(first)}</span>"
+            "<details><summary>Slip detail</summary>"
+            f"<p class='meta'>{esc(text)}</p></details>")
+
+
 def slip_table(slips, codes, display=None, booked_names=None,
                verdicts=None):
     # D-21: when the caller does not pass the config display map
@@ -2363,7 +2385,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 + (s.get("metrics_line") or "")):
             note += f"<br><span class='meta'>{esc(_label)}</span>"
         if s["note"]:
-            note += f"<br><span class='meta'>{esc(s['note'])}</span>"
+            note += slip_note_html(s["note"])
         leg_list = ""
         if s["leg_summaries"]:
             # B2: a family slip leg that differs from the board pick
