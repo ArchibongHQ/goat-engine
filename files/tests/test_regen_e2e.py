@@ -508,19 +508,17 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
             [sys.executable, "build_report.py"], cwd=run_dir,
             capture_output=True, text=True, timeout=300,
             env=_flags_off_env())
-        # Test-change-reason: the DS19 release gate (19 Dec 2026)
-        # withholds this frozen 2 Dec board on the full render path
-        # (kickoffs past, odds stale, audits not stamped on the exact
-        # final legs), so main() must fail closed with the withheld
-        # artefact, never render. The m5 label proof therefore runs
-        # the dashboard renderer itself in the staged layout, with
-        # the same stripped config and pool keys: no crash, headline
-        # pool label, no fallback ranking label.
-        self.assertNotEqual(proc.returncode, 0, proc.stdout[-2000:])
-        self.assertIn("release gate failed, board withheld",
-                      proc.stderr)
+        # Test-change-reason: the bookable cutoff (23 Dec 2026)
+        # rebuilds this frozen 2 Dec board at the current time,
+        # so every kicked off leg leaves the slips and the
+        # release gate passes on the honest short board instead
+        # of withholding it. The full render must not crash on
+        # the stripped config and pool keys, which is the m5
+        # proof, and the dashboard renderer label proof below
+        # runs in the same staged layout.
+        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
         self.assertTrue(os.path.isfile(
-            os.path.join(run_dir, "withheld_release_gate.txt")))
+            os.path.join(run_dir, "report.html")))
         # The frozen board has no headline-pool picks (no positive
         # gate proof), so the label proof feeds the staged renderer
         # five coherent slip-eligible selections instead.

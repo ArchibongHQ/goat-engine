@@ -277,9 +277,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # (19 Dec 2026) take the board to 27 approved slips;
         # singles_basket books as separate 1-leg codes, so the
         # log holds the other 26 plus one entry per basket leg.
-        # On this frozen board only one leg now clears every
-        # release gate, so the basket holds that one leg and
-        # ships short rather than padding with gated legs.
+        # Test-change-reason: singles are exempt from combined
+        # slip caps (23 Dec 2026), so six legs clear every
+        # release gate on this frozen board and the basket
+        # holds those six, shipping short rather than padding
+        # with gated legs.
         self.assertEqual(sorted(log["slips"]),
                          sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
@@ -293,7 +295,9 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "verified_three",
                                  "plus_line_away_five",
                                  "lottery_ticket",
-                                 "singles_basket_01",
+                                 "singles_basket_01", "singles_basket_02",
+                                 "singles_basket_03", "singles_basket_04",
+                                 "singles_basket_05", "singles_basket_06",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
