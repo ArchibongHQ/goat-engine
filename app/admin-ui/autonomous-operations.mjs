@@ -30,6 +30,13 @@
 // stale, never green. Board production has absolute priority: the
 // sweep pauses explicitly inside board windows and under high
 // machine load, and the pause is named in sweep and digest state.
+// Peter decided the timing on 23 December 2026: routine morning
+// sweep at 06:30 Nigerian time after board delivery, daily digest
+// at 20:00 Nigerian time after scoring, and board-blocking
+// incidents immediate at any hour through the incident
+// auto-caller, never waiting for the routine sweep. Digest
+// numbers are final after scoring. An unscored board is named
+// unscored and is never estimated.
 import { createHash } from 'node:crypto';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { buildPaperclipStatus } from './paperclip-dispatch.mjs';
@@ -102,6 +109,42 @@ export function boardPauseState(now = Date.now(), load1m = null) {
 
 const watDate = (now) => new Date(now + 60 * 60000)
   .toISOString().slice(0, 10);
+const watMinutes = (now) => {
+  const wat = new Date(now + 60 * 60000);
+  return wat.getUTCHours() * 60 + wat.getUTCMinutes();
+};
+
+export const AUTONOMOUS_SCHEDULE = Object.freeze({
+  morningSweep: '06:30',
+  dailyDigest: '20:00',
+  timezone: 'Africa/Lagos',
+  boardBlockingIncidents:
+    'immediate_any_hour_through_incident_auto_caller',
+  note: 'Routine sweep at 06:30 Nigerian time after board '
+    + 'delivery. Daily digest at 20:00 Nigerian time after '
+    + 'scoring. Board-blocking incidents raise immediately at '
+    + 'any hour through the incident auto-caller and never wait '
+    + 'for the routine sweep.',
+});
+
+// Which routine slot is due, given the last recorded slot. Each
+// slot runs once per Nigerian calendar day. The morning sweep slot
+// opens at 06:30, when the delivery window pause ends, so routine
+// work never competes with board production or delivery. The
+// digest slot opens at 20:00, after scoring.
+export function autonomousSlotDue(now = Date.now(), lastSweep = null) {
+  const minutes = watMinutes(now);
+  const date = watDate(now);
+  const done = (slot) => lastSweep?.slot === slot
+    && lastSweep?.date === date;
+  if (minutes >= 20 * 60) {
+    return done('daily_digest') ? null : 'daily_digest';
+  }
+  if (minutes >= 6 * 60 + 30) {
+    return done('morning_sweep') ? null : 'morning_sweep';
+  }
+  return null;
+}
 const text = (value, limit = 160) => (typeof value === 'string'
   ? value.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[hidden]')
     .trim().slice(0, limit) || null : null);
@@ -258,6 +301,8 @@ function qualityNote(operations, latestRun) {
     return {
       date: text(row.date, 20),
       state: hitRate === null || claimed === null ? 'unknown' : 'joined',
+      scoringState: hitRate === null || claimed === null
+        ? 'unscored' : 'scored',
       hitRate, claimedConfidence: claimed,
       confidenceGap: hitRate === null || claimed === null ? null
         : norm(hitRate) - norm(claimed),
@@ -266,8 +311,8 @@ function qualityNote(operations, latestRun) {
       separateBoards: num(row.separateBoards),
       coverage: row.coverage ?? null,
       note: hitRate === null
-        ? 'Scoring record not joined for this board. Quality reads '
-          + 'unknown, never green.'
+        ? 'This board is unscored. Scoring record not joined, so '
+          + 'quality reads unknown and is never estimated.'
         : 'Coverage sits beside quality so a narrow sample cannot '
           + 'read as proof.',
     };
@@ -539,8 +584,16 @@ export function buildMorningSweep(input = {}) {
       : deliveryStage?.state === 'passed' ? 'delivered'
         : deliveryStage?.state === 'failed' ? 'delivery_failed'
           : 'unknown';
+  const slot = ['morning_sweep', 'daily_digest'].includes(input.slot)
+    ? input.slot : 'manual';
   const digest = {
     date: watDate(now),
+    slot,
+    schedule: { ...AUTONOMOUS_SCHEDULE },
+    finality: watMinutes(now) < 20 * 60
+      ? 'provisional_until_20_00_digest'
+      : latestBoard?.scoringState === 'scored'
+        ? 'final_after_scoring' : 'final_with_unscored_named',
     generatedAt: new Date(now).toISOString(),
     timezone: 'Africa/Lagos',
     board: { state: boardState, date: latestRun?.date || null,
@@ -569,7 +622,9 @@ export function buildMorningSweep(input = {}) {
     },
     quality: { state: note.state,
       latestBoard: latestBoard ? {
-        date: latestBoard.date, hitRate: latestBoard.hitRate,
+        date: latestBoard.date,
+        scoringState: latestBoard.scoringState || 'unscored',
+        hitRate: latestBoard.hitRate,
         claimedConfidence: latestBoard.claimedConfidence,
         closingLineValue: latestBoard.closingLineValue,
         decidedLegs: latestBoard.decidedLegs,
@@ -594,6 +649,9 @@ export function buildMorningSweep(input = {}) {
 
   return {
     state: pause.paused ? 'paused_board_priority' : 'ready',
+    slot: digest.slot,
+    date: digest.date,
+    schedule: { ...AUTONOMOUS_SCHEDULE },
     generatedAt: new Date(now).toISOString(),
     boardPause: pause,
     tasks: pause.paused ? [] : tasks,
@@ -702,7 +760,8 @@ export function createAutonomousTaskStore({ path = null,
         const previous = data.digests[sweep.digest.date];
         data.digests[sweep.digest.date] = { ...sweep.digest,
           revision: (previous?.revision || 0) + 1 };
-        data.lastSweep = { state: sweep.state,
+        data.lastSweep = { state: sweep.state, slot: sweep.slot,
+          date: sweep.date, schedule: sweep.schedule,
           generatedAt: sweep.generatedAt, boardPause: sweep.boardPause,
           sources: sweep.sources, qualityNote: sweep.qualityNote,
           autonomy: sweep.autonomy, ceoSeam: sweep.ceoSeam,

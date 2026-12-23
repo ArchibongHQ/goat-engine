@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import {
   classifyAutonomy, boardPauseState, buildMorningSweep,
   createAutonomousTaskStore, runAutonomousSweep,
+  AUTONOMOUS_SCHEDULE, autonomousSlotDue,
 } from '../autonomous-operations.mjs';
 
 // 07:30 Nigerian time on 24 December 2026, after board delivery.
@@ -301,4 +302,59 @@ test('server routes refuse anonymous, sweep once, and name health', async () => 
   } finally {
     server.close();
   }
+});
+
+
+test('Peter timing: sweep 06:30, digest 20:00, incidents immediate', () => {
+  assert.equal(AUTONOMOUS_SCHEDULE.morningSweep, '06:30');
+  assert.equal(AUTONOMOUS_SCHEDULE.dailyDigest, '20:00');
+  assert.equal(AUTONOMOUS_SCHEDULE.timezone, 'Africa/Lagos');
+  assert.equal(AUTONOMOUS_SCHEDULE.boardBlockingIncidents,
+    'immediate_any_hour_through_incident_auto_caller');
+  // Nigerian time is one hour ahead of coordinated universal time.
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T05:29:00.000Z'), null), null);
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T05:30:00.000Z'), null), 'morning_sweep');
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T05:30:00.000Z'),
+    { slot: 'morning_sweep', date: '2026-12-24' }), null);
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T18:59:00.000Z'),
+    { slot: 'morning_sweep', date: '2026-12-24' }), null);
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T19:00:00.000Z'),
+    { slot: 'morning_sweep', date: '2026-12-24' }), 'daily_digest');
+  assert.equal(autonomousSlotDue(
+    Date.parse('2026-12-24T19:00:00.000Z'),
+    { slot: 'daily_digest', date: '2026-12-24' }), null);
+  // The routine sweep never competes with delivery: 06:29 pauses,
+  // 06:30 runs.
+  assert.equal(boardPauseState(
+    Date.parse('2026-12-24T05:29:00.000Z'), 1).paused, true);
+  assert.equal(boardPauseState(
+    Date.parse('2026-12-24T05:30:00.000Z'), 1).paused, false);
+});
+
+test('digest finality waits for scoring and names unscored boards', () => {
+  const morning = buildMorningSweep(sweepInput());
+  assert.equal(morning.digest.schedule.dailyDigest, '20:00');
+  assert.equal(morning.digest.finality, 'provisional_until_20_00_digest');
+  assert.equal(morning.digest.quality.latestBoard.scoringState, 'scored');
+  const evening = buildMorningSweep(sweepInput({
+    now: Date.parse('2026-12-24T19:00:00.000Z'), slot: 'daily_digest',
+  }));
+  assert.equal(evening.digest.finality, 'final_after_scoring');
+  const unscored = buildMorningSweep(sweepInput({
+    now: Date.parse('2026-12-24T19:00:00.000Z'), slot: 'daily_digest',
+    operations: { runs: [{ date: '2026-12-24', runId: '2026-12-24',
+      stages: [{ name: 'scoring', state: 'unknown', detail: {} },
+        { name: 'delivery', state: 'passed', detail: { receipts: 2 } }] }],
+      internal: {}, external: {} },
+    supportCases: [], manifests: [], advisories: null, docChecks: [],
+  }));
+  assert.equal(unscored.digest.finality, 'final_with_unscored_named');
+  assert.equal(unscored.digest.quality.latestBoard.scoringState, 'unscored');
+  assert.equal(unscored.digest.quality.latestBoard.hitRate, null);
+  assert.match(unscored.qualityNote.boards[0].note, /unscored/i);
 });

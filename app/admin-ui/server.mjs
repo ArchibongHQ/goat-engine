@@ -72,7 +72,7 @@ import {
 } from './paperclip-dispatch.mjs';
 import { createGoatMcpServer } from './goat-mcp-server.mjs';
 import {
-  createAutonomousTaskStore, runAutonomousSweep,
+  autonomousSlotDue, createAutonomousTaskStore, runAutonomousSweep,
 } from './autonomous-operations.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
@@ -1566,6 +1566,26 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       paperclip: { configured: env.PAPERCLIP_CONNECTED === '1' },
     };
   };
+  // Peter timing, 23 December 2026: routine morning sweep at
+  // 06:30 Nigerian time after board delivery, daily digest at
+  // 20:00 Nigerian time after scoring. Board-blocking incidents
+  // raise immediately at any hour through the incident
+  // auto-caller above and never wait for this routine timer. The
+  // timer checks once a minute and each slot runs once per
+  // Nigerian calendar day. Digest numbers are final after
+  // scoring and an unscored board is named unscored.
+  if (env.ADMIN_AUTONOMOUS_SCHEDULE === '1') {
+    const autonomousTimer = setInterval(() => {
+      try {
+        const slot = autonomousSlotDue(now().getTime(),
+          autonomousStore.lastSweep());
+        if (!slot) return;
+        runAutonomousSweep({ store: autonomousStore,
+          auditStore: auditLog, ...autonomousInput(), slot });
+      } catch { /* corrupt store is named in health */ }
+    }, 60000);
+    autonomousTimer.unref?.();
+  }
   // A written reason is text a person typed: no coercion of objects,
   // arrays, numbers or booleans, and zero-width format characters alone
   // are blank. Same rule the liveproof guard enforces, so the direct

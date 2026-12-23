@@ -281,7 +281,14 @@ path and the incident auto-caller queue survives restart, so a
 detected break is never lost or dispatched twice after a crash.
 Leave it unset and the queue sits beside ADMIN_RECORDS_PATH when
 that is set, otherwise in memory only. A corrupt queue file blocks
-queue mutation and is named in health. ADMIN_AUTONOMOUS_OPS_PATH is optional: set it to a private file
+queue mutation and is named in health. ADMIN_AUTONOMOUS_SCHEDULE is optional: set it to 1 and the
+autonomous operations routine runs on Peter timing, morning sweep
+at 06:30 Nigerian time after board delivery and daily digest at
+20:00 Nigerian time after scoring, each once per Nigerian
+calendar day. Board-blocking incidents raise immediately at any
+hour through the incident auto-caller and never wait for the
+routine. Leave it unset for manual sweep only.
+ADMIN_AUTONOMOUS_OPS_PATH is optional: set it to a private file
 path and autonomous operations phase one tasks and digest records
 survive restart, so deduplication holds across a crash. Leave it
 unset and the store sits beside ADMIN_RECORDS_PATH when that is
