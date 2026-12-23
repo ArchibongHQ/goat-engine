@@ -311,7 +311,29 @@ def selection_violations(v):
         _audit_labels={"NOT_SUPPORTED":"not_supported",
                        "WEAKLY_SUPPORTED":"weakly_supported",
                        "UNVERIFIABLE":"unverifiable"}
-        if gv.get("action")=="SWAP":
+        # The audit bound to the shipped pick governs the label,
+        # whatever the verifier action was. A reverted swap ships
+        # the swap target pick under KEEP_LABELLED: reading the
+        # stale evidence audit there labelled the board
+        # audit_unverifiable while gate_labels carried the bound
+        # audit_weakly_supported, an unlabelled violation that
+        # withheld the 23 Dec 2026 board at promotion.
+        _bound_name, _bound_audit = (None, None)
+        if coherence_gate is not None:
+            try:
+                _bound_name, _bound_audit = \
+                    coherence_gate._bound_audit(v)
+            except Exception:
+                _bound_name, _bound_audit = (None, None)
+        if _bound_audit is not None:
+            _verdict = _bound_audit.get("accepted_verdict") \
+                or _bound_audit.get("verdict")
+            if _verdict in _audit_labels:
+                _prefix = "swap_target_" \
+                    if _bound_name == "swap_target_audit" \
+                    and gv.get("action") == "SWAP" else "audit_"
+                out.append(_prefix + _audit_labels[_verdict])
+        elif gv.get("action")=="SWAP":
             _target=gv.get("swap_target_audit")
             if not isinstance(_target,dict):
                 out.append("swap_no_target_audit")
