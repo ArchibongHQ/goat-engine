@@ -4,12 +4,34 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import arbiter_producer as producer
+import arbiter_producers
+import oracle_adapter
 
 WAT = timezone(timedelta(hours=1))
+
+
+def build(tmp):
+    # Imported Oracle returns its own honest no pick here. The
+    # real imported run through this seam is proven in
+    # test_arbiter_oracle_contract.
+    oracle_no_pick = [{
+        "status": "no_bet", "chosen": None,
+        "no_bet_reason": "insufficient stats: venue matches home 0",
+        "reason": "insufficient stats: venue matches home 0",
+        "story_scores": {}, "story_unscored": {}, "coverage": {},
+        "stats_src": None, "fixture_class": "senior",
+        "priced_market_keys": [], "missing_features": [],
+        "warnings": [],
+        "oracle_version": oracle_adapter.ORACLE_VERSION}]
+    with mock.patch.object(
+            arbiter_producers.oracle_adapter, "run_oracle_many",
+            return_value=oracle_no_pick):
+        return producer.build(tmp)
 
 
 def row(event="sr:1", verdict="NO_BET"):
@@ -44,7 +66,7 @@ class Producer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
                 json.dump({"verdicts": [row()]}, fh)
-            result, rows, selected = producer.build(tmp)
+            result, rows, selected = build(tmp)
             self.assertEqual(result["mode"], "live")
             self.assertEqual(result["summary"]["chosen"], 1)
             self.assertEqual(result["summary"]["producer_faults"], 0)
@@ -60,7 +82,11 @@ class Producer(unittest.TestCase):
             self.assertIsNone(applied[0]["market"])
             self.assertEqual(applied[0]["arbiter"]["mode"], "live")
             self.assertTrue(applied[0]["arbiter"]["goat_pick"])
-            self.assertTrue(applied[0]["arbiter"]["oracle_pick"])
+            self.assertEqual(
+                applied[0]["arbiter"]["oracle_decision"], "no_bet")
+            self.assertEqual(
+                applied[0]["arbiter"]["oracle_engine_version"],
+                oracle_adapter.ORACLE_VERSION)
 
     def test_selection_keeps_board_slip_eligibility(self):
         # The Arbiter record eligibility is its own audit gate. It must
@@ -112,7 +138,7 @@ class Producer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
                 json.dump({"verdicts": [r]}, fh)
-            result, rows, selected = producer.build(tmp)
+            result, rows, selected = build(tmp)
             applied = producer.apply_to_verdicts(result, rows)
         self.assertEqual(applied[0]["verdict"], "NO_BET")
         self.assertEqual(applied[0]["no_bet_reason_code"], "nonsenior_thin")
@@ -122,12 +148,21 @@ class Producer(unittest.TestCase):
         self.assertTrue(applied[0]["arbiter"]["chosen_engine"])
 
     def test_oracle_pick_is_exact_offered_not_invented(self):
-        r = row()
-        cands = producer.candidates(r)
-        offered = {(c["market"], c["specifier"], c["outcome"]): c["odds"]
-                   for c in cands}
-        pick = producer.oracle_pick(r, cands, offered)
-        self.assertIn((pick["market"], pick["specifier"], pick["outcome"]), offered)
+        # There is no producer oracle_pick ranking GOAT candidates
+        # into a copied card. The Oracle card comes from Oracle
+        # exactly as imported, and its no pick travels unchanged.
+        self.assertFalse(hasattr(producer, "oracle_pick"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump({"verdicts": [row()]}, fh)
+            result, _rows, _selected = build(tmp)
+        oracle = result["fixtures"][0]["oracle_card"]
+        self.assertEqual(oracle["core"]["engine_version"],
+                         oracle_adapter.ORACLE_VERSION)
+        self.assertNotIn("copied producer",
+                         oracle["rationale"].lower())
+        self.assertEqual(
+            result["oracle_contract"]["copied_producer_cards"], 0)
 
 
 if __name__ == "__main__":

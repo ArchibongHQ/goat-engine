@@ -1,7 +1,8 @@
 """Joining layer repair tests.
 
-Each engine card carries that engine own evidence. No audit stamp is
-forced supported. The fact check actually runs where the design
+Each engine card carries that engine own evidence. Oracle runs
+exactly as imported and never as a copied producer card. The fact
+check actually runs where the design
 calls for it, and printed words never claim a fact check that did
 not run. Slips fill through the repository slip builder from the
 Arbiter final picks. Thin listing picks are named thin.
@@ -11,12 +12,15 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import arbiter_core
 import arbiter_live
 import arbiter_producer as producer
+import arbiter_producers
+import oracle_adapter
 
 WAT = timezone(timedelta(hours=1))
 
@@ -50,10 +54,26 @@ def row(**over):
 
 
 def build(rows):
+    # Imported Oracle returns its own honest no pick here. The
+    # real imported run through this seam is proven in
+    # test_arbiter_oracle_contract, so these joining cases stay
+    # fast without inventing an Oracle pick.
+    oracle_no_pick = [{
+        "status": "no_bet", "chosen": None,
+        "no_bet_reason": "insufficient stats: venue matches home 0",
+        "reason": "insufficient stats: venue matches home 0",
+        "story_scores": {}, "story_unscored": {}, "coverage": {},
+        "stats_src": None, "fixture_class": "senior",
+        "priced_market_keys": [], "missing_features": [],
+        "warnings": [],
+        "oracle_version": oracle_adapter.ORACLE_VERSION}]
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
             json.dump({"verdicts": rows}, fh)
-        return producer.build(tmp)
+        with mock.patch.object(
+                arbiter_producers.oracle_adapter, "run_oracle_many",
+                return_value=oracle_no_pick):
+            return producer.build(tmp)
 
 
 class JoiningLayer(unittest.TestCase):
@@ -63,20 +83,30 @@ class JoiningLayer(unittest.TestCase):
         goat = fixture["goat_card"]
         oracle = fixture["oracle_card"]
         self.assertNotEqual(goat["coverage"], oracle["coverage"])
-        self.assertEqual(oracle["coverage"], {"oracle_evidence": 0.0})
-        self.assertIn("copied producer",
+        self.assertEqual(oracle["core"]["engine_version"],
+                         oracle_adapter.ORACLE_VERSION)
+        self.assertIn("oracle exactly as imported",
                       oracle["rationale"].lower())
-        record = fixture["record"]
-        self.assertIn("audit_not_supported",
-                      record["gate_failures"]["b"])
+        self.assertNotIn("copied producer",
+                         oracle["rationale"].lower())
+        self.assertEqual(oracle["decision"], "no_bet")
         self.assertEqual(result["summary"]["chosen"], 1)
+        self.assertEqual(
+            result["oracle_contract"]["copied_producer_cards"], 0)
 
     def test_no_forced_supported_audit_stamp(self):
+        # The GOAT stamp is supported only because the exact leg,
+        # odds and cited bucket evidence re-derive at stamp time.
+        # The Oracle no pick card carries no supported stamp.
         result, _rows, _selected = build([row()])
         fixture = result["fixtures"][0]
-        for card in (fixture["goat_card"], fixture["oracle_card"]):
-            audit = (card.get("core") or {}).get("audit") or {}
-            self.assertNotEqual(audit.get("status"), "SUPPORTED")
+        goat_audit = fixture["goat_card"]["core"]["audit"]
+        self.assertEqual(goat_audit["status"], "SUPPORTED")
+        self.assertEqual(goat_audit["method"],
+                         "rederived_from_bucket_evidence")
+        oracle_audit = (fixture["oracle_card"].get("core")
+                        or {}).get("audit") or {}
+        self.assertNotEqual(oracle_audit.get("status"), "SUPPORTED")
 
     def test_bound_goat_audit_is_carried_exactly(self):
         bound = row(goal_verifier={"evidence_audit": {
@@ -109,7 +139,7 @@ class JoiningLayer(unittest.TestCase):
             "path": "deterministic_fallback",
             "reason": "factcheck_unavailable_scorecard_stands",
             "factcheck": {"attempts": 0}})
-        self.assertIn("No fact check ran", text)
+        self.assertIn("No model fact check ran", text)
         self.assertNotIn("killed", text)
 
     def test_deterministic_checker_kills_unsupported_premise(self):

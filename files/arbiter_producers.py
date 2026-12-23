@@ -172,6 +172,7 @@ _VERDICT_KEYS = (
     "reason", "evidence", "findings", "coverage", "one_engine",
     "market_manifest", "published_score", "lower_bound_ev", "ev",
     "odds_age_s", "evidence_ids", "engine_version", "tags",
+    "honesty_prior",
     "decision_source_contributions", "restored_decision_signal",
 )
 

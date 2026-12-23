@@ -22,10 +22,13 @@ by removing the bookmaker margin across that market outcomes.
 
 CLI: python3 arbiter_live.py bundle.json [out.json]
 Default output is arbiter_live.json beside the bundle. No checker
-is injected by the CLI, so a low margin split falls back to the
-deterministic scorecard and still chooses GOAT or Oracle. A caller
-with a registered checker route may pass one to run_live. Keys stay
-in the Secure Vault, never in a bundle.
+is injected by the CLI, so a judge trigger falls back to the
+deterministic evidence checker and scorecard and still chooses
+GOAT or Oracle. That fallback is named on every record, in the
+summary counts and in the presentation words, and no model fact
+check is claimed. A caller with a registered checker route may
+pass one to run_live. Keys stay in the Secure Vault, never in a
+bundle.
 """
 import json
 import os
@@ -43,6 +46,9 @@ CORE_FIELDS = (
     "ev_pct", "raw_edge_points", "claim_mismatch_points", "story_code",
     "story_alignment", "coherence", "honesty_prior", "pick_stable",
     "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
+    "probability_source", "oracle_imported_revision", "oracle_status",
+    "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
+    "oracle_stats_src", "oracle_fixture_class",
 )
 SECRET_KEY = re.compile(r"(key|token|secret|password|credential|auth)", re.I)
 
@@ -273,14 +279,14 @@ def _reason(record):
             return "Only one exact offered pick stood, so that pick stands."
         return "The deterministic scorecard separated the two cards past the margin."
     if path == "factcheck" and ran:
-        return ("The fact check verified the premises against the bucket "
-                "evidence, and the card that aligns best with the data stands.")
+        return ("The injected judge checker verified the premises "
+                "against the bucket evidence, and the card that "
+                "aligns best with the data stands.")
     if path == "deterministic_fallback":
-        if ran:
-            return ("The fact check ran but no verdict stood, so the "
-                    "deterministic scorecard choice stands.")
-        return ("No fact check ran for this fixture, so the deterministic "
-                "scorecard choice stands and no fact check is claimed.")
+        return ("No model fact check ran for this fixture, so the "
+                "deterministic evidence checker and scorecard "
+                "decided instead. That fallback is named here and "
+                "no model fact check is claimed.")
     return "Producer fault, no exact pick to choose: %s." % (
         record.get("reason") or "producer_contract_fault")
 
@@ -413,6 +419,31 @@ def run_live(bundle, checker=None, routes=None):
         "factcheck_ran": board.get("factcheck_ran", 0),
         "factcheck_failed": board["factcheck_failed"],
         "factcheck_cost": board["factcheck_cost"],
+        "judge_routed": board.get("judge_routed", 0),
+        "model_fact_checks_ran": board.get(
+            "model_fact_checks_ran", 0),
+        "deterministic_fallbacks": board.get(
+            "deterministic_fallbacks", 0),
+        "judge_routes": {
+            route: sum(1 for f in fixtures
+                       if f["record"].get("judge_route") == route)
+            for route in sorted({
+                f["record"].get("judge_route") for f in fixtures
+                if f["record"].get("judge_route")})},
+        "judge_fallback_causes": {
+            cause: sum(1 for f in fixtures
+                       if f["record"].get(
+                           "judge_fallback_cause") == cause)
+            for cause in sorted({
+                f["record"].get("judge_fallback_cause")
+                for f in fixtures
+                if f["record"].get("judge_fallback_cause")})},
+        "oracle_picks": sum(1 for f in fixtures
+                            if f["oracle_card"].get(
+                                "decision") == "pick"),
+        "oracle_no_picks": sum(1 for f in fixtures
+                               if f["oracle_card"].get(
+                                   "decision") == "no_bet"),
         "withheld": board["withheld"],
     }
     return {
