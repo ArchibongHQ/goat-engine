@@ -3595,6 +3595,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8789);
   createApp().listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);
-    console.log('Local placeholder accounts: viewer, operator, admin. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH or the state-dir hash file; with neither, the first-run setup panel is served.');
+    console.log('Local placeholder accounts: viewer, support, operator, admin, owner. Password hash comes from ADMIN_UI_LOCAL_PASSWORD_HASH or the state-dir hash file; with neither, the first-run setup panel is served.');
   });
 }
