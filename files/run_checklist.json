@@ -144,7 +144,7 @@
       "id": "slip-build",
       "rule": "Plan \u00a714",
       "stage": "C. Slips & booking",
-      "title": "Slip construction: 27 categories, max 50 legs each, one leg per match, clean floor -21.8 percent, thin excluded from clean slips, overlap cap 3; no Agree/Modify slips, no All-selections slip",
+      "title": "Slip construction: 27 categories, max 50 legs each (Lottery ticket; others per config), one leg per match, clean floor -21.8 percent, thin excluded from clean slips, overlap cap 3; no Agree/Modify slips, no All-selections slip",
       "verify": "slips.json: leg counts <=50, unique eventIds per slip, categories match the approved 27 (3 odds, 3.0 Odds Enhanced, Double Pick, Steady 5, Bold 10, Bold 20, Long 50, Long 100+, Goal Rush, Corners 10, Halves 10, Value Picks, Banker Treble, Clean Sheet, Single Pick, Top 3 by Slip Score (provisional), Short 5 by Slip Score (provisional), Top 8 by Slip Score (provisional, step-up only), Non-Under Three, Singles Basket (separate codes), EV+ Six, Verified Three, Plus-Line Away Five, Lottery ticket, xG 10, NONSENIOR, Overnight), legs ranked by the category rank key in slips_config.json, short slips renamed to achieved odds or leg count, no banned category names."
     },
     {
