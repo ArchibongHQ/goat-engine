@@ -97,6 +97,29 @@ export function validateDeployConfig(input = {}) {
     || /^\s+-?\s*type:\s*["']?bind\b/m.test(compose)) problems.push("compose must not bind-mount host paths; state lives on app-data");
   if (/^\s+ports:/m.test(compose)) problems.push("compose must expose, not publish, ports; Coolify owns the edge");
   if (!/app-data:\/data/.test(compose)) problems.push("compose must mount app-data at /data");
+  // W0-06 isolated stack: one named private network for this
+  // project only, resource limits so one stack cannot starve its
+  // neighbours, and the signed bundle board feed switched on with
+  // the public key named for Coolify secrets, never valued here.
+  if (!/^networks:\s*$/m.test(compose)
+    || !/^\s{2}defter-private:\s*$/m.test(compose)
+    || !/^\s+- defter-private\s*$/m.test(compose)) {
+    problems.push("compose must define and join only its defter-private network");
+  }
+  if ((compose.match(/^\s+- [a-z0-9-]+-private\s*$/gm) || []).length !== 1) {
+    problems.push("compose service must join exactly one private network");
+  }
+  if (!/^\s+mem_limit:\s*["']?[1-9][0-9]*[kmg]["']?\s*$/mi.test(compose)
+    || !/^\s+cpus:\s*["']?[0-9]+(\.[0-9]+)?["']?\s*$/m.test(compose)
+    || !/^\s+pids_limit:\s*[1-9][0-9]*\s*$/m.test(compose)) {
+    problems.push("compose must set mem_limit, cpus and pids_limit for the isolated stack");
+  }
+  if (!/^\s+GOAT_BOARD_REQUIRE_SIGNED:\s*["']1["']\s*$/m.test(compose)) {
+    problems.push("compose must require the signed board bundle in deployed mode");
+  }
+  if (!/^\s+BUNDLE_SIGNING_PUBLIC_KEY:\s*\$\{BUNDLE_SIGNING_PUBLIC_KEY\}\s*$/m.test(compose)) {
+    problems.push("compose must name BUNDLE_SIGNING_PUBLIC_KEY for Coolify secrets with no value in file");
+  }
   if (/admin/i.test(compose.replace(/#.*$/gm, ""))) problems.push("admin must never be a public compose service");
   if (/(SECRET|TOKEN|PASSWORD|_KEY)\s*:\s*["']?[A-Za-z0-9_\-]{8,}/.test(compose)) problems.push("compose must not carry a secret value");
   // A default inside interpolation is a hardcoded value wearing a

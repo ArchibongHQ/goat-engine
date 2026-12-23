@@ -125,9 +125,12 @@ payment himself. No secret ever goes in chat.
    Deploy, watch build logs, health check on /health must pass.
 8. Board sync. Engine stays on this VM. After the morning gate
    passes, publish the signed bundle into the app volume at
-   /data/board (GOAT_BOARD_DIR). Withheld board publishes withheld
-   state, never yesterday codes as today. Proof: test bundle shows
-   new date within 5 minutes, bad signature refused.
+   /data/board/signed-bundle.json (GOAT_BOARD_DIR), with the board
+   date, category version, thirteen category rows, and the codes
+   and verdicts documents inside the signed payload. Withheld
+   board publishes withheld state, never yesterday codes as today.
+   Proof: test bundle shows new date within 5 minutes, and a
+   forged, stale or unsigned bundle reads unknown with no codes.
 9. Admin, never public. No admin domain in Coolify. Reach admin
    through Cloudflare Tunnel plus Access with Peter identity only.
    Proof: admin hostname refuses anonymous access, Peter passes.
@@ -166,6 +169,17 @@ TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
 ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
 GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED.
+
+Signed board bundle, required in deployed mode: the board feed
+reads `signed-bundle.json` from GOAT_BOARD_DIR and nothing else.
+BUNDLE_SIGNING_PUBLIC_KEY is the public half only, set through
+Coolify secrets. BUNDLE_SIGNING_KEY_ID names the expected key.
+GOAT_BOARD_REQUIRE_SIGNED set to 1 forces signed only reading in
+any mode. A forged, stale, expired, unsigned or wrong category
+version bundle reads unknown and serves no codes. The full
+operations preparation, provider burn in, isolated stack rules,
+migration, backup, rollback and alert steps live in
+deploy/OPS-RUNBOOK-W0-06.md.
 
 State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
 GOAT_RUNS_DIR (daily-runs folder the public record reads scores
