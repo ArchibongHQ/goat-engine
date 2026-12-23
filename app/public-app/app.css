@@ -1,15 +1,54 @@
-/* Extracted from index.html so style-src needs no unsafe-inline (Q56). */
-body{font-family:system-ui;background:#060a07;color:#e8f5e9;margin:0}header,main{max-width:960px;margin:auto;padding:1rem}
-nav a{color:#9be15d;margin-right:1rem}section{display:none}section.on{display:block}
-.card{background:#0d1710;border:1px solid #1e3324;border-radius:12px;padding:1rem;margin:.6rem 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.6rem}
-input,select,textarea,button{padding:.55rem;border-radius:8px;border:1px solid #2a4a33;background:#0a120c;color:#e8f5e9;margin:.2rem 0;width:100%;box-sizing:border-box}
-button{background:#1d5c2e;cursor:pointer;width:auto}.badge{background:#1d5c2e;border-radius:6px;padding:.1rem .45rem}
-small{color:#a7c4ab}pre{white-space:pre-wrap}
+/* Extracted from index.html so style-src needs no unsafe-inline (Q56).
+   Subscriber accessibility layer (W0-08): visible labels, focus, 44px
+   targets, word status lines, phone overflow guard, motion pause that
+   never hides content. Motion stays rich; pause is the reader control. */
+*{box-sizing:border-box}
+body{font-family:system-ui;background:#060a07;color:#e8f5e9;margin:0;overflow-x:hidden}
+header,main{max-width:960px;margin:auto;padding:1rem;padding-bottom:max(1rem,env(safe-area-inset-bottom))}
+nav{display:flex;flex-wrap:wrap;gap:.25rem .9rem}
+nav a{color:#9be15d;display:inline-flex;align-items:center;min-height:44px;padding:.35rem .15rem}
+section{display:none}section.on{display:block}
+.card{background:#0d1710;border:1px solid #1e3324;border-radius:12px;padding:1rem;margin:.6rem 0;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:.6rem}
+input,select,textarea,button{padding:.55rem;border-radius:8px;border:1px solid #2a4a33;background:#0a120c;color:#e8f5e9;margin:.2rem 0;width:100%;max-width:100%}
+button,input,select,textarea,summary{min-height:44px}
+button{background:#1d5c2e;cursor:pointer;width:auto;padding:.55rem 1rem}
+button:hover{background:#256f38}
+button:active{background:#174a25}
+button:disabled{opacity:.55;cursor:not-allowed}
+.badge{background:#1d5c2e;border-radius:6px;padding:.1rem .45rem;overflow-wrap:anywhere}
+small{color:#a7c4ab}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+p,li,small,b{overflow-wrap:anywhere}
 .share-img{max-width:100%;display:none}.w-auto{width:auto}.w-4em{width:4em}
 .w-5em{width:5em}
+:focus-visible{outline:3px solid #2E96FF;outline-offset:2px}
+.skip-link{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;background:#2E96FF;color:#000;font-weight:700;z-index:20}
+.skip-link:focus{width:auto;height:auto;clip:auto;left:.5rem;top:.5rem;padding:.7rem 1rem;min-height:44px;display:inline-flex;align-items:center}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.field-label{display:block;font-weight:650;margin:.7rem 0 .15rem}
+.check-label{display:flex;gap:.6rem;align-items:flex-start;min-height:44px;padding:.5rem 0;cursor:pointer}
+.check-label input{width:24px;height:24px;min-height:24px;flex:none;margin-top:.1rem}
+.field-help{display:block;margin:.1rem 0 .3rem}
+.field-error{color:#ffb4a2;font-weight:650;margin:.25rem 0 .5rem}
+[aria-invalid="true"]{border-color:#ff8a70;outline:2px solid rgba(255,138,112,.45)}
+.status-line{border-left:4px solid #2E96FF;padding:.5rem .7rem;background:#0a120c;border-radius:0 8px 8px 0;font-weight:600}
+.account-menu-wrap{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-start;margin:.6rem 0;position:relative}
+#accountMenu{display:flex;flex-direction:column;gap:.15rem;background:#0d1710;border:1px solid #2a4a33;border-radius:12px;padding:.4rem;min-width:min(260px,100%)}
+#accountMenu[hidden]{display:none}
+#accountMenu a{color:#9be15d;display:flex;align-items:center;min-height:44px;padding:.4rem .6rem;border-radius:8px}
+#accountMenu a:hover{background:#12241a}
+#motionPause{position:static}
+.card a,li a{display:inline-flex;align-items:center;min-height:44px}
+details.card summary{cursor:pointer;display:flex;align-items:center;font-weight:650;padding:.3rem 0}
+details.card p{margin:.5rem 0 .2rem}
+img{max-width:100%;height:auto}
+@media(max-width:520px){header,main{padding:.8rem}button{max-width:100%}.card{padding:.85rem}}
 
-/* Reel design layer app: skeleton, button progress, hold confirm, saved slip fill. */
+/* Reel design layer app: skeleton, button progress, hold confirm, saved slip fill.
+   Content is visible before animation: these decorate loading and pressed
+   states only, they never gate reading. Pause control starts playing and
+   stays static itself; offscreen animation pauses. */
 .skeleton{display:grid;gap:.6rem}.skeleton i{display:block;height:64px;border-radius:12px;background:linear-gradient(100deg,#0d1710 40%,rgba(46,150,255,.35) 50%,#0d1710 60%);background-size:200% 100%;animation:sk 1.2s linear infinite}
 @keyframes sk{to{background-position:-200% 0}}
 button.busy{position:relative;overflow:hidden;opacity:.85}button.busy::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:40%;background:#2E96FF;animation:bp 1s ease-in-out infinite alternate}
@@ -18,4 +57,6 @@ button[data-hold]{position:relative;overflow:hidden;min-height:44px}button[data-
 button[data-hold]>*{position:relative}
 .save-slip{position:relative;overflow:hidden;min-height:44px}.save-slip::before{content:"";position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(46,150,255,.55);transition:height .5s cubic-bezier(.22,1,.36,1)}
 .save-slip[aria-pressed="true"]::before{height:100%}
+body.motion-paused .skeleton i,body.motion-paused button.busy::after{animation-play-state:paused}
+.offscreen,.offscreen::after,.skeleton.offscreen i{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.skeleton i,button.busy::after{animation:none}.save-slip::before{transition:none}}
