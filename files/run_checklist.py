@@ -2293,6 +2293,51 @@ def main():
             set_("acq-count", _recon[0], _recon[1],
                  extra={"count_reconciliation": _recon[2]})
 
+    # --- A4a. Producer health gate (23 Dec 2026) ---
+    # Producer health derived the counts but nothing consumed it, so
+    # weather could read zero, expected goals could read one of
+    # eighty six, and football data seven of eighty six while the
+    # checklist still passed enrichment. The gate now derives the
+    # same report from the slim events already loaded: a dead
+    # producer FAILs this item, a lawful ceiling with every missing
+    # fixture named WARNs with counts and reasons, and only full
+    # coverage can PASS. Early boards pair early artifacts, so they
+    # keep their honest early warning instead of borrowing main rows.
+    if not _early_board and events and vs:
+        try:
+            sys.path.insert(0, HERE)
+            import producer_health
+            _fixture_rows = fixtures if isinstance(fixtures, list) else (
+                fixtures.get("fixtures") or fixtures.get("events") or []
+                if isinstance(fixtures, dict) else [])
+            _date_match = re.search(r"(\d{4}-\d{2}-\d{2})",
+                                    os.path.basename(run))
+            _producer_report = producer_health.build_report(
+                run, _date_match.group(1) if _date_match else "",
+                fixtures=_fixture_rows, verdicts=vs, events=events)
+            _producer_status, _producer_evidence = (
+                producer_health.checklist_status(_producer_report))
+            _current = items.get("acq-enrich") or {}
+            if _producer_status == "FAIL":
+                set_("acq-enrich", "FAIL", _producer_evidence,
+                     extra={"producer_health": _producer_report})
+            elif _producer_status == "WARN" and _current.get(
+                    "status") != "FAIL":
+                set_("acq-enrich", "WARN",
+                     ((_current.get("evidence") + " | ")
+                      if _current.get("evidence") else "")
+                     + _producer_evidence,
+                     extra={"producer_health": _producer_report})
+            elif _producer_status == "PASS":
+                set_("acq-enrich", _current.get("status") or "PASS",
+                     ((_current.get("evidence") + " | ")
+                      if _current.get("evidence") else "")
+                     + _producer_evidence,
+                     extra={"producer_health": _producer_report})
+        except Exception as _producer_exc:
+            set_("acq-enrich", "FAIL",
+                 "producer health gate failed: %r" % (_producer_exc,))
+
     # --- A4b. xG freshness (F12, 8 Dec 2026; non-blocking by design) ---
     # Reads xg_join_<date>.json written by xg_join.py (pipeline step 6a,
     # after merge, before the story selector). PASS means today's prep
