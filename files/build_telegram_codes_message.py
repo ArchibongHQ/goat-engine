@@ -666,7 +666,10 @@ def build(run_dir, date, old_code_specs=None, now=None):
                 legs_text = "%d leg%s" % (n_legs, "" if n_legs == 1 else "s")
             odds_text = "%s odds" % (fmt_odds(odds)
                                      if odds is not None else "odds not recorded")
-        block = ["%s - %s - %s" % (plain_heading, legs_text, odds_text)]
+        heading_line = "%s - %s" % (plain_heading, legs_text)
+        if plain_heading != odds_text:
+            heading_line += " - %s" % odds_text
+        block = [heading_line]
         recorded_url = ((_entry or {}).get("loadUrl")
                         or (booked.get("loadUrl")
                             if isinstance(booked, dict) else None))

@@ -27,7 +27,7 @@ class BookingLinksTest(unittest.TestCase):
         )
         self.assertEqual(
             booking_links.code_text("VKJLYH"),
-            "SportyBet code: VKJLYH — Load: "
+            "SportyBet code: VKJLYH - Load: "
             "https://www.sportybet.com/ng/?shareCode=VKJLYH",
         )
         # A recorded shareURL is used only when it is the same
@@ -84,7 +84,14 @@ class BookingLinksTest(unittest.TestCase):
         # Test-change-reason: the Telegram message cleans dashes to
         # plain hyphens at its output boundary. WhatsApp text below
         # keeps its own wording.
-        self.assertIn("Slip codes - SportyBet", telegram)
+        self.assertIn(
+            "Booked slips (2) - SportyBet load link beside each code",
+            telegram)
+        self.assertLess(
+            telegram.index("Summary"), telegram.index("Booked slips (2)"))
+        self.assertLess(
+            telegram.index("Booked slips (2)"),
+            telegram.index("No code today"))
         self.assertIn(
             "SportyBet code: VKJLYH - Load: "
             "https://www.sportybet.com/ng/?shareCode=VKJLYH", telegram)
@@ -97,7 +104,7 @@ class BookingLinksTest(unittest.TestCase):
 
         whatsapp = "\n".join(
             create_whatsapp_jobs.slip_lines(run, "2026-12-15"))
-        self.assertIn("SportyBet code: VKJLYH — Load:", whatsapp)
+        self.assertIn("SportyBet code: VKJLYH - Load:", whatsapp)
         body = create_whatsapp_jobs.build_board_payload(
             run, "2026-12-15", corrected=False)["delivery_text"]
         self.assertIn("https://www.sportybet.com/ng/?shareCode=VKJLYH", body)
@@ -105,7 +112,7 @@ class BookingLinksTest(unittest.TestCase):
             run, "2026-12-15", corrected=False)
         with open(pkg_path, encoding="utf-8") as f:
             package = f.read()
-        self.assertIn("SportyBet code: VKJLYH — Load:", package)
+        self.assertIn("SportyBet code: VKJLYH - Load:", package)
 
     def test_report_table_links_each_code_and_labels_sportybet(self):
 
@@ -152,7 +159,7 @@ class BookingLinksTest(unittest.TestCase):
 
         run = self._run_dir()
         answer = telegram_agent.answer_code(run, "2026-12-15", None)
-        self.assertIn("SportyBet code: VKJLYH — Load:", answer)
+        self.assertIn("SportyBet code: VKJLYH - Load:", answer)
 
         rendered = build_scorecard.code_html("VKJLYH")
         self.assertIn("SportyBet code: VKJLYH", rendered)
@@ -167,7 +174,12 @@ class BookingLinksTest(unittest.TestCase):
         note = revised_board.revised_note(
             "Tuesday 15 Dec 2026", [("3 odds", "OLD123")])
         self.assertIn("SportyBet code OLD123", note)
-        self.assertIn("DO NOT PLACE", note)
+        self.assertIn(
+            "Use only the codes below. This morning's codes are "
+            "cancelled. Do not place them.", note)
+        self.assertIn(
+            "Cancelled morning codes (1), do not place:\n"
+            "3 odds SportyBet code OLD123", note)
         self.assertNotIn("shareCode=OLD123", note)
 
 

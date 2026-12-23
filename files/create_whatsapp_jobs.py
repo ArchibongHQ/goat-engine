@@ -191,9 +191,9 @@ def slip_lines(run_dir, date_str):
             heading = entry.get("display_name") or name
             line = (f"- {heading}: "
                     f"{booking_links.codes_text(code, entry.get('loadUrl'))}"
-                    f" — {legs} legs @{odds}")
+                    f" - {legs} legs @{odds}")
             if entry.get("shortfall"):
-                line += f" — {entry['shortfall']}"
+                line += f" - {entry['shortfall']}"
             lines.append(line)
         else:
             # F-344: empty_reason verbatim, never generic unbooked text.
@@ -213,7 +213,7 @@ def slip_lines(run_dir, date_str):
                 b = booking.get(name)
                 if isinstance(b, dict) and b.get("error"):
                     err = f" ({b['error']})"
-                lines.append(f"- {name}: unbooked — no code{err}")
+                lines.append(f"- {name}: unbooked - no code{err}")
     if not lines:
         raise ValueError("codes.json carries no slips to list")
     return lines

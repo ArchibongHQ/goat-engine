@@ -42,7 +42,7 @@ class TestAdWiringSection(unittest.TestCase):
                        # form, head to head, venue and corners
                        # statistics the fixture reads thin and
                        # quality caps at 40, never as 80.
-                       "Coverage tier: thin",
+                       "Data coverage: thin (expected goals data missing,",
                        "Quality 40 (capped: core input missing)",
                        "previews 5"):
             self.assertIn(needle, html)

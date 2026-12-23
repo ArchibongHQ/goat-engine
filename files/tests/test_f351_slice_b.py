@@ -364,8 +364,12 @@ class TestLedgerAndHeadings(unittest.TestCase):
                     json.dump(doc, f)
             text = telegram.build(d, date)
         # Test-change-reason: Telegram text cleans dashes to hyphens.
-        self.assertIn("51.46 odds - SportyBet code: ABC123 - Load: "
-                      "https://www.sportybet.com/ng/?shareCode=ABC123", text)
+        self.assertIn(
+            "51.46 odds - 5 of 2 intended legs\n"
+            "SportyBet code: ABC123 - Load: "
+            "https://www.sportybet.com/ng/?shareCode=ABC123", text)
+        self.assertNotIn(
+            "51.46 odds - 5 of 2 intended legs - 51.46 odds", text)
         self.assertNotIn("100 odds - SportyBet code: ABC123", text)
 
     def test_report_slip_table_heading_uses_booked_name(self):

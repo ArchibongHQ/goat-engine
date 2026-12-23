@@ -168,8 +168,16 @@ class BoardAndSlipTest(unittest.TestCase):
                 "hit_rate": 0.512, "note": "", "empty_reason": None,
                 "joint_honesty": None}
         table = build_report.slip_table([slip], {}, display={})
-        self.assertIn("Joint hit rate", table)
-        self.assertIn("conservative lower bound", table)
+        self.assertIn(
+            "Chance all legs win together: simple estimate 51.2%.",
+            table)
+        self.assertIn(
+            "Adjusted estimate 48.5% after allowing for legs moving "
+            "together and for confidence being too high.", table)
+        self.assertIn("Cautious lower estimate 41.3%.", table)
+        self.assertIn(
+            "The adjustment is interim and has not been fitted from "
+            "settled results yet.", table)
 
     def test_slip_rank_tie_break_on_lb(self):
         import slip_builder

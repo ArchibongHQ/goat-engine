@@ -230,7 +230,9 @@ class TestBoardRegressions(unittest.TestCase):
             {"slips": [{"name": "3 odds", "category": "three_odds",
                         "legs": [{"eventId": "e1"}]}]})
         # Test-change-reason: Telegram text cleans dashes to hyphens.
-        self.assertIn("unbooked - no code (thin day)", text)
+        self.assertRegex(
+            text, r"No code today \(\d+ slips\)\n- 3 odds: Thin day\.")
+        self.assertNotIn("SportyBet code:", text)
 
     def test_board05_checklist_env_determinism(self):
         table = {"1": True, "true": True, " TRUE ": True, "yes": True,
