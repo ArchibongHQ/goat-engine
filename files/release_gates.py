@@ -808,7 +808,30 @@ def release_gate(board, cfg=None):
     checks = {name: [] for name in (
         "board_content", "board_completeness", "reconciliation",
         "cutoff", "freshness", "audit_completeness",
-        "zero_threshold_violating_slip_legs")}
+        "zero_threshold_violating_slip_legs", "arbiter_promotion")}
+    # Arbiter promotion (23 Dec 2026): finals lived in sidecars
+    # while slips, report and booking read the pre-Arbiter board,
+    # and the automatic pipeline body never ran the producer at
+    # all. A canonical board that was never promoted withholds
+    # here and names the step, instead of shipping GOAT-only
+    # picks as the Arbiter final board. Boards built without the
+    # envelope flag (unit fixtures, historical diagnostics) are
+    # not judged by this check; the report builder always passes
+    # the flag from verdicts.json.
+    if "arbiter_promoted" in board:
+        stamped = sum(
+            1 for c in cards if isinstance(c.get("arbiter"), dict))
+        if not board.get("arbiter_promoted"):
+            checks["arbiter_promotion"].append(
+                "canonical verdicts were never promoted by "
+                "arbiter_producer.py, so slips and booking would "
+                "read the pre-Arbiter board; run the producer "
+                "stage after merge and before report build")
+        elif cards and stamped == 0:
+            checks["arbiter_promotion"].append(
+                "verdicts envelope claims Arbiter promotion but "
+                "no card carries an Arbiter stamp; rerun "
+                "arbiter_producer.py from the pre-Arbiter source")
     # Board completeness (21 Dec 2026): twenty nine fixtures were
     # still to kick off and only four unique fixtures reached the
     # slips, while every other check passed. Eligible selections

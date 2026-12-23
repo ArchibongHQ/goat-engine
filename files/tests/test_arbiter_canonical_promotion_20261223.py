@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import arbiter_producer as producer  # noqa: E402
 import arbiter_producers  # noqa: E402
 import oracle_adapter  # noqa: E402
+import release_gates  # noqa: E402
 
 WAT = timezone(timedelta(hours=1))
 
@@ -128,6 +129,26 @@ class CanonicalPromotionTest(unittest.TestCase):
         self.assertEqual(applied[0]["outcome"], "Home")
         self.assertEqual(applied[0]["gate_labels"],
                          ["arbiter_chosen_leg_regate"])
+
+    def test_release_gate_refuses_unpromoted_board(self):
+        # The automatic pipeline body never ran the producer, so a
+        # GOAT-only board could ship silently. The release gate is
+        # the backstop: an unpromoted canonical board withholds and
+        # names the producer step. A promoted board passes this
+        # check; every other fence still judges it.
+        card = selection_row()
+        board = {"cards": [card], "slips": [],
+                 "arbiter_promoted": False,
+                 "booking_time": datetime.now(WAT).isoformat()}
+        gate = release_gates.release_gate(board)
+        self.assertFalse(gate["checks"]["arbiter_promotion"]["passed"])
+        self.assertIn(
+            "arbiter_producer",
+            gate["checks"]["arbiter_promotion"]["failures"][0])
+        card["arbiter"] = {"mode": "live", "chosen_engine": "goat"}
+        board["arbiter_promoted"] = True
+        gate = release_gates.release_gate(board)
+        self.assertTrue(gate["checks"]["arbiter_promotion"]["passed"])
 
 
 if __name__ == "__main__":
