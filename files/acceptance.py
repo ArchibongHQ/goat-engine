@@ -830,6 +830,26 @@ def parse_suite_result(combined):
 # keyed by board+code hash instead of re-running the suite. The hash
 # covers the board artifacts and the gate code + tests, so any change
 # to either invalidates the record and the suite runs again.
+def suite_gate_dir(gate_dir):
+    """Where the regression suite runs: the repo checkout when present.
+
+    The live files dir holds synced gate modules plus stale
+    non-manifest code, so a suite run there fails on drift, not on
+    the board (23 Dec 2026: 328 Python files live against 362 in the
+    repo, 37 failures and 69 errors). The repo is the source of
+    truth. GOAT_REPO_FILES_DIR names the checkout files dir; the
+    default is the standard checkout. Without a checkout suite, the
+    gate dir itself is used, as before.
+    """
+    repo = os.environ.get("GOAT_REPO_FILES_DIR") or os.path.expanduser(
+        "~/workspace/goat-engine/files")
+    repo = os.path.abspath(repo)
+    if repo != os.path.abspath(gate_dir) and os.path.exists(
+            os.path.join(repo, "tests", "run_tests.py")):
+        return repo
+    return gate_dir
+
+
 def board_code_hash(run_dir, gate_dir, board_files):
     """SHA-256 over board artifacts + gate code/tests (names + bytes)."""
     h = hashlib.sha256()
@@ -927,7 +947,8 @@ def main():
     events_p = os.path.join(run, "events.json")
     validator = os.path.join(gate, "validate_board.py")
     checklist = os.path.join(gate, "run_checklist.py")
-    suite = os.path.join(gate, "tests", "run_tests.py")
+    suite_gate = suite_gate_dir(gate)
+    suite = os.path.join(suite_gate, "tests", "run_tests.py")
 
     print(f"acceptance.py — run folder: {run}")
     print(f"gate dir: {gate}")
@@ -952,7 +973,8 @@ def main():
     suite_result_path = args.suite_result or os.path.join(
         gate, "suite_result.json")
     board_hash = board_code_hash(
-        run, gate, [args.verdicts, args.slips, args.booking, args.codes])
+        run, suite_gate,
+        [args.verdicts, args.slips, args.booking, args.codes])
     recorded = None if args.force_suite else load_recorded_suite_result(
         suite_result_path, board_hash)
     if recorded is not None:

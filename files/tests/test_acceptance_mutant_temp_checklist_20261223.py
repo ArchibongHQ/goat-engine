@@ -290,6 +290,32 @@ class LiveSyncTestsTest(unittest.TestCase):
             self.assertIn("tests/test_stale.py", removed)
 
 
+class SuiteGateDirTest(unittest.TestCase):
+    def test_suite_runs_in_repo_checkout_when_present(self):
+        # Live proof 23 Dec 2026: even with tests synced, the live
+        # files dir holds stale non-manifest code (328 Python files
+        # against 362 in the repo), so the suite there failed 37
+        # tests with 69 errors that said nothing about the board.
+        # The repo is the source of truth; the suite runs there.
+        with tempfile.TemporaryDirectory() as td:
+            live = os.path.join(td, "live")
+            repo = os.path.join(td, "repo")
+            os.makedirs(os.path.join(live, "tests"))
+            os.makedirs(os.path.join(repo, "tests"))
+            for d in (live, repo):
+                with open(os.path.join(d, "tests", "run_tests.py"),
+                          "w") as f:
+                    f.write("# runner\n")
+            with mock.patch.dict(os.environ,
+                                 {"GOAT_REPO_FILES_DIR": repo}):
+                self.assertEqual(
+                    acceptance.suite_gate_dir(live), repo)
+            with mock.patch.dict(os.environ,
+                                 {"GOAT_REPO_FILES_DIR": live}):
+                self.assertEqual(
+                    acceptance.suite_gate_dir(live), live)
+
+
 class ManifestSyncTest(unittest.TestCase):
     def test_acceptance_is_in_gate_manifest(self):
         # acceptance.py is executed, not imported, so it sat outside
