@@ -54,6 +54,7 @@ import {
 } from './incident-auto-caller.mjs';
 import { createAgentRepairStore } from './agent-repair-state.mjs';
 import { createRepairController } from './repair-controller.mjs';
+import { buildHomeRecord } from './home-record.mjs';
 import { buildEvaluations, loadEvaluationRecords, regressionGate, injectedRegressionProof } from './evaluations.mjs';
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
@@ -269,6 +270,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/entitlements', minRole: 'viewer', permission: 'entitlements:view' },
   { method: 'GET', path: '/api/payments', minRole: 'viewer', permission: 'payments:view' },
   { method: 'GET', path: '/api/board-runs', minRole: 'viewer', permission: 'board:view' },
+  { method: 'GET', path: '/api/home', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
@@ -2322,6 +2324,41 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         });
       }
 
+      if (path === '/api/home' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
+        const audience = url.searchParams.get('audience')
+          || session.account.role;
+        const view = canViewAudience({ role: session.account.role, audience });
+        audit(session, view.ok ? 'home.view' : 'home.view_refused',
+          'god-mode-home', 'Viewed God Mode home record',
+          { identityHiddenByDefault: !isOwner(session.account.role),
+            audience, result: view.ok ? view.via : view.error });
+        if (!view.ok) return fail(res, 403, view.error, { audience,
+          audienceViews: AUDIENCE_VIEWS });
+        const dailyRunsDir = defaultDailyRunsDir(env);
+        const operations = buildOperations({ dailyRunsDir,
+          now: now().getTime(),
+          deliveryLedgerPath: env.GOAT_DELIVERY_LEDGER_PATH || null,
+          backupManifestPath: env.GOAT_BACKUP_MANIFEST_PATH || null,
+          injected: {
+            tokenPass: env.tokenPass || null,
+            paymentsOps: (() => { const records = safeAccountRecords();
+              const payments = records?.payments || state.payments;
+              return { state: records ? 'joined' : 'local_records_only',
+                total: payments.length,
+                paid: payments.filter((x) => SETTLED_PAYMENT_STATUSES.includes(x.status)).length,
+                pending: payments.filter((x) => x.status === 'pending').length,
+                mismatches: payments.filter((x) => x.reconciled === false).length,
+                webhookReceived: null, webhookRejected: null,
+                badSignatures: null, refunds: null, disputes: null }; })(),
+          } });
+        // Live grants only: expired, suspended and overdue
+        // recertification grants must not widen the home record.
+        const permissions = accountPermissions(session.account);
+        return json(res, 200, { audienceView: audience,
+          ...buildHomeRecord({ dailyRunsDir, operations,
+            now: now().getTime(), role: session.account.role, permissions }) });
+      }
       if (path === '/api/operations' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         const audience = url.searchParams.get('audience')
