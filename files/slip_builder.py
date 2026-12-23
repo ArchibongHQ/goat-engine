@@ -6515,7 +6515,11 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     _all_ids = set()
     for _name in order:
         _built = list(built[_name].get("legs") or [])
-        _pool = pool_for(_name) if len(_built) < _minimum_want(_name) else []
+        # Pool candidates count toward capacity even when the
+        # built slip already meets its minimum: counting built
+        # legs only understates the fixtures the cap can spread
+        # across and scales every reserve down for no reason.
+        _pool = pool_for(_name) if eligible is not None else []
         _ids = {key(leg) for leg in _built + _pool if key(leg)}
         _candidates[_name] = _ids
         _all_ids.update(_ids)
@@ -6525,8 +6529,18 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         if not _want:
             continue
         # Full minimum for small slips, half minimum floor for
-        # large slips; medium duplicate categories allocate in
-        # the main priority loop from remaining capacity.
+        # large slips, and a three leg floor for every other
+        # category. The floor is the permanent fix for the
+        # fresh board of 23 Dec 2026: medium and specialised
+        # categories (Halves, Value, Clean Sheet, Short 5,
+        # Top 8, EV+ Six) had no reserve at all, so generic
+        # extras and small slip reserves spent all three
+        # appearances of their qualified fixtures first and
+        # the overlap cap emptied them. A category with
+        # qualified legs now keeps a floor before any category
+        # spends cap slots on extras. The cap stays three and
+        # no slip is padded: the floor is capped by the
+        # candidate count and ships short when capacity binds.
         if _want <= 3 or n == "steady_5" or \
                 ((cats.get(n) or {}).get("build") or {}).get(
                     "rollover_guard"):
@@ -6534,7 +6548,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         elif n in ("bold_10", "bold_20", "long_50", "long_100"):
             _target = (_want + 1) // 2
         else:
-            continue
+            _target = min(3, _want)
         _effective[n] = min(_target, len(_candidates[n]))
     def _is_rollover(n):
         return bool(((cats.get(n) or {}).get("build") or {}).get(
@@ -6562,12 +6576,18 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         _targets = dict(_effective)
     # three_odds reserves explicitly first (Peter, 23 Dec 2026):
     # the rollover is sorted before Enhanced and every other
-    # clean slip, never by slip size.
+    # clean slip, never by slip size. After the rollovers,
+    # scarce pools reserve first: a category whose qualified
+    # legs are a small subset of the shared pool loses every
+    # fixture if generic categories reserve first, which is
+    # how Clean Sheet and EV+ Six emptied on one qualified
+    # leg each while larger pools still had alternatives.
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
                        else 1 if _is_rollover(n) else 2,
-                       _targets[n], order.index(n)))
+                       len(_candidates[n]), _targets[n],
+                       order.index(n)))
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}

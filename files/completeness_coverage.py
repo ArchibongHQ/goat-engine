@@ -17,6 +17,22 @@ quarter of eligible, or over half the categories ship empty.
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
+
+import board_presentation
+
+
+def _parse_time(value):
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def _load(run_dir, name):
@@ -120,10 +136,43 @@ def check_completeness(run_dir):
             "fixture count is %d, so the board repeats the six "
             "fixture fault and is withheld"
             % (len(unique_leg_fixtures), len(fixture_ids)))
+    # One denominator across release gate, checklist and this
+    # record: selections still bookable outside the thirty minute
+    # kickoff buffer at booking time. Counting every eligible
+    # selection set a floor of nineteen on the fresh board of
+    # 23 Dec 2026 when only forty seven selections were still
+    # bookable and the clean pool held fifteen fixtures, so
+    # the record failed a board no allocation could pass and
+    # nobody wired it into delivery. Bookable eligible sets
+    # floor twelve there: fifteen slip fixtures pass, nine
+    # booked fixtures fail, which is the real collapse.
+    reference = None
+    codes_path = os.path.join(run_dir, "codes.json")
+    if os.path.exists(codes_path):
+        try:
+            reference = _parse_time(
+                _load(run_dir, "codes.json").get(
+                    "generated_at_utc"))
+        except Exception:
+            reference = None
+    if reference is None and isinstance(slips_doc, dict):
+        reference = _parse_time(slips_doc.get("generated_at"))
+
+    def _bookable(row):
+        if reference is None:
+            return True
+        kickoff = _parse_time(row.get("kickoff_wat")
+                              or row.get("kickoff_utc"))
+        if kickoff is None:
+            return True
+        return kickoff > reference + timedelta(
+            minutes=board_presentation.BOOKABLE_BUFFER_MINUTES)
+
     eligible = [row for row in verdicts
                 if str(row.get("verdict") or "").upper()
                 == "SELECTION"
-                and row.get("slip_eligible") is True]
+                and row.get("slip_eligible") is True
+                and _bookable(row)]
     empty_count = sum(
         1 for slip in slips
         if not (slip.get("legs") or slip.get("selections") or []))

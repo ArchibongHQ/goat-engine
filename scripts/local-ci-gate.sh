@@ -83,6 +83,8 @@ case "$MODE" in
       files.tests.test_backup_to_r2 \
       files.tests.test_slip_ranking_overlap_exit_20261223 \
       files.tests.test_cutoff_buffer_20261223 \
+      files.tests.test_allocation_starvation_20261223 \
+      files.tests.test_coverage_first_slip_filling \
       files.tests.test_closing_sweep_coverage_alarm \
       files.tests.test_postbooking_quality_20261223 \
 files.tests.test_arbiter_pipeline_seams_20261223 \

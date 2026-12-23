@@ -1532,12 +1532,31 @@ def empty_slip_check(sdata):
                for s in empty
                if not str(s.get("empty_reason") or "").strip()]
     silent_qualified = []
+    overlap_emptied = []
     for s in empty:
         qualified = s.get("qualified")
+        if not isinstance(qualified, (int, float)):
+            qualified = (s.get("pool_counts") or {}).get(
+                "qualified")
+        reason = str(s.get("empty_reason") or "")
         if isinstance(qualified, (int, float)) and qualified > 0 \
-                and "%d qualified" % qualified not in str(
-                    s.get("empty_reason") or ""):
+                and "%d qualified" % qualified not in reason:
             silent_qualified.append(
+                "%s (qualified %d, legs 0)"
+                % (s.get("category") or s.get("name") or "?",
+                   qualified))
+        # A qualified category emptied by the overlap cap is
+        # allocation starvation, not an honest empty: the legs
+        # existed and earlier categories spent their fixture
+        # appearances first (fresh board, 23 Dec 2026: Halves,
+        # Value, Clean Sheet, Short 5, Top 8 and EV+ Six).
+        # Shipping that shape as a named reason hid the defect
+        # behind honest wording, so it fails the gate and the
+        # board rebuilds with fair allocation instead.
+        if isinstance(qualified, (int, float)) and qualified > 0 \
+                and "overlap cap" in reason \
+                and "removed every leg" in reason:
+            overlap_emptied.append(
                 "%s (qualified %d, legs 0)"
                 % (s.get("category") or s.get("name") or "?",
                    qualified))
@@ -1551,6 +1570,12 @@ def empty_slip_check(sdata):
         return "FAIL", (base + "; qualified legs shipped none "
                         "without naming the qualified count: "
                         + ", ".join(silent_qualified))
+    if overlap_emptied:
+        return "FAIL", (base + "; qualified categories emptied "
+                        "by the overlap cap, allocation "
+                        "starvation, rebuild with fair "
+                        "allocation, never padded: "
+                        + ", ".join(overlap_emptied))
     if rate > 0.5 and total >= 10:
         return "FAIL", (base + "; over half empty on a main "
                         "board, board withheld, no padding added")
@@ -1559,6 +1584,81 @@ def empty_slip_check(sdata):
                         "early board, every empty category "
                         "carries its named reason")
     return "PASS", base + "; every empty category named"
+
+
+def _checklist_parse_time(value):
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def booked_coverage_check(verdicts, booking):
+    """(status, evidence) for booked unique fixture coverage.
+
+    The release gate judges slip coverage before booking, but
+    booking drops and backfill concentration can collapse it
+    afterwards: the fresh board of 23 Dec 2026 passed with
+    fifteen unique slip fixtures, then seventeen kickoff drop
+    instances and backfill into the same later fixtures left
+    nine unique booked fixtures, and delivery proceeded on a
+    warning. This check applies the same floor after booking:
+    unique booked fixtures must reach one quarter of the
+    selections that were slip eligible and still bookable
+    outside the thirty minute kickoff buffer at booking time.
+    A thin day below ten eligible selections is not judged.
+    An unparseable kickoff stays counted, failing closed, the
+    same rule the release gate uses."""
+    if not isinstance(booking, dict) \
+            or not isinstance(booking.get("slips"), dict):
+        return "N/A", "no booking record to judge booked coverage"
+    booked_ids = set()
+    for slip in booking["slips"].values():
+        if not isinstance(slip, dict) or not slip.get("code"):
+            continue
+        for leg in slip.get("booked_legs") or []:
+            if isinstance(leg, dict) and leg.get("eventId"):
+                booked_ids.add(str(leg["eventId"]))
+    booked_at = _checklist_parse_time(
+        booking.get("booked_at_utc")
+        or booking.get("generated_at_utc"))
+    eligible = 0
+    for row in verdicts or []:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("verdict") or "").upper() != "SELECTION":
+            continue
+        if row.get("slip_eligible") is not True:
+            continue
+        kickoff = _checklist_parse_time(
+            row.get("kickoff_wat") or row.get("kickoff_utc"))
+        if booked_at is not None and kickoff is not None \
+                and kickoff <= booked_at + timedelta(
+                    minutes=board_presentation.BOOKABLE_BUFFER_MINUTES):
+            continue
+        eligible += 1
+    if eligible < 10:
+        return ("N/A",
+                "booked coverage not judged: %d bookable slip "
+                "eligible selection(s), below the ten selection "
+                "floor for judging" % eligible)
+    floor = -(-eligible // 4)
+    evidence = (
+        "%d unique booked fixture(s) from %d bookable slip "
+        "eligible selection(s), floor %d unique fixture(s)"
+        % (len(booked_ids), eligible, floor))
+    if len(booked_ids) < floor:
+        return ("FAIL", "booked coverage collapse: " + evidence
+                + "; booking drops collapsed coverage after "
+                "the pre booking gate, board withheld and "
+                "rebuilt, never padded")
+    return "PASS", "booked coverage holds: " + evidence
 
 
 def file_sha256(path):
@@ -1737,15 +1837,27 @@ def empty_slip_gate(slip_rows):
         proven = bool(reason_text) and any(
             marker in reason_text.lower()
             for marker in PROVEN_EMPTY_MARKERS)
-        # The overlap marker alone is not proof. It must say the
-        # cap removed every leg, as the builder stamps it.
-        if "overlap cap" in reason_text.lower() and \
-                "removed every leg" not in reason_text.lower():
+        # Overlap emptiness is not a proven guardrail empty.
+        # The legs qualified and earlier categories spent
+        # their fixture appearances first, which is allocation
+        # starvation (fresh board, 23 Dec 2026). Fair
+        # allocation reserves a floor per category, so this
+        # shape now means allocation regressed and the board
+        # withholds for a rebuild, never padded.
+        overlap_emptied = (
+            "overlap cap" in reason_text.lower()
+            and "removed every leg" in reason_text.lower())
+        if overlap_emptied:
             proven = False
         if isinstance(qualified, (int, float)) and qualified > 0:
             if proven:
                 proven_notes.append(
                     "empty slip %s proven empty: qualified %s, %s"
+                    % (name, qualified, reason_text))
+            elif overlap_emptied:
+                fail_problems.append(
+                    "empty slip %s has qualified %s but 0 legs: "
+                    "allocation starvation, %s"
                     % (name, qualified, reason_text))
             else:
                 fail_problems.append(
@@ -3602,6 +3714,15 @@ def main():
                         f"selection(s) with {_c} "
                         f"({_shared / _denom:.0%} of requested, "
                         f"cap 70%)")
+        # Post booking completeness: the same coverage floor
+        # the release gate applied before booking, judged on
+        # the fixtures that actually booked. A collapse here
+        # fails book-verify, so delivery withholds instead of
+        # shipping nine games as a warning (23 Dec 2026).
+        _cov_status, _cov_evidence = booked_coverage_check(
+            vs, booking)
+        if _cov_status == "FAIL":
+            problems.append(_cov_evidence)
         coded = sum(1 for b in booking.get("slips", {}).values() if b.get("code"))
         total_slips = len(booking.get("slips", {}))
         if problems:
