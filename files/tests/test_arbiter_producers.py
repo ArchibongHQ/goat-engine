@@ -241,6 +241,119 @@ class AuditStampAndPair(unittest.TestCase):
             self.assertEqual(pair["bucket_hash"], packet["bucket_hash"])
 
 
+def _no_pick_results(fixtures):
+    return [{"chosen": None, "status": "no_pick",
+             "reason": "Oracle returned no pick for this fixture.",
+             "no_bet_reason": "oracle_no_pick",
+             "coverage": {}, "priced_market_keys": []}
+            for _ in fixtures]
+
+
+def _board_packet(count=3):
+    events = [event(eventId="sr:match:%d" % i,
+                    home="Home %d FC" % i, away="Away %d FC" % i)
+              for i in range(1, count + 1)]
+    verdicts = [verdict(eventId="sr:match:%d" % i)
+                for i in range(1, count + 1)]
+    return prod.build_bucket(events, verdicts, CREATED)
+
+
+class VerifyOncePerBoard(unittest.TestCase):
+    """The whole packet is hashed at the start and end of one
+    produce run, never once per fixture per card. A tampered
+    packet refuses exactly as before, tampering with the original
+    after the first verify cannot change the picks, and mutation
+    inside the run still refuses before anything is returned."""
+
+    def _run_board(self, packet, oracle_many):
+        original = prod.oracle_adapter.run_oracle_many
+        prod.oracle_adapter.run_oracle_many = oracle_many
+        try:
+            return prod.produce_board(packet, NOW)
+        finally:
+            prod.oracle_adapter.run_oracle_many = original
+
+    def test_board_hashes_packet_twice_not_per_fixture(self):
+        packet = _board_packet(3)
+        calls = []
+        original = ac.verify_bucket_packet
+
+        def counting(pkt):
+            calls.append(pkt["bucket_hash"])
+            return original(pkt)
+
+        ac.verify_bucket_packet = counting
+        try:
+            board = self._run_board(
+                packet,
+                lambda fixtures, now_ts: _no_pick_results(fixtures))
+        finally:
+            ac.verify_bucket_packet = original
+        self.assertEqual(len(board), 3)
+        self.assertEqual(len(calls), 2)
+        for pair in board:
+            self.assertEqual(pair["goat_card"]["decision"], "pick")
+            self.assertEqual(pair["oracle_card"]["decision"], "no_bet")
+
+    def test_tampered_packet_refuses_before_any_card(self):
+        packet = _board_packet(2)
+        packet["fixtures"][0]["raw_markets"][0]["outcomes"][0]["odds"] = 9.9
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            self._run_board(
+                packet,
+                lambda fixtures, now_ts: _no_pick_results(fixtures))
+
+    def test_tamper_after_first_verify_cannot_change_picks(self):
+        packet = _board_packet(2)
+        clean = self._run_board(
+            copy.deepcopy(packet),
+            lambda fixtures, now_ts: _no_pick_results(fixtures))
+
+        def tamper_original(fixtures, now_ts):
+            # This runs after the snapshot verify. Mutating the
+            # caller's packet here must not reach the picks.
+            packet["fixtures"][0]["raw_markets"][0]["outcomes"][0][
+                "odds"] = 9.9
+            packet["fixtures"][0]["home"] = "Tampered FC"
+            return _no_pick_results(fixtures)
+
+        board = self._run_board(packet, tamper_original)
+        self.assertEqual(board, clean)
+
+    def test_mutation_inside_run_refuses_and_returns_nothing(self):
+        packet = _board_packet(2)
+
+        def mutate_snapshot(fixtures, now_ts):
+            fixtures[0]["raw_markets"][0]["outcomes"][0]["odds"] = 9.9
+            return _no_pick_results(fixtures)
+
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            self._run_board(packet, mutate_snapshot)
+
+    def test_wrong_digest_missing_fields_and_empty_board(self):
+        packet = _board_packet(1)
+        wrong = copy.deepcopy(packet)
+        wrong["bucket_hash"] = "0" * 64
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            self._run_board(
+                wrong,
+                lambda fixtures, now_ts: _no_pick_results(fixtures))
+        with self.assertRaises(ac.CardError):
+            prod.produce_board({}, NOW)
+        body = {"schema": ac.SCHEMA, "universe": ac.UNIVERSE,
+                "created_at": CREATED, "fixtures": []}
+        empty = dict(body, bucket_hash=ac.bucket_hash(body),
+                     fixture_ids=[])
+        self.assertEqual(
+            self._run_board(
+                empty,
+                lambda fixtures, now_ts: _no_pick_results(fixtures)),
+            [])
+
+
 if __name__ == "__main__":
     unittest.main()
 
