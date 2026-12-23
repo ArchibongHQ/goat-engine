@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { discoverDatedRuns } from './run-date.mjs';
 
 export const STAGES = ['acquisition', 'identity_matching', 'enrichment',
   'goat', 'oracle', 'arbiter', 'slips', 'release_gate', 'booking',
@@ -138,8 +139,21 @@ export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
   const scoringRec = record(runDir,
     ['scoring_artifact.json', 'scoring.json', 'scorecard.json'],
     injected.scoring, now);
-  const withheldRec = record(runDir, [`withheld_${date}.json`],
-    injected.withheld, now);
+  const withheldNames = [...new Set([`withheld_${date}.json`,
+    `withheld_${runId}.json`])];
+  let withheldRec = record(runDir, withheldNames, injected.withheld, now);
+  if (!withheldRec.value && injected.withheld === undefined && runDir) {
+    const unreadable = withheldNames.find((name) =>
+      existsSync(join(runDir, name)));
+    if (unreadable) {
+      // A withheld record that exists but cannot be read is an open
+      // incident, never a green board by absence.
+      withheldRec = { value: { fixed: false, status: 'unreadable',
+        failing_checks: [{ id: 'withheld_record_unreadable' }] },
+      source: unreadable,
+      freshness: fileMeta(join(runDir, unreadable), now) };
+    }
+  }
   const verdicts = arr(verdictsRec.value?.verdicts);
   const selections = verdicts.filter((v) => v?.verdict === 'SELECTION');
   const noBets = verdicts.filter((v) => v?.verdict !== 'SELECTION');
@@ -386,7 +400,9 @@ export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
     checklist: checklistRec.value ? { pass: num(summary.PASS),
       fail: num(summary.FAIL), warn: num(summary.WARN),
       pending: num(summary.PENDING) } : null,
-    withheld: withheld ? { open: withheldOpen,
+    withheld: withheld ? { open: withheldOpen, runId,
+      source: withheldRec.source,
+      mtimeMs: withheldRec.freshness?.mtimeMs ?? null,
       causes: arr(withheld.failing_checks)
         .map((c) => text(c?.id || c?.title || c, 120)).filter(Boolean).slice(0, 8),
       fixAttempts: count(withheld.fix_attempts),
@@ -408,18 +424,7 @@ export function suppressSmallGroups(groups = {}, threshold = 5) {
 }
 
 function discoverRuns(dailyRunsDir) {
-  try {
-    return readdirSync(dailyRunsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$/i.test(e.name))
-      .map((e) => {
-        const date = e.name.slice(0, 10);
-        let mtimeMs = 0;
-        try { mtimeMs = statSync(join(dailyRunsDir, e.name)).mtimeMs; } catch {}
-        return { runId: e.name, date, mtimeMs };
-      })
-      .sort((a, b) => b.date.localeCompare(a.date) || b.mtimeMs - a.mtimeMs)
-      .slice(0, 14);
-  } catch { return []; }
+  return discoverDatedRuns(dailyRunsDir, 14);
 }
 function backupSummary(path, injected) {
   if (injected) return injected;

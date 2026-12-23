@@ -51,6 +51,7 @@ test('board history reads real run summaries without codes or picks', () => {
   assert.equal(history.runs.length, 2);
   assert.deepEqual(history.runs[0], {
     id: 'daily-run-2026-12-20',
+    runId: '2026-12-20',
     date: '2026-12-20',
     status: 'published',
     fixtures: 3,
@@ -108,4 +109,23 @@ test('admin overview and board runs routes serve the real history', async () => 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+
+test('board history includes latest suffixed withheld run by calendar date', () => {
+  const root = mkdtempSync(join(tmpdir(), 'goat-admin-board-runs-suffix-'));
+  const plain = join(root, '2026-12-23');
+  const revised = join(root, '2026-12-23-revised');
+  mkdirSync(plain); mkdirSync(revised);
+  writeJson(join(plain, 'verdicts.json'), { date: '2026-12-23', verdicts: [] });
+  writeJson(join(revised, 'withheld_2026-12-23-revised.json'), {
+    date: '2026-12-23', status: 'withheld', fixed: false,
+    failing_checks: ['slip-build'],
+  });
+  const history = loadBoardRunHistory({ dir: root });
+  assert.equal(history.runs[0].runId, '2026-12-23-revised');
+  assert.equal(history.runs[0].date, '2026-12-23');
+  assert.equal(history.runs[0].status, 'withheld');
+  assert.equal(history.incidents[0].status, 'open');
+  assert.deepEqual(history.incidents[0].cause, ['slip-build']);
 });

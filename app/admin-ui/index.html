@@ -497,8 +497,21 @@ const RENDER = {
     const routes = Object.entries(d.modelRoutes || {}).map(([job, route]) => [
       esc(job), esc(route.model), esc(route.checker || 'none'),
       esc((route.fallback || []).join(', '))]);
-    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '
-      + badge('Herdr ' + (d.herdr?.state || 'unknown'), d.herdr?.state === 'running' ? 'ok' : '')
+    const score = d.dailyRepairScore || {};
+    const scoreRows = [['Detected', score.detected], ['Assigned', score.assigned],
+      ['Repaired', score.repaired], ['Tests passed', score.testsPassed],
+      ['Refused', score.refused], ['Failed', score.failed],
+      ['Rolled back', score.rolledBack], ['Escalated', score.escalated]]
+      .map(([label, value]) => [esc(label), esc(value ?? 'unknown')]);
+    const queueRows = (d.repairQueue || []).map((item) => [
+      esc(item.queuePosition ?? 'not waiting'), esc(item.trigger),
+      esc(item.severity), esc(item.breakClass), esc(item.action),
+      esc(item.target), esc(item.state), esc(item.gateState),
+      esc(item.rollbackState),
+      item.needsPeterApproval ? 'Peter approval needed' : 'inside boundary',
+      item.id ? '<button class="act ghost" data-repair-execute="' + esc(item.id) + '">Run safe repair</button> '
+        + '<button class="act ghost" data-repair-escalate-queue="' + esc(item.id) + '">Escalate</button>' : 'unknown']);
+    return '<p class="sub"><button class="act ghost" data-motion-pause="1" aria-pressed="false">Pause motion</button> '      + badge('Herdr ' + (d.herdr?.state || 'unknown'), d.herdr?.state === 'running' ? 'ok' : '')
       + ' ' + esc(d.herdr?.note || '') + '</p>'
       + '<div class="cards"><div class="card"><b>' + esc(d.tokensToday ?? 'unknown')
       + '</b><span>tokens today, source ' + esc(d.tokensSource || 'missing') + '</span></div>'
@@ -515,6 +528,23 @@ const RENDER = {
       + '<h3>Auto-repair dispatch board</h3>' + table(['Trigger', 'Severity', 'Worker', 'Reviewer', 'State', 'Target'],
         (d.dispatchBoard || []).map((item) => [esc(item.trigger), esc(item.severity),
           esc(item.worker), esc(item.reviewer), esc(item.state), esc(item.target)]))
+      + '<h3>Daily repair score</h3><p class="sub">Nigerian day ' + esc(score.day || 'unknown')
+      + '. Counts come from the real audit record. Unknown stays unknown.</p>'
+      + table(['Outcome', 'Count'], scoreRows)
+      + '<h3>Serial repair queue</h3><p class="sub">Repair state is '
+      + esc(d.repairState?.status || 'unknown')
+      + '. Detection names severity and break class. Forbidden touches refuse and wait for Peter. Safe repairs run one at a time in named order. Connected tasks pass to the Paperclip Chief Executive Officer for execution.</p>'
+      + table(['Position', 'Trigger', 'Severity', 'Break class', 'Action', 'Target', 'State', 'Gate', 'Rollback', 'Boundary', 'Controls'], queueRows)
+      + '<h3>Dual-mode repair control</h3><p class="sub">Mode: '
+      + esc(d.repairControl?.mode || 'standalone')
+      + '. The dispatcher never stops detecting, queueing, and forming tasks. '
+      + 'Standalone, Herdr and repair execute themselves. Connected, the dispatcher '
+      + 'keeps passing each task to the Paperclip Chief Executive Officer to execute, '
+      + 'with one execution lease per task. The Chief Executive Officer is unfettered '
+      + 'inside Herdr and repair, while forbidden touches and Peter approval matters '
+      + 'still refuse in the tools. Board-blocking silence escalates on Slack at two '
+      + 'minutes. New and unacknowledged work fails back after five minutes without '
+      + 'heartbeat. Acknowledged in-flight work reads unknown, never yanked back.</p>'
       + '<h3>Worker and review flow</h3><p class="sub">Slim instructions, child-like prompts, simplicity follow-up on everything, independent review on most things, and maximum ambition on outcome with minimum complexity in method.</p>'
       + table(['Template', 'Prompt'], Object.entries(d.flow?.templates || {})
         .map(([name, text]) => [esc(name), esc(text)]));
@@ -932,6 +962,8 @@ document.addEventListener('click', (ev) => {
     route: $('#pinRoute').value, model: $('#pinModel').value,
     expiresAt: $('#pinExpiry').value ? new Date($('#pinExpiry').value).toISOString() : null,
   }), 'Model pin saved with expiry. Latest in family returns when it expires.', 'trinity');
+  else if (b.dataset.repairExecute) act(() => post('/api/agents/auto-repair/execute', { queueId: b.dataset.repairExecute }), 'Safe repair finished, tested, and audited.', 'agents');
+  else if (b.dataset.repairEscalateQueue) act(() => post('/api/agents/auto-repair/escalate', { queueId: b.dataset.repairEscalateQueue, escalationReason: 'operator_escalation' }), 'Queued repair escalated and saved.', 'agents');
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
   else if (b.dataset.analyticsSubtab) {
     document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {

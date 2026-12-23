@@ -150,7 +150,21 @@ const CALLS = {
   'trinity.model-pin': ['/api/trinity/model-pin', { route: 'coding', model: 'glm-5.3', expiresAt: '2026-12-16T02:00:00.000Z' }],
   'trinity.usage': ['/api/trinity/usage', { event: { at: '2026-12-22T12:00:00.000Z', job: 'live-proof-probe', model: 'probe', operator: 'probe', section: 'trinity', units: 0 } }],
   'access.assignment-revoke': ['/api/access/assignments/revoke', { subject: 'local-admin', permission: 'notifications:administer' }],
+  'agents.auto-repair-detect': ['/api/agents/auto-repair/detect', { signals: { healthFailure: true } }],
+  // Execute and escalate name the queue item detection just created.
+  // In the refusal matrix no item exists yet and every refusal lands
+  // before the handler, so a placeholder identifier is enough there.
+  'agents.auto-repair-execute': (ctx) => ['/api/agents/auto-repair/execute',
+    { queueId: ctx['agents.auto-repair-detect']?.body?.queued?.[0]?.id || 'repair-pending' }],
+  'agents.auto-repair-escalate': (ctx) => ['/api/agents/auto-repair/escalate',
+    { queueId: ctx['agents.auto-repair-detect']?.body?.queued?.[0]?.id || 'repair-pending',
+      escalationReason: 'live_proof_escalation' }],
 };
+
+// A CALLS entry is a fixed [path, body] pair, or a function of the
+// responses already seen in the success matrix when a later mutation
+// must name a record an earlier mutation created.
+const callSpec = (id, ctx = {}) => (typeof CALLS[id] === 'function' ? CALLS[id](ctx) : CALLS[id]);
 
 test('admin binds loopback only and health says never public', async () => {
   assert.equal(app.server.address().address, '127.0.0.1');
@@ -220,7 +234,7 @@ test('RBAC mutation refusal matrix: every ready mutation refuses anon, viewer, w
     if (!(await alive(operator))) operator = await stepped('operator');
     if (!(await alive(adminPlain))) adminPlain = await login('admin');
     if (!(await alive(admin))) admin = await stepped('admin');
-    const [path, body] = CALLS[m.id];
+    const [path, body] = callSpec(m.id);
     const withReason = { ...body, reason: 'matrix refusal rehearsal' };
     assert.equal((await call(path, { method: 'POST', body: withReason })).status, 401, `anon ${m.id}`);
     const v = await call(path, { method: 'POST', token: viewer, body: withReason });
@@ -352,8 +366,9 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   }
   const ready = MUTATIONS.filter((x) => x.status === 'ready')
     .sort((a, b) => (a.id === 'auth.logout-all') - (b.id === 'auth.logout-all'));
+  const seen = {};
   for (const m of ready) {
-    const [path, body] = CALLS[m.id];
+    const [path, body] = callSpec(m.id, seen);
     const token = m.id === 'auth.logout-all' ? await stepped('operator')
       : (m.minRole === 'owner' || m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.model-pin') ? owner
       : (m.minRole === 'admin'
@@ -361,6 +376,7 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
           .includes(m.id)) ? admin : operator;
     const reason = `live proof ${m.id}`;
     const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
+    seen[m.id] = r;
     assert.ok([200, 201].includes(r.status), `${m.id} got ${r.status} ${JSON.stringify(r.body)}`);
     const audit = await call(`/liveproof/audit?action=${encodeURIComponent(m.auditAction)}`, { token: admin });
     const entry = audit.body.entries.find((e) => e.reason === reason);

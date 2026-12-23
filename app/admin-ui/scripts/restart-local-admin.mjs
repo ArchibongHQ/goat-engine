@@ -25,6 +25,7 @@ const stateDir = process.env.GOAT_ADMIN_STATE_DIR
 const pidFile = join(stateDir, 'admin.pid');
 const logFile = join(stateDir, 'admin.log');
 const auditFile = process.env.ADMIN_AUDIT_LOG_PATH || join(stateDir, 'audit.jsonl');
+const agentRepairFile = process.env.ADMIN_AGENT_REPAIR_PATH || join(stateDir, 'agent-repair.json');
 
 const say = (line) => console.log(line);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -131,6 +132,7 @@ async function restart() {
       ADMIN_UI_LOCAL_PASSWORD_HASH: hash,
       ADMIN_UI_LOCAL_PASSWORD: '',
       ADMIN_AUDIT_LOG_PATH: auditFile,
+      ADMIN_AGENT_REPAIR_PATH: agentRepairFile,
     },
   });
   child.unref();

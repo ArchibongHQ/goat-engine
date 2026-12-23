@@ -31,6 +31,7 @@
 // shown, never invented usage.
 import { execFile } from 'node:child_process';
 import { assignRepair, escalateRepair } from './auto-repair-router.mjs';
+import { REPAIR_DUAL_MODE } from './repair-controller.mjs';
 
 export const SUPPORTED_AGENT_KINDS = Object.freeze([
   'agy', 'claude', 'codex', 'gemini', 'kimi', 'muse', 'pi',
@@ -38,6 +39,8 @@ export const SUPPORTED_AGENT_KINDS = Object.freeze([
   'hermes', 'qwen', 'amp', 'droid', 'kilo', 'kiro', 'letta',
   'maki', 'mastracode', 'omp', 'qodercli',
 ]);
+
+export { REPAIR_DUAL_MODE };
 
 export const AGENT_STATES = Object.freeze([
   'working', 'blocked', 'done', 'idle', 'unknown',
@@ -169,7 +172,9 @@ function normaliseAgent(agent = {}, receipts = [], now = Date.now()) {
 // never invented.
 export function buildAgentsConsole({
   herdr = null, agents = [], receipts = [], tokenPass = null,
-  repairQueue = [], evaluations = null, now = Date.now(),
+  repairQueue = [], dailyRepairScore = null, repairState = null,
+  repairControl = null,
+  evaluations = null, now = Date.now(),
 } = {}) {
   const rows = (Array.isArray(agents) ? agents : [])
     .map((agent) => normaliseAgent(agent, receipts, now));
@@ -232,6 +237,43 @@ export function buildAgentsConsole({
         : 'Not purchased yet. Monitoring is ready before purchase, '
           + 'and no spend happens from this section.',
     },
+    repairControl: repairControl || {
+      mode: 'standalone', dispatcher: REPAIR_DUAL_MODE.dispatcher,
+      intakeStops: false, contract: REPAIR_DUAL_MODE,
+    },
+    // Compatibility field for older readers. The value is the dual-mode
+    // contract.
+    agentManagement: repairControl || {
+      mode: 'standalone', dispatcher: REPAIR_DUAL_MODE.dispatcher,
+      intakeStops: false, contract: REPAIR_DUAL_MODE,
+    },
+    dailyRepairScore: dailyRepairScore || {
+      day: null, timeZone: 'Africa/Lagos', detected: null,
+      assigned: null, repaired: null, testsPassed: null,
+      refused: null, failed: null, rolledBack: null, escalated: null,
+      note: 'Daily repair score is unknown until the audit record joins.',
+    },
+    repairState: repairState || { status: 'memory', durable: false },
+    repairQueue: (Array.isArray(repairQueue) ? repairQueue : []).map((item) => ({
+      id: item.id || null,
+      queuePosition: item.queuePosition ?? null,
+      trigger: item.trigger || null,
+      severity: item.severity || null,
+      breakClass: item.breakClass || null,
+      action: item.action || null,
+      target: item.target ? String(item.target).slice(0, 160) : null,
+      state: item.state || 'queued',
+      gateState: item.gateState || 'pending_exact_head_gate',
+      rollbackState: item.rollbackState || 'available',
+      needsPeterApproval: Boolean(item.needsPeterApproval),
+      mode: item.mode || null, executor: item.executor || item.owner || null,
+      leaseState: item.leaseState || null,
+      acknowledgedAt: item.acknowledgedAt || null,
+      escalation: item.escalation || null,
+      attempts: item.attempts || 0,
+      createdAt: item.createdAt || null,
+      updatedAt: item.updatedAt || null,
+    })),
     modelRoutes: MODEL_ROUTES,
     dispatchBoard: repairQueue.map((item) => ({
       trigger: item.trigger || null,

@@ -100,6 +100,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes',
       severity: 'cosmetic', source: 'probe', title: 'Probe alert',
       permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
+      signals: {},
       consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null, subject: 'local-admin', days: 30, trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing', target: 'proof', task: 'Fix the proof fault.', text: 'Proof prompt.',
     };
     // Seed a self-exclusion through the API so its routes probe a real id.
@@ -119,8 +120,19 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       });
       assert.equal(grant.status, 200, JSON.stringify(grant.body));
     }
+    // Seed one real serial repair queue item so the execute and
+    // escalate manifest probes name a record that exists.
+    await app.call('/api/auth/step-up', { method: 'POST', token: operator, body: { password: PASSWORD } });
+    const seededRepair = await app.call('/api/agents/auto-repair/detect', {
+      method: 'POST', token: operator,
+      body: { reason: 'manifest probe seed', signals: { healthFailure: true } },
+    });
+    assert.equal(seededRepair.status, 201, JSON.stringify(seededRepair.body));
+    body.queueId = seededRepair.body.queued[0].id;
     for (const route of ROUTES) {
       const path = fill(route.path).replace('seed-excl', excl.body.exclusion.id);
+      const routeBody = route.path === '/api/agents/auto-repair/execute'
+        ? { ...body, action: 'retry' } : body;
       const anon = await app.call(path, { method: route.method, body: route.method === 'POST' ? body : undefined });
       assert.equal(anon.status, 401, `anonymous refused: ${route.method} ${route.path}`);
       if (route.minRole !== 'viewer') {
@@ -131,11 +143,11 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
         const o = await app.call(path, { method: route.method, token: operator, body: route.method === 'POST' ? body : undefined });
         assert.equal(o.status, 403, `operator refused: ${route.method} ${route.path}`);
       }
-      const a = await app.call(path, { method: route.method, token: (route.minRole === 'owner' || route.path.includes('notifications/channels') || route.path.includes('access/elevations')) ? ownerToken : admin, body: route.method === 'POST' ? body : undefined });
+      const a = await app.call(path, { method: route.method, token: (route.minRole === 'owner' || route.path.includes('notifications/channels') || route.path.includes('access/elevations')) ? ownerToken : admin, body: route.method === 'POST' ? routeBody : undefined });
       assert.notEqual(a.status, 404, `route exists for admin: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       assert.notEqual(a.status, 401, `admin authenticated: ${route.method} ${route.path}`);
       if (route.path.startsWith('/api/agents/')) {
-        assert.ok([200, 403, 502].includes(a.status), `agents route answered by name: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
+        assert.ok([200, 201, 403, 502].includes(a.status), `agents route answered by name: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       } else {
         assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);
       }
