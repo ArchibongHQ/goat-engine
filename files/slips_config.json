@@ -733,16 +733,18 @@
   },
   {
    "build": {
+    "definition_caps_exempt": true,
     "exclude_thin_data": true,
+    "family_cap": false,
     "kind": "top_n",
     "n": 40,
     "pool": "eligible",
     "shortfall_when_short": true
    },
    "display": "Lottery ticket",
-   "max_legs": 40,
+   "max_legs": 50,
    "name": "lottery_ticket",
-   "note": "Lottery sanity fence, Option A (Peter, 17 Dec 2026 09:49 WAT): admits only odds 1.10 to 2.50, confidence at least 50 percent, story aligned or aligned fall-through, and push-corrected lb_ev at least -0.35, ranked by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF), any market family, pooled from all analysed fixtures. Thin data excluded. 40 is a ceiling, not a quota: fill toward 40 from fence-passing legs only. If fewer pass, the ticket books short and reports it, never pads. The Lottery label stays on kept legs below the clean floor. Bind drift over 25 percent either way drops with backfill unless the bound-price edge passes the slip gate; confidence versus de-vigged implied over 25 points quarantines a leg from every slip that day.",
+   "note": "Lottery coverage ticket (Peter, 23 Dec 2026): fills second, after 3 odds, toward forty distinct senior eligible selected fixtures (D-17 routing unchanged; nonsenior legs keep their own slip), ranked by calibrated edge. Overlap, family, handicap, halves and direction concentration caps do not trim it; concentration is printed. Sanity fence admits only odds 1.10 to 2.50, confidence at least 50 percent and push-corrected lb_ev at least -0.35. Thin data, coherence quarantine and NOT_SUPPORTED still block. Story disagreement, UNVERIFIABLE audit and clean-sheet or corners category proof are printed speculative labels, not pool drains. If fewer than forty pass, the ticket ships short with a pool reason and booking names kickoff or not offered drops; never pads. Bind drift over 25 percent drops with backfill unless the bound price still passes the fence.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "source": "top_n",
@@ -866,6 +868,7 @@
   ],
   "build_order": [
    "three_odds",
+   "lottery_ticket",
    "three_odds_enhanced",
    "banker_treble",
    "value_picks",
@@ -890,10 +893,9 @@
    "long_100",
    "xg_10",
    "nonsenior",
-   "overnight",
-   "lottery_ticket"
+   "overnight"
   ],
-  "build_order_note": "D2/D3 19 Dec 2026. Existing trials keep legs first: small slips first (Banker Treble, Verified Three, Double Pick as steady_2), then the short accuracy family P1 and P3 to P7 smallest first, then strategy pools, Bold and Long bands, shadow and early slips, Lottery last. Overlap cap 3 across clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances. OVERLAP_PRIORITY in slip_builder.py keeps the same existing-trials-first ruling but interleaves strategy slips (value_picks and steady_5 before top_5, goal_rush before top_8), so the two orders are not identical.",
+  "build_order_note": "Peter, 23 Dec 2026: 3 odds first, Lottery second, every other slip after. Lottery fills toward forty distinct senior eligible selected fixtures, and is exempt from the overlap cap and from family, handicap, halves and direction concentration caps. Sanity fences still block absurd, thin, incoherent and NOT_SUPPORTED legs, so the ticket ships short with a pool, kickoff or not offered reason rather than padding. Overlap cap 3 still governs clean slips; Singles Basket, Lottery and carried Overnight are exempt and listed in fixture appearances.",
   "combined_odds_cap": {
    "applies_to": "top_n strategy categories without quota and without an explicit odds band (goal_rush, corners_10, halves_10, value_picks, banker_treble, clean_sheet, xg_10, top_3_slip_score, top_5_slip_score, top_8_slip_score, non_under_three); P3 to P6 cap 1000 approved D12 19 Dec 2026; band slips, Lottery, shadow/early slips, single_pick and singles_basket exempt",
    "cap": 1000.0,
@@ -1119,7 +1121,7 @@
    "retired": "retired and retired_categories keys are history only, never built or booked",
    "slips": "approved_slips keys are the only bookable slip keys; one name, one definition, one code, Singles Basket excepted as a labelled set of separate codes"
   },
-  "max_legs_note": "40 is a ceiling, never a quota. The Tier 4 lottery ticket fills toward 40 from sanity-fence-passing legs only (Option A, 17 Dec 2026); book short, never pad, when fewer pass.",
+  "max_legs_note": "Lottery target is forty distinct fixtures with a fifty leg site maximum (Peter, 23 Dec 2026). Forty is filled from eligible selected fixtures passing the sanity fence only; book short with a pool, kickoff or not offered reason, never pad.",
   "max_legs_per_slip": 50,
   "over_1_5": {
    "market_exact": [

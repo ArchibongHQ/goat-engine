@@ -4,7 +4,7 @@ reconciliation, audit hard-block, implausible-claim quarantine,
 release gates with a WITHHELD page, and calibration metrics.
 
 Q4 note: stale and NOT_SUPPORTED hard-block everywhere, Lottery
-included. UNVERIFIABLE is watchlist only and never enters a slip.
+included. UNVERIFIABLE is watchlist on clean slips and a labelled Lottery leg only.
 This agrees with test_b3_not_supported_lottery.py, which already
 blocks NOT_SUPPORTED on the Lottery ticket; nothing there is
 superseded. These tests add the stale and UNVERIFIABLE halves.
@@ -103,14 +103,17 @@ class TestAuditDisposition(unittest.TestCase):
         self.assertIn("audit_stale",
                       rg.slip_leg_violations("lottery_ticket", c))
 
-    def test_unverifiable_watchlist_never_slips(self):
+    def test_unverifiable_clean_blocked_lottery_labelled(self):
         c = card()
         c["goal_verifier"]["evidence_audit"]["verdict"] = \
             "UNVERIFIABLE"
         self.assertEqual(rg.audit_disposition(c)["status"],
                          "watchlist")
-        self.assertTrue(rg.slip_leg_violations("steady_2", c))
-        self.assertTrue(rg.slip_leg_violations("lottery_ticket", c))
+        self.assertIn("audit_unverifiable",
+                      rg.slip_leg_violations("steady_2", c))
+        # Peter, 23 Dec 2026: labelled Lottery coverage only.
+        self.assertNotIn("audit_unverifiable",
+                         rg.slip_leg_violations("lottery_ticket", c))
 
     def test_missing_audit_watchlist(self):
         c = card(goal_verifier={})
@@ -229,7 +232,7 @@ class TestCoordinatorRulings(unittest.TestCase):
         self.assertEqual(t["swap_probability_gain_points"], 2)
         self.assertIn("swap_pmm_gain_fraction", t)
         self.assertEqual(t["category_max_legs"]["lottery_ticket"],
-                         40)
+                         50)
         self.assertEqual(t["max_legs_per_slip"], 50)
         self.assertEqual(t["audit_ineligible_verdicts"],
                          ["NOT_SUPPORTED", "UNVERIFIABLE"])
@@ -436,7 +439,7 @@ class TestGatesReviewFixes(unittest.TestCase):
         self.assertFalse(r["passed"])
         self.assertIn("empty", r["withheld_page"].lower())
         many = [card(i, odds=2.0, confidence=55.0, lb_ev=-0.30,
-                     implied_prob=50.0) for i in range(1, 42)]
+                     implied_prob=50.0) for i in range(1, 52)]  # 51 legs, over the 50 maximum
         for c in many:
             c["goal_verifier"]["evidence_audit"]["audited_odds"] = 2.0
         r = rg.release_gate(board(many, {"lottery": {"legs": many}}))
@@ -554,6 +557,7 @@ class TestOwnerApprovalFold(unittest.TestCase):
         self.assertEqual(last["version"], "1.5.0")
         self.assertEqual(last["date"], "2026-12-23")
         self.assertIn("thirty minutes", last["note"])
+        self.assertIn("Lottery fills second", last["note"])
         approved = cfg["changelog"][-2]
         self.assertIn("FINAL-GOAT-V2-PLAN D1A to D34A with D13B",
                       approved["note"])

@@ -1248,7 +1248,8 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 # pool exhausted while caps blocked the pool.
                 cap_blocked_candidates += 1
                 continue
-            if sg._is_handicap(cand):
+            if sg._norm(category) != "lottery_ticket" and \
+                    sg._is_handicap(cand):
                 h_n = sum(1 for l, _ in legs
                           if sg._is_handicap(l)) + 1
                 if h_n > sg._max_capped_legs(
@@ -2412,6 +2413,8 @@ def _share_legs_and_total(resp):
                         desc = o.get("desc")
                         break
                 if odds is not None:
+                    sel["_market_name"] = m.get("name") or \
+                        m.get("desc") or m.get("marketName")
                     break
         if odds is not None:
             try:
@@ -2435,9 +2438,10 @@ def verify_code(code, want_legs, want_total, want_selections=None,
     Checks, in order: the share-read succeeds; the leg count matches
     what was booked (fewer = silently trimmed); the total odds are
     within 15% of the booked total (when check_total is set); and,
-    when want_selections is given, every reloaded leg's (eventId,
-    marketId, specifier, outcomeId) matches a booked selection (a
-    substitution is a mismatch, not a silent pass).
+    when want_selections is given, every reloaded leg's
+    (eventId, market name, specifier, outcome) matches a booked
+    selection. Identifiers are only a fallback when names are
+    absent, because the bookmaker may reassign them.
     NOTE: the total check is only meaningful for a FRESH code
     (verified seconds after booking). For a code booked hours ago
     the reload resolves live/in-play odds for legs that have kicked
@@ -2466,13 +2470,30 @@ def verify_code(code, want_legs, want_total, want_selections=None,
                                   f"15% of booked {want_total}")
             return False, detail
     if want_selections:
-        want_keys = {(str(s.get("eventId")), str(s.get("marketId")),
-                      str(s.get("specifier") or ""),
-                      str(s.get("outcomeId")))
+        # Booking identity is market name, specifier and outcome
+        # (Oracle exact-bind rule). SportyBet may reassign
+        # market and outcome identifiers, so identifiers alone
+        # must not fail a true reload or pass a substitution.
+        # Fall back to identifiers only when a name is absent.
+        def _identity(sel, market_keys, outcome_keys):
+            market = next((str(sel.get(k)).strip() for k in
+                           market_keys if sel.get(k)), "")
+            outcome = next((str(sel.get(k)).strip() for k in
+                            outcome_keys if sel.get(k)), "")
+            if market and outcome:
+                return (str(sel.get("eventId")), market,
+                        str(sel.get("specifier") or ""), outcome)
+            return (str(sel.get("eventId")),
+                    str(sel.get("marketId") or sel.get("market_id")),
+                    str(sel.get("specifier") or ""),
+                    str(sel.get("outcomeId") or sel.get("outcome_id")))
+        want_keys = {_identity(s, ("market", "_market", "marketName"),
+                               ("outcome", "_outcome", "outcomeDesc"))
                      for s in want_selections}
-        got_keys = {(str(s.get("eventId")), str(s.get("marketId")),
-                     str(s.get("specifier") or ""),
-                     str(s.get("outcomeId")))
+        got_keys = {_identity(s, ("_market_name", "market",
+                                   "marketName"),
+                              ("_outcome_desc", "outcome",
+                               "outcomeDesc"))
                     for s in legs if isinstance(s, dict)}
         if got_keys != want_keys:
             detail["mismatch"] = ("reloaded legs do not match the booked "

@@ -1219,6 +1219,26 @@ def speculative_labels(v, cfg=None):
     return out
 
 
+def lottery_speculative_labels(v, cfg=None):
+    """Printed labels on the Lottery coverage ticket.
+
+    Wider than speculative_labels: story disagreement and audit
+    weakness label a Lottery leg without changing clean-slip
+    admission, where those labels already rank or fence by
+    their own rules. Keeping one list for both jobs emptied
+    clean family pools on 23 Dec 2026.
+    """
+    out = speculative_labels(v, cfg)
+    if isinstance(v, dict) and v.get("story_disagrees") is True \
+            and "story_weak_disagreement" not in out:
+        out.append("story_unaligned")
+    if audit_verdict(v) == "UNVERIFIABLE":
+        out.append("audit_unverifiable")
+    elif audit_verdict(v) == "WEAKLY_SUPPORTED":
+        out.append("audit_weakly_supported")
+    return out
+
+
 def _corners_lambda(v, leg=None):
     """Sourced corners lambda record, or None. Sources, in order:
     a structured corners_lambda with a named source on the leg or
@@ -1276,12 +1296,13 @@ def slip_admission(leg, cfg, category, verdict=None):
         # Ranking labels on an Arbiter final rank it behind
         # cleaner legs. They do not fence clean categories.
         reasons.extend(speculative_labels(v, cfg))
-    if is_corners_leg(leg):
+    if is_corners_leg(leg) and category != LOTTERY_CATEGORY:
         if audit_verdict(v) != "SUPPORTED":
             reasons.append("corners_audit_not_supported")
         if _corners_lambda(v, leg) is None:
             reasons.append("corners_lambda_unsourced")
-    if is_clean_sheet_leg(leg) or category == "clean_sheet":
+    if (is_clean_sheet_leg(leg) or category == "clean_sheet") \
+            and category != LOTTERY_CATEGORY:
         if audit_verdict(v) != "SUPPORTED":
             reasons.append("clean_sheet_audit_not_supported")
         is_alt = bool(leg.get("is_alt")) or str(
@@ -1370,10 +1391,13 @@ def apply_booking_cap_reserve(name, legs, pool, cfg=None):
     ships short and cap-clean, never padded past a cap.
     """
     legs = _one_leg_per_fixture(list(legs or []))
-    if not legs or name == "singles_basket":
-        # Singles Basket is ten separate one-leg codes, never one
-        # combined slip, so family and handicap caps judged on
-        # the set trimmed ten singles to four (23 Dec 2026).
+    if not legs or name in ("singles_basket", "lottery_ticket"):
+        # Lottery fills toward forty eligible fixtures and is
+        # exempt from concentration caps (Peter, 23 Dec 2026);
+        # trimming it here shipped six legs from an eight-leg
+        # pool on the fresh board.
+        # Singles Basket is ten separate one-leg codes, never
+        # one combined slip, so set caps must not trim it.
         return legs, []
     cat = next((c for c in (cfg or {}).get("categories") or []
                 if c.get("name") == name), {})
@@ -1467,7 +1491,7 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
             if not ok and not carried:
                 n_drop += 1
                 continue
-            labels = speculative_labels(v or leg, cfg)
+            labels = lottery_speculative_labels(v or leg, cfg)
             if name == LOTTERY_CATEGORY and labels:
                 leg["speculative"] = True
                 leg["speculative_labels"] = labels
@@ -3514,12 +3538,17 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                      f"{qualified} eligible leg(s) with xG data; "
                      f"books short, never pads")
     elif build.get("shortfall_when_short") and 0 < len(legs) < n:
-        # Phase 4 (top_5): a short slip ships short with a reason,
-        # never pads — the same honesty as the quota branch, for a
-        # slip whose size is a target, not a quota.
-        shortfall = (f"books short: {len(legs)} of {n} — only "
-                     f"{qualified} eligible leg(s) in the pool; "
-                     f"books short, never pads")
+        if cat["name"] == "lottery_ticket":
+            shortfall = (
+                f"pool shortfall: {len(legs)} of {n} fixtures; "
+                f"only {qualified} eligible selected fixture(s) "
+                f"passed the Lottery sanity fence in the pool; "
+                f"ships short, never pads. Any later shortfall "
+                f"is named kickoff or not offered at booking.")
+        else:
+            shortfall = (f"books short: {len(legs)} of {n} — only "
+                         f"{qualified} eligible leg(s) in the pool; "
+                         f"books short, never pads")
     elif not legs:
         shortfall = ("empty: no eligible leg in the pool"
                      + (" (early fixtures kicked off)" if build["pool"] ==
@@ -5659,7 +5688,14 @@ def apply_exact_duplicate_dedup(built):
     family_products = KEEP_LEGS_CATEGORIES
     seen = {}
     dups = []
-    for name, info in built.items():
+    # Allocation priority (Peter, 23 Dec 2026): 3 odds first,
+    # Lottery second, every other slip after. An exact duplicate
+    # therefore empties the later generic slip, never Lottery.
+    _order = [n for n in ("three_odds", "lottery_ticket")
+              if n in built]
+    _order += [n for n in built if n not in _order]
+    for name in _order:
+        info = built[name]
         legs = info.get("legs") or []
         if not legs:
             continue
@@ -7226,9 +7262,13 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         _pre_excluded = _CLEAN_EXCLUSIONS.pop(name, 0)
         if _pre_excluded:
             notes = list(notes or []) + [
-                "clean-slip lb_ev gate: %d below-floor leg(s) "
-                "excluded before the take; slip filled from "
-                "the admitted pool" % _pre_excluded]
+                ("Lottery sanity fence: %d leg(s) excluded "
+                 "before the take; ticket filled from the "
+                 "eligible selected pool" % _pre_excluded
+                 if name == "lottery_ticket" else
+                 "clean-slip lb_ev gate: %d below-floor leg(s) "
+                 "excluded before the take; slip filled from "
+                 "the admitted pool" % _pre_excluded)]
         # Slice 2, softened 16 Dec: clean slips exclude legs
         # failing the clean gate (push-corrected lb_ev below
         # -0.218, or lb_ev missing; Peter, 16 Dec 09:15 WAT);
@@ -7307,7 +7347,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "halves cap after clean gate: %d halves "
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
-        if _doctrine is not None and legs and name != "singles_basket" and not _build.get(
+        if _doctrine is not None and legs and name not in (
+                "singles_basket", "lottery_ticket") and not _build.get(
                 "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):

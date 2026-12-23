@@ -320,12 +320,14 @@ class TestDedupUnit(unittest.TestCase):
         built = built_from({"twenty_thousand_odds": a,
                             "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
-        self.assertEqual(len(built["twenty_thousand_odds"]["legs"]), 3)
-        dup = built["lottery_ticket"]
+        self.assertEqual(dups, [("twenty_thousand_odds", "lottery_ticket")])
+        # Peter, 23 Dec 2026: Lottery allocates second, after
+        # 3 odds, so the later generic duplicate empties.
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 3)
+        dup = built["twenty_thousand_odds"]
         self.assertEqual(dup["legs"], [])
         self.assertIsNone(dup["combined_odds"])
-        self.assertEqual(dup["duplicate_of"], "twenty_thousand_odds")
+        self.assertEqual(dup["duplicate_of"], "lottery_ticket")
         self.assertEqual(len(dup["duplicate_legs"]), 3)
         # Test-change-reason: joint_rates now also prints implied,
         # 1-in-N, EV and leg count (20 Dec 2026 optimizer); the
@@ -338,7 +340,7 @@ class TestDedupUnit(unittest.TestCase):
                           "break_even": None, "implied": None,
                           "one_in_n": None, "ev": None,
                           "leg_count": 0})
-        self.assertIn("Identical to twenty_thousand_odds — "
+        self.assertIn("Identical to lottery_ticket — "
                       "not booked separately", dup["notes"])
 
     def test_order_insensitive(self):
@@ -347,7 +349,7 @@ class TestDedupUnit(unittest.TestCase):
         built = built_from({"twenty_thousand_odds": a,
                             "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("twenty_thousand_odds", "lottery_ticket")])
 
     def test_differing_sets_both_kept(self):
         a = [leg("sr:match:1"), leg("sr:match:2")]
@@ -385,7 +387,7 @@ class TestDedupUnit(unittest.TestCase):
                             "lottery_ticket": b,
                             "match_result_10": c})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("twenty_thousand_odds", "lottery_ticket")])
         self.assertEqual(len(built["match_result_10"]["legs"]), 2)
 
     def test_same_fixture_market_different_selection_not_identical(self):
@@ -410,8 +412,11 @@ class TestDedupUnit(unittest.TestCase):
                             "corners_10": list(legs),
                             "lottery_ticket": list(legs)})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        # Generic duplicate still dedups against top_5.
-        self.assertEqual(dups, [("lottery_ticket", "top_5")])
+        # Lottery allocates second and registers first; the
+        # later generic duplicate dedups against it. Corners
+        # keeps its family-product legs.
+        self.assertEqual(dups, [("top_5", "lottery_ticket")])
+        self.assertEqual(len(built["lottery_ticket"]["legs"]), 4)
         self.assertEqual(len(built["corners_10"]["legs"]), 4)
         self.assertNotIn("duplicate_of", built["corners_10"])
         self.assertTrue(any("family product" in n
@@ -450,7 +455,7 @@ class TestDedupUnit(unittest.TestCase):
         built = built_from({"twenty_thousand_odds": a,
                             "lottery_ticket": b})
         dups = slip_builder.apply_exact_duplicate_dedup(built)
-        self.assertEqual(dups, [("lottery_ticket", "twenty_thousand_odds")])
+        self.assertEqual(dups, [("twenty_thousand_odds", "lottery_ticket")])
 
 
 class TestReplay(unittest.TestCase):
@@ -520,14 +525,14 @@ class TestReplay(unittest.TestCase):
         # >= -0.218, no point-EV gate). On this legacy board band
         # and family slips fill with distinct sets and nothing
         # dedup-empties.
-        # Test-change-reason: Option A fence (17 Dec 2026) admits
-        # a Lottery leg only with story proof. These recorded
-        # verdicts predate the proof fields, so the Lottery now
-        # books empty with its shortfall named, never padded.
-        # The dedup invariant is pinned on every legged slip.
-        self.assertEqual(built["lottery_ticket"]["legs"], [])
-        self.assertIn("empty: no eligible leg in the pool",
-                      built["lottery_ticket"]["shortfall"])
+        # Peter, 23 Dec 2026: story proof labels a Lottery leg
+        # instead of draining the pool. The coverage ticket
+        # fills from eligible selections, distinct fixtures,
+        # never padded past forty.
+        lottery = built["lottery_ticket"]["legs"]
+        self.assertTrue(0 < len(lottery) <= 40)
+        self.assertEqual(len({v["eventId"] for v in lottery}),
+                         len(lottery))
         seen = {}
         for name, info in built.items():
             if not info.get("legs"):
@@ -550,7 +555,8 @@ class TestReplay(unittest.TestCase):
         doc = slip_builder.slips_document(
             built, slip_builder.display_map(cfg))
         by_cat = {s["category"]: s for s in doc["slips"]}
-        self.assertEqual(by_cat["lottery_ticket"]["legs"], [])
+        self.assertEqual(len(by_cat["lottery_ticket"]["legs"]),
+                         len(lottery))
         self.assertTrue(by_cat["xg_10"]["empty_reason"])
 
     @requires_fixture("runs_2026_12_07")
@@ -589,12 +595,12 @@ class TestReplay(unittest.TestCase):
         # 09:15 WAT): band and family slips fill inside the floor
         # with distinct sets; the already-booked Overnight record
         # keeps its 6.
-        # Test-change-reason: Option A fence (17 Dec 2026), as in
-        # the 2 Dec replay: recorded verdicts carry no story
-        # proof, so the Lottery books empty, never padded.
-        self.assertEqual(built["lottery_ticket"]["legs"], [])
-        self.assertIn("empty: no eligible leg in the pool",
-                      built["lottery_ticket"]["shortfall"])
+        # Peter, 23 Dec 2026: story proof is a Lottery label,
+        # so the coverage ticket fills from eligible selections.
+        lottery = built["lottery_ticket"]["legs"]
+        self.assertTrue(0 < len(lottery) <= 40)
+        self.assertEqual(len({v["eventId"] for v in lottery}),
+                         len(lottery))
         # Test-change-reason: an exact duplicate slip now refills
         # from its own pool under the overlap cap instead of
         # staying empty, so Long 100+ books the senior legs

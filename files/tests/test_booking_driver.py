@@ -309,11 +309,11 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # booker uses), so the same slip is skipped by either booker.
         journal = json.load(open(self.journal))
         self.assertNotIn("Overnight", journal["slips"])
-        # Option A Lottery fence: the 2 Dec verdicts carry no
-        # story_pick, so no leg is story aligned and the Lottery
-        # ships empty with no code and no journal entry. Booked
-        # slips still journal under display names.
-        self.assertNotIn("Lottery ticket", journal["slips"])
+        # Peter, 23 Dec 2026: story proof labels a Lottery leg
+        # instead of draining the pool, so the 2 Dec verdicts
+        # fill the coverage ticket and it journals under its
+        # display name like every booked slip.
+        self.assertIn("Lottery ticket", journal["slips"])
         # Test-change-reason: only one leg clears every release
         # gate on this frozen board, so Double Pick ships empty
         # and journals nothing. A booked slip still journals

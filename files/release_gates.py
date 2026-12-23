@@ -27,8 +27,10 @@ Rules carried here:
   outcome. Card, verifier and slip must match on identity,
   odds and probability, or the card is withheld.
 - Stale audit and NOT_SUPPORTED hard-block everywhere, Lottery
-  included. UNVERIFIABLE is watchlist only, never a slip. A
-  fresh audit on the exact final leg is mandatory for slips.
+  included. UNVERIFIABLE is watchlist only on clean slips; on
+  the labelled Lottery coverage ticket it is a printed
+  speculative label (Peter, 23 Dec 2026). A fresh audit on the
+  exact final leg is mandatory for clean slips.
 - Implausible edge, EV or probability claims quarantine to
   diagnostics. No odds ceiling: a consistent long price is
   fine. Publishing a quarantined pick needs a fresh audit and
@@ -702,7 +704,11 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
         else (verdict or leg)
     disp = audit_disposition(source, cfg)
     if disp["status"] != "ok":
-        out.extend(disp["reasons"])
+        reasons = list(disp["reasons"])
+        if str(category or "").lower() in LOTTERY_CATEGORIES:
+            reasons = [r for r in reasons
+                       if r != "audit_unverifiable"]
+        out.extend(reasons)
     if not quarantine_check(leg, cfg)["publishable"]:
         out.append("quarantined")
     if (t["never_under"] and _is_under(leg)) or \
@@ -983,8 +989,14 @@ def release_gate(board, cfg=None):
                 leg if synthetic or _audit_labels(leg)
                 else (card or leg), cfg)
             if disp["status"] != "ok":
-                checks["audit_completeness"].append(
-                    label + ": " + ", ".join(disp["reasons"]))
+                reasons = list(disp["reasons"])
+                if str(category or "").lower() in \
+                        LOTTERY_CATEGORIES:
+                    reasons = [r for r in reasons
+                               if r != "audit_unverifiable"]
+                if reasons:
+                    checks["audit_completeness"].append(
+                        label + ": " + ", ".join(reasons))
             for reason in slip_leg_violations(
                     category, leg, verdict=card, cfg=cfg):
                 checks["zero_threshold_violating_slip_legs"].append(
