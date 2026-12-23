@@ -49,7 +49,9 @@ class TestConfig(unittest.TestCase):
     def test_approved_values_and_hash(self):
         cfg = rg.load_config()
         t = cfg["thresholds"]
-        self.assertEqual(t["bookable_buffer_minutes"], 10)
+        # Test change reason, 23 Dec 2026: buffer aligned to the
+        # delivered board booker at thirty minutes, config 1.5.0.
+        self.assertEqual(t["bookable_buffer_minutes"], 30)
         self.assertEqual(t["odds_age_slip_reprice_hours"], 4)
         self.assertEqual(t["clean_lb_ev_floor"], -0.218)
         self.assertTrue(t["lottery_below_clean_floor"])
@@ -235,7 +237,9 @@ class TestCoordinatorRulings(unittest.TestCase):
                          cfg["provisional"])
         self.assertIn("probability_consistency_tolerance_points",
                       cfg["provisional"])
-        self.assertIn("21:13 WAT", cfg["changelog"][-1]["note"])
+        approval = [e for e in cfg["changelog"]
+                    if e["version"] == "1.4.0"][0]
+        self.assertIn("21:13 WAT", approval["note"])
 
     def test_slip_score_in_hash(self):
         cfg = rg.load_config()
@@ -293,8 +297,8 @@ class TestGatesReviewFixes(unittest.TestCase):
 
     def test_checker_section_strict_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.4.0")
-        self.assertEqual(cfg["changelog"][-1]["version"], "1.4.0")
+        self.assertEqual(cfg["version"], "1.5.0")
+        self.assertEqual(cfg["changelog"][-1]["version"], "1.5.0")
         checker = cfg["checker"]
         self.assertEqual(checker["audit_fresh_hours"], 4)
         self.assertEqual(checker["approved_reason_codes"], [
@@ -510,7 +514,8 @@ class TestOwnerApprovalFold(unittest.TestCase):
         self.assertEqual(cfg["slip_score"]["version"],
                          "slip_score_v1.0")
         self.assertTrue(cfg["slip_score"]["provisional"])
-        note = cfg["changelog"][-1]["note"]
+        note = [e for e in cfg["changelog"]
+                if e["version"] == "1.4.0"][0]["note"]
         self.assertIn("D1 Slip Score provisional label stays",
                       note)
         self.assertIn("D9 Slip Score", note)
@@ -522,7 +527,8 @@ class TestOwnerApprovalFold(unittest.TestCase):
                           if "ev" in k and "fence" in k])
         self.assertFalse([k for k in keys if "extension" in k
                           or "28" in k])
-        note = cfg["changelog"][-1]["note"]
+        note = [e for e in cfg["changelog"]
+                if e["version"] == "1.4.0"][0]["note"]
         self.assertIn("D11 no second 25 EV points", note)
         self.assertIn("D13B", note)
         self.assertIn("case by case", note)
@@ -543,18 +549,20 @@ class TestOwnerApprovalFold(unittest.TestCase):
 
     def test_changelog_source_date_version_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.4.0")
+        self.assertEqual(cfg["version"], "1.5.0")
         last = cfg["changelog"][-1]
-        self.assertEqual(last["version"], "1.4.0")
-        self.assertEqual(last["date"], "2026-12-19")
+        self.assertEqual(last["version"], "1.5.0")
+        self.assertEqual(last["date"], "2026-12-23")
+        self.assertIn("thirty minutes", last["note"])
+        approved = cfg["changelog"][-2]
         self.assertIn("FINAL-GOAT-V2-PLAN D1A to D34A with D13B",
-                      last["note"])
-        self.assertIn("21:13 WAT", last["note"])
+                      approved["note"])
+        self.assertIn("21:13 WAT", approved["note"])
         changed = self.cfg()
         changed["provisional"] = []
         self.assertNotEqual(rg.config_hash(changed),
                             rg.config_hash(cfg))
-        self.assertIn("1.4.0", rg.board_config_line(cfg))
+        self.assertIn("1.5.0", rg.board_config_line(cfg))
 
 
 if __name__ == "__main__":

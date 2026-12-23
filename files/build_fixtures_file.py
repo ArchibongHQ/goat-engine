@@ -949,7 +949,7 @@ def future_selections_index_html(br, verdicts, now):
     parts = ["<div class='card' id='future-selections'>"
              "<h2>Future selections index (%d)</h2>"
              "<p class='sub'>Selections kicking off outside the "
-             "10 minute booking buffer, earliest first. Started "
+             "30 minute booking buffer, earliest first. Started "
              "fixtures follow the future ones below.</p>"
              % len(rows)]
     if not rows:

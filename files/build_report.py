@@ -2451,7 +2451,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "report.</b> Each code carries its SportyBet load link. "
             "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
             "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
-            "is no longer offered or its kickoff is inside 10 minutes.</p>")
+            "is no longer offered or its kickoff is inside 30 minutes.</p>")
     if codes_missing:
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")
@@ -2778,7 +2778,7 @@ def future_selections_index_html(verdicts, now, anchor_by_id=None):
     parts = ["<h2 id='future-selections'>Future selections "
              "index (%d)</h2>" % len(rows),
              "<p class='sub'>Selections kicking off outside the "
-             "10 minute booking buffer, earliest first. Started "
+             "30 minute booking buffer, earliest first. Started "
              "fixtures are listed after the future ones.</p>"]
     if not rows:
         parts.append("<p>No future selections on this board.</p>")
@@ -4876,7 +4876,7 @@ def main(argv=None):
                        # against the stamp, not its own env
                        # (16 Dec 2026 slip-build FAIL).
                        "ranking_flags": slip_builder.ranking_flags(),
-                       "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 10 minutes. "
+                       "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
@@ -4970,7 +4970,7 @@ def main(argv=None):
         fixture_html.append(
             f"<h2 id='block-started'>Started, not bookable "
             f"({len(started_items)} fixtures)</h2>"
-            "<p class='sub'>Kickoff is inside the 10 minute booking "
+            "<p class='sub'>Kickoff is inside the 30 minute booking "
             "buffer or already past. Analysis only: never counted "
             "as selections and never in slips.</p>")
         for n, v in started_items:
@@ -5126,7 +5126,7 @@ def main(argv=None):
         f"Built {build_time.strftime('%Y-%m-%d %H:%M UTC')}; "
         f"delivery {_delivery}; booking cutoff: kickoff after "
         f"{_cutoff_time.strftime('%H:%M UTC')} at build (more than "
-        f"10 minutes after booking; booking re-checks).")
+        f"30 minutes after booking; booking re-checks).")
     _scored_days = verdicts_data.get("scored_days")
     _sample = (verdicts_data.get("graded_sample_size")
                or verdicts_data.get("sample_size"))

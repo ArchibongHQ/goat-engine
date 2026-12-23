@@ -999,14 +999,19 @@ def split_for_site_cap(legs, site_max):
     return parts
 
 
-BOOKABLE_BUFFER_MIN = 10
+# Shared definition in board_presentation, matching the booker
+# thirty minutes (F-324). The literal fallback only covers a run
+# folder missing that module, and the seam test pins equality.
+BOOKABLE_BUFFER_MIN = (
+    _board_presentation.BOOKABLE_BUFFER_MINUTES
+    if _board_presentation is not None else 30)
 
 
 def kickoff_cutoff_reason(item, regen_time):
     """None when bookable at regen_time, else the named reason.
 
-    Bookable means kickoff is more than ten minutes after the
-    rebuild time, matching the release gate cutoff exactly. A leg
+    Bookable means kickoff is more than thirty minutes after
+    the rebuild time, matching the booker and release gate. A leg
     at the boundary is inside the buffer and excluded at selection,
     so a stale board rebuilt near kickoff fills from later legs
     instead of withholding at booking (23 Dec 2026).
@@ -1025,7 +1030,7 @@ def kickoff_cutoff_reason(item, regen_time):
 def split_by_kickoff(items, regen_time_wat):
     """Split fixtures/verdicts by bookable cutoff at rebuild time.
 
-    Included holds only kickoffs more than ten minutes after
+    Included holds only kickoffs more than thirty minutes after
     regen_time_wat. Past kickoffs and the buffer are excluded.
     """
     included, excluded = [], []
@@ -2590,7 +2595,7 @@ def eligibility(v, cfg):
 def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
     """Split verdicts into (eligible, ineligible) under the contract.
 
-    regen_time (optional): legs kicked off or inside the ten minute
+    regen_time (optional): legs kicked off or inside the thirty minute
     bookable buffer after it are excluded from every slip, including
     Overnight. exclude_event_ids: legs dropped
     from every slip (e.g. the ARNETT_ID guard in the report driver).
@@ -5058,7 +5063,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     C2/C5 decision 4 Dec 2026).
 
     Pool: all main-run fixtures analysed today, kickoff after regen
-    time (+10-min booking buffer), FT Over 1.5 offered (market 18)
+    time (+30-min booking buffer), FT Over 1.5 offered (market 18)
     and priced, not thin-data, not youth/reserve/U21/U23/friendlies/
     no-data competitions, not leagues with a multi-season Over 1.5
     base rate below 70% (>= 200 matches), not relegation six-pointers.

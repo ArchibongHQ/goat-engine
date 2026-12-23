@@ -480,16 +480,50 @@ def _write_json(path, document):
     os.replace(tmp, path)
 
 
-def _source_envelope(run_dir):
+def run_names(early=False):
+    """Canonical and sidecar file names for one pipeline pass.
+
+    The main pass promotes into verdicts.json and slips.json. The
+    early pass promotes into early_verdicts.json and
+    early_slips.json in the same tomorrow folder, so it can never
+    overwrite or be mistaken for the main board. Sidecars carry
+    the same prefix for the same reason.
+    """
+    prefix = "early_" if early else ""
+    return {
+        "verdicts": prefix + "verdicts.json",
+        "slips": prefix + "slips.json",
+        "pre": prefix + "verdicts_pre_arbiter.json",
+        "record": prefix + "arbiter_record.json",
+        "verdicts_sidecar": prefix + "verdicts_arbiter.json",
+        "slips_sidecar": prefix + "slips_arbiter.json",
+        "events": ((prefix + "events.json", "events.json")
+                   if early else ("events.json",)),
+        "enrichment": ((prefix + "enrichment_v2.json",
+                        "enrichment_v2.json")
+                       if early else ("enrichment_v2.json",)),
+    }
+
+
+def _first_existing(run_dir, names):
+    for name in names:
+        path = os.path.join(run_dir, name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _source_envelope(run_dir, early=False):
     """The pre-Arbiter verdict envelope, and whether it was kept.
 
-    After promotion the canonical verdicts.json holds Arbiter
+    After promotion the canonical verdicts file holds Arbiter
     finals. A rerun must rebuild from the kept pre-Arbiter source,
     or the GOAT card would be built from the Arbiter final and the
     two engine cards would collapse into one. A promoted board
     with no kept source fails closed by name.
     """
-    with open(os.path.join(run_dir, "verdicts.json"),
+    names = run_names(early)
+    with open(os.path.join(run_dir, names["verdicts"]),
               encoding="utf-8") as fh:
         canonical = json.load(fh)
     rows = _rows(canonical, "verdicts")
@@ -499,17 +533,18 @@ def _source_envelope(run_dir):
             isinstance(row.get("arbiter"), dict) for row in rows)
     if not promoted:
         return canonical, False
-    pre_path = os.path.join(run_dir, "verdicts_pre_arbiter.json")
+    pre_path = os.path.join(run_dir, names["pre"])
     if not os.path.exists(pre_path):
         raise ValueError(
-            "verdicts.json already holds Arbiter finals and "
-            "verdicts_pre_arbiter.json is missing, so the GOAT "
-            "source board cannot be rebuilt honestly")
+            "%s already holds Arbiter finals and %s is missing, "
+            "so the GOAT source board cannot be rebuilt honestly"
+            % (names["verdicts"], names["pre"]))
     with open(pre_path, encoding="utf-8") as fh:
         return json.load(fh), True
 
 
-def build(run_dir, now=None, future_only=True, checker=None):
+def build(run_dir, now=None, future_only=True, checker=None,
+          early=False):
     """Build the live Arbiter record for one run folder.
 
     GOAT and Oracle cards come from the card producers in
@@ -520,7 +555,8 @@ def build(run_dir, now=None, future_only=True, checker=None):
     the summary and the board stamp name that plainly.
     """
     now = now or datetime.now(WAT)
-    verdicts, _kept_source = _source_envelope(run_dir)
+    names = run_names(early)
+    verdicts, _kept_source = _source_envelope(run_dir, early)
     rows = _rows(verdicts, "verdicts")
     restored = []
     fixtures_path = os.path.join(run_dir, "fixtures.json")
@@ -531,8 +567,8 @@ def build(run_dir, now=None, future_only=True, checker=None):
         if restored:
             rows = list(rows) + restored
     events = {}
-    events_path = os.path.join(run_dir, "events.json")
-    if os.path.exists(events_path):
+    events_path = _first_existing(run_dir, names["events"])
+    if events_path:
         with open(events_path, encoding="utf-8") as fh:
             for event in _rows(json.load(fh), "events"):
                 events[str(event.get("eventId"))] = event
@@ -607,7 +643,7 @@ def build(run_dir, now=None, future_only=True, checker=None):
     slips_document = {}
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
-        document=slips_document)
+        document=slips_document, early=early)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
     # Board level verification before booking (Peter order,
@@ -1032,7 +1068,7 @@ def apply_to_verdicts(result, rows, now=None):
 
 
 def repository_slips(result, applied, now, run_dir=None,
-                     document=None):
+                     document=None, early=False):
     """Fill slips through the repository slip builder only.
 
     The pool is the Arbiter final picks and nothing else. Each final
@@ -1051,10 +1087,12 @@ def repository_slips(result, applied, now, run_dir=None,
         cfg = slip_builder.load_config()
         events = enrichment = None
         if run_dir:
-            for name, target in (("events.json", "events"),
-                                 ("enrichment_v2.json", "enrichment")):
-                path = os.path.join(run_dir, name)
-                if os.path.exists(path):
+            names = run_names(early)
+            for candidates, target in ((names["events"], "events"),
+                                       (names["enrichment"],
+                                        "enrichment")):
+                path = _first_existing(run_dir, candidates)
+                if path:
                     with open(path, encoding="utf-8") as fh:
                         loaded = json.load(fh)
                     if target == "events":
@@ -1107,14 +1145,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--all-fixtures", action="store_true")
+    parser.add_argument(
+        "--early", action="store_true",
+        help="promote the early pass files (early_verdicts.json "
+             "and early_slips.json) instead of the main pair")
     args = parser.parse_args(argv)
-    source_envelope, kept_source = _source_envelope(args.run_dir)
+    names = run_names(args.early)
+    source_envelope, kept_source = _source_envelope(
+        args.run_dir, args.early)
     result, rows, selected = build(
         args.run_dir, future_only=not args.all_fixtures,
-        checker=arbiter_judge.default_judge_checker())
+        checker=arbiter_judge.default_judge_checker(),
+        early=args.early)
     slips_document = result.pop("_canonical_slips_document", {})
-    record_path = os.path.join(args.run_dir, "arbiter_record.json")
-    verdicts_path = os.path.join(args.run_dir, "verdicts_arbiter.json")
+    record_path = os.path.join(args.run_dir, names["record"])
+    verdicts_path = os.path.join(
+        args.run_dir, names["verdicts_sidecar"])
     _write_json(record_path, result)
     applied = apply_to_verdicts(result, rows)
     for applied_row in applied:
@@ -1122,7 +1168,7 @@ def main(argv=None):
             result.get("exclusion_reasons") or {}).get(
                 str(applied_row.get("eventId")))
     _write_json(verdicts_path, {"verdicts": applied})
-    slips_path = os.path.join(args.run_dir, "slips_arbiter.json")
+    slips_path = os.path.join(args.run_dir, names["slips_sidecar"])
     _write_json(slips_path, result.get("repository_slips") or {})
     # Promote the finals into the canonical files every consumer
     # reads: report, checklist, release gate, booker and telegram.
@@ -1135,8 +1181,7 @@ def main(argv=None):
     if result["summary"]["producer_faults"] == 0 and slips_built:
         if not kept_source:
             _write_json(
-                os.path.join(args.run_dir,
-                             "verdicts_pre_arbiter.json"),
+                os.path.join(args.run_dir, names["pre"]),
                 source_envelope)
         canonical = dict(source_envelope) if isinstance(
             source_envelope, dict) else {}
@@ -1144,14 +1189,14 @@ def main(argv=None):
         canonical["arbiter_promoted"] = True
         canonical["arbiter_promoted_at_wat"] = (
             result.get("generated_at_wat"))
-        canonical["arbiter_source"] = "verdicts_pre_arbiter.json"
-        _write_json(os.path.join(args.run_dir, "verdicts.json"),
+        canonical["arbiter_source"] = names["pre"]
+        _write_json(os.path.join(args.run_dir, names["verdicts"]),
                     canonical)
         slips_document["date"] = canonical.get("date")
         slips_document["generated_at"] = (
             result.get("generated_at_wat"))
         slips_document["pool"] = "arbiter_final_picks_only"
-        _write_json(os.path.join(args.run_dir, "slips.json"),
+        _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
         promoted = True
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],

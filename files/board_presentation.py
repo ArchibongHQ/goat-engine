@@ -23,7 +23,14 @@ try:
 except Exception:  # pragma: no cover
     WAT = timezone(timedelta(hours=1), "WAT")
 
-BOOKABLE_BUFFER_MINUTES = 10       # Q6: kickoff > booking + 10 min
+# The one shared bookable buffer definition for the slip path:
+# slip rebuild cutoff, slip contract, board presentation and
+# the postbooking allocation denominator all read this value,
+# and the gate config threshold is tested equal to it. Thirty
+# minutes matches the delivered board booker (F-324). A second
+# copy is how the rebuild cutoff drifted to ten minutes while
+# the booker refused legs inside thirty (23 Dec 2026).
+BOOKABLE_BUFFER_MINUTES = 30
 ODDS_REPRICE_MINUTES = 240         # Q5: over 4h needs live reprice
 THIN_QUALITY_CAP = 40.0            # Q15: cap when core inputs missing
 
@@ -106,7 +113,7 @@ def slip_label_lines(category=None, name=None, existing=""):
     return [line for line in lines if line not in str(existing or "")]
 
 _REASON_TEXT = {
-    "kicked_off": "fixture kicked off or inside the 10 minute "
+    "kicked_off": "fixture kicked off or inside the 30 minute "
                   "booking buffer, so it is not bookable",
     "no_odds": "no odds were available to price a market",
     "gate_blocked": "the analysis pick did not pass the slip gates",
@@ -144,7 +151,7 @@ def kickoff(v):
 
 
 def bookable(v, booking_time):
-    """Q6: bookable only if kickoff is more than 10 minutes after
+    """Bookable only if kickoff is more than 30 minutes after
     booking time. Unknown kickoff is not bookable."""
     ko, bt = kickoff(v), parse_time(booking_time)
     if ko is None or bt is None:
@@ -485,7 +492,7 @@ def watchlist_reason(v, booking_time=None):
         return ""
     parts = []
     if booking_time is not None and started(v, booking_time):
-        parts.append("kicked off or inside the 10 minute booking "
+        parts.append("kicked off or inside the 30 minute booking "
                      "buffer")
     if v.get("verdict") != "SELECTION":
         parts.append("not a selection")

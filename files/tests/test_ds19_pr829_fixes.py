@@ -202,12 +202,13 @@ class TestContractHoles(unittest.TestCase):
 
     def test_time_and_probability_conventions_pinned(self):
         # Naive kickoff_wat is WAT (UTC+1): 07:05 WAT is 06:05 UTC,
-        # inside the 10 minute buffer from 06:00 UTC booking.
+        # inside the 30 minute buffer from 06:00 UTC booking.
         one = leg(0, kickoff_wat="2026-12-19T07:05:00")
         self.assertEqual(
             sc.leg_contract_reason("single_pick", one, BOOKING),
-            "kickoff_within_10_min")
-        one = leg(0, kickoff_wat="2026-12-19T07:20:00")
+            "kickoff_within_30_min")
+        # 07:35 WAT is 06:35 UTC, outside the thirty minute buffer.
+        one = leg(0, kickoff_wat="2026-12-19T07:35:00")
         self.assertIsNone(
             sc.leg_contract_reason("single_pick", one, BOOKING))
         # Percent-or-fraction, same as leg_parity._pct.
