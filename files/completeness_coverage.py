@@ -8,6 +8,11 @@ every acquired fixture needs a verdict row or a named exclusion,
 every slip leg must come from the verdicts, and a board whose
 slip legs cover six or fewer unique fixtures while more than
 twenty fixtures were acquired is withheld, never padded.
+23 Dec 2026: eighty eligible selections, twenty two unique
+booked fixtures and most categories empty passed with warnings,
+so the gate now also withholds when eligible selections reach
+ten and either unique slip or booked fixtures fall below one
+quarter of eligible, or over half the categories ship empty.
 """
 import json
 import os
@@ -115,6 +120,59 @@ def check_completeness(run_dir):
             "fixture count is %d, so the board repeats the six "
             "fixture fault and is withheld"
             % (len(unique_leg_fixtures), len(fixture_ids)))
+    eligible = [row for row in verdicts
+                if str(row.get("verdict") or "").upper()
+                == "SELECTION"
+                and row.get("slip_eligible") is True]
+    empty_count = sum(
+        1 for slip in slips
+        if not (slip.get("legs") or slip.get("selections") or []))
+    booked_ids = []
+    codes_path = os.path.join(run_dir, "codes.json")
+    if os.path.exists(codes_path):
+        try:
+            codes = _load(run_dir, "codes.json")
+            manifest = codes.get("booking_manifest") or {}
+            for slip in manifest.get("slips") or []:
+                if not slip.get("code"):
+                    continue
+                for leg in slip.get("legs") or []:
+                    if isinstance(leg, dict) and (
+                            leg.get("eventId")
+                            or leg.get("event_id")):
+                        booked_ids.append(str(
+                            leg.get("eventId")
+                            or leg.get("event_id")))
+        except Exception as exc:
+            problems.append(
+                "the booked codes record could not be read, "
+                "so booked coverage cannot be proven: %r" % exc)
+    if len(eligible) >= 10:
+        floor = -(-len(eligible) // 4)
+        if len(unique_leg_fixtures) < floor:
+            problems.append(
+                "the count of unique fixtures across all slip "
+                "legs is %d, which is below one quarter of the "
+                "%d slip eligible selections, floor %d, so "
+                "selections are not reaching slips and the "
+                "board is withheld"
+                % (len(unique_leg_fixtures), len(eligible), floor))
+        if booked_ids and len(set(booked_ids)) < floor:
+            problems.append(
+                "the count of unique booked fixtures is %d, "
+                "which is below one quarter of the %d slip "
+                "eligible selections, floor %d, so booking "
+                "drops collapsed coverage after the pre "
+                "booking gate and the board is withheld"
+                % (len(set(booked_ids)), len(eligible), floor))
+        if slips and empty_count * 2 > len(slips):
+            problems.append(
+                "the count of empty slip categories is %d of "
+                "%d, which is over half while %d selections "
+                "were slip eligible, so the board is withheld "
+                "instead of shipping empty categories as a "
+                "warning" % (empty_count, len(slips),
+                             len(eligible)))
     return {
         "acquired_fixture_count": len(fixture_ids),
         "verdict_row_count": len(verdicts),
@@ -123,6 +181,9 @@ def check_completeness(run_dir):
         "slip_category_count": len(slips),
         "slip_leg_count": len(leg_ids),
         "unique_slip_fixture_count": len(unique_leg_fixtures),
+        "eligible_selection_count": len(eligible),
+        "empty_slip_category_count": empty_count,
+        "unique_booked_fixture_count": len(set(booked_ids)),
         "thin_truth": thin_truth,
         "problems": problems,
     }
