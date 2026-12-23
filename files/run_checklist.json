@@ -197,6 +197,14 @@
     },
     {
       "blocking": true,
+      "id": "postbook-quality",
+      "rule": "Peter user-eye QA 23 Dec 2026: judge the booked and rendered board before delivery",
+      "stage": "C. Slips & booking",
+      "title": "Post-booking quality: booked unique coverage, empty majority by category, category name integrity and visible report presentation pass after booking drops",
+      "verify": "postbooking_quality.assess_postbooking over slips.json categories, booking coded legs, eligible verdicts and report.html visible text. FAIL withholds delivery for correction; never pad a slip."
+    },
+    {
+      "blocking": true,
       "id": "rep-build",
       "rule": "Plan \u00a78",
       "stage": "D. Report & delivery",
