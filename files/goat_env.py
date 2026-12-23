@@ -21,19 +21,31 @@ import os
 
 _GOAL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DEFAULT_ENV = os.path.join(_GOAL_ROOT, ".env")
+# 23 Dec 2026: scripts copied into a run folder resolved .env to the
+# run folder parent, so the accepted weather config in the canonical
+# project .env was never read and weather produced zero. The docstring
+# always promised this fallback. The code now keeps that promise.
+_CANONICAL_ENV = os.path.expanduser(
+    "~/workspace/goals/daily-oracle-report-pipeline/.env")
 
 
 class EnvError(RuntimeError):
     """A credential is missing from the environment. Names the var only."""
 
 
-def _find_env_file(explicit=None):
+def _find_env_file(explicit=None, default=None, canonical=None):
     if explicit:
         return explicit
     override = os.environ.get("GOAT_ENV_FILE")
     if override:
         return override
-    return _DEFAULT_ENV
+    default = default or _DEFAULT_ENV
+    if os.path.exists(default):
+        return default
+    canonical = canonical or _CANONICAL_ENV
+    if os.path.exists(canonical):
+        return canonical
+    return default
 
 
 def _parse(path):
