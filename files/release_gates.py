@@ -17,7 +17,7 @@ Values still listed under provisional in the config are
 coordinator defaults no D decision confirms.
 
 Rules carried here:
-- Bookable only when kickoff is more than 10 minutes after
+- Bookable only when kickoff is more than 30 minutes after
   booking. Slip legs with odds over 4 hours old need a reprice.
 - Clean slips admit lower-bound EV to minus 21.8 percent.
   Below that, Lottery only and labelled.

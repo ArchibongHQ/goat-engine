@@ -44,7 +44,7 @@ P1-P8. Single, double, top-3, top-5, top-8 step-up only, non-Under
 3-leg (Over legs eligible: the ban is Under outcomes, not the
 market name), singles basket of ten 1-leg codes, and the no-bet
 list presentation. Shared guardrails: slip-eligible legs only, one
-leg per fixture, kickoff more than 10 minutes after booking, live
+leg per fixture, kickoff more than 30 minutes after booking, live
 reprice at binding, joint probability and 1-in-N printed, drop
 rather than substitute a non-qualifying leg.
 """
@@ -68,7 +68,14 @@ except Exception:  # noqa: BLE001
     _is_gg_no = None
 
 MAX_LEGS = 50
-KICKOFF_BUFFER_MIN = 10
+try:
+    import board_presentation as _board_presentation
+except Exception:  # noqa: BLE001 - fallback literal below
+    _board_presentation = None
+# Shared definition in board_presentation, matching the booker.
+KICKOFF_BUFFER_MIN = (
+    _board_presentation.BOOKABLE_BUFFER_MINUTES
+    if _board_presentation is not None else 30)
 LONG_SLIP_LEGS = 10
 CLEAN_LB_FLOOR = -0.218
 BIND_DRIFT_MAX = 0.25
@@ -474,7 +481,7 @@ def leg_contract_reason(category, leg, booking_time=None):
     if is_under_direction(leg):
         return "under_direction"
     if booking_time is not None and not _kickoff_ok(leg, booking_time):
-        return "kickoff_within_10_min"
+        return "kickoff_within_30_min"
     gate = release_gate_reason(category, leg)
     if gate:
         return gate
@@ -1210,7 +1217,7 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
             reason = "under_direction"
         elif booking_time is not None and not exempt and \
                 not _kickoff_ok(leg, booking_time):
-            reason = "kickoff_within_10_min"
+            reason = "kickoff_within_30_min"
         elif not exempt and release_gate_reason(category, leg):
             reason = release_gate_reason(category, leg)
         elif _parity is None:

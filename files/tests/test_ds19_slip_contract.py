@@ -168,14 +168,15 @@ class TestDs19SlipContract(unittest.TestCase):
         assert "below_clean_lb_ev_floor" in exclusions[0]["reason"]
 
 
-    def test_kickoff_must_be_more_than_ten_minutes_after_booking(self):
-        soon = leg(0, kickoff_min=10)
+    def test_kickoff_must_be_more_than_thirty_minutes_after_booking(self):
+        # Buffer aligned to the booker at thirty minutes, 23 Dec 2026.
+        soon = leg(0, kickoff_min=30)
         kept, exclusions = sc.enforce_slip_contract(
             "single_pick", [soon], pool=[], requested=1,
             booking_time=BOOKING)
         assert kept == []
-        assert exclusions[0]["reason"] == "kickoff_within_10_min"
-        later = leg(1, kickoff_min=11)
+        assert exclusions[0]["reason"] == "kickoff_within_30_min"
+        later = leg(1, kickoff_min=31)
         kept, exclusions = sc.enforce_slip_contract(
             "single_pick", [later], pool=[], requested=1,
             booking_time=BOOKING)

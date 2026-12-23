@@ -17,6 +17,18 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
+try:
+    import board_presentation as _board_presentation
+except Exception:  # noqa: BLE001 - fallback literal below
+    _board_presentation = None
+# Allocation denominator buffer: the shared definition in
+# board_presentation, matching the booker thirty minutes, so
+# the coverage floor counts only selections that could still
+# reach a slip when booking ran.
+BOOKABLE_BUFFER_MINUTES = (
+    _board_presentation.BOOKABLE_BUFFER_MINUTES
+    if _board_presentation is not None else 30)
+
 # Existing completeness floor, now applied to booked fixtures
 # instead of only to pre-booking slip fixtures.
 COVERAGE_FLOOR_SHARE = 0.25
@@ -86,7 +98,7 @@ def _parse_time(value):
 def _eligible_count(verdicts, booking_doc=None, slips_doc=None):
     """Eligible selections still bookable at booking time.
 
-    A selection already kicked off, or inside the ten minute
+    A selection already kicked off, or inside the thirty minute
     buffer when booking ran, cannot reach a slip and must not
     raise the coverage floor. An unparseable kickoff stays
     counted, so the gate fails closed on missing time truth.
@@ -110,7 +122,7 @@ def _eligible_count(verdicts, booking_doc=None, slips_doc=None):
                 row.get("kickoff_wat") or row.get("kickoff_utc")
                 or row.get("kickoff"))
             if kickoff is not None and kickoff <= booked_at + timedelta(
-                    minutes=10):
+                    minutes=BOOKABLE_BUFFER_MINUTES):
                 continue
         count += 1
     return count
