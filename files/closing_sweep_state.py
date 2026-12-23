@@ -4,8 +4,13 @@
 Restart safe: the due set is re-derived from saved state, never an
 in memory timer. Sweep window is 25 to 35 minutes before kickoff,
 dedupe by fixture, one capture per fixture per duplicate tick.
-Coverage under the bar raises an alarm. Missed reasons are named
-per fixture. Closing sweep and closing line value are one pipeline.
+Coverage under the bar raises an alarm, measured only over
+fixtures whose capture window has closed, never over fixtures
+still ahead. Missed reasons are named per fixture. A price the
+sweep already captured outside this window is absorbed as
+captured, never named missed. No price is ever invented: a
+fixture with no captured price stays missed and counts.
+Closing sweep and closing line value are one pipeline.
 """
 import argparse
 import json
@@ -41,15 +46,30 @@ class ClosingSweep:
         return read_json(self.state_path,
                          {"captured": {}, "missed": {}})
 
-    def tick(self, fixtures, now, capture):
+    def tick(self, fixtures, now, capture, captured_prices=None):
         """One sweep tick. capture(fixture) -> price or None.
 
         State is saved after the tick, so a restart re-derives the
         same due set from disk. Duplicate ticks capture once.
+        captured_prices carries prices the sweep already captured
+        outside this window (the T-20 and T-10 ticks): they are
+        absorbed first, so a captured fixture is never named
+        missed because its capture fell outside 25 to 35 minutes.
         """
         state = self._load()
         captured = state["captured"]
+        first_tick = "initialized_wat" not in state
+        if first_tick:
+            state["initialized_wat"] = now.isoformat()
         results = []
+        for fixture in fixtures:
+            fid = fixture["fixture_id"]
+            price = (captured_prices or {}).get(fid)
+            if price is not None and fid not in captured:
+                captured[fid] = {"price": price,
+                                 "captured_wat": now.isoformat()}
+                state["missed"].pop(fid, None)
+                results.append((fid, "captured"))
         for fixture in due_fixtures(fixtures, captured, now):
             price = capture(fixture)
             if price is None:
@@ -67,16 +87,38 @@ class ClosingSweep:
             minutes = (fixture["kickoff"] - now).total_seconds() / 60.0
             if minutes < WINDOW_LATE_MINUTES and fid not in captured \
                     and fid not in state["missed"]:
-                state["missed"][fid] = (
-                    "window passed before capture (%.0f min to kickoff)"
-                    % minutes)
+                if first_tick:
+                    # State created after this window closed: name
+                    # that plainly. It still counts as missed, so
+                    # late initialisation cannot hide a real miss.
+                    state["missed"][fid] = (
+                        "window passed before sweep state initialized "
+                        "(%.0f min to kickoff)" % minutes)
+                else:
+                    state["missed"][fid] = (
+                        "window passed before capture "
+                        "(%.0f min to kickoff)" % minutes)
         atomic_write_json(self.state_path, state)
         return results
 
-    def coverage(self, fixtures):
+    def coverage(self, fixtures, now=None):
+        """Coverage over fixtures whose window has closed.
+
+        A fixture still ahead is not yet coverable, so counting it
+        would fire the alarm all day at near zero. With no now,
+        every fixture counts, as before. A captured fixture always
+        counts, even if captured before its window closed.
+        """
         state = self._load()
-        total = len(fixtures)
-        got = sum(1 for f in fixtures
+        due = []
+        for fixture in fixtures:
+            fid = fixture["fixture_id"]
+            if fid in state["captured"] or now is None or \
+                    (fixture["kickoff"] - now).total_seconds() / 60.0 \
+                    < WINDOW_LATE_MINUTES:
+                due.append(fixture)
+        total = len(due)
+        got = sum(1 for f in due
                   if f["fixture_id"] in state["captured"])
         ratio = (got / total) if total else 1.0
         return {"captured": got, "total": total, "ratio": ratio,
@@ -139,8 +181,9 @@ def main(argv=None):
     sweep = ClosingSweep(args.state)
     results = sweep.tick(
         fixtures, now,
-        lambda fixture: captured.get(fixture["fixture_id"]))
-    coverage = sweep.coverage(fixtures)
+        lambda fixture: captured.get(fixture["fixture_id"]),
+        captured_prices=captured)
+    coverage = sweep.coverage(fixtures, now=now)
     print(json.dumps({"results": results, "coverage": coverage,
                       "due_after_restart":
                       sweep.due_after_restart(fixtures, now)},

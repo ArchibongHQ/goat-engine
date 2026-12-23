@@ -64,7 +64,8 @@ class ManifestEntrypoints(unittest.TestCase):
                      "generate_checklist_template.py",
                      "hypothesis_registry.py",
                      "early_integrity_shadow.py",
-                     "book_early_slips.py"):
+                     "book_early_slips.py",
+                     "closing_sweep_state.py"):
             self.assertIn(name, names)
 
 
