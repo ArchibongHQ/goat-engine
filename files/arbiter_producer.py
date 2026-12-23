@@ -1182,11 +1182,30 @@ def main(argv=None):
         help="promote the early pass files (early_verdicts.json "
              "and early_slips.json) instead of the main pair")
     args = parser.parse_args(argv)
+    # A regeneration states its board time through the same
+    # environment value the report builder reads for the release
+    # gate. Judging future fixtures at the wall clock would empty
+    # a frozen replay and misjudge a backdated regeneration. A
+    # malformed stated time fails loudly, never falls back.
+    stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+    now = None
+    if stated:
+        try:
+            now = datetime.fromisoformat(
+                stated.replace("Z", "+00:00"))
+        except ValueError as exc:
+            parser.error(
+                "GOAT_REGEN_TIME_WAT is not a valid stated board "
+                "time: %r (%s)" % (stated, exc))
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=WAT)
+        now = now.astimezone(WAT)
     names = run_names(args.early)
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
     result, rows, selected = build(
-        args.run_dir, future_only=not args.all_fixtures,
+        args.run_dir, now=now,
+        future_only=not args.all_fixtures,
         checker=arbiter_judge.default_judge_checker(),
         early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
@@ -1194,7 +1213,7 @@ def main(argv=None):
     verdicts_path = os.path.join(
         args.run_dir, names["verdicts_sidecar"])
     _write_json(record_path, result)
-    applied = apply_to_verdicts(result, rows)
+    applied = apply_to_verdicts(result, rows, now=now)
     for applied_row in applied:
         applied_row["exclusion_reason"] = (
             result.get("exclusion_reasons") or {}).get(

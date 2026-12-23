@@ -24,8 +24,9 @@ undelivered with SystemExit(2). That is the fail-closed behaviour
 under test, not a bypass: the test asserts the abort point, the
 empty slips, and the artifacts the completed steps produced.
 
-The verify step runs the real Goal Verifier over the 178 still-to-play
-fixtures (6 kicked off before the 08:47 regen time), so this test takes
+The verify step runs the real Goal Verifier over the 176 bookable
+fixtures (six kicked off and two inside the thirty minute buffer
+after the 08:47 regen time), so this test takes
 a few minutes.
 """
 import json
@@ -68,7 +69,8 @@ def _stage_chain_files(run_dir):
                     os.path.join(run_dir, name))
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
-REAL_STEPS = ("slips", "verify", "report", "book", "checklist")
+REAL_STEPS = ("slips", "verify", "arbiter", "report", "book",
+              "checklist")
 
 # Test-change-reason: this frozen-board replay pins flag-OFF numbers
 # (the canonical suite configuration; run_tests.py strips rollout
@@ -227,14 +229,16 @@ class TestRegenEndToEnd(unittest.TestCase):
              "story (story engine --live)", "consensus",
              "verify (engine self-check)",
              "board gate (post-self-check swaps)",
+             "arbiter (promote finals)",
              "slips (rebuild slips.json from the new builder)",
-             # Test-change-reason: the evidence re-audit and audit
-             # completeness gate now fail this frozen board closed
-             # at the report step. No leg carries a bound audit and
-             # no enrichment record can re-audit it, so the board
-             # withholds there and booking and the final checklist
-             # never run. That is the fail closed behaviour under
-             # test, asserted exactly below.
+             # Test-change-reason: the release gate fails this
+             # frozen board closed at the report step on board
+             # completeness, freshness and threshold-violating
+             # slip legs. Arbiter promotion now passes because
+             # the driver runs the producer before the final slip
+             # rebuild. Booking and the final checklist never
+             # run. That is the fail closed behaviour under test,
+             # asserted exactly below.
              "report"])
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
@@ -242,7 +246,8 @@ class TestRegenEndToEnd(unittest.TestCase):
         self.assertIn("engine_selfcheck.py", " ".join(verify_cmd))
         self.assertIn("--promote", verify_cmd)
         # The promoted verdicts.json carries goal_verifier blocks on all
-        # 178 still-to-play fixtures (6 kicked off before regen time),
+        # 176 bookable fixtures (six kicked off and two inside
+        # the thirty minute buffer after regen time),
         # with the post-NE32 numbers: 1 swap / 35 KEEP_LABELLED.
         # (D2 re-pin, 3 Dec 2026, Peter-approved Option A: 39 -> 36.
         # The 3 legs that lose their VERIFIER_FLAG label are the 2 Dec
@@ -302,22 +307,43 @@ class TestRegenEndToEnd(unittest.TestCase):
         # their proposed targets audit NOT_SUPPORTED), because the
         # audit now re-derives Goal Bounds off the book exact-total
         # partition instead of Poisson.
+        # Bookable-buffer re-pin (23 Dec 2026): KEEP_LABELLED
+        # 51 -> 50. The thirty minute cutoff removes two 09:00
+        # fixtures before verify, and one carried a labelled
+        # action. Swaps stay five. Measured by the full end to
+        # end run with the Arbiter producer step in the chain.
         with open(os.path.join(run_dir, "verdicts.json"),
                   encoding="utf-8") as fh:
             promoted = json.load(fh)
         self.assertIsInstance(promoted, dict)
         verdicts = promoted["verdicts"]
-        self.assertEqual(len(verdicts), 178)
+        self.assertEqual(len(verdicts), 176)
+        # The Arbiter producer promoted the canonical board
+        # before the final slip rebuild and report. The report
+        # still withholds on completeness, freshness and
+        # threshold legs for this frozen board, while Arbiter
+        # promotion passes, asserted from the gate record.
+        self.assertTrue(promoted.get("arbiter_promoted"))
+        with open(os.path.join(run_dir, "release_gate.json"),
+                  encoding="utf-8") as fh:
+            gate = json.load(fh)
+        self.assertTrue(
+            gate["checks"]["arbiter_promotion"]["passed"])
+        self.assertEqual(
+            {name for name, check in gate["checks"].items()
+             if not check["passed"]},
+            {"board_completeness", "freshness",
+             "zero_threshold_violating_slip_legs"})
         gv_blocks = [v for v in verdicts
                      if isinstance(v.get("goal_verifier"), dict)]
-        self.assertEqual(len(gv_blocks), 178)
+        self.assertEqual(len(gv_blocks), 176)
         actions = {v["goal_verifier"].get("action") for v in gv_blocks}
         self.assertEqual(
             sum(1 for v in gv_blocks
                 if v["goal_verifier"].get("action") == "SWAP"), 5)
         self.assertEqual(
             sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 51)
+                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 50)
         # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
         # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
         # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
@@ -501,6 +527,16 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
                     "value_acca_10", "defensible_10", "top_best_20",
                     "forty_best"):
             data.pop(key, None)
+        # Test-change-reason: the release gate withholds an
+        # unpromoted canonical board. This render proof feeds
+        # the builder a promoted board, using the same envelope
+        # flag and live card stamp the producer writes, while
+        # the dashboard key and pool lists stay stripped.
+        data["arbiter_promoted"] = True
+        for row in data.get("verdicts") or []:
+            if isinstance(row, dict):
+                row["arbiter"] = {"mode": "live",
+                                  "chosen_engine": "goat"}
         with open(os.path.join(run_dir, "verdicts.json"), "w",
                   encoding="utf-8") as fh:
             json.dump(data, fh)
@@ -516,7 +552,8 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         # the stripped config and pool keys, which is the m5
         # proof, and the dashboard renderer label proof below
         # runs in the same staged layout.
-        self.assertEqual(proc.returncode, 0, proc.stdout[-2000:])
+        self.assertEqual(proc.returncode, 0,
+                         (proc.stdout + proc.stderr)[-2000:])
         self.assertTrue(os.path.isfile(
             os.path.join(run_dir, "report.html")))
         # The frozen board has no headline-pool picks (no positive
