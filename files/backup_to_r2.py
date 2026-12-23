@@ -37,6 +37,7 @@ Usage:
   backup_to_r2.py [--only-days 2026-12-12,...] [--skip-db] [--force]
   backup_to_r2.py --verify-only
   backup_to_r2.py --restore-check <key> [--require-encryption]
+  backup_to_r2.py --restore-download <key> --out <dir>
 
 Encryption scope (B32): validate_backup_config checks the bucket and
 prefix split with one scoped token per bucket, and the encryption
@@ -46,8 +47,12 @@ material. With GOAT_BACKUP_REQUIRE_ENCRYPTION=1 an upload refuses to
 mint a token unless valid encryption metadata is supplied for the
 already encrypted file, so plaintext cannot ship by accident once
 the key step is done. --restore-check judges a manifest against the
-object list only. It downloads nothing: a real download and extract
-restore stays a separate, approved step.
+object list only and downloads nothing. --restore-download is the
+real drill: it mints scoped tokens, downloads every part through
+the worker GET route, joins the parts, verifies each part hash
+and the whole-file hash against the manifest, then extracts a
+.tar.xz archive into the named output folder only. It never
+overwrites live data; the caller names a scratch folder.
   backup_to_r2.py --engine-snapshot --engine-repo <path> --engine-head <sha>
 
 Engine snapshot is a one-off final snapshot, not part of the daily job.
@@ -465,6 +470,72 @@ def restore_check(key, require_encryption=False):
     return 0
 
 
+def download_part(key, token, dest):
+    """GET one part from the worker into dest. Token never logged."""
+    r = subprocess.run(
+        ["curl", "-sS", "-m", "3600", "-f",
+         WORKER + "/download?key=" + urllib.parse.quote(key),
+         "-H", "x-upload-token: " + token,
+         "-o", str(dest)],
+        capture_output=True, text=True, timeout=3700)
+    if r.returncode:
+        raise RuntimeError(f"download failed {key} curl={r.returncode}")
+
+
+def restore_download(key, out_dir):
+    """Real restore drill: download, join, verify, extract.
+
+    Judges the manifest against the live object list first, so a
+    bad shape downloads nothing. Parts join in manifest order;
+    every part hash and the whole-file hash must match before
+    anything is extracted. A .tar.xz archive extracts into
+    out_dir with the data filter, which refuses absolute paths
+    and links outside the folder. Any other key lands as the
+    joined file inside out_dir. Live data is never touched.
+    """
+    import tarfile
+    entry = manifest().get(key)
+    if entry is None:
+        log(f"restore-download FAIL {key}: no local manifest entry")
+        return 1
+    problems = restore_manifest_problems(entry, list_r2())
+    if problems:
+        log(f"restore-download FAIL {key}: " + "; ".join(problems))
+        return 1
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parts = entry["parts"]
+    tokens = mint([p["key"] for p in parts])
+    joined = out_dir / Path(key).name
+    with open(joined, "wb") as out:
+        for part in parts:
+            tmp = out_dir / (Path(part["key"]).name + ".download")
+            download_part(part["key"], tokens[part["key"]], tmp)
+            data = tmp.read_bytes()
+            tmp.unlink()
+            if len(data) != part["size"] or \
+                    hashlib.sha256(data).hexdigest() != part["sha256"]:
+                log(f"restore-download FAIL {part['key']}: "
+                    "part size or sha256 mismatch")
+                joined.unlink(missing_ok=True)
+                return 1
+            out.write(data)
+    if joined.stat().st_size != entry["size"] or \
+            base.sha256_file(joined) != entry["sha256"]:
+        log(f"restore-download FAIL {key}: whole-file sha256 mismatch")
+        joined.unlink(missing_ok=True)
+        return 1
+    log(f"restore-download ok {key} size={entry['size']} "
+        f"parts={len(parts)} sha256={entry['sha256']}")
+    if key.endswith(".tar.xz"):
+        with tarfile.open(joined, "r:xz") as tf:
+            names = tf.getnames()
+            tf.extractall(out_dir, filter="data")
+        log(f"restore-download extracted {key} files={len(names)} "
+            f"into {out_dir}")
+    return 0
+
+
 def upload_split(path, key, extra=None, encryption=None):
     if os.environ.get("GOAT_BACKUP_REQUIRE_ENCRYPTION") == "1":
         problems = encryption_problems(encryption)
@@ -726,6 +797,8 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
     ap.add_argument("--restore-check", default="")
+    ap.add_argument("--restore-download", default="")
+    ap.add_argument("--out", default="")
     ap.add_argument("--require-encryption", action="store_true")
     ap.add_argument("--engine-snapshot", action="store_true")
     ap.add_argument("--engine-repo", default="")
@@ -757,6 +830,15 @@ def main():
     if a.restore_check:
         return restore_check(a.restore_check,
                              require_encryption=a.require_encryption)
+    if a.restore_download:
+        if not a.out:
+            log("FAIL restore download: --out <dir> required")
+            return 2
+        try:
+            return restore_download(a.restore_download, a.out)
+        except Exception as e:
+            log(f"FAIL restore download: {_safe_error(e)}")
+            return 1
     if not read_only:
         try:
             preflight()

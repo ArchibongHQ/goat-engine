@@ -852,5 +852,46 @@ class UploadRetry(unittest.TestCase):
         self.assertIn("signature", str(cm.exception))
 
 
+class RestoreDownload(unittest.TestCase):
+    def test_download_joins_parts_verifies_and_extracts(self):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            data = b"hello restore\n"
+            info = tarfile.TarInfo("inner.txt"); info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        blob = buf.getvalue()
+        half = len(blob) // 2
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob[:half],
+                  "goat-backup/runs/x.tar.xz.part001": blob[half:]}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            def fake_download(key, token, dest):
+                Path(dest).write_bytes(chunks[key])
+            with mock.patch.object(r2, "manifest",
+                                   return_value={entry["key"]: entry}), \
+                    mock.patch.object(r2, "list_r2", return_value=[
+                        {"key": p["key"], "size": p["size"], "etag": "e"}
+                        for p in entry["parts"]]), \
+                    mock.patch.object(r2, "mint",
+                                      return_value={k: "t" for k in chunks}), \
+                    mock.patch.object(r2, "download_part", fake_download), \
+                    mock.patch.object(r2, "LOG", td / "log"):
+                rc = r2.restore_download(entry["key"], td / "out")
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out" / "inner.txt").read_bytes(),
+                             b"hello restore\n")
+
+    def test_worker_source_has_authed_download_route(self):
+        src = (Path(FILES) / "backup_worker.js").read_text()
+        self.assertIn('req.method === "GET"', src)
+        self.assertIn("env.BUCKET.get(key)", src)
+        self.assertIn("x-upload-token", src)
+
 if __name__ == "__main__":
     unittest.main()
