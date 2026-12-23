@@ -42,7 +42,7 @@ import { loadRecordsFile, saveRecordsFile } from './records-store.mjs';
 import {
   buildOperations, demoOperations, defaultRestrictions,
   effectiveRestrictions, applyRestrictionToggle, openPersonalRecord,
-  requestExport, injectedFailureProof, PURPOSES, OWNER_ROLE,
+  requestExport, injectedFailureProof, summarizeBusiness, PURPOSES, OWNER_ROLE,
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
 import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
@@ -1890,6 +1890,23 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
                   groups[tier] = (groups[tier] || 0) + 1;
                 }
                 return { groups }; })(),
+              businessMetrics: (() => { const records = safeAccountRecords();
+                if (!records) return summarizeBusiness({});
+                return summarizeBusiness({
+                  users: mergedUsers(records), payments: mergedPayments(records),
+                  entitlements: mergedEntitlements(records),
+                  costPerPaidUser: costReport().costPerPaidUser }); })(),
+              analytics: (() => { const view = analyticsForActor(
+                  analyticsActor(session),
+                  { env, clarityProjectId: savedClarityProjectId });
+                const joined = (part) => part.state === 'connected'
+                  ? { state: 'connected' }
+                  : { state: part.state === 'not_permitted'
+                      ? 'not_permitted' : 'unknown' };
+                return { umami: joined(view.umami),
+                  clarity: joined(view.clarity),
+                  note: 'Umami and Clarity read unknown unless joined. '
+                    + 'Counts stay in the Analytics tab under its own permissions.' }; })(),
               vendorHealth: vendorReport().map((vendor) => ({
                 name: vendor.name, configured: vendor.configured,
                 state: vendor.health, note: 'Setting presence and feed reporting only. No live call is claimed.' })),

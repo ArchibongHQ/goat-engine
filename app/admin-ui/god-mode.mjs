@@ -434,6 +434,65 @@ function backupSummary(path, injected) {
       note: 'Backup record not joined yet, shown as unknown rather than green.' };
 }
 
+// Business aggregates only. Identity never leaves this summary, and a
+// metric with no joined record stays null so the page reads unknown
+// instead of inventing revenue, conversion or churn.
+export function summarizeBusiness({ users = null, payments = null,
+  entitlements = null, costPerPaidUser = null } = {}) {
+  if (!Array.isArray(users) && !Array.isArray(payments)) {
+    return { state: 'unknown', revenueByCurrency: null, paidUsers: null,
+      totalUsers: null, conversionPercent: null, churnedUsers: null,
+      churnPercent: null, creditsByCurrency: null,
+      refundsByCurrency: null, costPerPaidUser: null,
+      note: 'Business records are not joined yet, so revenue, conversion, '
+        + 'churn, credits, refunds and cost per paid user read unknown.' };
+  }
+  const userRows = arr(users);
+  const paymentRows = arr(payments);
+  const settled = ['paid', 'success', 'successful'];
+  const sumByCurrency = (rows) => {
+    const out = {};
+    for (const row of rows) {
+      const amount = num(row?.amount);
+      if (amount === null) continue;
+      const currency = text(row?.currency, 8) || 'NGN';
+      out[currency] = Math.round(((out[currency] || 0) + amount) * 100) / 100;
+    }
+    return out;
+  };
+  const paidUserIds = new Set(paymentRows
+    .filter((p) => settled.includes(String(p?.status || '').toLowerCase()))
+    .map((p) => p?.userId).filter(Boolean));
+  const paidByTier = userRows.filter((u) =>
+    u?.tier && u.tier !== 'free-trial').length;
+  const paidUsers = paidUserIds.size || paidByTier;
+  const churnedUsers = userRows.filter((u) =>
+    ['cancelled', 'canceled', 'churned'].includes(
+      String(u?.status || '').toLowerCase())).length;
+  const endedEntitlements = arr(entitlements).filter((e) =>
+    ['revoked', 'expired'].includes(
+      String(e?.status || '').toLowerCase())).length;
+  const percent = (part, whole) => whole > 0
+    ? Math.round((part / whole) * 1000) / 10 : null;
+  return {
+    state: 'joined',
+    revenueByCurrency: sumByCurrency(paymentRows.filter((p) =>
+      settled.includes(String(p?.status || '').toLowerCase()))),
+    paidUsers, totalUsers: userRows.length,
+    conversionPercent: percent(paidUsers, userRows.length),
+    churnedUsers, endedEntitlements,
+    churnPercent: percent(churnedUsers, userRows.length),
+    creditsByCurrency: sumByCurrency(paymentRows.filter((p) =>
+      /credit/i.test(String(p?.status || '')))),
+    refundsByCurrency: sumByCurrency(paymentRows.filter((p) =>
+      /refund/i.test(String(p?.status || '')))),
+    costPerPaidUser: costPerPaidUser && Object.keys(costPerPaidUser).length
+      ? costPerPaidUser : null,
+    note: 'Aggregate counts and sums only. Identity stays hidden, and '
+      + 'cost per paid user reads unknown until a cost feed joins.',
+  };
+}
+
 export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
   deliveryLedgerPath = null, backupManifestPath = null } = {}) {
   const ledgerPath = deliveryLedgerPath || join(homedir(), 'workspace', 'goals',
@@ -473,6 +532,37 @@ export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
   const tokenPass = injected.tokenPass || null;
   const queues = arr(injected.queues);
   const incidents = runs.flatMap((run) => run.incidents || []);
+  const accuracyOf = (run) =>
+    run.stages.find((s) => s.name === 'scoring')?.detail?.accuracy || null;
+  const accuracyTrend = [...runs].reverse().map((run) => {
+    const accuracy = accuracyOf(run);
+    return { date: run.date, runId: run.runId,
+      hitRate: accuracy?.hitRate ?? null,
+      claimedConfidence: accuracy?.claimedConfidence ?? null,
+      closingLineValue: accuracy?.closingLineValue ?? null,
+      flatReturn: accuracy?.flatReturn ?? null,
+      brier: accuracy?.brier ?? null, logLoss: accuracy?.logLoss ?? null,
+      decidedLegs: accuracy?.decidedLegs ?? null,
+      separateBoards: accuracy?.separateBoards ?? null,
+      coverage: accuracy?.coverage ?? null };
+  });
+  const latestAccuracy = runs.map(accuracyOf).find(Boolean) || null;
+  const receiptRows = modelReceipts.slice(-50).map((r) => ({
+    at: text(r?.at || r?.timestamp, 40),
+    model: text(r?.model, 80) || 'unknown',
+    feature: text(r?.feature || r?.task, 80) || 'unknown',
+    tokens: num(r?.tokens), latencyMs: num(r?.latencyMs),
+    fallback: Boolean(r?.fallback),
+    fallbackReason: text(r?.fallbackReason, 80),
+    pinned: Boolean(r?.pin?.active || r?.pinned),
+    pinModel: text(r?.pin?.model, 80),
+    error: text(r?.error, 80),
+  }));
+  const pinUsage = { pinnedCalls: receiptRows.filter((r) => r.pinned).length,
+    totalCalls: modelReceipts.length,
+    note: modelReceipts.length
+      ? 'Pinned calls are counted from joined model receipts.'
+      : 'No model receipts joined yet, so pin usage reads unknown.' };
   return {
     runs,
     wall: {
@@ -487,9 +577,27 @@ export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
         rootCauses: [], recurrence: null, permanentTests: null,
         note: 'Failure loop record not joined yet, shown as unknown rather than green.' },
       modelRouting: { byModel, byFeature, receipts: modelReceipts.length,
+        receiptRows, pinUsage,
         state: modelReceipts.length ? 'joined' : 'unknown',
         note: modelReceipts.length ? 'Model receipts joined.'
           : 'No model receipts joined yet, shown as unknown rather than green.' },
+      accuracyTrend,
+      calibrationSplits: latestAccuracy ? {
+        calibration: latestAccuracy.calibration ?? null,
+        byMarketFamily: latestAccuracy.byMarketFamily ?? null,
+        byOddsBand: latestAccuracy.byOddsBand ?? null,
+        uncertainty: latestAccuracy.uncertainty ?? null,
+        decidedLegs: latestAccuracy.decidedLegs ?? null,
+        separateBoards: latestAccuracy.separateBoards ?? null,
+      } : { calibration: null, byMarketFamily: null, byOddsBand: null,
+        uncertainty: null, decidedLegs: null, separateBoards: null,
+        note: 'No settled scoring record joined yet. Splits read unknown.' },
+      engineComparison: latestAccuracy?.byEngine
+        ? { state: 'joined', byEngine: latestAccuracy.byEngine }
+        : { state: 'unknown', byEngine: null,
+          note: 'No per-engine settled split joined yet. Engine comparison '
+            + 'reads unknown rather than ranking engines on inputs.' },
+      businessMetrics: injected.businessMetrics || summarizeBusiness({}),
       tokenPass: tokenPass ? { ...tokenPass,
         burnRatePerHour: num(tokenPass.burnRatePerHour) }
         : { state: 'not_purchased', monthlyAllowance: null, windowCapPercent: 20,
@@ -526,6 +634,10 @@ export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
       hosting: injected.hosting || { state: 'unknown',
         note: 'Production home is not bought or proven yet.' },
       domainCertificate: injected.domainCertificate || { state: 'unknown' },
+      analytics: injected.analytics || {
+        umami: { state: 'unknown' }, clarity: { state: 'unknown' },
+        note: 'Umami and Clarity read unknown unless joined. '
+          + 'No visit, recording or heatmap number is invented here.' },
     },
     privacy: {
       identityHiddenByDefault: true,
