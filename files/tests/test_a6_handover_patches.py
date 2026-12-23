@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import load_json_file, requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCHED = os.path.join(HERE, "..", "verify_board.py")  # live file (A6 patches landed 1 Dec 2026)
@@ -349,10 +349,9 @@ class TestHandoverPatches(unittest.TestCase):
             verdicts = json.load(fh)
         with open(os.path.join(RUN_DIR, "slips_v6_corrected.json")) as fh:
             slips = json.load(fh)
-        with open(os.path.join(RUN_DIR, "enrichment_v2.json")) as fh:
-            enrichment = json.load(fh)
-        with open(os.path.join(RUN_DIR, "events.json")) as fh:
-            events = json.load(fh)
+        enrichment = load_json_file(
+            os.path.join(RUN_DIR, "enrichment_v2.json"))
+        events = load_json_file(os.path.join(RUN_DIR, "events.json"))
         events_by_id = {e["eventId"]: e for e in events}
         slip_ids = set()
         for cat in ("top_10", "top_40"):

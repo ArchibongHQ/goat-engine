@@ -19,7 +19,7 @@ import math
 import random
 import sys
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import load_json_file, requires_fixture
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -357,9 +357,8 @@ class TestMutation(unittest.TestCase):
 class TestDetectionOnRealBoard(unittest.TestCase):
     @requires_fixture("runs_2026_12_01")
     def test_detect_finds_kiel_corners_ladder(self):
-        events = json.loads(
-            (Path.home() / "workspace/daily-runs/2026-12-01/events.json"
-             ).read_text())
+        events = load_json_file(str(
+            Path.home() / "workspace/daily-runs/2026-12-01/events.json"))
         kiel = next(e for e in events
                     if e["eventId"] == "sr:match:76314458")
         groups = detect_ladder_groups(

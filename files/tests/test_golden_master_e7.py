@@ -98,7 +98,13 @@ KNOWN_FAILS = [
 
 def sha256_file(path):
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    if not os.path.isfile(path) and os.path.isfile(path + ".gz"):
+        import gzip
+        opener = gzip.open
+        path = path + ".gz"
+    else:
+        opener = open
+    with opener(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()

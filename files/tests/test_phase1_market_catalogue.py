@@ -34,7 +34,7 @@ sys.path.insert(0, FILES)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from goat_merge import _infer_family, WHITELIST_FAMILIES, CUT_FAMILIES
-from ci_skip import requires_fixture
+from ci_skip import materialize_archived_run, requires_fixture
 
 AUDIT_TABLE = "/home/hatch/workspace/scratch/goat-story-first-2026-12-10/audit/audit_table.json"
 CATALOGUE = os.path.join(FILES, "market_catalogue.json")
@@ -292,7 +292,9 @@ class TestBatch5Phase1Pricing(unittest.TestCase):
             # earlier test in the same worker pointed it at a temp
             # run with no batch_5.json (suite failure 17 Dec 2026).
             env = dict(os.environ)
-            env["GOAT_RUN_DIR"] = "/home/hatch/workspace/daily-runs/2026-12-02"
+            env["GOAT_RUN_DIR"] = materialize_archived_run(
+                "/home/hatch/workspace/daily-runs/2026-12-02",
+                os.path.join(tmp, "run"))
             proc = subprocess.run(
                 [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)

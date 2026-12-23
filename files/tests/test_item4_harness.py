@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from ci_skip import load_json_file, requires_fixture
+from ci_skip import load_json_file, materialize_archived_run, requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ITEM4 = os.path.dirname(HERE)
@@ -42,13 +42,9 @@ class TestReplaySnapshot(unittest.TestCase):
         # killed run leaks it outright (14 Dec 2026). replay_snapshot
         # only reads these two files; tests write results elsewhere
         # in self.tmp. Fall back to copy where symlinks are refused.
-        for name in ("events.json", "verdicts_v6_corrected.json"):
-            src = os.path.join(RUN_1DEC, name)
-            dst = os.path.join(self.tmp, name)
-            try:
-                os.symlink(src, dst)
-            except OSError:
-                shutil.copy(src, dst)
+        materialize_archived_run(
+            RUN_1DEC, self.tmp,
+            names=("events.json", "verdicts_v6_corrected.json"))
         self.verdicts = json.load(open(
             os.path.join(self.tmp, "verdicts_v6_corrected.json")))
         self.selections = [v for v in self.verdicts

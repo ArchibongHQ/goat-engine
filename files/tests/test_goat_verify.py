@@ -33,7 +33,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture, requires_path
+from ci_skip import materialize_archived_run, requires_fixture, requires_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STAGING = os.path.dirname(HERE)
@@ -429,12 +429,21 @@ class TestRealBoardDryRun(unittest.TestCase):
 
     @requires_fixture("runs_2026_12_02", "live_files")
     def test_end_to_end_over_2dec_board_dry_run(self):
+        def digest(path):
+            if not os.path.isfile(path) and os.path.isfile(path + ".gz"):
+                import gzip
+                opener, path = gzip.open, path + ".gz"
+            else:
+                opener = open
+            with opener(path, "rb") as h:
+                return hashlib.sha256(h.read()).hexdigest()
+        run_copy = tempfile.mkdtemp(prefix="goat-verify-2dec-")
+        self.addCleanup(shutil.rmtree, run_copy, True)
+        materialize_archived_run(LIVE_RUN_DIR, run_copy)
         live_hashes = {}
         for name in ("verdicts.json", "slips.json", "events.json",
                      "enrichment_v2.json", "checklist.json"):
-            path = os.path.join(LIVE_RUN_DIR, name)
-            with open(path, "rb") as h:
-                live_hashes[name] = hashlib.sha256(h.read()).hexdigest()
+            live_hashes[name] = digest(os.path.join(LIVE_RUN_DIR, name))
         # NE20 (2 Dec 2026): the regen dry-run (~11:15 WAT) legitimately
         # left verifier_result_2026-12-02.json in the live run folder
         # (written 10:25 UTC by the regen verifier, 1.9 MB) — it is
@@ -449,11 +458,10 @@ class TestRealBoardDryRun(unittest.TestCase):
                      "verifier_agent_signoff_2026-12-02.json",
                      "goat_verify_run_2026-12-02.json"):
             path = os.path.join(LIVE_RUN_DIR, name)
-            if os.path.exists(path):
-                with open(path, "rb") as h:
-                    pre_existing[name] = hashlib.sha256(h.read()).hexdigest()
+            if os.path.exists(path) or os.path.exists(path + ".gz"):
+                pre_existing[name] = digest(path)
         cmd = [sys.executable, os.path.join(STAGING, "goat_verify"),
-               "--date", "2026-12-02", "--run-dir", LIVE_RUN_DIR,
+               "--date", "2026-12-02", "--run-dir", run_copy,
                "--stage", "p1p2", "--scope", "all",
                "--verifier-dir", LIVE_VERIFIER_DIR,
                "--agent-dir", STAGING,
@@ -496,10 +504,10 @@ class TestRealBoardDryRun(unittest.TestCase):
         self.assertTrue(ok, problems)
         self.assertGreater(count, 0)
         # Live run folder untouched.
-        for name, digest in live_hashes.items():
-            with open(os.path.join(LIVE_RUN_DIR, name), "rb") as h:
-                self.assertEqual(hashlib.sha256(h.read()).hexdigest(), digest,
-                                 "%s changed by the dry run" % name)
+        for name, digest_value in live_hashes.items():
+            self.assertEqual(
+                digest(os.path.join(LIVE_RUN_DIR, name)), digest_value,
+                "%s changed by the dry run" % name)
         # No verifier outputs landed in the live folder (files that
         # pre-existed — e.g. the regen dry-run's verifier_result — must
         # be byte-identical to before, proving the CLI did not rewrite
@@ -511,12 +519,10 @@ class TestRealBoardDryRun(unittest.TestCase):
             path = os.path.join(LIVE_RUN_DIR, name)
             if name in pre_existing:
                 self.assertTrue(
-                    os.path.exists(path),
+                    os.path.exists(path) or os.path.exists(path + ".gz"),
                     "%s disappeared from the live run folder" % name)
-                with open(path, "rb") as h:
-                    self.assertEqual(
-                        hashlib.sha256(h.read()).hexdigest(),
-                        pre_existing[name],
+                self.assertEqual(
+                        digest(path), pre_existing[name],
                         "%s in the live run folder was rewritten by the "
                         "dry run" % name)
             else:

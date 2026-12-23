@@ -233,3 +233,36 @@ def load_json_file(path):
             return json.load(f)
     raise FileNotFoundError(
         "fixture absent in both plain and archived form: %s[.gz]" % path)
+
+
+def materialize_archived_run(source, dest, names=None):
+    """Make an archived run folder readable by plain-path code.
+
+    Compression replaces large delivered files with ``.gz`` siblings.
+    Guards already count those as present, but drivers and older tests
+    open the plain name. Link every plain entry into ``dest`` and
+    decompress each archived entry whose plain name is absent. The
+    source folder is never changed.
+    """
+    import shutil
+
+    source = os.path.expanduser(source)
+    os.makedirs(dest, exist_ok=True)
+    for name in (names if names is not None else os.listdir(source)):
+        if names is not None and not os.path.exists(os.path.join(source, name)) and os.path.exists(os.path.join(source, name + ".gz")):
+            name = name + ".gz"
+        src = os.path.join(source, name)
+        if name.endswith(".gz"):
+            plain = name[:-3]
+            dst = os.path.join(dest, plain)
+            if os.path.exists(os.path.join(source, plain)):
+                continue
+            if os.path.lexists(dst):
+                continue
+            with gzip.open(src, "rb") as fin, open(dst, "wb") as fout:
+                shutil.copyfileobj(fin, fout)
+            continue
+        dst = os.path.join(dest, name)
+        if not os.path.lexists(dst):
+            os.symlink(src, dst)
+    return dest

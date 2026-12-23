@@ -150,3 +150,27 @@ class GateWiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchivedRunMaterialize(unittest.TestCase):
+    def test_gz_only_run_reads_by_plain_name(self):
+        # Acceptance 23 Dec: guards counted events.json.gz present,
+        # then plain-path drivers and tests errored on events.json.
+        import gzip
+        sys.path.insert(0, HERE)
+        from ci_skip import materialize_archived_run
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "2026-12-02")
+            dst = os.path.join(td, "copy")
+            os.makedirs(src)
+            with gzip.open(os.path.join(src, "events.json.gz"),
+                           "wt", encoding="utf-8") as f:
+                json.dump([{"eventId": "sr:match:1"}], f)
+            with open(os.path.join(src, "verdicts.json"), "w") as f:
+                json.dump([], f)
+            materialize_archived_run(src, dst)
+            with open(os.path.join(dst, "events.json")) as f:
+                self.assertEqual(json.load(f)[0]["eventId"],
+                                 "sr:match:1")
+            self.assertFalse(os.path.exists(
+                os.path.join(src, "events.json")))
