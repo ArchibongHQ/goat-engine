@@ -158,5 +158,151 @@ class LiveWiring(unittest.TestCase):
         self.assertEqual(ledger.unexplained(ledger.build_ledger()), [])
 
 
+def board_bundle(count=3):
+    template = packet()["fixtures"][0]
+    fixtures = []
+    for i in range(1, count + 1):
+        fixture = copy.deepcopy(template)
+        fixture["event_id"] = "sr:%d" % i
+        fixture["home"] = "Home %d FC" % i
+        fixture["away"] = "Away %d FC" % i
+        fixtures.append(fixture)
+    p = ac.make_bucket_packet(fixtures, "2026-12-20T06:00:00+01:00")
+    return {
+        "packet": p,
+        "goat_cards": [card(p, "goat", event_id="sr:%d" % i)
+                       for i in range(1, count + 1)],
+        "oracle_cards": [card(p, "oracle", event_id="sr:%d" % i)
+                         for i in range(1, count + 1)],
+        "now_ts": NOW, "booking_ts": BOOK,
+        "board_id": "2026-12-20-live-board",
+    }
+
+
+class VerifyOncePerBoard(unittest.TestCase):
+    """The whole packet is hashed at the start and end of one live
+    run, never once per fixture per card. A tampered packet
+    refuses exactly as before, tampering with the original after
+    the first verify cannot change the picks, and mutation inside
+    the run still refuses before anything is returned."""
+
+    def _counting_verify(self):
+        calls = []
+        original = ac.verify_bucket_packet
+
+        def counting(pkt):
+            calls.append(pkt["bucket_hash"])
+            return original(pkt)
+
+        ac.verify_bucket_packet = counting
+        return calls, original
+
+    def test_board_hashes_packet_twice_not_per_fixture(self):
+        for count in (1, 4):
+            calls, original = self._counting_verify()
+            try:
+                b = board_bundle(count)
+                before = copy.deepcopy(b)
+                out = live.run_live(b)
+            finally:
+                ac.verify_bucket_packet = original
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(out["summary"]["fixtures"], count)
+            self.assertEqual(out["summary"]["chosen"], count)
+            self.assertEqual(b, before)
+
+    def test_tampered_packet_refuses_before_any_card(self):
+        b = board_bundle(2)
+        b["packet"]["fixtures"][0]["raw_markets"][0]["outcomes"][0][
+            "odds"] = 9.9
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            live.run_live(b)
+
+    def _run_with_validate_hook(self, b, hook):
+        original = ac.validate_card
+        state = {"done": False}
+
+        def hooked(card_, packet_, engine, verified=None):
+            if not state["done"]:
+                state["done"] = True
+                hook(packet_)
+            return original(card_, packet_, engine, verified=verified)
+
+        ac.validate_card = hooked
+        try:
+            return live.run_live(b)
+        finally:
+            ac.validate_card = original
+
+    def test_tamper_after_first_verify_cannot_change_picks(self):
+        b = board_bundle(2)
+        clean = live.run_live(copy.deepcopy(b))
+
+        def tamper_original(_snapshot):
+            # This runs after the snapshot verify, during the first
+            # card validation. Mutating the caller's packet here
+            # must not reach the picks or the output.
+            b["packet"]["fixtures"][0]["raw_markets"][0]["outcomes"][0][
+                "odds"] = 9.9
+            b["packet"]["fixtures"][0]["home"] = "Tampered FC"
+
+        out = self._run_with_validate_hook(b, tamper_original)
+        self.assertEqual(out, clean)
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            ac.verify_bucket_packet(b["packet"])
+
+    def test_mutation_inside_run_refuses_and_returns_nothing(self):
+        b = board_bundle(2)
+
+        def mutate_snapshot(snapshot):
+            snapshot["fixtures"][0]["home"] = "Tampered FC"
+
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            self._run_with_validate_hook(b, mutate_snapshot)
+
+    def test_wrong_digest_missing_fields_and_empty_board(self):
+        wrong = board_bundle(1)
+        wrong["packet"]["bucket_hash"] = "0" * 64
+        with self.assertRaisesRegex(ac.CardError,
+                                    "bucket hash mismatch"):
+            live.run_live(wrong)
+        with self.assertRaisesRegex(ac.CardError, "schema or universe"):
+            live.run_live({"packet": {}, "goat_cards": [],
+                           "oracle_cards": [], "now_ts": NOW})
+        missing = board_bundle(1)
+        del missing["packet"]["fixtures"]
+        with self.assertRaises(ac.CardError):
+            live.run_live(missing)
+        body = {"schema": ac.SCHEMA, "universe": ac.UNIVERSE,
+                "created_at": "2026-12-20T06:00:00+01:00",
+                "fixtures": []}
+        empty_packet = dict(body, bucket_hash=ac.bucket_hash(body),
+                            fixture_ids=[])
+        calls, original = self._counting_verify()
+        try:
+            out = live.run_live({
+                "packet": empty_packet, "goat_cards": [],
+                "oracle_cards": [], "now_ts": NOW,
+                "booking_ts": BOOK, "board_id": "empty-board"})
+        finally:
+            ac.verify_bucket_packet = original
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(out["summary"]["fixtures"], 0)
+        self.assertEqual(out["summary"]["chosen"], 0)
+        self.assertEqual(out["final_picks"], [])
+
+    def test_swapped_or_forged_snapshot_refuses(self):
+        p = packet()
+        other_snapshot = ac.verified_bucket_snapshot(packet())
+        with self.assertRaisesRegex(ac.CardError, "does not match"):
+            live._cards_by_event([card(p, "goat")], "goat", p,
+                                 other_snapshot)
+        with self.assertRaisesRegex(ac.CardError, "does not match"):
+            live._cards_by_event([card(p, "goat")], "goat", p, object())
+
+
 if __name__ == "__main__":
     unittest.main()

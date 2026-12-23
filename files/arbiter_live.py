@@ -171,16 +171,18 @@ def _core_card(clean, fixture, core):
     return out
 
 
-def _cards_by_event(cards, engine, packet):
+def _cards_by_event(cards, engine, packet, verified=None):
     out = {}
     for raw in cards or []:
         if not isinstance(raw, dict):
             raise ValueError("%s card is not an object" % engine)
         core = _clean_core(raw.get("core"))
         if engine == "oracle":
-            clean = arbiter_card.adapt_oracle_card(raw, packet)
+            clean = arbiter_card.adapt_oracle_card(
+                raw, packet, verified=verified)
         else:
-            clean = arbiter_card.validate_card(raw, packet, engine)
+            clean = arbiter_card.validate_card(
+                raw, packet, engine, verified=verified)
         event_id = clean["event_id"]
         if event_id in out:
             raise ValueError("duplicate %s card for event %s" % (engine, event_id))
@@ -292,13 +294,25 @@ def _reason(record):
 
 
 def run_live(bundle, checker=None, routes=None):
-    """Run one frozen bucket through live Arbiter. Must pick one."""
+    """Run one frozen bucket through live Arbiter. Must pick one.
+
+    The bundle packet is copied and verified once at the start.
+    Both card validations read that verified snapshot, so the
+    whole packet is not hashed again for every fixture. The
+    snapshot is verified once more before the result returns, so
+    mutation inside the run still refuses and no result is
+    returned. Tampering with the caller's packet after the first
+    verify cannot change the picks, because the run reads only
+    the private snapshot.
+    """
     if not isinstance(bundle, dict):
         raise ValueError("live bundle is not an object")
-    packet = bundle.get("packet")
-    arbiter_card.verify_bucket_packet(packet)
-    goat = _cards_by_event(bundle.get("goat_cards"), "goat", packet)
-    oracle = _cards_by_event(bundle.get("oracle_cards"), "oracle", packet)
+    verified = arbiter_card.verified_bucket_snapshot(bundle.get("packet"))
+    packet = verified.packet
+    goat = _cards_by_event(
+        bundle.get("goat_cards"), "goat", packet, verified)
+    oracle = _cards_by_event(
+        bundle.get("oracle_cards"), "oracle", packet, verified)
     now_ts = bundle.get("now_ts")
     booking_ts = bundle.get("booking_ts", now_ts)
     if not isinstance(now_ts, (int, float)):
@@ -446,7 +460,7 @@ def run_live(bundle, checker=None, routes=None):
                                    "decision") == "no_bet"),
         "withheld": board["withheld"],
     }
-    return {
+    result = {
         "schema": "arbiter-live-v1", "mode": "live",
         "booking_allowed": board["booking_allowed"],
         "withheld": board["withheld"],
@@ -462,6 +476,8 @@ def run_live(bundle, checker=None, routes=None):
             "codes": [], "minted": False, "manifest": manifest,
         },
     }
+    arbiter_card.verify_bucket_packet(packet)
+    return result
 
 
 def main(argv=None):
