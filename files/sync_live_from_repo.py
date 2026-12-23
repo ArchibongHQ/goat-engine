@@ -79,6 +79,50 @@ def _repo_state_failures(repo_dir, names):
     return failures
 
 
+def sync_tests(repo_dir, live_dir):
+    """Sync the test suite repo to live. Returns (copied, removed).
+
+    Acceptance runs the suite in the live files dir. When only gate
+    modules synced, live tests went stale against live code (23 Dec
+    2026: 494 test files against 570 in the repo, 138 failures that
+    said nothing about the board). Test code and fixtures now travel
+    with the code they test, and stale live test files the repo no
+    longer has are removed. Test outputs under tests/tmp and caches
+    are never touched.
+    """
+    copied, removed = [], []
+    repo_tests = os.path.join(repo_dir, "tests")
+    live_tests = os.path.join(live_dir, "tests")
+    if not os.path.isdir(repo_tests):
+        return copied, removed
+    os.makedirs(live_tests, exist_ok=True)
+    repo_names = set()
+    for name in sorted(os.listdir(repo_tests)):
+        src = os.path.join(repo_tests, name)
+        if os.path.isfile(src) and name.endswith(".py"):
+            repo_names.add(name)
+            dst = os.path.join(live_tests, name)
+            if not os.path.isfile(dst) or _sha256(src) != _sha256(dst):
+                shutil.copy2(src, dst)
+                copied.append("tests/" + name)
+    for name in sorted(os.listdir(live_tests)):
+        if name.endswith(".py") and name not in repo_names:
+            os.unlink(os.path.join(live_tests, name))
+            removed.append("tests/" + name)
+    repo_fixtures = os.path.join(repo_tests, "fixtures")
+    if os.path.isdir(repo_fixtures):
+        for base, _dirs, names in os.walk(repo_fixtures):
+            for name in sorted(names):
+                src = os.path.join(base, name)
+                rel = os.path.relpath(src, repo_dir)
+                dst = os.path.join(live_dir, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if not os.path.isfile(dst) or _sha256(src) != _sha256(dst):
+                    shutil.copy2(src, dst)
+                    copied.append(rel)
+    return copied, removed
+
+
 def sync_live(repo_dir, live_dir, check_repo_state=True):
     """Copy manifest set repo to live. Returns (ok, failures, report)."""
     repo_dir = os.path.abspath(repo_dir)
@@ -130,6 +174,9 @@ def sync_live(repo_dir, live_dir, check_repo_state=True):
     report["copied"] = copied
     if not ok:
         return False, failures, report
+    tests_copied, tests_removed = sync_tests(repo_dir, live_dir)
+    report["tests_copied"] = tests_copied
+    report["tests_removed"] = tests_removed
 
     # Record the release from the repo copy of preflight, never a
     # possibly stale live copy.
@@ -157,6 +204,10 @@ def main(argv=None):
         return 1
     print("sync_live_from_repo: %d manifest file(s) synced repo to live"
           % len(report["copied"]))
+    print("sync_live_from_repo: %d test file(s) synced, %d stale "
+          "test file(s) removed"
+          % (len(report.get("tests_copied", [])),
+             len(report.get("tests_removed", []))))
     if report["backed_up"]:
         print("sync_live_from_repo: %d drifted live file(s) backed up "
               "to %s before replacement: %s"
