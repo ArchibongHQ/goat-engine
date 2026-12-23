@@ -30,7 +30,7 @@ async function start(env, seed = {}) {
     return { status: res.status, body: await res.json().catch(() => ({})) };
   };
   const login = await call('/api/auth/login', {
-    method: 'POST', body: { username: 'admin', password: PASSWORD },
+    method: 'POST', body: { username: 'owner', password: PASSWORD },
   });
   assert.equal(login.status, 200, JSON.stringify(login.body));
   const stepUp = await call('/api/auth/step-up', {

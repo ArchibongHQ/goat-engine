@@ -25,7 +25,7 @@ const MARKERS = {
   support: 'draft_prepared', costs: 'Paystack', kill: 'bundle:publish',
   audit: LONG, vendors: 'placeholder_not_configured', flags: 'conversion',
   abuse: 'Trial farming', harm: LONG, announcements: 'Seeded announcement',
-  stepup: 'local-admin', analytics: 'Umami counting',
+  stepup: 'local-owner', analytics: 'Umami counting',
 };
 
 function findChrome() {
@@ -71,7 +71,8 @@ test('all 24 admin screens plus login fit 390px and 360px with no horizontal scr
   try {
     const login = await fetch(base + '/api/auth/login', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password: 'local-admin-placeholder' }),
+      body: JSON.stringify({ username: 'owner',
+        password: 'local-admin-placeholder' }),
     }).then((r) => r.json());
     assert.ok(login.token, 'admin login for mobile proof');
     // One audited action with a long unbroken reason, so the audit table

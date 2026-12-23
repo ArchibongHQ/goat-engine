@@ -233,8 +233,24 @@ state-dir hash file when the default path inside GOAT_ADMIN_STATE_DIR
 is not used. The file holds a hash only, at mode 0600, never a
 plaintext value, and a malformed file fails closed at boot.
 ADMIN_AUDIT_LOG_PATH is optional: set it to a private file path for
-the durable hash-chained audit log, leave it unset for in-memory
-only. A corrupt audit file also fails closed at boot.
+the durable hash-chained audit log. When GOAT_ADMIN_STATE_DIR is set
+and no audit path is named, audit.jsonl inside the state folder is
+used. Audit retention is append only for at least 365 days by
+default, ADMIN_AUDIT_RETENTION_DAYS may raise the floor, and
+deletion is disabled in the admin surface. Archive only after
+export and chain verification. A corrupt audit file fails closed.
+ADMIN_ACCESS_PATH is optional: set it to a private file path and
+access grants, denied attempts, restriction toggles, export
+records, notification registry, alerts, receipts, dead letters and
+the quiet queue survive restart. When GOAT_ADMIN_STATE_DIR is set
+and no access path is named, access.json inside the state folder
+is used. A corrupt access file blocks mutations and is named in
+health. ADMIN_UI_ACCOUNT_PASSWORD_HASHES and
+ADMIN_UI_ACCOUNT_TOTP_SECRETS are secure configuration maps keyed
+by username. A per account hash replaces the shared secret for
+that account. TOTP secrets are enrolment material from secure
+capture only, never repo, chat, logs or audit detail. An account
+without its own credential or MFA reads as a named blocker.
 ADMIN_CONTROLS_PATH is optional: set it to a private file path and
 the kill switches, feature flags, cost feed, abuse rules, and harm
 controls load from it at boot and every change is written back

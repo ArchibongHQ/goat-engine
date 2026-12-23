@@ -107,7 +107,9 @@ export async function startLiveproofAdmin({ seed = {}, now = () => new Date(), p
         const account = await sessionRole(req);
         if (!account) return fail(res, 401, 'auth_required');
         const need = path === '/liveproof/audit' ? 'admin'
-          : path === '/liveproof/reconciliation' ? 'operator' : 'viewer';
+          : path === '/liveproof/reconciliation' ? 'admin'
+          : path === '/liveproof/flags' || path === '/liveproof/abuse-rules'
+            ? 'operator' : 'viewer';
         if (RANK[account.role] < RANK[need]) return fail(res, 403, 'forbidden', { need, have: account.role });
 
         if (path === '/liveproof/policy') {
@@ -197,5 +199,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8790);
   const app = await startLiveproofAdmin({ port });
   console.log(`GOAT AI live-proof admin guard at ${app.base} (loopback only, never public)`);
-  console.log('Local placeholder accounts: viewer, operator, admin. Password comes from ADMIN_UI_LOCAL_PASSWORD.');
+  console.log('Local placeholder accounts: viewer, support, operator, admin, owner. Password comes from ADMIN_UI_LOCAL_PASSWORD.');
 }

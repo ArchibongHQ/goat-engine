@@ -129,7 +129,7 @@ test('admin account screens read real local and billing records without private 
     },
   );
   try {
-    const token = await app.login('viewer');
+    const token = await app.login('owner');
     const overview = await app.call('/api/overview', { token });
     assert.equal(overview.status, 200, JSON.stringify(overview.body));
     assert.equal(overview.body.joined, true);
@@ -197,7 +197,7 @@ test('real account records stay read only until write-through proof exists', asy
   const beforePayments = readFileSync(paymentsStorePath, 'utf8');
   const app = await boot({ GOAT_LOCAL_DB: localDbPath, GOAT_PAYMENTS_STORE_PATH: paymentsStorePath });
   try {
-    const token = await app.login('admin', true);
+    const token = await app.login('owner', true);
     const suspended = await app.call('/api/users/usr_real/suspend', {
       method: 'POST', token, body: { suspended: true, reason: 'operator review' },
     });
@@ -223,7 +223,7 @@ test('real account records stay read only until write-through proof exists', asy
 test('unjoined and corrupt account stores stay honest and fail closed', async () => {
   const unjoined = await boot({});
   try {
-    const token = await unjoined.login('viewer');
+    const token = await unjoined.login('admin');
     const users = await unjoined.call('/api/users', { token });
     assert.equal(users.status, 200, JSON.stringify(users.body));
     assert.equal(users.body.joined, false);
@@ -239,7 +239,7 @@ test('unjoined and corrupt account stores stay honest and fail closed', async ()
   writeFileSync(badPath, JSON.stringify({ users: { usr_real: {} } }));
   const corrupt = await boot({ GOAT_LOCAL_DB: badPath });
   try {
-    const token = await corrupt.login('viewer');
+    const token = await corrupt.login('owner');
     for (const path of ['/api/overview', '/api/users', '/api/entitlements', '/api/payments']) {
       const result = await corrupt.call(path, { token });
       assert.equal(result.status, 503, `${path}: ${JSON.stringify(result.body)}`);

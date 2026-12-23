@@ -40,7 +40,7 @@ test('setup mode: anonymous milestones and heartbeat are 401, login refused', as
     assert.equal((await fetch(`${base}/api/milestones`)).status, 401);
     assert.equal((await fetch(`${base}/api/heartbeat`)).status, 401);
     assert.equal((await fetch(`${base}/api/overview`)).status, 401);
-    const login = await post(base, '/api/auth/login', { username: 'admin', password: PASSWORD });
+    const login = await post(base, '/api/auth/login', { username: 'owner', password: PASSWORD });
     assert.notEqual(login.status, 200);
   });
 });
@@ -70,7 +70,7 @@ test('setup stores only the hash at mode 0600, locks forever, login then works',
     const again = await post(base, '/api/auth/setup', { password: 'another-long-passphrase', confirm: 'another-long-passphrase' });
     assert.equal(again.status, 409);
     // Login with the set password works in the same process.
-    const login = await post(base, '/api/auth/login', { username: 'admin', password: PASSWORD });
+    const login = await post(base, '/api/auth/login', { username: 'owner', password: PASSWORD });
     assert.equal(login.status, 200);
     const { token } = await login.json();
     const milestones = await fetch(`${base}/api/milestones`, { headers: { authorization: `Bearer ${token}` } });
@@ -90,7 +90,7 @@ test('restart loads the hash file when the env hash is unset', async () => {
     assert.doesNotMatch(html, /Set the admin password/);
     const setup = await post(base, '/api/auth/setup', { password: 'another-long-passphrase', confirm: 'another-long-passphrase' });
     assert.equal(setup.status, 409);
-    const login = await post(base, '/api/auth/login', { username: 'admin', password: PASSWORD });
+    const login = await post(base, '/api/auth/login', { username: 'owner', password: PASSWORD });
     assert.equal(login.status, 200);
   });
 });

@@ -211,6 +211,7 @@ test('server wiring: owner switch is audited and under-role callers are refused'
         periodStart: '2026-12-11T12:00:00.000Z',
         periodEnd: '2027-01-10T12:00:00.000Z',
       },
+      trinityPermissions: { 'local-admin': ['trinity.chat-route.write'] },
       trinityUsage: [{
         at: '2026-12-20T12:00:00.000Z', job: 'arbiter-judgement',
         model: 'kimi-k3.1-pro', operator: 'arbiter', section: 'trinity', units: 25,
@@ -242,13 +243,14 @@ test('server wiring: owner switch is audited and under-role callers are refused'
     assert.equal((await call('/api/trinity', { token: viewer })).status, 403);
     const operator = await login('operator');
     assert.equal((await call('/api/trinity', { token: operator })).status, 403);
-    const admin = await login('admin');
+    const admin = await login('owner');
     const before = await call('/api/trinity', { token: admin });
     assert.equal(before.status, 200, JSON.stringify(before.body));
     assert.equal(before.body.chatRoute, 'gemini');
     assert.equal(before.body.allowance.percentUsed, 25);
+    const assignedAdmin = await login('admin');
     const noStepUp = await call('/api/trinity/chat-route', {
-      method: 'POST', token: admin,
+      method: 'POST', token: assignedAdmin,
       body: { route: 'hybrid', reason: 'Trying without step-up.' },
     });
     assert.equal(noStepUp.status, 403);
@@ -343,7 +345,8 @@ test('the tier switch route needs step-up and writes an audit entry', async () =
       ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
       GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests',
     },
-    seed: {},
+    seed: { trinityPermissions: { 'local-admin': [
+      'trinity.allowance.read', 'trinity.token-pass-tier.write'] } },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;

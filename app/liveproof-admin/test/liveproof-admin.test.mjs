@@ -38,7 +38,7 @@ const seed = {
   supportQueue: [
     { id: 's1', status: 'pending', draft: 'Local placeholder draft.' },
     { id: 's2', status: 'pending', draft: 'Local placeholder draft two.' },
-    { id: 's3', status: 'draft_approved', draft: 'Approved local draft.', approvedByRole: 'admin' },
+    { id: 's3', status: 'draft_approved', draft: 'Approved local draft.', approvedBy: 'local-owner', approvedByRole: 'owner' },
     { id: 's4', status: 'pending', draft: 'Draft to prepare.' },
   ],
   // Ended exclusion, still marked active: reverse may close it out.
@@ -49,6 +49,16 @@ const seed = {
   trinityModelVersions: [
     { route: 'coding', resolvedModel: 'glm-5.4', resolvedVersion: '5.4', source: 'latest' },
   ],
+  // Explicit owner assignments for sensitive live proof mutations.
+  accessGrants: ['payments:view', 'payments:administer',
+    'support:administer', 'operations:export'].map((permission) => ({
+      subject: 'local-admin', permission })),
+  trinityPermissions: { 'local-admin': ['trinity.allowance.read',
+    'trinity.chat-route.write', 'trinity.token-pass-tier.write',
+    'trinity.model-pin.write'] },
+  analyticsPermissions: { 'local-admin': ['analytics.umami.read',
+    'analytics.clarity.read', 'analytics.clarity.configure'] },
+  restrictions: { external_sharing: true, export: true },
   milestones: [
     { id: 'ms1', title: 'Liveproof rehearsal milestone', phase: 'beta-phase-1', status: 'planned', notes: '', owner: 'unassigned-local' },
   ],
@@ -123,9 +133,9 @@ const CALLS = {
   'milestone.create': ['/api/milestones', { title: 'Added in live proof', phase: 'later', status: 'planned' }],
   'milestone.update': ['/api/milestones/ms1', { status: 'in-progress', notes: 'Started in live proof.' }],
   'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
-  'operations.restriction': ['/api/operations/restrictions/export', { enabled: true, secondApprover: 'second-approver' }],
+  'operations.restriction': ['/api/operations/restrictions/export', { enabled: true, secondApprover: 'local-owner' }],
   'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
-  'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes' }],
+  'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'local-owner', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes' }],
   'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
   'notifications.route': ['/api/notifications/route', { severity: 'cosmetic', source: 'probe', title: 'Probe alert' }],
   'notifications.acknowledge': ['/api/notifications/alert-1/acknowledge', {}],
@@ -181,8 +191,8 @@ test('RBAC read matrix: anon, viewer, operator, admin on every read', async () =
   // Liveproof reads follow the same matrix shape.
   const live = [
     ['/liveproof/policy', 'viewer'], ['/liveproof/vendors', 'viewer'],
-    ['/liveproof/flags', 'viewer'], ['/liveproof/abuse-rules', 'viewer'],
-    ['/liveproof/reconciliation', 'operator'], ['/liveproof/audit', 'admin'],
+    ['/liveproof/flags', 'operator'], ['/liveproof/abuse-rules', 'operator'],
+    ['/liveproof/reconciliation', 'admin'], ['/liveproof/audit', 'admin'],
   ];
   for (const [route, minRole] of live) {
     assert.equal((await call(route)).status, 401, `anon refused ${route}`);
@@ -271,7 +281,7 @@ test('prize fulfilment stays budget gated until the budget is approved', async (
 });
 
 test('reconciliation mismatch queue: kinds, oldest first, target zero, insufficient data not guessed', async () => {
-  const operator = await login('operator');
+  const operator = await login('admin');
   const r = await call('/liveproof/reconciliation', { token: operator });
   assert.equal(r.status, 200);
   assert.equal(r.body.target, 0);
@@ -301,7 +311,7 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
   assert.equal(enrichVendor({ name: 'x', status: 'configured', cap: 100, used: 30 }).capHeadroom, 70);
   assert.equal(enrichVendor({ name: 'x', status: 'configured' }).capHeadroom, null);
 
-  const flags = await call('/liveproof/flags', { token: viewer });
+  const flags = await call('/liveproof/flags', { token: await login('operator') });
   assert.ok(flags.body.flags.length >= 5);
   assert.ok(flags.body.flags.every((f) => f.owner === 'unassigned' && f.expiry === null
     && f.expired === null && f.alerts.includes('owner_unassigned')
@@ -312,7 +322,7 @@ test('vendors, flags and abuse rules: honest unknowns, alerts, blockers', async 
   const soon = enrichFlag({ name: 'soon', enabled: false }, { owner: 'ops', expiry: '2026-12-25' }, NOW);
   assert.ok(soon.alerts.includes('expiring_within_14_days'));
 
-  const abuse = await call('/liveproof/abuse-rules', { token: viewer });
+  const abuse = await call('/liveproof/abuse-rules', { token: await login('operator') });
   assert.equal(abuse.body.ready, false);
   assert.ok(abuse.body.rules.every((r) => r.threshold === null && r.owner === 'unassigned'
     && r.blockers.includes('threshold_not_approved') && r.blockers.includes('owner_unassigned')));
@@ -343,8 +353,10 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   for (const m of ready) {
     const [path, body] = CALLS[m.id];
     const token = m.id === 'auth.logout-all' ? await stepped('operator')
-      : (m.minRole === 'owner' || m.id === 'notifications.channel' || m.id === 'access.elevation') ? owner
-      : m.minRole === 'admin' ? admin : operator;
+      : (m.minRole === 'owner' || m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.model-pin') ? owner
+      : (m.minRole === 'admin'
+        || ['support.draft-approve', 'support.draft-reject', 'support.send']
+          .includes(m.id)) ? admin : operator;
     const reason = `live proof ${m.id}`;
     const r = await call(path, { method: 'POST', token, body: { ...body, reason } });
     assert.ok([200, 201].includes(r.status), `${m.id} got ${r.status} ${JSON.stringify(r.body)}`);
@@ -358,7 +370,11 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
     // The Trinity chat route audit names the owner, because the
     // local admin account is the Trinity section owner.
     assert.equal(entry.role, m.id === 'auth.logout-all' ? 'operator'
-      : (m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.chat-route' || m.id === 'trinity.token-pass-tier' || m.id === 'trinity.model-pin') ? 'owner' : m.minRole);
+      : (m.id === 'notifications.channel' || m.id === 'access.elevation' || m.id === 'trinity.model-pin') ? 'owner'
+      : (m.minRole === 'support'
+        && !['support.report-problem', 'support.draft-prepare',
+          'operations.personal-record'].includes(m.id)) ? 'admin'
+      : m.minRole === 'support' ? 'operator' : m.minRole);
     if (m.id === 'auth.logout-all') {
       assert.equal((await call('/api/auth/me', { token })).status, 401,
         'sign out everywhere ended the dedicated session');
@@ -407,7 +423,7 @@ test('honest empty states and step-up expiry on a fresh empty instance', async (
     const overview = await call('/api/overview', { token: viewer, baseUrl: empty.base });
     assert.equal(overview.body.counts.users, 0);
     assert.equal(overview.body.counts.payments, 0);
-    const operator = await login('operator', empty.base);
+    const operator = await login('owner', empty.base);
     const queue = await call('/liveproof/reconciliation', { token: operator, baseUrl: empty.base });
     assert.equal(queue.body.mismatchCount, 0);
     assert.equal(queue.body.empty, true);

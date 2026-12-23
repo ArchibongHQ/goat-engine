@@ -8,6 +8,9 @@ const PASSWORD = 'local-admin-placeholder';
 
 before(async () => {
   server = createApp({
+    seed: { accessGrants: [{ subject: 'local-admin',
+        permission: 'support:administer' }],
+      restrictions: { external_sharing: true } },
     env: {
       ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
       GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests',
@@ -52,10 +55,11 @@ test('honest empty state: no invented users, payments or wins', async () => {
   assert.equal(overview.body.counts.users, 0);
   assert.equal(overview.body.counts.payments, 0);
   assert.equal(overview.body.counts.boardRuns, 0);
-  const users = await call('/api/users', { token });
+  const adminToken = await login('admin');
+  const users = await call('/api/users', { token: adminToken });
   assert.deepEqual(users.body.users, []);
   assert.ok(users.body.tiers.length >= 4);
-  const costs = await call('/api/costs', { token });
+  const costs = await call('/api/costs', { token: adminToken });
   assert.ok(costs.body.rows.every((r) => r.spent === null && r.cap === null));
 });
 

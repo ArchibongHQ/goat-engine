@@ -85,8 +85,11 @@ test('reviewer: tamper under a running server blocks mutations, state unchanged'
     });
     assert.equal(blocked.status, 503);
     assert.equal(blocked.body.error, 'audit_store_corrupt');
+    // Views fail closed too while the audit chain is corrupt,
+    // because every view must be audited before fields are shown.
     const switches = await call('/api/kill-switches', { token });
-    assert.equal(switches.body.switches.find((x) => x.name === 'feature:payments').engaged, false,
+    assert.equal(switches.status, 503);
+    assert.equal(server.adminState.killSwitches.get('feature:payments'), false,
       'blocked mutation did not change state');
   } finally { server.close(); }
 });

@@ -141,7 +141,7 @@ test('server filters sub-tabs by permission and audits the view', async () => {
 
 test('owner setting captures the project identifier, never hard coded', async () => {
   await withServer({}, {}, async (base) => {
-    const token = await login(base, 'admin');
+    const token = await login(base, 'owner');
     const before = await (await get(base, '/api/analytics', token)).json();
     assert.equal(before.clarity.state, 'not_connected');
     assert.match(before.clarity.ownerStep, /clarity\.microsoft\.com/);

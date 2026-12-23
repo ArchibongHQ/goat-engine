@@ -49,14 +49,15 @@ export async function runProof() {
 
     const wrong = await fetch(`${base}/api/auth/login`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password: 'not-the-throwaway' }),
+      body: JSON.stringify({ username: 'owner',
+        password: 'fake-wrong-password' }),
     });
     await wrong.text();
     check('wrong password refused', wrong.status === 401, `HTTP ${wrong.status}`);
 
     const login = await fetch(`${base}/api/auth/login`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password }),
+      body: JSON.stringify({ username: 'owner', password }),
     });
     const { token } = await login.json().catch(() => ({}));
     check('hash-only login', login.status === 200 && Boolean(token), `HTTP ${login.status}`);

@@ -56,7 +56,7 @@ const staffSend = async (id, text) => {
     method: 'POST', token: operator,
     body: { reason: 'answer the cancellation request', editedDraft: text } });
   assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
-  const admin = await admLogin('admin', true);
+  const admin = await admLogin('owner', true);
   const approved = await admCall(`/api/support/${id}/draft-approve`, {
     method: 'POST', token: admin, body: { reason: 'owner checked the reply' } });
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
@@ -136,7 +136,7 @@ test('legacy bare cancellation record joins the queue and gains a thread', async
       body: { reason: 'answer the legacy cancellation', editedDraft: 'Your cancellation is confirmed here.' } });
     assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
     const adminLogin = await legacyCall('/api/auth/login', { method: 'POST',
-      body: { username: 'admin', password: PASSWORD } });
+      body: { username: 'owner', password: PASSWORD } });
     await legacyCall('/api/auth/step-up', { method: 'POST',
       token: adminLogin.body.token, body: { password: PASSWORD } });
     const admin = adminLogin.body.token;

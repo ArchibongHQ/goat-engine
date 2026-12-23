@@ -18,7 +18,7 @@ async function login(password) {
   const res = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password }),
+    body: JSON.stringify({ username: 'owner', password }),
   });
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
@@ -115,12 +115,13 @@ test('pbkdf2 hash import: browser-made hash boots, login works, setup locked', a
     assert.equal(setup.status, 409);
     const ok = await fetch(`${base}/api/auth/login`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password: PASSWORD }),
+      body: JSON.stringify({ username: 'owner', password: PASSWORD }),
     });
     assert.equal(ok.status, 200);
     const bad = await fetch(`${base}/api/auth/login`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'admin', password: 'wrong-passphrase' }),
+      body: JSON.stringify({ username: 'owner',
+        password: 'fake-wrong-passphrase' }),
     });
     assert.equal(bad.status, 401);
   } finally { s.close(); }

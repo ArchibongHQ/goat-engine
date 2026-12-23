@@ -100,6 +100,7 @@ test('canonical access count, export controls and widening separation', () => {
   assert.equal(ROLE_PERMISSIONS.admin.includes('access:view'), true);
   const restrictions = defaultRestrictions();
   restrictions.export.enabled = true;
+  restrictions.external_sharing.enabled = true;
   const base = { purpose: 'support_case', caseReference: 'case-1',
     actor: 'admin-a', secondApprover: 'admin-b', restrictions,
     now: Date.parse('2026-12-23T15:00:00+01:00') };

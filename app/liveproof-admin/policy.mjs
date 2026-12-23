@@ -2,8 +2,8 @@
 // screens map and the RBAC matrix tests, so copies cannot drift apart.
 // No real keys, no subscriber data, no invented numbers: unknown stays null.
 
-export const ROLES = ['viewer', 'operator', 'admin'];
-export const RANK = { viewer: 1, operator: 2, admin: 3 };
+export const ROLES = ['viewer', 'support', 'operator', 'admin', 'owner'];
+export const RANK = { viewer: 1, support: 2, operator: 3, admin: 4, owner: 5 };
 export const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 
 // Every checklist Section C screen, where it is served, and its read gate.
@@ -11,23 +11,23 @@ export const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 export const SCREENS = [
   { id: 'shell-login', label: 'Admin UI shell and login', route: '/', minRole: 'viewer', source: 'admin-ui' },
   { id: 'overview', label: 'Overview', route: '/api/overview', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'users', label: 'Users and tiers', route: '/api/users', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'entitlements', label: 'Entitlements', route: '/api/entitlements', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'payments', label: 'Payments and reconciliation', route: '/api/payments', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'reconciliation-queue', label: 'Reconciliation mismatch queue', route: '/liveproof/reconciliation', minRole: 'operator', source: 'liveproof-admin' },
+  { id: 'users', label: 'Users and tiers', route: '/api/users', minRole: 'support', source: 'admin-ui' },
+  { id: 'entitlements', label: 'Entitlements', route: '/api/entitlements', minRole: 'admin', source: 'admin-ui' },
+  { id: 'payments', label: 'Payments and reconciliation', route: '/api/payments', minRole: 'admin', source: 'admin-ui' },
+  { id: 'reconciliation-queue', label: 'Reconciliation mismatch queue', route: '/liveproof/reconciliation', minRole: 'admin', source: 'liveproof-admin' },
   { id: 'board', label: 'Board runs and withheld incidents', route: '/api/board-runs', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'challenge', label: 'Challenge moderation and prizes', route: '/api/challenge', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'code-hub', label: 'Code Hub moderation queue', route: '/api/code-hub', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'support', label: 'Support queue and draft approval', route: '/api/support', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'costs', label: 'Costs vs caps', route: '/api/costs', minRole: 'viewer', source: 'admin-ui' },
+  { id: 'challenge', label: 'Challenge moderation and prizes', route: '/api/challenge', minRole: 'operator', source: 'admin-ui' },
+  { id: 'code-hub', label: 'Code Hub moderation queue', route: '/api/code-hub', minRole: 'operator', source: 'admin-ui' },
+  { id: 'support', label: 'Support queue and draft approval', route: '/api/support', minRole: 'support', source: 'admin-ui' },
+  { id: 'costs', label: 'Costs vs caps', route: '/api/costs', minRole: 'admin', source: 'admin-ui' },
   { id: 'kill-switches', label: 'Kill switches', route: '/api/kill-switches', minRole: 'operator', source: 'admin-ui' },
   { id: 'audit', label: 'Audit log viewer', route: '/api/audit', minRole: 'admin', source: 'admin-ui' },
   { id: 'audit-filter', label: 'Audit log filter by actor and reference', route: '/liveproof/audit', minRole: 'admin', source: 'liveproof-admin' },
   { id: 'vendors', label: 'Vendor status', route: '/liveproof/vendors', minRole: 'viewer', source: 'liveproof-admin' },
-  { id: 'feature-flags', label: 'Feature flags', route: '/liveproof/flags', minRole: 'viewer', source: 'liveproof-admin' },
-  { id: 'abuse-rules', label: 'Abuse rules', route: '/liveproof/abuse-rules', minRole: 'viewer', source: 'liveproof-admin' },
+  { id: 'feature-flags', label: 'Feature flags', route: '/liveproof/flags', minRole: 'operator', source: 'liveproof-admin' },
+  { id: 'abuse-rules', label: 'Abuse rules', route: '/liveproof/abuse-rules', minRole: 'operator', source: 'liveproof-admin' },
   { id: 'milestones', label: 'Milestone releases', route: '/api/milestones', minRole: 'viewer', source: 'admin-ui' },
-  { id: 'step-up', label: 'Privileged action step-up MFA', route: '/api/auth/step-up', minRole: 'operator', source: 'admin-ui' },
+  { id: 'step-up', label: 'Privileged action step-up MFA', route: '/api/auth/step-up', minRole: 'support', source: 'admin-ui' },
 ];
 
 export const READS = SCREENS.filter((s) => s.route.startsWith('/api/') && s.id !== 'step-up')
@@ -51,10 +51,10 @@ export const MUTATIONS = [
   { id: 'incident.acknowledge', method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator', auditAction: 'incident.acknowledge', status: 'ready' },
   { id: 'challenge.moderation', method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator', auditAction: 'challenge.moderation', status: 'ready' },
   { id: 'code-hub.moderation', method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator', auditAction: 'code_hub.moderation', status: 'ready' },
-  // Support drafts are owner-only decisions: operators prepare, only the
-  // admin (owner) role approves or rejects. Matches admin-ui ROUTES.
-  { id: 'support.draft-approve', method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'admin', auditAction: 'support.draft_decision', status: 'ready' },
-  { id: 'support.draft-reject', method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'admin', auditAction: 'support.draft_decision', status: 'ready' },
+  // Support drafts: support or operators prepare. Only the owner,
+  // or an assigned approver who did not prepare, approves or sends.
+  { id: 'support.draft-approve', method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'support', auditAction: 'support.draft_decision', status: 'ready' },
+  { id: 'support.draft-reject', method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'support', auditAction: 'support.draft_decision', status: 'ready' },
   { id: 'local-placeholder.create', method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator', auditAction: 'local_placeholder.create', status: 'ready', localOnly: true },
   // These routes landed upstream in the beta admin slice as local-only
   // records: grant and extend write local entitlements, refund records
@@ -64,7 +64,7 @@ export const MUTATIONS = [
   { id: 'payment.refund', method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', auditAction: 'payment.credit_recorded', status: 'ready' },
   { id: 'user.role-change', method: 'POST', path: '/api/users/:id/role', minRole: 'admin', auditAction: 'user.role_change', status: 'ready' },
   // Newer beta admin routes. Audit actions match the upstream handlers.
-  { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'operator', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
+  { id: 'auth.step-up', method: 'POST', path: '/api/auth/step-up', minRole: 'support', auditAction: 'auth.step_up', status: 'auth-exempt', reasonRequired: false, stepUpRequired: false },
   // Sign out everywhere confirms the password again upstream under
   // the step-up lockout, so the guard exempts it like step-up itself
   // instead of demanding a circular reason and step-up first.
@@ -72,10 +72,10 @@ export const MUTATIONS = [
   { id: 'user.beta-cohort', method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', auditAction: 'user.beta_cohort', status: 'ready' },
   { id: 'user.founding-badge', method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', auditAction: 'user.founding_badge', status: 'ready' },
   { id: 'user.beta-consent', method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator', auditAction: 'user.beta_consent', status: 'ready' },
-  { id: 'support.report-problem', method: 'POST', path: '/api/support/report-problem', minRole: 'operator', auditAction: 'support.report_problem', status: 'ready' },
-  { id: 'support.draft-prepare', method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'operator', auditAction: 'support.draft_prepared', status: 'ready' },
+  { id: 'support.report-problem', method: 'POST', path: '/api/support/report-problem', minRole: 'support', auditAction: 'support.report_problem', status: 'ready' },
+  { id: 'support.draft-prepare', method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'support', auditAction: 'support.draft_prepared', status: 'ready' },
   // Send queues, never sends: no real inbox until deploy, audit says so.
-  { id: 'support.send', method: 'POST', path: '/api/support/:id/send', minRole: 'admin', auditAction: 'support.queued_not_sent', status: 'ready' },
+  { id: 'support.send', method: 'POST', path: '/api/support/:id/send', minRole: 'support', auditAction: 'support.queued_not_sent', status: 'ready' },
   // minRole matches ROUTES. Upstream escalates a suspend-action rule to
   // admin plus step-up at apply time; the guard still demands step-up
   // and a reason from every caller.
@@ -91,7 +91,7 @@ export const MUTATIONS = [
   { id: 'milestone.update', method: 'POST', path: '/api/milestones/:id', minRole: 'operator', auditAction: 'milestone.update', status: 'ready' },
   { id: 'costs.feed', method: 'POST', path: '/api/costs/feed', minRole: 'admin', auditAction: 'costs.feed_ingest', status: 'ready' },
   { id: 'operations.restriction', method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', auditAction: 'operations.restriction_changed', status: 'ready' },
-  { id: 'operations.personal-record', method: 'POST', path: '/api/operations/personal-record', minRole: 'operator', auditAction: 'operations.personal_record_opened', status: 'ready' },
+  { id: 'operations.personal-record', method: 'POST', path: '/api/operations/personal-record', minRole: 'support', auditAction: 'operations.personal_record_opened', status: 'ready' },
   { id: 'operations.export', method: 'POST', path: '/api/operations/export', minRole: 'admin', auditAction: 'operations.export_approved', status: 'ready' },
   { id: 'evaluations.regression-gate', method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', auditAction: 'evaluations.gate_recorded', status: 'ready' },
   { id: 'notifications.route', method: 'POST', path: '/api/notifications/route', minRole: 'operator', auditAction: 'notifications.routed', status: 'ready' },

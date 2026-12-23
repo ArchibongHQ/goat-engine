@@ -24,7 +24,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
@@ -50,8 +50,8 @@ import { buildEvaluations, loadEvaluationRecords, regressionGate, injectedRegres
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
   notificationAccessSummary, checkPermission, requestElevation,
-  assignPermission, revokePermission,
-  recertificationState, attemptedMisuseMatrix,
+  assignPermission, revokePermission, ROLE_PERMISSIONS,
+  recertificationState, attemptedMisuseMatrix, fixedAlertTitle,
 } from './notification-rbac.mjs';
 import {
   buildAgentsConsole, createHerdrClient, dispatchRepairViaHerdr,
@@ -131,8 +131,8 @@ document.querySelector('#setupForm').addEventListener('submit', async (e) => {
 // audience view. The owner assigns what an admin sees and does.
 // Authentication still applies to the owner, and every owner
 // view and action still writes an audit trail entry.
-export const ROLES = ['viewer', 'operator', 'admin', OWNER_ROLE];
-const RANK = { viewer: 1, operator: 2, admin: 3, owner: 4 };
+export const ROLES = ['viewer', 'support', 'operator', 'admin', OWNER_ROLE];
+const RANK = { viewer: 1, support: 2, operator: 3, admin: 4, owner: 5 };
 const STEP_UP_WINDOW_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 // One account holds at most five live sessions. A further sign-in
@@ -253,90 +253,90 @@ export const SUPPORT_ROTA = Object.freeze(SUPPORT_ROUTES.map((r) => Object.freez
 // Route manifest: the RBAC contract. Tests iterate this list and prove
 // anonymous and under-role callers are refused on every route.
 export const ROUTES = Object.freeze([
-  { method: 'GET', path: '/api/auth/me', minRole: 'viewer' },
-  { method: 'POST', path: '/api/auth/step-up', minRole: 'operator' },
-  { method: 'POST', path: '/api/auth/logout-all', minRole: 'viewer' },
-  { method: 'GET', path: '/api/overview', minRole: 'viewer' },
-  { method: 'GET', path: '/api/users', minRole: 'viewer' },
-  { method: 'GET', path: '/api/entitlements', minRole: 'viewer' },
-  { method: 'GET', path: '/api/payments', minRole: 'viewer' },
-  { method: 'GET', path: '/api/board-runs', minRole: 'viewer' },
+  { method: 'GET', path: '/api/auth/me', minRole: 'viewer', permission: 'overview:view' },
+  { method: 'POST', path: '/api/auth/step-up', minRole: 'support', permission: 'support:operate' },
+  { method: 'POST', path: '/api/auth/logout-all', minRole: 'viewer', permission: 'overview:view' },
+  { method: 'GET', path: '/api/overview', minRole: 'viewer', permission: 'overview:view' },
+  { method: 'GET', path: '/api/users', minRole: 'viewer', permission: 'users:view' },
+  { method: 'GET', path: '/api/entitlements', minRole: 'viewer', permission: 'entitlements:view' },
+  { method: 'GET', path: '/api/payments', minRole: 'viewer', permission: 'payments:view' },
+  { method: 'GET', path: '/api/board-runs', minRole: 'viewer', permission: 'board:view' },
   { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
   { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
   { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
-  { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator', permission: 'operations:operate' },
+  { method: 'POST', path: '/api/operations/personal-record', minRole: 'support', permission: 'support:operate' },
   { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true, permission: 'operations:export' },
   { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator', permission: 'operations:operate' },
-  { method: 'GET', path: '/api/agents', minRole: 'operator' },
-  { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator' },
-  { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true },
-  { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true },
+  { method: 'GET', path: '/api/agents', minRole: 'operator', permission: 'agents:view' },
+  { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator', permission: 'agents:view' },
+  { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
+  { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'GET', path: '/api/evaluations', minRole: 'viewer', permission: 'evaluations:view' },
   { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator', permission: 'evaluations:operate' },
   { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true, permission: 'evaluations:operate' },
-  { method: 'GET', path: '/api/notifications', minRole: 'viewer' },
-  { method: 'POST', path: '/api/notifications/route', minRole: 'operator' },
-  { method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator' },
-  { method: 'POST', path: '/api/notifications/channels/:channel', minRole: 'admin', stepUp: true },
-  { method: 'GET', path: '/api/access', minRole: 'operator' },
-  { method: 'POST', path: '/api/access/elevations', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/access/assignments', minRole: 'owner' },
-  { method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner' },
-  { method: 'GET', path: '/api/access/misuse-matrix', minRole: 'operator' },
-  { method: 'GET', path: '/api/challenge', minRole: 'viewer' },
-  { method: 'GET', path: '/api/code-hub', minRole: 'viewer' },
-  { method: 'GET', path: '/api/support', minRole: 'viewer' },
-  { method: 'GET', path: '/api/openapi', minRole: 'admin' },
-  { method: 'GET', path: '/api/costs', minRole: 'viewer' },
-  { method: 'GET', path: '/api/trinity', minRole: 'admin' },
-  { method: 'GET', path: '/api/analytics', minRole: 'admin' },
-  { method: 'GET', path: '/api/kill-switches', minRole: 'operator' },
-  { method: 'GET', path: '/api/audit', minRole: 'admin' },
-  { method: 'GET', path: '/api/audit/verify', minRole: 'admin' },
-  { method: 'GET', path: '/api/vendors', minRole: 'viewer' },
-  { method: 'GET', path: '/api/feature-flags', minRole: 'viewer' },
-  { method: 'GET', path: '/api/abuse-rules', minRole: 'viewer' },
-  { method: 'GET', path: '/api/harm', minRole: 'viewer' },
-  { method: 'GET', path: '/api/announcements', minRole: 'viewer' },
-  { method: 'GET', path: '/api/milestones', minRole: 'viewer' },
-  { method: 'POST', path: '/api/milestones', minRole: 'operator' },
-  { method: 'POST', path: '/api/milestones/:id', minRole: 'operator' },
-  { method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator' },
-  { method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/suspend', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/role', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator' },
-  { method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/entitlements/:id/revoke', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/payments/:id/reconcile', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator' },
-  { method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator' },
-  { method: 'POST', path: '/api/challenge/prizes/:id/fulfil', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator' },
-  { method: 'POST', path: '/api/support/report-problem', minRole: 'operator' },
-  { method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'operator' },
-  { method: 'POST', path: '/api/support/:id/send', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/abuse-rules/:name/apply', minRole: 'operator' },
-  { method: 'POST', path: '/api/abuse-rules/:name', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/harm/controls', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator' },
-  { method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/trinity/usage', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/analytics/clarity-project', minRole: 'admin', stepUp: true },
+  { method: 'GET', path: '/api/notifications', minRole: 'viewer', permission: 'notifications:view' },
+  { method: 'POST', path: '/api/notifications/route', minRole: 'operator', permission: 'notifications:operate' },
+  { method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator', permission: 'notifications:operate' },
+  { method: 'POST', path: '/api/notifications/channels/:channel', minRole: 'admin', stepUp: true, permission: 'notifications:administer' },
+  { method: 'GET', path: '/api/access', minRole: 'viewer', permission: 'access:view' },
+  { method: 'POST', path: '/api/access/elevations', minRole: 'admin', stepUp: true, permission: 'access:administer' },
+  { method: 'POST', path: '/api/access/assignments', minRole: 'owner', permission: 'access:administer' },
+  { method: 'POST', path: '/api/access/assignments/revoke', minRole: 'owner', permission: 'access:administer' },
+  { method: 'GET', path: '/api/access/misuse-matrix', minRole: 'viewer', permission: 'access:view' },
+  { method: 'GET', path: '/api/challenge', minRole: 'viewer', permission: 'challenge:view' },
+  { method: 'GET', path: '/api/code-hub', minRole: 'viewer', permission: 'codehub:view' },
+  { method: 'GET', path: '/api/support', minRole: 'viewer', permission: 'support:view' },
+  { method: 'GET', path: '/api/openapi', minRole: 'admin', permission: 'access:view' },
+  { method: 'GET', path: '/api/costs', minRole: 'admin', permission: 'costs:view' },
+  { method: 'GET', path: '/api/trinity', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/analytics', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/kill-switches', minRole: 'operator', permission: 'kill:view' },
+  { method: 'GET', path: '/api/audit', minRole: 'admin', permission: 'audit:view' },
+  { method: 'GET', path: '/api/audit/verify', minRole: 'admin', permission: 'audit:view' },
+  { method: 'GET', path: '/api/vendors', minRole: 'viewer', permission: 'vendors:view' },
+  { method: 'GET', path: '/api/feature-flags', minRole: 'viewer', permission: 'flags:view' },
+  { method: 'GET', path: '/api/abuse-rules', minRole: 'viewer', permission: 'abuse:view' },
+  { method: 'GET', path: '/api/harm', minRole: 'viewer', permission: 'harm:view' },
+  { method: 'GET', path: '/api/announcements', minRole: 'viewer', permission: 'announcements:view' },
+  { method: 'GET', path: '/api/milestones', minRole: 'viewer', permission: 'milestones:view' },
+  { method: 'POST', path: '/api/milestones', minRole: 'operator', permission: 'milestones:operate' },
+  { method: 'POST', path: '/api/milestones/:id', minRole: 'operator', permission: 'milestones:operate' },
+  { method: 'POST', path: '/api/local-placeholder/queue-item', minRole: 'operator', permission: 'operations:operate' },
+  { method: 'POST', path: '/api/kill-switches/:name', minRole: 'admin', stepUp: true, permission: 'kill:administer' },
+  { method: 'POST', path: '/api/feature-flags/:name', minRole: 'admin', stepUp: true, permission: 'flags:administer' },
+  { method: 'POST', path: '/api/users/:id/tier', minRole: 'admin', stepUp: true, permission: 'users:administer' },
+  { method: 'POST', path: '/api/users/:id/suspend', minRole: 'admin', stepUp: true, permission: 'users:administer' },
+  { method: 'POST', path: '/api/users/:id/role', minRole: 'admin', stepUp: true, permission: 'users:administer' },
+  { method: 'POST', path: '/api/users/:id/beta-cohort', minRole: 'admin', stepUp: true, permission: 'users:administer' },
+  { method: 'POST', path: '/api/users/:id/founding-badge', minRole: 'admin', stepUp: true, permission: 'users:administer' },
+  { method: 'POST', path: '/api/users/:id/beta-consent', minRole: 'operator', permission: 'users:operate' },
+  { method: 'POST', path: '/api/entitlements/grant', minRole: 'admin', stepUp: true, permission: 'entitlements:administer' },
+  { method: 'POST', path: '/api/entitlements/:id/extend', minRole: 'admin', stepUp: true, permission: 'entitlements:administer' },
+  { method: 'POST', path: '/api/entitlements/:id/revoke', minRole: 'admin', stepUp: true, permission: 'entitlements:administer' },
+  { method: 'POST', path: '/api/payments/:id/reconcile', minRole: 'admin', stepUp: true, permission: 'payments:administer' },
+  { method: 'POST', path: '/api/payments/:id/refund', minRole: 'admin', stepUp: true, permission: 'payments:administer' },
+  { method: 'POST', path: '/api/board-runs/incidents/:id/acknowledge', minRole: 'operator', permission: 'board:operate' },
+  { method: 'POST', path: '/api/challenge/moderation/:id', minRole: 'operator', permission: 'challenge:operate' },
+  { method: 'POST', path: '/api/challenge/prizes/:id/fulfil', minRole: 'admin', stepUp: true, permission: 'challenge:administer' },
+  { method: 'POST', path: '/api/code-hub/moderation/:id', minRole: 'operator', permission: 'codehub:operate' },
+  { method: 'POST', path: '/api/support/report-problem', minRole: 'support', permission: 'support:operate' },
+  { method: 'POST', path: '/api/support/:id/draft-prepare', minRole: 'support', permission: 'support:operate' },
+  { method: 'POST', path: '/api/support/:id/send', minRole: 'support', stepUp: true, permission: 'support:administer' },
+  { method: 'POST', path: '/api/support/:id/draft-approve', minRole: 'support', stepUp: true, permission: 'support:administer' },
+  { method: 'POST', path: '/api/support/:id/draft-reject', minRole: 'support', stepUp: true, permission: 'support:administer' },
+  { method: 'POST', path: '/api/abuse-rules/:name/apply', minRole: 'operator', permission: 'abuse:operate' },
+  { method: 'POST', path: '/api/abuse-rules/:name', minRole: 'admin', stepUp: true, permission: 'abuse:administer' },
+  { method: 'POST', path: '/api/harm/controls', minRole: 'admin', stepUp: true, permission: 'harm:administer' },
+  { method: 'POST', path: '/api/harm/self-exclusions', minRole: 'operator', permission: 'harm:operate' },
+  { method: 'POST', path: '/api/harm/self-exclusions/:id/reverse', minRole: 'admin', stepUp: true, permission: 'harm:administer' },
+  { method: 'POST', path: '/api/announcements', minRole: 'admin', stepUp: true, permission: 'announcements:administer' },
+  { method: 'POST', path: '/api/costs/feed', minRole: 'admin', stepUp: true, permission: 'costs:administer' },
+  { method: 'POST', path: '/api/trinity/chat-route', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
+  { method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
+  { method: 'POST', path: '/api/trinity/usage', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
+  { method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
+  { method: 'POST', path: '/api/analytics/clarity-project', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
 ].map((r) => Object.freeze(r)));
 
 
@@ -725,19 +725,129 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
   // restart. A corrupt file refuses to open: the app fails closed at boot.
+  const auditPath = env.ADMIN_AUDIT_LOG_PATH
+    || (env.GOAT_ADMIN_STATE_DIR ? join(env.GOAT_ADMIN_STATE_DIR, 'audit.jsonl') : null);
   const auditLog = auditStore
-    ?? (env.ADMIN_AUDIT_LOG_PATH
-      ? createFileAuditStore(env.ADMIN_AUDIT_LOG_PATH)
-      : createMemoryAuditStore());
+    ?? (auditPath ? createFileAuditStore(auditPath) : createMemoryAuditStore());
+  // Audit retention is append only. Entries are retained at least
+  // this long, deletion is disabled in this surface, and any later
+  // archive step must export and verify the chain before a file is
+  // rotated. A memory store is named honestly, never as durable.
+  const auditRetention = Object.freeze({
+    retainDays: Number(env.ADMIN_AUDIT_RETENTION_DAYS) > 0
+      ? Number(env.ADMIN_AUDIT_RETENTION_DAYS) : 365,
+    deletion: 'disabled',
+    store: auditLog.kind,
+    durable: auditLog.kind !== 'memory',
+    archiveRule: 'export_and_verify_chain_before_rotation',
+  });
   // Read-only view for existing consumers of state.audit. The store stays
   // the single source of truth; there is no second copy to drift.
   Object.defineProperty(state, 'audit', { get: () => auditLog.entries() });
+
+  // Durable access state. Grants, denied attempts, restriction
+  // toggles, export records, the notification registry, alerts,
+  // receipts, dead letters and the quiet queue survive restart in
+  // one access file beside the audit log. A corrupt file fails
+  // closed: grants read empty, mutations are refused by the gate,
+  // and health names the store. Nothing silently resets.
+  const accessPath = env.ADMIN_ACCESS_PATH
+    || (env.GOAT_ADMIN_STATE_DIR ? join(env.GOAT_ADMIN_STATE_DIR, 'access.json') : null);
+  let accessStatus = accessPath ? 'durable' : 'memory';
+  let accessGrants = [];
+  let deniedAttempts = [];
+  let exportRecords = [];
+  let godModeRestrictions = defaultRestrictions();
+  let notificationRegistry = defaultToolRegistry();
+  let notificationInitialState = null;
+  let notificationRouter = null;
+  if (accessPath && existsSync(accessPath)) {
+    try {
+      const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
+      const valid = saved && saved.version === 1
+        && Array.isArray(saved.grants) && Array.isArray(saved.deniedAttempts)
+        && Array.isArray(saved.exportRecords)
+        && saved.restrictions && typeof saved.restrictions === 'object'
+        && saved.notification && typeof saved.notification === 'object';
+      if (!valid) accessStatus = 'corrupt';
+      else {
+        accessGrants = saved.grants;
+        deniedAttempts = saved.deniedAttempts;
+        exportRecords = saved.exportRecords;
+        godModeRestrictions = { ...defaultRestrictions(), ...saved.restrictions };
+        notificationRegistry = saved.notification.registry || defaultToolRegistry();
+        notificationInitialState = saved.notification;
+      }
+    } catch { accessStatus = 'corrupt'; }
+  }
+  // Seed assignments join the same store. Trinity and Analytics
+  // seed permission maps are owner assignments for rehearsal, with
+  // expiry and recertification, never a role stand-in.
+  const seedGrant = (subject, permission) => {
+    if (accessGrants.some((g) => (g.subject || g.requester) === subject
+      && g.permission === permission && !g.revokedAt)) return;
+    accessGrants.push({ id: `seed-${subject}-${permission}`, subject,
+      permission, grantedBy: 'local-owner', approver: 'local-owner',
+      reason: 'Seed owner assignment for local rehearsal.',
+      grantedAt: now().toISOString(),
+      expiresAt: new Date(now().getTime() + 30 * 86400000).toISOString(),
+      recertifyBy: new Date(now().getTime() + 30 * 86400000).toISOString(),
+      revokedAt: null, seededLocal: true });
+  };
+  for (const grant of Array.isArray(seed.accessGrants) ? seed.accessGrants : []) {
+    if (grant?.subject && grant?.permission) {
+      accessGrants.push({ grantedAt: now().toISOString(),
+        expiresAt: new Date(now().getTime() + 30 * 86400000).toISOString(),
+        recertifyBy: new Date(now().getTime() + 30 * 86400000).toISOString(),
+        revokedAt: null, ...structuredClone(grant) });
+    }
+  }
+  for (const [subject, permissions] of Object.entries(seed.trinityPermissions || {})) {
+    for (const permission of permissions || []) seedGrant(subject, permission);
+  }
+  for (const [subject, permissions] of Object.entries(seed.analyticsPermissions || {})) {
+    for (const permission of permissions || []) seedGrant(subject, permission);
+  }
+  if (seed.restrictions && typeof seed.restrictions === 'object') {
+    for (const [name, value] of Object.entries(seed.restrictions)) {
+      if (godModeRestrictions[name]) {
+        godModeRestrictions[name] = { ...godModeRestrictions[name],
+          ...(typeof value === 'boolean' ? { enabled: value } : value) };
+      }
+    }
+  }
+  const persistAccess = () => {
+    if (!accessPath) return;
+    if (accessStatus === 'corrupt') throw new Error('access store is corrupt');
+    mkdirSync(dirname(accessPath), { recursive: true, mode: 0o700 });
+    const routerState = notificationRouter ? notificationRouter.state()
+      : notificationInitialState;
+    const payload = JSON.stringify({ version: 1,
+      updatedAt: now().toISOString(), grants: accessGrants,
+      deniedAttempts: deniedAttempts.slice(-500), exportRecords,
+      restrictions: godModeRestrictions,
+      notification: { registry: notificationRegistry,
+        alerts: routerState?.alerts || [], receipts: routerState?.receipts || [],
+        deadLetters: routerState?.deadLetters || [],
+        quietQueue: routerState?.quietQueue || [] } }, null, 2);
+    const tmp = `${accessPath}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${payload}\n`, { mode: 0o600 });
+    renameSync(tmp, accessPath);
+  };
+  const liveGrantPermissions = (subject) => accessGrants
+    .filter((g) => (g.subject || g.requester) === subject && !g.revokedAt
+      && (!g.expiresAt || Date.parse(g.expiresAt) > now().getTime())
+      && !g.suspendedAt
+      && !(g.recertifyBy && Date.parse(g.recertifyBy) <= now().getTime()
+        && !(g.recertifiedAt
+          && Date.parse(g.recertifiedAt) > now().getTime() - 30 * 86400000)))
+    .map((g) => g.permission);
+  const accountPermissions = (account) => [...new Set([
+    ...(ROLE_PERMISSIONS[account.role] || []),
+    ...liveGrantPermissions(account.id)])];
   // Trinity dashboard switch and Token Pass allowance monitoring. The
-  // local placeholder admin account stands in for the owner until real
-  // auth claims arrive at deploy, so the owner is unfettered here. A
-  // seed permission assignment for an account turns that account into
-  // an assigned admin instead, which is how assignable admin access is
-  // rehearsed locally. Usage arrives through the seed ledger or the
+  // owner is unfettered here. Every other account needs an owner
+  // assignment in the access store. Admin alone never stands in. Usage arrives through the seed ledger or the
   // usage route behind mocked transport. Nothing is bought and no key
   // is captured in this module.
   if (!savedTrinityChatRoute
@@ -759,8 +869,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     allowance: seed.trinityAllowance ?? {},
     usage: seed.trinityUsage ?? [],
     modelVersions: seed.trinityModelVersions ?? [],
-    sectionMembers: seed.trinitySectionMembers
-      ?? [{ id: 'local-admin', role: 'owner', sections: ['trinity'] }],
+    sectionMembers: () => seed.trinitySectionMembers
+      ?? Object.values(ACCOUNTS).filter((account) =>
+        isOwner(account.role)
+        || liveGrantPermissions(account.id)
+          .some((permission) => permission.startsWith('trinity.')))
+        .map((account) => ({ id: account.id, role: account.role,
+          sections: ['trinity'] })),
     persistRoute: (route) => {
       if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
       const before = savedTrinityChatRoute;
@@ -782,32 +897,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   });
   savedTrinityChatRoute = trinityDashboard.chatRoute();
   savedTrinityTokenPassTier = trinityDashboard.tokenPassTier();
-  const trinityActor = (session) => {
-    const assigned = seed.trinityPermissions?.[session.account.id];
-    if (Array.isArray(assigned)) {
-      return { id: session.account.id, role: 'admin', permissions: assigned };
-    }
-    if (session.account.role === 'admin') {
-      return { id: session.account.id, role: 'owner', permissions: [] };
-    }
-    return { id: session.account.id, role: session.account.role, permissions: [] };
-  };
-  // One Analytics tab with two sub-tabs. The local placeholder admin
-  // account stands in for the owner until real auth claims arrive at
-  // deploy, so the owner is unfettered on both sub-tabs. A seed
-  // permission assignment for an account turns that account into an
-  // assigned admin instead, which is how separate counting access and
-  // recording access are rehearsed locally.
-  const analyticsActor = (session) => {
-    const assigned = seed.analyticsPermissions?.[session.account.id];
-    if (Array.isArray(assigned)) {
-      return { id: session.account.id, role: 'admin', permissions: assigned };
-    }
-    if (session.account.role === 'admin') {
-      return { id: session.account.id, role: 'owner', permissions: [] };
-    }
-    return { id: session.account.id, role: session.account.role, permissions: [] };
-  };
+  // No admin owner stand-in. The actor keeps the session role and
+  // carries only owner assigned grants from the access store.
+  const trinityActor = (session) => ({
+    id: session.account.id, role: session.account.role,
+    permissions: liveGrantPermissions(session.account.id),
+  });
+  // One Analytics tab with two sub-tabs. The owner is unfettered
+  // on both. Every other account needs separate owner assignments
+  // for counting and recording access.
+  const analyticsActor = (session) => ({
+    id: session.account.id, role: session.account.role,
+    permissions: liveGrantPermissions(session.account.id),
+  });
   const sessions = new Map();
   let boardHistoryCache = null;
   const boardHistory = () => {
@@ -930,7 +1032,35 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       throw new Error('admin password hash file is malformed: boot refused, fix or remove the hash file and restart');
     }
   }
-  let setupRequired = !password && !passwordHash;
+  // Per account credentials. Hashes and TOTP secrets arrive only
+  // through secure configuration, keyed by username. A configured
+  // per account hash replaces the shared secret for that account,
+  // so one shared password can no longer select every role. The
+  // shared plaintext form stays a named local test blocker. The
+  // shared hash form is the owner credential only. MFA enrolment
+  // itself is a secure capture step for the account holder; an
+  // unenrolled account reads as a blocker, never as enrolled.
+  const parseSecretMap = (value, label) => {
+    if (!value) return {};
+    try {
+      const parsed = JSON.parse(value);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('shape');
+      return parsed;
+    } catch { throw new Error(`${label} is malformed: boot refused`); }
+  };
+  const accountPasswordHashes = Object.fromEntries(Object.entries(
+    parseSecretMap(env.ADMIN_UI_ACCOUNT_PASSWORD_HASHES,
+      'ADMIN_UI_ACCOUNT_PASSWORD_HASHES')).map(([username, hash]) => {
+      const parsed = parsePasswordHash(hash);
+      if (!parsed) throw new Error('ADMIN_UI_ACCOUNT_PASSWORD_HASHES holds a malformed hash: boot refused');
+      return [username.trim().toLowerCase(), parsed];
+    }));
+  const accountTotpSecrets = Object.fromEntries(Object.entries(
+    parseSecretMap(env.ADMIN_UI_ACCOUNT_TOTP_SECRETS,
+      'ADMIN_UI_ACCOUNT_TOTP_SECRETS'))
+    .map(([username, secret]) => [username.trim().toLowerCase(), String(secret)]));
+  let setupRequired = !password && !passwordHash
+    && !Object.keys(accountPasswordHashes).length;
   const buildId = String(env.GOAT_BUILD_ID || env.GIT_SHA || '').trim() || 'local-unversioned';
 
   const json = (res, code, body) => {
@@ -971,19 +1101,65 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     if (touch) s.lastSeenAt = at;
     return s;
   };
-  const sameSecret = (given) => {
-    if (setupRequired) return false;
-    if (passwordHash) {
-      const derived = passwordHash.kind === 'pbkdf2'
-        ? pbkdf2Sync(String(given || ''), passwordHash.salt,
-          passwordHash.iterations, passwordHash.hash.length, 'sha256')
-        : scryptSync(String(given || ''), passwordHash.salt,
-          passwordHash.hash.length, { N: passwordHash.N, r: passwordHash.r, p: passwordHash.p });
-      return timingSafeEqual(derived, passwordHash.hash);
+  const verifyHash = (parsed, given) => {
+    const derived = parsed.kind === 'pbkdf2'
+      ? pbkdf2Sync(String(given || ''), parsed.salt,
+        parsed.iterations, parsed.hash.length, 'sha256')
+      : scryptSync(String(given || ''), parsed.salt,
+        parsed.hash.length, { N: parsed.N, r: parsed.r, p: parsed.p });
+    return timingSafeEqual(derived, parsed.hash);
+  };
+  const verifyTotp = (secret, code, at = now().getTime()) => {
+    const given = String(code || '').trim();
+    if (!/^\d{6}$/.test(given)) return false;
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = '';
+    for (const ch of String(secret).replace(/=+$/, '').toUpperCase()) {
+      const value = alphabet.indexOf(ch);
+      if (value < 0) return false;
+      bits += value.toString(2).padStart(5, '0');
     }
-    const a = Buffer.from(String(given || ''));
-    const b = Buffer.from(password);
-    return a.length === b.length && timingSafeEqual(a, b);
+    const key = Buffer.from((bits.match(/.{8}/g) || [])
+      .map((byte) => parseInt(byte, 2)));
+    if (!key.length) return false;
+    for (const drift of [-1, 0, 1]) {
+      const counter = Buffer.alloc(8);
+      counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000) + drift));
+      const digest = createHmac('sha1', key).update(counter).digest();
+      const offset = digest[digest.length - 1] & 15;
+      const expected = String((digest.readUInt32BE(offset) & 0x7fffffff)
+        % 1000000).padStart(6, '0');
+      if (timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return true;
+    }
+    return false;
+  };
+  const credentialStatus = (account) => ({
+    mode: accountPasswordHashes[account.username]
+      ? 'per_account_password'
+      : passwordHash
+        ? (isOwner(account.role) ? 'owner_password_hash' : 'not_enrolled_blocker')
+        : 'shared_local_password_blocker',
+    mfa: accountTotpSecrets[account.username]
+      ? 'totp_enrolled' : 'not_enrolled_blocker',
+    blocker: accountPasswordHashes[account.username]
+      && accountTotpSecrets[account.username] ? null
+      : 'per_account_credential_and_mfa_enrolment_required',
+  });
+  const verifyAccountSecret = (account, given, totp) => {
+    if (setupRequired || !account) return false;
+    const ownHash = accountPasswordHashes[account.username];
+    let passwordOk = false;
+    if (ownHash) passwordOk = verifyHash(ownHash, given);
+    else if (passwordHash) {
+      passwordOk = isOwner(account.role) && verifyHash(passwordHash, given);
+    } else if (password) {
+      const a = Buffer.from(String(given || ''));
+      const b = Buffer.from(password);
+      passwordOk = a.length === b.length && timingSafeEqual(a, b);
+    }
+    if (!passwordOk) return false;
+    const secret = accountTotpSecrets[account.username];
+    return !secret || verifyTotp(secret, totp);
   };
   // Append-only and hash chained. There is no update or delete path, and
   // entries are frozen before they are stored or returned.
@@ -1016,18 +1192,54 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ? 'Session ended at its eight hour limit'
       : 'Session ended after thirty idle minutes',
   );
-  let godModeRestrictions = defaultRestrictions();
-  // Notification router and access grants. Channel tools are
-  // injected at deploy through Model Context Protocol with Secure
-  // Vault credentials. Until a channel is wired, routing records
-  // dead letters by name and never pretends delivery.
-  let notificationRegistry = defaultToolRegistry();
+  // Notification router. Channel tools are injected at deploy
+  // through Model Context Protocol with Secure Vault credentials.
+  // Until Slack is wired, routing records dead letters by name
+  // and never pretends delivery. Restored alerts, receipts, dead
+  // letters and quiet queue rows join the same router.
   const notificationTools = env.notificationTools || {};
-  let notificationRouter = createNotificationRouter({
+  notificationRouter = createNotificationRouter({
     registry: notificationRegistry, tools: notificationTools,
+    initialState: notificationInitialState,
     now: () => now().getTime() });
-  const accessGrants = [];
-  const deniedAttempts = [];
+  // Sound allowlist is derived on the server from known accounts,
+  // role permissions, live grants and sound preference. A caller
+  // supplied recipient list is never trusted.
+  const soundAllowlist = (section) => Object.values(ACCOUNTS)
+    .filter((account) => {
+      const preference = seed.soundPreferences?.[account.id] || {};
+      if (preference.enabled === false) return false;
+      const sections = preference.sections || accountPermissions(account)
+        .filter((permission) => permission.endsWith(':view'))
+        .map((permission) => permission.split(':')[0]);
+      return isOwner(account.role) || sections.includes(section)
+        || accountPermissions(account).includes(`${section}:view`);
+    })
+    .map((account) => ({ id: account.id, role: account.role,
+      grants: accessGrants.filter((g) =>
+        (g.subject || g.requester) === account.id),
+      soundSections: seed.soundPreferences?.[account.id]?.sections
+        || [section] }));
+  const sweepNotifications = async () => {
+    if (!effectiveRestrictions(godModeRestrictions, now().getTime())
+      .alert_routing.enabled) return { released: [], escalated: [] };
+    const released = await notificationRouter.releaseQuietQueue();
+    const escalated = await notificationRouter.escalateOverdue();
+    if (released.released.length || escalated.escalated.length) {
+      try { persistAccess(); } catch { /* health names corrupt store */ }
+    }
+    return { released: released.released, escalated: escalated.escalated };
+  };
+  const alertDeniedAttempt = (session, permission) => {
+    const section = String(permission || 'access').split(':')[0];
+    if (!effectiveRestrictions(godModeRestrictions, now().getTime())
+      .alert_routing.enabled) return;
+    notificationRouter.route({ severity: 'degraded_quality',
+      source: 'access-denied', section,
+      soundUsers: soundAllowlist(section) })
+      .then(() => { try { persistAccess(); } catch { /* named in health */ } })
+      .catch(() => {});
+  };
   // Herdr manages every worker and reviewer session from the
   // dedicated agents section. The client talks to the local
   // Herdr command line program with argument arrays and no
@@ -1052,50 +1264,117 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // non-owner mutation needs a non-empty reason and writes an audit
   // entry. The owner bypasses role, permission, step-up, and reason
   // gates, and the audit entry still records the owner action.
-  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true, permission = null } = {}) {
+  const routeFor = (req) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    return ROUTES.find((route) => route.method === req.method
+      && route.path.split('/').length === pathname.split('/').length
+      && route.path.split('/').every((part, i) =>
+        part.startsWith(':') || part === pathname.split('/')[i])) || null;
+  };
+  function gate(req, res, { minRole = 'viewer', stepUp = false, reason = null, mutation = false, touch = true, permission = null, purpose = null, caseReference = null } = {}) {
     const session = sessionFor(req, { touch });
     if (!session) { fail(res, 401, 'auth_required', { hint: 'Sign in with a local placeholder account.' }); return null; }
     const owner = isOwner(session.account.role);
+    const route = routeFor(req);
+    // Every route in the manifest declares a permission, and the
+    // gate derives it from the manifest when a handler does not
+    // name one. A handler cannot forget its way past the check.
+    const neededPermission = permission || route?.permission || null;
+    const recordDenied = (need, error) => {
+      deniedAttempts.push({ at: now().toISOString(),
+        actor: session.account.id, role: session.account.role,
+        need, permission: neededPermission, error });
+      try { persistAccess(); } catch { /* health names corrupt store */ }
+      try {
+        audit(session, 'access.denied', neededPermission || need,
+          'Denied attempt recorded and alerted', { need, error });
+      } catch { /* corrupt audit store is named by mutation gate */ }
+      alertDeniedAttempt(session, neededPermission || 'access:view');
+    };
     if (!owner && RANK[session.account.role] < RANK[minRole]) {
-      deniedAttempts.push({ at: now().toISOString(), actor: session.account.id,
-        role: session.account.role, need: minRole, permission });
-      audit(session, 'access.denied', permission || minRole,
-        'Denied attempt recorded and alerted', { need: minRole });
+      recordDenied(minRole, 'role_too_low');
       fail(res, 403, 'forbidden', { need: minRole, have: session.account.role });
       return null;
     }
-    if (!owner && permission) {
-      const [section, action] = permission.split(':');
+    if (!owner && neededPermission) {
+      const [section, action] = neededPermission.split(':');
       const check = checkPermission({ role: session.account.role,
         grants: accessGrants.filter((g) => (g.subject || g.requester) === session.account.id),
-        section, action, purpose: 'security_incident',
-        caseReference: 'dashboard', steppedUpAt: session.steppedUpAt,
-        now: now().getTime() });
+        section, action, purpose, caseReference,
+        steppedUpAt: session.steppedUpAt, now: now().getTime() });
       if (!check.ok) {
-        deniedAttempts.push({ at: now().toISOString(), actor: session.account.id,
-          role: session.account.role, need: permission, permission });
-        audit(session, 'access.denied', permission,
-          'Denied attempt recorded and alerted', { error: check.error });
-        fail(res, 403, 'forbidden', { need: permission, have: session.account.role });
+        recordDenied(neededPermission, check.error);
+        fail(res, 403, check.error === 'step_up_required'
+          ? 'step_up_required' : 'forbidden',
+        { need: neededPermission, have: session.account.role,
+          permissionError: check.error });
         return null;
       }
     }
     if (!owner && stepUp && (!session.steppedUpAt || now().getTime() - session.steppedUpAt > STEP_UP_WINDOW_MS)) {
-      fail(res, 403, 'step_up_required', { hint: 'Confirm the local placeholder password again, then retry within 5 minutes. Real MFA plugs in at deploy.' });
+      fail(res, 403, 'step_up_required', { hint: 'Confirm your own account password and enrolled MFA code again, then retry within 5 minutes.' });
       return null;
     }
     if (!owner && mutation && !writtenReason(reason)) {
       fail(res, 422, 'reason_required', { hint: 'Every privileged action needs a written reason. It is stored in the audit log.' });
       return null;
     }
+    if (mutation && accessStatus === 'corrupt') {
+      fail(res, 503, 'access_store_corrupt', { hint: 'Access store failed verification. Mutations are blocked until it is repaired.' });
+      return null;
+    }
     // Fail closed before any state changes: a corrupt or tampered audit
     // log blocks mutations, so no privileged action runs unaudited.
-    if (mutation && !auditLog.verify().ok) {
+    let auditOk = true;
+    try { auditOk = auditLog.verify().ok; } catch { auditOk = false; }
+    if (mutation && !auditOk) {
       fail(res, 503, 'audit_store_corrupt', { hint: 'Audit log failed verification. Mutations are blocked until it is repaired.' });
       return null;
     }
+    // Every human data view is audited before fields are shown.
+    // The heartbeat has no manifest route and never audits a tick.
+    if (req.method === 'GET' && route && !req._godModeViewAudited) {
+      req._godModeViewAudited = true;
+      try {
+        audit(session, 'route.view', route.path,
+          'Viewed admin section with identity hidden unless owner',
+          { permission: neededPermission,
+            identityHidden: !owner });
+      } catch {
+        fail(res, 503, 'audit_store_corrupt', { hint: 'Audit log failed verification. Views are blocked until it is repaired.' });
+        return null;
+      }
+    }
     return session;
   }
+  // Identity masking on the server. Non-owner payloads mask direct
+  // identifiers and email or phone patterns inside text, whatever
+  // the client does. The owner sees the record, audited. An
+  // identity visibility toggle never unmasks a list view, because
+  // list views carry no purpose and case reference.
+  const IDENTITY_KEYS = new Set(['email', 'displayName', 'legalName',
+    'fullName', 'name', 'phone', 'phoneNumber', 'whatsapp', 'address',
+    'dateOfBirth', 'dob', 'nationalId', 'bvn', 'nin']);
+  const maskText = (value) => String(value)
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, 'hidden@example.invalid')
+    .replace(/\+?\d[\d\s-]{8,}\d/g, 'hidden');
+  const maskIdentity = (value, session) => {
+    if (isOwner(session?.account?.role)) return value;
+    if (Array.isArray(value)) return value.map((item) => maskIdentity(item, session));
+    if (!value || typeof value !== 'object') return value;
+    const TEXT_KEYS = new Set(['title', 'text', 'draft', 'summary',
+      'message', 'body', 'note']);
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key, IDENTITY_KEYS.has(key) && item !== null && item !== undefined
+        ? 'hidden'
+        : TEXT_KEYS.has(key) && typeof item === 'string'
+          ? maskText(item) : maskIdentity(item, session)]));
+  };
+  const publicAlert = (alert) => {
+    if (!alert || typeof alert !== 'object') return alert;
+    const { soundUsers, detail, ...rest } = alert;
+    return { ...rest, title: fixedAlertTitle(alert.severity), detail: null };
+  };
 
   const find = (listName, id) => state[listName].find((x) => x.id === id);
 
@@ -1240,7 +1519,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       thread.queueStatus = ['draft_prepared', 'draft_approved', 'draft_rejected']
         .includes(item.status) ? item.status : null;
       thread.staffDraft = item.draft || null;
+      thread.approvedBy = item.approvedBy || null;
       thread.approvedByRole = item.approvedByRole || null;
+      thread.preparedBy = item.preparedBy || null;
       thread.updatedAt = now().toISOString();
       writeSupportStore(store.data);
     };
@@ -1528,7 +1809,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
           subscriberData: Boolean(records && (records.joined || records.billingJoined)),
           accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
-          recordsStore: recordsStatus,
+          recordsStore: recordsStatus, accessStore: accessStatus,
+          auditStore: auditRetention,
           buildId, counts: counts(),
         });
       }
@@ -1562,7 +1844,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           reason: 'First-run setup: admin password hash stored, setup locked',
           detail: {},
         });
-        return json(res, 201, { ok: true, setupComplete: true, note: 'Sign in as admin with the password you just set. The same password is the step-up confirmation.' });
+        return json(res, 201, { ok: true, setupComplete: true, note: 'Sign in as owner with the password you just set. Other accounts need their own per account credential and MFA enrolment through secure capture.' });
       }
 
       if (path === '/api/auth/login' && req.method === 'POST') {
@@ -1587,7 +1869,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           });
         }
         const account = ACCOUNTS[String(body.username || '').trim().toLowerCase()];
-        if (!account || !sameSecret(body.password)) {
+        if (!account || !verifyAccountSecret(account, body.password, body.totp)) {
           recordLockoutFailure(loginFailures, ip);
           auditAuth('auth.login_failed', account, body.username, 'Failed sign-in attempt');
           return fail(res, 401, 'invalid_credentials');
@@ -1618,7 +1900,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         sessions.set(token, {
           account, expiresAt: at + SESSION_TTL_MS, steppedUpAt: null, lastSeenAt: at,
         });
-        return json(res, 200, { ok: true, token, account, mode: 'local placeholder login', note: 'Real auth provider and MFA plug in at deploy.' });
+        return json(res, 200, { ok: true, token, account, credential: credentialStatus(account), mode: 'local per account login', note: credentialStatus(account).blocker ? 'Per account credential or MFA enrolment is still a secure capture blocker for this account.' : 'Per account password and TOTP verified.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') {
         const token = bearer(req);
@@ -1661,7 +1943,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             hint: `Too many failed confirmations for this account. Wait ${retryMinutesAfterBody} minute${retryMinutesAfterBody === 1 ? '' : 's'} and retry.`,
           });
         }
-        if (!sameSecret(body.password)) {
+        if (!verifyAccountSecret(session.account, body.password, body.totp)) {
           recordLockoutFailure(stepUpFailures, session.account.id);
           // A failed confirmation is audited like a failed sign-in,
           // so guessing at the password is visible in the log. The
@@ -1689,10 +1971,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/auth/me' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
-        return json(res, 200, { ok: true, account: session.account, steppedUp: Boolean(session.steppedUpAt && now().getTime() - session.steppedUpAt <= STEP_UP_WINDOW_MS) });
+        return json(res, 200, { ok: true, account: session.account, credential: credentialStatus(session.account), steppedUp: Boolean(session.steppedUpAt && now().getTime() - session.steppedUpAt <= STEP_UP_WINDOW_MS) });
       }
       if (path === '/api/auth/step-up' && req.method === 'POST') {
-        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'support', permission: 'support:operate' }); if (!session) return;
         const stepUpRetryMinutes = lockoutRetryMinutes(stepUpFailures, session.account.id);
         if (stepUpRetryMinutes > 0) {
           return fail(res, 429, 'step_up_locked', {
@@ -1710,7 +1992,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             hint: `Too many failed step-up confirmations for this account. Wait ${stepUpRetryMinutesAfterBody} minute${stepUpRetryMinutesAfterBody === 1 ? '' : 's'} and retry.`,
           });
         }
-        if (!sameSecret(body.password)) {
+        if (!verifyAccountSecret(session.account, body.password, body.totp)) {
           recordLockoutFailure(stepUpFailures, session.account.id);
           // A failed confirmation is audited like a failed sign-in,
           // so guessing at the password is visible in the log. The
@@ -1722,7 +2004,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         clearLockoutFailures(stepUpFailures, session.account.id);
         session.steppedUpAt = now().getTime();
         audit(session, 'auth.step_up', session.account.id, 'Step-up confirmation for privileged actions');
-        return json(res, 200, { ok: true, steppedUp: true, windowMinutes: 5, note: 'Placeholder step-up. Real MFA plugs in at deploy.' });
+        return json(res, 200, { ok: true, steppedUp: true, windowMinutes: 5, note: credentialStatus(session.account).mfa === 'totp_enrolled' ? 'Password and TOTP step-up verified.' : 'Password step-up verified. MFA enrolment is still a secure capture blocker.', credential: credentialStatus(session.account) });
       }
 
       if (path === '/api/heartbeat' && req.method === 'GET') {
@@ -1788,7 +2070,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
           note: records.note, tiers: TIERS,
-          users, consentRecords: mergedConsentRecords(records),
+          users: maskIdentity(users, session), identityHidden: !isOwner(session.account.role), consentRecords: maskIdentity(mergedConsentRecords(records), session),
           betaCohort: {
             target: records.betaCohort.target,
             founding: users.filter((u) => u.betaCohort === 'founding').length,
@@ -1802,7 +2084,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         catch { return fail(res, 503, 'account_store_corrupt'); }
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
-          note: records.note, entitlements: mergedEntitlements(records),
+          note: records.note, entitlements: maskIdentity(mergedEntitlements(records), session), identityHidden: !isOwner(session.account.role),
         });
       }
       if (path === '/api/payments' && req.method === 'GET') {
@@ -1821,11 +2103,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           .length;
         return json(res, 200, {
           ok: true, joined: records.joined, billingJoined: records.billingJoined,
-          note: records.note, payments,
+          note: records.note, payments: maskIdentity(payments, session), identityHidden: !isOwner(session.account.role),
           reconciliation: {
             total: payments.length, byStatus,
             mismatches: payments.filter((p) => p.reconciled === false).length + unattachedMismatches,
-            mismatchQueue: records.mismatchQueue,
+            mismatchQueue: maskIdentity(records.mismatchQueue, session),
             rule: 'Entitlement only by signed webhook. A paid checkout with no mismatch reason is reconciled. A pending or underpaid checkout is awaiting the provider. The reconciliation poller plugs in with the payment vendors at deploy.',
           },
         });
@@ -1970,8 +2252,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, { ok: true, assignment });
       }
       if (path === '/api/operations/personal-record' && req.method === 'POST') {
-        const session = gate(req, res, { minRole: 'operator', permission: 'operations:operate' }); if (!session) return;
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'support', permission: 'support:operate',
+          purpose: body.purpose, caseReference: body.caseReference }); if (!session) return;
         const result = openPersonalRecord({ purpose: body.purpose,
           caseReference: body.caseReference, restrictions: godModeRestrictions,
           actorRole: session.account.role, audience: body.audience || null,
@@ -1991,7 +2274,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/operations/export' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'admin', stepUp: true,
-          permission: 'operations:export', reason: body.reason, mutation: true }); if (!session) return;
+          permission: 'operations:export', reason: body.reason, mutation: true,
+          purpose: body.purpose, caseReference: body.caseReference }); if (!session) return;
+        const approverKnown = Object.values(ACCOUNTS)
+          .some((account) => account.id === body.secondApprover);
+        if (!isOwner(session.account.role) && !approverKnown) {
+          audit(session, 'operations.export_refused', 'export', body.reason,
+            { result: 'second_approver_unknown' });
+          return fail(res, 422, 'second_approver_unknown');
+        }
         const result = requestExport({ purpose: body.purpose,
           caseReference: body.caseReference, secondApprover: body.secondApprover,
           actor: session.account.id, actorRole: session.account.role,
@@ -2002,7 +2293,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           : 'operations.export_refused', 'export', body.reason,
           { purpose: body.purpose || null, result: result.ok ? 'approved' : result.error });
         if (!result.ok) return fail(res, 422, result.error);
-        return json(res, 200, { ok: true, ...result });
+        const exportRecord = { id: `export-${Date.now()}-${exportRecords.length + 1}`,
+          actor: session.account.id, secondApprover: body.secondApprover || null,
+          purpose: body.purpose || null, caseReference: body.caseReference || null,
+          recipient: body.recipient || null, expiresAt: body.expiresAt || null,
+          retention: body.retention || null,
+          state: 'approved_not_sent', createdAt: now().toISOString(),
+          deletionState: 'retained_until_expiry_then_delete' };
+        exportRecords.push(exportRecord);
+        try { persistAccess(); } catch {
+          exportRecords.pop();
+          return fail(res, 503, 'access_store_unavailable');
+        }
+        return json(res, 200, { ok: true, ...result, exportRecord });
       }
       const restrictionMatch = path.match(/^\/api\/operations\/restrictions\/([a-z_-]+)$/);
       if (restrictionMatch && req.method === 'POST') {
@@ -2019,7 +2322,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           : 'operations.restriction_refused', restrictionMatch[1], body.reason,
           { enabled: Boolean(body.enabled), result: result.ok ? 'changed' : result.error });
         if (!result.ok) return fail(res, 400, result.error);
+        const beforeRestrictions = godModeRestrictions;
         godModeRestrictions = result.state;
+        try { persistAccess(); } catch {
+          godModeRestrictions = beforeRestrictions;
+          return fail(res, 503, 'access_store_unavailable');
+        }
         return json(res, 200, { ok: true,
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
       }
@@ -2065,12 +2373,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const result = await dispatchRepairViaHerdr(body, {
           client: herdrClient, cwd: env.HERDR_WORKSPACE_CWD || null,
           now: now().getTime(),
-          notify: async (note) => notificationRouter.route({
-            severity: note.severity, source: 'herdr-agents',
-            title: 'Repair dispatched', section: 'agents',
-            soundUsers: [{ id: session.account.id,
-              role: session.account.role, soundSections: ['agents'] }],
-          }),
+          notify: async (note) => {
+            const routed = await notificationRouter.route({
+              severity: note.severity, source: 'herdr-agents',
+              section: 'agents', soundUsers: soundAllowlist('agents') });
+            try { persistAccess(); } catch { /* named in health */ }
+            return routed;
+          },
         });
         agentDispatchBoard.unshift({
           trigger: body.trigger || null,
@@ -2140,11 +2449,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/notifications' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'notifications:view' }); if (!session) return;
+        await sweepNotifications();
         audit(session, 'notifications.view', 'notification-router',
           'Viewed notification router', {});
         return json(res, 200, { ok: true,
           ...notificationAccessSummary(notificationRouter.state()),
-          alertsList: notificationRouter.state().alerts,
+          alertsList: notificationRouter.state().alerts.map(publicAlert),
+          quietQueue: notificationRouter.state().quietQueue,
           deadLetterList: notificationRouter.state().deadLetters });
       }
       if (path === '/api/notifications/route' && req.method === 'POST') {
@@ -2152,12 +2463,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res, { minRole: 'operator',
           permission: 'notifications:operate', reason: body.reason,
           mutation: true }); if (!session) return;
-        const result = await notificationRouter.route(body);
+        if (!effectiveRestrictions(godModeRestrictions, now().getTime())
+          .alert_routing.enabled) {
+          audit(session, 'notifications.refused', 'alert-routing', body.reason,
+            { result: 'alert_routing_disabled' });
+          return fail(res, 422, 'alert_routing_disabled');
+        }
+        await sweepNotifications();
+        const section = typeof body.section === 'string' ? body.section : null;
+        const result = await notificationRouter.route({
+          severity: body.severity, source: body.source, section,
+          soundUsers: section ? soundAllowlist(section) : [] });
+        try { persistAccess(); } catch {
+          return fail(res, 503, 'access_store_unavailable');
+        }
         audit(session, result.ok ? 'notifications.routed' : 'notifications.refused',
           String(body.source || 'notifications'), body.reason,
-          { severity: body.severity, deduplicated: result.deduplicated === true,
+          { severity: body.severity, title: fixedAlertTitle(body.severity),
+            deduplicated: result.deduplicated === true,
             receipts: (result.receipts || []).map((r) => r.channel + ':' + r.state) });
-        return json(res, result.ok ? 200 : 422, result);
+        return json(res, result.ok ? 200 : 422,
+          { ...result, alert: publicAlert(result.alert) });
       }
       const ackMatch = path.match(/^\/api\/notifications\/([a-z0-9-]+)\/acknowledge$/);
       if (ackMatch && req.method === 'POST') {
@@ -2166,9 +2492,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           permission: 'notifications:operate', reason: body.reason,
           mutation: true }); if (!session) return;
         const result = notificationRouter.acknowledge(ackMatch[1], session.account.id);
+        if (result.ok) { try { persistAccess(); } catch {
+          return fail(res, 503, 'access_store_unavailable'); } }
         audit(session, result.ok ? 'notifications.acknowledged' : 'notifications.ack_refused',
           ackMatch[1], body.reason, {});
-        return json(res, result.ok ? 200 : 422, result);
+        return json(res, result.ok ? 200 : 422,
+          { ...result, alert: publicAlert(result.alert) });
       }
       const channelMatch = path.match(/^\/api\/notifications\/channels\/([a-z_]+)$/);
       if (channelMatch && req.method === 'POST') {
@@ -2183,7 +2512,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const prior = notificationRouter.state();
           notificationRouter = createNotificationRouter({
             registry: notificationRegistry, tools: notificationTools,
-            now: () => now().getTime() });
+            initialState: prior, now: () => now().getTime() });
+          try { persistAccess(); } catch {
+            return fail(res, 503, 'access_store_unavailable'); }
           audit(session, 'notifications.channel_registered', channelMatch[1],
             body.reason, { state: notificationRegistry[channelMatch[1]].state,
               priorAlerts: prior.alerts.length });
@@ -2197,35 +2528,82 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
       if (path === '/api/access' && req.method === 'GET') {
         const session = gate(req, res, { permission: 'access:view' }); if (!session) return;
+        await sweepNotifications();
         audit(session, 'access.view', 'access-console',
           'Viewed role based access control console', {});
         return json(res, 200, { ok: true,
           ...notificationAccessSummary(notificationRouter.state()),
           grants: recertificationState(accessGrants, now().getTime()),
-          deniedAttempts: deniedAttempts.slice(-50) });
+          deniedAttempts: deniedAttempts.slice(-50),
+          exportRecords, alerts: notificationRouter.state().alerts.length,
+          quietQueue: notificationRouter.state().quietQueue,
+          accessStore: accessStatus, auditRetention,
+          accounts: Object.values(ACCOUNTS).map((account) => ({
+            id: account.id, username: account.username, role: account.role,
+            permissions: accountPermissions(account),
+            credential: credentialStatus(account) })) });
       }
       if (path === '/api/access/elevations' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'admin', stepUp: true,
           permission: 'access:administer', reason: body.reason,
           mutation: true }); if (!session) return;
-        const result = requestElevation({ ...body,
-          now: now().getTime() });
-        if (result.ok) accessGrants.push(result.grant);
+        // Requester, approver and existing permissions derive from
+        // the session and the access store. Caller supplied
+        // requester, approver and permission lists are ignored. A
+        // non-owner approver needs access administer and cannot
+        // approve their own elevation. The owner approves others.
+        const subjectId = String(body.subject || body.requester || '');
+        const subject = Object.values(ACCOUNTS)
+          .find((account) => account.id === subjectId);
+        let result;
+        if (!subject) result = { ok: false, error: 'subject_unknown' };
+        else if (subject.id === session.account.id) {
+          result = { ok: false, error: 'elevation_approval_required' };
+        } else if (isOwner(subject.role)) {
+          result = { ok: false, error: 'owner_elevation_not_needed' };
+        } else {
+          result = requestElevation({ requester: subject.id,
+            requesterPermissions: accountPermissions(subject),
+            permission: body.permission, reason: body.reason,
+            approver: session.account.id, hours: body.hours ?? 8,
+            now: now().getTime() });
+        }
+        if (result.ok) {
+          accessGrants.push(result.grant);
+          try { persistAccess(); } catch {
+            accessGrants.pop();
+            return fail(res, 503, 'access_store_unavailable');
+          }
+        }
         audit(session, result.ok ? 'access.elevation_granted' : 'access.elevation_refused',
           String(body.permission || 'access'), body.reason,
-          { error: result.error || null });
+          { subject: subjectId || null, approver: session.account.id,
+            error: result.error || null });
         return json(res, result.ok ? 200 : 422, result);
       }
       if (path === '/api/access/assignments' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'owner',
           reason: body.reason, mutation: true }); if (!session) return;
-        const result = assignPermission({ actor: session.account.id,
-          actorRole: session.account.role, subject: body.subject,
-          permission: body.permission, reason: body.reason,
-          days: body.days ?? 30, now: now().getTime() });
-        if (result.ok) accessGrants.push(result.grant);
+        const subject = Object.values(ACCOUNTS)
+          .find((account) => account.id === body.subject);
+        const result = !subject
+          ? { ok: false, error: 'subject_unknown' }
+          : isOwner(subject.role)
+            ? { ok: false, error: 'owner_assignment_not_needed' }
+            : assignPermission({ actor: session.account.id,
+              actorRole: session.account.role, subject: body.subject,
+              permission: body.permission, reason: body.reason,
+              days: body.days ?? 30, now: now().getTime(),
+              existingPermissions: accountPermissions(subject) });
+        if (result.ok) {
+          accessGrants.push(result.grant);
+          try { persistAccess(); } catch {
+            accessGrants.pop();
+            return fail(res, 503, 'access_store_unavailable');
+          }
+        }
         audit(session, result.ok ? 'access.assignment_granted'
           : 'access.assignment_refused', String(body.subject || 'access'),
           body.reason, { permission: body.permission || null,
@@ -2245,7 +2623,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           : revokePermission({ actor: session.account.id,
             actorRole: session.account.role, grant: accessGrants[index],
             now: now().getTime() });
-        if (result.ok) accessGrants[index] = result.grant;
+        if (result.ok) {
+          const beforeGrant = accessGrants[index];
+          accessGrants[index] = result.grant;
+          try { persistAccess(); } catch {
+            accessGrants[index] = beforeGrant;
+            return fail(res, 503, 'access_store_unavailable');
+          }
+        }
         audit(session, result.ok ? 'access.assignment_revoked'
           : 'access.assignment_revoke_refused',
           String(body.subject || 'access'), body.reason,
@@ -2272,7 +2657,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real Challenge entries from the public app store, with legs and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real Challenge entries are not in this queue.',
-          queue: [...real, ...state.challengeQueue], prizes: state.prizes, recordsStore: recordsStatus,
+          queue: maskIdentity([...real, ...state.challengeQueue], session), prizes: maskIdentity(state.prizes, session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
         });
       }
       if (path === '/api/code-hub' && req.method === 'GET') {
@@ -2285,7 +2670,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real shared codes from the public app store, with report and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real shared codes are not in this queue.',
-          queue: [...real, ...state.codeHubQueue], recordsStore: recordsStatus,
+          queue: maskIdentity([...real, ...state.codeHubQueue], session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
         });
       }
       if (path === '/api/support' && req.method === 'GET') {
@@ -2298,7 +2683,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           note: supportStorePath
             ? 'Real user threads from the shared local store, plus any local placeholder items.'
             : emptyNote,
-          queue: [...real, ...state.supportQueue], recordsStore: recordsStatus,
+          queue: maskIdentity([...real, ...state.supportQueue], session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
           rule: supportStorePath
             ? 'Operators prepare drafts. Only the Owner approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the Owner approves, and sending stays queued-not-sent.',
@@ -2322,13 +2707,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         });
       }
       if (path === '/api/trinity' && req.method === 'GET') {
-        const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'admin', permission: 'agents:view' }); if (!session) return;
         const view = trinityDashboard.view(trinityActor(session));
         if (!view.ok) return fail(res, 403, view.error, { need: view.need });
         return json(res, 200, { ...view, controlsStore: controlsStatus });
       }
       if (path === '/api/analytics' && req.method === 'GET') {
-        const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'admin', permission: 'vendors:view' }); if (!session) return;
         const actor = analyticsActor(session);
         const view = analyticsForActor(actor, {
           env, clarityProjectId: savedClarityProjectId,
@@ -2359,7 +2744,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, {
           ok: true, entries: [...entries].reverse(), total: all.length,
           filters: { actor, reference, action }, chain: auditLog.verify(),
-          store: auditLog.kind,
+          store: auditLog.kind, retention: auditRetention,
           note: 'Append-only and hash chained. No update or delete route exists.',
         });
       }
@@ -2367,7 +2752,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res, { minRole: 'admin' }); if (!session) return;
         const chain = auditLog.verify();
         return json(res, chain.ok ? 200 : 503,
-          { ...chain, entries: chain.ok ? chain.entries : null, store: auditLog.kind });
+          { ...chain, entries: chain.ok ? chain.entries : null, store: auditLog.kind, retention: auditRetention });
       }
       if (path === '/api/vendors' && req.method === 'GET') {
         const session = gate(req, res); if (!session) return;
@@ -2408,7 +2793,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ok: true, controlsStore: controlsStatus, recordsStore: recordsStatus,
           accountStore: records ? 'joined' : 'corrupt_or_unjoined',
           controls: state.harmControls,
-          selfExclusions: records ? mergedSelfExclusions(records) : state.selfExclusions.map(exclusionView),
+          selfExclusions: maskIdentity(records ? mergedSelfExclusions(records) : state.selfExclusions.map(exclusionView), session), identityHidden: !isOwner(session.account.role),
           rule: 'Lower-variance first, Lottery behind an explicit tap gate, cooling-off before higher-variance play. A self-exclusion cannot be reversed early by support or admin.',
           note: records
             ? 'Self-exclusions started in the public app join this list read only. The public app stores no end date for them, so no end date is shown or invented.'
@@ -2554,7 +2939,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, switch: { name: seg[2], engaged: body.engaged }, auditId: entry.id });
         }
         if (seg[1] === 'trinity' && seg[2] === 'chat-route' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'operations:administer' }); if (!session) return;
           const result = trinityDashboard.setChatRoute(trinityActor(session), body.route, reason);
           if (!result.ok) {
             const code = result.error === 'forbidden' ? 403
@@ -2568,7 +2953,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, before: result.before, chatRoute: result.chatRoute, boardReserveProtected: true, auditId: result.auditId });
         }
         if (seg[1] === 'trinity' && seg[2] === 'token-pass-tier' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'operations:administer' }); if (!session) return;
           const result = trinityDashboard.setTokenPassTier(trinityActor(session), body.tier, reason);
           if (!result.ok) {
             const code = result.error === 'forbidden' ? 403
@@ -2582,7 +2967,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, before: result.before, tokenPassTier: result.tokenPassTier, buysNothing: true, auditId: result.auditId });
         }
         if (seg[1] === 'trinity' && seg[2] === 'model-pin' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'operations:administer' }); if (!session) return;
           const result = trinityDashboard.pinModel(trinityActor(session), {
             route: body.route, model: body.model,
             expiresAt: body.expiresAt, reason,
@@ -2594,7 +2979,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, route: result.route, model: result.model, expiresAt: result.expiresAt, auditId: result.auditId, modelVersions: trinityDashboard.modelVersionsView() });
         }
         if (seg[1] === 'trinity' && seg[2] === 'usage' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'operations:administer' }); if (!session) return;
           const recorded = trinityDashboard.recordUsage(
             body.event && typeof body.event === 'object' ? body.event : body);
           if (!recorded.ok) return fail(res, 422, recorded.error);
@@ -2607,7 +2992,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, event: recorded.event, alerts: recorded.alerts, allowance: trinityDashboard.allowanceView(), auditId: entry.id });
         }
         if (seg[1] === 'analytics' && seg[2] === 'clarity-project' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'operations:administer' }); if (!session) return;
           const actor = analyticsActor(session);
           if (!canUseAnalytics(actor, CLARITY_CONFIGURE_PERMISSION)) {
             audit(session, 'analytics.clarity_configure_denied', 'clarity-project', reason, {});
@@ -2674,7 +3059,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const before = user.tier; user.tier = body.tier;
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.tier_change', user.id, reason, { before, after: body.tier });
-          return json(res, 200, { ok: true, user, auditId: entry.id });
+          return json(res, 200, { ok: true, user: maskIdentity(user, session), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'suspend') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -2683,7 +3068,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           user.status = body.suspended ? 'suspended' : 'active';
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.suspend_toggle', user.id, reason, { status: user.status });
-          return json(res, 200, { ok: true, user, auditId: entry.id });
+          return json(res, 200, { ok: true, user: maskIdentity(user, session), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'role') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -2703,7 +3088,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           const before = user.role ?? null; user.role = body.role;
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.role_change', user.id, reason, { before, after: body.role });
-          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+          return json(res, 200, { ok: true, user: maskIdentity(userView(user), session), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-cohort') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -2715,7 +3100,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (body.cohort === 'founding') user.foundingBadge = true;
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.beta_cohort', user.id, reason, { before, after: user.betaCohort });
-          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+          return json(res, 200, { ok: true, user: maskIdentity(userView(user), session), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'founding-badge') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -2725,7 +3110,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           user.foundingBadge = body.granted;
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'user.founding_badge', user.id, reason, { granted: body.granted });
-          return json(res, 200, { ok: true, user: userView(user), auditId: entry.id });
+          return json(res, 200, { ok: true, user: maskIdentity(userView(user), session), auditId: entry.id });
         }
         if (seg[1] === 'users' && seg[2] && seg[3] === 'beta-consent') {
           const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
@@ -2764,7 +3149,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           state.entitlements.push(entitlement);
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'entitlement.grant', entitlement.id, reason, { userId: user.id, tier: body.tier, days: body.days });
-          return json(res, 201, { ok: true, entitlement, auditId: entry.id });
+          return json(res, 201, { ok: true, entitlement: maskIdentity(entitlement, session), auditId: entry.id });
         }
         if (seg[1] === 'entitlements' && seg[2] && seg[3] === 'extend') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -2926,7 +3311,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
             if (!commitQueues(res, snapshot)) return;
             const entry = audit(session, action, item.id, reason, { decision: body.decision });
-            return json(res, 200, { ok: true, item, auditId: entry.id });
+            return json(res, 200, { ok: true, item: maskIdentity(item, session), auditId: entry.id });
           }
         }
         if (seg[1] === 'challenge' && seg[2] === 'prizes' && seg[3] && seg[4] === 'fulfil') {
@@ -2943,10 +3328,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           prize.status = 'fulfilled'; prize.fulfilledBy = session.account.id; prize.fulfilledAt = now().toISOString();
           if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'challenge.prize_fulfil', prize.id, reason, {});
-          return json(res, 200, { ok: true, prize, auditId: entry.id });
+          return json(res, 200, { ok: true, prize: maskIdentity(prize, session), auditId: entry.id });
         }
         if (seg[1] === 'support' && seg[2] === 'report-problem' && !seg[3]) {
-          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'support', mutation: true, reason, permission: 'support:operate' }); if (!session) return;
           if (!SUPPORT_TAGS.includes(body.tag)) return fail(res, 422, 'unknown_tag', { tags: SUPPORT_TAGS });
           if (!String(body.summary ?? '').trim()) return fail(res, 422, 'summary_required');
           const item = {
@@ -2958,14 +3343,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           state.supportQueue.push(item);
           if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.report_problem', item.id, reason, { tag: body.tag });
-          return json(res, 201, { ok: true, item, auditId: entry.id });
+          return json(res, 201, { ok: true, item: maskIdentity(item, session), auditId: entry.id });
         }
-        // Support drafts: operators prepare, only the owner role (admin,
-        // stepped up) approves or rejects. Send delivers into the real
-        // user thread when joined; placeholder items stay
-        // queued-not-sent. There is no auto-send path.
+        // Support drafts: support and operators prepare. Only the
+        // owner, or an account the owner assigned support administer
+        // who did not prepare the draft, approves or rejects. Admin
+        // alone is not the owner. Send delivers into the real user
+        // thread when joined; placeholder items stay queued not
+        // sent. There is no auto-send path.
         if (seg[1] === 'support' && seg[2] && seg[3] === 'draft-prepare') {
-          const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'support', mutation: true, reason, permission: 'support:operate' }); if (!session) return;
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
           const { item } = resolved;
           if (!['pending', 'draft_rejected'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
@@ -2977,12 +3364,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           resolved.persist();
           if (!resolved.thread && !commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.draft_prepared', item.id, reason, { sent: false });
-          return json(res, 200, { ok: true, item, sent: false, auditId: entry.id });
+          return json(res, 200, { ok: true, item: maskIdentity(item, session), sent: false, auditId: entry.id });
         }
         if (seg[1] === 'support' && seg[2] && (seg[3] === 'draft-approve' || seg[3] === 'draft-reject')) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'support', stepUp: true, mutation: true, reason, permission: 'support:administer' }); if (!session) return;
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
           const { item } = resolved;
+          if (!isOwner(session.account.role)
+            && item.preparedBy === session.account.id) {
+            audit(session, 'support.approval_separation_denied', item.id, reason,
+              { preparedBy: item.preparedBy });
+            return fail(res, 403, 'support_approval_separation');
+          }
           if (!['pending', 'draft_prepared'].includes(item.status)) return fail(res, 409, 'already_decided', { status: item.status });
           const snapshot = snapshotQueues();
           if (typeof body.editedDraft === 'string' && body.editedDraft.trim()) item.draft = body.editedDraft.trim().slice(0, 2000);
@@ -2993,17 +3386,37 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           }
           item.status = seg[3] === 'draft-approve' ? 'draft_approved' : 'draft_rejected';
           item.decidedBy = session.account.id; item.decidedAt = now().toISOString();
+          item.approvedBy = seg[3] === 'draft-approve' ? session.account.id : null;
           item.approvedByRole = seg[3] === 'draft-approve' ? session.account.role : null;
           resolved.persist();
           if (!resolved.thread && !commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.draft_decision', item.id, reason, { decision: item.status, sent: false });
-          return json(res, 200, { ok: true, item, sent: false, note: resolved.thread ? 'Owner decision recorded. Send delivers the reply into the user thread.' : 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
+          return json(res, 200, { ok: true, item: maskIdentity(item, session), sent: false, note: resolved.thread ? 'Owner decision recorded. Send delivers the reply into the user thread.' : 'Owner decision recorded locally. Sending plugs in with the support channel at deploy.', auditId: entry.id });
         }
         if (seg[1] === 'support' && seg[2] && seg[3] === 'send') {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'support', stepUp: true, mutation: true, reason, permission: 'support:administer' }); if (!session) return;
           const resolved = resolveSupportItem(res, seg[2]); if (!resolved) return;
           const { item, thread } = resolved;
-          if (item.status !== 'draft_approved' || item.approvedByRole !== 'admin') {
+          if (!isOwner(session.account.role)
+            && !effectiveRestrictions(godModeRestrictions, now().getTime())
+              .external_sharing.enabled) {
+            audit(session, 'support.send_denied', item.id, reason,
+              { why: 'external_sharing_disabled' });
+            return fail(res, 403, 'external_sharing_disabled');
+          }
+          if (!isOwner(session.account.role)
+            && item.preparedBy === session.account.id) {
+            audit(session, 'support.send_denied', item.id, reason,
+              { why: 'support_approval_separation' });
+            return fail(res, 403, 'support_approval_separation');
+          }
+          const approverAccount = Object.values(ACCOUNTS)
+            .find((account) => account.id === item.approvedBy);
+          const approvalValid = item.approvedByRole === OWNER_ROLE
+            || (approverAccount
+              && accountPermissions(approverAccount)
+                .includes('support:administer'));
+          if (item.status !== 'draft_approved' || !approvalValid) {
             audit(session, 'support.send_denied', item.id, reason, { status: item.status, why: 'owner_approval_required' });
             return fail(res, 409, 'owner_approval_required', { status: item.status });
           }
@@ -3014,12 +3427,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             thread.messages = thread.messages || [];
             thread.messages.push({ from: 'support', text: item.draft.trim(), at });
             thread.status = 'answered';
-            item.status = 'answered'; item.draft = null; item.approvedByRole = null;
+            item.status = 'answered'; item.draft = null; item.approvedBy = null; item.approvedByRole = null;
             item.messages = thread.messages;
             resolved.persist();
             const entry = audit(session, 'support.reply_sent', item.id, reason,
               { sent: true, delivered: 'in_app_thread', reference: thread.reference });
-            return json(res, 200, { ok: true, item, sent: true, delivered: 'in_app_thread',
+            return json(res, 200, { ok: true, item: maskIdentity(item, session), sent: true, delivered: 'in_app_thread',
               note: `Reply delivered into the user thread ${thread.reference}. Email stays gated on the domain.`, auditId: entry.id });
           }
           const snapshot = snapshotQueues();
@@ -3027,7 +3440,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           item.queuedAt = now().toISOString();
           if (!commitQueues(res, snapshot)) return;
           const entry = audit(session, 'support.queued_not_sent', item.id, reason, { sent: false });
-          return json(res, 200, { ok: true, item, sent: false, note: 'Queued, not sent. This placeholder item has no user thread. Real inboxes are gated on the domain.', auditId: entry.id });
+          return json(res, 200, { ok: true, item: maskIdentity(item, session), sent: false, note: 'Queued, not sent. This placeholder item has no user thread. Real inboxes are gated on the domain.', auditId: entry.id });
         }
         if (seg[1] === 'abuse-rules' && seg[2] && seg[3] === 'apply') {
           const rule = state.abuseRules.find((r) => r.id === seg[2]);
@@ -3051,7 +3464,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (rule.action === 'warn') user.warnings = (user.warnings ?? 0) + 1;
           if (!commitLocalAccounts(res, snapshot)) return;
           const entry = audit(session, 'abuse.action', user.id, reason, { rule: rule.id, action: rule.action, observed: body.observed, threshold: rule.threshold });
-          return json(res, 200, { ok: true, rule, user: userView(user), auditId: entry.id });
+          return json(res, 200, { ok: true, rule, user: maskIdentity(userView(user), session), auditId: entry.id });
         }
         if (seg[1] === 'abuse-rules' && seg[2] && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -3105,7 +3518,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           state.selfExclusions.push(exclusion);
           if (!commitRecords(res, () => { state.selfExclusions.pop(); state.seq -= 1; })) return;
           const entry = audit(session, 'harm.self_exclusion_start', exclusion.id, reason, { userId: user.id, endsAt: exclusion.endsAt });
-          return json(res, 201, { ok: true, exclusion, auditId: entry.id });
+          return json(res, 201, { ok: true, exclusion: maskIdentity(exclusion, session), auditId: entry.id });
         }
         if (seg[1] === 'harm' && seg[2] === 'self-exclusions' && seg[3] && seg[4] === 'reverse') {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -3129,7 +3542,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             else exclusion.reversedAt = beforeExclusion.reversedAt;
           })) return;
           const entry = audit(session, 'harm.self_exclusion_reverse', exclusion.id, reason, { userId: exclusion.userId });
-          return json(res, 200, { ok: true, exclusion, auditId: entry.id });
+          return json(res, 200, { ok: true, exclusion: maskIdentity(exclusion, session), auditId: entry.id });
         }
         if (seg[1] === 'costs' && seg[2] === 'feed' && !seg[3]) {
           const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
@@ -3145,7 +3558,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return json(res, 200, { ok: true, ...report, auditId: entry.id });
         }
         if (seg[1] === 'announcements' && !seg[2]) {
-          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason }); if (!session) return;
+          const session = gate(req, res, { minRole: 'admin', stepUp: true, mutation: true, reason, permission: 'announcements:administer' }); if (!session) return;
+          if (!isOwner(session.account.role)
+            && !effectiveRestrictions(godModeRestrictions, now().getTime())
+              .external_sharing.enabled) {
+            audit(session, 'announcement.publish_denied', 'announcements', reason,
+              { why: 'external_sharing_disabled' });
+            return fail(res, 403, 'external_sharing_disabled');
+          }
           if (!String(body.title ?? '').trim() || !String(body.text ?? '').trim()) return fail(res, 422, 'title_and_text_required');
           const announcement = {
             id: `ann-${++state.seq}`, title: String(body.title).trim().slice(0, 200),

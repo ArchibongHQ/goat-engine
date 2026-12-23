@@ -96,7 +96,7 @@ const FORBIDDEN_PAYLOAD_KEYS = ['subscriber', 'subscriberId', 'userId',
   'email', 'phoneNumber', 'slipCode', 'code', 'pick', 'selection',
   'odds', 'identity'];
 export function lockScreenPayload(alert) {
-  const safe = { severity: alert.severity, title: String(alert.title || 'GOAT alert').slice(0, 80),
+  const safe = { severity: alert.severity, title: fixedAlertTitle(alert.severity),
     summary: 'Open the operations console for detail.',
     alertId: alert.id, at: alert.at };
   for (const key of FORBIDDEN_PAYLOAD_KEYS) delete safe[key];
@@ -110,6 +110,30 @@ export function inQuietHours(now = Date.now()) {
 const dedupeKey = (alert) => createHash('sha256')
   .update([alert.severity, alert.source, alert.section || '', alert.title]
     .join('|')).digest('hex').slice(0, 16);
+// Alert titles are fixed server words by severity. A caller title or
+// detail never reaches Slack, sound, a lock screen or the audit
+// summary, so identity, a slip code or a pick cannot ride an alert.
+export const ALERT_TITLES = Object.freeze({
+  board_blocking: 'Board blocking alert',
+  money_or_account: 'Money or account alert',
+  data_corrupting: 'Data integrity alert',
+  degraded_quality: 'Degraded quality alert',
+  cosmetic: 'Cosmetic alert',
+});
+export const fixedAlertTitle = (severity) => ALERT_TITLES[severity] || 'Operations alert';
+const safeSource = (source) => {
+  const value = String(source || 'operations').trim().toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+  return value || 'operations';
+};
+function quietReleaseAt(at) {
+  // Next 06:00 West Africa Time. WAT is UTC plus one, no daylight shift.
+  const wat = new Date(at + 3600000);
+  const releaseWat = Date.UTC(wat.getUTCFullYear(), wat.getUTCMonth(),
+    wat.getUTCDate(), 6, 0, 0);
+  const release = releaseWat - 3600000;
+  return release > at ? release : release + 86400000;
+}
 // Section aliases in ordinary words. An accounts notification is
 // the users section in the permission catalogue.
 export const SECTION_ALIASES = Object.freeze({
@@ -141,13 +165,18 @@ export function soundEligibleUsers(section, users = [], now = Date.now()) {
 // Every attempt writes a receipt or a dead letter record, and the
 // caller writes the audit trail entry from the returned record.
 export function createNotificationRouter({ registry = defaultToolRegistry(),
-  tools = {}, now = () => Date.now() } = {}) {
-  const alerts = new Map();
-  const receipts = [];
-  const deadLetters = [];
-  let seq = 0;
-  async function route({ severity, source, title, detail = null,
-    section = null, soundUsers = [] }) {
+  tools = {}, now = () => Date.now(), initialState = null } = {}) {
+  const alerts = new Map((initialState?.alerts || [])
+    .filter((a) => a && a.id).map((a) => [a.id, { ...a }]));
+  const receipts = [...(initialState?.receipts || [])];
+  const deadLetters = [...(initialState?.deadLetters || [])];
+  const quietQueue = [...(initialState?.quietQueue || [])];
+  let seq = [...alerts.keys()].reduce((max, id) =>
+    Math.max(max, Number(String(id).replace('alert-', '')) || 0), 0);
+  async function route({ severity, source, section = null,
+    soundUsers = [], force = false, existingAlert = null }) {
+    const title = fixedAlertTitle(severity);
+    source = safeSource(source);
     if (!SEVERITIES.includes(severity)) return { ok: false, error: 'unknown_severity' };
     const at = now();
     const canonical = canonicalSection(section);
@@ -158,9 +187,14 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       existing.occurrences += 1;
       return { ok: true, deduplicated: true, alert: existing, receipts: [] };
     }
+    if (existingAlert) {
+      const alert = existingAlert;
+      alert.quietReleaseAt = null;
+      return deliver(alert, at, false);
+    }
     seq += 1;
-    const alert = { id: `alert-${seq}`, severity, source: String(source || 'unknown'),
-      title: String(title || 'GOAT alert').slice(0, 120), detail,
+    const alert = { id: `alert-${seq}`, severity, source,
+      title, detail: null,
       at: new Date(at).toISOString(), createdMs: at, dedupeKey: key,
       occurrences: 1, section: canonical || null,
       soundUsers: Array.isArray(soundUsers) ? soundUsers : [],
@@ -168,7 +202,15 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
       ackDeadlineAt: new Date(at + ACK_DEADLINE_MINUTES[severity] * 60000).toISOString(),
       escalations: 0 };
     alerts.set(alert.id, alert);
-    const quiet = severity !== 'board_blocking' && inQuietHours(at);
+    return deliver(alert, at, !force && severity !== 'board_blocking'
+      && inQuietHours(at));
+  }
+  async function deliver(alert, at, quiet) {
+    const severity = alert.severity;
+    if (quiet) {
+      alert.quietReleaseAt = new Date(quietReleaseAt(at)).toISOString();
+      quietQueue.push({ alertId: alert.id, releaseAt: alert.quietReleaseAt });
+    }
     // Slack only, even if a caller injected tools or a hand built
     // registry for another channel. Inactive channels are never
     // called, so a stale wiring cannot resurrect them.
@@ -236,6 +278,19 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     }
     return { ok: true, deduplicated: false, quietHoursHeld: quiet, alert, receipts: sent };
   }
+  async function releaseQuietQueue() {
+    const at = now();
+    const due = quietQueue.filter((q) => Date.parse(q.releaseAt) <= at);
+    const released = [];
+    for (const item of due) {
+      const alert = alerts.get(item.alertId);
+      quietQueue.splice(quietQueue.indexOf(item), 1);
+      if (!alert || alert.acknowledgedAt) continue;
+      await deliver(alert, at, false);
+      released.push(alert.id);
+    }
+    return { ok: true, released, queued: quietQueue.length };
+  }
   function acknowledge(id, actor) {
     const alert = alerts.get(id);
     if (!alert) return { ok: false, error: 'alert_not_found' };
@@ -292,9 +347,9 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     }
     return { ok: true, escalated };
   }
-  return { route, acknowledge, escalateOverdue,
+  return { route, acknowledge, escalateOverdue, releaseQuietQueue,
     state: () => ({ alerts: [...alerts.values()], receipts: [...receipts],
-      deadLetters: [...deadLetters], registry }) };
+      deadLetters: [...deadLetters], quietQueue: [...quietQueue], registry }) };
 }
 
 // Role based access control for every dashboard section and
@@ -319,23 +374,38 @@ export const ROLE_PERMISSIONS = Object.freeze({
   operator: Object.freeze([...perms(['overview', 'operations', 'agents',
     'evaluations', 'notifications', 'board', 'challenge', 'codehub',
     'support', 'vendors', 'flags', 'abuse', 'harm', 'announcements',
-    'milestones'], ['view']),
+    'kill', 'users', 'milestones'], ['view']),
     ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
-      'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
-    ['operate'])]),
-  // Admin is assignable, never automatic. By default an admin
-  // holds operator level access plus access viewing, and the
-  // owner assigns every further section and action through a
-  // grant with automatic expiry and recertification.
+      'challenge', 'codehub', 'support', 'abuse', 'harm', 'users',
+      'milestones'], ['operate'])]),
+  // Admin default assignment is masked account and operations
+  // work. The owner assigns payments, support approval, access
+  // administration, export, Trinity and Analytics through grants
+  // with automatic expiry and recertification.
   admin: Object.freeze([...perms(['overview', 'operations', 'agents',
     'evaluations', 'notifications', 'board', 'challenge', 'codehub',
     'support', 'vendors', 'flags', 'abuse', 'harm', 'announcements',
+    'kill', 'costs', 'users', 'entitlements', 'audit',
     'milestones'], ['view']),
     ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
-      'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
-    ['operate']), 'access:view']),
+      'challenge', 'codehub', 'support', 'abuse', 'harm', 'announcements',
+      'users', 'entitlements', 'milestones'], ['operate']),
+    // Default admin assignment is masked account operations only.
+    // Payments, access administration, export, support approval,
+    // Trinity and Analytics stay owner assigned, never automatic.
+    // Identity stays masked on the server for every non-owner.
+    ...perms(['operations', 'agents', 'evaluations', 'notifications',
+      'challenge', 'codehub', 'flags', 'abuse', 'harm', 'announcements',
+      'kill', 'costs', 'users', 'entitlements'], ['administer']),
+    'access:view']),
   owner: Object.freeze([...PERMISSION_CATALOGUE]),
 });
+export const SPECIAL_PERMISSIONS = Object.freeze([
+  'trinity.allowance.read', 'trinity.chat-route.write',
+  'trinity.token-pass-tier.write', 'trinity.model-pin.write',
+  'analytics.umami.read', 'analytics.clarity.read',
+  'analytics.clarity.configure',
+]);
 export const OWNER_ROLE = 'owner';
 export const isOwner = (role) => role === OWNER_ROLE;
 // Separation of duties. The actor who requests an export, a role
@@ -360,9 +430,17 @@ export function checkPermission({ role, grants = [], section, action,
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
-  const liveGrants = grants.filter((g) => g.permission === permission
+  const grantRows = grants.filter((g) => g.permission === permission
     && !g.revokedAt
     && (!g.expiresAt || Date.parse(g.expiresAt) > now));
+  const suspended = grantRows.filter((g) => g.suspendedAt
+    || (g.recertifyBy && Date.parse(g.recertifyBy) <= now
+      && !(g.recertifiedAt && Date.parse(g.recertifiedAt) > now - 30 * 86400000)));
+  const liveGrants = grantRows.filter((g) => !suspended.includes(g));
+  if (!rolePerms.includes(permission) && !liveGrants.length
+    && suspended.length) {
+    return { ok: false, error: 'recertification_overdue', permission, role };
+  }
   if (!rolePerms.includes(permission) && !liveGrants.length) {
     return { ok: false, error: 'permission_denied', permission, role };
   }
@@ -393,7 +471,7 @@ export function requestElevation({ requester, requesterPermissions = [],
       return { ok: false, error: 'separation_of_duties', pair: [a, b] };
     }
   }
-  return { ok: true, grant: { permission, requester, approver, reason,
+  return { ok: true, grant: { permission, subject: requester, requester, approver, reason,
     grantedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + hours * 3600000).toISOString(),
     recertifyBy: new Date(now + 30 * 86400000).toISOString() } };
@@ -403,11 +481,18 @@ export function requestElevation({ requester, requesterPermissions = [],
 // assignment carries automatic expiry and a recertification
 // date, so assigned access never rests forever by default.
 export function assignPermission({ actor, actorRole, subject, permission,
-  reason = null, days = 30, now = Date.now() }) {
+  reason = null, days = 30, now = Date.now(), existingPermissions = [] }) {
   if (!isOwner(actorRole)) return { ok: false, error: 'owner_assignment_only' };
   if (!subject) return { ok: false, error: 'subject_required' };
-  if (!PERMISSION_CATALOGUE.includes(permission)) {
+  if (!PERMISSION_CATALOGUE.includes(permission)
+    && !SPECIAL_PERMISSIONS.includes(permission)) {
     return { ok: false, error: 'unknown_permission' };
+  }
+  for (const [a, b] of SEPARATION_OF_DUTIES) {
+    if ((permission === a && existingPermissions.includes(b))
+      || (permission === b && existingPermissions.includes(a))) {
+      return { ok: false, error: 'separation_of_duties', pair: [a, b] };
+    }
   }
   if (!(days > 0) || days > 365) return { ok: false, error: 'expiry_out_of_bounds' };
   return { ok: true, grant: { permission, subject, requester: subject,
@@ -463,7 +548,10 @@ export function attemptedMisuseMatrix() {
   // owner assignment is unexpected, because admin is assignable.
   const ownerDenied = rows.filter((r) => r.role === 'owner' && !r.allowed);
   const adminUnassigned = rows.filter((r) => r.role === 'admin'
-    && (r.action === 'administer' || r.action === 'export') && r.allowed);
+    && ((['payments', 'access']
+      .includes(r.section) && r.action !== 'view')
+      || r.action === 'export'
+      || (r.section === 'support' && r.action === 'administer')) && r.allowed);
   const unexpected = [...viewerAdminister, ...supportPayments,
     ...ownerDenied, ...adminUnassigned];
   return { ok: unexpected.length === 0,
@@ -489,6 +577,7 @@ export function notificationAccessSummary(routerState = null) {
     alerts: routerState?.alerts?.length ?? 0,
     receipts: routerState?.receipts?.length ?? 0,
     deadLetters: routerState?.deadLetters?.length ?? 0,
+    quietQueued: routerState?.quietQueue?.length ?? 0,
     sections: SECTIONS, actions: ACTIONS,
     permissionCount: PERMISSION_CATALOGUE.length,
     roles: Object.fromEntries(Object.entries(ROLE_PERMISSIONS)

@@ -139,9 +139,10 @@ function burnBy(events, key) {
     .sort((a, b) => b.units - a.units || a.name.localeCompare(b.name));
 }
 
-// The owner is unfettered. An admin may act only where the owner has
-// assigned the named permission. Every other role is refused, even if a
-// permission string is present, because assignment is an admin grant.
+// The owner is unfettered. An admin may act only where the owner
+// assigned the named permission in the assignment store. Admin
+// alone never stands in for the owner, and every other role is
+// refused even if a permission string is present.
 export function canUseTrinity(actor, permission) {
   if (!actor || typeof actor !== 'object') return false;
   if (actor.role === 'owner') return true;
@@ -382,7 +383,9 @@ export function createTrinityDashboard({
 
   function soundRecipients() {
     const recipients = new Set();
-    for (const member of Array.isArray(sectionMembers) ? sectionMembers : []) {
+    const members = typeof sectionMembers === 'function'
+      ? sectionMembers() : sectionMembers;
+    for (const member of Array.isArray(members) ? members : []) {
       if (!member || typeof member.id !== 'string' || !member.id) continue;
       if (member.role === 'owner') recipients.add(member.id);
       else if (Array.isArray(member.sections) && member.sections.includes(TRINITY_SECTION)) {
