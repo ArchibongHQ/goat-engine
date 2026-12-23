@@ -1626,7 +1626,7 @@ def _story_pick_as_candidate(story_pick, event):
 PASS_VERDICTS = ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED")
 
 
-def promote_swapped_board(run_dir, date):
+def promote_swapped_board(run_dir, date, prefix=""):
     """Promote the swapped board into verdicts.json / slips.json (B1).
 
     The Goal Verifier's swapped board lives in side files
@@ -1660,7 +1660,19 @@ def promote_swapped_board(run_dir, date):
     exposes this as --promote (after a passing run only); the regen
     driver and the daily wiring call it the same way.
     """
-    result_path = os.path.join(run_dir, "verifier_result_%s.json" % date)
+    if prefix not in ("", "early_"):
+        raise RuntimeError(
+            "promotion refused: unknown board prefix %r" % (prefix,))
+    # 23 Dec 2026 early pass: the early result is
+    # early_verifier_result_<date>.json and its board is
+    # early_verdicts.json / early_slips.json. Reading the unprefixed
+    # main result here let a stale main WITHHELD refuse a clean early
+    # PASS, so goal_verifier blocks never reached early_verdicts.json
+    # and the slip rebuild reported every leg no_goal_verifier. The
+    # prefix is the whole board identity: result, verdicts and slips
+    # are never read across prefixes.
+    result_path = os.path.join(
+        run_dir, "%sverifier_result_%s.json" % (prefix, date))
     try:
         with open(result_path, encoding="utf-8") as fh:
             result = json.load(fh)
@@ -1737,8 +1749,11 @@ def promote_swapped_board(run_dir, date):
             "promotion refused: %s does not hold a slips envelope"
             % swapped_slips_path)
 
+    verdicts_name = "%sverdicts.json" % prefix
+    slips_name = "%sslips.json" % prefix
+
     def _promoted_verdicts_envelope():
-        target = os.path.join(run_dir, "verdicts.json")
+        target = os.path.join(run_dir, verdicts_name)
         envelope = {"date": date, "verdicts": swapped_verdicts}
         try:
             with open(target, encoding="utf-8") as fh:
@@ -1769,8 +1784,8 @@ def promote_swapped_board(run_dir, date):
     # is worse than none).
     staged = {}
     try:
-        staged["verdicts.json"] = _stage_json(_promoted_verdicts_envelope())
-        staged["slips.json"] = _stage_json(swapped_slips)
+        staged[verdicts_name] = _stage_json(_promoted_verdicts_envelope())
+        staged[slips_name] = _stage_json(swapped_slips)
     except Exception as exc:
         for tmp in staged.values():
             try:
@@ -1780,7 +1795,7 @@ def promote_swapped_board(run_dir, date):
         raise RuntimeError(
             "promotion refused: could not stage swapped board (%s)" % exc)
     backed_up = []
-    for name in ("verdicts.json", "slips.json"):
+    for name in (verdicts_name, slips_name):
         target = os.path.join(run_dir, name)
         backup = os.path.join(
             run_dir, "%s.pre-verifier-%s.bak" % (name, date))
@@ -1795,15 +1810,16 @@ def promote_swapped_board(run_dir, date):
     # Backups for both files are written before either replace, so a
     # failure can never leave one file promoted and the other not.
     promoted = {}
-    for name in ("verdicts.json", "slips.json"):
+    for name in (verdicts_name, slips_name):
         target = os.path.join(run_dir, name)
         os.replace(staged[name], target)
         promoted[name] = target
-    print("goal_verifier: promoted swapped board over verdicts.json / "
-          "slips.json (backed up: %s)"
-          % (", ".join(backed_up) if backed_up else "none — no prior files"))
-    return {"verdicts": promoted["verdicts.json"],
-            "slips": promoted["slips.json"],
+    print("goal_verifier: promoted swapped board over %s / %s "
+          "(backed up: %s)"
+          % (verdicts_name, slips_name,
+             ", ".join(backed_up) if backed_up else "none — no prior files"))
+    return {"verdicts": promoted[verdicts_name],
+            "slips": promoted[slips_name],
             "backed_up": backed_up}
 
 
@@ -2995,7 +3011,10 @@ def main(argv=None):
               "(exit %s) — verdicts.json / slips.json untouched" % rc)
         return rc
     try:
-        promote_swapped_board(args["run_dir"], args["date"])
+        promote_swapped_board(
+            args["run_dir"], args["date"],
+            prefix=("early_" if os.path.basename(args["verdicts"] or "")
+                    .startswith("early_") else ""))
     except Exception as exc:
         print("goal_verifier: --promote FAILED: %s — verdicts.json / "
               "slips.json untouched" % exc)

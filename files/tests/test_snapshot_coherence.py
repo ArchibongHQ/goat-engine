@@ -172,12 +172,23 @@ class CoherencePreflightTest(unittest.TestCase):
                 "--events", os.path.join(tmp, "events.json")])
             self.assertEqual(snapshot, fresh)
             self.assertEqual(argv[argv.index("--events") + 1], fresh)
+            # The early-pass defaults are defaults too (23 Dec 2026:
+            # leaving early_events_enriched.json unrewritten D8-checked
+            # a fresh price against the stale captured payload).
+            for name in ("early_events.json",
+                         "early_events_enriched.json"):
+                argv_e, snapshot_e = engine_selfcheck.resolve_events_arg([
+                    "--date", "2026-12-14", "--run-dir", tmp,
+                    "--events", os.path.join(tmp, name)])
+                self.assertEqual(snapshot_e, fresh, name)
+                self.assertEqual(argv_e[argv_e.index("--events") + 1],
+                                 fresh)
             # An explicit non-default --events is never rewritten.
             argv2, snapshot2 = engine_selfcheck.resolve_events_arg([
                 "--date", "2026-12-14", "--run-dir", tmp,
-                "--events", os.path.join(tmp, "early_events.json")])
+                "--events", os.path.join(tmp, "operator_payload.json")])
             self.assertIsNone(snapshot2)
-            self.assertIn("early_events.json", argv2[-1])
+            self.assertIn("operator_payload.json", argv2[-1])
 
 
 class DeadLegConversionTest(unittest.TestCase):

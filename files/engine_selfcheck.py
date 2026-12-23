@@ -528,14 +528,14 @@ def verify_booked_codes(run_dir, date):
     return (not problems), problems, detail
 
 
-def _quarantine_stale_slips(run_dir):
+def _quarantine_stale_slips(run_dir, prefix=""):
     """Move slips.json aside so nothing can book a stale board."""
-    slips = os.path.join(run_dir, "slips.json")
+    slips = os.path.join(run_dir, "%sslips.json" % prefix)
     if os.path.exists(slips):
         os.replace(slips, slips + ".pre-gate-stale")
 
 
-def promote_and_gate(run_dir, date):
+def promote_and_gate(run_dir, date, prefix=""):
     """Promote the swapped board, then board-gate it (F-322).
 
     The merge-time gate runs before this self-check, so its swaps
@@ -548,7 +548,31 @@ def promote_and_gate(run_dir, date):
     slips rebuild quarantines slips.json and raises, so no caller
     can book the ungated swapped board."""
     from engine import goal_verifier as _gv
-    result = _gv.promote_swapped_board(run_dir, date)
+    result = _gv.promote_swapped_board(run_dir, date, prefix=prefix)
+    if prefix == "early_":
+        # The early board's gate + supported-only slip rebuild is
+        # merge_early.py rebuild: it re-gates early_verdicts.json
+        # (now carrying goal_verifier blocks) before writing
+        # early_slips.json. Running it here means a promoted early
+        # board can never sit with pre-verifier slips if the caller
+        # forgets the rebuild step. Fail closed on any error.
+        builder = os.path.join(HERE, "merge_early.py")
+        if not os.path.isfile(builder):
+            builder = os.path.join(run_dir, "merge_early.py")
+        env = dict(os.environ, GOAT_RUN_DIR=run_dir, GOAT_RUN_DATE=date)
+        proc = subprocess.run(
+            [sys.executable, builder, "rebuild"], cwd=run_dir, env=env,
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            _quarantine_stale_slips(run_dir, prefix)
+            raise RuntimeError(
+                "early slip rebuild after promotion failed (exit %s): "
+                "%s — early slips quarantined, board must not be booked"
+                % (proc.returncode,
+                   (proc.stdout + proc.stderr)[-1000:]))
+        print("engine_selfcheck: early board promoted and rebuilt "
+              "(supported legs only)")
+        return result
     verdicts_path = os.path.join(run_dir, "verdicts.json")
     try:
         import board_gate
@@ -653,12 +677,18 @@ def fresh_snapshot_path(run_dir, date, events_path=None):
 def resolve_events_arg(argv):
     """Point --events at the fresh snapshot when one exists.
 
-    Only the plain events.json default is rewritten; an explicit
-    --events naming anything else is the caller's choice and is
-    left alone (the coherence preflight still guards it).
-    Returns (argv, snapshot_path_or_None)."""
+    Only a default events name is rewritten: events.json for the
+    main pass, early_events.json / early_events_enriched.json for
+    the early pass (23 Dec 2026: the early default was left pointing
+    at the stale enriched payload, so a fresh-priced 1.34 was
+    D8-checked against the captured 1.32 and read as fabricated).
+    An explicit --events naming anything else is the caller's
+    choice and is left alone (the coherence preflight still guards
+    it). Returns (argv, snapshot_path_or_None)."""
     events = _arg_value(argv, "--events")
-    if not events or os.path.basename(events) != "events.json":
+    if not events or os.path.basename(events) not in (
+            "events.json", "early_events.json",
+            "early_events_enriched.json"):
         return argv, None
     snapshot = fresh_snapshot_path(
         _arg_value(argv, "--run-dir"), _arg_value(argv, "--date"),
@@ -854,7 +884,10 @@ def main(argv=None):
               "untouched" % rc)
         return rc
     try:
-        promote_and_gate(run_dir, date)
+        promote_and_gate(
+            run_dir, date,
+            prefix=("early_" if os.path.basename(verdicts_path or "")
+                    .startswith("early_") else ""))
     except Exception as exc:
         print("engine_selfcheck: --promote FAILED: %s" % exc)
         return 2
