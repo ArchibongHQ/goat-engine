@@ -4737,7 +4737,7 @@ def _tier1_accumulate(ranked, build):
     product_floor = build.get("product_floor", 2.00)
     stop4_floor = target  # band floor (Peter 11 Dec: aim into [3,4))
     fifth_key = build.get("fifth_key", "p_model_pct")
-    fifth_min = build.get("fifth_min", 75.0)
+    fifth_min = build.get("fifth_min", 70.0)
     cap = build["cap"]
     no_band = bool(build.get("no_band_stop"))  # Goal Rush (Peter 13 Dec)
     if no_band:
@@ -6524,9 +6524,13 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             _targets[_trim] -= 1
     else:
         _targets = dict(_effective)
+    # three_odds reserves explicitly first (Peter, 23 Dec 2026):
+    # the rollover is sorted before Enhanced and every other
+    # clean slip, never by slip size.
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
-        key=lambda n: (0 if _is_rollover(n) else 1,
+        key=lambda n: (0 if n == "three_odds"
+                       else 1 if _is_rollover(n) else 2,
                        _targets[n], order.index(n)))
     for name in reserve_order:
         want = _targets[name]

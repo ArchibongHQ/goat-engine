@@ -37,7 +37,7 @@ DEFAULTS = {
     "search_pool": 24,
     "price_gap_max_pts": 25.0,
     "agreement_bonus_pts": 2.0,
-    "fifth_min": 75.0,
+    "fifth_min": 70.0,
     "fifth_key": "p_model_pct",
 }
 
