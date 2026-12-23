@@ -822,6 +822,11 @@ class TestAcquisition(ChecklistCase):
         self.assertEqual(items["acq-enrich"]["status"], "PASS")
         self.assertIn("avg_squad 1/2 (50% usable, 100% present)",
                       items["acq-enrich"]["evidence"])
+        # Producer health sources ride in checklist.json itself,
+        # not only in the evidence sentence (23 Dec 2026).
+        self.assertIn("producer_health", items["acq-enrich"])
+        self.assertTrue(
+            items["acq-enrich"]["producer_health"].get("sources"))
 
 
 class TestAnalysis(ChecklistCase):

@@ -4066,7 +4066,7 @@ def main():
                 "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
                 "status": cur["status"], "evidence": cur["evidence"]}
         for _extra_key in ("reconciliation", "four_conditions",
-                           "count_reconciliation"):
+                           "count_reconciliation", "producer_health"):
             if _extra_key in cur:
                 _out[_extra_key] = cur[_extra_key]
         out_items.append(_out)
@@ -4146,12 +4146,17 @@ def main():
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
     print("wrote checklist.json and checklist.html in " + run)
     if nonblocking_fails:
+        if final and not blocked_bad and nonblocking_fails == ["rep-fixtures"]:
+            note = " (shipped with disclosure: fixtures file withheld)"
+        elif ship_with_fail_reason and final and not blocked_bad:
+            note = (" (shipped with disclosed reason: %s)"
+                    % ship_with_fail_reason)
+        elif final:
+            note = " (final gate blocks: no ship-with-fail reason)"
+        else:
+            note = ""
         print("  NON-BLOCKING FAIL(S): " + ", ".join(nonblocking_fails)
-              + (" (shipped with disclosed reason: %s)"
-                 % ship_with_fail_reason
-                 if ship_with_fail_reason and final and not blocked_bad
-                 else " (final gate blocks: no ship-with-fail reason)"
-                 if final else ""))
+              + note)
     return 1 if blocked_bad else 0
 
 
