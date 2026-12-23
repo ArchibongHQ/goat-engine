@@ -34,17 +34,47 @@ LEGAL = [
 ]
 
 CSS = ("body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;"
-       "padding:0 1rem;line-height:1.55;color:#14201a;background:#fff}"
-       "a{color:#0b6e3f}.bar{height:.7rem;background:#e3eae5;border-radius:.35rem}"
-       ".bar i{display:block;height:100%;background:#0b6e3f;border-radius:.35rem}"
-       "table{border-collapse:collapse}td,th{border:1px solid #cbd6ce;padding:.4rem .7rem;text-align:left}"
-       "footer{margin-top:3rem;font-size:.9rem;color:#44524a}")
+       "padding:0 1rem;line-height:1.55;color:#000000;background:#fff}"
+       "a{color:#0B6FC4}.bar{height:.7rem;background:#E3F0FB;border-radius:.35rem}"
+       ".bar i{display:block;height:100%;background:#2E96FF;border-radius:.35rem}"
+       "table{border-collapse:collapse}td,th{border:1px solid #C7D2DC;padding:.4rem .7rem;text-align:left}"
+       "footer{margin-top:3rem;font-size:.9rem;color:#44586B}")
 
 
-def page(title, body):
+BASE = "https://usedefter.app"
+DESCRIPTIONS = {
+    "terms.html": "Defter terms of service, recorded 23 December 2026. Blocked legal facts are named plainly. No pick is a guaranteed win. 18+.",
+    "privacy.html": "Defter privacy notice, recorded 23 December 2026. What is collected, why, and how to use your in-app support thread.",
+    "refund.html": "Defter refund policy: no refunds, credit only, except where law requires one. Betting losses are never credited.",
+    "responsible.html": "Defter responsible use policy. 18+ only, no guaranteed winnings, pause and self-exclusion stay available.",
+    "subprocessors.html": "Service providers Defter uses, in plain words, with the date this list last changed.",
+    "claims-policy.html": "How Defter publishes numbers: the bars a figure must pass before it prints, and the evidence behind each public number.",
+    "ledger.html": "Defter ledger evidence: dated wins and losses together, with figures withheld below their claims bars.",
+}
+
+
+def page(title, body, name="index.html"):
+    desc = DESCRIPTIONS.get(name, "Defter. Honest football analysis, every fixture. No pick is a guaranteed win. 18+.")
+    url = BASE + "/" + ("" if name == "index.html" else name)
+    t = html.escape(title)
+    d = html.escape(desc)
     return ("<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            f"<title>{html.escape(title)}</title><style>{CSS}</style></head>\n<body>\n"
+            f"<title>{t}</title>"
+            f'<meta name="description" content="{d}">'
+            '<meta name="robots" content="index,follow">'
+            f'<link rel="canonical" href="{url}">'
+            f'<meta property="og:title" content="{t}">'
+            f'<meta property="og:description" content="{d}">'
+            '<meta property="og:type" content="website">'
+            f'<meta property="og:url" content="{url}">'
+            f'<meta property="og:image" content="{BASE}/og.svg">'
+            '<meta name="twitter:card" content="summary_large_image">'
+            f'<meta name="twitter:title" content="{t}">'
+            f'<meta name="twitter:description" content="{d}">'
+            f'<meta name="twitter:image" content="{BASE}/og.svg">'
+            '<link rel="icon" href="favicon.svg" type="image/svg+xml">'
+            f"<style>{CSS}</style></head>\n<body>\n"
             f"{body}\n<footer><p><a href=\"index.html\">Home</a> · "
             "<a href=\"privacy.html\">Privacy</a> · <a href=\"terms.html\">Terms</a> · "
             "<a href=\"refund.html\">Refund Policy</a> · "
@@ -97,15 +127,13 @@ def md_to_html(md):
 def legal_pages():
     for src, out_name, _title in LEGAL:
         md = (REPO / "app/legal" / src).read_text()
-        md = md.replace(BANNER_OLD, BANNER_NEW)
-        md = md.replace(STATUS_OLD, STATUS_NEW)
-        md = md.replace(SUB_STATUS_OLD, STATUS_NEW)
-        assert "No lawyer opinion exists" not in md, src
+        assert "Record: 23 December 2026" in md, src
+        assert "GOAT" not in md and "[DRAFT" not in md, src
         title = md.splitlines()[0].lstrip("# ").strip()
         body = md_to_html(md)
         if out_name == "privacy.html":
             body += '<p>Our service providers are listed on the <a href="subprocessors.html">Subprocessors</a> page.</p>'
-        (WEB / out_name).write_text(page(title, body))
+        (WEB / out_name).write_text(page(title, body, out_name))
         print("wrote", out_name)
 
 
@@ -121,14 +149,13 @@ morning. Below the bars, we print the bar and the current count,
 not the figure. Words we never use for a pick: guaranteed, sure
 odds, banker, fixed match, profit, sure win, risk free, 100
 percent. Testimonials print only with written permission on
-file. Example testimonials are labelled as examples and are not
-subscriber quotes. No pick is a guaranteed win. 18+. Bet
+file. No testimonial is published today. No pick is a guaranteed win. 18+. Bet
 responsibly."""
 
 
 def claims_page():
     paras = "<p>" + inline(" ".join(CLAIMS_COPY.split())) + "</p>"
-    body = f"""<h1>Claims and Proof Policy</h1>
+    body = f"""<h1>Defter - Claims and Proof Policy</h1>
 {paras}
 <p>The bars above are the publishing bars. A code gate also checks every
 claim before it prints, with a floor of 30 scored picks, a stated
@@ -153,7 +180,7 @@ this page are stricter than that floor, and the stricter bar wins.</p>
 <tr><td>Tier prices</td>
 <td><a href="index.html#pricing">Pricing section</a> on the homepage, with the <a href="refund.html">Refund Policy</a>: payments are final, with a fix or credit if payment succeeds but access does not start.</td></tr>
 </table>"""
-    (WEB / "claims-policy.html").write_text(page("Claims and Proof Policy", body))
+    (WEB / "claims-policy.html").write_text(page("Defter - Claims and Proof Policy", body, "claims-policy.html"))
     print("wrote claims-policy.html")
 
 
@@ -163,7 +190,7 @@ def ledger_page():
     s = ticker["summary"]
     days_pct = round(100 * cal["scored_days"] / cal["target_days"], 1)
     clv = cal["clv_record"]["sportybet"]
-    body = f"""<h1>Ledger Evidence</h1>
+    body = f"""<h1>Defter - Ledger Evidence</h1>
 <p>Dated aggregates from the scored records, generated from
 app/web-home/calibration.json in this repo. Updated {html.escape(cal["updated_at"][:10])}.
 Latest scored date {cal["latest_scored_date"]}. Wins and losses print
@@ -203,7 +230,7 @@ chain is checked so an entry cannot be quietly rewritten. Per-day
 fingerprint rows join this page when the daily ledger feed is wired to
 it. Until then this page shows the dated aggregates above and claims
 no fingerprint it cannot show.</p>"""
-    (WEB / "ledger.html").write_text(page("Ledger Evidence", body))
+    (WEB / "ledger.html").write_text(page("Defter - Ledger Evidence", body, "ledger.html"))
     print("wrote ledger.html")
 
 

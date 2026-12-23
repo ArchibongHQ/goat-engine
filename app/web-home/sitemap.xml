@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Canonical base is the planned domain, blocked until bought and pointed here. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://usedefter.app/</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/terms.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/privacy.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/refund.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/responsible.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/subprocessors.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/claims-policy.html</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://usedefter.app/ledger.html</loc><lastmod>2026-12-23</lastmod></url>
+</urlset>
