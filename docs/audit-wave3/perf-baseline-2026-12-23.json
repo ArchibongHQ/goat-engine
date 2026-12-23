@@ -1,0 +1,167 @@
+{
+  "measuredAt": "2026-12-23T20:10:49.326Z",
+  "measuredAtWat": "23 Dec 2026, 21:10:49 WAT",
+  "note": "Measured from files and code patterns in this checkout. No live timing, no load test, no field data.",
+  "PERF-001": {
+    "measured": {
+      "path": "app/web-home/index.html",
+      "bytes": 477706,
+      "gzipBytes": 172757,
+      "inlineStyleChars": 158446,
+      "inlineScriptChars": 117470,
+      "base64Chars": 102676,
+      "fontFamilies": [
+        "Archivo",
+        "Manrope",
+        "JetBrains+Mono"
+      ],
+      "images": 1,
+      "imagesWithoutDimensions": 1,
+      "dataUriImages": 1
+    },
+    "blocked": [
+      "Lab vitals need a browser harness and a device profile."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-002": {
+    "measured": {
+      "subscriberShellBytes": 105944,
+      "appJsBytes": 50039,
+      "cacheControlMentionsInServer": 1,
+      "etagMentionsInServer": 0,
+      "gzipMentionsInServer": 0,
+      "serviceWorkerCacheNames": [
+        "defter-shell-v2"
+      ]
+    },
+    "blocked": [
+      "Served headers need a deployed address."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-003": {
+    "measured": {
+      "collectionStoreBytes": 8795,
+      "selectMentions": 1,
+      "limitMentions": 0,
+      "wholeFileReadMentions": 9,
+      "wholeFileWriteMentions": 0,
+      "renameMentions": 2
+    },
+    "blocked": [
+      "Row counts and query plans need staging data at one, ten, one hundred and one thousand rows."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-004": {
+    "measured": {
+      "neonClientBytes": 3333,
+      "timeoutMentions": 3,
+      "rlsBytes": 2090,
+      "rlsStatementMentions": 14,
+      "queryCounterWiredInApp": false
+    },
+    "blocked": [
+      "Call count per route needs the counter wired in the final pass. Harness is ready in scripts/audit-wave3/query-counter.mjs."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-005": {
+    "measured": {
+      "admin": {
+        "path": "app/admin-ui/index.html",
+        "bytes": 90773,
+        "gzipBytes": 25808,
+        "inlineStyleChars": 9057,
+        "inlineScriptChars": 79253,
+        "base64Chars": 0,
+        "fontFamilies": [],
+        "images": 0,
+        "imagesWithoutDimensions": 0,
+        "dataUriImages": 0
+      },
+      "noStoreMentionsInAdminServer": 4
+    },
+    "blocked": [
+      "Board report size and phone scroll cost need one large board day sample and a device."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-006": {
+    "measured": {
+      "homeImages": 1,
+      "homeImagesWithoutDimensions": 1,
+      "homeDataUriImages": 1,
+      "subscriberImages": 1,
+      "subscriberImagesWithoutDimensions": 1
+    },
+    "blocked": [
+      "Layout shift score needs the lab harness."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-007": {
+    "measured": {
+      "note": "Merged into UX-007 in the register. Measured here so the range is complete.",
+      "robotsMetaOnHome": true,
+      "canonicalOnHome": true,
+      "robotsFileExists": true,
+      "sitemapExists": true,
+      "noindexOnSubscriber": false,
+      "noindexOnAdmin": false
+    },
+    "blocked": [
+      "Canonical address per audience is an owner decision."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-008": {
+    "measured": {
+      "app/public-app/tracking-alerts.mjs": {
+        "bytes": 10146,
+        "awaitMentions": 2,
+        "forLoopMentions": 5
+      },
+      "app/admin-ui/paperclip-dispatch.mjs": {
+        "bytes": 32948,
+        "awaitMentions": 18,
+        "forLoopMentions": 3
+      },
+      "app/payments/payments.mjs": {
+        "bytes": 46035,
+        "awaitMentions": 12,
+        "forLoopMentions": 9
+      }
+    },
+    "blocked": [
+      "Outside call count and timing per job need the counter plus provider rate limit facts."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-009": {
+    "measured": {
+      "clarityTagBytes": 2693,
+      "dynamicScriptCreationInAppJs": 2,
+      "clerkMentionsInAppJs": 126,
+      "clarityMentionsInAppJs": 10
+    },
+    "blocked": [
+      "Third party script weight needs a live browser run in each consent state."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  },
+  "PERF-010": {
+    "measured": {
+      "dockerfileCopiesWholeApp": true,
+      "composeServices": 1,
+      "replicasMentions": 0,
+      "resourceLimitMentions": 0,
+      "healthcheckPresent": true
+    },
+    "blocked": [
+      "Cold start time, image size and capacity need the chosen host and owner scale numbers. No load test was run."
+    ],
+    "held": "Fix held for the final performance pass after functional closeout."
+  }
+}
