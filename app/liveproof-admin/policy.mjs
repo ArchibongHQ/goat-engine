@@ -107,8 +107,11 @@ export const MUTATIONS = [
   { id: 'trinity.token-pass-tier', method: 'POST', path: '/api/trinity/token-pass-tier', minRole: 'admin', auditAction: 'trinity.token_pass_tier_change', status: 'ready' },
   { id: 'trinity.model-pin', method: 'POST', path: '/api/trinity/model-pin', minRole: 'admin', auditAction: 'trinity.model_pin_set', status: 'ready' },
   { id: 'trinity.usage', method: 'POST', path: '/api/trinity/usage', minRole: 'admin', auditAction: 'trinity.usage_recorded', status: 'ready' },
-  // Herdr is not installed yet, so these routes refuse honestly by name
-  // until Peter approves installing it. They join the ready matrix then.
+  // Dual mode: Herdr dispatch and prompt remain the standalone repair
+  // surfaces. They refuse honestly by name until Herdr is installed.
+  // Paperclip task creation stays held at the seam until provisioning,
+  // read-only sync proof, and single-class task proof pass in order.
+  { id: 'agents.dispatch-paperclip', method: 'POST', path: '/api/agents/dispatch-paperclip', minRole: 'operator', auditAction: 'agents.paperclip_dispatched', status: 'blocked-paperclip-not-configured' },
   { id: 'agents.dispatch-repair', method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', auditAction: 'agents.repair_dispatched', status: 'blocked-herdr-missing' },
   { id: 'agents.prompt', method: 'POST', path: '/api/agents/prompt', minRole: 'operator', auditAction: 'agents.prompted', status: 'blocked-herdr-missing' },
   { id: 'agents.auto-repair-detect', method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', auditAction: 'auto_repair.detected', status: 'ready' },

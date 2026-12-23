@@ -147,7 +147,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       assert.notEqual(a.status, 404, `route exists for admin: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       assert.notEqual(a.status, 401, `admin authenticated: ${route.method} ${route.path}`);
       if (route.path.startsWith('/api/agents/')) {
-        assert.ok([200, 201, 403, 502].includes(a.status), `agents route answered by name: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
+        assert.ok([200, 201, 202, 403, 409, 502].includes(a.status), `agents route answered by name: ${route.method} ${route.path} got ${a.status} ${JSON.stringify(a.body)}`);
       } else {
         assert.notEqual(a.status, 403, `admin allowed: ${route.method} ${route.path} got ${JSON.stringify(a.body)}`);
       }

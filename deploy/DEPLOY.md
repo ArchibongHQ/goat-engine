@@ -296,6 +296,14 @@ incident when it does not answer. GOAT_PUBLIC_HEALTH_PORT names
 the port in that incident and defaults to 8788. None of these is
 a secret, and none belongs in the public compose file.
 
+ADMIN_PAPERCLIP_MAPPINGS_PATH is optional: set it to a private file
+path and God Mode incident to Paperclip task to run mappings survive
+restart, so a retry cannot create a second task. Leave it unset for
+in-memory only. A corrupt mappings file blocks Paperclip task
+creation instead of risking a duplicate. Paperclip itself is a
+separate Docker deployment, task creation defaults off, and no
+Paperclip address or credential is read by this setting.
+
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
 GOAT_TELEGRAM_WEBHOOK_SECRET, GOAT_TELEGRAM_PARITY_SECRET.
 Bachs staging: BACHS_STAGED_ENABLED.
