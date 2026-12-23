@@ -206,10 +206,17 @@ def _write_jsonl(path, rows):
     os.replace(tmp, path)
 
 
+def _is_repo_files_dir(run_dir):
+    return bool(run_dir) and os.path.basename(
+        os.path.normpath(run_dir)) == "files" and os.path.exists(
+            os.path.join(run_dir, "slip_builder.py"))
+
+
 def record_pending(run_dir, date, category, with_legs, without_legs,
                    env=None):
     """Write/replace this (date, category)'s pending paired rows."""
-    if not enabled(env) or category not in CATEGORIES or not run_dir:
+    if (not enabled(env) or category not in CATEGORIES or not run_dir
+            or _is_repo_files_dir(run_dir)):
         return None
     rows, unpaired_with, unpaired_without = paired_rows(
         date, category, with_legs, without_legs)
@@ -386,7 +393,8 @@ def shadow_slip_record(date, category, live_legs, without_legs):
 def record_shadow_slip(run_dir, date, category, live_legs,
                        without_legs, env=None):
     """Write/replace this (date, category) OFF counterfactual slip."""
-    if not enabled(env) or category not in CATEGORIES or not run_dir:
+    if (not enabled(env) or category not in CATEGORIES or not run_dir
+            or _is_repo_files_dir(run_dir)):
         return None
     record = shadow_slip_record(date, category, live_legs,
                                 without_legs)

@@ -475,6 +475,10 @@ def write_log(rows, out_dir, run_date, env=None, force=False):
     switch (force=True is the explicit CLI path)."""
     if not force and not enabled(env):
         return None
+    _parent = os.path.dirname(os.path.normpath(out_dir))
+    if os.path.basename(_parent) == "files" and os.path.exists(
+            os.path.join(_parent, "slip_builder.py")):
+        return None  # never write measurement logs into the repo tree
     os.makedirs(out_dir, exist_ok=True)
     full_path = os.path.join(
         out_dir, "candidate_log_%s.jsonl.gz" % run_date)
