@@ -6355,12 +6355,19 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
                          % (early_path,))
     main_ids = {v.get("eventId") for v in main_verdicts
                 if isinstance(v, dict)}
-    added, overlap = [], []
+    added, overlap, excluded = [], [], []
     for v in early_verdicts:
         if not isinstance(v, dict) or not v.get("eventId"):
             continue
         if v["eventId"] in main_ids:
             overlap.append(v["eventId"])
+        elif str(v["eventId"]).startswith("sr:match:11111111") and \
+                not v.get("market") and not v.get("odds"):
+            # Placeholder fixture with no bindable market: a named
+            # exclusion at merge, never a board record. Merging it
+            # would carry a problem manifest that no proof can
+            # reconcile, and it can never enter a slip.
+            excluded.append(v["eventId"])
         else:
             added.append(v)
             main_ids.add(v["eventId"])
@@ -6377,6 +6384,7 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
     summary["early_merged"] = {
         "n": len(added), "eventIds": [v.get("eventId") for v in added],
         "n_overlap": len(overlap), "overlap_ids": sorted(overlap),
+        "excluded_ids": excluded,
         "early_file": os.path.basename(early_path)}
     benchmark = build_price_only_top40(merged)
     summary["benchmark_legs"] = len(benchmark["legs"])
@@ -6409,6 +6417,7 @@ def merge_early_story_verdicts(main_path, early_path, out_dir=None,
             "n_overlap": len(overlap),
             "added_ids": [v.get("eventId") for v in added],
             "overlap_ids": sorted(overlap),
+            "excluded_ids": excluded,
             "benchmark_legs": len(benchmark["legs"]),
             "picks_rewritten": picks_rewritten}
 

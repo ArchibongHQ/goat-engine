@@ -316,6 +316,29 @@ class TestMergeEarlyStoryVerdicts(unittest.TestCase):
         self.assertEqual(len(doc["verdicts"]), 2)
         self.assertEqual(doc["summary"]["n_fixtures"], 2)
 
+    def test_phantom_without_market_is_named_exclusion(self):
+        main = [_story_verdict("sr:match:30000000")]
+        phantom = _story_verdict("sr:match:111111114476452",
+                                 no_bet=True)
+        phantom["market"] = None
+        phantom["odds"] = None
+        early = [_story_verdict("sr:match:30000000"), phantom]
+        run = self._run_dir(main, early)
+        rep = ss.merge_early_story_verdicts(
+            os.path.join(run, "story_verdicts.json"),
+            os.path.join(run, "early_story", "story_verdicts.json"),
+            out_dir=run, run_date=RUN_DATE)
+        self.assertEqual(rep["n_added"], 0)
+        self.assertEqual(rep["excluded_ids"],
+                         ["sr:match:111111114476452"])
+        with open(os.path.join(run, "story_verdicts.json"),
+                  encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(len(doc["verdicts"]), 1)
+        self.assertEqual(
+            doc["summary"]["early_merged"]["excluded_ids"],
+            ["sr:match:111111114476452"])
+
     def test_missing_early_file_is_a_clean_noop(self):
         main = [_story_verdict("sr:match:30000000")]
         run = self._run_dir(main, None)
