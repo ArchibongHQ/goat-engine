@@ -96,14 +96,25 @@ def test_family_alt_fields_and_clean_sheet():
     assert not ok and "clean_sheet_audit_not_supported" in r
 
 def test_overlap_counts_alt_and_appearances():
-    built = {name: {"legs": [{"eventId": 7, "market": m, "outcome": "Yes", "specifier": "",
-                              "odds": 1.8, "sourced_from": "family_best_line:x"}]}
-             for name, m in [("banker_treble", "A"), ("steady_2", "B"),
-                             ("bold_10", "C"), ("steady_5", "D")]}
+    def board(third):
+        return {name: {"legs": [{"eventId": 7, "market": m,
+                                 "outcome": "Yes", "specifier": "",
+                                 "odds": 1.8,
+                                 "sourced_from":
+                                     "family_best_line:x"}]}
+                for name, m in [("banker_treble", "A"),
+                                ("steady_2", "B"),
+                                (third, "C"), ("steady_5", "D")]}
     # Test-change-reason: Value Picks is optional and exempt
-    # only from the overlap cap (Peter, 23 Dec 2026 18:22 WAT),
-    # so the fourth-appearance witness must be a core slip.
-    # Alternative markets on one fixture still count together.
+    # only from the overlap cap (Peter, 23 Dec 2026 18:22 WAT).
+    # With Value Picks third, core appearances are exactly
+    # three and nothing is removed. With core Bold 10 third,
+    # the fourth core appearance is removed, proving
+    # alternative markets on one fixture count together.
+    exempt = board("value_picks")
+    removals = sb.apply_overlap_cap(copy.deepcopy(exempt), CFG)
+    assert sum(removals.values()) == 0
+    built = board("bold_10")
     removals = sb.apply_overlap_cap(copy.deepcopy(built), CFG)
     assert sum(removals.values()) == 1  # 4th core appearance over cap 3
     apps = ec.fixture_appearances(built)

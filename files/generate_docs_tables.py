@@ -71,12 +71,12 @@ def render(today=None):
     wat = timezone(timedelta(hours=1))
     stamp = today or datetime.now(wat).strftime("%Y-%m-%d")
     lines = [
-        "# Generated tables — families and slips",
+        "# Generated tables: families and slips",
         "",
         "Generated %s WAT by `files/generate_docs_tables.py` from "
         "`files/goat_merge.py` and `files/slips_config.json`. "
         "Do not hand-edit; regenerate instead. Counts reflect the "
-        "code/config at generation time — regenerate after batches land." % stamp,
+        "code/config at generation time. Regenerate after batches land." % stamp,
         "",
         "## Family register (%d keys: %d whitelist + %d cut)" % (
             len(whitelist) + len(cut), len(whitelist), len(cut)),
@@ -99,10 +99,10 @@ def render(today=None):
     for name in approved:
         cat = by_name[name]
         band = odds_band(cat)
-        band_s = "[%g, %g)" % band if band else "—"
+        band_s = "[%g, %g)" % band if band else "none"
         lines.append("| `%s` | %s | %s | `%s` | %s |" % (
-            name, cat.get("display", name), cat.get("max_legs", "—"),
-            cat.get("rank_key", "—"), band_s))
+            name, cat.get("display", name), cat.get("max_legs", "none"),
+            cat.get("rank_key", "none"), band_s))
     lines += [
         "",
         "Odds bands are the leading-digit bands decided 11 Dec 2026 "
