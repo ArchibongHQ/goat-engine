@@ -802,7 +802,8 @@ def _sharp_flag_suffix(v):
 
 
 def build_slips(verdicts, data, config_path=None, codes=None, events=None,
-                run_dir=None, sharp_closes=None, story_verdicts=None):
+                run_dir=None, sharp_closes=None, story_verdicts=None,
+                regen_time=None):
     """Build the report's slip table from the slips config (NE11).
 
     Leg lists come from slip_builder.build_slips() — the config is the
@@ -865,6 +866,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         except Exception:
             continue
     _build_kwargs = dict(run_dir=run_dir, day_effect=_day_effect,
+        regen_time=regen_time,
         exclude_event_ids={ARNETT_ID},
         events=events, enrichment=enrichment,
         stakes_parsed_path=stakes_parsed_path,
@@ -4733,7 +4735,8 @@ def main(argv=None):
     slips = _load_gated_slips() if args.use_existing_slips \
         else build_slips(verdicts_sorted, verdicts_data, codes=codes,
                          events=events, sharp_closes=sharp_closes,
-                         story_verdicts=story_by_id)
+                         story_verdicts=story_by_id,
+                         regen_time=datetime.now(timezone.utc))
     # Overnight code comes from the early pass's early_codes.json, never
     # hardcoded: a stale literal here once named a superseded code
     # (KWTDBC) instead of the real early-pass code. Fall back to the

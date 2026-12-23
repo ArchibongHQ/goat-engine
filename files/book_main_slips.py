@@ -1138,8 +1138,9 @@ def _main():
                     help="output dir for booking_<date>.json and "
                     "codes.json (default: the run folder)")
     ap.add_argument("--regen-time", default=None,
-                    help="WAT ISO time; fixtures kicking off at or before "
-                    "it are excluded from every slip")
+                    help="WAT ISO time; fixtures kicked off or inside "
+                    "the ten minute buffer after it are excluded "
+                    "from every slip (default: now)")
     args = ap.parse_args()
     # D-77 gate: this file is a fallback, never the booker. --book
     # without --fallback refuses BEFORE any board work (no E3 call, no
@@ -1263,8 +1264,9 @@ def _main():
                     team_mapping = json.load(f)
             except (json.JSONDecodeError, OSError, ValueError):
                 team_mapping = None
-    cats, top10, bookable = categories(vs, full, cfg,
-                                       regen_time=args.regen_time,
+    cats, top10, bookable = categories(
+        vs, full, cfg,
+        regen_time=args.regen_time or datetime.now(timezone.utc),
                                        events=events,
                                        enrichment=enrichment,
                                        stakes_parsed_path=stakes_parsed_path,
