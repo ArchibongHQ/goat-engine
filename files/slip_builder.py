@@ -6587,22 +6587,49 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # fixture if generic categories reserve first, which is
     # how Clean Sheet and EV+ Six emptied on one qualified
     # leg each while larger pools still had alternatives.
+    # Headline categories reserve before provisional duplicates.
+    # On a six-fixture clean pool cap capacity cannot give every
+    # one of eighteen categories a leg, and scarce-first alone
+    # let Top 5, Top 8 and Short 5 duplicates spend the last
+    # appearances while Banker Treble emptied (23 Dec 2026
+    # revised board). Provisional duplicates ship short or empty
+    # with their reason before a headline slip starves.
+    _headline = ("steady_2", "banker_treble", "single_pick",
+                 "steady_5", "bold_10", "bold_20", "long_50",
+                 "long_100", "goal_rush", "corners_10",
+                 "halves_10", "non_under_three", "verified_three",
+                 "plus_line_away_five", "clean_sheet", "value_picks",
+                 "ev_plus_six", "xg_10", "nonsenior", "top_3_slip_score")
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
                        else 1 if _is_rollover(n) else 2,
-                       len(_candidates[n]), _targets[n],
-                       order.index(n)))
+                       # Provisional duplicates reserve last.
+                       1 if n not in _headline else 0,
+                       # Scarce specialised pools reserve before
+                       # generic headline slips: Verified Three had
+                       # one qualified fixture and emptied while
+                       # generic slips with six alternatives spent
+                       # its last appearance.
+                       0 if len(_candidates[n]) <= 2 else 1,
+                       len(_candidates[n]),
+                       _headline.index(n) if n in _headline else 99,
+                       _targets[n], order.index(n)))
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
         built_legs = list(built[name].get("legs") or [])
         candidates = [(i, leg) for i, leg in enumerate(built_legs)]
-        if len(built_legs) < want:
-            seen_ids = {key(leg) for leg in built_legs}
-            for i, leg in enumerate(pool_for(name)):
-                if key(leg) not in seen_ids:
-                    candidates.append((len(built_legs) + i, leg))
+        # Pool alternatives always ride along, even when the built
+        # slip already meets its reserve target: on a six-fixture
+        # clean pool every built leg can be cap-full by reserve
+        # time, and without pool alternatives the category reserves
+        # nothing and empties although qualified legs under the
+        # cap exist (23 Dec 2026 revised board, steady_2).
+        seen_ids = {key(leg) for leg in built_legs}
+        for i, leg in enumerate(pool_for(name)):
+            if key(leg) not in seen_ids:
+                candidates.append((len(built_legs) + i, leg))
         # Lowest appearance count first, then category rank order.
         candidates.sort(key=lambda item: (counts.get(key(item[1]), 0),
                                           item[0]))
@@ -6642,7 +6669,15 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                         continue
             legs.append(leg)
             on_ids.add(key(leg))
-            counts[key(leg)] = counts.get(key(leg), 0) + 1
+            # Three Odds Enhanced is the same rollover legs as
+            # Three Odds by design. Counting the duplicate pair
+            # twice eats cap capacity and starves small slips on
+            # a thin pool, so the enhanced copy does not spend a
+            # second appearance for a fixture already reserved
+            # on Three Odds.
+            if not (name == "three_odds_enhanced" and key(leg) in {
+                    key(x) for x in reserved.get("three_odds") or []}):
+                counts[key(leg)] = counts.get(key(leg), 0) + 1
         reserved[name] = legs
         reserved_refills[name] = sum(
             1 for leg in legs
@@ -7614,11 +7649,15 @@ def _complete_fixture_coverage(built, verdicts, eligible,
         legs = legs + [verdict]
         covered.add(str(verdict["eventId"]))
         added += 1
-    if len(legs) < 40:
+    if len(legs) < 40 and len(selected) >= 40:
         # Peter approved 23 Dec 2026: when the sanity fence
         # cannot reach forty although forty bookable selected
         # fixtures exist, Lottery alone falls back to booking
-        # safety fences, labelled speculative. Clean slips keep
+        # safety fences, labelled speculative. The forty selected
+        # condition is binding: on a short remaining-fixtures
+        # board the fallback added a quarantined leg and failed
+        # the release gate instead of shipping Lottery short.
+        # Clean slips keep
         # every accuracy fence. Booking safety means a real
         # priced market and outcome, no Under direction, senior
         # routing kept, thin data and NOT_SUPPORTED audit
@@ -8554,6 +8593,33 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
+    # Below-half named long slips publish no code. A Bold 10 at
+    # 1.89 odds or a Long 50 at 1.10 odds is not the named slip,
+    # and minting a code for it misleads even with an achieved
+    # rename (Peter, 23 Dec 2026 revised remaining-fixtures
+    # board). The category ships empty today with the achieved
+    # odds named, never padded to reach half its target.
+    for _name, _info in out.items():
+        _build = (cats.get(_name) or {}).get("build") or {}
+        _target = _num(_build.get("target"))
+        _legs = _info.get("legs") or []
+        if not _legs or _target is None or _target < 10:
+            continue
+        _achieved = combined_odds(_legs)
+        if _achieved < _target / 2.0:
+            _info["suppressed_below_half"] = {
+                "target_odds": _target,
+                "achieved_odds": round(_achieved, 4),
+                "legs": len(_legs)}
+            _info["legs"] = []
+            _info["combined_odds"] = None
+            _info["empty_reason"] = (
+                "no code today, short: achieved %.2f odds with "
+                "%d leg(s), below half its %.0f odds target on "
+                "the thin remaining pool; suppressed rather than "
+                "mint a misleading code, never padded"
+                % (_achieved, len(_legs), _target))
+            _info["shortfall"] = _info["empty_reason"]
     _complete_fixture_coverage(out, verdicts, eligible,
                                ineligible, cfg,
                                regen_time=regen_time)

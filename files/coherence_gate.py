@@ -605,7 +605,6 @@ def normalise(v):
                 break
     unshrunk = _num(v.get("raw_prob_unshrunk"))
     claimed = unshrunk if unshrunk is not None else raw_in
-    v["claimed_raw_edge_pts"] = round(claimed - implied, 1)
     raw = claimed
     if is_halves(v):
         if _family(v) == "both_halves":
@@ -619,6 +618,13 @@ def normalise(v):
             if _family(v) == "both_halves":
                 v["both_halves_shrunk_prob"] = raw
     v["raw_prob"] = round(raw, 1)
+    # Validator R33 canonical basis: claimed and edge_live follow
+    # raw_edge (raw_prob - implied) on the shipped, shrunk raw_prob.
+    # The pre-shrink claim stays available through raw_prob_unshrunk
+    # and claimed_raw_edge() for quarantine labelling, so stamping
+    # the pre-shrink claim here only manufactured R33 failures
+    # (23 Dec 2026 revised board, six shipped legs).
+    v["claimed_raw_edge_pts"] = round(raw - implied, 1)
     split = push_split(v, raw=raw)
     split_known = split.get("known", True)
     v["push_split_known"] = split_known
@@ -674,13 +680,19 @@ def normalise(v):
     # Unknown split: every split field is None -- a fabricated
     # win/lose pair is exactly the folded-push defect.
     if split_known:
-        v["p_win_pct"] = round(split["win"], 1)
+        # Validator R33 canonical split: p_win_pct is c_hat, the one
+        # win probability feeding EV, and lose is the remainder.
+        # Stamping the undiscounted split win here manufactured an
+        # R33 failure on every thin or band-discounted leg
+        # (23 Dec 2026 revised board, CS Sergipe v AA Coruripe).
+        v["p_win_pct"] = round(win_cal, 1)
         v["p_push_pct"] = round(split["push"], 1)
-        v["p_lose_pct"] = round(split["lose"], 1)
+        v["p_lose_pct"] = round(
+            max(0.0, 100.0 - win_cal - split["push"]), 1)
         try:
             import metric_definitions as _md
             v["p_conditional_win_pct"] = _md.conditional_win_pct(
-                split["win"], split["push"])
+                win_cal, split["push"])
         except Exception:
             v["p_conditional_win_pct"] = None
         # p_push stays a fraction on the verdict (driver/merge

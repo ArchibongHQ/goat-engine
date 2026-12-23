@@ -79,7 +79,19 @@ class Gates(unittest.TestCase):
     def test_never_under_or_gg_no_and_pivot_record(self):
         under = {"market": "Over/Under", "specifier": "2.5", "outcome": "Under"}
         ggno = {"market": "Both Teams To Score", "specifier": "", "outcome": "No"}
-        for leg in (under, ggno):
+        # 23 Dec 2026 revised board: these passed Arbiter and then
+        # hard-failed board validation R17, so Arbiter must ban
+        # every under-direction shape the validator bans.
+        both_halves_over_no = {"market": "Both Halves Over X.5",
+                               "specifier": "total=0.5", "outcome": "No"}
+        both_halves_under_yes = {"market": "Both Halves Under X.5",
+                                 "specifier": "total=1.5", "outcome": "Yes"}
+        goal_bounds_low = {"market": "Goal Bounds - Away",
+                           "specifier": "", "outcome": "0-2"}
+        or_under = {"market": "Home Team Or Under X.5",
+                    "specifier": "total=2.5", "outcome": "Yes"}
+        for leg in (under, ggno, both_halves_over_no,
+                    both_halves_under_yes, goal_bounds_low, or_under):
             c = card("oracle", leg=leg)
             c["audit"] = {"status": "SUPPORTED", "leg": leg, "ts": NOW}
             self.assertIn("banned_direction", run(card(), c)["gate_failures"]["b"])

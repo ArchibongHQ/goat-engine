@@ -147,6 +147,44 @@ class AllocationStarvationTest(unittest.TestCase):
             self._verdicts(6), self._booking(2))
         self.assertIn(status, ("PASS", "N/A"), evidence)
 
+    def test_provisional_overlap_empty_warns_headline_still_fails(self):
+        # Revised remaining-fixtures board, 23 Dec 2026: six clean
+        # fixtures cannot give eighteen categories a leg under
+        # cap three. Provisional duplicates empty after headline
+        # allocation and warn; a headline slip emptying the same
+        # way still fails.
+        reason = ("6 qualified leg(s) but 0 shipped: overlap cap "
+                  "3 removed every leg; pool cannot refill under "
+                  "the guardrails")
+        slips = [{"category": "top_5_slip_score", "legs": [],
+                  "pool_counts": {"qualified": 6},
+                  "empty_reason": reason},
+                 {"category": "steady_5",
+                  "legs": [leg(i) for i in range(1, 6)]}]
+        fails, warns, _proven = run_checklist.empty_slip_gate(slips)
+        self.assertEqual(fails, [])
+        self.assertTrue(any("top_5_slip_score" in w for w in warns),
+                        warns)
+        slips[0]["category"] = "banker_treble"
+        fails, _warns, _proven = run_checklist.empty_slip_gate(slips)
+        self.assertTrue(any("banker_treble" in f for f in fails),
+                        fails)
+
+    def test_below_half_named_slip_empty_is_proven(self):
+        slips = [{"category": "bold_10", "legs": [],
+                  "pool_counts": {"qualified": 6},
+                  "empty_reason": (
+                      "6 qualified leg(s) but 0 shipped: no code "
+                      "today, short: achieved 1.89 odds with 3 "
+                      "leg(s), below half its 10 odds target on "
+                      "the thin remaining pool; suppressed rather "
+                      "than mint a misleading code, never padded")},
+                 {"category": "steady_5",
+                  "legs": [leg(i) for i in range(1, 6)]}]
+        fails, _warns, proven = run_checklist.empty_slip_gate(slips)
+        self.assertEqual(fails, [])
+        self.assertTrue(any("bold_10" in p for p in proven), proven)
+
 
 if __name__ == "__main__":
     unittest.main()
