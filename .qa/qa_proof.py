@@ -560,6 +560,166 @@ def cmd_drift(args):
     print("QA-013: %d drifted path(s)" % total)
     return 1 if total else 0
 
+# QA-015: skipped tests need a register row each. The scan finds
+# static skip sites; the nightly skipped count is a runtime count and
+# the two numbers are different things, so reports name which one
+# they quote. Owner and expiry are never invented by this tool: a
+# row that says UNKNOWN is an open item, and --strict fails on it.
+
+_SKIP_PY = re.compile(
+    r"^\s*@.*\bskip(?:Unless|If)?\b|raise\s+unittest\.SkipTest|"
+    r"self\.skipTest\(")
+_SKIP_JS = re.compile(r"\b(?:test|it|describe)\.skip\(")
+_STRING = re.compile(r'"([^"]{3,})"|\'([^\']{3,})\'')
+_SKIP_HINT = ("not present", "missing", "absent", "skip", "slow",
+              "e2e", "requires", "only", "disabled", "not on path",
+              "not available", "unavailable", "scope", "layout",
+              "fixture", "register", "evidence", "folder",
+              "vm-only", "audit table", "live ")
+
+
+def _skip_reason(lines, index):
+    window = " ".join(lines[index:index + 4])
+    for match in _STRING.finditer(window):
+        text = (match.group(1) or match.group(2) or "").strip()
+        if any(hint in text.lower() for hint in _SKIP_HINT):
+            return text
+    return ""
+
+
+def scan_skip_sites(root):
+    root = Path(root)
+    sites = []
+    py_files = sorted((root / "files" / "tests").glob("test_*.py"))
+    js_files = []
+    app = root / "app"
+    if app.is_dir():
+        js_files = [p for p in sorted(app.rglob("*.mjs"))
+                    if "node_modules" not in p.parts
+                    and ("test" in p.name or "spec" in p.name)]
+    for path, pattern in [(p, _SKIP_PY) for p in py_files] + \
+            [(p, _SKIP_JS) for p in js_files]:
+        try:
+            lines = path.read_text(encoding="utf-8",
+                                   errors="replace").splitlines()
+        except OSError:
+            continue
+        for index, line in enumerate(lines):
+            if pattern.search(line):
+                sites.append({
+                    "path": path.relative_to(root).as_posix(),
+                    "line": index + 1,
+                    "reason": _skip_reason(lines, index),
+                })
+    return sites
+
+
+def check_skip_register(sites, register_text):
+    missing, unknown = [], 0
+    for site in sites:
+        marker = "%s:%d" % (site["path"], site["line"])
+        if marker not in register_text:
+            missing.append(marker)
+    for line in register_text.splitlines():
+        if line.startswith("|") and "UNKNOWN" in line:
+            unknown += 1
+    return {"sites": len(sites), "missing_rows": missing,
+            "unknown_owner_or_expiry_rows": unknown}
+
+
+def cmd_skip_audit(args):
+    sites = scan_skip_sites(args.root)
+    register = Path(args.root) / args.register
+    text = register.read_text(encoding="utf-8") \
+        if register.is_file() else ""
+    result = check_skip_register(sites, text)
+    print("QA-015 static skip sites scanned: %d (runtime skipped "
+          "count per suite run is a different number)"
+          % result["sites"])
+    for marker in result["missing_rows"]:
+        print("SKIP WITHOUT REGISTER ROW (QA-015): " + marker)
+    print("QA-015 register rows with UNKNOWN owner or expiry: %d"
+          % result["unknown_owner_or_expiry_rows"])
+    if result["missing_rows"]:
+        return 1
+    if args.strict and result["unknown_owner_or_expiry_rows"]:
+        print("FAIL (QA-015 strict): owner and expiry must be named "
+              "by a person, never invented by this tool")
+        return 1
+    return 0
+
+
+# QA-017: flaky rate is measured from recorded per test outcomes or
+# it is unknown. A test that both passes and fails on the same head
+# is flaky by definition here. Rerun until green without recording
+# both outcomes destroys the evidence this check needs.
+
+def analyse_flakes(outcomes):
+    by_test = {}
+    for row in outcomes:
+        if not isinstance(row, dict) or not row.get("test"):
+            continue
+        key = (str(row["test"]), str(row.get("head", "")))
+        by_test.setdefault(key, set()).add(
+            str(row.get("outcome", "")).lower())
+    flaky = sorted(test for (test, _head), seen in by_test.items()
+                   if "pass" in seen and "fail" in seen)
+    distinct = len({test for test, _head in by_test})
+    return {
+        "outcomes": len(outcomes),
+        "distinct_tests": distinct,
+        "flaky_tests": flaky,
+        "flaky_rate_percent": (
+            round(100.0 * len(flaky) / distinct, 2)
+            if distinct else None),
+    }
+
+
+def check_flake_register(text, today):
+    """today is an ISO date string; rows are markdown table rows."""
+    problems = []
+    for line in text.splitlines():
+        if not line.startswith("|") or "---" in line:
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not cells or cells[0] in ("Test", ""):
+            continue
+        if any("UNKNOWN" in cell for cell in cells):
+            problems.append("quarantine row with UNKNOWN owner or "
+                            "expiry: " + cells[0])
+        for cell in cells:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell) and \
+                    cell < today:
+                problems.append("quarantine expired %s for %s; "
+                                "renew with a named owner or remove "
+                                "the quarantine" % (cell, cells[0]))
+    return problems
+
+
+def cmd_flake_analyse(args):
+    raw = Path(args.input).read_text(encoding="utf-8").strip()
+    if not raw:
+        outcomes = []
+    elif raw.startswith("["):
+        outcomes = json.loads(raw)
+    else:
+        outcomes = [json.loads(line) for line in raw.splitlines()
+                    if line.strip()]
+    result = analyse_flakes(outcomes)
+    if result["flaky_rate_percent"] is None:
+        print("QA-017 flaky rate: unknown. No recorded per test "
+              "outcomes in %s, so no rate is quoted." % args.input)
+    else:
+        print("QA-017 flaky rate measured: %.2f%% (%d flaky of %d "
+              "distinct tests, %d outcomes) in %s"
+              % (result["flaky_rate_percent"],
+                 len(result["flaky_tests"]),
+                 result["distinct_tests"], result["outcomes"],
+                 args.input))
+        for test in result["flaky_tests"]:
+            print("  FLAKY (pass and fail on same head): " + test)
+    return 0
+
 
 def build_parser():
     parser = argparse.ArgumentParser(
@@ -607,6 +767,18 @@ def build_parser():
     p.add_argument("--live", required=True)
     p.add_argument("--limit", type=int, default=50)
     p.set_defaults(func=cmd_drift)
+    p = sub.add_parser("skip-audit",
+                       help="QA-015 skip register completeness")
+    p.add_argument("--root", default=".")
+    p.add_argument("--register", default="docs/qa-skip-register.md")
+    p.add_argument("--strict", action="store_true",
+                   help="fail while any owner or expiry is UNKNOWN")
+    p.set_defaults(func=cmd_skip_audit)
+    p = sub.add_parser("flake-analyse",
+                       help="QA-017 measured flaky rate")
+    p.add_argument("--input", required=True,
+                   help="JSON list or JSON lines of test outcomes")
+    p.set_defaults(func=cmd_flake_analyse)
     return parser
 
 
