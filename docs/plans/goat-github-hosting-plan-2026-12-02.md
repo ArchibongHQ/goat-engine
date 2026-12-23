@@ -1,5 +1,7 @@
 # G.O.A.T. — GitHub Hosting Plan (DRAFT for Peter's approval)
 
+> Superseded note, 23 December 2026: GitHub is code only and is not a deployment or hosting target. Hosting follows C-10 and C-18 in `docs/canonical-decisions-2026-12-23.md`: one server with Docker and Coolify isolated stacks and Cloudflare edge, provider, size, and exact total still blocked on load figures and exact quotes. This plan is history. Do not build from it.
+
 **Date:** 2 Dec 2026 · **Status:** DRAFT — no implementation until Peter approves.
 **Scope:** the daily G.O.A.T. pipeline only. The multi-user system is a separate
 codebase and a separate decision (see §9, D9).

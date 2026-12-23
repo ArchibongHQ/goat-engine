@@ -70,7 +70,7 @@ Specified with architecture and acceptance tests in docs/implementation-plan-fin
 | CP-45 | Skip | affiliate only revenue with no subscription | AT-CP-45: Not built. Guardrail test: release checklist confirms absence and copy scan finds no claim. | Reason: Defter model is subscription, affiliate links only with disclosure and ad approval. |
 | CP-46 | Skip | watermarked free slips as the main upgrade lever | AT-CP-46: Not built. Guardrail test: release checklist confirms absence and copy scan finds no claim. | Reason: gate by volume and depth, keep sharing clean for growth. |
 | CP-47 | Skip | copying rival plan names, credit prices or page copy | AT-CP-47: Not built. Guardrail test: release checklist confirms absence and copy scan finds no claim. | Reason: trademark and originality, match functions only. |
-| CP-48 | Skip | claiming bookmaker counts before routes are tested | AT-CP-48: Not built. Guardrail test: release checklist confirms absence and copy scan finds no claim. | Reason: proven count wording only, 8 plus Betway link until more routes pass fixtures. |
+| CP-48 | Skip | claiming bookmaker counts before routes are tested | AT-CP-48: Not built. Guardrail test: release checklist confirms absence and copy scan finds no claim. | Reason: proven count wording only. Corrected 23 December 2026 under C-09 in docs/canonical-decisions-2026-12-23.md, which supersedes the older eight plus link claim: SportyBet is the source, six conversion targets are built in local shape only (Bet9ja, 1xBet, BetKing, MSport, Betano, Premier Bet), Betway is refused with no Betway link, and 0 live routes are proven until pair fixtures and live proof change the wording everywhere at once. |
 
 ## Betting-gap features, 6, approved 18 Dec 2026
 

@@ -1,5 +1,7 @@
 # GOAT final implementation plan
 
+> Superseded note, 23 December 2026: where this plan names Intercom as the launch support desk, Telegram first operator alerts, or a settled single host, `docs/canonical-decisions-2026-12-23.md` governs instead. Support is in app threads with the God Mode queue under C-05, operator alerts are Slack only under C-11, cancellation and credit claims run in the canonical thread under C-20, and hosting provider, size, and exact total are blocked under C-10. The rest of this plan stays readable as history and context. Conflicting lines carry no instruction value.
+
 Date: 17 December 2026, WAT. Owner: Peter Archibong (ArchibongHQ).
 Companion: docs/goat-prd-final.md. This plan folds in all 48 competitor parity milestones: Must match 18, Must beat 12, Technical 10, Skip 8. IDs CP-01 to CP-48 and acceptance tests AT-CP-01 to AT-CP-48 match the PRD exactly.
 

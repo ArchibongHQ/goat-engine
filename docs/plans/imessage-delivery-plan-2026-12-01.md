@@ -1,5 +1,7 @@
 # Deliver the daily G.O.A.T. board via iMessage — plan for approval
 
+> Superseded note, 23 December 2026: iMessage is not a delivery channel in the canonical record. Board delivery stays on the channels named in `docs/canonical-decisions-2026-12-23.md`, and operator alerts are Slack only under C-11. This plan is history. Do not build from it.
+
 **Date:** 1 Dec 2026 · **Status:** plan for Peter's approval — nothing implemented yet
 **Goal:** the 06:00 WAT daily board (report + booked slip codes) also reaches Peter as an
 iMessage, in addition to this chat.

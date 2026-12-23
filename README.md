@@ -42,10 +42,10 @@ Governing objective (**story-first**): for each fixture, the story is the pick. 
 
 ## What This Is Not
 
-- Not a web app, not a hosted service. No server, no login, no accounts.
+- The board engine is a scheduled pipeline. Around it sit canonical app surfaces, named in the Architecture section below and governed by `docs/canonical-decisions-2026-12-23.md`: `app/web-home/` public marketing, `app/public-app/` subscriber app and dashboard, `app/admin-ui/` God Mode admin, and in app support threads with the God Mode queue. Those surfaces exist in this repository. Public deployment, live money, and deployed proof are later gated steps, not claims this README makes today.
 - No money is ever staked. Booking = bookmaker share-code generation only.
 - The Nigerian bookmaker is the only fixture source; other sources enrich only and never add fixtures.
-- Not a multi-user or paid product. Nothing in this repo launches one.
+- Not launched as a paid product yet. Subscriber, payment, and admin code exists locally, and launch waits on the hosting, legal, support staffing, and staged rollout gates named in `docs/canonical-decisions-2026-12-23.md`. Nothing here takes live money today.
 - Not betting advice. Nothing here tells anyone to place a bet, and the pipeline itself never places one.
 
 ## Visual Workflow
@@ -261,7 +261,7 @@ flowchart LR
 | Tests | unittest suite (`files/tests/run_tests.py`, ~4,300 tests), golden-master behaviour lock |
 | Delivery | Standalone HTML board to main chat, Telegram and WhatsApp, with an append-only delivery ledger |
 
-There is no MCP server or agent skill hosted here; the engine is a scheduled workflow, not a skill host. Its runbook surface is `crons/` and `docs/plans/`.
+Canonical surfaces, approved 23 December 2026 at 19:23 WAT in `docs/canonical-decisions-2026-12-23.md` (C-01 to C-05): `app/web-home/` is the only public marketing surface, rebuilt as Defter; `app/public-app/` is the only subscriber surface and holds the only subscriber dashboard; `app/admin-ui/` is God Mode, the only admin surface, including its tool protocol server; support is in app threads with the God Mode queue. Duplicate surfaces such as `app/user-dashboard/`, `app/admin/`, and the Next scaffolds under `app/apps/` carry stop-fix markers and archive only after a port check. `app/beta-ux/` is reference only. One store owns each data class under C-06 in that record: engine run folder files are the board publisher record, the app reads a signed bundle only, Clerk owns identity, and Neon Postgres owns subscriber, entitlement, payment, support, and audit truth in production, with local JSON as a development shape only. Older text in this repository that says there is no web app, no server, no login, no accounts, or no tool protocol is superseded by that record. The engine runbook surface is `crons/`; `docs/plans/` is history where a dated superseded note says so.
 
 ## Repository Map
 
