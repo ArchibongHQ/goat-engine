@@ -7,6 +7,8 @@
 // missing, never green. Oracle stays exactly as imported and the
 // Arbiter gains no new power from anything in this module.
 import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const WORKFLOWS = Object.freeze([
   'acquisition', 'identity_matching', 'enrichment', 'goat_story',
@@ -215,6 +217,64 @@ export function modelTaskEvaluation(records = {}) {
   });
 }
 
+
+// Join recorded evidence that already exists in the latest run folder.
+// This never invents cases or scores. A workflow with a record but no
+// frozen cases reads recorded, not passed, and its gate stays not run.
+export function loadEvaluationRecords(dailyRunsDir) {
+  let folders = [];
+  try {
+    folders = readdirSync(dailyRunsDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}/.test(e.name))
+      .map((e) => ({ name: e.name,
+        mtime: statSync(join(dailyRunsDir, e.name)).mtimeMs }))
+      .sort((a, b) => b.name.slice(0, 10).localeCompare(a.name.slice(0, 10))
+        || b.mtime - a.mtime);
+  } catch { return { records: {}, sourceRun: null }; }
+  const read = (folder, names) => {
+    for (const name of names) {
+      try { return { name, value: JSON.parse(readFileSync(join(dailyRunsDir, folder, name), 'utf8')) }; }
+      catch {}
+    }
+    return null;
+  };
+  for (const folder of folders.slice(0, 14)) {
+    const promotion = read(folder.name, ['promotion_bars.json']);
+    const calibration = read(folder.name, [`calibration_frozen_${folder.name.slice(0, 10)}.json`, 'calibration_website.json']);
+    const scored = read(folder.name, ['scored_share.json']);
+    const audit = read(folder.name, ['audit_live_report.json']);
+    const arbiter = read(folder.name, ['arbiter_record.json']);
+    const release = read(folder.name, ['release_gate.json']);
+    const checklist = read(folder.name, ['checklist.json']);
+    if (!promotion && !calibration && !scored && !audit && !arbiter) continue;
+    const at = new Date(folder.mtime).toISOString();
+    const evidence = (record, detail) => record ? {
+      recordedEvidence: { source: record.name, detail }, lastRunAt: at,
+    } : {};
+    return { sourceRun: folder.name, records: {
+      acquisition: evidence(scored, { marketsOffered: scored?.value?.markets_offered ?? null,
+        marketsScored: scored?.value?.markets_scored ?? null,
+        scoredShare: scored?.value?.scored_share ?? null }),
+      calibration: evidence(calibration, { joined: true }),
+      scoring: evidence(audit, { selections: audit?.value?.selections ?? null,
+        calibration: audit?.value?.calibration_shrink ?? null }),
+      arbiter_fact_check: evidence(arbiter, {
+        summary: arbiter?.value?.summary ?? null,
+        boundary: 'choose GOAT or Oracle only' }),
+      oracle_as_imported: evidence(arbiter, {
+        chosenOracle: arbiter?.value?.summary?.chosen_oracle ?? null,
+        producerFaults: arbiter?.value?.summary?.producer_faults ?? null }),
+      end_to_end_board: evidence(release || checklist, {
+        passed: release?.value?.passed ?? null,
+        checklist: checklist?.value?.summary ?? null }),
+      goat_confidence: evidence(promotion, {
+        bars: Array.isArray(promotion?.value?.bars) ? promotion.value.bars.length : null,
+        registryHashPresent: Boolean(promotion?.value?.registry_hash) }),
+    } };
+  }
+  return { records: {}, sourceRun: null };
+}
+
 // Phase one. Evaluation home view. Each workflow tile answers
 // whether GOAT is getting better, staying the same, or getting
 // worse, with stale or missing records never shown green.
@@ -233,7 +293,8 @@ export function buildEvaluations({ records = {}, candidates = [],
         : paired.meanDifference < 0 ? 'getting_worse' : 'staying_the_same';
     return {
       workflow: suite.workflow, suiteVersion: suite.suiteVersion,
-      state: suite.state, freshness, direction,
+      state: suite.caseCount ? suite.state : source.recordedEvidence ? 'recorded' : suite.state,
+      recordedEvidence: source.recordedEvidence || null, freshness, direction,
       caseCount: suite.caseCount, trialCount: suite.trialCount,
       clusterCount: suite.clusterCount, lastRunAt: suite.lastRunAt,
       baseline: num(source.baseline), candidate: num(source.candidate),

@@ -8,7 +8,7 @@ import {
   canViewAudience, isOwner,
 } from '../god-mode.mjs';
 
-test('run record joins all nine stages with honest missing states', () => {
+test('run record joins all eleven canonical stages with honest missing states', () => {
   const run = buildRunRecord({ runDir: null, date: '2026-12-21', injected: {
     verdicts: { verdicts: [{ verdict: 'SELECTION' }, { verdict: 'NO_BET' }] },
     codes: { slips: [{ name: 'Steady', code: 'SECRET', legs: [{}], total_odds: 2.5 }] },
@@ -16,7 +16,7 @@ test('run record joins all nine stages with honest missing states', () => {
   assert.deepEqual(run.stages.map((s) => s.name), STAGES);
   assert.equal(run.identityHiddenByDefault, true);
   assert.equal(JSON.stringify(run).includes('SECRET'), false);
-  assert.equal(run.stages.find((s) => s.name === 'arbiter').state, 'missing');
+  assert.equal(run.stages.find((s) => s.name === 'arbiter').state, 'unknown');
 });
 
 test('operations cover internal and external monitoring areas', () => {
@@ -38,7 +38,7 @@ test('restriction toggles default safe, expire, and need a reason', () => {
   assert.equal(applyRestrictionToggle(defaults, { name: 'export',
     enabled: true, actor: 'admin', reason: '', now }).ok, false);
   const changed = applyRestrictionToggle(defaults, { name: 'export',
-    enabled: true, actor: 'admin', reason: 'case work', now,
+    enabled: true, actor: 'admin', reason: 'case work', secondApprover: 'admin-2', now,
     expiresAt: '2026-12-21T08:00:00Z' });
   assert.equal(changed.ok, true);
   assert.equal(effectiveRestrictions(changed.state, now).export.enabled, true);
@@ -64,7 +64,7 @@ test('personal opening needs purpose and case, export needs second approver', ()
 test('injected failures are named by the console proof', () => {
   const proof = injectedFailureProof();
   assert.equal(proof.ok, true);
-  assert.equal(proof.named.length, 5);
+  assert.equal(proof.named.length, 6);
 });
 
 test('dashboard page carries animated operations wall with pause control', () => {

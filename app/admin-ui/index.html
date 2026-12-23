@@ -39,7 +39,7 @@
   button.act.ghost { background:none; color:var(--text); outline:1px solid var(--line); }
   button.act.danger { background:var(--bad); color:#fff; }
   button.act:disabled { opacity:.45; cursor:not-allowed; }
-  input, select, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 11px; font:inherit; min-height:44px; }
+  input, select, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 11px; font:inherit; min-height:44px; max-width:100%; min-width:0; }
   .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
   .bar label { color:var(--muted); font-size:13px; }
   #reason { flex:1; min-width:260px; }
@@ -49,13 +49,17 @@
   .hidden { display:none !important; }
   code { color:var(--accent); }
 
-  .ops-wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; margin-bottom:18px; }
+  .ops-wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr)); gap:12px; margin-bottom:18px; }
+  .ops-wall > label { display:grid; gap:6px; min-width:0; color:var(--muted); }
+  .ops-wall > label input, .ops-wall > label select { width:100%; }
   .ops-tile { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; animation:ops-in .5s ease both; transition:transform .25s ease,border-color .25s ease; }
   .ops-tile:hover,.ops-tile:focus-within { transform:translateY(-3px); border-color:var(--accent); }
   .ops-tile { overflow-wrap:anywhere; min-width:0; } .ops-tile b { font-size:20px; display:block; font-variant-numeric:tabular-nums; }
-  .ops-tile .state-healthy { color:var(--ok); } .ops-tile .state-missing,.ops-tile .state-unknown { color:var(--warn); }
+  .ops-tile .state-healthy,.ops-tile .state-passed { color:var(--ok); } .ops-tile .state-missing,.ops-tile .state-unknown,.ops-tile .state-stale { color:var(--warn); } .ops-tile .state-failed { color:var(--bad); }
+  .ops-tile details { margin-top:10px; } .ops-tile summary { cursor:pointer; min-height:44px; color:var(--accent); } .ops-tile pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.45 ui-monospace,monospace; color:var(--muted); }
+  .motion-offscreen { animation-play-state:paused !important; } .demo-mark { border:1px solid var(--warn); color:var(--warn); border-radius:8px; padding:2px 8px; font-size:12px; }
   .ops-pulse { animation:ops-pulse 1.6s ease-in-out infinite; }
-  @keyframes ops-in { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+  @keyframes ops-in { from { opacity:1; transform:translateY(6px); } to { opacity:1; transform:none; } }
   @keyframes ops-pulse { 0%,100% { outline:1px solid var(--line); } 50% { outline:2px solid var(--accent); } }
   .agent-row { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; animation:ops-in .5s ease both; }
   .agent-head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; justify-content:space-between; }
@@ -64,7 +68,7 @@
   .allowance-track { height:8px; background:var(--line); border-radius:999px; overflow:hidden; }
   .allowance-fill { height:100%; background:var(--accent); border-radius:999px; transition:width .8s ease; }
   .allowance-fill.tight { background:var(--warn); } .allowance-fill.exhausted { background:var(--bad); }
-  body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row { animation:none !important; transition:none !important; }
+  body.motion-paused .ops-tile, body.motion-paused .ops-pulse, body.motion-paused .agent-row, body.motion-paused .card { animation:none !important; transition:none !important; }
   @media (prefers-reduced-motion: reduce) { .ops-tile,.ops-pulse { animation:none !important; transition:none !important; } }
   .subtabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
   .subtabs button { min-height:44px; }
@@ -132,8 +136,8 @@
 
 <script>
 const SCREENS = [
-  ['overview', 'Overview', '/api/overview'],
   ['operations', 'Operations console', '/api/operations'],
+  ['overview', 'Overview', '/api/overview'],
   ['agents', 'Agents and APIs', '/api/agents'],
   ['evaluations', 'Evaluations', '/api/evaluations'],
   ['notifications', 'Notifications', '/api/notifications'],
@@ -229,28 +233,55 @@ const RENDER = {
 
   operations(d) {
     const run = (d.runs || [])[0] || { stages: [] };
-    const tiles = run.stages.map((st, i) => '<div class="ops-tile' + (st.state === 'missing' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name) + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>' + esc(st.source) + ', freshness ' + esc(st.freshness?.state || 'unknown') + '</span></div>').join('');
-    const restrictions = Object.values(d.restrictions || {}).map((r) => '<div class="ops-tile"><span>' + esc(r.name) + '</span><b>' + (r.enabled ? 'enabled' : 'restricted') + '</b><span>Changed by ' + esc(r.changedBy) + ', expires ' + esc(r.expiresAt || 'safe default') + '</span></div>').join('');
+    const demo = d.demonstration ? ' <span class="demo-mark">demonstration data</span>' : '';
+    const tiles = run.stages.map((st, i) => '<article class="ops-tile' + (st.state === 'failed' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 60) + 'ms" tabindex="0"><span>' + esc(st.name.replaceAll('_', ' ')) + demo + '</span><b class="state-' + esc(st.state) + '">' + esc(st.state) + '</b><span>Source ' + esc(st.source) + '. Freshness ' + esc(st.freshness?.state || 'unknown') + '. Last success ' + esc(st.lastSuccessAtWAT || 'unknown') + '. Errors ' + esc(st.errorCount ?? 'unknown') + '.</span><details><summary>Drill down</summary><p>' + esc(st.nextAction || '') + '</p><pre>' + esc(JSON.stringify(st.detail || {}, null, 2)) + '</pre></details></article>').join('');
+    const restrictions = Object.values(d.restrictions || {}).map((r) => '<div class="ops-tile"><span>' + esc(r.name.replaceAll('_', ' ')) + demo + '</span><b>' + (r.enabled ? 'enabled' : 'restricted') + '</b><span>Changed by ' + esc(r.changedBy) + ', expires ' + esc(r.expiresAt || 'safe default') + '. Roles ' + esc((r.roles || []).join(', ')) + '.</span><button class="act ghost" data-restriction="' + esc(r.name) + '" data-enabled="' + String(!r.enabled) + '">' + (r.enabled ? 'Restrict' : 'Enable') + '</button></div>').join('');
+    const counters = [
+      ['Open incidents', d.wall?.openIncidents ?? 'unknown'],
+      ['Queue age minutes', d.wall?.queueAgeMinutes ?? 'unknown'],
+      ['Delivery receipts', d.wall?.deliveryProof?.receipts ?? 'unknown'],
+      ['Delivery failures', d.wall?.deliveryProof?.failures ?? 'unknown'],
+      ['Token Pass', d.internal?.tokenPass?.state || 'unknown'],
+      ['Token remaining', d.internal?.tokenPass?.remaining ?? 'unknown'],
+    ].map(([label, value]) => '<div class="card"><b>' + esc(value) + '</b><span>' + esc(label) + demo + '</span></div>').join('');
     return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
+      + '<button class="act ghost" data-ops-demo="1">Demonstration data</button> '
       + badge(d.demonstration ? 'demonstration data' : 'live records', d.demonstration ? '' : 'ok')
-      + ' Identity hidden by default. Token Pass: ' + esc(d.internal?.tokenPass?.state || 'unknown')
-      + ', remaining ' + esc(d.internal?.tokenPass?.remaining ?? 'unknown') + '.</p>'
-      + '<h3>Pipeline stages, latest run ' + esc(run.date || 'none') + '</h3><div class="ops-wall">' + tiles + '</div>'
-      + '<h3>Granular restriction toggles</h3><div class="ops-wall">' + restrictions + '</div>'
-      + '<h3>Internal monitoring</h3>' + table(['Area', 'State'], [
-        ['Failure loop', esc(d.internal?.failureLoop?.note || 'joined')],
-        ['Model routing', esc(d.internal?.modelRouting?.note || 'joined')],
-        ['Backups', esc(d.internal?.backups?.note || 'joined')],
-        ['Queues', esc((d.internal?.queues || []).length + ' operational queues joined')],
-        ['Scheduled jobs', esc((d.internal?.scheduledJobs || []).length + ' jobs joined')],
-        ['Security events', esc((d.internal?.securityEvents || []).length + ' events joined')],
+      + ' Subscriber identity is absent from this wall. Missing or stale evidence never reads passed.</p>'
+      + '<div class="cards">' + counters + '</div>'
+      + '<h3>Pipeline stages, latest run ' + esc(run.runId || run.date || 'none') + demo + '</h3><div class="ops-wall">' + tiles + '</div>'
+      + '<h3>Open incidents</h3>' + table(['Incident', 'State', 'Owner', 'Next action'],
+        (run.incidents || []).map((x) => [esc(x.title), esc(x.state), esc(x.owner), esc(x.nextAction)]))
+      + '<h3>Granular restriction toggles</h3><p class="sub">Widening a sensitive toggle needs a reason, step-up and a second approver for every non-owner. Write the second approver in the export control below before enabling.</p><div class="ops-wall">' + restrictions + '</div>'
+      + '<h3>Personal record and export controls</h3><div class="ops-wall">'
+      + '<label>Purpose <select id="opsPurpose">' + (d.purposes || []).map((x) => '<option>' + esc(x) + '</option>').join('') + '</select></label>'
+      + '<label>Case reference <input id="opsCase" autocomplete="off"></label>'
+      + '<label>Record reference <input id="opsRecord" autocomplete="off"></label>'
+      + '<label>Second approver <input id="opsSecond" autocomplete="off"></label>'
+      + '<label>Export recipient <input id="opsRecipient" autocomplete="off"></label>'
+      + '<label>Export expiry <input id="opsExpiry" type="datetime-local"></label>'
+      + '<label>Retention or deletion <input id="opsRetention" autocomplete="off"></label></div>'
+      + '<p><button class="act ghost" data-ops-personal="1">Open masked record</button> <button class="act ghost" data-ops-export="1">Request export</button></p>'
+      + '<h3>Internal monitoring</h3>' + table(['Area', 'State and detail'], [
+        ['Failure loop', esc(JSON.stringify(d.internal?.failureLoop || {}))],
+        ['Model routing', esc(JSON.stringify(d.internal?.modelRouting || {}))],
+        ['Token Pass', esc(JSON.stringify(d.internal?.tokenPass || {}))],
+        ['Backups', esc(JSON.stringify(d.internal?.backups || {}))],
+        ['Queues', esc(JSON.stringify(d.internal?.queues || []))],
+        ['Scheduled jobs', esc(JSON.stringify(d.internal?.scheduledJobs || []))],
+        ['Security events', esc(JSON.stringify(d.internal?.securityEvents || []))],
+        ['Payments operations', esc(JSON.stringify(d.internal?.paymentsOps || {}))],
+        ['Business aggregate', esc(JSON.stringify(d.internal?.business || {}))],
+        ['Accounts aggregate', esc(JSON.stringify(d.internal?.accountsAggregate || {}))],
       ])
-      + '<h3>External monitoring</h3>' + table(['Area', 'State'], [
-        ['Public surface', esc(d.external?.publicSurface?.state || 'unknown')],
-        ['Bookmaker routes', esc((d.external?.bookmakerRoutes || []).length + ' routes joined')],
-        ['Vendor health', esc((d.external?.vendorHealth || []).length + ' vendors joined')],
-        ['Delivery channels', esc((d.external?.deliveryChannels || []).length + ' channels joined')],
-        ['Payment webhooks', esc(d.external?.paymentWebhooks?.state || 'unknown')],
+      + '<h3>External monitoring</h3>' + table(['Area', 'State and detail'], [
+        ['Public surface', esc(JSON.stringify(d.external?.publicSurface || {}))],
+        ['Bookmaker routes', esc(JSON.stringify(d.external?.bookmakerRoutes || []))],
+        ['Vendor health', esc(JSON.stringify(d.external?.vendorHealth || []))],
+        ['Delivery channels', esc(JSON.stringify(d.external?.deliveryChannels || []))],
+        ['Payment webhooks', esc(JSON.stringify(d.external?.paymentWebhooks || {}))],
+        ['Hosting', esc(JSON.stringify(d.external?.hosting || {}))],
+        ['Domain and certificate', esc(JSON.stringify(d.external?.domainCertificate || {}))],
       ]);
   },
   agents(d) {
@@ -292,7 +323,7 @@ const RENDER = {
         .map(([name, text]) => [esc(name), esc(text)]));
   },
   evaluations(d) {
-    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + '</span></div>').join('');
+    const tiles = (d.tiles || []).map((t, i) => '<div class="ops-tile' + (t.state === 'missing' || t.freshness !== 'fresh' ? ' ops-pulse' : '') + '" style="animation-delay:' + (i * 40) + 'ms" tabindex="0"><span>' + esc(t.workflow) + '</span><b>' + esc(t.direction) + '</b><span>State ' + esc(t.state) + ', freshness ' + esc(t.freshness) + ', cases ' + esc(t.caseCount) + ', gate ' + esc(t.gateVerdict) + (t.recordedEvidence ? ', recorded evidence ' + esc(t.recordedEvidence.source) : '') + '</span></div>').join('');
     return '<p class="sub"><button class="act ghost" id="motionPause" aria-pressed="false">Pause motion</button> '
       + badge('margins awaiting approval', '') + ' ' + esc(d.note || '') + '</p>'
       + '<h3>Workflow evaluation tiles</h3><div class="ops-wall">' + tiles + '</div>'
@@ -568,13 +599,20 @@ const RENDER = {
   },
 };
 
+const motionObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const entry of entries) entry.target.classList.toggle('motion-offscreen', !entry.isIntersecting);
+}, { threshold: 0.05 }) : null;
+function observeMotion() {
+  if (!motionObserver) return;
+  document.querySelectorAll('.ops-tile,.agent-row,.card').forEach((el) => motionObserver.observe(el));
+}
 async function loadScreen(id) {
   const [, label, path] = SCREENS.find((s) => s[0] === id);
   const el = $('#screen-' + id);
   el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><p class="sub">Loading.</p>';
   try {
     const data = await api(path);
-    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data);
+    el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p>' + RENDER[id](data); observeMotion();
   } catch (e) {
     el.innerHTML = '<h2>' + esc(label) + '</h2><p class="sub">' + esc(SUBS[id]) + '</p><div class="empty">' + esc(e.message) + '</div>';
   }
@@ -594,6 +632,10 @@ document.addEventListener('click', (ev) => {
   const current = document.querySelector('section.screen.active')?.id.replace('screen-', '') || 'overview';
   if (b.dataset.screen) show(b.dataset.screen);
   else if (b.dataset.seed) act(() => post('/api/local-placeholder/queue-item', { kind: b.dataset.seed }), 'Placeholder item added, labelled as placeholder.', current);
+  else if (b.dataset.opsDemo) { api('/api/operations/demo').then((data) => { const el = $('#screen-operations'); el.innerHTML = '<h2>Operations console</h2><p class="sub">Demonstration data on every panel. Every value is invented.</p>' + RENDER.operations(data); observeMotion(); }).catch((e) => msg(e.message)); }
+  else if (b.dataset.restriction) act(() => post('/api/operations/restrictions/' + encodeURIComponent(b.dataset.restriction), { enabled: b.dataset.enabled === 'true', secondApprover: $('#opsSecond')?.value || null }), 'Restriction toggle updated and audited.', 'operations');
+  else if (b.dataset.opsPersonal) act(() => post('/api/operations/personal-record', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, recordReference: $('#opsRecord').value }), 'Masked record opening decided and audited before fields.', 'operations');
+  else if (b.dataset.opsExport) act(() => post('/api/operations/export', { purpose: $('#opsPurpose').value, caseReference: $('#opsCase').value, secondApprover: $('#opsSecond').value, recipient: $('#opsRecipient').value, expiresAt: $('#opsExpiry').value ? new Date($('#opsExpiry').value).toISOString() : null, retention: $('#opsRetention').value }), 'Export decision recorded with recipient, expiry and retention.', 'operations');
   else if (b.dataset.kill) act(() => post('/api/kill-switches/' + encodeURIComponent(b.dataset.kill), { engaged: b.dataset.engaged === 'true' }), 'Kill switch updated.', 'kill');
   else if (b.dataset.analyticsSubtab) {
     document.querySelectorAll('[data-analytics-subtab]').forEach((tab) => {
@@ -651,7 +693,7 @@ function enterApp() {
   $('#screens').innerHTML = SCREENS.map(([id]) => '<section class="screen" id="screen-' + id + '"></section>').join('');
   if (account.role === 'viewer') msg('Viewer role: read only. Mutations will be refused by the server.');
   startHeartbeat();
-  show('overview');
+  show('operations');
 }
 // Heartbeat: one SSE tick per second from /api/heartbeat (Bearer token,
 // so fetch streaming, not EventSource). No tick for 5 seconds turns the

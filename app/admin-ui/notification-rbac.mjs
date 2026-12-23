@@ -113,7 +113,8 @@ const dedupeKey = (alert) => createHash('sha256')
 // Section aliases in ordinary words. An accounts notification is
 // the users section in the permission catalogue.
 export const SECTION_ALIASES = Object.freeze({
-  account: 'users', accounts: 'users',
+  account: 'users', accounts: 'users', stepup: 'access',
+  trinity: 'agents', analytics: 'vendors',
 });
 export const canonicalSection = (section) => SECTION_ALIASES[section] || section;
 // Sound eligibility for one individual user and one section. The
@@ -304,7 +305,7 @@ export const SECTIONS = Object.freeze(['overview', 'operations',
   'agents', 'evaluations', 'notifications', 'access', 'users', 'entitlements',
   'payments', 'board', 'challenge', 'codehub', 'support', 'costs',
   'kill', 'audit', 'vendors', 'flags', 'abuse', 'harm',
-  'announcements', 'milestones', 'stepup']);
+  'announcements', 'milestones']);
 export const ACTIONS = Object.freeze(['view', 'operate', 'administer', 'export']);
 export const PERMISSION_CATALOGUE = Object.freeze(SECTIONS.flatMap(
   (section) => ACTIONS.map((action) => `${section}:${action}`)));
@@ -315,7 +316,10 @@ export const ROLE_PERMISSIONS = Object.freeze({
     'notifications', 'board', 'vendors', 'milestones'], ['view'])),
   support: Object.freeze([...perms(['overview', 'support', 'users',
     'notifications'], ['view']), 'support:operate']),
-  operator: Object.freeze([...perms(SECTIONS, ['view']),
+  operator: Object.freeze([...perms(['overview', 'operations', 'agents',
+    'evaluations', 'notifications', 'board', 'challenge', 'codehub',
+    'support', 'vendors', 'flags', 'abuse', 'harm', 'announcements',
+    'milestones'], ['view']),
     ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate'])]),
@@ -323,7 +327,10 @@ export const ROLE_PERMISSIONS = Object.freeze({
   // holds operator level access plus access viewing, and the
   // owner assigns every further section and action through a
   // grant with automatic expiry and recertification.
-  admin: Object.freeze([...perms(SECTIONS, ['view']),
+  admin: Object.freeze([...perms(['overview', 'operations', 'agents',
+    'evaluations', 'notifications', 'board', 'challenge', 'codehub',
+    'support', 'vendors', 'flags', 'abuse', 'harm', 'announcements',
+    'milestones'], ['view']),
     ...perms(['operations', 'agents', 'evaluations', 'notifications', 'board',
       'challenge', 'codehub', 'support', 'abuse', 'harm', 'milestones'],
     ['operate']), 'access:view']),

@@ -46,7 +46,7 @@ import {
   isOwner, AUDIENCE_VIEWS, canViewAudience,
 } from './god-mode.mjs';
 import { assignRepair, injectedBreakProof, repairDailyScore } from './auto-repair-router.mjs';
-import { buildEvaluations, regressionGate, injectedRegressionProof } from './evaluations.mjs';
+import { buildEvaluations, loadEvaluationRecords, regressionGate, injectedRegressionProof } from './evaluations.mjs';
 import {
   createNotificationRouter, defaultToolRegistry, registerChannel,
   notificationAccessSummary, checkPermission, requestElevation,
@@ -261,20 +261,20 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/entitlements', minRole: 'viewer' },
   { method: 'GET', path: '/api/payments', minRole: 'viewer' },
   { method: 'GET', path: '/api/board-runs', minRole: 'viewer' },
-  { method: 'GET', path: '/api/operations', minRole: 'viewer' },
-  { method: 'GET', path: '/api/operations/demo', minRole: 'viewer' },
-  { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer' },
-  { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true },
-  { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator' },
-  { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true },
-  { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator' },
+  { method: 'GET', path: '/api/operations', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/operations/demo', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'GET', path: '/api/operations/restrictions', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'POST', path: '/api/operations/restrictions/:name', minRole: 'admin', stepUp: true, permission: 'operations:administer' },
+  { method: 'POST', path: '/api/operations/personal-record', minRole: 'operator', permission: 'operations:operate' },
+  { method: 'POST', path: '/api/operations/export', minRole: 'admin', stepUp: true, permission: 'operations:export' },
+  { method: 'GET', path: '/api/operations/injected-failure-proof', minRole: 'operator', permission: 'operations:operate' },
   { method: 'GET', path: '/api/agents', minRole: 'operator' },
   { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator' },
   { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true },
   { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true },
-  { method: 'GET', path: '/api/evaluations', minRole: 'viewer' },
-  { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator' },
-  { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true },
+  { method: 'GET', path: '/api/evaluations', minRole: 'viewer', permission: 'evaluations:view' },
+  { method: 'GET', path: '/api/evaluations/injected-regression-proof', minRole: 'operator', permission: 'evaluations:operate' },
+  { method: 'POST', path: '/api/evaluations/regression-gate', minRole: 'operator', stepUp: true, permission: 'evaluations:operate' },
   { method: 'GET', path: '/api/notifications', minRole: 'viewer' },
   { method: 'POST', path: '/api/notifications/route', minRole: 'operator' },
   { method: 'POST', path: '/api/notifications/:id/acknowledge', minRole: 'operator' },
@@ -1840,7 +1840,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
 
       if (path === '/api/operations' && req.method === 'GET') {
-        const session = gate(req, res); if (!session) return;
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         const audience = url.searchParams.get('audience')
           || session.account.role;
         const view = canViewAudience({ role: session.account.role, audience });
@@ -1853,33 +1853,82 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, { ok: true, audienceView: audience,
           audienceViews: AUDIENCE_VIEWS,
           ...buildOperations({ dailyRunsDir: defaultDailyRunsDir(env),
-            now: now().getTime() }),
+            now: now().getTime(),
+            deliveryLedgerPath: env.GOAT_DELIVERY_LEDGER_PATH || null,
+            backupManifestPath: env.GOAT_BACKUP_MANIFEST_PATH || null,
+            injected: {
+              modelReceipts: env.modelReceipts || [],
+              tokenPass: env.tokenPass || null,
+              queues: [
+                ['challenge', state.challengeQueue], ['code_hub', state.codeHubQueue],
+                ['support', state.supportQueue], ['incidents', state.incidents],
+                ['notifications_dead_letter', notificationRouter.state().deadLetters],
+              ].map(([name, rows]) => ({ name, depth: rows.length,
+                ageMinutes: null, state: rows.length ? 'open' : 'clear' })),
+              securityEvents: deniedAttempts.slice(-50).map((event) => ({
+                at: event.at, kind: 'access_denied', section: event.permission || null })),
+              paymentsOps: (() => { const records = safeAccountRecords();
+                const payments = records?.payments || state.payments;
+                return { state: records ? 'joined' : 'local_records_only',
+                  total: payments.length,
+                  paid: payments.filter((x) => SETTLED_PAYMENT_STATUSES.includes(x.status)).length,
+                  pending: payments.filter((x) => x.status === 'pending').length,
+                  mismatches: payments.filter((x) => x.reconciled === false).length,
+                  webhookReceived: null, webhookRejected: null,
+                  badSignatures: null, refunds: null, disputes: null }; })(),
+              business: (() => { const records = safeAccountRecords();
+                return { state: records ? 'joined' : 'unknown',
+                  subscribers: records?.users?.length ?? null,
+                  entitlements: records?.entitlements?.length ?? null,
+                  supportOpen: state.supportQueue.length,
+                  moderationOpen: state.challengeQueue.length + state.codeHubQueue.length,
+                  announcements: state.announcements.length }; })(),
+              accountsAggregate: (() => { const records = safeAccountRecords();
+                const groups = {};
+                for (const user of records?.users || []) {
+                  const tier = String(user.tier || 'unknown');
+                  groups[tier] = (groups[tier] || 0) + 1;
+                }
+                return { groups }; })(),
+              vendorHealth: vendorReport().map((vendor) => ({
+                name: vendor.name, configured: vendor.configured,
+                state: vendor.health, note: 'Setting presence and feed reporting only. No live call is claimed.' })),
+              deliveryChannels: notificationRouter.state().receipts.map((r) => ({
+                channel: r.channel, state: r.state, at: r.at })),
+              scheduledJobs: env.scheduledJobs || [],
+              failureLoop: { state: allBoardIncidents().some((x) => x.status === 'open')
+                ? 'open_incidents' : 'no_open_withheld_incident',
+                open: allBoardIncidents().filter((x) => x.status === 'open').length,
+                rootCauses: allBoardIncidents().filter((x) => x.status === 'open')
+                  .flatMap((x) => x.cause || []).slice(0, 20),
+                recurrence: null, permanentTests: null,
+                note: 'Withheld incidents join here. Recurrence and permanent test proof need the failure record.' },
+            } }),
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()),
           purposes: PURPOSES });
       }
       if (path === '/api/operations/demo' && req.method === 'GET') {
-        const session = gate(req, res); if (!session) return;
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         audit(session, 'operations.demo_view', 'operations-console',
           'Viewed demonstration operations console', {});
-        return json(res, 200, { ok: true, ...demoOperations(),
-          restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
+        return json(res, 200, { ok: true, ...demoOperations() });
       }
       if (path === '/api/operations/restrictions' && req.method === 'GET') {
-        const session = gate(req, res); if (!session) return;
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
         audit(session, 'operations.restrictions_view', 'restrictions',
           'Viewed granular restriction toggles', {});
         return json(res, 200, { ok: true,
           restrictions: effectiveRestrictions(godModeRestrictions, now().getTime()) });
       }
       if (path === '/api/operations/injected-failure-proof' && req.method === 'GET') {
-        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'operator', permission: 'operations:operate' }); if (!session) return;
         const proof = injectedFailureProof();
         audit(session, 'operations.injected_failure_proof', 'operations-console',
           'Ran injected failure proof', { named: proof.named });
         return json(res, 200, { ok: proof.ok, ...proof });
       }
       if (path === '/api/operations/auto-repair-proof' && req.method === 'GET') {
-        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'operator', permission: 'operations:operate' }); if (!session) return;
         const proof = await injectedBreakProof();
         audit(session, 'operations.auto_repair_proof', 'operations-console',
           'Ran instant auto-repair injected break proof',
@@ -1891,7 +1940,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/operations/auto-repair' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
-          reason: body.reason, mutation: true }); if (!session) return;
+          permission: 'operations:operate', reason: body.reason, mutation: true }); if (!session) return;
         const assignment = assignRepair(body);
         audit(session, assignment.ok ? 'auto_repair.assigned' : 'auto_repair.refused',
           String(body.target || body.trigger || 'auto-repair'), body.reason,
@@ -1904,7 +1953,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return json(res, 200, { ok: true, assignment });
       }
       if (path === '/api/operations/personal-record' && req.method === 'POST') {
-        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'operator', permission: 'operations:operate' }); if (!session) return;
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const result = openPersonalRecord({ purpose: body.purpose,
           caseReference: body.caseReference, restrictions: godModeRestrictions,
@@ -1925,11 +1974,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/operations/export' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'admin', stepUp: true,
-          reason: body.reason, mutation: true }); if (!session) return;
+          permission: 'operations:export', reason: body.reason, mutation: true }); if (!session) return;
         const result = requestExport({ purpose: body.purpose,
           caseReference: body.caseReference, secondApprover: body.secondApprover,
           actor: session.account.id, actorRole: session.account.role,
-          restrictions: godModeRestrictions,
+          recipient: body.recipient, expiresAt: body.expiresAt,
+          retention: body.retention, restrictions: godModeRestrictions,
           now: now().getTime() });
         audit(session, result.ok ? 'operations.export_approved'
           : 'operations.export_refused', 'export', body.reason,
@@ -1941,11 +1991,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (restrictionMatch && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'admin', stepUp: true,
-          reason: body.reason, mutation: true }); if (!session) return;
+          permission: 'operations:administer', reason: body.reason, mutation: true }); if (!session) return;
         const result = applyRestrictionToggle(godModeRestrictions, {
           name: restrictionMatch[1], enabled: body.enabled,
           actor: session.account.id, actorRole: session.account.role,
-          reason: body.reason, assignedRoles: body.assignedRoles ?? null,
+          reason: body.reason, secondApprover: body.secondApprover ?? null,
+          assignedRoles: body.assignedRoles ?? null,
           expiresAt: body.expiresAt, now: now().getTime() });
         audit(session, result.ok ? 'operations.restriction_changed'
           : 'operations.restriction_refused', restrictionMatch[1], body.reason,
@@ -2042,14 +2093,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           { ok: result.ok, error: result.error || null, target });
       }
       if (path === '/api/evaluations' && req.method === 'GET') {
-        const session = gate(req, res); if (!session) return;
+        const session = gate(req, res, { permission: 'evaluations:view' }); if (!session) return;
         audit(session, 'evaluations.view', 'evaluations-console',
           'Viewed holistic evaluations console', { identityHiddenByDefault: true });
         return json(res, 200, { ok: true,
-          ...buildEvaluations({ now: now().getTime() }) });
+          ...buildEvaluations({ now: now().getTime(),
+            records: loadEvaluationRecords(defaultDailyRunsDir(env)).records }) });
       }
       if (path === '/api/evaluations/injected-regression-proof' && req.method === 'GET') {
-        const session = gate(req, res, { minRole: 'operator' }); if (!session) return;
+        const session = gate(req, res, { minRole: 'operator', permission: 'evaluations:operate' }); if (!session) return;
         const proof = injectedRegressionProof();
         audit(session, 'evaluations.injected_regression_proof', 'evaluations-console',
           'Ran injected regression proof', { ok: proof.ok,
@@ -2059,7 +2111,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       if (path === '/api/evaluations/regression-gate' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
-          reason: body.reason, mutation: true }); if (!session) return;
+          permission: 'evaluations:operate', reason: body.reason, mutation: true }); if (!session) return;
         const result = regressionGate(body);
         audit(session, result.blocks ? 'evaluations.gate_blocked'
           : result.alerts ? 'evaluations.gate_alert' : 'evaluations.gate_recorded',

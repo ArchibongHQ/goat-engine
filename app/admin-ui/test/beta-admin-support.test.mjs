@@ -84,7 +84,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
       legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
-      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x',
+      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes',
       severity: 'cosmetic', source: 'probe', title: 'Probe alert',
       permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
       consent: 'owner', destinationLabel: 'probe destination', destinationVerified: false, credentialRef: null, subject: 'local-admin', days: 30, trigger: 'gate_failure', breakClass: 'joining_plumbing_code', action: 'fix_joining_plumbing', target: 'proof', task: 'Fix the proof fault.', text: 'Proof prompt.',
@@ -95,6 +95,17 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       body: { userId: 'seed-user', endsAt: new Date(Date.now() + 7 * 864e5).toISOString(), reason: 'seed exclusion' },
     });
     assert.equal(excl.status, 201, JSON.stringify(excl.body));
+    // Canonical God Mode access is assigned by the owner, never
+    // automatic for an admin. Grant only the two sensitive
+    // operations permissions this manifest probe exercises.
+    for (const permission of ['operations:administer', 'operations:export']) {
+      const grant = await app.call('/api/access/assignments', {
+        method: 'POST', token: ownerToken,
+        body: { subject: 'local-admin', permission, days: 1,
+          reason: 'manifest probe owner assignment' },
+      });
+      assert.equal(grant.status, 200, JSON.stringify(grant.body));
+    }
     for (const route of ROUTES) {
       const path = fill(route.path).replace('seed-excl', excl.body.exclusion.id);
       const anon = await app.call(path, { method: route.method, body: route.method === 'POST' ? body : undefined });
