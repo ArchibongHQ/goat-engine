@@ -32,7 +32,8 @@ Modes:
             SWAP + swap_target_audit SUPPORTED -> eligible (swapped fields)
             KEEP_LABELLED -> never eligible
           Legs are never removed from the board — only the slip is
-          supported-only. Writes early_slips.json (same shape) + a
+          supported-only. Writes the gated early_verdicts.json back
+          (same envelope), early_slips.json (same shape) + a
           rebuild report (early_slip_rebuild.json) listing eligible /
           ineligible legs with reasons. Re-run validate_board.py on the
           rebuilt board before booking.
@@ -783,6 +784,15 @@ def main():
         # the supported-only rebuild that booking consumes.
         gate_report = _gate_early_or_die(verdicts)
         print(f"board_gate (early rebuild): {gate_report['counts']}")
+        # Persist the gated verdicts before building slips. This
+        # rebuild used to gate in memory and write only the slips,
+        # so gate labels stamped here, including the verifier
+        # labels on KEEP_LABELLED legs, never reached the canonical
+        # early_verdicts.json and the final validator failed the
+        # 24 Dec 2026 early board as unlabelled. The envelope is
+        # preserved exactly, with only the verdicts replaced.
+        atomic_write(os.path.join(RUN, "early_verdicts.json"),
+                     {**doc, "verdicts": verdicts})
         VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         elig, inelig = [], []
         for v in verdicts:

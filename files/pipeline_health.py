@@ -8,8 +8,13 @@ the failure streak itself. This module splits a run into recorded
 stages and alerts on absence of output, not on run presence (the
 dead-man's-switch pattern: ping only after real work completes).
 
-Stages, in order: acquire -> analyse -> gates -> book -> deliver.
-The coordinator records each stage as it finishes:
+Main stages, in order: acquire -> analyse -> gates -> book ->
+deliver. The night-before early pass records one extra stage named
+early, which the early cron has named since 11 Dec 2026. The early
+stage is recordable and reported on its own. It never moves the
+main stopped_at marker and it never enters the main outcome or
+consecutive-failure count, because the 01:00 pipeline owns that
+count. The coordinator records each stage as it finishes:
 
     python3 pipeline_health.py record-stage --run-dir <run folder> \
         --stage acquire --status ok
@@ -56,6 +61,8 @@ from datetime import datetime, timedelta, timezone
 WAT = timezone(timedelta(hours=1))  # Africa/Lagos, UTC+1 year-round
 
 STAGES = ("acquire", "analyse", "gates", "book", "deliver")
+EARLY_STAGE = "early"
+RECORDABLE_STAGES = (EARLY_STAGE,) + STAGES
 STATUSES = ("ok", "failed", "skipped")
 STAGE_RESULTS_FILENAME = "stage_results.json"
 STATE_FILENAME = "pipeline_health_state.json"
@@ -374,7 +381,7 @@ def record_stage(run_dir, stage, status, detail="", now=None,
     Returns True on write, False on any problem. Never raises:
     recording must never block the board (fail-open)."""
     try:
-        if stage not in STAGES or status not in STATUSES:
+        if stage not in RECORDABLE_STAGES or status not in STATUSES:
             print(f"pipeline_health: unknown stage/status "
                   f"{stage!r}/{status!r}, not recorded", file=sys.stderr)
             return False
@@ -615,8 +622,10 @@ def reconcile_deliver_stage(run_dir, ledger_path=None, date=None,
 
 
 def stopped_at(doc):
-    """First stage (in pipeline order) not recorded ok/skipped, or None
-    when every stage completed. This is where the run stopped."""
+    """First main stage (in pipeline order) not recorded ok/skipped,
+    or None when every main stage completed. This is where the main
+    run stopped. The early stage is deliberately not read here, so
+    an early failure can never move the main marker."""
     stages = (doc or {}).get("stages") or {}
     for stage in STAGES:
         entry = stages.get(stage)
@@ -820,6 +829,8 @@ def evaluate_health(runs_root, date, now=None, ledger_path=None,
         "stopped_at": stopped_at(doc),
         "stages": {s: ((doc.get("stages") or {}).get(s) or {}).get("status")
                    for s in STAGES},
+        "early_stage": ((doc.get("stages") or {}).get(EARLY_STAGE)
+                        or {}).get("status"),
         "checked_at_wat": now_wat.isoformat(timespec="seconds"),
     }
 
@@ -831,7 +842,8 @@ def main(argv=None):
 
     p = sub.add_parser("record-stage", help="record one stage outcome")
     p.add_argument("--run-dir", required=True)
-    p.add_argument("--stage", required=True, choices=STAGES)
+    p.add_argument("--stage", required=True,
+                   choices=RECORDABLE_STAGES)
     p.add_argument("--status", required=True, choices=STATUSES)
     p.add_argument("--detail", default="")
     p.add_argument("--validate-delivery", action="store_true",

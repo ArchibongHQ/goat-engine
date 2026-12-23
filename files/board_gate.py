@@ -359,6 +359,48 @@ def selection_violations(v):
     return out
 
 
+def stamp_missing_gate_labels(verdicts):
+    """Stamp every current selection violation into gate_labels.
+
+    The verifier writes its goal_verifier blocks after the merge-time
+    gate has already labelled the board, so a promoted KEEP_LABELLED
+    or M1 leg can carry pre-verifier labels that miss the verifier
+    violations the validator derives from those blocks. On the
+    24 Dec 2026 early board that gap failed the final validator with
+    three unlabelled R27 violations on a board whose supported-only
+    rebuild had already found zero eligible legs.
+
+    This stamp is narrow on purpose. It only adds missing labels,
+    collapses duplicates, and refreshes the ranking penalty from the
+    final label count. It never changes the pick, the claim fields,
+    the rationale, or slip eligibility, and a clean selection with
+    no missing label is left byte for byte unchanged. Running it
+    again adds nothing, so promotion and rebuild may both call it.
+    Returns the number of selections stamped.
+    """
+    stamped = 0
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        recorded = v.get("gate_labels")
+        labels = [str(x) for x in recorded] \
+            if isinstance(recorded, list) else []
+        missing = [viol for viol in selection_violations(v)
+                   if viol not in labels]
+        if not missing:
+            continue
+        labels = list(dict.fromkeys(labels + missing))
+        v["gate_labels"] = labels
+        v["ranking_penalty_pts"] = 25.0 * len(labels)
+        if isinstance(v.get("combined_score"), (int, float)) \
+                and not isinstance(v.get("combined_score"), bool):
+            v["combined_score_labelled"] = round(
+                v["combined_score"] - v["ranking_penalty_pts"], 2)
+            v["ranking_edge"] = v["combined_score_labelled"]
+        stamped += 1
+    return stamped
+
+
 def _cand_fields(c):
     # Candidates persist priced fields under ref (odds/family/specifier);
     # top level carries market/outcome/edge/raw_prob. Merge ref first.

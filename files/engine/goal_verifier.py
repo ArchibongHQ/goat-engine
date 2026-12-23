@@ -1736,6 +1736,24 @@ def promote_swapped_board(run_dir, date, prefix=""):
     for _v in swapped_verdicts:
         if isinstance(_v, dict):
             _capture_spec(_v)
+    # The verifier blocks landed after the merge-time gate labelled
+    # this board, so the swapped board can carry pre-verifier labels
+    # that miss verifier_labelled, m1_hard_trigger and the bound
+    # audit label. Promotion is the boundary where the canonical
+    # selections change, so the missing labels are stamped here,
+    # before anything is staged or copied. A board gate that cannot
+    # load refuses promotion and copies nothing, because shipping
+    # unlabelled verifier violations is the 24 Dec 2026 failure.
+    # The stamp adds labels and ranking penalty only. It does not
+    # change any pick, claim field or supported-only eligibility.
+    try:
+        import board_gate as _board_gate
+        _board_gate.stamp_missing_gate_labels(swapped_verdicts)
+    except Exception as exc:
+        raise RuntimeError(
+            "promotion refused: verifier label stamping failed "
+            "(%s), so the promoted board would carry unlabelled "
+            "violations" % exc)
     with open(swapped_slips_path, encoding="utf-8") as fh:
         swapped_slips = json.load(fh)
     if isinstance(swapped_slips, list):
