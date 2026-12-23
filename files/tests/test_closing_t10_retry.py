@@ -373,20 +373,19 @@ class TestRetrySummary(RetryCase):
 
 
 class TestRetryCron(unittest.TestCase):
-    def test_cron_file_disabled_and_offset(self):
+    def test_cron_file_enabled_and_offset(self):
         path = os.path.join(
             REPO_DIR, "crons", "minutely",
             "goat-closing-retry-t10__interval@5m.md")
         with open(path) as f:
             text = f.read()
         frontmatter = text.split("---", 2)[1]
-        # Disabled in the repo until merge and live sync; enabled
-        # in the live goal tree once synced (GOAL.md marks live).
-        # Asserting false in live would kill the retry queue.
-        if os.path.exists(os.path.join(REPO_DIR, "GOAL.md")):
-            self.assertIn("\nenabled: true\n", frontmatter)
-        else:
-            self.assertIn("\nenabled: false\n", frontmatter)
+        # Enabled in the repo (23 Dec 2026): all three closing jobs
+        # sat disabled in the saved schedules while the board
+        # pipeline was restored, so closing coverage was zero and
+        # learning health failed. The repo copy must say enabled so
+        # reconciliation restores it instead of leaving it off.
+        self.assertIn("\nenabled: true\n", frontmatter)
         self.assertIn("id: goat-closing-retry-t10", frontmatter)
         # Offset from T-20 (xx:x2:40) and T-30 (xx:x0:10 / xx:x5:10).
         self.assertIn("at: 2026-12-17T12:03:55", frontmatter)

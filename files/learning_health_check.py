@@ -169,9 +169,52 @@ def _trend_for_scores(scores):
     return out
 
 
+def _missing_scores_report(scores_path, detail):
+    """Named failure report when scores cannot be read (23 Dec 2026).
+
+    A missing or corrupt scores file used to crash with a traceback,
+    which reads as a broken checker instead of a named learning gap.
+    Fail closed with exit two and the exact reason.
+    """
+    return {
+        "scores_file": scores_path,
+        "date": None,
+        "checks": [{"name": "scores_file", "status": "fail",
+                    "detail": detail}],
+        "brier": {"brier": None, "brier_ref": None, "n": 0,
+                  "logloss": None, "logloss_ref": None},
+        "roi_postmortem": {"roi": None, "mean_profit_per_pick": None,
+                           "sd": None, "n": 0, "t_statistic": None,
+                           "note": "No scores file, so no return "
+                                   "figure exists and none is invented."},
+        "triptych": {"status": "not_available", "families": {},
+                     "ALL": {"status": "not_available",
+                             "n_decisive": 0}},
+        "headline": {},
+        "clv_no_vig": {"status": "not_available",
+                       "reason": "scores file missing or unreadable"},
+        "predictability_trend": {"status": "not_available",
+                                 "reason": "scores file missing or "
+                                           "unreadable"},
+        "calibration_ladder": {"families": {}},
+        "exit_code": 2,
+    }
+
+
 def run_health(scores_path):
-    with open(scores_path) as f:
-        scores = json.load(f)
+    try:
+        with open(scores_path) as f:
+            scores = json.load(f)
+    except FileNotFoundError:
+        return _missing_scores_report(
+            scores_path,
+            "scores file missing at %s; the day has not been scored "
+            "yet, so learning health cannot pass" % scores_path)
+    except (OSError, ValueError) as exc:
+        return _missing_scores_report(
+            scores_path,
+            "scores file unreadable at %s (%s); learning health "
+            "cannot pass on a corrupt record" % (scores_path, exc))
     summary = scores.get("summary", {})
     overall = summary.get("overall", {})
     coverage = summary.get("coverage", {})
