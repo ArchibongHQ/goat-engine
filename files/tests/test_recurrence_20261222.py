@@ -473,6 +473,70 @@ class Recurrence20261222Test(unittest.TestCase):
                           "Double Pick", entry, original_n=0,
                           cand_n=0))
 
+    def test_family_best_line_reconciles_to_recorded_best_line(self):
+        # 23 Dec fresh board: Goal Rush carried two totals best
+        # line legs. The board pick was a different market, so
+        # card identity lookup found no matching card and the
+        # board withheld, although the verdict recorded the
+        # exact best line and the leg carried an exact audit.
+        card = {
+            "eventId": "sr:match:77918958", "verdict": "SELECTION",
+            "market": "Draw No Bet", "specifier": "",
+            "outcome": "Away", "odds": 1.25, "confidence": 63.0,
+            "slip_eligible": True,
+            "kickoff_wat": "2026-12-23T17:00:00+01:00",
+            "odds_age_hours": 0.0,
+            "evaluated_families": {"totals": {"best_line": {
+                "market": "Over/Under", "market_id": "18",
+                "specifier": "total=1.5", "outcome": "Over 1.5",
+                "odds": 1.43, "raw_prob": 71.0}}},
+            "goal_verifier": {"evidence_audit": {
+                "verdict": "SUPPORTED", "audited_market": "Draw No Bet",
+                "audited_specifier": "", "audited_outcome": "Away",
+                "audited_odds": 1.25}}}
+        leg = {
+            "eventId": "sr:match:77918958", "market": "Over/Under",
+            "market_id": "18", "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": 1.43,
+            "confidence": 71.0, "c_hat": 71.0, "raw_prob": 71.0,
+            "implied_prob": 64.1, "value_edge": 6.9,
+            "raw_edge": 6.9, "lb_ev": -0.1624,
+            "sourced_from": "family_best_line:totals",
+            "evaluated_not_selected": True, "is_alt": True,
+            "confidence_basis": "calibrated_unconditional_win_prob",
+            "odds_age_hours": 0.0,
+            "kickoff_wat": "2026-12-23T17:00:00+01:00",
+            "evidence_verdict": "WEAKLY_SUPPORTED",
+            "goal_verifier": {"evidence_audit": {
+                "verdict": "WEAKLY_SUPPORTED",
+                "audited_market": "Over/Under",
+                "audited_specifier": "total=1.5",
+                "audited_outcome": "Over 1.5",
+                "audited_odds": 1.43, "basis": "parity_exact_leg"}}}
+        board = {"generated_at": "2026-12-23T11:00:00+01:00",
+                 "cards": [card],
+                 "slips": [{"category": "goal_rush", "legs": [leg]}]}
+        result = release_gates.release_gate(board)
+        self.assertEqual(
+            result["checks"]["reconciliation"]["failures"], [])
+        # Fail closed: a leg that drifts from the recorded
+        # best line still withholds.
+        drifted = dict(leg, odds=1.50)
+        board["slips"] = [{"category": "goal_rush",
+                           "legs": [drifted]}]
+        result = release_gates.release_gate(board)
+        self.assertTrue(
+            result["checks"]["reconciliation"]["failures"])
+        # Fail closed: no recorded best line, no pass.
+        bare = dict(card)
+        bare.pop("evaluated_families")
+        board = {"generated_at": "2026-12-23T11:00:00+01:00",
+                 "cards": [bare],
+                 "slips": [{"category": "goal_rush", "legs": [leg]}]}
+        result = release_gates.release_gate(board)
+        self.assertTrue(
+            result["checks"]["reconciliation"]["failures"])
+
 
 if __name__ == "__main__":
     unittest.main()
