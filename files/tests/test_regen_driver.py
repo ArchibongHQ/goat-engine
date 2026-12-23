@@ -345,5 +345,96 @@ class TestRegenDriverWiring(unittest.TestCase):
         self.assertNotIn("--final", checklist_cmd)
 
 
+class TestRegenStepTimeout(unittest.TestCase):
+    """Every regeneration step is bounded and fails by name.
+
+    The Arbiter producer step ran past seven minutes at high CPU
+    with no output on 23 Dec 2026 because run_step had no timeout.
+    These tests use small deterministic commands, never a live model
+    or the network, and prove the slow, unavailable and malformed
+    cases each stop inside the bound with the step named. No
+    assertion in the end to end test is weakened by this bound: the
+    default bound is thirty minutes for one step.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ne14-regen-timeout-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_slow_step_times_out_named_and_kills_its_tree(self):
+        import time
+        pid_path = os.path.join(self.tmp, "grandchild.pid")
+        script = (
+            "import subprocess, sys, time\n"
+            "child = subprocess.Popen("
+            "[sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "open(%r, 'w').write(str(child.pid))\n"
+            "print('slow step started', flush=True)\n"
+            "time.sleep(60)\n" % pid_path)
+        start = time.monotonic()
+        with self.assertRaises(rb.RegenError) as caught:
+            rb.run_step("arbiter (promote finals)",
+                        [sys.executable, "-c", script], self.tmp,
+                        timeout_s=1)
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 20)
+        message = str(caught.exception)
+        self.assertIn("arbiter (promote finals)", message)
+        self.assertIn("timed out after 1 seconds", message)
+        self.assertIn("slow step started", message)
+        with open(pid_path, encoding="utf-8") as fh:
+            grandchild_pid = int(fh.read())
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("timed out step left grandchild %d running"
+                      % grandchild_pid)
+
+    def test_unavailable_command_fails_named_not_hung(self):
+        missing = os.path.join(self.tmp, "no-such-step-binary")
+        with self.assertRaises(rb.RegenError) as caught:
+            rb.run_step("arbiter (promote finals)", [missing],
+                        self.tmp, timeout_s=5)
+        message = str(caught.exception)
+        self.assertIn("arbiter (promote finals)", message)
+        self.assertIn("could not start", message)
+        self.assertIn(missing, message)
+
+    def test_malformed_bound_fails_closed_before_running(self):
+        marker = os.path.join(self.tmp, "step-ran")
+        cmd = [sys.executable, "-c",
+               "open(%r, 'w').write('ran')" % marker]
+        for raw in ("soon", "0", "-5", "inf", "nan"):
+            with mock.patch.dict(
+                    os.environ,
+                    {rb.STEP_TIMEOUT_ENV: raw}):
+                with self.assertRaises(rb.RegenError) as caught:
+                    rb.run_step("verify (engine self-check)", cmd,
+                                self.tmp)
+            self.assertIn(rb.STEP_TIMEOUT_ENV,
+                          str(caught.exception))
+            self.assertFalse(os.path.exists(marker), raw)
+
+    def test_fast_step_and_failure_keep_their_old_shape(self):
+        out = rb.run_step(
+            "slips (rebuild slips.json from the new builder)",
+            [sys.executable, "-c", "print('step output')"],
+            self.tmp, timeout_s=30)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("step output", out.stdout)
+        with self.assertRaises(rb.RegenError) as caught:
+            rb.run_step("report",
+                        [sys.executable, "-c",
+                         "raise SystemExit(3)"],
+                        self.tmp, timeout_s=30)
+        self.assertIn("step report failed (exit 3)",
+                      str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

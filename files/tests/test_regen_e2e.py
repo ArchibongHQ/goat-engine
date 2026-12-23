@@ -26,8 +26,16 @@ empty slips, and the artifacts the completed steps produced.
 
 The verify step runs the real Goal Verifier over the 176 bookable
 fixtures (six kicked off and two inside the thirty minute buffer
-after the 08:47 regen time), so this test takes
-a few minutes.
+after the 08:47 regen time), and the Arbiter producer step then
+builds a card pair for every fixture, so this test takes many
+minutes. On 23 Dec 2026 the producer step alone ran past seven
+minutes at high CPU with no output in the suite lane, and past a
+300 second cap on this frozen board, because every card lookup
+re-verifies the whole bucket packet. Each real step now runs under
+the named run_step bound in regenerate_board.py, thirty minutes
+for one step by default, so a hung step fails by name instead of
+holding the suite and the regeneration without a word. The bound
+does not shorten or skip any step in this test.
 """
 import json
 import os

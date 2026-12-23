@@ -86,6 +86,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -396,12 +397,107 @@ def verify_report_codes(run_dir, codes_path, report_path, cfg):
     return (not problems), problems
 
 
-def run_step(name, cmd, run_dir, env_extra=None):
-    print(f"[regen] step {name}: {' '.join(cmd)}")
+# Every regeneration step runs under a named time bound. The Arbiter
+# producer step ran past seven minutes at high CPU with no output on
+# 23 Dec 2026 because this call had no timeout at all, so a slow or
+# hung step could hold the whole regeneration, and the board behind
+# it, without ever naming itself. The default bound is thirty
+# minutes for one step, which is generous next to the slowest step
+# measured so far and still finite. An operator may set
+# GOAT_REGEN_STEP_TIMEOUT_S to a positive number of seconds. A
+# malformed or non-positive value fails closed by name before the
+# step starts, because a silent fallback would restore the unbounded
+# hang this bound exists to remove.
+STEP_TIMEOUT_ENV = "GOAT_REGEN_STEP_TIMEOUT_S"
+DEFAULT_STEP_TIMEOUT_S = 1800.0
+STEP_KILL_GRACE_S = 5.0
+
+
+def _step_timeout_s(timeout_s=None, env=None):
+    source = "step timeout"
+    if timeout_s is None:
+        raw = (os.environ if env is None else env).get(
+            STEP_TIMEOUT_ENV)
+        if raw is None or str(raw).strip() == "":
+            return DEFAULT_STEP_TIMEOUT_S
+        timeout_s = raw
+        source = STEP_TIMEOUT_ENV
+    try:
+        bound = float(timeout_s)
+    except (TypeError, ValueError):
+        raise RegenError(
+            f"{source}={timeout_s!r} is not a number of seconds, "
+            "so no regeneration step can run under a named bound; "
+            "refusing to run unbounded")
+    if not 0 < bound < float("inf"):
+        raise RegenError(
+            f"{source}={timeout_s!r} is not a positive finite "
+            "number of seconds, so no regeneration step can run "
+            "under a "
+            "named bound; refusing to run unbounded")
+    return bound
+
+
+def _stop_process_group(proc):
+    """Stop a timed out step and every worker it started.
+
+    Killing only the direct child would leave a grandchild burning
+    CPU against the next step, which is the orphan failure the
+    acceptance runner already guards against. The step runs in its
+    own session, so its process group holds the whole tree.
+    Returns the captured output collected while stopping it.
+    """
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.terminate()
+    try:
+        return proc.communicate(timeout=STEP_KILL_GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.kill()
+    return proc.communicate()
+
+
+def run_step(name, cmd, run_dir, env_extra=None, timeout_s=None):
     env = dict(os.environ)
     env.update(env_extra or {})
-    out = subprocess.run(cmd, cwd=run_dir, env=env,
-                         capture_output=True, text=True)
+    bound = _step_timeout_s(timeout_s, env)
+    print(f"[regen] step {name}: {' '.join(cmd)} "
+          f"(timeout {bound:g} seconds)")
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=run_dir, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+            start_new_session=True)
+    except OSError as exc:
+        raise RegenError(
+            f"step {name} could not start ({type(exc).__name__}: "
+            f"{exc}); command: {' '.join(cmd)}; refusing to "
+            "continue the regeneration without it") from exc
+    try:
+        stdout, stderr = proc.communicate(timeout=bound)
+    except KeyboardInterrupt:
+        _stop_process_group(proc)
+        raise
+    except subprocess.TimeoutExpired:
+        stdout, stderr = _stop_process_group(proc)
+        if stdout:
+            print(stdout, end="")
+        if stderr:
+            print(stderr, end="", file=sys.stderr)
+        tail = ((stdout or "") + (stderr or ""))[-2000:]
+        raise RegenError(
+            f"step {name} timed out after {bound:g} seconds and "
+            "its process group was stopped; command: "
+            f"{' '.join(cmd)}; refusing to continue the "
+            "regeneration on a hung step. Last output: "
+            f"{tail!r}")
+    out = subprocess.CompletedProcess(cmd, proc.returncode,
+                                      stdout, stderr)
     if out.stdout:
         print(out.stdout, end="")
     if out.stderr:
