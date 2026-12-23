@@ -188,8 +188,9 @@ def eligible_legs_v2(verdicts, cfg, regen_time=None,
         if v.get("eventId") in excluded:
             ineligible.append((v, "excluded_event_id"))
             continue
-        if regen is not None and slip_builder.kickoff_dt(v) <= regen:
-            ineligible.append((v, "kicked_off"))
+        cutoff_reason = slip_builder.kickoff_cutoff_reason(v, regen)
+        if cutoff_reason:
+            ineligible.append((v, cutoff_reason))
             continue
         ok, reason = eligibility_v2(v, cfg)
         # F-333 dose-response quarantine is a ranking demotion in

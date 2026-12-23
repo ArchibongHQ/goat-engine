@@ -999,17 +999,39 @@ def split_for_site_cap(legs, site_max):
     return parts
 
 
-def split_by_kickoff(items, regen_time_wat):
-    """Split fixtures/verdicts by kickoff vs the regeneration time (WAT).
+BOOKABLE_BUFFER_MIN = 10
 
-    Returns (included, excluded): included holds only items whose kickoff
-    is STRICTLY AFTER regen_time_wat; excluded holds everything at or
-    before it.
+
+def kickoff_cutoff_reason(item, regen_time):
+    """None when bookable at regen_time, else the named reason.
+
+    Bookable means kickoff is more than ten minutes after the
+    rebuild time, matching the release gate cutoff exactly. A leg
+    at the boundary is inside the buffer and excluded at selection,
+    so a stale board rebuilt near kickoff fills from later legs
+    instead of withholding at booking (23 Dec 2026).
     """
-    regen = _parse_time(regen_time_wat)
+    regen = _parse_time(regen_time)
+    if regen is None:
+        return None
+    kickoff = kickoff_dt(item)
+    if kickoff <= regen:
+        return "kicked_off"
+    if kickoff <= regen + timedelta(minutes=BOOKABLE_BUFFER_MIN):
+        return "kickoff_inside_buffer"
+    return None
+
+
+def split_by_kickoff(items, regen_time_wat):
+    """Split fixtures/verdicts by bookable cutoff at rebuild time.
+
+    Included holds only kickoffs more than ten minutes after
+    regen_time_wat. Past kickoffs and the buffer are excluded.
+    """
     included, excluded = [], []
     for item in items:
-        (included if kickoff_dt(item) > regen else excluded).append(item)
+        reason = kickoff_cutoff_reason(item, regen_time_wat)
+        (excluded if reason else included).append(item)
     return included, excluded
 
 
@@ -2565,8 +2587,9 @@ def eligibility(v, cfg):
 def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
     """Split verdicts into (eligible, ineligible) under the contract.
 
-    regen_time (optional): legs kicking off at or before it are excluded
-    from every slip, including Overnight. exclude_event_ids: legs dropped
+    regen_time (optional): legs kicked off or inside the ten minute
+    bookable buffer after it are excluded from every slip, including
+    Overnight. exclude_event_ids: legs dropped
     from every slip (e.g. the ARNETT_ID guard in the report driver).
     Returns (eligible, ineligible) where ineligible is a list of
     (verdict, reason) pairs.
@@ -2578,8 +2601,9 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
         if v.get("eventId") in excluded:
             ineligible.append((v, "excluded_event_id"))
             continue
-        if regen is not None and kickoff_dt(v) <= regen:
-            ineligible.append((v, "kicked_off"))
+        cutoff_reason = kickoff_cutoff_reason(v, regen)
+        if cutoff_reason:
+            ineligible.append((v, cutoff_reason))
             continue
         ok, reason = eligibility(v, cfg)
         (eligible if ok else ineligible).append(
@@ -3912,8 +3936,9 @@ def _build_totals_best_line(cat, verdicts, cfg, regen_time=None,
             reasons["excluded_event_id"] = reasons.get(
                 "excluded_event_id", 0) + 1
             continue
-        if regen is not None and kickoff_dt(v) <= regen:
-            reasons["kicked_off"] = reasons.get("kicked_off", 0) + 1
+        cutoff_reason = kickoff_cutoff_reason(v, regen)
+        if cutoff_reason:
+            reasons[cutoff_reason] = reasons.get(cutoff_reason, 0) + 1
             continue
         if v.get("verdict") != "SELECTION":
             reasons["not_selection"] = reasons.get("not_selection", 0) + 1
