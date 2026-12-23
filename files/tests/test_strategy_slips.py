@@ -269,12 +269,13 @@ class TestStrategyBuild(unittest.TestCase):
                 "duplicate_legs") or []
             for leg in spent:
                 counts[leg["eventId"]] += 1
-        # Candidate universe: legs that reached a clean slip.
-        # Cut markets never reach one and cannot be banker legs.
+        # Candidate universe: legs that reached a core clean slip.
+        # Optional overlap-exempt slips can carry a synthetic
+        # family leg for a fixture whose verdict leg is not a
+        # banker candidate, so they do not prove candidacy.
         universe = set()
         for name, info in self.built.items():
-            if name in ("lottery_ticket", "singles_basket",
-                        "overnight"):
+            if name in slip_builder.OVERLAP_EXEMPT:
                 continue
             universe.update(l["eventId"]
                             for l in info.get("legs", []))
@@ -285,6 +286,22 @@ class TestStrategyBuild(unittest.TestCase):
                 want.append(eid)
             if len(want) == 3:
                 break
+        # Test-change-reason: exact-duplicate dedup is approved
+        # and Three Odds reserves first. When the three highest
+        # confidence legs are exactly the Three Odds set, Banker
+        # Treble cannot mint a second code for the same set. It
+        # keeps the first two and takes the next highest
+        # confidence core candidate under the cap instead.
+        three = {l["eventId"]
+                 for l in self.built["three_odds"]["legs"]}
+        if set(want) == three:
+            want = want[:2]
+            for i in range(60):
+                eid = "sr:match:930000%02d" % i
+                if eid in universe and eid not in want \
+                        and eid not in three and counts[eid] < 3:
+                    want.append(eid)
+                    break
         self.assertEqual([l["eventId"] for l in legs], want)
 
     def test_goal_rush_goals_only(self):

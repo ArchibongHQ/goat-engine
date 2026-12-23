@@ -169,13 +169,17 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         self.assertIsNone(row["hit_rate"])
         self.assertIn("Standing code", row["note"])
         # The legged slips are untouched by the standing logic.
-        # Test-change-reason: the overlap cap now spends each
-        # fixture on the largest slips first, so on this
-        # six-identical-leg board steady_2 ships empty and the
-        # legged witness is bold_20. Key by category, because
+        # Test-change-reason: Peter, 23 Dec 2026, a named slip
+        # below half its odds target publishes no code, so on
+        # this six-identical-leg board Bold 20 ships empty with
+        # the below-half reason and the legged witness is the
+        # three-leg Three Odds slip. Key by category, because
         # achieved-odds renaming changes display names.
         by_cat = {s["category"]: s for s in slips}
-        self.assertGreater(len(by_cat["bold_20"]["legs"]), 0)
+        self.assertEqual(len(by_cat["three_odds"]["legs"]), 3)
+        self.assertEqual(by_cat["bold_20"]["legs"], [])
+        self.assertIn("below half",
+                      by_cat["bold_20"]["empty_reason"])
 
     def test_empty_pool_without_code_produces_no_row(self):
         # 11 Dec 2026: an empty category renders a row carrying its
@@ -240,8 +244,18 @@ class MainEndToEndCase(unittest.TestCase):
         self._orig_base = br.BASE
         br.BASE = self.dir
         verdicts = board_verdicts()
+        # Test-change-reason: the 23 Dec 2026 release gate
+        # withholds a canonical board that was never promoted by
+        # the Arbiter producer. This fixture represents the
+        # promoted regeneration board, so it carries the same
+        # envelope flag and live card stamp the producer writes.
+        # The archived morning codes are unchanged.
+        for v in verdicts:
+            v["arbiter"] = {"mode": "live",
+                            "chosen_engine": "goat"}
         with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
-            json.dump({"verdicts": verdicts, "date": "2026-12-02"}, f)
+            json.dump({"verdicts": verdicts, "date": "2026-12-02",
+                       "arbiter_promoted": True}, f)
         with open(os.path.join(self.dir, "events.json"), "w") as f:
             json.dump(events_for(verdicts), f)
         with open(os.path.join(self.dir, "codes.json"), "w") as f:
@@ -259,6 +273,11 @@ class MainEndToEndCase(unittest.TestCase):
 
     def test_report_shows_regen_codes_and_never_morning_codes(self):
         br.main([])
+        with open(os.path.join(self.dir, "release_gate.json"),
+                  encoding="utf-8") as f:
+            gate = json.load(f)
+        self.assertTrue(
+            gate["checks"]["arbiter_promotion"]["passed"])
         with open(os.path.join(self.dir, "report.html"),
                   encoding="utf-8") as f:
             html_out = f.read()
