@@ -188,7 +188,11 @@ class TestClassification(unittest.TestCase):
         self.assertEqual(
             c["doctrine_change_2026_12_14"]["hard_items_reclassified"], [])
         hard = [i for i in c["items"] if i["class"] == "HARD"]
-        self.assertEqual(len(hard), 21)
+        # 22 since postbook-quality joined on 23 Dec 2026 as the
+        # approved hard gate on the booked board before delivery.
+        self.assertEqual(len(hard), 22)
+        self.assertEqual(by["postbook-quality"]["class"], "HARD")
+        self.assertTrue(by["postbook-quality"]["blocking"])
         for i in c["items"]:
             self.assertTrue(i.get("owner") and i.get("dated"), i)
 

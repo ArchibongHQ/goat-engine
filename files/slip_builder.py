@@ -6555,9 +6555,10 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # and left Steady/Top/Single empty although pool legs existed.
     # Extras still allocate in coverage-first priority order in
     # the main loop below. The cap stays three, reserved legs are
-    # chosen lowest-count first to spread unique fixtures, and no
-    # slip is padded: a minimum ships short when cap capacity or
-    # the admitted pool cannot fill it.
+    # chosen in category rank order so a category definition such
+    # as Banker Treble highest confidence is never overridden by
+    # appearance spreading, and no slip is padded: a minimum ships
+    # short when cap capacity or the admitted pool cannot fill it.
     def _minimum_want(name):
         build = (cats.get(name) or {}).get("build") or {}
         if build.get("rollover_guard"):
@@ -6672,8 +6673,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                        # generic slips with six alternatives spent
                        # its last appearance.
                        0 if len(_candidates[n]) <= 2 else 1,
-                       len(_candidates[n]),
+                       # Exact small headline slips reserve before
+                       # large generic floors: Banker Treble is by
+                       # definition the three highest confidence
+                       # legs under the cap, and candidate-count
+                       # order let large floors spend its fixtures
+                       # first although they had alternatives.
                        _headline.index(n) if n in _headline else 99,
+                       len(_candidates[n]),
                        _targets[n], order.index(n)))
     for name in reserve_order:
         want = _targets[name]
@@ -6690,9 +6697,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         for i, leg in enumerate(pool_for(name)):
             if key(leg) not in seen_ids:
                 candidates.append((len(built_legs) + i, leg))
-        # Lowest appearance count first, then category rank order.
-        candidates.sort(key=lambda item: (counts.get(key(item[1]), 0),
-                                          item[0]))
+        # Category rank first. Appearance count only breaks a
+        # rank tie, which cannot happen for distinct candidates,
+        # and the overlap cap below still refuses a fixture at
+        # three appearances. Lowest-count-first reserve sorting
+        # shipped lower confidence Banker Treble legs although
+        # the three highest confidence fixtures were under cap.
+        candidates.sort(key=lambda item: (item[0],
+                                          counts.get(key(item[1]), 0)))
         legs, on_ids = [], set()
         for _rank, leg in candidates:
             if len(legs) >= want:
@@ -6750,20 +6762,33 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         kept = list(reserved.get(name) or [])
         kept_ids = {key(leg) for leg in kept}
         removed = 0
+        # Refill target: top_n fills to n; a band fills to its leg
+        # minimum and its odds floor, inside its ceiling and cap.
+        want = (build.get("exact_legs") or build.get("n")
+                or build.get("min_legs") or len(kept))
+        ceiling = build.get("ceiling")
+        target = build.get("target")
+        max_legs = build.get("cap") or cat.get("max_legs") or want
+        # Reserve legs can be pool alternatives chosen while built
+        # legs were cap-full at reserve time. Re-adding every built
+        # leg on top inflated Banker Treble from three legs to six
+        # and Long 100 from eighteen legs to twenty-seven. Extras
+        # restore the built take or the category minimum, whichever
+        # is larger, and never pass the category maximum. Refill
+        # below can still top a short slip toward its odds target
+        # inside that same maximum.
+        intended = min(max_legs,
+                       max(len(info.get("legs") or []), want))
         for leg in info.get("legs") or []:
             if id(leg) in {id(x) for x in kept} or key(leg) in kept_ids:
+                continue
+            if len(kept) >= intended:
                 continue
             if counts.get(key(leg), 0) >= cap:
                 removed += 1
                 continue
             counts[key(leg)] = counts.get(key(leg), 0) + 1
             kept.append(leg)
-        # Refill target: top_n fills to n; a band fills to its leg
-        # minimum and its odds floor, inside its ceiling and cap.
-        want = build.get("n") or build.get("min_legs") or len(kept)
-        ceiling = build.get("ceiling")
-        target = build.get("target")
-        max_legs = build.get("cap") or cat.get("max_legs") or want
         refilled = reserved_refills.get(name, 0)
         if eligible is not None and (
                 len(kept) < want or (target and kept and
@@ -6866,11 +6891,10 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             if rnote:
                 info["notes"].append(rnote)
         else:
-            # Reserve allocation chose legs lowest-count first to
-            # spread fixtures. That count order is not category
-            # rank order, and it shipped on 23 Dec 2026 when
-            # nothing was removed or refilled, withholding the
-            # board on slip ranking. Sort on every exit.
+            # Reserve allocation can choose pool alternatives after
+            # built legs, so reserve order is not always category
+            # rank order. Sort on every exit so the shipped slip
+            # always reads in its category rank order.
 
             info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
     return removals
@@ -7341,6 +7365,26 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
         trial_set = {eid(leg) for leg in trial}
         if name in KEEP_LEGS_CATEGORIES:
             return True
+        # An intermediate refill set that happens to equal a
+        # smaller slip is not yet a duplicate code: Banker Treble
+        # refilling 00 then 01 equals Steady 2 at two legs, but
+        # its final three-leg set cannot duplicate Steady 2.
+        # Rejecting the intermediate step forced a lower ranked
+        # second leg. Only a set that can be final for this
+        # category is judged against exact-duplicate dedup.
+        if build.get("kind") == "top_n":
+            final_possible = len(trial) >= room(name)
+        elif build.get("kind") == "accumulate":
+            # At or above the leg minimum the set can ship short
+            # as final, even below its odds target, so an exact
+            # duplicate at that size must be refused here rather
+            # than rebuilt and then dedup-emptied.
+            final_possible = len(trial) >= room(name) or len(
+                trial) >= int(build.get("min_legs") or 0)
+        else:
+            final_possible = True
+        if not final_possible:
+            return True
         for other_name, info in (built or {}).items():
             if other_name == name:
                 continue
@@ -7740,6 +7784,16 @@ def _complete_fixture_coverage(built, verdicts, eligible,
                     "lottery_ticket", verdict)
                 and _parity.shippable_proof_ok(verdict)):
             continue
+        if _contract is not None and _contract.leg_contract_reason(
+                "lottery_ticket", verdict,
+                booking_time=regen_time):
+            # Coverage completion runs after the contract pass.
+            # Re-adding a contract-excluded leg here bypassed audit
+            # stale, quarantine and odds-age fences although this
+            # function promises no fence is lowered. The approved
+            # booking-safety fallback below keeps its own labelled
+            # fences and forty-selected condition.
+            continue
         # Lottery is exempt from overlap and concentration caps
         # (Peter, 23 Dec 2026); concentration is printed, and
         # the sanity fence in slip_admission still binds.
@@ -7850,6 +7904,13 @@ def _complete_fixture_coverage(built, verdicts, eligible,
             reason = ineligible_reason[eid]
         elif is_nonsenior_leg(verdict):
             reason = "nonsenior_routing_not_in_nonsenior_slip"
+        elif _contract is not None and _contract.leg_contract_reason(
+                "lottery_ticket", verdict,
+                booking_time=regen_time):
+            reason = "slip_contract:" + str(
+                _contract.leg_contract_reason(
+                    "lottery_ticket", verdict,
+                    booking_time=regen_time))
         elif _parity is not None:
             reasons = _parity.admission_reasons(
                 "lottery_ticket", verdict)

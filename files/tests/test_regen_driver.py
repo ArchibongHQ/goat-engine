@@ -152,8 +152,16 @@ class TestRegenDriverWiring(unittest.TestCase):
             self.tmp, rb.parse_regen_time(REGEN_TIME),
             out_dir=self.regen_dir)
         self.assertTrue(path.startswith(self.regen_dir))
+        # Test-change-reason: the shared bookable cutoff is
+        # thirty minutes. At the 08:47 regeneration time six
+        # fixtures had kicked off and two more kick off at
+        # 09:00, inside the buffer, so 176 are included and
+        # eight are excluded from 184.
         self.assertEqual((manifest["included"], manifest["excluded"]),
-                         (178, 6))
+                         (176, 8))
+        for event_id in ("sr:match:76942650",
+                         "sr:match:111111114717280"):
+            self.assertIn(event_id, manifest["excluded_event_ids"])
         self.assertFalse(os.path.exists(
             os.path.join(self.tmp, "regen_manifest.json")))
 
@@ -207,6 +215,18 @@ class TestRegenDriverWiring(unittest.TestCase):
                 # and same-microsecond writes can round below it.
                 os.utime(report, (os.path.getatime(report),
                                   os.path.getmtime(report) + 2))
+            if name.startswith("arbiter"):
+                # Simulate the producer promoting the canonical
+                # envelope. The driver refuses to continue on an
+                # unpromoted board, and that refusal is the
+                # behaviour under test here; real promotion is
+                # proven in the end to end test.
+                verdicts_path = os.path.join(run_dir, "verdicts.json")
+                with open(verdicts_path, encoding="utf-8") as f:
+                    promoted = json.load(f)
+                promoted["arbiter_promoted"] = True
+                with open(verdicts_path, "w", encoding="utf-8") as f:
+                    json.dump(promoted, f)
             return mock.Mock()
 
         argv = ["--run-dir", self.tmp, "--config", CONFIG,
@@ -241,8 +261,21 @@ class TestRegenDriverWiring(unittest.TestCase):
             self.regen_dir, "regen_manifest.json")))
         data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
         self.assertEqual(len(data["strongest_5"]), 5)
-        # Post-merge gate dropped the 6 kicked-off verdicts.
-        self.assertEqual(len(data["verdicts"]), 178)
+        # Post-merge gate dropped the six kicked-off verdicts
+        # and the two verdicts inside the thirty minute buffer.
+        self.assertEqual(len(data["verdicts"]), 176)
+        remaining = {v["eventId"] for v in data["verdicts"]}
+        self.assertNotIn("sr:match:76942650", remaining)
+        self.assertNotIn("sr:match:111111114717280", remaining)
+        # The Arbiter producer step ran after the board gate and
+        # before the final slip rebuild. In this wiring test the
+        # step runner is faked, so promotion itself is proven by
+        # the end to end test and the producer contract tests.
+        arbiter_calls = [cmd for name, cmd in calls
+                         if name.startswith("arbiter")]
+        self.assertEqual(len(arbiter_calls), 1)
+        self.assertIn("arbiter_producer.py",
+                      " ".join(arbiter_calls[0]))
         # NE15: the full step-6 order ran — story (live) and consensus
         # before the Goal Verifier, checklist last as the final gate.
         # M4: the slip-build step runs after the post-merge gate
@@ -261,6 +294,7 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "story (story engine --live)", "consensus",
                                  "verify (engine self-check)",
                                  "board gate (post-self-check swaps)",
+                                 "arbiter (promote finals)",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "report", "book",

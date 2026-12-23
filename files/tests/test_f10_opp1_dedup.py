@@ -601,25 +601,25 @@ class TestReplay(unittest.TestCase):
         self.assertTrue(0 < len(lottery) <= 40)
         self.assertEqual(len({v["eventId"] for v in lottery}),
                          len(lottery))
-        # Test-change-reason: an exact duplicate slip now refills
-        # from its own pool under the overlap cap instead of
-        # staying empty, so Long 100+ books the senior legs
-        # its pool can refill (three since the 23 Dec 2026
-        # reserve allocation spreads cap slots before extras),
-        # with a leg set distinct from
-        # Long 50, its shortfall named, and no stale duplicate
-        # marker on any legged slip. The dedup invariant below
-        # is pinned on every legged slip at full strength.
+        # Test-change-reason: Peter, 23 Dec 2026, a named long
+        # slip below half its odds target publishes no code. On
+        # this board Long 100+ refills four senior legs to only
+        # 6.14 odds against a 100 odds target, so it ships empty
+        # with the suppressed record named instead of booking a
+        # misleading three-leg code. Long 50 is likewise below
+        # half. The dedup invariant below is pinned on every
+        # legged slip at full strength.
         long_100 = built["long_100"]
-        self.assertEqual(len(long_100["legs"]), 3)
-        self.assertTrue(all(
-            not slip_builder.is_nonsenior_leg(v)
-            for v in long_100["legs"]))
-        self.assertNotEqual(
-            slip_builder._slip_leg_set(long_100["legs"]),
-            slip_builder._slip_leg_set(built["long_50"]["legs"]))
+        self.assertEqual(long_100["legs"], [])
+        self.assertEqual(
+            long_100["suppressed_below_half"],
+            {"target_odds": 100.0, "achieved_odds": 6.1364,
+             "legs": 4})
+        self.assertIn("below half", long_100["empty_reason"])
         self.assertIsNone(long_100.get("duplicate_of"))
-        self.assertIn("ships short", long_100["shortfall"])
+        self.assertEqual(built["long_50"]["legs"], [])
+        self.assertIn("below half",
+                      built["long_50"]["empty_reason"])
         for name, info in built.items():
             if info.get("legs"):
                 self.assertIsNone(info.get("duplicate_of"), name)

@@ -188,6 +188,12 @@ STAGE_FILES = (
     # proof from run artifacts, so it stages with the chain and a run
     # folder never hand builds coverage rows again.
     "producer_health.py",
+    # The report builder hard imports run_date, and both the
+    # report builder and slip builder hard import the empty
+    # majority gate. Unstaged, a staged regeneration dies on
+    # import before any gate can withhold or deliver.
+    "empty_majority_gate.py",
+    "run_date.py",
 )
 
 

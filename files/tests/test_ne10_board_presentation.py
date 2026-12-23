@@ -111,8 +111,8 @@ class FullVerifierCase(unittest.TestCase):
         # The selection line itself is identical with and without the block.
         # Test-change-reason: the selection line now separates the
         # market from the outcome with a colon, not an em dash.
-        sel_line = ("Slip-eligible: Over/Under (total=2.5): Over 2.5 @ "
-                    "1.85 · Confidence 68%")
+        sel_line = ("Slip-eligible: Over/Under (total=2.5): Over 2.5 at "
+                    "1.85 odds. Estimated chance 68%.")
         self.assertIn(sel_line, plain)
         self.assertIn(sel_line, with_gv)
         # A card with no goal_verifier degrades to the "not run" line;

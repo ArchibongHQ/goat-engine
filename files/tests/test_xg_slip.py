@@ -247,18 +247,32 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(6)]
         out = slip_builder.build_slips(vs, None, self.cfg)
-        # F-342 keep-legs: xg_10 is a family product, so holding
-        # the same set as value_picks does not dedup-empty it; it
-        # books its 6 legs short under its own category.
+        # Test-change-reason: Peter, 23 Dec 2026, xG 10 is an
+        # optional category exempt only from the overlap cap.
+        # Exact-duplicate dedup still binds it, Lottery fills
+        # second, and on this six-fixture board Lottery holds
+        # exactly the six expected-goals legs, so xG 10 empties
+        # as a named duplicate and mints no second code. Every
+        # duplicate leg still carries expected-goals data, which
+        # preserves the original leg quality proof. Steady 5
+        # refills four legs in rank order; the fifth ranked leg
+        # would recreate the Three Odds set and the sixth would
+        # recreate the Enhanced set, so it ships short of its
+        # leg minimum and odds target, never padded.
         slip = out["xg_10"]
-        self.assertEqual(len(slip["legs"]), 6)
-        self.assertNotIn("duplicate_of", slip)
+        self.assertEqual(slip["legs"], [])
+        self.assertEqual(slip["duplicate_of"], "lottery_ticket")
+        self.assertEqual(len(slip["duplicate_legs"]), 6)
+        self.assertIn("identical leg set to lottery_ticket",
+                      slip["empty_reason"])
         self.assertIsNotNone(slip["shortfall"])
         self.assertIn("books short", slip["shortfall"])
-        self.assertIn("6 of 10", slip["shortfall"])
+        self.assertIn("0 of 10", slip["shortfall"])
         self.assertIn("with xG data", slip["shortfall"])
+        for v in slip["duplicate_legs"]:
+            self.assertTrue(slip_builder.has_xg(v), v["eventId"])
         kept = out["steady_5"]
-        self.assertEqual(len(kept["legs"]), 6)
+        self.assertEqual(len(kept["legs"]), 4)
         for v in kept["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 

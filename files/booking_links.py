@@ -44,7 +44,7 @@ def load_url(code, recorded=None):
 
 def code_text(code, recorded=None):
     """Plain-text label + link, for Telegram, WhatsApp and chat."""
-    return (f"{BOOKMAKER} code: {code} — Load: "
+    return (f"{BOOKMAKER} code: {code} - Load: "
             f"{load_url(code, recorded)}")
 
 

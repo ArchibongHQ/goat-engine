@@ -2329,6 +2329,14 @@ def slip_note_html(note):
             f"<p class='meta'>{esc(text)}</p></details>")
 
 
+def _joint_pct(value):
+    if value is None:
+        return "not available"
+    if _p2 is not None:
+        return _p2.fmt_pct(value)
+    return "%.1f%%" % (100.0 * float(value))
+
+
 def slip_table(slips, codes, display=None, booked_names=None,
                verdicts=None, booked_entries=None):
     # D-21: when the caller does not pass the config display map
@@ -2382,8 +2390,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # any hour (the regen board went out at ~14:00 WAT).
         if s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
-                         + " <i>Standing code — already booked; no legs "
-                           "in this board's pool.</i>")
+                         + " <i>Standing code. It was already booked, "
+                           "and no legs from it are in this board "
+                           "pool.</i>")
         elif code:
             # A booked code wins over the empty legs branch.
             # The booking pool can book a category whose
@@ -2397,8 +2406,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
                     s.get("empty_reason"), s.get("category"),
                     s.get("name")))
         else:
-            code_cell = ("<i>Code not yet booked — this table updates once "
-                         "booking completes.</i>")
+            code_cell = ("<i>Code not yet booked. This table updates "
+                         "once booking completes.</i>")
         # Slip checks stay plain. Raw builder notes, joint maths and
         # overlap diagnostics remain in source data and Checks, not
         # scattered through every slip card in internal language.
@@ -2426,6 +2435,43 @@ def slip_table(slips, codes, display=None, booked_names=None,
         note = "".join(
             "<br><span class='meta'>%s</span>" % esc(line)
             for line in note_lines)
+        # Joint chance stays visible in plain words. A slip row
+        # with no recorded joint estimate gets it recomputed live
+        # from its legs. Nothing is invented when it cannot be
+        # computed.
+        joint = s.get("joint_honesty")
+        if (not isinstance(joint, dict)
+                or joint.get("naive_joint") is None) \
+                and s.get("legs") and _p2 is not None:
+            try:
+                joint = _p2.joint_honesty(
+                    s.get("name") or s.get("category"),
+                    s["legs"],
+                    combined_odds=s.get("combined_odds")) or joint
+            except Exception:
+                pass
+        joint_text = ""
+        if isinstance(joint, dict) \
+                and joint.get("naive_joint") is not None:
+            joint_text = (
+                "Chance all legs win together: simple estimate %s. "
+                "Adjusted estimate %s after allowing for legs moving "
+                "together and for confidence being too high. "
+                "Cautious lower estimate %s.%s" % (
+                    _joint_pct(joint.get("naive_joint")),
+                    _joint_pct(
+                        joint.get("dependence_adjusted_joint")),
+                    _joint_pct(
+                        joint.get("conservative_lower_bound_joint")),
+                    " The adjustment is interim and has not been "
+                    "fitted from settled results yet."
+                    if joint.get("rho_source") == "interim_unfitted"
+                    else ""))
+        elif isinstance(joint, dict) \
+                and joint.get("status") == "unavailable":
+            joint_text = (
+                "Chance all legs win together is not available for "
+                "this slip. No joint estimate has been invented.")
         leg_list = ""
         if s["leg_summaries"]:
             # B2: a family slip leg that differs from the board pick
@@ -2527,6 +2573,8 @@ def slip_table(slips, codes, display=None, booked_names=None,
                f"<div class='metric'><b>{hit}</b>"
                f"<span>Estimated hit rate</span></div></div>")
             + f"{code_panel}"
+            + (f"<p class='meta'>{esc(joint_text)}</p>"
+               if joint_text else "")
             + (f"<details><summary>Slip checks</summary>"
                f"<div class='meta'>{note}</div></details>" if note else "")
             + leg_list + "</article>")

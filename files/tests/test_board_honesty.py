@@ -173,7 +173,10 @@ class DataLineTest(unittest.TestCase):
         self.assertEqual(line["odds_age_minutes"], 279)
         self.assertFalse(line["thin_data"])
         self.assertTrue(line["slip_eligible_default"])
-        self.assertIn("Coverage tier:", line["text"])  # DS19 Q15: tier replaces data-score headline
+        self.assertEqual(line["coverage_tier"], "partial")
+        self.assertIn(
+            "Data coverage: partial (expected goals data present,",
+            line["text"])
 
     def test_xg_basis_proxy_mirrored_none(self):
         proxy = bh.data_line(verdict(xg={"home": 1.2, "away": 1.1,
@@ -193,7 +196,9 @@ class DataLineTest(unittest.TestCase):
                         "source": "APWin (method unknown)"})
         line = bh.data_line(v)
         self.assertEqual(line["xg_basis"], "none")
-        self.assertIn("xG missing", line["text"])  # DS19 Q15 coverage vector wording
+        self.assertIn(
+            "Data coverage: thin (expected goals data missing,",
+            line["text"])
         self.assertIn("xg-none", line["labels"])
         counts = bh.data_line_completeness([v])["xg_basis_counts"]
         self.assertEqual(counts, {"none": 1})

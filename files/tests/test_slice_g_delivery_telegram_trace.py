@@ -248,7 +248,10 @@ class TelegramLegCountFilenameTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             run = write_run(td, booked=4, codes_legs=4, intended=3)
             text = builder.build(run, DATE)
-        self.assertIn("4/3 legs", text)
+        self.assertIn(
+            "3 odds - 4 of 3 intended legs - 3.10 odds\n"
+            "SportyBet code: ABCDEF - Load: "
+            "https://www.sportybet.com/ng/?shareCode=ABCDEF", text)
 
     def test_booked_sources_disagreeing_refuses(self):
         with tempfile.TemporaryDirectory() as td:
@@ -272,7 +275,10 @@ class TelegramLegCountFilenameTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             run = write_run(td, booked=None, codes_legs=2)
             text = builder.build(run, DATE)
-        self.assertIn("2/3 legs", text)
+        self.assertIn(
+            "3 odds - 2 of 3 intended legs - 3.10 odds\n"
+            "SportyBet code: ABCDEF - Load: "
+            "https://www.sportybet.com/ng/?shareCode=ABCDEF", text)
 
     def test_stale_artefact_dates_refuse(self):
         for fname, mutate in (

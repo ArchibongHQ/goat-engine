@@ -34,9 +34,13 @@ Pipeline (same order as the daily run): acquire -> enrich -> analyse ->
 story -> consensus -> slip-build -> engine self-check (--promote) -> build
 report -> book -> place codes + re-render report + verify codes (NE27) ->
 checklist.
-Only fixtures with kickoff STRICTLY AFTER the regeneration time (WAT)
-are re-acquired, re-analysed and re-booked; fixtures already kicked off
-are excluded, never re-analysed or re-booked.
+Only fixtures kicking off more than thirty minutes after the
+regeneration time (WAT) are re-acquired, re-analysed and re-booked;
+fixtures already kicked off or inside that bookable buffer are
+excluded, never re-analysed or re-booked. After the self-check swaps
+are board-gated, the Arbiter producer promotes its finals into the
+canonical verdicts and slips before the final slip rebuild, report
+and booking, so no regeneration ships a pre-Arbiter board.
 
 Safety rules (all fail-closed):
 - Dry-run is the default: --book must be passed explicitly to mint codes.
@@ -188,7 +192,8 @@ def iter_universe(run_dir):
 def build_manifest(run_dir, regen_time, out_dir=None):
     """Split the universe by kickoff vs regen time; write regen_manifest.json.
 
-    Included: kickoff strictly after regen_time. Excluded: at or before.
+    Included: kickoff more than thirty minutes after regen_time, the
+    shared bookable buffer. Excluded: kicked off or inside the buffer.
     The manifest is the single record of what the regeneration may touch.
     NE14: the manifest lives under the regen folder (out_dir), never the
     morning run folder.
@@ -537,6 +542,35 @@ def apply_post_verify_gate(run_dir, env_extra=None,
                 "--out", os.path.join(run_dir, "verdicts.json")]
     run_step("board gate (post-self-check swaps)", gate_cmd, run_dir,
              env_extra)
+    # Arbiter promotion (23 Dec 2026): the release gate withholds
+    # a canonical board that was never promoted, and this driver
+    # had no producer step, so a clean regeneration could never
+    # deliver. The producer runs after the self-check swaps are
+    # board-gated, so the verified GOAT board is its input, and
+    # before the final slip rebuild, report and booking, so every
+    # consumer reads Arbiter finals. The stated regeneration time
+    # travels in env_extra as GOAT_REGEN_TIME_WAT. A producer
+    # failure or an unpromoted envelope aborts the regeneration;
+    # there is no pre-Arbiter fallback board.
+    _producer = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "arbiter_producer.py")
+    if not os.path.isfile(_producer):
+        _producer = os.path.join(LIVE_FILES, "arbiter_producer.py")
+    run_step("arbiter (promote finals)",
+             [sys.executable, _producer, "--run-dir", run_dir,
+              "--board-type", board_type],
+             run_dir, env_extra)
+    with open(os.path.join(run_dir, "verdicts.json"),
+              encoding="utf-8") as fh:
+        _promoted = json.load(fh)
+    if not (isinstance(_promoted, dict)
+            and _promoted.get("arbiter_promoted")):
+        raise RegenError(
+            "Arbiter producer step finished without promoting the "
+            "canonical verdicts, so slips, report and booking "
+            "would read the pre-Arbiter board; refusing to "
+            "regenerate")
     build_slips_file(run_dir, env_extra, board_type)
 
 
@@ -582,8 +616,9 @@ def _main(argv=None):
                     help="slips config path (default: slips_config.json next "
                     "to this script, else the live-files location)")
     ap.add_argument("--regen-time", default=None,
-                    help="WAT ISO time; fixtures kicking off at or before it "
-                    "are excluded (default: now)")
+                    help="WAT ISO time; fixtures kicked off or inside "
+                    "the thirty minute bookable buffer after it are "
+                    "excluded (default: now)")
     # NE14: the regen folder holds the regen manifest, the regen booking
     # journal and the regen booking/codes outputs — never the morning
     # run's journal or files.
@@ -847,17 +882,18 @@ def _main(argv=None):
             continue
         run_step(name, cmd, run_dir, env_extra)
         if name == "analyse":
-            # Post-merge gate: drop any verdict whose kickoff is at or
-            # before the regen time (a fixture that kicked off while the
-            # run was in flight). The board must never carry it into the
-            # verifier, the report or booking.
+            # Post-merge gate: drop any verdict kicked off or inside
+            # the thirty minute bookable buffer after the regen time.
+            # The board must never carry it into the verifier, the
+            # report or booking.
             data = json.load(open(verdicts_path, encoding="utf-8"))
             kept, dropped = slip_builder.split_by_kickoff(
                 data["verdicts"], regen_time)
             if dropped:
                 print(f"[regen] post-merge gate: dropping "
-                      f"{len(dropped)} verdict(s) kicked off at/before "
-                      f"regen time: {[v['eventId'] for v in dropped]}")
+                      f"{len(dropped)} verdict(s) kicked off or inside "
+                      f"the thirty minute bookable buffer: "
+                      f"{[v['eventId'] for v in dropped]}")
                 data["verdicts"] = kept
                 # Board lists in the merge output reference eventIds; drop
                 # any that point at dropped fixtures.
@@ -881,7 +917,8 @@ def _main(argv=None):
             build_slips_file(run_dir, env_extra, args.board_type)
 
     print(f"[regen] done: {manifest['included']} fixtures regenerated, "
-          f"{manifest['excluded']} excluded as already kicked off; "
+          f"{manifest['excluded']} excluded as kicked off or inside "
+          f"the thirty minute bookable buffer; "
           f"mode {'BOOKING' if args.book else 'DRY-RUN'}; regen folder "
           f"{regen_dir} (journal {regen_journal})")
     return 0

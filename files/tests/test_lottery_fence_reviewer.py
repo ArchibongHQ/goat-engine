@@ -1,8 +1,9 @@
 """Separate reviewer probes for the Option A lottery fence.
 
 Written by the reviewer, not the branch author. Each test states
-the approved spec (17 Dec 2026): Lottery odds 1.10 to 2.50,
-confidence at least 50, story aligned or aligned fall-through,
+the approved spec (17 Dec 2026, story rule updated 23 Dec 2026):
+Lottery odds 1.10 to 2.50, confidence at least 50, story
+disagreement printed as a speculative label rather than a fence,
 lb_ev at least -0.35, ships short; bind drift over 25 percent
 drops with backfill or bound re-evaluation; confidence versus
 de-vigged implied over 25 points quarantines, recorded. The
@@ -264,12 +265,23 @@ class TestStoryAndBoundaries(unittest.TestCase):
         # The fall-through flag alone is not alignment proof,
         # with or without a recorded story disagreement. Only a
         # story pick that matches the leg aligns it.
+        # Test-change-reason: Peter, 23 Dec 2026, story
+        # disagreement is a printed speculative label on Lottery,
+        # not a pool drain, so the sanity fence passes in both
+        # states while alignment itself stays false and the label
+        # appears only when disagreement is recorded.
         v = leg(aligned=False)
         v["story_aligned_fallthrough"] = True
         v["story_disagrees"] = True
-        self.assertFalse(parity.lottery_fence(v)[0])
+        self.assertFalse(parity.story_aligned(v))
+        self.assertTrue(parity.lottery_fence(v)[0])
+        self.assertIn("story_unaligned",
+                      slip_builder.lottery_speculative_labels(v))
         v["story_disagrees"] = False
-        self.assertFalse(parity.lottery_fence(v)[0])
+        self.assertFalse(parity.story_aligned(v))
+        self.assertTrue(parity.lottery_fence(v)[0])
+        self.assertNotIn("story_unaligned",
+                         slip_builder.lottery_speculative_labels(v))
 
     def test_exact_boundaries_admit(self):
         for odds, conf, lb in ((1.10, 50.0, -0.35),
