@@ -176,5 +176,93 @@ class TestBookingGateGuard(unittest.TestCase):
         self.assertTrue(record["ok"], record)
 
 
+class TestParityPoolBeforeOptimizer(unittest.TestCase):
+    def test_parity_failing_leg_excluded_before_optimizing(self):
+        # 23 Dec 2026: optimizer chose 4 legs at 3.03, then the
+        # parity gate removed one leg and the rollover guard emptied
+        # both slips at 2.33. Parity must judge the pool first, so
+        # the optimizer searches only legs that can actually ship
+        # and the remaining clean legs can still reach the band.
+        ranked = [rated("bad"), rated("a"), rated("b"), rated("c")]
+        verdicts = {
+            eid: verdict(
+                eid, market="Over/Under", outcome="Over 1.5",
+                evidence_verdict="SUPPORTED",
+                story_pick={"market": "Over/Under",
+                            "outcome": "Over 1.5"})
+            for eid in ("bad", "a", "b", "c")}
+        # Double Chance verdict without p_win/p_draw fails R25, so
+        # its synthetic Over 1.5 leg can never ship on any slip.
+        verdicts["bad"].update(market="Double Chance",
+                               outcome="Home or Draw")
+        admitted, excluded = slip_builder._tier1_parity_admitted(
+            ranked, verdicts, "three_odds")
+        self.assertEqual([r["eventId"] for r in admitted],
+                         ["a", "b", "c"])
+        self.assertEqual(excluded, {"bad": ["verdict_r25"]})
+
+    def test_overlap_cap_reserves_whole_rollover_slip(self):
+        # Same day, second cut: parity fixed, the overlap cap then
+        # removed one leg because only the optimizer minimum of
+        # two legs was reserved, leaving 2.23 and an empty slip.
+        # The priority rollover slip reserves every chosen leg;
+        # larger slips absorb the cap instead.
+        shared = leg("shared", odds=1.36)
+        built = {
+            "long_100": {"legs": [dict(shared), leg("x1"),
+                                   leg("x2")], "notes": []},
+            "long_50": {"legs": [dict(shared), leg("y1")],
+                         "notes": []},
+            "bold_20": {"legs": [dict(shared), leg("z1")],
+                         "notes": []},
+            "three_odds": {"legs": [leg("a", odds=1.28),
+                                     leg("b", odds=1.31),
+                                     leg("c", odds=1.33),
+                                     dict(shared)], "notes": []},
+        }
+        slip_builder.apply_overlap_cap(built, CFG, eligible=[],
+                                       verdicts=[])
+        kept = built["three_odds"]["legs"]
+        self.assertEqual(len(kept), 4)
+        self.assertGreaterEqual(
+            slip_builder.combined_odds(kept), 3.0)
+
+    def test_identical_enhanced_keeps_its_legs(self):
+        # Enhanced ships daily beside live three_odds (Peter,
+        # 18 Dec 2026). When both methods choose the same clean
+        # legs, dedup must not empty Enhanced as a duplicate.
+        legs = [leg("a", odds=1.28), leg("b", odds=1.31),
+                leg("c", odds=1.33), leg("d", odds=1.36)]
+        built = {
+            "three_odds": {"legs": list(legs), "notes": []},
+            "three_odds_enhanced": {
+                "legs": [dict(row) for row in legs], "notes": []},
+        }
+        slip_builder.apply_exact_duplicate_dedup(built)
+        self.assertEqual(
+            len(built["three_odds_enhanced"]["legs"]), 4)
+
+    def test_synthetic_leg_carries_exact_leg_audit(self):
+        # The slip contract excludes synthetic legs without an
+        # exact-leg audit, but analysis only audits the selected
+        # pick. The Tier 1 leg must stamp its own deterministic
+        # parity audit, bound to market, specifier, outcome, odds.
+        v = verdict(
+            "a", market="2nd Half - Total", outcome="Over 0.5",
+            evidence_verdict="WEAKLY_SUPPORTED", odds_age_hours=1.0,
+            story_pick={"market": "Over/Under",
+                        "outcome": "Over 1.5"})
+        r = rated("a")
+        r.update(home="Ha", away="Aa", league="Test League")
+        leg = slip_builder._tier1_synthetic_leg(v, r)
+        audit = leg["goal_verifier"]["evidence_audit"]
+        self.assertEqual(audit["audited_market"], "Over/Under")
+        self.assertEqual(audit["audited_specifier"], "total=1.5")
+        self.assertEqual(audit["audited_outcome"], "Over 1.5")
+        self.assertEqual(audit["audited_odds"], 1.45)
+        self.assertEqual(audit["verdict"], "WEAKLY_SUPPORTED")
+        self.assertEqual(audit["basis"], "parity_exact_leg")
+
+
 if __name__ == "__main__":
     unittest.main()
