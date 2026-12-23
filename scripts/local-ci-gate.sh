@@ -78,7 +78,8 @@ case "$MODE" in
       files.tests.test_withheld_completeness_page \
       files.tests.test_all_fixtures_verifier_20261222 \
       files.tests.test_withheld_drift_permanent \
-      files.tests.test_qa_gates_agent8_20261223
+      files.tests.test_qa_gates_agent8_20261223 \
+      files.tests.test_slip_ranking_overlap_exit_20261223
     run app-test sh -c 'cd app && npm test'
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'
