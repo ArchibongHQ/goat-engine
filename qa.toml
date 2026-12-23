@@ -1,13 +1,17 @@
 # QA Enforcement configuration for goat-engine.
 #
 # Test command: the full regression suite, same as CI (ci.yml).
-# Flag matrix: QA_FLAGS_MODE=on exports the board rollout flags
-# (GOAT_PHASE1/2/4/5/7 on; PHASE3/D42 gate flags stay unset per F-351).
-# Honest note: files/tests/run_tests.py strips rollout flags before
-# discovery (hermetic suite, 14 Dec 2026) - flag-ON behaviour is covered
-# by tests that pin their flag internally. The on-mode run therefore
-# proves the suite is identical under board-flag environment, it does
-# not re-run flag-ON code paths suite-wide.
+# Flag environment modes (QA-014, renamed honestly 23 Dec 2026):
+# QA_FLAGS_MODE=on exports the board rollout flags, then
+# files/tests/run_tests.py strips them before discovery (hermetic
+# suite, 14 Dec 2026). Both modes therefore run the same canonical
+# suite. The on mode proves the suite is identical under a board-flag
+# environment. It is not distinct flag-on proof and must never be
+# quoted as two different behaviours proven suite-wide. Flag-on
+# behaviour is covered only by tests that pin their flag internally.
+# Per flag pinned counts: python3 .qa/qa_proof.py flag-audit
+# Plain words: docs/qa-flag-modes.md. A true flag-on harness run is
+# a larger change that needs a named owner decision first.
 
 [test]
 command = "sh -c 'if [ \"$QA_FLAGS_MODE\" = on ]; then export GOAT_PHASE1_NEW_FAMILIES=1 GOAT_PHASE2_STORY_FIRST=1 GOAT_PHASE4_PRICE_BLIND_RANKING=1 GOAT_PHASE5_VERIFIER_FOLDIN=1 GOAT_PHASE7_OBJECTIVE=1 GOAT_BATCHC_CORNERS_NB=1; fi; python3 files/tests/run_tests.py'"
@@ -53,6 +57,7 @@ paths = [
   ".qa/templates",
   "docs/qa-writing-scope-plan.md",
   "docs/qa-gates-slice-c.md",
+  "docs/qa-flag-modes.md",
   "docs/delivery-truth-slice7.md",
   "docs/release-gates-2026-12-19.md",
   "docs/missing-fields-overlap-map-2026-12-20.md",

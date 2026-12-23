@@ -662,6 +662,21 @@ def flag_env(names, mode):
     return env
 
 
+FLAG_MODE_LABELS = {
+    "off": "canonical suite, rollout flags unset",
+    "on": ("canonical suite, rollout flags exported then stripped "
+           "by the runner (same suite, not distinct flag-on proof)"),
+}
+
+
+def flag_mode_label(mode):
+    """QA-014 honest label: both modes run the same canonical suite
+    because files/tests/run_tests.py strips rollout flags before
+    discovery. The off/on environment values stay for compatibility;
+    the claim must never read as two different behaviours proven."""
+    return FLAG_MODE_LABELS.get(mode, FLAG_MODE_LABELS["off"])
+
+
 def run_check(root, flag_mode="both", runner=subprocess.run):
     """Run the configured test command once per flag setting.
     Returns 0 only if every run passed."""
@@ -675,15 +690,16 @@ def run_check(root, flag_mode="both", runner=subprocess.run):
     for mode in modes:
         env = dict(os.environ, **flag_env(names, mode))
         env["PYTHONPATH"] = str(root.resolve()) + os.pathsep + env.get("PYTHONPATH", "")
-        print(f"== check: flags {mode} ==")
+        print(f"== check: {flag_mode_label(mode)} ==")
         print(f"$ {command if isinstance(command, str) else ' '.join(command)}")
         result = runner(command, shell=isinstance(command, str),
                         cwd=root, env=env)
         if result.returncode != 0:
             failures += 1
-            print(f"FAILED (flags {mode}, exit {result.returncode})")
+            print(f"FAILED ({flag_mode_label(mode)}, "
+                  f"exit {result.returncode})")
         else:
-            print(f"passed (flags {mode})")
+            print(f"passed ({flag_mode_label(mode)})")
     return 1 if failures else 0
 
 
@@ -728,7 +744,10 @@ def build_test_plan(changed, test_map=None):
     affected = affected_tests(test_map, changed) if test_map else []
     lines += [f"- {t}" for t in affected] or ["- (no map yet: run test-map, then affected)"]
     lines += ["", "## Always",
-              "- Full suite, flags off and flags on, before merge",
+              "- Full suite in both flag environment modes before "
+              "merge (same canonical suite both times, QA-014: the "
+              "runner strips rollout flags, so this is not distinct "
+              "flag-on proof)",
               "- weaken-scan on the diff",
               "- writing-scan on prose surfaces (banned patterns, code exempt)",
               "- Baseline comparison: only new failures count against this change"]
