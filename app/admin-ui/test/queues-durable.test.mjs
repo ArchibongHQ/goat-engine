@@ -9,6 +9,11 @@ const PASSWORD = 'local-admin-placeholder';
 
 async function start(recordsPath) {
   const server = createApp({
+    // Owner assigned support approval and external sharing for
+    // this durable queue rehearsal. Admin alone cannot approve.
+    seed: { accessGrants: [{ subject: 'local-admin',
+        permission: 'support:administer' }],
+      restrictions: { external_sharing: true } },
     env: {
       ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
       ADMIN_RECORDS_PATH: recordsPath,

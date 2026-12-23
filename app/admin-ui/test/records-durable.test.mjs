@@ -9,7 +9,7 @@ const PASSWORD = 'local-admin-placeholder';
 
 async function start(recordsPath) {
   const server = createApp({
-    seed: { users: [{ id: 'user-1', name: 'Local rehearsal user' }] },
+    seed: { users: [{ id: 'user-1', name: 'Local rehearsal user' }], restrictions: { external_sharing: true } },
     env: {
       ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
       ADMIN_RECORDS_PATH: recordsPath,

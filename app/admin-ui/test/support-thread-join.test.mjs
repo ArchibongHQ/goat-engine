@@ -84,7 +84,7 @@ test('staff reply lands in the user thread under the same reference', async () =
     method: 'POST', token: operator, body: { reason: 'try to self approve' } });
   assert.equal(operatorApprove.status, 403);
 
-  const admin = await admLogin('admin', true);
+  const admin = await admLogin('owner', true);
   const approved = await admCall(`/api/support/${threadId}/draft-approve`, {
     method: 'POST', token: admin, body: { reason: 'owner checked the reply' } });
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
@@ -128,7 +128,7 @@ test('staff reply lands in the user thread under the same reference', async () =
 
 test('placeholder items stay queued-not-sent and unjoined admin says so', async () => {
   const operator = await admLogin('operator');
-  const admin = await admLogin('admin', true);
+  const admin = await admLogin('owner', true);
   const seed = await admCall('/api/local-placeholder/queue-item', {
     method: 'POST', token: operator, body: { kind: 'support', reason: 'rehearsal' } });
   const id = seed.body.item.id;
@@ -142,7 +142,7 @@ test('placeholder items stay queued-not-sent and unjoined admin says so', async 
   const soloBase = await listen(solo);
   try {
     const soloCall = call(soloBase);
-    const login = await soloCall('/api/auth/login', { method: 'POST', body: { username: 'viewer', password: PASSWORD } });
+    const login = await soloCall('/api/auth/login', { method: 'POST', body: { username: 'support', password: PASSWORD } });
     const q = await soloCall('/api/support', { token: login.body.token });
     assert.equal(q.body.joined, false);
     assert.match(q.body.rule, /Not joined/);

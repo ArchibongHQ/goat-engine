@@ -107,12 +107,12 @@
 
 <div id="login">
   <h2>Admin sign in</h2>
-  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>operator</code>, <code>admin</code>, <code>owner</code>. The Owner, also called Master Admin, has unfettered access to every view and assigns what an admin sees.
-  Password is checked against the scrypt hash in <code>ADMIN_UI_LOCAL_PASSWORD_HASH</code>.
-  Real auth, roles and MFA plug in at deploy.</p>
+  <p class="sub">Local placeholder login. Accounts: <code>viewer</code>, <code>support</code>, <code>operator</code>, <code>admin</code>, <code>owner</code>. The Owner has unfettered access to every view and assigns what every other account sees. Admin alone never stands in for the owner.
+  Each account uses its own password hash when configured. Enter the six digit authenticator code when MFA is enrolled for your account. An unenrolled account is named as a blocker in Access.</p>
   <form id="loginForm">
     <label>Username <input id="username" autocomplete="username" required value="owner"></label>
     <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <label>Authenticator code, when enrolled <input id="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"></label>
     <button class="act" type="submit">Sign in</button>
     <p id="loginMsg" class="sub"></p>
   </form>
@@ -123,7 +123,9 @@
     <label for="reason">Reason for next action (required, written to audit log)</label>
     <input id="reason" placeholder="Example: rehearsing the moderation queue before beta">
     <label for="stepup">Step-up password</label>
-    <input id="stepup" type="password" placeholder="Placeholder MFA">
+    <input id="stepup" type="password" placeholder="Your account password">
+    <label for="stepupTotp">Step-up authenticator code</label>
+    <input id="stepupTotp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" placeholder="When enrolled">
     <button class="act ghost" id="stepupBtn">Step up</button>
     <span id="stepupState" class="badge">Not stepped up</span>
   </div>
@@ -175,7 +177,7 @@ const SUBS = {
   board: 'Daily board runs and withheld incidents. A withheld board is an incident to acknowledge, never a silent fallback.',
   challenge: 'Moderate Challenge entries and fulfil prizes. Prize fulfilment needs admin, step-up and a reason.',
   codehub: 'Moderate real shared codes from the public app, with report and decision history. Bookmaker is compulsory on every post.',
-  support: 'Real user threads join this queue when admin shares the local store. Operator drafts, owner approves, send delivers into the user thread. Placeholder items stay queued-not-sent.',
+  support: 'Real user threads join this queue when admin shares the local store. Support or operator drafts. The owner, or an assigned approver who did not prepare the draft, approves. Send delivers into the user thread. Placeholder items stay queued-not-sent.',
   costs: 'Spend against caps per vendor. No billing feed is wired locally, so spend shows unknown.',
   trinity: 'Internal operator names live here only. Gemini stays the subscriber chat route for testing until launch. Both Token Pass tiers are owner options and selecting one buys nothing. The board allowance reserve is protected under every route and tier, and every switch needs step-up, a reason, and an audit entry.',
   analytics: 'One Analytics tab with two sub-tabs inside it. Umami counting holds light aggregate numbers, and Clarity behaviour holds session recordings and heatmaps. Counting access and recording access are granted separately, and the owner is unfettered on both.',
@@ -187,7 +189,7 @@ const SUBS = {
   harm: 'Lower-variance first, Lottery tap gate, cooling-off. A self-exclusion cannot be reversed early by anyone.',
   announcements: 'Community announcements are read-only. Only admin publishes, with step-up and a reason. Replies are disabled.',
   milestones: '360 view of every planned release. Deferred beta items stay listed so nothing is forgotten. Add new feature plans here. Every edit needs a reason and writes audit.',
-  stepup: 'Privileged actions need a step-up confirmation inside 5 minutes. Local placeholder now, real MFA at deploy.',
+  stepup: 'Privileged actions need a step-up confirmation inside 5 minutes. Authenticator code verifies when enrolled through secure capture. Unenrolled MFA is named as a blocker in Access.',
 };
 let token = sessionStorage.getItem('adminToken') || '';
 let account = null;
@@ -595,7 +597,7 @@ const RENDER = {
   stepup(d) {
     return table(['Account', 'Role', 'Stepped up', 'Window'], [[esc(d.account.id), esc(d.account.role),
       d.steppedUp ? badge('yes', 'ok') : badge('no', 'bad'), '5 minutes from step-up']]) +
-      '<p class="sub">Use the step-up password field at the top of the page. Grant, refund, kill switch, role change and owner support approval all refuse without a fresh step-up. Real MFA enrolment plugs in at deploy with the auth provider.</p>';
+      '<p class="sub">Use the step-up password field at the top of the page. Grant, refund, kill switch, role change and owner support approval all refuse without a fresh step-up. Authenticator codes verify here when enrolled through secure capture. Unenrolled MFA stays named as a blocker.</p>';
   },
 };
 
@@ -672,7 +674,7 @@ document.addEventListener('click', (ev) => {
 });
 $('#stepupBtn').addEventListener('click', async () => {
   try {
-    await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password: $('#stepup').value }) });
+    await api('/api/auth/step-up', { method: 'POST', body: JSON.stringify({ password: $('#stepup').value, totp: $('#stepupTotp').value }) });
     $('#stepupState').textContent = 'Stepped up for 5 minutes';
     $('#stepupState').className = 'badge ok';
     msg('Step-up confirmed. Privileged actions are open for 5 minutes, still with a reason each.');
@@ -743,7 +745,7 @@ $('#loginForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   try {
     const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: $('#username').value, password: $('#password').value }) });
+      body: JSON.stringify({ username: $('#username').value, password: $('#password').value, totp: $('#totp').value }) });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || 'login failed');
     token = body.token; account = body.account;

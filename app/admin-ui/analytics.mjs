@@ -62,10 +62,10 @@ export const MASKING_RULES = Object.freeze([
   Object.freeze({ name: 'payment fields', selector: '[data-payment-field], input[autocomplete^="cc-"]', attribute: 'data-clarity-mask', value: 'true' }),
 ]);
 
-// The owner is unfettered. An admin may act only where the owner has
-// assigned the named permission. Every other role is refused, even
-// if a permission string is present, because assignment is an admin
-// grant. This mirrors the Trinity section permission rule.
+// The owner is unfettered. An admin may act only where the owner
+// assigned the named permission in the assignment store. Admin
+// alone never stands in for the owner, and every other role is
+// refused even if a permission string is present.
 export function canUseAnalytics(actor, permission) {
   if (!actor || typeof actor !== 'object') return false;
   if (actor.role === 'owner') return true;

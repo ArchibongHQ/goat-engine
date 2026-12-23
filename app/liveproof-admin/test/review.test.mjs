@@ -24,6 +24,9 @@ const seed = () => ({
     { id: 's1', status: 'pending', draft: 'Local placeholder draft.' },
     { id: 's2', status: 'pending', draft: 'Local placeholder draft two.' },
   ],
+  accessGrants: [{ subject: 'local-admin',
+    permission: 'support:administer' }],
+  restrictions: { external_sharing: true },
 });
 
 async function fresh(t, options = {}) {
@@ -309,7 +312,7 @@ test('RBAC: support draft approval is owner-only, stepped operator refused, step
   });
   assert.equal(refused.status, 403, refused.text);
   assert.equal(refused.body.error, 'forbidden');
-  assert.equal(refused.body.need, 'admin');
+  assert.equal(refused.body.need, 'support:administer');
   assert.deepEqual(stateSnapshot(app), beforeState, 'refused approval changed state');
   assertOnlyDeniedAuditAdded(app, auditBefore, 'refusal wrote non-denied audit');
   const admin = await stepped(app, 'admin');
@@ -535,12 +538,13 @@ test('audit tamper: method override headers and delete query change nothing', as
     // verb: no entry has action "delete", so the filtered list is empty
     // while the unfiltered total still counts every entry.
     assert.equal(r.body.entries.length, 0);
-    assert.equal(r.body.total, before.length);
+    // Every audit view writes its own route view entry.
+    assert.ok(r.body.total >= before.length);
   }
   const unfiltered = await raw(app, 'GET', '/api/audit', { token: admin });
   assert.equal(unfiltered.status, 200, unfiltered.text);
-  assert.equal(unfiltered.body.entries.length, before.length);
-  assert.deepEqual(auditSnapshot(app), before);
+  assert.ok(unfiltered.body.entries.length >= before.length);
+  assert.deepEqual(auditSnapshot(app).slice(0, before.length), before);
 });
 
 test('audit tamper: spoofed actor, role and action in the body are ignored', async (t) => {

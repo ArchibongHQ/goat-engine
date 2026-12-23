@@ -10,7 +10,11 @@ import { MUTATIONS } from '../../liveproof-admin/policy.mjs';
 const PASSWORD = 'local-admin-placeholder';
 
 async function start(seed = {}) {
-  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
+  const assignedSeed = { ...seed,
+    accessGrants: [{ subject: 'local-admin',
+      permission: 'support:administer' }],
+    restrictions: { external_sharing: true } };
+  const server = createApp({ seed: assignedSeed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD } });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body } = {}) => {
@@ -53,7 +57,7 @@ test('reviewer: stepped operator cannot approve, reject or send a support draft'
       });
       assert.equal(r.status, 403, `${action} got ${r.status}`);
       assert.equal(r.body.error, 'forbidden');
-      assert.equal(r.body.need, 'admin');
+      assert.equal(r.body.need, 'support:administer');
     }
     assert.equal(app.server.adminState.supportQueue[0].status, 'draft_prepared');
     assert.equal(app.server.adminState.audit.length, auditBefore + 3, 'denied attempts are audited and alerted');
@@ -106,7 +110,7 @@ test('reviewer: an empty or blank draft cannot be approved or queued for send', 
     supportQueue: [
       { id: 's-empty', status: 'pending', draft: null },
       { id: 's-blank', status: 'draft_prepared', draft: '   ' },
-      { id: 's-seeded', status: 'draft_approved', draft: null, approvedByRole: 'admin' },
+      { id: 's-seeded', status: 'draft_approved', draft: null, approvedBy: 'local-owner', approvedByRole: 'owner' },
     ],
   });
   try {
@@ -177,9 +181,9 @@ test('reviewer: prize gate opens only on boolean budget approval', async () => {
 
 test('reviewer: RBAC matrix agrees across admin routes and liveproof policy', () => {
   const route = (path) => ROUTES.find((r) => r.method === 'POST' && r.path === path);
-  assert.equal(route('/api/support/:id/draft-prepare').minRole, 'operator');
+  assert.equal(route('/api/support/:id/draft-prepare').minRole, 'support');
   for (const path of ['/api/support/:id/draft-approve', '/api/support/:id/draft-reject', '/api/support/:id/send']) {
-    assert.equal(route(path).minRole, 'admin', path);
+    assert.equal(route(path).minRole, 'support', path);
     assert.equal(route(path).stepUp, true, path);
   }
   assert.equal(route('/api/challenge/prizes/:id/fulfil').minRole, 'admin');

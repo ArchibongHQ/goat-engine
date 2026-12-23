@@ -18,7 +18,20 @@ async function start(seed = {}, now) {
   // this, a real withheld incident on this machine stands in
   // front of the seeded incident and the seeded assertion
   // reads the wrong record.
-  const server = createApp({ seed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests' }, ...(now ? { now } : {}) });
+  // Test change reason: sensitive sections are owner assigned, so
+  // this fixture carries explicit assignments for the admin account
+  // instead of relying on admin as an owner stand-in.
+  const assignedSeed = { ...seed,
+    accessGrants: ['payments:view', 'payments:administer',
+      'support:administer'].map((permission) => ({
+        subject: 'local-admin', permission })),
+    trinityPermissions: { 'local-admin': ['trinity.allowance.read',
+      'trinity.chat-route.write', 'trinity.token-pass-tier.write',
+      'trinity.model-pin.write'] },
+    analyticsPermissions: { 'local-admin': ['analytics.umami.read',
+      'analytics.clarity.read', 'analytics.clarity.configure'] },
+    restrictions: { external_sharing: true } };
+  const server = createApp({ seed: assignedSeed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests' }, ...(now ? { now } : {}) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {
@@ -52,7 +65,7 @@ const SEED = {
   challengeQueue: [{ id: 'seed-ch', title: 'Seeded challenge entry', status: 'pending' }],
   prizes: [{ id: 'seed-prize', title: 'Seeded prize', status: 'pending', budgetApproved: true }],
   codeHubQueue: [{ id: 'seed-code', title: 'Seeded code post', status: 'pending', bookmaker: 'seeded' }],
-  supportQueue: [{ id: 'seed-support', title: 'Seeded support thread', status: 'draft_approved', draft: 'Seeded draft.', approvedByRole: 'admin' }],
+  supportQueue: [{ id: 'seed-support', title: 'Seeded support thread', status: 'draft_approved', draft: 'Seeded draft.', approvedBy: 'local-owner', approvedByRole: 'owner' }],
 };
 
 test('RBAC manifest: every route refuses anonymous and under-role callers', async () => {
@@ -247,7 +260,10 @@ test('audit is append-only, hash chained, filterable and tamper evident', async 
     const del = await app.call('/api/audit', { method: 'DELETE', token: admin });
     assert.ok([404, 405].includes(del.status));
     const after = await app.call('/api/audit', { token: admin });
-    assert.equal(after.body.entries.length, all.body.entries.length);
+    // Every view is audited, so the log grows by view entries.
+    // The delete attempt removed nothing and the chain still holds.
+    assert.ok(after.body.entries.length >= all.body.entries.length);
+    assert.equal(verifyAuditChain([...after.body.entries].reverse()).ok, true);
   } finally { app.close(); }
 });
 
@@ -295,7 +311,7 @@ test('support draft cannot send without owner approval, and never auto-sends', a
 test('support operating system: articles, macros, routes, rota and report intake', async () => {
   const app = await start();
   try {
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('support');
     const r = await app.call('/api/support', { token: viewer });
     assert.equal(r.body.articles.length, 10);
     assert.ok(r.body.macros.length >= 5);
@@ -332,7 +348,7 @@ test('FinOps feed shape drives warn and breach alerts, unknown stays unknown', a
   };
   const app = await start(seed);
   try {
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('admin');
     const r = await app.call('/api/costs', { token: viewer });
     const byVendor = Object.fromEntries(r.body.rows.map((x) => [x.vendor, x]));
     assert.equal(byVendor.Gemini.status, 'ok');
@@ -343,7 +359,7 @@ test('FinOps feed shape drives warn and breach alerts, unknown stays unknown', a
     assert.deepEqual(r.body.alerts.map((a) => a.vendor).sort(), ['DeepSeek', 'Resend']);
     assert.equal(r.body.invalidFeedLines.length, 1);
     assert.equal(r.body.costPerPaidUser.USD, 279);
-    const vendors = await app.call('/api/vendors', { token: viewer });
+    const vendors = await app.call('/api/vendors', { token: await app.token('viewer') });
     const gemini = vendors.body.vendors.find((v) => v.name === 'Gemini');
     // A labelled feed report proves reporting, not a live vendor call,
     // so the last successful call stays unknown.
@@ -358,7 +374,7 @@ test('feature flags carry owner, expiry and cohort, with expiry alerts', async (
     { name: 'conversion', enabled: false, owner: 'local-owner', expiresAt: '2026-01-01T00:00:00.000Z', cohort: 'founding-first', rolloutPercent: 0 },
   ] });
   try {
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('operator');
     const r = await app.call('/api/feature-flags', { token: viewer });
     const conversion = r.body.flags.find((f) => f.name === 'conversion');
     assert.equal(conversion.owner, 'local-owner');
@@ -386,7 +402,7 @@ test('feature flags carry owner, expiry and cohort, with expiry alerts', async (
 test('abuse rules: thresholds, actions, owner and audited application', async () => {
   const app = await start(structuredClone(SEED));
   try {
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('operator');
     const r = await app.call('/api/abuse-rules', { token: viewer });
     for (const id of ['trial-farming', 'jjc-repeat', 'card-testing', 'scrapers', 'hammering']) {
       const rule = r.body.rules.find((x) => x.id === id);
@@ -415,7 +431,7 @@ test('abuse rules: thresholds, actions, owner and audited application', async ()
 test('harm controls: self-exclusion cannot be reversed early by anyone', async () => {
   const app = await start(structuredClone(SEED));
   try {
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('operator');
     const harm = await app.call('/api/harm', { token: viewer });
     assert.equal(harm.body.controls.lowerVarianceFirst, true);
     assert.equal(harm.body.controls.lotteryTapGate, true);
@@ -490,7 +506,7 @@ test('community announcement is read-only and admin published', async () => {
     assert.equal(made.status, 201);
     assert.equal(made.body.announcement.readOnly, true);
     assert.equal(made.body.announcement.repliesEnabled, false);
-    const viewer = await app.token('viewer');
+    const viewer = await app.token('operator');
     const list = await app.call('/api/announcements', { token: viewer });
     assert.equal(list.body.announcements.length, 1);
   } finally { app.close(); }

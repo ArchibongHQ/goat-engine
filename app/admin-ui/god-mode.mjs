@@ -577,7 +577,7 @@ export function demoOperations(now = Date.now()) {
 
 export function defaultRestrictions() {
   return Object.fromEntries(RESTRICTION_TOGGLES.map((name) => [name, {
-    name, enabled: name === 'alert_routing', changedBy: 'system default',
+    name, enabled: ['alert_routing', 'personal_record_opening', 'role_scope'].includes(name), changedBy: 'system default',
     changedAt: null, reason: 'Safe default.', expiresAt: null,
     roles: ['owner', 'admin'],
   }]));
@@ -633,6 +633,12 @@ export function openPersonalRecord({ purpose, caseReference, restrictions,
     if (!view.ok) return view;
   }
   const effective = effectiveRestrictions(restrictions, now);
+  if (!effective.personal_record_opening.enabled) {
+    return { ok: false, error: 'personal_record_opening_disabled' };
+  }
+  if (!effective.role_scope.enabled) {
+    return { ok: false, error: 'role_scope_disabled' };
+  }
   if (!PURPOSES.includes(purpose)) return { ok: false, error: 'purpose_not_permitted' };
   if (!caseReference) return { ok: false, error: 'case_reference_required' };
   return { ok: true, purpose, caseReference, masked: true,
@@ -650,6 +656,12 @@ export function requestExport({ purpose, caseReference, secondApprover, actor,
   }
   const effective = effectiveRestrictions(restrictions, now);
   if (!effective.export.enabled) return { ok: false, error: 'export_toggle_off' };
+  if (!effective.external_sharing.enabled) {
+    return { ok: false, error: 'external_sharing_disabled' };
+  }
+  if (!effective.role_scope.enabled) {
+    return { ok: false, error: 'role_scope_disabled' };
+  }
   if (!PURPOSES.includes(purpose) || !caseReference) {
     return { ok: false, error: 'purpose_and_case_required' };
   }
