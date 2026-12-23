@@ -66,6 +66,10 @@ import {
   buildAgentsConsole, createHerdrClient, dispatchRepairViaHerdr,
   injectedAgentsProof, PROMPT_TEMPLATES,
 } from './herdr-agents.mjs';
+import {
+  buildPaperclipStatus, createPaperclipMappingStore,
+  dispatchRepairViaPaperclip,
+} from './paperclip-dispatch.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -285,6 +289,7 @@ export const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/agents', minRole: 'operator', permission: 'agents:view' },
   { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator', permission: 'agents:view' },
   { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
+  { method: 'POST', path: '/api/agents/dispatch-paperclip', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'POST', path: '/api/agents/prompt', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'POST', path: '/api/agents/auto-repair/detect', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
   { method: 'POST', path: '/api/agents/auto-repair/execute', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
@@ -1305,14 +1310,23 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     'agent_repair_store_corrupt', {
       hint: 'The saved agent repair state could not be read. Nothing was changed. Repair the state file, then retry.',
     });
+  // Paperclip seam only until provisioning and Peter fake-build timing
+  // answer. Client and driver config are injected server side only after
+  // provisioning and proof. No address or credential is read here, task
+  // creation defaults off, and standalone Herdr repair remains as built.
+  const paperclipClient = env.paperclipClient || null;
+  const paperclipDriverConfig = env.paperclipDriverConfig || {};
+  const paperclipMappingStore = env.paperclipMappingStore
+    || createPaperclipMappingStore({
+      path: env.ADMIN_PAPERCLIP_MAPPINGS_PATH || null });
+  const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
   const agentDispatchBoard = [];
   // Incident auto-caller. Detectors sweep the joined operations
   // records and raise breaks into one durable serial queue with
   // no operator call. The dispatcher never stops: standalone it
   // passes tasks to the Herdr worker and reviewer build as built,
   // connected it passes formed tasks to the Paperclip Chief
-  // Executive Officer through the handover seam. The seam stays
-  // Seam only until Peter answers the fake-build timing question
+  // Executive Officer through the handover seam. Seam only until Peter answers the fake-build timing question
   // and provisioning proof passes, so no handover function is
   // injected by default and connected mode queues honestly by
   // name. Slack is the only alert channel
@@ -1448,7 +1462,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }, incidentSweepMs);
     timer.unref?.();
   }  const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
-
   // A written reason is text a person typed: no coercion of objects,
   // arrays, numbers or booleans, and zero-width format characters alone
   // are blank. Same rule the liveproof guard enforces, so the direct
@@ -2633,12 +2646,19 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           repairControl: repairController.tick(now().getTime()),
           now: now().getTime(),
         });
+        const paperclip = buildPaperclipStatus({
+          configured: Boolean(paperclipClient),
+          companyId: env.paperclipCompanyId || 'goat-company',
+          mappingCount: paperclipMappingStore.list().length,
+          now: now().getTime(),
+        });
         audit(session, 'agents.view', 'herdr-agents-console',
           'Viewed Herdr managed agents console',
           { herdrState: view.herdr.state, agents: view.counts.total,
             blocked: view.counts.blocked,
-            tokenPassState: view.tokenPass.state });
-        return json(res, 200, { ok: true, ...view });
+            tokenPassState: view.tokenPass.state,
+            paperclipState: paperclip.state });
+        return json(res, 200, { ok: true, ...view, paperclip });
       }
       if (path === '/api/agents/injected-proof' && req.method === 'GET') {
         const session = gate(req, res, { minRole: 'operator',
@@ -2653,6 +2673,13 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
           permission: 'agents:operate', reason: body.reason,
           mutation: true }); if (!session) return;
+        if (env.herdrDispatchEnabled !== true) {
+          audit(session, 'agents.herdr_dispatch_retired_held',
+            String(body.target || body.trigger || 'agents'), body.reason,
+            { stage: 'retired_flag_off' });
+          return json(res, 409, { ok: false,
+            error: 'herdr_dispatch_retired_held', stage: 'retired_flag_off' });
+        }
         const result = await dispatchRepairViaHerdr(body, {
           client: herdrClient, cwd: env.HERDR_WORKSPACE_CWD || null,
           now: now().getTime(),
@@ -2673,11 +2700,46 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           needsPeterApproval: Boolean(result.needsPeterApproval) });
         return json(res, result.ok ? 200 : 403, result);
       }
+      if (path === '/api/agents/dispatch-paperclip' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'agents:operate', reason: body.reason,
+          mutation: true }); if (!session) return;
+        const result = await dispatchRepairViaPaperclip(body, {
+          client: paperclipClient,
+          mappingStore: paperclipMappingStore,
+          driverConfig: paperclipDriverConfig,
+          workerAgentId: env.paperclipWorkerAgentId || null,
+          reviewerAgentId: env.paperclipReviewerAgentId || null,
+          auditStore: auditLog,
+          now: now().getTime(),
+          notify: async (note) => notificationRouter.route({
+            severity: note.severity, source: 'paperclip-dispatch',
+            title: 'Repair dispatched', section: 'agents',
+            soundUsers: [{ id: session.account.id,
+              role: session.account.role, soundSections: ['agents'] }],
+          }),
+        });
+        audit(session, result.ok ? 'agents.paperclip_dispatched'
+          : 'agents.paperclip_dispatch_held',
+        String(body.incidentId || body.trigger || 'paperclip'), body.reason,
+        { stage: result.stage, error: result.error || null,
+          issueId: result.issueId || result.mapping?.issueId || null,
+          needsPeterApproval: Boolean(result.needsPeterApproval) });
+        return json(res, result.ok ? 200 : 409, result);
+      }
       if (path === '/api/agents/prompt' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
         const session = gate(req, res, { minRole: 'operator', stepUp: true,
           permission: 'agents:operate', reason: body.reason,
           mutation: true }); if (!session) return;
+        if (env.herdrDispatchEnabled !== true) {
+          audit(session, 'agents.herdr_prompt_retired_held',
+            String(body.target || 'agents'), body.reason,
+            { stage: 'retired_flag_off' });
+          return json(res, 409, { ok: false,
+            error: 'herdr_prompt_retired_held', stage: 'retired_flag_off' });
+        }
         const target = String(body.target || '').trim();
         const text = body.simplicityOnly
           ? PROMPT_TEMPLATES.simplicity

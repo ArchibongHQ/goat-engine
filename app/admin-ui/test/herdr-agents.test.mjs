@@ -182,6 +182,7 @@ test('server gates agents view and dispatch by role and step-up', async () => {
   const server = createApp({ env: {
     ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder',
     herdrClient: fakeClient,
+    herdrDispatchEnabled: true,
   } });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;

@@ -162,6 +162,32 @@ export function assignRepair(event = {}, { mode = 'standalone' } = {}) {
       : deterministic ? 'deterministic_code' : route.model] };
 }
 
+// Classification for the Paperclip seam. The dispatcher keeps forming
+// tasks in both modes. Connected classification names no runtime or
+// model, because Paperclip chooses those inside Paperclip. Forbidden
+// touches refuse here and in every tool, whatever the mode.
+export function classifyRepair(event = {}, { mode = 'connected' } = {}) {
+  const assignment = assignRepair(event, { mode });
+  if (!assignment.ok) {
+    return { ok: false, error: assignment.error,
+      refusedTouch: assignment.refusedTouch ?? null,
+      refusedAction: assignment.refusedAction ?? null,
+      needsPeterApproval: true, trigger: assignment.trigger ?? null,
+      severity: assignment.severity ?? null, mode,
+      dispatcherContinues: true, escalation: 'peter' };
+  }
+  return { ok: true, trigger: assignment.trigger,
+    severity: assignment.severity, breakClass: assignment.breakClass,
+    action: assignment.action, target: assignment.target, mode,
+    executor: assignment.executor, dispatcherContinues: true,
+    intakeStops: false, lease: assignment.lease,
+    allowedActions: ALLOWED_ACTIONS,
+    forbiddenTouches: FORBIDDEN_TOUCHES,
+    needsPeterApproval: false,
+    escalation: mode === 'connected' ? 'paperclip_ceo_then_peter'
+      : 'standalone_ladder_then_peter' };
+}
+
 export function escalateRepair(assignment, reason, { mode } = {}) {
   if (!assignment?.ok) return assignment;
   const repairMode = mode || assignment.mode || 'standalone';
