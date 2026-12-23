@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
+import run_date as _run_date  # one calendar date from any run label
 import booking_links  # SportyBet code + load link on delivered boards
 import tomorrow_close  # BG-02 slip trimmer fields (line 340)
 try:
@@ -225,8 +226,8 @@ def parse_run_date(value):
     The weekday must still compute from the date itself, never
     crash the report after the release gate has passed.
     """
-    text = str(value or "2026-12-01")
-    return datetime.strptime(text[:10], "%Y-%m-%d")
+    return datetime.strptime(
+        _run_date.calendar_date(value) or "2026-12-01", "%Y-%m-%d")
 
 
 def load(name, default=None):

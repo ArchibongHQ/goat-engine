@@ -107,6 +107,7 @@ sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pip
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+import run_date as _run_date  # one calendar date from any run label
 try:
     import leg_parity as _parity_mod
     import slip_contract as _contract_mod
@@ -1166,11 +1167,10 @@ def _main():
     # The run date comes from the run folder name, never a hardcoded
     # value (merge_main.py does the same). All outputs/journal/log
     # dates derive from it.
-    DATE = os.path.basename(os.path.normpath(RUN))
+    DATE = _run_date.run_date(RUN)
     OUT_DIR = args.out_dir or RUN
     os.makedirs(OUT_DIR, exist_ok=True)
-    JOURNAL = args.journal or os.path.join(
-        RUN, f"booking_{DATE}_journal.json")
+    JOURNAL = args.journal or _run_date.default_journal_path(RUN)
     cfg_path = args.config
     if cfg_path is None:
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)),

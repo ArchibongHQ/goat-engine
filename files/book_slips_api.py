@@ -115,6 +115,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from market_register import is_gg_no  # noqa: E402
+import run_date as _run_date  # one calendar date from any run label
 
 # F5c re-price + F13 lineup feed (guarded: the booker must keep
 # booking at live price if the modules are absent — fail open).
@@ -3250,11 +3251,14 @@ def main():
     else:
         today = datetime.now(ZoneInfo("Africa/Lagos")).strftime("%Y-%m-%d")
         run_dir = os.path.expanduser(f"~/workspace/daily-runs/{today}")
-    date = os.path.basename(os.path.normpath(run_dir))
+    # The folder label may carry a suffix (2026-12-23-fresh). The
+    # booking file, journal and every dated artifact carry the
+    # calendar date, or the checklist looks for names the booker
+    # never wrote (23 Dec 2026 fresh board seam).
+    date = _run_date.run_date(run_dir)
     out_dir = args.out_dir or run_dir
     os.makedirs(out_dir, exist_ok=True)
-    journal_path = args.journal or os.path.join(
-        run_dir, f"booking_{date}_journal.json")
+    journal_path = args.journal or _run_date.default_journal_path(run_dir)
     lock_path = os.path.join(run_dir, "booking.lock")
 
     if args.verify_codes:

@@ -117,6 +117,7 @@ from datetime import datetime, timezone, date, timedelta
 # the run, written beside checklist.json). Same dir; stdlib only.
 from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededError
 import board_presentation  # dash guard for the checklist fragment
+import run_date as _run_date  # one calendar date from any run label
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -538,12 +539,12 @@ def resolve_xg_join(run):
     run = os.path.normpath(run)
     base = os.path.basename(run)
     parent = os.path.dirname(run)
-    xg_date = None
-    if _XG_DATE_RE.match(base):
-        xg_date = base
-    elif _XG_DATE_RE.match(os.path.basename(parent)):
-        xg_date = os.path.basename(parent)
-    else:
+    # A suffixed folder (2026-12-23-fresh) carries its date as a
+    # prefix. Reading only an exact date name looked for
+    # xg_join_2026-12-23-fresh.json, which never exists.
+    xg_date = (_run_date.calendar_date(base)
+               or _run_date.calendar_date(os.path.basename(parent)))
+    if xg_date is None:
         found = []
         try:
             found = sorted(m.group(1) for m in
@@ -722,18 +723,7 @@ def run_date_for(run):
     under the fresh folder name (23 Dec 2026). Same resolution
     order as resolve_xg_join.
     """
-    run = os.path.normpath(run or "")
-    base = os.path.basename(run)
-    cur = run
-    for _ in range(6):
-        name = os.path.basename(cur)
-        if _XG_DATE_RE.match(name):
-            return name
-        parent = os.path.dirname(cur)
-        if parent == cur:
-            break
-        cur = parent
-    return base
+    return _run_date.run_date(run)
 
 
 def scored_share_for_run(run, board_fixtures=None, verdicts=None,
@@ -1913,7 +1903,14 @@ def main():
         excluded_doc, excluded_err = safe_load(
             os.path.join(run, "excluded_fixtures.json"), {})
         coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
-    booking, bk_err = (safe_load(p(opt["booking"])) if opt["booking"] else (None, None))
+    if not opt["booking"]:
+        # No caller named the booking file. Discover the name the
+        # booker writes for this folder, plain calendar date
+        # first, legacy suffixed name second, instead of leaving
+        # every booking item pending on a file that exists.
+        opt["booking"] = os.path.basename(
+            _run_date.discover_booking_file(run))
+    booking, bk_err = safe_load(p(opt["booking"]))
     codes, cd_err = safe_load(p(opt["codes"]), {})
     if not isinstance(codes, dict):
         codes, cd_err = {}, "codes.json is not an object"

@@ -40,6 +40,7 @@ import tempfile
 from datetime import datetime, timezone, timedelta
 
 from goat_errors import AgentError, make_error
+import run_date as _run_date  # one calendar date from any run label
 
 SCHEMA_VERSION = 1
 MANIFEST_FILENAME = "manifest.json"
@@ -351,7 +352,12 @@ def build_manifest(run_folder, verdicts, slips, booking, errors=None,
         raise CostCapExceededError(cap_error)
 
     if run_date is None:
-        run_date = os.path.basename(os.path.abspath(run_folder).rstrip("/"))
+        run_date = _run_date.run_date(run_folder)
+    else:
+        # A suffixed label passed by a caller is the same seam:
+        # the manifest records the calendar date or validation
+        # refuses the run it was built to describe.
+        run_date = _run_date.calendar_date(run_date) or run_date
     if calibration is None:
         calibration = "interim-backtest-v1"
     if isinstance(calibration, str):
