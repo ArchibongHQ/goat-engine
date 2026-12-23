@@ -642,9 +642,11 @@ def normalise(v):
     ev = ev_pts(win_cal, split["push"], odds) if split_known else None
     if not split_known:
         value_basis = win_cal
-    elif is_dnb(v) and split["push"] < 100.0:
-        value_basis = win_cal / (100.0 - split["push"]) * 100.0
     else:
+        # Canonical value basis for every market, Draw No Bet
+        # included: win plus half push. The conditional Draw
+        # No Bet basis disagreed with goat_pricing, the
+        # validator and the release gate.
         value_basis = win_cal + 0.5 * split["push"]
     v["c_hat"] = win_cal
     v["c_hat_value_prob"] = round(value_basis, 1)
