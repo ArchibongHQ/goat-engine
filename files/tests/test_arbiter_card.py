@@ -90,6 +90,56 @@ class BucketAndCard(unittest.TestCase):
         self.assertEqual(ac.validate_card(c, p, "goat")["decision"], "no_bet")
 
 
+class VerifiedSnapshot(unittest.TestCase):
+    def test_snapshot_is_private_copy_verified_once(self):
+        p = packet()
+        snap = ac.verified_bucket_snapshot(p)
+        self.assertIsNot(snap.packet, p)
+        self.assertEqual(snap.bucket_hash, p["bucket_hash"])
+        # Tampering with the original after the snapshot cannot
+        # change what the snapshot holds or what validates.
+        p["fixtures"][0]["raw_markets"][0]["outcomes"][0]["odds"] = 9.99
+        self.assertEqual(
+            snap.packet["fixtures"][0]["raw_markets"][0]
+            ["outcomes"][0]["odds"], 2.10)
+        clean = ac.validate_card(card(snap.packet), snap.packet,
+                                 "goat", verified=snap)
+        self.assertEqual(clean["leg"]["outcome"], "Over")
+        # The tampered original still refuses on its own.
+        with self.assertRaisesRegex(ac.CardError, "bucket hash mismatch"):
+            ac.verify_bucket_packet(p)
+
+    def test_tampered_wrong_digest_and_missing_fields_refuse(self):
+        p = packet()
+        tampered = copy.deepcopy(p)
+        tampered["fixtures"][0]["home"] = "Other FC"
+        with self.assertRaisesRegex(ac.CardError, "bucket hash mismatch"):
+            ac.verified_bucket_snapshot(tampered)
+        wrong = copy.deepcopy(p)
+        wrong["bucket_hash"] = "0" * 64
+        with self.assertRaisesRegex(ac.CardError, "bucket hash mismatch"):
+            ac.verified_bucket_snapshot(wrong)
+        with self.assertRaisesRegex(ac.CardError, "schema or universe"):
+            ac.verified_bucket_snapshot({})
+        missing = copy.deepcopy(p)
+        del missing["fixtures"]
+        with self.assertRaises(ac.CardError):
+            ac.verified_bucket_snapshot(missing)
+
+    def test_snapshot_cannot_be_forged_or_swapped(self):
+        p = packet()
+        with self.assertRaisesRegex(ac.CardError,
+                                    "verified_bucket_snapshot"):
+            ac.VerifiedBucketPacket(p)
+        snap = ac.verified_bucket_snapshot(p)
+        other = packet()
+        with self.assertRaisesRegex(ac.CardError, "does not match"):
+            ac.validate_card(card(other), other, "goat", verified=snap)
+        with self.assertRaisesRegex(ac.CardError, "does not match"):
+            ac.validate_card(card(snap.packet), snap.packet, "goat",
+                             verified=object())
+
+
 class PresentationAndScoring(unittest.TestCase):
     def test_agreement_badge_bold_final_tabs(self):
         p = packet()

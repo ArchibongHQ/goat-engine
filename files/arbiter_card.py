@@ -89,6 +89,54 @@ def verify_bucket_packet(packet: dict) -> None:
         raise CardError("bucket fixture universe mismatch, not arbitrated")
 
 
+_VERIFIED_SENTINEL = object()
+
+
+class VerifiedBucketPacket:
+    """One bucket packet snapshot that passed verification once.
+
+    The snapshot is a private deep copy, so later mutation of the
+    caller's packet cannot change what a produce run reads. Only
+    verified_bucket_snapshot can create one. Callers pass this
+    object down instead of re-hashing the whole packet for every
+    fixture, and the run re-verifies the snapshot once at the end
+    so mutation inside the run still refuses.
+    """
+
+    __slots__ = ("packet", "bucket_hash")
+
+    def __init__(self, packet: dict, _sentinel=None):
+        if _sentinel is not _VERIFIED_SENTINEL:
+            raise CardError(
+                "verified bucket snapshot must come from "
+                "verified_bucket_snapshot")
+        self.packet = packet
+        self.bucket_hash = packet["bucket_hash"]
+
+
+def verified_bucket_snapshot(packet: dict) -> VerifiedBucketPacket:
+    """Copy the packet, then verify the copy exactly once.
+
+    A tampered, stale or mismatched packet refuses with the same
+    CardError verify_bucket_packet raises today, because the copy
+    carries the same bytes. The returned snapshot is the only
+    packet the run reads, so tampering with the original after
+    this point has no effect on the picks.
+    """
+    snapshot = copy.deepcopy(packet)
+    verify_bucket_packet(snapshot)
+    return VerifiedBucketPacket(snapshot, _VERIFIED_SENTINEL)
+
+
+def check_verified_snapshot(packet: dict, verified) -> None:
+    """Refuse a verified snapshot that is not this exact packet."""
+    if not isinstance(verified, VerifiedBucketPacket) \
+            or verified.packet is not packet:
+        raise CardError(
+            "verified bucket snapshot does not match this packet, "
+            "not arbitrated")
+
+
 def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -115,11 +163,21 @@ def is_banned_leg(leg: dict) -> bool:
     return bool(gg and re.search(r"\b(no|ng)\b", text))
 
 
-def validate_card(card: dict, packet: dict, engine: str) -> dict:
+def validate_card(card: dict, packet: dict, engine: str,
+                  verified=None) -> dict:
     """Validate one engine card against the frozen bucket. Returns a
     cleaned copy with only contract fields. Raises CardError listing
-    every fault found."""
-    verify_bucket_packet(packet)
+    every fault found.
+
+    With no verified snapshot the packet is hashed and checked
+    here, exactly as before. A verified snapshot skips only that
+    repeated hash, and only when it wraps this exact packet object.
+    Every card check below still runs for every card.
+    """
+    if verified is None:
+        verify_bucket_packet(packet)
+    else:
+        check_verified_snapshot(packet, verified)
     errors: list[str] = []
     if not isinstance(card, dict):
         raise CardError("card is not an object")
@@ -247,7 +305,7 @@ _ORACLE_ALIASES = {
 }
 
 
-def adapt_oracle_card(raw: dict, packet: dict) -> dict:
+def adapt_oracle_card(raw: dict, packet: dict, verified=None) -> dict:
     if not isinstance(raw, dict):
         raise CardError("oracle card is not an object")
     mapped: dict = {}
@@ -268,7 +326,7 @@ def adapt_oracle_card(raw: dict, packet: dict) -> dict:
     mapped["engine"] = "oracle"
     mapped["decision"] = "pick" if leg else "no_bet"
     mapped["leg"] = leg or None
-    return validate_card(mapped, packet, "oracle")
+    return validate_card(mapped, packet, "oracle", verified=verified)
 
 
 def classify_disagreement(goat: dict, oracle: dict) -> str:

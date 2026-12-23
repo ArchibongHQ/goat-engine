@@ -441,8 +441,32 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
     return packet
 
 
-def _fixture(packet, event_id):
-    arbiter_card.verify_bucket_packet(packet)
+def _with_snapshot(packet, verified, run):
+    """Run one produce step on a verified snapshot packet.
+
+    The entry point that creates the snapshot verifies the packet
+    once at the start and once at the end. The closing check means
+    mutation inside the run still refuses with the same CardError
+    as today, and no card or pair is returned. Steps inside the
+    run receive the snapshot and never re-hash the whole packet
+    for each fixture.
+    """
+    owner = verified is None
+    if owner:
+        verified = arbiter_card.verified_bucket_snapshot(packet)
+    else:
+        arbiter_card.check_verified_snapshot(packet, verified)
+    result = run(verified)
+    if owner:
+        arbiter_card.verify_bucket_packet(verified.packet)
+    return result
+
+
+def _fixture(packet, event_id, verified=None):
+    if verified is None:
+        arbiter_card.verify_bucket_packet(packet)
+    else:
+        arbiter_card.check_verified_snapshot(packet, verified)
     for fixture in packet["fixtures"]:
         if str(fixture["event_id"]) == str(event_id):
             return fixture
@@ -534,9 +558,10 @@ def _rederive(packet, fixture, leg, odds, evidence_ids):
     return faults
 
 
-def fresh_audit_stamp(packet, event_id, leg, odds, evidence_ids, now_ts):
+def fresh_audit_stamp(packet, event_id, leg, odds, evidence_ids, now_ts,
+                      verified=None):
     """Stamp SUPPORTED only when re-derived from bucket evidence now."""
-    fixture = _fixture(packet, event_id)
+    fixture = _fixture(packet, event_id, verified)
     faults = _rederive(packet, fixture, leg, odds, evidence_ids)
     exact = _leg(str(leg.get("market_name") or leg.get("market") or ""),
                  str(leg.get("specifier") or ""),
@@ -554,14 +579,14 @@ def fresh_audit_stamp(packet, event_id, leg, odds, evidence_ids, now_ts):
 
 
 def verify_audit_stamp(packet, event_id, card, now_ts,
-                       max_age_s=AUDIT_MAX_AGE_S):
+                       max_age_s=AUDIT_MAX_AGE_S, verified=None):
     """Name a stamp SUPPORTED, STALE, MISMATCH or UNSUPPORTED.
 
     A stamp is supported only when it is fresh, its exact leg and
     odds match the card and the bucket, and its evidence is in the
     bucket. Anything else is named, never silently supported.
     """
-    fixture = _fixture(packet, event_id)
+    fixture = _fixture(packet, event_id, verified)
     audit = (card or {}).get("core", {}).get("audit") \
         if isinstance((card or {}).get("core"), dict) else None
     if audit is None:
@@ -667,7 +692,7 @@ def _odds_age_s(packet, now_ts, fallback=None):
 
 def _finish_card(packet, fixture, engine, version, leg, probability,
                  rationale, coverage, manifest, core, now_ts,
-                 pivot_from=None):
+                 pivot_from=None, verified=None):
     odds = _raw_odds(fixture, leg)
     if odds is None:
         raise ProducerError(
@@ -679,7 +704,7 @@ def _finish_card(packet, fixture, engine, version, leg, probability,
             % (engine, leg))
     evidence_ids = core.get("evidence_ids") or []
     stamp = fresh_audit_stamp(packet, fixture["event_id"], leg, odds,
-                              evidence_ids, now_ts)
+                              evidence_ids, now_ts, verified=verified)
     # A failed re-derivation is stamped with its faults and named by
     # the Arbiter gate. It is never forced supported, and the final
     # pick still exists for the Arbiter to choose or pass over.
@@ -731,7 +756,7 @@ def _finish_card(packet, fixture, engine, version, leg, probability,
     }
     # Validate against the card contract. The clean copy is checked,
     # the full card with its core block is what producers return.
-    arbiter_card.validate_card(card, packet, engine)
+    arbiter_card.validate_card(card, packet, engine, verified=verified)
     return card
 
 
@@ -929,9 +954,16 @@ def _coverage_from_verdict(verdict, fixture):
     return out
 
 
-def produce_goat_card(packet, event_id, now_ts):
+def produce_goat_card(packet, event_id, now_ts, verified=None):
     """GOAT pick card from the verdict in the frozen bucket."""
-    fixture = _fixture(packet, event_id)
+    return _with_snapshot(
+        packet, verified,
+        lambda snap: _produce_goat_card(snap.packet, event_id,
+                                        now_ts, snap))
+
+
+def _produce_goat_card(packet, event_id, now_ts, verified):
+    fixture = _fixture(packet, event_id, verified)
     verdict = fixture.get("verdict") or {}
     pick = _goat_pick_record(verdict)
     leg = _resolve_goat_leg(fixture, pick)
@@ -1053,7 +1085,8 @@ def produce_goat_card(packet, event_id, now_ts):
             else float(ev)
     return _finish_card(packet, fixture, "goat", GOAT_VERSION, leg,
                         probability, rationale, coverage, manifest,
-                        core, now_ts, pivot_from=pivot_from)
+                        core, now_ts, pivot_from=pivot_from,
+                        verified=verified)
 
 
 # ------------------------------------------------------------------
@@ -1061,7 +1094,7 @@ def produce_goat_card(packet, event_id, now_ts):
 # ------------------------------------------------------------------
 
 def _oracle_no_bet_card(packet, fixture, reason_code, rationale,
-                        coverage, manifest, core):
+                        coverage, manifest, core, verified=None):
     """A no bet Oracle card. Oracle returned no pick, or its pick
     cannot be booked under the standing fence, or imported Oracle
     could not run. The reason is named in plain words and Oracle's
@@ -1096,7 +1129,8 @@ def _oracle_no_bet_card(packet, fixture, reason_code, rationale,
         "pivot_from": None,
         "core": core,
     }
-    arbiter_card.validate_card(card, packet, "oracle")
+    arbiter_card.validate_card(card, packet, "oracle",
+                               verified=verified)
     return card
 
 
@@ -1127,7 +1161,14 @@ def _resolve_oracle_leg(fixture, chosen):
     return None
 
 
-def produce_oracle_card(packet, event_id, now_ts):
+def produce_oracle_card(packet, event_id, now_ts, verified=None):
+    return _with_snapshot(
+        packet, verified,
+        lambda snap: _produce_oracle_card(snap.packet, event_id,
+                                          now_ts, snap))
+
+
+def _produce_oracle_card(packet, event_id, now_ts, verified):
     """Oracle card from Oracle exactly as imported.
 
     The adapter runs the imported Oracle engine on this fixture
@@ -1135,7 +1176,7 @@ def produce_oracle_card(packet, event_id, now_ts):
     producer only puts that leg, or Oracle's own no pick reason,
     into the shared card format. It never reads the GOAT verdict.
     """
-    fixture = _fixture(packet, event_id)
+    fixture = _fixture(packet, event_id, verified)
     cache_key = (packet["bucket_hash"], str(event_id), now_ts)
     result = _ORACLE_RESULT_CACHE.pop(cache_key, None)
     if result is None:
@@ -1200,7 +1241,7 @@ def produce_oracle_card(packet, event_id, now_ts):
         return _oracle_no_bet_card(
             packet, fixture,
             str(result.get("no_bet_reason") or "oracle_no_pick"),
-            rationale, coverage, manifest, core)
+            rationale, coverage, manifest, core, verified=verified)
     leg = _resolve_oracle_leg(fixture, chosen)
     core["oracle_chosen_verbatim"] = chosen
     if leg is None:
@@ -1215,7 +1256,7 @@ def produce_oracle_card(packet, event_id, now_ts):
         manifest = _manifest(fixture, None, priced_keys, "Oracle")
         return _oracle_no_bet_card(
             packet, fixture, "oracle_leg_not_exact_in_bucket",
-            rationale, coverage, manifest, core)
+            rationale, coverage, manifest, core, verified=verified)
     if is_banned(leg):
         rationale = (
             "Oracle exactly as imported chose %s %s %s for %s v %s. "
@@ -1229,7 +1270,7 @@ def produce_oracle_card(packet, event_id, now_ts):
         manifest = _manifest(fixture, None, priced_keys, "Oracle")
         return _oracle_no_bet_card(
             packet, fixture, "oracle_pick_banned_direction",
-            rationale, coverage, manifest, core)
+            rationale, coverage, manifest, core, verified=verified)
     probability = _probability(chosen.get("p_stats"))
     probability_source = "oracle_p_stats"
     if probability is None:
@@ -1281,10 +1322,17 @@ def produce_oracle_card(packet, event_id, now_ts):
         core["ev_pct"] = float(chosen["ev"]) * 100.0
     return _finish_card(packet, fixture, "oracle", ORACLE_VERSION,
                         leg, probability, rationale, coverage,
-                        manifest, core, now_ts)
+                        manifest, core, now_ts, verified=verified)
 
 
-def produce_pair(packet, event_id, now_ts):
+def produce_pair(packet, event_id, now_ts, verified=None):
+    return _with_snapshot(
+        packet, verified,
+        lambda snap: _produce_pair(snap.packet, event_id, now_ts,
+                                   snap))
+
+
+def _produce_pair(packet, event_id, now_ts, verified):
     """One GOAT pick and one Oracle pick from the same bucket.
 
     Arbiter then chooses one of these two. This pair is the proof
@@ -1292,8 +1340,10 @@ def produce_pair(packet, event_id, now_ts):
     both cards are picks, both legs are exact bucket legs, and a
     failure raises with the engine and event named.
     """
-    goat = produce_goat_card(packet, event_id, now_ts)
-    oracle = produce_oracle_card(packet, event_id, now_ts)
+    goat = produce_goat_card(packet, event_id, now_ts,
+                             verified=verified)
+    oracle = produce_oracle_card(packet, event_id, now_ts,
+                                 verified=verified)
     if goat["decision"] != "pick" or goat["leg"] is None:
         raise ProducerError(
             "goat producer emitted a non pick card for event %s"
@@ -1316,21 +1366,27 @@ def produce_pair(packet, event_id, now_ts):
 _ORACLE_RESULT_CACHE = {}
 
 
-def produce_board(packet, now_ts):
+def produce_board(packet, now_ts, verified=None):
+    return _with_snapshot(
+        packet, verified,
+        lambda snap: _produce_board(snap.packet, now_ts, snap))
+
+
+def _produce_board(packet, now_ts, verified):
     """Pairs for every fixture in the frozen bucket, in bucket order.
 
     Imported Oracle runs once for the whole board in one process,
     fixture by fixture through its own imported sequence. Each
     result is then read back unchanged into its card.
     """
-    arbiter_card.verify_bucket_packet(packet)
     results = oracle_adapter.run_oracle_many(
         packet["fixtures"], now_ts)
     for fixture, result in zip(packet["fixtures"], results):
         _ORACLE_RESULT_CACHE[(packet["bucket_hash"],
                               str(fixture["event_id"]),
                               now_ts)] = result
-    return [produce_pair(packet, fixture["event_id"], now_ts)
+    return [produce_pair(packet, fixture["event_id"], now_ts,
+                         verified=verified)
             for fixture in packet["fixtures"]]
 
 
@@ -1344,13 +1400,15 @@ def build_live_bundle(packet, now_ts, booking_ts=None, board_id=None):
     There is no reject both path in this bundle, because the GOAT
     analysis pick always stands.
     """
-    pairs = produce_board(packet, now_ts)
+    verified = arbiter_card.verified_bucket_snapshot(packet)
+    pairs = produce_board(verified.packet, now_ts, verified=verified)
+    arbiter_card.verify_bucket_packet(verified.packet)
     return {
         "schema": SCHEMA,
         "mode": "live",
         "must_pick_one": True,
         "reject_both_allowed": False,
-        "packet": packet,
+        "packet": verified.packet,
         "goat_cards": [p["goat_card"] for p in pairs],
         "oracle_cards": [p["oracle_card"] for p in pairs],
         "now_ts": now_ts,
