@@ -4546,7 +4546,7 @@ def _release_gate_booking_time():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _run_release_gate(verdicts_sorted, slips):
+def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
     Runs on the full render path only, before slips.json is
@@ -4565,10 +4565,14 @@ def _run_release_gate(verdicts_sorted, slips):
         if isinstance(_card, dict):
             _card["card_label"] = board_presentation.pick_label(
                 _card, _booking_time)
-    _gate = release_gates.release_gate(
-        {"cards": verdicts_sorted, "slips": slips,
-         "booking_time": _booking_time},
-        cfg=_gate_cfg)
+    _board = {"cards": verdicts_sorted, "slips": slips,
+              "booking_time": _booking_time}
+    if arbiter_promoted is not None:
+        # The envelope flag from verdicts.json. Absent means the
+        # producer stage never promoted this board, and the gate
+        # withholds instead of shipping pre-Arbiter picks.
+        _board["arbiter_promoted"] = bool(arbiter_promoted)
+    _gate = release_gates.release_gate(_board, cfg=_gate_cfg)
     with open(os.path.join(BASE, "release_gate.json"), "w",
               encoding="utf-8") as _fh:
         json.dump(_gate, _fh, indent=2)
@@ -4815,7 +4819,10 @@ def main(argv=None):
     # rebuild and skips the gate by design; the cron step 7B
     # full build is the gating build before the booker runs.
     if not args.slips_only:
-        _run_release_gate(verdicts_sorted, slips)
+        _run_release_gate(
+            verdicts_sorted, slips,
+            arbiter_promoted=verdicts_data.get(
+                "arbiter_promoted", False))
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read
