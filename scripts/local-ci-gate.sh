@@ -6,7 +6,8 @@
 #
 # Usage:
 #   scripts/local-ci-gate.sh pr       # weaken + writing + relevant suites
-#   scripts/local-ci-gate.sh nightly  # full python both flag modes + app
+#   scripts/local-ci-gate.sh nightly  # full python, both flag env modes
+#                                     # (same canonical suite, QA-014) + app
 #   BASE=origin/main PR_BODY="..." scripts/local-ci-gate.sh pr
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2

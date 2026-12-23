@@ -12,8 +12,11 @@ writes it. They exist so regressions cannot reach the main branch quietly.
   workflows are manual only. Never merge on red, missing, or stale
   proof. Detail: docs/local-ci-gate.md.
 - The nightly of record is local at 03:17 WAT:
-  `scripts/local-ci-gate.sh nightly`, full suite flags off and on
-  plus app suites. A red nightly means main is broken: fix it
+  `scripts/local-ci-gate.sh nightly`, full suite in both flag
+  environment modes plus app suites. Both modes run the same
+  canonical suite because the runner strips rollout flags (QA-014,
+  docs/qa-flag-modes.md), so never quote the pair as distinct
+  flag-on proof. A red nightly means main is broken: fix it
   before merging more.
 
 ## How tests are written
