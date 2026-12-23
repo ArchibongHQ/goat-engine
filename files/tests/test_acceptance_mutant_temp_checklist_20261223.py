@@ -215,5 +215,19 @@ class CopyRunFolderTest(unittest.TestCase):
             self.assertTrue(any("early_slips" in s for s in skipped))
 
 
+class ManifestSyncTest(unittest.TestCase):
+    def test_acceptance_is_in_gate_manifest(self):
+        # acceptance.py is executed, not imported, so it sat outside
+        # the sync manifest and the live copy drifted unseen from the
+        # repo (23 Dec 2026). It must sync with the gate set.
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "gate_modules_manifest.json")
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+        names = list(manifest.get("modules", [])) + list(
+            manifest.get("import_closure", []))
+        self.assertIn("acceptance.py", names)
+
+
 if __name__ == "__main__":
     unittest.main()
