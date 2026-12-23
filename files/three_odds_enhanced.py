@@ -114,7 +114,7 @@ def accumulate_shadow(ranked, build=None):
     cap = int(build.get("cap") or 5)
     ceiling = build.get("ceiling") or 4.0
     target = build.get("target") or 3.0
-    fifth_min = build.get("fifth_min") or 75.0
+    fifth_min = build.get("fifth_min") or 70.0
     top_half = max(1, len(ranked) // 2)
     legs, prod, i = [], 1.0, 0
     while i < len(ranked) and len(legs) < cap:
