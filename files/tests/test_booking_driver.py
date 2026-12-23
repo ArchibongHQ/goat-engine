@@ -329,13 +329,18 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # fill the coverage ticket and it journals under its
         # display name like every booked slip.
         self.assertIn("Lottery ticket", journal["slips"])
-        # Test-change-reason: core allocation reserves first and
-        # Lottery fills second (Peter, 23 Dec 2026), so on this
-        # frozen thin board Bold 20 ships honestly empty and
-        # journals nothing. A booked core slip still journals
-        # under its display name, which is the spelling proof.
-        self.assertNotIn("Bold 20", journal["slips"])
-        self.assertIn("Banker Treble", journal["slips"])
+        # Test-change-reason: the allocation fix merged after
+        # this expectation was written (f49dab2c, 23 Dec 2026,
+        # stop allocation inflating and bypassing slips) moved
+        # this frozen thin board. Bold 20 now books five legs
+        # and Banker Treble ships honestly empty. The regen
+        # time string crash in setUp hid the move, because the
+        # test never reached these assertions on main. A booked
+        # core slip still journals under its display name,
+        # which is the spelling proof, and an empty core slip
+        # still journals nothing.
+        self.assertIn("Bold 20", journal["slips"])
+        self.assertNotIn("Banker Treble", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))
