@@ -69,6 +69,7 @@ import importlib.util
 import json
 import os
 import sys
+import zlib
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -81,9 +82,9 @@ LIVE_FILES_DIR = os.path.expanduser(
 
 NOT_AVAILABLE = "Not publicly available"
 DEFAULT_SPLIT_MB = 0.0  # Peter zip: split disabled by default
-FULL_DATA_CSS = (".ff-line{font-size:12px;overflow-wrap:anywhere}"
+FULL_DATA_CSS = (".ff-lines{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}"
                  ".ff-key{font-weight:600}"
-                 ".ff-block{margin:4px 0;min-width:0;overflow-wrap:anywhere}"
+                 ".ff-block{margin:4px 0 4px 12px;min-width:0;overflow-wrap:anywhere}"
                  "main,section{max-width:100vw}"
                  "ul{overflow-wrap:anywhere;word-break:break-word}")
 
@@ -1180,15 +1181,28 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
     for rel, path in required_inputs(run_dir, date, early=early):
         inputs[rel] = (_sha256_file(path) if os.path.isfile(path)
                        else None)
-    outputs = {os.path.basename(p): {"sha256": _sha256_file(p),
-                                     "bytes": os.path.getsize(p)}
-               for p in written}
+    outputs = {}
+    for p in written:
+        # Dashboard transfer size, recorded so a size regression is
+        # visible in the manifest instead of discovered at delivery.
+        comp = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+        deflate_bytes = 0
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                deflate_bytes += len(comp.compress(chunk))
+        deflate_bytes += len(comp.flush())
+        outputs[os.path.basename(p)] = {
+            "sha256": _sha256_file(p), "bytes": os.path.getsize(p),
+            "deflate_bytes": deflate_bytes}
     manifest = {
         "kind": "all_fixtures_determinism_manifest",
         "date": date,
         "generated_at": generated_at,
         "builder": "build_fixtures_file.py",
         "builder_sha256": _sha256_file(os.path.abspath(__file__)),
+        "full_data_renderer_sha256": _sha256_file(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "fixture_full_data.py")),
         "inputs_sha256": inputs,
         "outputs": outputs,
         "fixtures": stats.get("fixtures"),

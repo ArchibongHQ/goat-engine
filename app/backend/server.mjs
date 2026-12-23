@@ -1,10 +1,12 @@
 // GOAT AI local backend. Localhost only, no hosting, no money, no subscriber data.
 // Run: node server.mjs  (PORT env, default 8787)
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createGzip } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
 import { join, basename } from 'node:path';
 import { decideReportAccess } from './reports/index.js';
-import { VIEW_ONLY_HEADERS, wrapViewOnly } from './reports/view-only.js';
+import { VIEW_ONLY_HEADERS, VIEW_ONLY_GUARD } from './reports/view-only.js';
 import { TIERS, getTierPolicy, enforceDelay } from './chat-tiers/index.js';
 import { CATEGORIES } from './challenge/index.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE } from './loyalty/src/loyalty.js';
@@ -66,8 +68,22 @@ export function createApp({ env = process.env } = {}) {
     const file = kind === 'report' ? join(runDir, 'report.html')
       : join(runDir, `all_fixtures_${date}.html`);
     if (!runDir || !existsSync(file)) return json(res, 404, { error: 'report_not_published' });
-    res.writeHead(200, VIEW_ONLY_HEADERS);
-    return res.end(wrapViewOnly(readFileSync(file, 'utf8')));
+    // Stream, never load whole: the all-fixtures file reached
+    // 354 MB on 23 Dec 2026. Gzip transfer was about 14 MB.
+    // View only and entitlement checks above stay unchanged.
+    const wantsGzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const headers = { ...VIEW_ONLY_HEADERS, vary: 'accept-encoding' };
+    if (wantsGzip) headers['content-encoding'] = 'gzip';
+    else headers['content-length'] = statSync(file).size + Buffer.byteLength(VIEW_ONLY_GUARD);
+    res.writeHead(200, headers);
+    async function* guarded() {
+      for await (const chunk of createReadStream(file)) yield chunk;
+      yield VIEW_ONLY_GUARD;
+    }
+    const source = guarded();
+    const done = wantsGzip ? pipeline(source, createGzip(), res) : pipeline(source, res);
+    done.catch(() => res.destroy());
+    return undefined;
   }
   if (url.pathname === '/api/loyalty') return json(res, 200, { streakLadder: STREAK_LADDER, redeem: REDEEM_CATALOGUE });
   if (url.pathname === '/') {
