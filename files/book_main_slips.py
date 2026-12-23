@@ -25,6 +25,12 @@ the run — the delivered Overnight code stands.
 Usage:
     python3 book_main_slips.py --dry-run   # verify slips.json match + merge plan; writes nothing
     python3 book_main_slips.py --book --fallback  # D-77: --book refuses without --fallback
+    python3 book_main_slips.py --run-dir <run folder> --suite-gate
+        # exit 0 only on a fresh green suite record in the run folder
+    python3 book_main_slips.py --run-dir <run folder> \
+        --record-suite-log main_suite.log --suite-exit-code N \
+        --suite-dir ~/workspace/goat-engine/files
+        # record the suite result, then apply the same gate
 
 Reads slips.json (verified board — membership is authoritative),
 verdicts.json (merged board, leg details) + early_codes.json (early
@@ -56,6 +62,15 @@ Rules (approved plan):
   IMMEDIATELY after its E3 success (atomic write). On start, any slip that
   already has a journaled code is skipped unless --force. A corrupt booking
   journal ABORTS the run — it is never treated as empty.
+- Suite stop rule (23 Dec 2026, same check as the early booker):
+  --book refuses, exit 2, before any board work, live binding or E3
+  call, unless the run folder holds a fresh green suite_result.json
+  recorded from the repo checkout suite. A red, missing, corrupt,
+  stale over twelve hours, future-dated, wrong run date,
+  stale-live-tree or unprovenanced record stops booking, as does a
+  red suite log written after the green record; --force and
+  --fallback never override it. --dry-run is not gated, exactly as
+  in the early booker, because it mints nothing.
 - E2 binds are paced (PACE = 2.0s between event fetches) and 19411-aware:
   a bizCode 19411 body is a rate-limit rejection, not a dead fixture —
   the cached body is evicted and the fetch retried after a 120s
@@ -109,6 +124,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
 import empty_majority_gate as _empty_gate
 import run_date as _run_date  # one calendar date from any run label
+# Suite stop gate (23 Dec 2026), shared with the early booker: the
+# same suite_gate.py check, so the main pass cannot book on a red,
+# missing, corrupt, stale, future-dated, wrong-date, stale-tree or
+# unprovenanced suite record, or beside a newer red suite log.
+# suite_gate.py is in gate_modules_manifest.json and syncs into
+# every run folder beside this booker; if it is absent the import
+# fails and nothing books, which is the safe direction.
+from suite_gate import (  # noqa: E402,F401
+    SUITE_RECORD_NAME,
+    evaluate_suite_gate,
+    record_suite_result,
+    suite_gate_or_stop,
+)
 try:
     import leg_parity as _parity_mod
     import slip_contract as _contract_mod
@@ -1160,7 +1188,18 @@ def _main():
                     "booker by mistake again (9 Dec 2026 wrong-program "
                     "run). The flag's use is logged.")
     ap.add_argument("--force", action="store_true",
-                    help="re-book slips that already have a journaled code")
+                    help="re-book slips that already have a journaled "
+                         "code; never overrides the suite gate")
+    ap.add_argument("--suite-gate", action="store_true",
+                    help="check the recorded suite result only; "
+                         "exit 0 green, exit 2 stop")
+    ap.add_argument("--record-suite-log", default=None,
+                    help="suite log to record into the run folder, "
+                         "then apply the suite gate")
+    ap.add_argument("--suite-exit-code", type=int, default=None,
+                    help="exit code of the suite run being recorded")
+    ap.add_argument("--suite-dir", default=None,
+                    help="directory the suite ran in (repo checkout)")
     ap.add_argument("--config", default=None,
                     help="slips config path (default: slips_config.json next "
                     "to this script, else the live-files location)")
@@ -1181,6 +1220,24 @@ def _main():
                     "the ten minute buffer after it are excluded "
                     "from every slip (default: now)")
     args = ap.parse_args()
+    # Suite record and gate modes mint nothing, so they need no
+    # --fallback flag; they mirror the early booker exactly.
+    if args.record_suite_log:
+        if args.suite_exit_code is None or not args.suite_dir:
+            ap.error("--record-suite-log needs --suite-exit-code "
+                     "and --suite-dir")
+        log_path = args.record_suite_log
+        if not os.path.isabs(log_path):
+            log_path = os.path.join(args.run_dir, log_path)
+        rec = record_suite_result(args.run_dir, log_path,
+                                  args.suite_exit_code,
+                                  args.suite_dir)
+        print(f"suite record: {rec['status']} "
+              f"({rec.get('result_line') or 'no result line'}) "
+              f"in {os.path.join(args.run_dir, SUITE_RECORD_NAME)}")
+        return 0 if suite_gate_or_stop(args.run_dir) else 2
+    if args.suite_gate:
+        return 0 if suite_gate_or_stop(args.run_dir) else 2
     # D-77 gate: this file is a fallback, never the booker. --book
     # without --fallback refuses BEFORE any board work (no E3 call, no
     # journal write, no booking file). --dry-run is not gated: it mints
@@ -1197,6 +1254,13 @@ def _main():
         print("WARNING: --fallback: running the LEGACY booker "
               "book_main_slips.py as the booker (D-77 gate) — the "
               "pipeline booker is book_slips_api.py.")
+    # Suite stop rule: refuse before any board work, live binding
+    # or E3 call, and before the output folder is created, so a
+    # stopped run writes and mints nothing. --force and --fallback
+    # never override it. --dry-run is not gated (it mints nothing),
+    # exactly as in the early booker.
+    if args.book and not suite_gate_or_stop(args.run_dir):
+        return 2
     if args.book and _contract_mod is None:
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")

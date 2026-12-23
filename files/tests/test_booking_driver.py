@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 # Audit 18 Dec 2026: ci_skip sits beside this file; add the tests
@@ -33,6 +34,24 @@ sys.path.insert(0, STAGE)
 import book_main_slips as booker  # noqa: E402
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
+
+def _write_green_suite_record(folder, run_date):
+    """Fresh green suite record (23 Dec 2026 suite stop rule).
+
+    The main booker refuses --book without one, so the scratch run
+    folders carry the record a real folder holds after the
+    recorded repo suite. These tests cover booking wiring, not
+    the gate; the gate itself is pinned in
+    test_main_suite_stop_gate_20261223.py.
+    """
+    with open(os.path.join(folder, "suite_result.json"), "w") as f:
+        json.dump({
+            "status": "PASS", "exit_code": 0, "run_date": run_date,
+            "suite_dir": "/home/hatch/workspace/goat-engine/files",
+            "log": "main_suite.log", "result_line": "OK (skipped=35)",
+            "recorded_at_utc":
+                datetime.now(timezone.utc).isoformat()}, f)
+
 
 
 def _matching_slips_md5(tmp, verdicts_doc, cfg, regen_time, events=None):
@@ -132,6 +151,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # name, so the scratch run dir must be named for its date.
         self.tmp = os.path.join(self.parent, "2026-12-02")
         os.makedirs(self.tmp)
+        _write_green_suite_record(self.tmp, "2026-12-02")
         # Scratch run dir: NE5 swapped verdicts (with goal_verifier
         # blocks) as verdicts.json + the real early_codes.json.
         data = json.load(open(os.path.join(
@@ -470,6 +490,7 @@ class TestBookingDriverLegKeying(unittest.TestCase):
         # name, so the scratch run dir must be named for its date.
         tmp = os.path.join(parent, "2026-12-02")
         os.makedirs(tmp)
+        _write_green_suite_record(tmp, "2026-12-02")
         try:
             with open(os.path.join(tmp, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": self._verdicts()}, f)

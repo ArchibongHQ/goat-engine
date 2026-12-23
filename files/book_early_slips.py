@@ -46,7 +46,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 def resolve_run_dir(env=None, here=None):
     """Run folder and date without a hand patched copy (23 Dec 2026).
@@ -343,176 +343,24 @@ def bind_live(leg, event_cache):
 
 
 # ---------------------------------------------------------- suite stop gate
-# The regression suite is the booking gate, so its result must be a
-# record this booker reads, not a sentence in a cron brief that only
-# the operator may or may not act on. Fail closed on every doubt:
-# missing, corrupt, red, stale, wrong-date and stale-tree records
-# all stop booking. The WITHHELD page still goes out; only minting
-# codes (and therefore delivering codes) is stopped.
-SUITE_RECORD_NAME = "suite_result.json"
+# The check itself lives in suite_gate.py, shared with the main
+# booker so both passes apply exactly the same stop rule and the
+# two copies cannot drift. The names are re-exported here because
+# the cron briefs and tests call them on this module. suite_gate.py
+# is in gate_modules_manifest.json, so it syncs into every run
+# folder beside this booker; if it is absent the import fails and
+# nothing books, which is the safe direction.
+from suite_gate import (  # noqa: E402,F401
+    SUITE_LOG_NAMES,
+    SUITE_MAX_AGE,
+    SUITE_RECORD_NAME,
+    STALE_SUITE_MARKER,
+    evaluate_suite_gate,
+    record_suite_result,
+    suite_gate_or_stop,
+)
+
 SUITE_LOG_NAME = "early_suite.log"
-SUITE_MAX_AGE = timedelta(hours=12)
-# The live tree holds synced gate modules beside stale non-manifest
-# code and no repo-root files (.qa, docs, app), so a suite run there
-# fails on drift, not on the board. The repo checkout is the only
-# suite location whose green result may open booking.
-STALE_SUITE_MARKER = "goals/daily-oracle-report-pipeline"
-
-
-def _parse_recorded_at(value):
-    try:
-        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    return when
-
-
-def _log_result_line(log_path):
-    """Last unittest result line in a suite log, or None."""
-    try:
-        with open(log_path, encoding="utf-8", errors="replace") as f:
-            lines = [ln.strip() for ln in f
-                     if ln.startswith(("OK", "FAILED"))]
-    except OSError:
-        return None
-    return lines[-1] if lines else None
-
-
-def evaluate_suite_gate(run_dir, now=None):
-    """(allowed, reasons): may booking proceed for this run folder?
-
-    Allowed only on a fresh PASS record (exit 0, recorded within
-    twelve hours, for this run date, from the repo checkout) with
-    no newer red suite log beside it. Every other state stops.
-    """
-    now = now or datetime.now(timezone.utc)
-    record_path = os.path.join(run_dir, SUITE_RECORD_NAME)
-    log_path = os.path.join(run_dir, SUITE_LOG_NAME)
-    log_line = _log_result_line(log_path)
-    try:
-        with open(record_path, encoding="utf-8") as f:
-            rec = json.load(f)
-    except FileNotFoundError:
-        reasons = [f"no suite record at {record_path}: the suite "
-                   "result was never recorded, so booking stops "
-                   "until the repo suite runs green and is recorded"]
-        if log_line and log_line.startswith("FAILED"):
-            reasons.append(f"the suite log beside it is red: "
-                           f"{log_line}")
-        return False, reasons
-    except (OSError, ValueError) as e:
-        return False, [f"suite record {record_path} is unreadable "
-                       f"({e}); booking stops rather than guessing"]
-    if not isinstance(rec, dict):
-        return False, [f"suite record {record_path} is not a JSON "
-                       "object; booking stops"]
-    reasons = []
-    if rec.get("status") != "PASS" or rec.get("exit_code") != 0:
-        reasons.append(
-            f"the recorded suite result is {rec.get('status')!r} "
-            f"with exit code {rec.get('exit_code')!r} "
-            f"({rec.get('result_line') or 'no result line'}); "
-            "a red suite stops booking")
-    result_line = str(rec.get("result_line") or "")
-    if result_line.startswith("FAILED"):
-        reasons.append(f"the recorded result line is red: "
-                       f"{result_line}")
-    suite_dir = str(rec.get("suite_dir") or "")
-    if not suite_dir:
-        reasons.append(
-            "the suite record names no suite_dir, so where the "
-            "suite ran cannot be proven; a record copied in from "
-            "elsewhere never opens booking")
-    elif STALE_SUITE_MARKER in suite_dir.replace(os.sep, "/"):
-        reasons.append(
-            f"the suite ran in the stale live tree ({suite_dir}), "
-            "whose drift failures say nothing about the board; "
-            "re-run it in the repo checkout and record that result")
-    run_date = os.path.basename(os.path.abspath(run_dir))
-    if (len(run_date) == 10 and rec.get("run_date")
-            and rec.get("run_date") != run_date):
-        reasons.append(
-            f"the suite record is for run date "
-            f"{rec.get('run_date')}, not {run_date}; a leftover "
-            "record from another run never opens booking")
-    recorded_at = _parse_recorded_at(rec.get("recorded_at_utc"))
-    if recorded_at is None:
-        reasons.append("the suite record has no readable "
-                       "recorded_at_utc, so its freshness cannot "
-                       "be proven; booking stops")
-    elif recorded_at > now + timedelta(minutes=5):
-        reasons.append(f"the suite record is dated in the future "
-                       f"({rec.get('recorded_at_utc')}); booking "
-                       "stops until a real green run is recorded")
-    elif now - recorded_at > SUITE_MAX_AGE:
-        reasons.append(
-            f"the suite record is stale: recorded "
-            f"{rec.get('recorded_at_utc')}, over twelve hours "
-            "ago; re-run the repo suite for this board")
-    elif (log_line and log_line.startswith("FAILED")
-            and os.path.getmtime(log_path)
-            > recorded_at.timestamp() + 5):
-        # A red log written after the green record is a later,
-        # redder truth (restart, re-run): it wins.
-        reasons.append(
-            f"a red suite log ({log_line}) was written after the "
-            "green record; the later red result stops booking "
-            "until a fresh green run replaces both")
-    return not reasons, reasons
-
-
-def record_suite_result(run_dir, log_path, exit_code, suite_dir,
-                        now=None):
-    """Record a finished suite run in the run folder, atomically.
-
-    PASS needs exit 0 and an OK result line with no FAILED line;
-    anything else records FAIL, so a crashed or truncated suite
-    can never be recorded green by its exit code alone.
-    """
-    now = now or datetime.now(timezone.utc)
-    ran_line = result_line = None
-    try:
-        with open(log_path, encoding="utf-8", errors="replace") as f:
-            for ln in f:
-                ln = ln.strip()
-                if ln.startswith("Ran "):
-                    ran_line = ln
-                elif ln.startswith(("OK", "FAILED")):
-                    result_line = ln
-    except OSError:
-        pass
-    status = ("PASS" if exit_code == 0 and result_line
-              and result_line.startswith("OK") else "FAIL")
-    rec = {"status": status, "exit_code": exit_code,
-           "run_date": os.path.basename(os.path.abspath(run_dir)),
-           "suite_dir": os.path.abspath(os.path.expanduser(suite_dir)),
-           "log": os.path.basename(log_path),
-           "ran_line": ran_line, "result_line": result_line,
-           "recorded_at_utc": now.isoformat()}
-    os.makedirs(run_dir, exist_ok=True)
-    path = os.path.join(run_dir, SUITE_RECORD_NAME)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f, indent=2, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, path)
-    return rec
-
-
-def suite_gate_or_stop(run_dir):
-    """Print the gate verdict; True only when booking may proceed."""
-    allowed, reasons = evaluate_suite_gate(run_dir)
-    if allowed:
-        print("suite gate: PASS, fresh green suite record; "
-              "booking may proceed")
-        return True
-    for reason in reasons:
-        print(f"suite gate: STOP, {reason}")
-    print("suite gate: no code will be minted; deliver the "
-          "WITHHELD page naming this stop instead")
-    return False
 
 
 def main():
