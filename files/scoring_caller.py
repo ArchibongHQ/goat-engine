@@ -7,8 +7,10 @@ D27A bar of 0.90 raises the alarm flag in the artifact.
 A wrong date, a corrupt manifest or a failed scoring run
 writes no artifact at all. Fail closed, never guess.
 
-Pick identity is exact market name plus specifier plus
-outcome. Nothing here selects a pick or sizes anything.
+Pick identity is eventId plus market_id (market name when no
+identifier is recorded) plus specifier plus outcome, matching
+clv.match_closing_price. The same market on two fixtures is
+two picks. Nothing here selects a pick or sizes anything.
 """
 import argparse
 import json
@@ -28,15 +30,19 @@ class ScoringFault(RuntimeError):
 def pick_identity(pick):
     if not isinstance(pick, dict):
         raise ScoringFault("pick is not an object: %r" % (pick,))
-    parts = []
-    for key in ("market", "specifier", "outcome"):
-        if key not in pick or pick[key] is None:
-            raise ScoringFault(
-                "pick identity missing %s: %r" % (key, pick))
-        parts.append(str(pick[key]))
-    if not parts[0] or not parts[2]:
-        raise ScoringFault("pick identity has empty part: %r" % (pick,))
-    return tuple(parts)
+    market = pick.get("market_id") or pick.get("market")
+    if market is None or str(market) == "":
+        raise ScoringFault(
+            "pick identity missing market: %r" % (pick,))
+    if "specifier" not in pick or pick["specifier"] is None:
+        raise ScoringFault(
+            "pick identity missing specifier: %r" % (pick,))
+    outcome = pick.get("outcome")
+    if outcome is None or str(outcome).strip() == "":
+        raise ScoringFault(
+            "pick identity missing outcome: %r" % (pick,))
+    return (str(pick.get("eventId") or ""), str(market),
+            str(pick["specifier"]), str(outcome).strip())
 
 
 def _valid_date(date):
@@ -69,10 +75,43 @@ def _rows(doc, name):
     if isinstance(doc, list):
         return doc
     if isinstance(doc, dict):
-        for key in ("picks", "rows", "prices", "closing_prices"):
+        for key in ("verdicts", "picks", "rows", "prices",
+                    "closing_prices"):
             if isinstance(doc.get(key), list):
                 return doc[key]
     raise ScoringFault("%s has no row list" % name)
+
+
+def _selection_picks(rows):
+    """Selections only. A No bet verdict carries no market and
+    no outcome and is not a pick; a half recorded selection
+    still fails in pick_identity, never silently dropped."""
+    picks = []
+    for row in rows:
+        if (isinstance(row, dict) and not row.get("market")
+                and not row.get("market_id")
+                and not row.get("outcome")):
+            continue
+        picks.append(row)
+    return picks
+
+
+def _closing_rows(doc):
+    """Real closing_prices.json shape: prices keyed by eventId,
+    entries with market_id, specifier, outcome and odds. The
+    older flat list shape keeps working unchanged."""
+    if doc is None:
+        return []
+    if isinstance(doc, dict) and isinstance(doc.get("prices"), dict):
+        rows = []
+        for event_id, entries in doc["prices"].items():
+            if isinstance(entries, dict):
+                entries = [entries]
+            for entry in entries or []:
+                if isinstance(entry, dict):
+                    rows.append(dict(entry, eventId=event_id))
+        return rows
+    return _rows(doc, "closing_prices.json")
 
 
 def closing_coverage(picks, closing_rows):
@@ -82,7 +121,8 @@ def closing_coverage(picks, closing_rows):
         raise ScoringFault("duplicate pick identity in scoring set")
     priced = set()
     for row in closing_rows:
-        odds = row.get("closing_odds") if isinstance(row, dict) else None
+        odds = (row.get("closing_odds", row.get("odds"))
+                if isinstance(row, dict) else None)
         if odds is None:
             continue
         try:
@@ -145,11 +185,11 @@ def run_scoring(date, run_dir, runner=None, scoring_script=None):
             raise ScoringFault(
                 "scoring date %s does not match board date %s"
                 % (date, run_date))
-    picks = _rows(_load_json(os.path.join(run_dir, "verdicts.json")),
-                  "verdicts.json")
-    closing = _rows(
-        _load_json(os.path.join(run_dir, "closing_prices.json")),
-        "closing_prices.json")
+    picks = _selection_picks(_rows(
+        _load_json(os.path.join(run_dir, "verdicts.json")),
+        "verdicts.json"))
+    closing = _closing_rows(
+        _load_json(os.path.join(run_dir, "closing_prices.json")))
     coverage = closing_coverage(picks, closing)
     ledger = _load_json(os.path.join(run_dir, "data_ledger.json"))
     if ledger is not None:
