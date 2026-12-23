@@ -1665,6 +1665,9 @@ PROVEN_EMPTY_MARKERS = (
     "identical leg set to",
     "not booked separately",
     "clean gate removed every leg",
+    "books short:",
+    "eligible leg(s) in the pool",
+    "eligible non-senior leg(s)",
 )
 
 
@@ -2532,9 +2535,13 @@ def main():
                 f"{len(_bad_nobet)} NO_BET(s) outside kicked-off/"
                 f"no-markets/no-data/SRL/D-42 (gate failures must ship "
                 f"labelled with a market): {_bad_nobet[:3]}")
+        # Edge suppressed selections must stay slip ineligible:
+        # the validator fails an edge suppressed pick stamped
+        # slip eligible, because its edge claim is unpriced.
         _unlabelled_ineligible = [
             x.get("eventId") for x in _sel
-            if x.get("slip_eligible") is False]  # C-plus: never fenced
+            if x.get("slip_eligible") is False
+            and not x.get("edge_suppressed")]  # C-plus: never fenced
         if _unlabelled_ineligible:
             _problems21.append(
                 f"{len(_unlabelled_ineligible)} slip-ineligible "
