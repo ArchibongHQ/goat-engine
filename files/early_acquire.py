@@ -44,28 +44,127 @@ def curl_get(url, out_path, max_attempts=5):
 BASE = ("https://www.sportybet.com/api/ng/factsCenter/pcUpcomingEvents"
         "?sportId=sr%3Asport%3A1&marketId=1%2C18%2C10%2C29%2C11%2C26%2C36%2C14%2C60100"
         "&pageSize=100&pageNum={N}&todayGames=false&timeline=24")
-total_num = None
-pages_fetched = 0
-all_events = []  # (tournament_name, event dict)
-for n in range(1, 13):
+# Listing-page guard, ported from sweep.py (F-255) after 23 Dec 2026:
+# early acquire at 21:59 and 22:00:29 WAT logged "page 1: 0
+# tournaments, 0 events (totalNum=None)", wrote an empty
+# early_events.json and exited DONE, while the prep sweep on the same
+# endpoint at 22:01:39 got 64 events with 2 in the early window. A
+# bizCode 19411 rate-limit page (data absent, so totalNum is null) is
+# NEVER an empty page, and neither is any page 1 whose totalNum is
+# null: both retry with growing backoff and then abort WITHOUT
+# writing early_events.json, so a rate-limited read can never erase
+# or fake an empty early pass. A genuine empty page says so plainly:
+# bizCode 10000 with totalNum 0. The retry knobs are sweep.py's, so
+# one env setting governs both listing readers.
+SB_BIZCODE_OK = 10000
+SB_BIZCODE_RATE_LIMIT = 19411
+SWEEP_19411_MAX_RETRIES = int(os.environ.get("SWEEP_19411_MAX_RETRIES", "5"))
+SWEEP_19411_BACKOFF_S = float(os.environ.get("SWEEP_19411_BACKOFF_S", "60"))
+
+
+def listing_page_verdict(page, n):
+    """("ok"|"retry"|"abort", reason) for one listing page. A missing
+    bizCode with a well-formed data object is accepted with the
+    reason as a warning, matching sweep.py: fail-open on the field's
+    absence, never on its value, and never on a null totalNum."""
+    if not isinstance(page, dict):
+        return "retry", "listing page is not a JSON object (totalNum null)"
+    biz = page.get("bizCode")
+    if biz == SB_BIZCODE_RATE_LIMIT:
+        return "retry", "bizCode 19411 rate limit"
+    if biz not in (None, SB_BIZCODE_OK):
+        return "abort", f"unexpected bizCode {biz}"
+    data = page.get("data")
+    if not isinstance(data, dict):
+        return "retry", "listing page has no data object (totalNum null)"
+    if n == 1 and data.get("totalNum") is None:
+        return "retry", "page 1 totalNum is null"
+    return "ok", "no bizCode on listing page" if biz is None else ""
+
+
+def fetch_early_listing_page(n):
+    """One listing page under the guard above. A cached raw page is
+    reused only when it passes the same verdict, so a rate-limit page
+    left on disk by an aborted run is discarded and refetched, never
+    replayed as an empty sweep."""
     path = os.path.join(RAW, f"early_sweep_p{n}.json")
     if os.path.exists(path):
         try:
             with open(path, encoding="utf-8") as f:
                 page = json.load(f)
-            log(f"page {n}: reused existing raw file")
+            verdict, reason = listing_page_verdict(page, n)
+            if verdict == "ok":
+                log(f"page {n}: reused existing raw file")
+                return page
+            log(f"page {n}: discarding cached raw page ({reason}) -- refetching")
         except ValueError:
-            ok, _ = curl_get(BASE.format(N=n), path)
-            if not ok:
-                log(f"page {n}: FAILED after retries — aborting sweep")
-                sys.exit(1)
-            page = json.load(open(path, encoding="utf-8"))
-    else:
+            log(f"page {n}: cached raw page is unparseable -- refetching")
+    for attempt in range(1, SWEEP_19411_MAX_RETRIES + 1):
         ok, _ = curl_get(BASE.format(N=n), path)
         if not ok:
             log(f"page {n}: FAILED after retries — aborting sweep")
             sys.exit(1)
         page = json.load(open(path, encoding="utf-8"))
+        verdict, reason = listing_page_verdict(page, n)
+        if verdict == "ok":
+            if reason:
+                log(f"page {n}: WARNING: {reason} -- accepting (unknown shape)")
+            return page
+        if verdict == "abort":
+            log(f"page {n}: {reason} -- aborting sweep WITHOUT "
+                "writing early_events.json")
+            sys.exit(1)
+        if attempt >= SWEEP_19411_MAX_RETRIES:
+            log(f"page {n}: {reason} persists after {attempt} attempts -- "
+                "aborting sweep WITHOUT writing early_events.json "
+                "(a rate-limited or malformed page is never an empty page)")
+            sys.exit(1)
+        wait = SWEEP_19411_BACKOFF_S * attempt
+        log(f"page {n}: {reason} (attempt "
+            f"{attempt}/{SWEEP_19411_MAX_RETRIES}) -- retrying in "
+            f"{wait:g}s, never treating as an empty page")
+        time.sleep(wait)
+
+
+def fixtures_prove_early(work, win_start_ms, win_end_ms):
+    """EventIds fixtures.json already proves kick off inside the
+    early window (prep sweep ran first). Empty when fixtures.json is
+    absent, unreadable, or proves nothing: this is a backstop against
+    an empty sweep contradicting known fixtures, not a fixture
+    source. is_srl is defined below and looked up at call time."""
+    try:
+        with open(os.path.join(work, "fixtures.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    proven = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("eventId"):
+            continue
+        ko = row.get("ko")
+        try:
+            if isinstance(ko, (int, float)):
+                ko_ms = int(ko) if ko > 10 ** 11 else int(ko * 1000)
+            else:
+                parsed = datetime.fromisoformat(str(ko).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=WAT)
+                ko_ms = int(parsed.timestamp() * 1000)
+        except (TypeError, ValueError):
+            continue
+        if win_start_ms <= ko_ms <= win_end_ms and not is_srl(
+                row.get("league"), row.get("home"), row.get("away")):
+            proven.append(row["eventId"])
+    return proven
+
+
+total_num = None
+pages_fetched = 0
+all_events = []  # (tournament_name, event dict)
+for n in range(1, 13):
+    page = fetch_early_listing_page(n)
     pages_fetched += 1
     data = page.get("data") or {}
     if n == 1:
@@ -120,6 +219,18 @@ surv = [k for k in kept if is_srl(k["league"], k["home"], k["away"])]
 if surv:
     log(f"GUARD FAILURE: SRL fixture survived: {surv}")
     sys.exit(2)
+# Fail closed on an empty result that known fixtures contradict
+# (23 Dec 2026): a sweep keeping 0 while fixtures.json proves early
+# fixtures exist is a broken read or a broken window, never a quiet
+# night. Abort before any write so the previous early_events.json
+# and its flags survive for the rerun.
+if not kept:
+    proven = fixtures_prove_early(WORK, WIN_START, WIN_END)
+    if proven:
+        log(f"GUARD FAILURE: sweep kept 0 in window but fixtures.json "
+            f"proves {len(proven)} early fixture(s) {proven} -- "
+            "refusing to overwrite early_events.json with an empty pass")
+        sys.exit(1)
 
 # ---- STEP 3: S4 odds ----
 SB = "https://www.sportybet.com/api/ng/factsCenter/event?eventId={}&productId=3"
