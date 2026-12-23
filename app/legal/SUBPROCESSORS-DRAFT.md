@@ -1,7 +1,7 @@
 # Defter - Subprocessors
 
 > **Record: 23 December 2026. Version: 2026-12-23.**
-> **Status: DRAFT. Approved legal text, 18 December 2026. Lawyer review comes before live money. Blocked for live paid use until the verified facts below are completed from verified records before live money. No lawyer opinion is claimed.**
+> **Status: DRAFT, lawyer later. Approved legal text, 18 December 2026. Lawyer review comes before live money. Blocked for live paid use until the verified facts below are completed from verified records before live money. No lawyer opinion is claimed.**
 > **Operating entity: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft].**
 > **Blocked legal facts: operating entity legal name, registration number, registered address, support email, privacy contact, effective date, governing law and forum. Support today is your in-app support thread, reference shape SUP-YYYYMMDD-0000. No entity, address or email is invented here.**
 
