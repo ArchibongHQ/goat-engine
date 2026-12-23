@@ -10,11 +10,22 @@ category_rank_key), like the main board; the main board never re-books early leg
 
 Modes:
   merge   read early_verdicts_slice_{A,B,C}.json, concatenate, sort by
-          kickoff, write early_verdicts.json (envelope) + early_slips.json
-          with the two slips (all selections, ranked by the shared
-          category rank key). This is the pre-check board the engine self-check audits.
-  rebuild read the POST-self-check early_verdicts.json (promoted swapped
-          board, verdicts carry goal_verifier blocks) and rebuild the
+          kickoff, write the pre-Arbiter early_verdicts.json, then run
+          the Arbiter producer bindingly (arbiter_producer.py --early)
+          before any slip is written. The producer fact-checks the
+          GOAT and Oracle picks and chooses one of the two per fixture;
+          it never invents, swaps or rejects both. Only the promoted
+          Arbiter finals enter early_slips.json (Overnight + NONSENIOR,
+          ranked by the shared category rank key). A producer failure,
+          an unpromoted board, a future selection with no Arbiter
+          final, or a banned Under / GG-No final withholds the early
+          board: nonzero exit and no bookable early_slips.json. This
+          step lives in code, not only in cron prose, because on
+          23 Dec 2026 the prose step was skipped and the 24 Dec early
+          board shipped with no promotion flag and no sidecars.
+  rebuild read the POST-self-check early_verdicts.json (Arbiter
+          promoted board, verdicts carry goal_verifier blocks) and
+          rebuild the
           slips keeping ONLY supported legs under the
           slip-eligibility contract (slip_builder.eligibility):
             KEEP + evidence_audit SUPPORTED -> eligible
@@ -26,7 +37,7 @@ Modes:
           ineligible legs with reasons. Re-run validate_board.py on the
           rebuilt board before booking.
 """
-import json, math, os, sys
+import json, math, os, re, subprocess, sys
 from datetime import datetime, timezone
 
 # D-63 (11 Dec 2026): early-pass selections are gated at early-merge
@@ -77,6 +88,223 @@ def _gate_early_or_die(verdicts):
         except Exception:
             candidates = {}
     return gate_early_verdicts(verdicts, candidates)
+
+EARLY_ARBITER_SIDECARS = (
+    "early_arbiter_record.json",
+    "early_verdicts_arbiter.json",
+    "early_slips_arbiter.json",
+    "early_verdicts_pre_arbiter.json",
+)
+
+
+def _quarantine_early_slips(run_dir):
+    """Move a stale or unpromoted early_slips.json out of booking
+    reach. A withheld early board must leave no bookable slip file
+    standing from an earlier attempt."""
+    path = os.path.join(run_dir, "early_slips.json")
+    if not os.path.exists(path):
+        return None
+    stamp = ts().replace(":", "").replace("-", "")
+    quarantined = os.path.join(
+        run_dir, "early_slips.unpromoted-%s.json.bak" % stamp)
+    os.replace(path, quarantined)
+    return os.path.basename(quarantined)
+
+
+def _withhold_early(run_dir, detail):
+    quarantined = _quarantine_early_slips(run_dir)
+    note = (" Stale early_slips.json quarantined as %s."
+            % quarantined) if quarantined else ""
+    raise SystemExit(
+        "WITHHELD: %s Do not book, do not rebuild early slips or a "
+        "report from the pre-Arbiter pool, and do not deliver a "
+        "fallback early board.%s" % (detail, note))
+
+
+def _banned_final_leg(market, outcome):
+    """Standing fence on an Arbiter final: never Under, never
+    GG-No, never Win Either Half No. The market name alone cannot
+    ban: Over/Under with outcome Over is the allowed side, so the
+    chosen outcome carries the direction. Mirrors
+    arbiter_card.is_banned_leg plus the Win Either Half No shape
+    that fence misses."""
+    market_text = str(market or "").lower()
+    outcome_text = str(outcome or "").lower()
+    if re.search(r"\bunder\b", outcome_text):
+        return True
+    text = market_text + " " + outcome_text
+    gg = ("gg" in text or "both teams to score" in text
+          or "btts" in text)
+    # Outcome carries the direction: GG/NG with outcome GG is the
+    # allowed side, BTTS with outcome No is the banned side.
+    if gg and re.search(r"\b(no|ng)\b", outcome_text):
+        return True
+    if "win either half no" in market_text:
+        return True
+    if "win either half" in market_text and re.search(
+            r"\bno\b", outcome_text):
+        return True
+    return False
+
+
+def _final_leg(row):
+    final = (row.get("arbiter") or {}).get("final_pick") or {}
+    if final.get("market") and final.get("outcome"):
+        return final["market"], final["outcome"]
+    return row.get("market"), row.get("outcome")
+
+
+def _refuse_banned_finals(run_dir, verdicts):
+    for row in verdicts:
+        if row.get("verdict") != "SELECTION":
+            continue
+        market, outcome = _final_leg(row)
+        if _banned_final_leg(market, outcome):
+            _withhold_early(
+                run_dir,
+                "banned Arbiter final refused for %s v %s: %s %s. "
+                "Never Under or GG-No ships; pivot belongs to the "
+                "engines before the Arbiter chooses, never to a "
+                "swap after it." % (row.get("home"), row.get("away"),
+                                    market, outcome))
+
+
+def _require_promoted_early_board(run_dir, doc):
+    """Fail closed unless the canonical early board is the Arbiter
+    promoted board with its sidecars. Sidecars alone never count,
+    and a promoted flag without sidecars is not proof either."""
+    if not isinstance(doc, dict) or not doc.get("arbiter_promoted"):
+        _withhold_early(
+            run_dir,
+            "early_verdicts.json is unpromoted: it carries no "
+            "arbiter_promoted flag, so the Arbiter producer step "
+            "did not run or did not promote. Run merge_early.py "
+            "merge, which runs arbiter_producer.py --early "
+            "bindingly, then verify the flag before any slip "
+            "rebuild, validation, verifier or booking step.")
+    missing = [name for name in EARLY_ARBITER_SIDECARS
+               if not os.path.exists(os.path.join(run_dir, name))]
+    if missing:
+        _withhold_early(
+            run_dir,
+            "early board claims arbiter_promoted but producer "
+            "sidecars are missing: %s. Promotion without its "
+            "record is not proof." % ", ".join(missing))
+    verdicts = doc.get("verdicts") or []
+    _refuse_banned_finals(run_dir, verdicts)
+    for row in verdicts:
+        action = (row.get("goal_verifier") or {}).get("action")
+        if action == "SWAP" and isinstance(
+                row.get("arbiter"), dict):
+            _withhold_early(
+                run_dir,
+                "Goal Verifier swap for %s v %s would ship a leg "
+                "the Arbiter did not choose. The Arbiter final "
+                "stands or the board withholds; a swapped leg "
+                "never ships." % (row.get("home"), row.get("away")))
+    return verdicts
+
+
+def _run_arbiter_producer_or_die(run_dir):
+    """Run the Arbiter producer on the early pair, bindingly.
+
+    Proceed only on exit 0, a printed summary recording
+    canonical_promoted true with zero producer faults, the
+    arbiter_promoted flag on early_verdicts.json, and every
+    producer sidecar present. Anything else withholds.
+    """
+    script = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "arbiter_producer.py")
+    if not os.path.exists(script):
+        _withhold_early(
+            run_dir,
+            "Arbiter producer step cannot run: %s is missing "
+            "beside merge_early.py, so no early board can be "
+            "promoted." % script)
+    try:
+        proc = subprocess.run(
+            [sys.executable, script, "--run-dir", run_dir,
+             "--early"],
+            capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        _withhold_early(
+            run_dir,
+            "Arbiter producer step timed out after 1800 seconds "
+            "with no promoted early board.")
+    summary = None
+    stdout = proc.stdout or ""
+    start = stdout.find("{")
+    if start >= 0:
+        try:
+            summary = json.loads(stdout[start:])
+        except ValueError:
+            summary = None
+    if proc.returncode != 0 or not isinstance(summary, dict) \
+            or summary.get("canonical_promoted") is not True \
+            or summary.get("producer_faults") != 0:
+        detail = (proc.stderr or stdout or "").strip()[-500:]
+        _withhold_early(
+            run_dir,
+            "Arbiter producer step failed (exit %s, summary %s). "
+            "Producer output tail: %s"
+            % (proc.returncode,
+               json.dumps(summary) if summary else "missing",
+               detail or "none"))
+    try:
+        doc = load(os.path.join(run_dir, "early_verdicts.json"))
+    except Exception as exc:
+        _withhold_early(
+            run_dir,
+            "Arbiter producer reported promotion but "
+            "early_verdicts.json cannot be read: %s" % exc)
+    _require_promoted_early_board(run_dir, doc)
+    print("arbiter_producer --early: canonical_promoted true, "
+          "producer_faults 0, chosen_goat %s, chosen_oracle %s"
+          % (summary.get("chosen_goat"),
+             summary.get("chosen_oracle")))
+    return doc
+
+
+def _promoted_selections_or_die(run_dir, verdicts):
+    """Selections that may enter early slips: Arbiter finals only.
+
+    A future selection with no Arbiter final means the producer
+    skipped a fixture it claimed to promote, so the board
+    withholds naming it. A selection whose kickoff has passed is
+    not bookable and stays off the slips, named in the log.
+    """
+    now = datetime.now(timezone.utc)
+    selections = []
+    for row in verdicts:
+        if row.get("verdict") != "SELECTION":
+            continue
+        final = (row.get("arbiter") or {}).get("final_pick")
+        if isinstance(final, dict) and final.get("market"):
+            selections.append(row)
+            continue
+        kickoff = None
+        try:
+            kickoff = datetime.fromisoformat(
+                str(row.get("kickoff_wat")).replace("Z", "+00:00"))
+        except ValueError:
+            kickoff = None
+        if kickoff is not None and kickoff.tzinfo is None:
+            kickoff = kickoff.replace(tzinfo=timezone.utc)
+        if kickoff is not None and kickoff <= now:
+            print("early selection %s v %s kicked off at %s with "
+                  "no Arbiter final; not bookable, off the slips"
+                  % (row.get("home"), row.get("away"),
+                     row.get("kickoff_wat")))
+            continue
+        _withhold_early(
+            run_dir,
+            "future early selection %s v %s has no Arbiter final, "
+            "so it cannot enter the early slips and the board "
+            "cannot ship around it."
+            % (row.get("home"), row.get("away")))
+    return selections
+
 
 def _run_early_artifacts_or_report(run_dir, date):
     """Deterministic early checklist artifacts (17 Dec 2026):
@@ -488,15 +716,19 @@ def main():
         # D-63: gate BEFORE slips are built or anything is booked.
         gate_report = _gate_early_or_die(verdicts)
         print(f"board_gate (early): {gate_report['counts']}")
-        selections = [v for v in verdicts if v.get("verdict") == "SELECTION"]
-        VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         atomic_write(os.path.join(RUN, "early_verdicts.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "verdicts": verdicts,
                       "longshot_watch": gate_report.get("longshot_watch", []),
                       "quarantined": gate_report.get("quarantined", []),
                       "board_gate": gate_report})
-        legs = [leg(v) for v in ranked_verdicts("overnight", selections)]
+        # Binding Arbiter producer step, in code: promote the
+        # finals into early_verdicts.json before any early slip
+        # exists. Failure withholds and quarantines stale slips.
+        promoted = _run_arbiter_producer_or_die(RUN)
+        verdicts = promoted.get("verdicts") or []
+        selections = _promoted_selections_or_die(RUN, verdicts)
+        VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         senior_v, nonsenior_v = split_nonsenior(selections)
         senior_legs = [leg(v) for v in ranked_verdicts("overnight", senior_v)]
         nonsenior_legs = clean_early_legs(
@@ -520,6 +752,11 @@ def main():
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "board_type": "early",
+                      "arbiter_promoted": True,
+                      "arbiter_promoted_at_wat": promoted.get(
+                          "arbiter_promoted_at_wat"),
+                      "arbiter_source": promoted.get("arbiter_source"),
+                      "pool": "arbiter_final_picks_only",
                       "empty_majority_gate": _early_gate_record(
                           len(selections)),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
@@ -536,14 +773,23 @@ def main():
         return 0
     if mode == "rebuild":
         doc = load(os.path.join(RUN, "early_verdicts.json"))
-        verdicts = doc["verdicts"]
-        # D-63 second line: post-self-check swaps are re-gated before
+        # Fail closed first: an unpromoted early board, a banned
+        # final, or a verifier swap away from the Arbiter final
+        # withholds here and leaves no bookable slips standing.
+        verdicts = _require_promoted_early_board(RUN, doc)
+        final_ids = {id(v) for v in
+                     _promoted_selections_or_die(RUN, verdicts)}
+        # D-63 second line: post-self-check rows are re-gated before
         # the supported-only rebuild that booking consumes.
         gate_report = _gate_early_or_die(verdicts)
         print(f"board_gate (early rebuild): {gate_report['counts']}")
         VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         elig, inelig = [], []
         for v in verdicts:
+            if v.get("verdict") == "SELECTION" \
+                    and id(v) not in final_ids:
+                inelig.append((v, "no_arbiter_final"))
+                continue
             ok, reason = eligible(v)
             (elig if ok else inelig).append((v, reason))
         senior_elig = [(v, r) for v, r in elig if senior_eligible(v)[0]]
@@ -561,8 +807,9 @@ def main():
                      qualified=len(senior_elig),
                      empty_detail=("no supported senior early leg was eligible; "
                                    "ineligible: " + _inelig_detail),
-                     hit_rate_note="Post-verifier rebuild: supported legs only "
-                                   "(KEEP+SUPPORTED or SWAP+SUPPORTED-target). "
+                     hit_rate_note="Post-verifier rebuild: supported Arbiter finals only "
+                                   "(KEEP+SUPPORTED; a verifier swap away from the "
+                                   "Arbiter final withholds the board). "
                                    "Ineligible legs stay on the board, off the slip. "
                                    "Non-senior early fixtures are on the NONSENIOR slip (D-17).")
         ns = slip_doc("NONSENIOR", "NONSENIOR", ns_legs,
@@ -576,6 +823,11 @@ def main():
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
                       "board_type": "early",
+                      "arbiter_promoted": True,
+                      "arbiter_promoted_at_wat": doc.get(
+                          "arbiter_promoted_at_wat"),
+                      "arbiter_source": doc.get("arbiter_source"),
+                      "pool": "arbiter_final_picks_only",
                       "empty_majority_gate": _early_gate_record(
                           len(elig)),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",

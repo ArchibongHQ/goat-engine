@@ -984,6 +984,23 @@ def apply_to_verdicts(result, rows, now=None):
                     # check, so no fence is weakened.
                     new["gate_labels"] = [
                         "arbiter_chosen_leg_regate"]
+                # bookAs is the booking identity early leg
+                # building reads. Restamp it to the Arbiter final
+                # so a different chosen leg can never ship the
+                # pre-Arbiter market at Arbiter odds. The market
+                # id survives only when the market is unchanged;
+                # booking identity is market name, specifier and
+                # outcome, never the id.
+                old_book_as = new.get("bookAs") or {}
+                new["bookAs"] = {
+                    "market_name": final["market"],
+                    "specifier": final["specifier"] or "",
+                    "selection_desc": final["outcome"],
+                    "market_id": (
+                        old_book_as.get("market_id")
+                        if old_book_as.get("market_name")
+                        == final["market"] else None),
+                }
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
                 audit_status = audit_card.get("status")
@@ -1246,6 +1263,10 @@ def main(argv=None):
         slips_document["date"] = canonical.get("date")
         slips_document["generated_at"] = (
             result.get("generated_at_wat"))
+        slips_document["arbiter_promoted"] = True
+        slips_document["arbiter_promoted_at_wat"] = (
+            result.get("generated_at_wat"))
+        slips_document["arbiter_source"] = names["pre"]
         slips_document["pool"] = "arbiter_final_picks_only"
         _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
