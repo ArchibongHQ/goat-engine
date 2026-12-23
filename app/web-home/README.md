@@ -29,7 +29,7 @@ Standard dev practice, owner instruction 16 Dec 2026:
   MSport, Betano and Premier Bet are built in local shape only. Betway
   conversion is refused and no Betway link is offered. 0 live routes are
   proven. A route changes state only on proof.
-- Referral: give 3 days, get 3 days, maximum 10 days per account, never
+- Referral: give 3 days, get 3 days, up to 10 friends per account, never
   cash. Support is the in-app support thread, reference shape
   SUP-YYYYMMDD-0000.
 - Legal pages carry one dated record (23 Dec 2026, version 2026-12-23)

@@ -54,7 +54,7 @@ export const TEMPLATES = Object.freeze({
   }),
   referral_credit: ({ days } = {}) => ({
     subject: 'Referral days added to your Defter account',
-    text: `${days || 3} referral days were added to your account. Give 3 days, get 3 days, capped at a maximum of 10 days per account. Referral credit is access time only, never cash.${FOOT}`,
+    text: `${days || 3} referral days were added to your account. Give 3 days, get 3 days, available for up to 10 friends per account. Referral credit is access time only, never cash.${FOOT}`,
   }),
   self_exclusion_confirmed: ({ until } = {}) => ({
     subject: 'Your Defter self-exclusion is set',

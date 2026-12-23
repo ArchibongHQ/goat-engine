@@ -18,7 +18,7 @@ for (const [name, html] of Object.entries(all)) {
 const home = all['index.html']; const homeText = visible(home);
 check('conversion truth stated', ['SportyBet is the source','Bet9ja','1xBet','BetKing','MSport','Betano','Premier Bet','local shape only','Betway conversion is refused','no Betway link is offered','0 live routes are proven'].every((s) => homeText.includes(s)));
 check('no unproven conversion claim', !/convert your code between bookies/i.test(homeText) && !/Done, converted/i.test(homeText) && !/8 conversion|20\+ bookies|Betway works by link/i.test(homeText));
-check('referral give 3 get 3 max 10 never cash', /Give 3 days, get 3 days/.test(homeText) && /maximum of 10 days/.test(homeText) && /never cash/i.test(homeText));
+check('referral give 3 get 3 up to 10 friends never cash', /Give 3 days, get 3 days/.test(homeText) && /up to 10 friends/.test(homeText) && /never cash/i.test(homeText));
 check('support in-app thread reference shape', homeText.includes('in-app support thread') && homeText.includes('SUP-YYYYMMDD-0000'));
 check('sky brand colour, no old green', home.includes('#2E96FF') && !/#22c55e|#4ade80/i.test(home));
 check('faq hidden and pause present', home.includes('Pause motion') && home.includes('aria-expanded'));

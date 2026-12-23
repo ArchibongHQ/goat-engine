@@ -14,4 +14,4 @@ test('template set is Defter, no picks, no booking codes, no old brand',()=>{
  const names=Object.keys(TEMPLATES);
  for(const n of ['support_ack','support_reply','welcome','trial_started','pass_activated','pass_expiring','pass_expired','payment_receipt','referral_credit','self_exclusion_confirmed','export_ready','account_deleted','legal_notice'])assert(names.includes(n),n);
  for(const n of names){const {subject,text}=renderTemplate(n,{tier:'jjc'});assert.match(subject,/Defter/,n);assert(!/\bGOAT\b|usegoatai|booking code is|your code is/i.test(subject+text),n);assert(!text.includes('\u2014'),n)}
- assert.match(renderTemplate('referral_credit').text,/maximum of 10 days/);assert.match(renderTemplate('referral_credit').text,/never cash/)});
+ assert.match(renderTemplate('referral_credit').text,/up to 10 friends/);assert.match(renderTemplate('referral_credit').text,/never cash/)});

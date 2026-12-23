@@ -35,7 +35,7 @@ SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet 
 
 ## 7A. Referral credit
 
-Give 3 days, get 3 days: when a friend you invited starts a first pass, you each receive 3 days of access. Referral credit is capped at a maximum of 10 days per account. It is access time only, never cash, and it cannot be withdrawn or transferred.
+Give 3 days, get 3 days: when a friend you invited starts a first pass, you each receive 3 days of access. Referral credit is available for up to 10 friends per account. It is access time only, never cash, and it cannot be withdrawn or transferred.
 
 ## 8. Acceptable use
 
