@@ -296,6 +296,270 @@ def cmd_coverage(args):
         return 1
     return 0
 
+# QA-010: silent data gaps. A missing or zero value is a defect only
+# when nothing names why. A named gap (provenance or gap reason beside
+# the field) is reported as named, never hidden and never a failure
+# of this detector. Product code decides what to do with a named gap;
+# this check only refuses silence.
+
+_GAP_FIELDS = ("expected_goals", "xg", "weather", "market_manifest",
+               "rationale")
+
+
+def _gap_reason(record, field):
+    reasons = record.get("gap_reasons") or {}
+    if isinstance(reasons, dict) and reasons.get(field):
+        return str(reasons[field])
+    for key in (field + "_gap_reason", field + "_provenance",
+                field + "_source"):
+        if record.get(key):
+            return str(record[key])
+    value = record.get(field)
+    if isinstance(value, dict):
+        for key in ("gap_reason", "provenance", "source"):
+            if value.get(key):
+                return str(value[key])
+    return ""
+
+
+def _is_gap_value(field, value):
+    if isinstance(value, dict) and "value" in value:
+        value = value["value"]
+    if value is None or value == "" or value == [] or value == {}:
+        return True
+    if field in ("expected_goals", "xg"):
+        return value == 0 or value == 0.0
+    if field == "rationale":
+        if isinstance(value, dict):
+            return not str(value.get("text", "")).strip()
+        return not isinstance(value, str) or not value.strip()
+    return False
+
+
+def detect_silent_gaps(record, prefix=""):
+    """Return {'silent': [...], 'named': [...]} for one record.
+
+    Records with a fixtures list are checked fixture by fixture.
+    At least one expected goals spelling must be present or named;
+    the other fields are checked when the record shape carries any
+    of them, so a partial record cannot pass by omission of all.
+    """
+    silent, named = [], []
+    if not isinstance(record, dict):
+        return {"silent": [prefix + "record is not an object"],
+                "named": []}
+    fixtures = record.get("fixtures")
+    if isinstance(fixtures, list) and fixtures:
+        for index, fixture in enumerate(fixtures):
+            sub = detect_silent_gaps(
+                fixture, prefix + "fixtures[%d]." % index)
+            silent.extend(sub["silent"])
+            named.extend(sub["named"])
+        return {"silent": silent, "named": named}
+    fields = [f for f in _GAP_FIELDS if f in record]
+    if not any(f in record for f in ("expected_goals", "xg")):
+        fields.append("expected_goals")
+    for field in ("weather", "market_manifest", "rationale"):
+        if field not in fields:
+            fields.append(field)
+    for field in fields:
+        if not _is_gap_value(field, record.get(field)):
+            continue
+        reason = _gap_reason(record, field)
+        label = prefix + field
+        if reason:
+            named.append(label + ": " + reason)
+        else:
+            silent.append(label + " is missing or zero with no "
+                          "provenance or gap reason named")
+    return {"silent": silent, "named": named}
+
+
+def _load_json_input(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def cmd_silent_gaps(args):
+    data = _load_json_input(args.input)
+    records = data if isinstance(data, list) else [data]
+    silent, named = [], []
+    for index, record in enumerate(records):
+        result = detect_silent_gaps(record, "record[%d]." % index
+                                     if len(records) > 1 else "")
+        silent.extend(result["silent"])
+        named.extend(result["named"])
+    for item in named:
+        print("NAMED GAP (QA-010): " + item)
+    for item in silent:
+        print("SILENT GAP (QA-010): " + item)
+    print("QA-010: %d silent gap(s), %d named gap(s) in %s"
+          % (len(silent), len(named), args.input))
+    return 1 if silent else 0
+
+
+# QA-011: delivery ledger duplicates. Restart safety means the same
+# board for the same date and channel is delivered once, with a
+# receipt. This check reads a ledger export; it sends nothing.
+
+def check_delivery_ledger(entries):
+    problems = []
+    if not isinstance(entries, list):
+        return ["ledger is not a list of entries"]
+    delivered = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append("entry[%d] is not an object" % index)
+            continue
+        status = str(entry.get("status", "")).lower()
+        key = (str(entry.get("board_date") or entry.get("date") or ""),
+               str(entry.get("channel") or ""),
+               str(entry.get("idempotency_key") or
+                   entry.get("board_id") or ""))
+        if status in ("delivered", "sent"):
+            if not key[0] or not key[1] or not key[2]:
+                problems.append(
+                    "entry[%d] delivered without board date, channel "
+                    "and idempotency key or board id" % index)
+            if not (entry.get("receipt_id") or
+                    entry.get("message_id") or entry.get("receipt")):
+                problems.append(
+                    "entry[%d] delivered with no receipt or message "
+                    "id recorded" % index)
+            if key in delivered:
+                problems.append(
+                    "duplicate delivery for date %s channel %s key %s "
+                    "(entries %d and %d): restart duplicate "
+                    "suppression failed or the ledger double counts"
+                    % (key[0], key[1], key[2], delivered[key], index))
+            else:
+                delivered[key] = index
+        elif status not in ("pending", "failed", "withheld",
+                            "queued", ""):
+            problems.append("entry[%d] has unknown status %r"
+                            % (index, entry.get("status")))
+    return problems
+
+
+def cmd_delivery_ledger(args):
+    data = _load_json_input(args.input)
+    entries = data.get("entries", data) if isinstance(data, dict) \
+        else data
+    problems = check_delivery_ledger(entries)
+    for problem in problems:
+        print("LEDGER PROBLEM (QA-011): " + problem)
+    print("QA-011: %d problem(s) across %d ledger entr%s in %s"
+          % (len(problems), len(entries) if isinstance(entries, list)
+             else 0, "y" if isinstance(entries, list) and
+             len(entries) == 1 else "ies", args.input))
+    return 1 if problems else 0
+
+
+# QA-012: proof environment preflight. Proof counts only on a named
+# settled head, a clean tree, a known interpreter path, bounded load
+# and bounded workers. This check reports; it runs no suite.
+
+def proof_env_problems(head, expected_head, porcelain, load1,
+                       load_cap, workers, python_path):
+    problems = []
+    if expected_head and head != expected_head:
+        problems.append("head %s is not the named settled head %s; "
+                        "proof on a moved head proves the wrong code"
+                        % (head or "unknown", expected_head))
+    dirty = [line for line in porcelain if line.strip()]
+    if dirty:
+        problems.append("working tree is dirty (%d path(s), first: "
+                        "%s); name and exclude them by a recorded "
+                        "rule or clean the tree before proof"
+                        % (len(dirty), dirty[0].strip()))
+    if load_cap is not None and load1 is not None and \
+            load1 > load_cap:
+        problems.append("load average %.2f is over the cap %.2f; "
+                        "heavy proof waits" % (load1, load_cap))
+    if workers is not None and workers > 2:
+        problems.append("workers %d exceeds the cap of 2" % workers)
+    if not python_path:
+        problems.append("python3 was not found on PATH; shell path "
+                        "faults must fail here, not mid suite")
+    return problems
+
+
+def cmd_proof_env(args):
+    import shutil
+    import subprocess
+    root = Path(args.root)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root,
+                          capture_output=True, text=True)
+    status = subprocess.run(["git", "status", "--porcelain"],
+                            cwd=root, capture_output=True, text=True)
+    try:
+        load1 = os.getloadavg()[0]
+    except OSError:
+        load1 = None
+    problems = proof_env_problems(
+        head.stdout.strip(), args.expected_head,
+        status.stdout.splitlines(), load1, args.load_cap,
+        args.workers, shutil.which("python3") or "")
+    print("QA-012 proof environment: head %s, load %s, workers %s"
+          % (head.stdout.strip()[:12] or "unknown",
+             "%.2f" % load1 if load1 is not None else "unknown",
+             args.workers))
+    for problem in problems:
+        print("PROOF ENV PROBLEM (QA-012): " + problem)
+    print("QA-012: %d problem(s)" % len(problems))
+    return 1 if problems else 0
+
+
+# QA-013: repo and live drift. Compare two trees by content hash so
+# calibration or shadow files that exist on one side only, or differ,
+# are named instead of assumed away.
+
+def _tree_hashes(root):
+    import hashlib
+    root = Path(root)
+    hashes = {}
+    if not root.is_dir():
+        return hashes
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        digest = hashlib.sha256()
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            continue
+        hashes[path.relative_to(root).as_posix()] = digest.hexdigest()
+    return hashes
+
+
+def compare_trees(repo_dir, live_dir):
+    repo, live = _tree_hashes(repo_dir), _tree_hashes(live_dir)
+    return {
+        "only_repo": sorted(set(repo) - set(live)),
+        "only_live": sorted(set(live) - set(repo)),
+        "differ": sorted(k for k in set(repo) & set(live)
+                         if repo[k] != live[k]),
+        "repo_files": len(repo),
+        "live_files": len(live),
+    }
+
+
+def cmd_drift(args):
+    result = compare_trees(args.repo, args.live)
+    print("QA-013 drift: repo %d file(s) at %s, live %d file(s) at %s"
+          % (result["repo_files"], args.repo,
+             result["live_files"], args.live))
+    total = 0
+    for label in ("only_repo", "only_live", "differ"):
+        total += len(result[label])
+        for name in result[label][:args.limit]:
+            print("  %s: %s" % (label, name))
+        if len(result[label]) > args.limit:
+            print("  %s: and %d more (raise --limit to list all)"
+                  % (label, len(result[label]) - args.limit))
+    print("QA-013: %d drifted path(s)" % total)
+    return 1 if total else 0
+
 
 def build_parser():
     parser = argparse.ArgumentParser(
@@ -320,6 +584,29 @@ def build_parser():
                    help="owner chosen floor percent; unset means "
                         "measure only, enforce nothing")
     p.set_defaults(func=cmd_coverage)
+    p = sub.add_parser("silent-gaps",
+                       help="QA-010 silent data gap detector")
+    p.add_argument("--input", required=True,
+                   help="JSON record, list, or board with fixtures")
+    p.set_defaults(func=cmd_silent_gaps)
+    p = sub.add_parser("delivery-ledger",
+                       help="QA-011 duplicate delivery check")
+    p.add_argument("--input", required=True,
+                   help="JSON ledger list or object with entries")
+    p.set_defaults(func=cmd_delivery_ledger)
+    p = sub.add_parser("proof-env",
+                       help="QA-012 proof environment preflight")
+    p.add_argument("--root", default=".")
+    p.add_argument("--expected-head", default="")
+    p.add_argument("--load-cap", type=float, default=8.0)
+    p.add_argument("--workers", type=int, default=2)
+    p.set_defaults(func=cmd_proof_env)
+    p = sub.add_parser("drift",
+                       help="QA-013 repo and live tree drift")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--live", required=True)
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(func=cmd_drift)
     return parser
 
 
