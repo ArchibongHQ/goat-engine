@@ -3,8 +3,10 @@ import assert from 'node:assert';
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const cal = JSON.parse(readFileSync(new URL('../calibration.json', import.meta.url), 'utf8'));
 const checks = [
-  ['hero headline owner edit supersedes D1', html.includes('Analyze. Convert. Book.') && html.includes('Minus the stress.')],
-  ['hero subhead exact', html.includes('Cut down bet losses. Let GOAT analyze your daily fixtures, match the stats narrative to the right market, convert your code between bookies, and hand you a ready-to-load slip code with full match reasoning.')],
+  // Test-change-reason: 23 Dec 2026 public truth. Defter brand and 0 live
+  // conversion routes proven, so the hero no longer claims Convert.
+  ['hero headline Defter truth', html.includes('Analyse. Check. Book.') && html.includes('Minus the stress.')],
+  ['hero subhead exact', html.includes('Cut down bet losses. Let Defter analyse your daily fixtures') && html.includes('0 live routes are proven today') && !html.includes('convert your code between bookies')],
   ['primary CTA exact', (html.match(/Try Free Trial/g) || []).length >= 4],
   ['secondary How it works', /href="#how"[^>]*>How it works/.test(html)],
   ['hash links present', (html.match(/href="#"/g) || []).length >= 4],
@@ -15,7 +17,7 @@ const checks = [
   ['phone pause toggle', html.includes('id="phonePause"')],
   ['theme toggle', html.includes('id="themeToggle"') && html.includes('data-theme="light"')],
   ['schema json-ld', html.includes('application/ld+json') && html.includes('FAQPage')],
-  ['no canonical placeholder', !html.includes('goat-ai.example') && !html.includes('rel="canonical"')],
+  ['canonical planned domain, blocked until bought', html.includes('rel="canonical" href="https://usedefter.app/"') && !html.includes('goat-ai.example')],
   ['variable fonts', html.includes('Archivo:wght@600..900')],
   ['no beta label', !/>\s*Beta\s*</.test(html) && !html.includes('Currently in beta')],
   ['no design examples label', !/design examples/i.test(html)],
@@ -27,7 +29,7 @@ const checks = [
   // must appear in all three surfaces (schema, noscript, rendered list),
   // matching the three question and floor counts already guarded here.
   ['faq slip builder gate in all three surfaces', (html.match(/What is our gate for slip builders\?/g) || []).length === 3 && (html.match(/-21\.8%/g) || []).length >= 3 && (html.match(/never padded with legs below the floor/g) || []).length === 3],
-  ['faq raw html guarantee first', html.indexOf('Can GOAT AI guarantee a win?') > -1 && html.indexOf('Can GOAT AI guarantee a win?') < html.indexOf('What does Free Trial include')],
+  ['faq raw html guarantee first', html.indexOf('Can Defter guarantee a win?') > -1 && html.indexOf('Can Defter guarantee a win?') < html.indexOf('What does Free Trial include')],
   // Test-change-reason: owner approved 16 Dec 2026 aligning repo main with
   // the published investor-example labelling. The same 8 example cards ship
   // with heading, disclosure and a per-card badge, replacing the unnamed

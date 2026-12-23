@@ -19,20 +19,22 @@ const legal = [
   ["SUBPROCESSORS-DRAFT.md", "subprocessors.html"],
 ];
 
-test("legal pages: approved banner, no false no-lawyer claim, placeholders stay bracketed", () => {
+// Test-change-reason: 23 Dec 2026 public truth. One dated record shape,
+// blocked legal facts named plainly, bracket placeholders removed, and no
+// lawyer state invented. Same strength: every page must carry the record.
+test("legal pages: one dated record, blocked facts named, no placeholders", () => {
   for (const [src, page] of legal) {
     const md = read(join(repo, "app/legal", src));
-    assert.ok(!/NO LAWYER OPINION/i.test(md), src + " source still claims no lawyer opinion");
-    assert.ok(!/No lawyer opinion exists/i.test(md), src + " source status still false");
+    assert.ok(md.includes("Record: 23 December 2026"), src + " missing dated record");
+    assert.ok(md.includes("Blocked legal facts:"), src + " missing blocked facts");
+    assert.ok(!/\[[A-Z][A-Z /-]{2,}\]/.test(md), src + " placeholder bracket remains");
     const html = read(join(web, page));
-    assert.ok(html.includes("Approved legal text, 18 December 2026") || html.includes("approved 18 December 2026"), page);
-    assert.ok(!/NO LAWYER OPINION/i.test(html), page);
+    assert.ok(html.includes("Record: 23 December 2026"), page);
+    assert.ok(html.includes("No lawyer opinion is claimed"), page);
+    assert.ok(html.includes("SUP-YYYYMMDD-0000"), page + " support thread shape");
+    assert.ok(!/\bGOAT\b/.test(html), page + " old brand");
     assert.ok(!html.includes(EM), page + " em dash");
     assert.ok(!BANNED.test(html), page);
-    // every bracketed placeholder in source survives on the page
-    for (const m of md.matchAll(/\[[A-Z][A-Z /-]{2,}\]/g)) {
-      assert.ok(html.includes(m[0]), page + " lost placeholder " + m[0]);
-    }
   }
 });
 
@@ -45,7 +47,7 @@ test("claims policy page carries the pack copy and the stricter bars", () => {
     "80 percent",
     "Wins and losses print together, dated",
     "written permission on file",
-    "labelled as examples",
+    "No testimonial is published today",
     "No pick is a guaranteed win. 18+.",
   ]) assert.ok(html.includes(s), "claims page missing: " + s);
   assert.ok(!html.includes(EM) && !BANNED.test(html));

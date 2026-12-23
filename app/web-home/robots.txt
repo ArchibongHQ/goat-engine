@@ -1,0 +1,13 @@
+# Defter public site. Canonical base https://usedefter.app is the planned
+# domain; it is blocked until the domain is bought and pointed here.
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /app/
+Disallow: /dashboard/
+Disallow: /support/
+Disallow: /api/
+Disallow: /login
+Disallow: /signup
+
+Sitemap: https://usedefter.app/sitemap.xml

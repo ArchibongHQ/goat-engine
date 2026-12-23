@@ -1,39 +1,39 @@
-# GOAT AI website measurement plan
+# Defter website measurement plan
 
-No analytics script, tag or cookie is added by this plan. Event names are
-ready for Umami and Clarity once real account IDs exist and consent and
-privacy wording are approved. No personal data, slip, booking code or free
-text goes in any event property.
+Recorded 23 December 2026. Machine-readable list: `analytics-events.json`
+in this folder. The two must match.
+
+No analytics script, tag or cookie is added by this plan. Events are
+aggregate counts only, ready for an aggregate analytics tool once a real
+account id exists and consent and privacy wording are approved.
+
+Hard rules:
+
+- No personal data in any event or property: no account id, no email, no
+  phone, no slip, no booking code, no free text, no fingerprinting.
+- Session recording is off and stays off. No replay, no heatmap capture
+  of signed-in or support surfaces.
+- Private surfaces are never measured with public-site events. See
+  `PRIVATE-NOINDEX.md`.
 
 ## Events
 
 | Event | Fires when | Properties |
 | --- | --- | --- |
-| page_view | Page loads | path, theme |
+| page_view | A public page loads | path |
 | hero_cta_click | Hero Try Free Trial clicked | position |
 | secondary_click | Hero How it works clicked | position |
-| ticker_pause | Hits ticker pause toggled | paused |
-| phone_pause | Hero phone pause toggled | paused |
+| pricing_view | Pricing section enters view | none |
 | pricing_toggle | Currency or duration toggled | currency, duration |
 | plan_click | A plan button clicked | plan |
-| faq_open | A FAQ answer opened | question index |
 | bookie_section_view | Bookies section enters view | none |
-| challenge_click | Challenge entry clicked | position |
-| code_hub_click | Code Hub entry clicked | position |
-| telegram_copy | Telegram handle copied | none |
+| faq_open | A FAQ answer opened | question_index |
+| referral_view | Referral card enters view | none |
+| support_entry_click | In-app support entry clicked | position |
+| legal_page_view | A legal page loads | path |
+| ticker_pause | Hits ticker pause toggled | paused |
+| phone_pause | Hero phone pause toggled | paused |
 | theme_toggle | Light or dark chosen | theme |
-
-## A/B hypotheses, documented only
-
-No split runs until a baseline exists. Each test declares the smallest
-worthwhile lift before it starts, uses a two-proportion sample size at
-alpha 0.05 and power 0.80, splits 50/50, and does not peek.
-
-1. Hero Direction 2, "Every fixture checked. One clear story.", against
-   Direction 1 campaign voice. Metric: hero Try Free Trial clicks divided
-   by hero views.
-2. Top dated hits ticker against a static proof strip. Metric: pricing
-   section views divided by page views.
 
 ## Rollback
 

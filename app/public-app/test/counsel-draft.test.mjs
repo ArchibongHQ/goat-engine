@@ -6,7 +6,7 @@ test('counsel decisions in drafts, approved text, lawyer review before live mone
  // is approved, placeholders stay bracketed, and lawyer review
  // still comes before live money scale. Assert that exact
  // status, never a stronger one.
- for(const s of ['worldwide except blocked list','no refunds, credit only','No KYC','2 years','public data','one tick box','beta chats are logged','DRAFT','Approved legal text, 18 December 2026','Lawyer review comes before live money','completed from verified records before live money']) assert.match(all,new RegExp(s,'i'),s);
+ for(const s of ['worldwide except blocked list','no refunds, credit only','No KYC','2 years','public data','one tick box','service chats are logged','DRAFT','Approved legal text, 18 December 2026','Lawyer review comes before live money','completed from verified records before live money']) assert.match(all,new RegExp(s,'i'),s);
  assert.ok(!all.includes('\u2014'));
 });
 test('one tick box consent, Clerk sign-in stated, checkout legal gate wired',()=>{

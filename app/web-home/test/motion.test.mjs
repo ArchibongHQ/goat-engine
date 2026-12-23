@@ -13,7 +13,9 @@ const checks = [
   // Test-change-reason: Peter reported 19 Dec 2026 the phone Pause
   // covered the send button. Pause now sits in the chat input row
   // with reserved layout space, so the phone markup pin moved.
-  ['phone markup frozen', sha(seg('<div class="phone" id="chatCard"', '<noscript>')) === 'fb107cba55f065eab41386a818c7143fef136313382566b71d0e2abb16568d99'],
+  // Test-change-reason: 23 Dec 2026 public truth changed phone copy to
+  // Defter and local-shape conversion wording, so the pin moved again.
+  ['phone markup frozen', sha(seg('<div class="phone" id="chatCard"', '<noscript>')) === '91681249ddb2e8765bd9c70104c1013b961c99d38c6b07f0bfcb9b5147e4cd52'],
   // Calm-down overrides removed.
   ['no calm marquee kill', !html.includes('.marquee-track,.voices-track,.floaty')],
   ['book chips shown', !html.includes('.book-chip{display:none')],

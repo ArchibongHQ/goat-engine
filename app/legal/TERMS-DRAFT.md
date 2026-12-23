@@ -1,29 +1,30 @@
-# GOAT AI - Terms of Service (shell)
+# Defter - Terms of Service
 
-> **Approved legal text, 18 December 2026. Bracketed items are completed from verified records before live money.**
-> Bracketed placeholders are completed from verified records before live money scale.
-> Provider: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft] · RC: [RC NUMBER] · Address: [REGISTERED ADDRESS] · Support: [SUPPORT EMAIL] · Effective: [EFFECTIVE DATE] · Version: [VERSION]
+> **Record: 23 December 2026. Version: 2026-12-23.**
+> **Status: DRAFT, lawyer later. Approved legal text, 18 December 2026. Lawyer review comes before live money. Blocked for live paid use until the verified facts below are completed from verified records before live money. No lawyer opinion is claimed.**
+> **Operating entity: [OPERATING ENTITY LEGAL NAME - to be completed from the verified CAC record before live money; no entity name is claimed in this draft].**
+> **Blocked legal facts: operating entity legal name, registration number, registered address, support email, privacy contact, effective date, governing law and forum. Support today is your in-app support thread, reference shape SUP-YYYYMMDD-0000. No entity, address or email is invented here.**
 
 
-## 1. What GOAT AI is
+## 1. What Defter is
 
-GOAT AI is AI football analysis and butler software: analysis, editing, booking-code conversion and booking-code help. It is not a bookmaker, does not accept stakes, does not place bets for you, and is not a financial service. [DRAFT, lawyer later: confirm classification wording, consistent with approved truthful product description.]
+Defter is AI football analysis and butler software: analysis, editing and booking-code help. It is not a bookmaker, does not accept stakes, does not place bets for you, and is not a financial service.
 
 ## 2. Eligibility - 18+
 
-You must be 18 or older. [DRAFT, lawyer later: age-verification strength and self-declaration wording.] Accounts for minors will be closed.
+You must be 18 or older. Accounts for minors will be closed.
 
 ## 3. One account per person
 
-One account per person; do not share credentials or resell access. [DRAFT, lawyer later: enforcement wording.]
+One account per person; do not share credentials or resell access.
 
 ## 4. Tiers, prices and quotas
 
-Free Trial (one day, next day's strongest ranked 3.0-odds pick), JJC, Ọbọñg Owo (Pro) and Òdógwú (Premium) as described on the pricing page. Quotas are stated per tier; no tier is unlimited. [DRAFT, lawyer later: price/consumer-information wording per market.]
+Free Trial (one day, next day's strongest ranked 3.0-odds pick), JJC, Ọbọñg Owo (Pro) and Òdógwú (Premium) as described on the pricing page. Quotas are stated per tier; no tier is unlimited.
 
 ## 5. Payment and activation
 
-Payment is taken on the provider's own hosted checkout (Paystack for naira card/bank/USSD; Bachs for supported crypto). No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree. [DRAFT, lawyer later: confirm.]
+Payment is taken on the provider's own hosted checkout (Paystack for naira card, bank and USSD; Bachs for supported crypto), named again at checkout. No card details touch our servers. A pass activates only after verified provider confirmation, never on browser redirect alone. No auto-renew unless you expressly agree.
 
 ## 6. No guarantee
 
@@ -31,47 +32,51 @@ Analysis is evidence-driven but outcomes are uncertain. No winnings, profit or a
 
 ## 7. Booking-code conversion
 
-Conversion loads your code on the source platform, extracts fixtures/markets as booked, and books equivalent markets on the target platform. Partial conversion and equivalent-only substitutions are flagged. [DRAFT, lawyer later: ask-first threshold - draft: above 25% leg drop or odds-band move.] Conversion quota is charged on any attempt, including failed or partial attempts; this is printed before the convert button.
+SportyBet is the source. Bet9ja, 1xBet, BetKing, MSport, Betano and Premier Bet are built in local shape only: the mapping and skip logic run locally, no live bookmaker call is made and no conversion code is minted yet. Betway conversion is refused and no Betway link is offered. 0 live routes are proven. A route changes state only on proof, and this page and the homepage change with it.
+
+## 7A. Referral credit
+
+Give 3 days, get 3 days: when a friend you invited starts a first pass, you each receive 3 days of access. Referral credit is available for up to 10 friends per account. It is access time only, never cash, and it cannot be withdrawn or transferred.
 
 ## 8. Acceptable use
 
-No abuse, scraping, credential sharing, attempts to extract engine internals, or unlawful use. [DRAFT, lawyer later: full list.]
+No abuse, scraping, credential sharing, attempts to extract engine internals, or unlawful use.
 
 ## 9. Availability
 
-Service may be paused for maintenance or provider failure. [DRAFT, lawyer later: service-credit wording; see Refund Policy.]
+Service may be paused for maintenance or provider failure.
 
 ## 10. Content ownership
 
-Our analysis, reports and software remain ours; you receive a personal licence to use outputs for your own decisions. [DRAFT, lawyer later: IP wording.]
+Our analysis, reports and software remain ours; you receive a personal licence to use outputs for your own decisions.
 
 ## 11. Pause, self-exclusion, export and delete
 
-You may pause, self-exclude, export your data and delete your account. Self-exclusion cannot be lifted early. [DRAFT, lawyer later: periods and effects on a running pass.]
+You may pause, self-exclude, export your data and delete your account. Self-exclusion cannot be lifted early.
 
 ## 12. Liability
 
-[DRAFT, lawyer later: liability cap - draft position: capped at fees paid for the active pass; confirm enforceability per market.] Nothing limits liability that cannot lawfully be limited.
+Nothing limits liability that cannot lawfully be limited.
 
 ## 13. Complaints
 
-Contact [SUPPORT EMAIL]. Support windows: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, instant acknowledgement all tiers. [DRAFT, lawyer later: complaints/escalation wording.]
+Contact your in-app support thread (reference shape SUP-YYYYMMDD-0000). Support windows: Òdógwú instant, Ọbọñg Owo within 4 hours, JJC within 24 hours, instant acknowledgement all tiers.
 
 ## 14. Changes to these terms
 
-[DRAFT, lawyer later: notice period and consent wording for material changes.]
+This point is a blocked legal fact for lawyer confirmation before live paid use. Nothing is invented here.
 
 ## 15. Governing law
 
-[DRAFT, lawyer later: governing law, court/forum, and multi-jurisdiction launch wording.]
+This point is a blocked legal fact for lawyer confirmation before live paid use. Nothing is invented here.
 
-## Counsel decisions applied 17 Dec 2026 (draft, lawyer later)
+## Decisions applied, recorded 23 December 2026
 
-Status: approved 18 December 2026. Lawyer review comes before live money scale.
+Status: recorded 23 December 2026. Lawyer review is still blocked and no lawyer opinion is claimed.
 
 - Regions: worldwide except blocked list. The blocked list lives in code (app/legal/policy.mjs, empty today) and is shown at signup and checkout. If your region is blocked, do not use the service.
 - Eligibility: 18 or older, declared before pay. No KYC at all. Sign-in is through Clerk with Google, Apple, Facebook, X, phone or username. Password sign-in and email verification codes are off.
-- Refunds: no refunds, credit only, except where law requires otherwise. See Refund Policy draft.
-- Beta logging: beta chats are logged, retained and evaluated to improve the service. This notice lives in these Terms, accepted before pay. Acceptance date and version are recorded. No pay without acceptance.
+- Refunds: no refunds, credit only, except where law requires otherwise. See the Refund Policy.
+- Chat logging: service chats are logged, retained and evaluated to improve the service. This notice lives in these Terms, accepted before pay. Acceptance date and version are recorded. No pay without acceptance.
 - Data sources: any public data may be used. The operator carries the source risk.
 - Consent: one tick box for all consent, covering age, Terms and Privacy. Nothing is pre-ticked.
