@@ -1,0 +1,7 @@
+{
+  "deploys": [],
+  "escapedDefects": [],
+  "incidents": [],
+  "note": "Baseline at 23 Dec 2026. No production deploy has happened yet, so the deploy, incident and escaped defect lists are measured empty, not missing. The first real deploy starts the clock. Add one record per deploy, incident and escaped defect from then on, and compute with scripts/audit-wave3/delivery-metrics.mjs. Merges are not deploys and never go in this file.",
+  "windowDays": 28
+}
