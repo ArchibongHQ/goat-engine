@@ -137,6 +137,7 @@ const CALLS = {
   'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
   'operations.auto-repair': ['/api/operations/auto-repair', { trigger: 'gate_failure', target: 'live-proof', task: 'Fix the live proof fault.' }],
   'operations.incident-sweep': ['/api/operations/incident-sweep', {}],
+  'operations.autonomous-sweep': ['/api/operations/autonomous-sweep', {}],
   'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'local-owner', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes' }],
   'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
   'notifications.route': ['/api/notifications/route', { severity: 'cosmetic', source: 'probe', title: 'Probe alert' }],

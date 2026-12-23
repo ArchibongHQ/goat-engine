@@ -281,7 +281,25 @@ path and the incident auto-caller queue survives restart, so a
 detected break is never lost or dispatched twice after a crash.
 Leave it unset and the queue sits beside ADMIN_RECORDS_PATH when
 that is set, otherwise in memory only. A corrupt queue file blocks
-queue mutation and is named in health. ADMIN_INCIDENT_SWEEP_MS is
+queue mutation and is named in health. ADMIN_AUTONOMOUS_SCHEDULE is optional: set it to 1 and the
+autonomous operations routine runs on Peter timing, morning sweep
+at 06:30 Nigerian time after board delivery and daily digest at
+20:00 Nigerian time after scoring, each once per Nigerian
+calendar day. Board-blocking incidents raise immediately at any
+hour through the incident auto-caller and never wait for the
+routine. Leave it unset for manual sweep only.
+ADMIN_AUTONOMOUS_OPS_PATH is optional: set it to a private file
+path and autonomous operations phase one tasks and digest records
+survive restart, so deduplication holds across a crash. Leave it
+unset and the store sits beside ADMIN_RECORDS_PATH when that is
+set, otherwise in memory only. A corrupt store file blocks sweep
+mutation and is named in health. GOAT_SECURITY_ADVISORIES_PATH is
+optional: it points at a recorded advisories JSON file, a list of
+objects with id, package, fixedIn, severity and ref. The security
+sweep reads local manifests and that recorded list only. Leave it
+unset and the advisory source reads unknown. No advisory is
+invented and nothing is installed.
+ADMIN_INCIDENT_SWEEP_MS is
 optional: set it to the detector sweep interval in milliseconds
 and the auto-caller sweeps joined operations records on that timer
 with no operator call. Leave it unset or zero for manual sweep
