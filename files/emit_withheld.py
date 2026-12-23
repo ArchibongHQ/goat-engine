@@ -28,9 +28,21 @@ WITHHELD page). --record-attempt appends a fix-attempt note to the
 event. The page is sent regardless of the fix outcome — never silently
 missing.
 
-Exit codes: 0 event emitted; 2 no gate failure (nothing withheld);
-1 real error (missing/corrupt checklist.json, missing event file for
---resolve/--record-attempt); 3 the WITHHELD page itself failed its
+Exit codes: 0 event emitted; 2 no gate failure (nothing withheld,
+including an honest no-code board: clean verifier, every slip empty
+with a named reason, only downstream booking checks PENDING, and no
+other hard blocker). A clean verifier with empty slips is no-code
+only when nothing else blocks the board. A red regression suite
+record, a canonical board with no proven Arbiter promotion, or an
+explicit hard_blockers.json record in the run folder each withhold
+the board and are named as the cause. Downstream booking checks
+that are only pending because no booking file exists are never
+named as a cause when a real failure explains the board;
+1 real error (missing/corrupt checklist.json with no verifier or
+withheld record to read, missing event file for
+--resolve/--record-attempt); 4 this exact WITHHELD failure is
+already recorded in the delivery ledger, so the page must not be
+sent again; 3 the WITHHELD page itself failed its
 code-free self-check — the page is NOT sent and the failure escalates
 as a withheld-event of type WITHHELD_PAGE_UNSAFE (plan §A1, C1 §8.1).
 
@@ -333,15 +345,514 @@ def _design_checker_failure_items(run_dir):
     return failing, names[0]
 
 
+# Downstream booking checks: PENDING only because no booking file
+# exists yet. On an honest no-code board (clean verifier, every slip
+# empty with a named reason) there is nothing to book, so these
+# PENDINGs are not a gate failure and must not withhold the board
+# (23 Dec 2026 early pass for 24 Dec: 0 eligible, both early slips
+# empty, emit withheld on these five PENDINGs alone).
+_BOOKING_PENDING_IDS = frozenset((
+    "slip-merge", "book-live", "book-buffer", "book-verify",
+    "postbook-quality"))
+
+_PASS_VERDICTS = frozenset(("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED"))
+
+
+def _sanitise_evidence(text):
+    text = re.sub(r"\b[A-Za-z]+:[A-Za-z]+:\d+\b", "[fixture]",
+                  str(text or ""))
+    return re.sub(r"\b(?=[A-Z0-9]*\d)[A-Z0-9]{6}\b",
+                  "[code removed]", text)
+
+
+def _code_items(codes, evidence, title_prefix):
+    return [{"id": str(code), "title": "%s: %s" % (title_prefix, code),
+             "rule": "blocking: the verifier withheld this board; "
+                     "no booking or delivery from it",
+             "blocking": True, "status": "FAIL",
+             "evidence": _sanitise_evidence(evidence)}
+            for code in codes]
+
+
+def _record_time(record, path):
+    stamp = (record or {}).get("timestamp") or \
+        (record or {}).get("timestamp_utc") or \
+        (record or {}).get("generated_at_utc")
+    if stamp:
+        try:
+            parsed = datetime.fromisoformat(
+                str(stamp).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except ValueError:
+            pass
+    return os.path.getmtime(path)
+
+
+def _verifier_state(run_dir, run_date):
+    """Newest verifier/self-check record for this run date.
+
+    The verifier can withhold before any checklist exists (23 Dec
+    2026 early pass: HARD_INTEGRITY_SYSTEMIC at 22:19 WAT, emit
+    errored on the missing checklist and no page could be sent),
+    and a later clean self-check supersedes an earlier withheld
+    record in the same folder (the unprefixed verifier_result file
+    the verifier's own emit writes, beside the early_ pair). The
+    newest record by its own timestamp decides; records for another
+    date are stale evidence and ignored. Returns None when no
+    record exists, else a dict with state withheld/clean/
+    unreadable, failing items, and the record basename."""
+    names = ("early_engine_selfcheck_result_%s.json" % run_date,
+             "engine_selfcheck_result_%s.json" % run_date,
+             "early_verifier_result_%s.json" % run_date,
+             "verifier_result_%s.json" % run_date)
+    best = None
+    for rank, name in enumerate(names):
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                record = json.load(f)
+            if not isinstance(record, dict):
+                raise ValueError("record is not an object")
+        except (OSError, ValueError):
+            candidate = (os.path.getmtime(path), -rank,
+                         {"state": "unreadable", "name": name,
+                          "items": _code_items(
+                              ["verifier-record-unreadable"],
+                              "%s is present but unreadable; the "
+                              "board cannot be certified" % name,
+                              "Verifier record")})
+        else:
+            if record.get("date") not in (None, run_date):
+                continue
+            candidate = (_record_time(record, path), -rank,
+                         {"record": record, "name": name})
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    if best is None:
+        return None
+    state = best[2]
+    if state.get("state") == "unreadable":
+        return state
+    record, name = state["record"], state["name"]
+    hard = record.get("hard_failures") or \
+        record.get("failing_checks") or []
+    if isinstance(hard, str):
+        hard = [hard]
+    hard = [str(code) for code in hard if str(code).strip()]
+    verdict = str(record.get("verdict") or "").upper()
+    if hard or verdict == "WITHHELD" or record.get("would_block"):
+        return {"state": "withheld", "name": name,
+                "items": _code_items(
+                    hard or [verdict or "VERIFIER_WITHHELD"],
+                    record.get("reason") or
+                    "verifier verdict %s in %s" % (verdict, name),
+                    "Verifier gate")}
+    if verdict in _PASS_VERDICTS:
+        return {"state": "clean", "name": name, "items": []}
+    return {"state": "withheld", "name": name,
+            "items": _code_items(
+                ["verifier-verdict-unknown"],
+                "verifier verdict %r in %s is not a pass; failing "
+                "closed" % (verdict, name), "Verifier gate")}
+
+
+def _withheld_event_state(run_dir, run_date):
+    """Failing items from an existing withheld event, for a run
+    whose verifier wrote the event but no checklist or verifier
+    record survived beside it. A fixed event is not evidence."""
+    name = "withheld_%s.json" % run_date
+    path = os.path.join(run_dir, name)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            event = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(event, dict) or event.get("fixed") or \
+            event.get("status") == "fixed":
+        return None
+    raw = event.get("failing_checks") or []
+    items = []
+    for entry in raw:
+        if isinstance(entry, dict) and entry.get("id"):
+            items.append(entry)
+        elif str(entry).strip():
+            items.extend(_code_items([str(entry)],
+                                     "recorded in %s" % name,
+                                     "Verifier gate"))
+    if not items:
+        return None
+    verdict_file = os.path.basename(
+        str(event.get("verdict_file") or name))
+    return {"state": "withheld", "name": verdict_file, "items": items}
+
+
+def _no_code_slips(run_dir):
+    """(True, summary) when the newest slips file proves an honest
+    no-code board: at least one slip, every slip empty, every empty
+    slip carrying its named reason. (False, None) when a slip has
+    legs; (None, None) when emptiness cannot be proven. Never
+    inferred from a missing file."""
+    candidates = [os.path.join(run_dir, name)
+                  for name in ("early_slips.json", "slips.json")]
+    candidates = [path for path in candidates if os.path.isfile(path)]
+    if not candidates:
+        return None, None
+    path = max(candidates, key=os.path.getmtime)
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None, None
+    slips = doc.get("slips") if isinstance(doc, dict) else doc
+    if not isinstance(slips, list) or not slips:
+        return None, None
+    summary = []
+    for slip in slips:
+        if not isinstance(slip, dict):
+            return None, None
+        legs = slip.get("legs")
+        if legs:
+            return False, None
+        if not isinstance(legs, list) or \
+                not str(slip.get("empty_reason") or "").strip():
+            return None, None
+        summary.append("%s: %s" % (slip.get("name") or "slip",
+                                   slip["empty_reason"]))
+    return True, "; ".join(summary)
+
+
+def _only_booking_pending(failing):
+    return bool(failing) and all(
+        it.get("id") in _BOOKING_PENDING_IDS and
+        it.get("status") == "PENDING" for it in failing)
+
+
+def _is_booking_pending(item):
+    return item.get("id") in _BOOKING_PENDING_IDS and \
+        item.get("status") == "PENDING"
+
+
+def _blocker(item_id, title, evidence, source):
+    return {"id": item_id, "title": title,
+            "rule": "blocking: this hard blocker withholds the "
+                    "board; no booking or delivery from it",
+            "blocking": True, "status": "FAIL",
+            "evidence": _sanitise_evidence(evidence),
+            "_source": source}
+
+
+def _suite_evidence(run_dir, run_date):
+    """Newest regression suite evidence in the run folder.
+
+    Sources, newest wins: suite_result.json, the recorded result
+    acceptance.py writes, and the suite logs the pipeline leaves
+    beside the board (early_suite.log, suite.log, full_suite.log).
+    Newest wins because a green suite_result.json copied into the
+    run folder at sync time must not mask a red suite log written
+    that night (24 Dec 2026 early pass: green record from midday,
+    red log with 27 failures and 73 errors that night). Evidence
+    older than the night before the run date is stale history, the
+    same guard the preflight log uses, and is ignored. A present
+    but unreadable or unfinished record is unknown, never green.
+    Returns (state, evidence, source) with state pass, fail or
+    unknown, or None when no current suite evidence exists."""
+    from datetime import date, timedelta
+    from zoneinfo import ZoneInfo
+    try:
+        window_start = datetime.combine(
+            date.fromisoformat(str(run_date)) - timedelta(days=1),
+            datetime.min.time(),
+            tzinfo=ZoneInfo("Africa/Lagos")).timestamp()
+    except ValueError:
+        window_start = 0
+    candidates = []
+    name = "suite_result.json"
+    path = os.path.join(run_dir, name)
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                record = json.load(f)
+            if not isinstance(record, dict):
+                raise ValueError("record is not an object")
+        except (OSError, ValueError):
+            candidates.append((os.path.getmtime(path), "unknown",
+                               "%s is present but unreadable, so the "
+                               "suite result cannot be certified"
+                               % name, name))
+        else:
+            stamp = _record_time(
+                {"timestamp": record.get("recorded_at_utc")}, path)
+            status = str(record.get("status") or "").upper()
+            detail = record.get("result_line") or record.get("cause") \
+                or "exit code %s" % record.get("exit_code")
+            detail = str(detail).replace("FAILED", "failed")
+            if status == "FAIL":
+                state = "fail"
+            elif status == "PASS":
+                state = "pass"
+            else:
+                state = "unknown"
+            candidates.append((stamp, state,
+                               "%s records suite status %s: %s"
+                               % (name, status or "missing", detail),
+                               name))
+    for name in ("early_suite.log", "suite.log", "full_suite.log"):
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 262144))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            candidates.append((os.path.getmtime(path), "unknown",
+                               "%s is present but unreadable, so the "
+                               "suite result cannot be certified"
+                               % name, name))
+            continue
+        verdicts = [(m.start(), m.group(1))
+                    for m in re.finditer(
+                        r"^(FAILED \([^)]*\)|OK(?: \([^)]*\))?)\s*$",
+                        text, re.M)]
+        ran = re.findall(r"^Ran \d+ tests.*$", text, re.M)
+        if not verdicts:
+            candidates.append((os.path.getmtime(path), "unknown",
+                               "%s has no finished suite verdict "
+                               "line, so the suite result cannot be "
+                               "certified" % name, name))
+            continue
+        line = verdicts[-1][1]
+        state = "fail" if line.startswith("FAILED") else "pass"
+        candidates.append((os.path.getmtime(path), state,
+                           "%s records %s%s"
+                           % (name, line.replace("FAILED", "failed"),
+                              ("; " + ran[-1]) if ran else ""),
+                           name))
+    current = [c for c in candidates if c[0] >= window_start]
+    if not current:
+        return None
+    _stamp, state, evidence, source = max(current)
+    return state, evidence, source
+
+
+def _arbiter_blocker(run_dir, early):
+    """Blocker when the canonical board has no proven Arbiter
+    promotion for this pass, else None.
+
+    Promotion is proven only by arbiter_promoted true on the
+    canonical verdicts file (early_verdicts.json or verdicts.json)
+    together with a readable Arbiter record showing no producer
+    faults. Sidecar files alone never count as the board. A board
+    that claims promotion with the record missing or corrupt is
+    unknown and fails closed (23 Dec 2026: Arbiter artefacts were
+    absent for the 24 Dec early board, yet the outcome read as
+    no-code from the clean verifier and empty slips alone)."""
+    prefix = "early_" if early else ""
+    verdicts_name = prefix + "verdicts.json"
+    record_name = prefix + "arbiter_record.json"
+    pass_name = "early" if early else "main"
+    verdicts_path = os.path.join(run_dir, verdicts_name)
+    if not os.path.isfile(verdicts_path):
+        return _blocker(
+            "arbiter-promotion-missing",
+            "Arbiter promotion missing for the %s board" % pass_name,
+            "%s is missing, so Arbiter promotion of the %s board "
+            "cannot be proven; sidecar files alone never count as "
+            "the board" % (verdicts_name, pass_name), verdicts_name)
+    try:
+        with open(verdicts_path, encoding="utf-8") as f:
+            board = json.load(f)
+    except (OSError, ValueError):
+        return _blocker(
+            "arbiter-promotion-unproven",
+            "Arbiter promotion unproven for the %s board" % pass_name,
+            "%s is present but unreadable, so Arbiter promotion "
+            "cannot be certified" % verdicts_name, verdicts_name)
+    if not isinstance(board, dict) or \
+            board.get("arbiter_promoted") is not True:
+        return _blocker(
+            "arbiter-promotion-missing",
+            "Arbiter promotion missing for the %s board" % pass_name,
+            "%s does not carry arbiter_promoted true and no proven "
+            "Arbiter promotion stands for the %s board; the "
+            "pre-Arbiter pool must never ship as the board"
+            % (verdicts_name, pass_name), verdicts_name)
+    record_path = os.path.join(run_dir, record_name)
+    if not os.path.isfile(record_path):
+        return _blocker(
+            "arbiter-promotion-unproven",
+            "Arbiter promotion unproven for the %s board" % pass_name,
+            "%s claims arbiter_promoted true but %s is missing, so "
+            "the promotion cannot be certified; failing closed"
+            % (verdicts_name, record_name), record_name)
+    try:
+        with open(record_path, encoding="utf-8") as f:
+            record = json.load(f)
+        if not isinstance(record, dict):
+            raise ValueError("record is not an object")
+    except (OSError, ValueError):
+        return _blocker(
+            "arbiter-promotion-unproven",
+            "Arbiter promotion unproven for the %s board" % pass_name,
+            "%s claims arbiter_promoted true but %s is unreadable, "
+            "so the promotion cannot be certified; failing closed"
+            % (verdicts_name, record_name), record_name)
+    faults = (record.get("summary") or {}).get("producer_faults")
+    if record.get("canonical_promoted") is False or \
+            (isinstance(faults, int) and faults > 0):
+        return _blocker(
+            "arbiter-promotion-unproven",
+            "Arbiter promotion unproven for the %s board" % pass_name,
+            "%s records producer faults %s or no canonical "
+            "promotion, so the %s board cannot be certified"
+            % (record_name, faults, pass_name), record_name)
+    return None
+
+
+def _explicit_blockers(run_dir):
+    """Blockers from an explicit hard_blockers.json record, the
+    named place a run records a hard blocker that has no gate
+    record of its own. Absent means none. Present but unreadable
+    or the wrong shape fails closed."""
+    name = "hard_blockers.json"
+    path = os.path.join(run_dir, name)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            record = json.load(f)
+        entries = record.get("blockers") if isinstance(record, dict) \
+            else record
+        if not isinstance(entries, list):
+            raise ValueError("no blockers list")
+    except (OSError, ValueError):
+        return [_blocker(
+            "hard-blocker-record-unreadable",
+            "Hard blocker record unreadable",
+            "%s is present but unreadable, so the board cannot be "
+            "certified clear of hard blockers" % name, name)]
+    blockers = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            blockers.append(_blocker(
+                str(entry.get("id") or "hard-blocker"),
+                str(entry.get("title") or "Hard blocker"),
+                str(entry.get("evidence") or
+                    "recorded in %s" % name), name))
+        elif str(entry).strip():
+            blockers.append(_blocker(
+                "hard-blocker", "Hard blocker: %s" % entry,
+                "recorded in %s" % name, name))
+    return blockers
+
+
+def _hard_blockers(run_dir, run_date, early):
+    """Every hard blocker that stops a clean verifier with empty
+    slips from reading as an honest no-code board: a red or
+    unknown suite record, missing or unproven Arbiter promotion
+    for this pass, and any explicit blocker record."""
+    blockers = []
+    suite = _suite_evidence(run_dir, run_date)
+    if suite is not None and suite[0] != "pass":
+        state, evidence, source = suite
+        blockers.append(_blocker(
+            "suite-red" if state == "fail" else "suite-result-unknown",
+            "Regression suite is red" if state == "fail"
+            else "Regression suite result unknown",
+            evidence, source))
+    arbiter = _arbiter_blocker(run_dir, early)
+    if arbiter is not None:
+        blockers.append(arbiter)
+    blockers.extend(_explicit_blockers(run_dir))
+    return blockers
+
+
+def _slips_early(run_dir, verifier_name=None):
+    """True when this board is the early pass, from the newest
+    slips file, falling back to the verifier record name."""
+    candidates = [name for name in ("early_slips.json", "slips.json")
+                  if os.path.isfile(os.path.join(run_dir, name))]
+    if candidates:
+        newest = max(candidates, key=lambda name: os.path.getmtime(
+            os.path.join(run_dir, name)))
+        return newest.startswith("early_")
+    return str(verifier_name or "").startswith("early_")
+
+
+def _print_no_code(run_date, verifier_name, summary):
+    print("NO-CODE: %s board: the verifier passed (%s) and every "
+          "slip is honestly empty, so there is no code to book and "
+          "nothing is withheld. %s"
+          % (run_date, verifier_name, summary))
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
     verdict_file = "checklist.json"
     checklist_summary = None
+    verifier = None
     try:
         checklist = _load_checklist(run_dir)
     except FileNotFoundError:
-        preflight = _preflight_failure_items(run_dir, run_date)
-        if preflight is not None and preflight[0]:
+        # No checklist yet: the verifier/withheld record is the
+        # gate evidence. A withheld record emits the page naming
+        # the hard failure; a clean record with honestly empty
+        # slips is a no-code outcome, never an error and never a
+        # withheld page; a clean record whose slips carry legs (or
+        # cannot be proven empty) fails closed, because a bookable
+        # board without a checklist cannot be certified here.
+        verifier = _verifier_state(run_dir, run_date)
+        if verifier is not None and verifier["state"] != "clean":
+            failing = verifier["items"]
+            verdict_file = verifier["name"]
+            preflight = None
+        elif verifier is not None:
+            other = [source for source in (
+                _completeness_failure_items(run_dir),
+                _design_checker_failure_items(run_dir))
+                if source is not None and source[0]]
+            if other:
+                failing = []
+                verdict_file = other[0][1]
+                for items, name in other:
+                    failing.extend(items)
+                preflight = None
+            else:
+                no_code, _summary = _no_code_slips(run_dir)
+                if no_code:
+                    # Honestly empty slips under a clean verifier
+                    # read as no-code only if no hard blocker
+                    # stands. The shared check below decides, so a
+                    # red suite or missing Arbiter promotion still
+                    # emits a withheld page naming that cause.
+                    failing = []
+                    verdict_file = verifier["name"]
+                    preflight = None
+                else:
+                    print("ERROR: no checklist.json in %s and the "
+                          "clean verifier record %s does not prove "
+                          "an empty no-code board; cannot certify "
+                          "what shipped"
+                          % (run_dir, verifier["name"]),
+                          file=sys.stderr)
+                    return 1
+        elif (event_state := _withheld_event_state(
+                run_dir, run_date)) is not None:
+            failing = event_state["items"]
+            verdict_file = event_state["name"]
+            preflight = None
+        else:
+            preflight = _preflight_failure_items(run_dir, run_date)
+        if verdict_file != "checklist.json":
+            pass
+        elif preflight is not None and preflight[0]:
             failing, verdict_file = preflight
         else:
             # A clean completeness record must not hide a design
@@ -383,19 +894,82 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         design = _design_checker_failure_items(run_dir)
         if design is not None:
             failing = failing + design[0]
+        # Checklist present: reconcile it with the newest verifier
+        # record. A withheld verifier record is the root cause and
+        # replaces downstream booking PENDINGs (or a clean
+        # checklist that contradicts it); any real FAIL or other
+        # PENDING keeps the checklist outcome, fail closed. The
+        # clean-verifier empty-slips outcome is decided below.
+        verifier = _verifier_state(run_dir, run_date)
+        if verifier is not None and verifier["state"] != "clean" \
+                and (not failing or _only_booking_pending(failing)):
+            failing = verifier["items"]
+            verdict_file = verifier["name"]
+    # Clean verifier plus honestly empty slips is an honest no-code
+    # board only when no other hard blocker stands. A red suite
+    # record, missing or unproven Arbiter promotion for this pass,
+    # or an explicit blocker record withholds the board and is
+    # named as the cause. Booking checks pending only because no
+    # booking file exists are downstream of every real cause, so
+    # they are dropped whenever a real cause is named and never
+    # stand as the cause beside one (24 Dec 2026 early pass: the
+    # sent page named five booking PENDINGs while the suite was
+    # red and Arbiter artefacts were absent).
+    if verifier is not None and verifier["state"] == "clean":
+        no_code, summary = _no_code_slips(run_dir)
+        if no_code:
+            blockers = _hard_blockers(
+                run_dir, run_date,
+                _slips_early(run_dir, verifier["name"]))
+            core = [it for it in failing
+                    if not _is_booking_pending(it)]
+            if blockers:
+                known = {it.get("id") for it in core}
+                failing = core + [b for b in blockers
+                                  if b["id"] not in known]
+                if not core:
+                    verdict_file = blockers[0]["_source"]
+            elif not core:
+                _print_no_code(run_date, verifier["name"], summary)
+                return 2
+            else:
+                failing = core
+    if any(not _is_booking_pending(it) for it in failing):
+        failing = [it for it in failing
+                   if not _is_booking_pending(it)]
     if not failing:
         print("no gate failure in %s; nothing withheld" % run_dir)
         return 2
     event_file = _event_path(run_dir, run_date)
     attempts = []
     previously_fixed = False
+    old_failing_ids = None
     if os.path.exists(event_file):
         try:
             old = _load_event(event_file)
             attempts = old.get("fix_attempts", []) or []
-            previously_fixed = old.get("status") == "fixed"
+            previously_fixed = old.get("status") == "fixed" or \
+                bool(old.get("fixed"))
+            old_failing_ids = sorted(
+                str(it.get("id")) if isinstance(it, dict) else str(it)
+                for it in old.get("failing_checks") or [])
         except (ValueError, OSError):
             attempts = []
+    # Duplicate guard, fail closed: the same failing set with the
+    # page already rendered is already emitted. Re-emitting must
+    # not invite a second send or a second ledger notice, even
+    # when the ledger write itself failed last time. A changed
+    # failing set, a fixed event, or a missing page re-emits.
+    if not previously_fixed and old_failing_ids is not None and \
+            old_failing_ids == sorted(str(it.get("id"))
+                                      for it in failing) and \
+            os.path.isfile(os.path.join(run_dir, "withheld.html")):
+        print("ALREADY EMITTED: %s board: this exact WITHHELD "
+              "failure already has its event and page; do not send "
+              "the page again. Event: %s"
+              % (run_date, os.path.basename(event_file)),
+              file=sys.stderr)
+        return 4
     if previously_fixed:
         attempts.append({"at_utc": _now_iso(),
                          "note": "gate failed again after a fix; "
@@ -479,6 +1053,13 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         dedupe_content={"event_type": "WITHHELD", "artifact": artifact,
                         "failing": [it.get("id") for it in failing]})
     _atomic_write_json(event_file, event)
+    if event["ledger_notice"] == "deduplicated":
+        print("ALREADY EMITTED: %s board: this exact WITHHELD "
+              "failure is already recorded in the delivery ledger; "
+              "do not send the page again. Event: %s"
+              % (run_date, os.path.basename(event_file)),
+              file=sys.stderr)
+        return 4
     print("WITHHELD — %s board: %d failing check%s"
           % (run_date, len(failing), "" if len(failing) == 1 else "s"))
     for it in failing:

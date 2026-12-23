@@ -32,9 +32,12 @@ def _xg_bucket(fixture):
     source = str(fixture.get("xg_source") or "").strip().lower()
     if kind in ("real", "measured") and source in TRUSTED_XG_SOURCES:
         return "measured"
-    if kind in ("proxy", "proxy_shots"):
+    # Alias spellings match xg_provenance, the single home of the
+    # kind names: shots-proxy is a shots estimate, copied is a
+    # mirrored value. Neither ever counts as measured.
+    if kind in ("proxy", "proxy_shots", "shots-proxy"):
         return "proxy"
-    if kind == "mirrored":
+    if kind in ("mirrored", "copied"):
         return "mirrored"
     return "unavailable"
 
