@@ -623,7 +623,28 @@ def fetch_event(event_id, timeout=25, deadline=None, breaker=None,
             print(f"fetch_event {event_id}: no 'data' dict in payload "
                   f"(bizCode={biz})", file=sys.stderr)
             _reason("empty:no_data")
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
+                continue
             return None
+        if not book_index(data):
+            # Empty book is transient, not success (23 Dec 2026
+            # sr:match:77499746: no outcomes at 35 and 30 minutes
+            # to kickoff, full book minutes later). Retry inside
+            # the tick; exhausted returns None so the next tick
+            # and the later T-20/T-10 windows retry capture.
+            # No price is invented from an empty book.
+            print(f"fetch_event {event_id}: empty book, retrying",
+                  file=sys.stderr)
+            _reason("empty_book")
+            if attempt < 4:
+                if not _sleep_or_give_up(2 * (attempt + 1)):
+                    return None
+                continue
+            return None
+        if reason_out is not None:
+            reason_out.pop(event_id, None)
         return data
     _reason_default("fetch_failed")
     return None

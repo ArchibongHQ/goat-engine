@@ -70,12 +70,18 @@ class ClosingSweep:
                                  "captured_wat": now.isoformat()}
                 state["missed"].pop(fid, None)
                 results.append((fid, "captured"))
+        attempted = state.setdefault("attempted", {})
         for fixture in due_fixtures(fixtures, captured, now):
             price = capture(fixture)
             if price is None:
-                state["missed"][fixture["fixture_id"]] = \
-                    "no price returned in window"
-                results.append((fixture["fixture_id"], "missed"))
+                # Still inside the window: pending retry on the
+                # next tick, not a miss. A miss is named only
+                # once the window closes uncaptured (23 Dec 2026
+                # sr:match:77499746, empty book then book back).
+                attempted[fixture["fixture_id"]] = now.isoformat()
+                state["missed"].pop(fixture["fixture_id"], None)
+                results.append((fixture["fixture_id"],
+                                "pending_retry"))
             else:
                 captured[fixture["fixture_id"]] = {
                     "price": price, "captured_wat": now.isoformat()}
@@ -85,9 +91,16 @@ class ClosingSweep:
         for fixture in fixtures:
             fid = fixture["fixture_id"]
             minutes = (fixture["kickoff"] - now).total_seconds() / 60.0
+            if minutes >= WINDOW_LATE_MINUTES and fid not in captured:
+                # Repair a premature miss recorded inside the
+                # window by an older version; retry still owns it.
+                state["missed"].pop(fid, None)
             if minutes < WINDOW_LATE_MINUTES and fid not in captured \
                     and fid not in state["missed"]:
-                if first_tick:
+                if fid in state.get("attempted", {}):
+                    state["missed"][fid] = \
+                        "no price returned in window"
+                elif first_tick:
                     # State created after this window closed: name
                     # that plainly. It still counts as missed, so
                     # late initialisation cannot hide a real miss.
