@@ -4,7 +4,10 @@
 Every non-empty leaf of the event dict is printed exactly once:
 top-level fields, every enriched key, every gismo block still attached.
 Percent-like keys are formatted; everything else raw-escaped.
-No truncation, no size cap."""
+No truncation, no size cap. Hierarchy is rendered once per
+container as a nested tree. Repeating the full ancestor path on
+every leaf expanded the 23 Dec 2026 file to 354 MB and made the
+dashboard route unusable, so that shape must never return."""
 import html
 
 try:
@@ -61,19 +64,51 @@ def _leaf(key, value, esc_fn=esc):
     return esc_fn(str(value if value is not None else ""))
 
 
-def _walk(prefix, value, out, esc_fn=esc, raw_key=None):
+def _label(key):
+    return LABELS.get(key, str(key).replace("_", " ").title())
+
+
+def _count_leaves(value):
+    if _empty(value):
+        return 0
+    if isinstance(value, dict):
+        return sum(_count_leaves(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(_count_leaves(v) for v in value)
+    return 1
+
+
+def _render_lines(label, value, lines, depth=0, raw_key=None):
+    """Indented plain text tree. One line per leaf, container
+    labels once. Per leaf HTML tags cost more bytes than the
+    values on 23 Dec 2026, so full data is text, not divs."""
     if _empty(value):
         return
+    pad = " " * min(depth, 8)
     if isinstance(value, dict):
+        lines.append(f"{pad}{label} ({_count_leaves(value)} values)")
         for k, v in value.items():
-            label = LABELS.get(k, str(k).replace("_", " ").title())
-            _walk(f"{prefix} ▸ {label}", v, out, esc_fn, raw_key=k)
+            _render_lines(_label(k), v, lines, depth + 1, raw_key=k)
     elif isinstance(value, list):
+        lines.append(f"{pad}{label} ({_count_leaves(value)} values)")
         for i, item in enumerate(value, 1):
-            _walk(f"{prefix} #{i}", item, out, esc_fn, raw_key=raw_key)
+            _render_lines("#%d" % i, item, lines, depth + 1,
+                          raw_key=raw_key)
     else:
-        key = raw_key if isinstance(raw_key, str) else prefix.rsplit(" ", 1)[-1].strip("▸ ")
-        out.append((prefix, _leaf(key, value, esc_fn)))
+        lines.append((pad, label, _leaf(raw_key, value, lambda x: x)))
+
+
+def _render_node(label, value, esc_fn=esc, raw_key=None):
+    if _empty(value) or _count_leaves(value) == 0:
+        return ""
+    lines = []
+    _render_lines(label, value, lines, raw_key=raw_key)
+    text = "\n".join(
+        line if isinstance(line, str)
+        else f"{line[0]}{line[1]}: {line[2]}" for line in (lines[1:] if isinstance(value,(dict,list)) else lines))
+    return (f'<details class="ff-block"><summary><b>{esc_fn(label)}</b>'
+            f' ({_count_leaves(value)} values)</summary>'
+            f'<pre class="ff-lines">{esc_fn(text)}</pre></details>')
 
 
 def render_full_fixture_data(event, esc_fn=esc):
@@ -83,46 +118,17 @@ def render_full_fixture_data(event, esc_fn=esc):
     parts = []
     packet = event.get("sportybet_stats_packet")
     if packet and derive_shadow_record is not None:
-        record = derive_shadow_record(packet)
-        lines = []
-        _walk("SportyBet derived stats measurement", record, lines,
-              esc_fn)
-        if lines:
-            body = "".join(
-                f'<div class="ff-line"><span class="ff-key">{esc_fn(k)}:</span> {v}</div>'
-                for k, v in lines)
-            parts.append(
-                '<details class="ff-block" open><summary><b>'
-                'SportyBet derived stats measurement</b>'
-                f' ({len(lines)} values)</summary>'
-                f'<div class="ff-lines">{body}</div></details>')
+        parts.append(_render_node(
+            "SportyBet derived stats measurement",
+            derive_shadow_record(packet), esc_fn))
     enrichment = event.get("enrichment")
     if _extra_shadow is not None and isinstance(enrichment, dict):
-        record = _extra_shadow(enrichment)
-        lines = []
-        _walk("Extra high signal fields, shadow only", record, lines,
-              esc_fn)
-        if lines:
-            body = "".join(
-                f'<div class="ff-line"><span class="ff-key">{esc_fn(k)}:</span> {v}</div>'
-                for k, v in lines)
-            parts.append(
-                '<details class="ff-block" open><summary><b>'
-                'Extra high signal fields, shadow only</b>'
-                f' ({len(lines)} values)</summary>'
-                f'<div class="ff-lines">{body}</div></details>')
+        parts.append(_render_node(
+            "Extra high signal fields, shadow only",
+            _extra_shadow(enrichment), esc_fn))
     for key in sorted(event.keys()):
         if key in ("odds",):          # already rendered in section (d)
             continue
-        lines = []
-        label = LABELS.get(key, str(key).replace("_", " ").title())
-        _walk(label, event[key], lines, esc_fn, raw_key=key)
-        if not lines:
-            continue
-        body = "".join(
-            f'<div class="ff-line"><span class="ff-key">{esc_fn(k)}:</span> {v}</div>'
-            for k, v in lines)
-        parts.append(
-            f'<details class="ff-block" open><summary><b>{esc_fn(label)}</b>'
-            f' ({len(lines)} values)</summary><div class="ff-lines">{body}</div></details>')
+        parts.append(_render_node(_label(key), event[key], esc_fn,
+                                  raw_key=key))
     return '<div class="full-fixture-data">' + "".join(parts) + "</div>"

@@ -16,7 +16,7 @@ export const VIEW_ONLY_HEADERS = Object.freeze({
   'x-frame-options': 'SAMEORIGIN',
 });
 
-const GUARD = `<style data-goat-view-only>
+export const VIEW_ONLY_GUARD = `<style data-goat-view-only>
 @media print { body { display: none !important; } }
 </style>
 <script data-goat-view-only>
@@ -37,6 +37,6 @@ const GUARD = `<style data-goat-view-only>
 export function wrapViewOnly(html) {
   const text = String(html);
   const at = text.toLowerCase().lastIndexOf('</body>');
-  if (at === -1) return text + GUARD;
-  return text.slice(0, at) + GUARD + text.slice(at);
+  if (at === -1) return text + VIEW_ONLY_GUARD;
+  return text.slice(0, at) + VIEW_ONLY_GUARD + text.slice(at);
 }

@@ -56,7 +56,8 @@ class FullDataRendererTests(unittest.TestCase):
               "stats": {"corners": {"home": 5, "away": 3}},
               "form_rating": 47.5}
         out = ffd.render_full_fixture_data(ev)
-        self.assertIn('class="ff-block" open', out)
+        self.assertIn('class="ff-block"', out)
+        self.assertNotIn('class="ff-block" open', out)
         self.assertIn("values)", out)
         self.assertIn("Corners", out)
         self.assertIn("Form rating %", out)
@@ -65,9 +66,21 @@ class FullDataRendererTests(unittest.TestCase):
     def test_no_truncation_cap(self):
         ev = {"items": [{"n": i} for i in range(500)]}
         out = ffd.render_full_fixture_data(ev)
-        self.assertEqual(out.count('class="ff-line"'), 500)
-        self.assertIn("#1 ▸ N", out)
-        self.assertIn("#500 ▸ N", out)
+        self.assertEqual(out.count('#'), 500)
+        self.assertIn("#1", out)
+        self.assertIn("#500", out)
+
+    def test_ancestor_labels_rendered_once_not_per_leaf(self):
+        # 23 Dec 2026: 2,060,666 leaves each repeated the full ancestor
+        # path, expanding 51 MB of inputs into a 354 MB file. Hierarchy
+        # must be shown once per container, never once per leaf.
+        ev = {"alpha_block": {"beta_block": {"home": {
+            "field_%d" % i: i for i in range(200)}}}}
+        out = ffd.render_full_fixture_data(ev)
+        self.assertEqual(out.count("Beta Block"), 1)
+        self.assertEqual(out.count("Alpha Block"), 1)
+        self.assertEqual(out.count('Field '), 200)
+        self.assertLess(len(out), 200 * 60)
 
     def test_non_dict_event_safe(self):
         self.assertEqual(ffd.render_full_fixture_data(None),
