@@ -22,6 +22,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from data_coverage_counts import coverage_counts  # noqa: E402
+
 
 def _load(run_dir, name, default=None):
     path = os.path.join(run_dir, name)
@@ -100,6 +103,107 @@ def checklist_status(report):
             for s in rows if s["status"] == "named_unavailable")
         return "WARN", evidence + ". Not publicly available: " + named
     return "PASS", evidence
+
+
+def _coverage_row(verdict, event):
+    """One analysed fixture as a data_coverage_counts row.
+
+    Expected goals kind and source come from the verdict. The APWin
+    shadow source never counts, live or proxy. Weather presence
+    comes from the event weather block, falling back to the verdict
+    weather block. Lawful weather needs a recorded terms acceptance
+    or licence clearance plus recorded attribution, read only from
+    explicit fields: a present value from a lawful-looking source
+    is present, not lawful, until the producer stamps those fields
+    on the fixture. Nothing here infers a missing stamp.
+    """
+    verdict = verdict if isinstance(verdict, dict) else {}
+    event = event if isinstance(event, dict) else {}
+    kind = verdict.get("xg_kind")
+    source = verdict.get("xg_source")
+    if str(source or "").strip().lower() == "apwin":
+        kind, source = "none", "apwin"
+    row = {"xg_kind": kind, "xg_source": source}
+
+    weather = ((event.get("external") or {}).get("weather")
+               or event.get("weather") or {})
+    if not isinstance(weather, dict):
+        weather = {}
+    value = weather.get("value")
+    present = bool(value)
+    wx_source = weather.get("source")
+    attribution = weather.get("attribution")
+    terms = weather.get("terms_accepted")
+    licence = weather.get("licence_cleared")
+    if isinstance(value, dict):
+        attribution = attribution or value.get("attribution")
+        terms = terms if terms is not None else value.get(
+            "terms_accepted")
+        licence = licence if licence is not None else value.get(
+            "licence_cleared")
+    if not present:
+        verdict_weather = verdict.get("weather")
+        if isinstance(verdict_weather, dict) and \
+                verdict_weather.get("present") is True:
+            present = True
+            wx_source = wx_source or verdict_weather.get("source")
+            attribution = attribution or verdict_weather.get(
+                "attribution")
+            terms = terms if terms is not None else \
+                verdict_weather.get("terms_accepted")
+            licence = licence if licence is not None else \
+                verdict_weather.get("licence_cleared")
+    if present:
+        row["weather"] = {"present": True}
+        row["weather_source"] = wx_source or \
+            event.get("weather_source")
+        row["weather_attribution"] = attribution or \
+            event.get("weather_attribution")
+        row["weather_terms_accepted"] = terms is True or \
+            event.get("weather_terms_accepted") is True
+        row["weather_licence_cleared"] = licence is True or \
+            event.get("weather_licence_cleared") is True
+    return row
+
+
+def _data_coverage(verdicts, events, analysed_ids):
+    """PROD-006 counts over analysed fixtures, one row each.
+
+    An analysed fixture with no verdict or event row stays in the
+    denominator as unavailable. With no analysed fixtures the
+    counts carry no percentage claim at all.
+    """
+    verdict_by_id = {}
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict) and _event_id(verdict) and \
+                _event_id(verdict) not in verdict_by_id:
+            verdict_by_id[_event_id(verdict)] = verdict
+    event_by_id = {}
+    for event in events or []:
+        if isinstance(event, dict) and _event_id(event) and \
+                _event_id(event) not in event_by_id:
+            event_by_id[_event_id(event)] = event
+    if analysed_ids:
+        ids = sorted(analysed_ids)
+        rows = [_coverage_row(verdict_by_id.get(i), event_by_id.get(i))
+                for i in ids]
+    elif verdict_by_id or event_by_id:
+        ids = list(dict.fromkeys(
+            list(verdict_by_id) + list(event_by_id)))
+        rows = [_coverage_row(verdict_by_id.get(i), event_by_id.get(i))
+                for i in ids]
+    else:
+        rows = [_coverage_row(v, None) for v in (verdicts or [])
+                if isinstance(v, dict)]
+    counts = coverage_counts(rows)
+    counts["basis"] = (
+        "Analysed fixtures only, one row each. Measured expected "
+        "goals need a trusted source; proxy and mirrored values are "
+        "counted apart. Weather is lawful only with recorded terms "
+        "acceptance or licence clearance and recorded attribution; "
+        "present weather without those stamps is present, not "
+        "lawful. Missing data is Not publicly available.")
+    return counts
 
 
 def build_report(run_dir, date, fixtures=None, verdicts=None,
@@ -329,6 +433,11 @@ def build_report(run_dir, date, fixtures=None, verdicts=None,
     return {
         "kind": "producer_health", "date": date,
         "fixtures_total": total, "sources": sources,
+        # PROD-006, additive: lawful coverage counts beside the
+        # source rows. Statuses above do not read this block, so
+        # wiring it in changes no gate outcome.
+        "data_coverage": _data_coverage(verdicts, events,
+                                        analysed_ids),
         "dead_sources": [s["name"] for s in sources
                          if s["status"] == "dead"],
         "consumption_proof": {
