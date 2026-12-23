@@ -769,8 +769,14 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # label (code and load link stay beside each other) and
         # drop the boilerplate notes before any code is touched.
         import re as _re
-        text = _re.sub(r"SportyBet code: ([A-Z0-9]+) — Load: ",
-                       r"\1 ", text)
+        # Code lines use a plain hyphen since 23 Dec 2026.
+        # The old pattern only matched the banned dash, so
+        # compaction silently stopped and a long board stayed
+        # over the one-message limit. Match both separators;
+        # the compacted output carries neither label.
+        text = _re.sub(
+            r"SportyBet code: ([A-Z0-9]+) [-\u2014] Load: ",
+            r"\1 ", text)
         text = text.replace(
             "Booked slips", "Booked slips", 1)
         keep = []

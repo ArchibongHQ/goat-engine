@@ -44,6 +44,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # noqa: E402
 
 
+# Display names retired by a rename. Corners 10 became Corners
+# Rush 10 on 23 Dec 2026, so the current config display map no
+# longer resolves the old journal key and the stale snake_case
+# alias beside it would survive the prune.
+HISTORICAL_DISPLAY_ALIASES = {"Corners 10": "corners_10",
+                              "Steady 2": "steady_2"}
+
+
 def _canonical_slip_key(key, internal_by_name):
     """One identity for a slip across its two name forms (D-77).
 
@@ -52,7 +60,8 @@ def _canonical_slip_key(key, internal_by_name):
     an internal name stands as-is. Split parts keep their suffix.
     """
     base, _, part = str(key or "").partition("_part")
-    canon = (internal_by_name or {}).get(base, base)
+    canon = ((internal_by_name or {}).get(base)
+             or HISTORICAL_DISPLAY_ALIASES.get(base, base))
     return f"{canon}_part{part}" if part else canon
 
 
@@ -90,7 +99,9 @@ def plan_prune(journal, internal_by_name):
             _canonical_slip_key(key, internal_by_name), []).append(key)
     to_remove, kept, ambiguous = [], [], []
     for canon, keys in groups.items():
-        display_keys = [k for k in keys if k in internal_by_name]
+        display_keys = [k for k in keys
+                        if k in internal_by_name
+                        or k in HISTORICAL_DISPLAY_ALIASES]
         if len(display_keys) == 1 and len(keys) > 1:
             keep = display_keys[0]
             keep_code = (slips.get(keep) or {}).get("code")

@@ -1622,7 +1622,10 @@ def stamp_booking_integrity(entry, display_name=None):
         SLIP_DISPLAY_TO_NORMALIZED.get(display_name, display_name)
     entry.setdefault("slip_id", stable_slip_id(
         category, entry.get("singles_index")))
-    entry["p_category"] = P_CATEGORY.get(category)
+    entry["p_category"] = (
+        _contract_mod.p_category_for(category)
+        if _contract_mod is not None
+        else P_CATEGORY.get(category))
     entry.setdefault("is_default",
                      category != "top_8_slip_score")
     if _contract_mod is None:
@@ -2863,7 +2866,12 @@ def _internal_name_for(log_key, internal_by_name):
     -> "hundred_odds_part2"). An unknown name stands as-is.
     """
     base, _, part = log_key.partition("_part")
-    internal = internal_by_name.get(base, base)
+    # Historical display names (Corners 10 before the 23 Dec 2026
+    # rename to Corners Rush 10) are absent from the current
+    # config display map, so fall back to the alias map or the
+    # same slip reads as two identities and aliases survive.
+    internal = (internal_by_name.get(base)
+                or SLIP_DISPLAY_TO_NORMALIZED.get(base, base))
     if part:
         return f"{internal}_part{part}"
     return internal
