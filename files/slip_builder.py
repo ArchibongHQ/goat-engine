@@ -144,7 +144,7 @@ import copy
 import math
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from market_register import is_gg_no  # noqa: E402
 from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
@@ -1024,12 +1024,38 @@ def _hhmm(x):
     return kickoff_dt(x).strftime("%H:%M")
 
 
+# Naive pipeline times are Nigerian time, never UTC. This
+# matches the slip contract parser, which pins the same rule,
+# so a command line regen time written without an offset and
+# a kickoff written with one compare on one clock.
+_WAT = timezone(timedelta(hours=1), "WAT")
+
+
 def _parse_time(value):
+    """Parse a regen or booking time once, at this boundary.
+
+    The booking command line supplies the regen time as text,
+    while other callers pass a datetime or None. Every consumer
+    in this module goes through here, so text, a datetime and
+    None all mean the same thing everywhere. Text that does
+    not parse fails closed with a named error. It never falls
+    back to a default time, because a wrong regen time would
+    quietly admit fixtures that have already kicked off.
+    """
     if value is None:
         return None
     if isinstance(value, datetime):
-        return value
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "invalid regen_time: %r" % (value,)) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_WAT)
+    return parsed
 
 
 def combined_odds(legs):
@@ -7759,6 +7785,11 @@ def _complete_fixture_coverage(built, verdicts, eligible,
     The record rides on the lottery slip and the slips
     document envelope, so a silent drop fails the checklist.
     No fence is lowered and no slip is padded."""
+    # The booking command line supplies regen_time as text.
+    # Parse it once here, like every other consumer in this
+    # module, before the buffer arithmetic below adds a
+    # timedelta to it. An unparseable value fails closed.
+    regen_time = _parse_time(regen_time)
     lottery = built.get("lottery_ticket")
     if lottery is None:
         return
@@ -7871,9 +7902,10 @@ def _complete_fixture_coverage(built, verdicts, eligible,
                 kickoff = verdict.get("kickoff_wat") or \
                     verdict.get("kickoff_utc")
                 try:
-                    ko = _dt.fromisoformat(
-                        str(kickoff).replace("Z", "+00:00"))
+                    ko = _parse_time(kickoff)
                 except (TypeError, ValueError):
+                    continue
+                if ko is None:
                     continue
                 buffer_minutes = (
                     _board_presentation.BOOKABLE_BUFFER_MINUTES
