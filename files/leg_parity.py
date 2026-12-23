@@ -541,8 +541,12 @@ def story_aligned(leg):
     # disagreement is the proof that travelled with the leg.
     # Without this, a story aligned lottery leg false failed
     # parity on the 23 Dec 2026 board.
+    _sp = leg.get("story_pick") or {}
     if leg.get("story_aligned_fallthrough") is True and \
-            leg.get("story_disagrees") is False:
+            leg.get("story_disagrees") is False and \
+            str(leg.get("market") or "").strip().lower() == \
+            str(_sp.get("market") or "").strip().lower() and \
+            str(_sp.get("outcome") or "").strip():
         return True
     try:
         import story_gate
