@@ -109,6 +109,25 @@ class TestCoherence(unittest.TestCase):
         cand["cands"][0]["story_aligned"] = True
         self.assertIsNotNone(board_gate.fallthrough_candidate(v, cand))
 
+    def test_normalise_claimed_edge_and_p_win_follow_shipped_basis(self):
+        # 23 Dec 2026 revised board R33: claimed edge was stamped
+        # pre-shrink and p_win_pct undiscounted, so shipped legs
+        # failed probability truth although the pick was coherent.
+        v = sel(market="1st Half - Double Chance",
+                outcome="Draw or Away", market_family="halves",
+                odds=1.5, raw_prob=80.7, implied_prob=67.1)
+        coherence_gate.normalise(v)
+        self.assertAlmostEqual(
+            v["claimed_raw_edge_pts"],
+            round(v["raw_prob"] - v["implied_prob"], 1), places=1)
+        self.assertEqual(v["p_win_pct"], v["c_hat"])
+        self.assertAlmostEqual(
+            v["p_win_pct"] + v["p_push_pct"] + v["p_lose_pct"],
+            100.0, places=1)
+        # Quarantine still judges the pre-shrink claim.
+        self.assertGreater(coherence_gate.claimed_raw_edge(v),
+                           v["claimed_raw_edge_pts"])
+
 
 if __name__ == "__main__":
     unittest.main()

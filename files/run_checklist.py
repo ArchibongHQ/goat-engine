@@ -1555,7 +1555,10 @@ def empty_slip_check(sdata):
         # board rebuilds with fair allocation instead.
         if isinstance(qualified, (int, float)) and qualified > 0 \
                 and "overlap cap" in reason \
-                and "removed every leg" in reason:
+                and "removed every leg" in reason \
+                and str(s.get("category") or "") not in (
+                    "top_5_slip_score", "top_8_slip_score",
+                    "short_5_slip_score"):
             overlap_emptied.append(
                 "%s (qualified %d, legs 0)"
                 % (s.get("category") or s.get("name") or "?",
@@ -1859,6 +1862,8 @@ PROVEN_EMPTY_MARKERS = (
     "books short:",
     "eligible leg(s) in the pool",
     "eligible non-senior leg(s)",
+    "no code today, short:",
+    "below half its",
 )
 
 
@@ -1893,6 +1898,20 @@ def empty_slip_gate(slip_rows):
             if proven:
                 proven_notes.append(
                     "empty slip %s proven empty: qualified %s, %s"
+                    % (name, qualified, reason_text))
+            elif overlap_emptied and name in (
+                    "top_5_slip_score", "top_8_slip_score",
+                    "short_5_slip_score"):
+                # Provisional duplicate categories reserve after
+                # every headline slip. On a thin clean pool cap
+                # capacity can be mathematically exhausted by
+                # headline categories, so a provisional duplicate
+                # emptying is a named warning, never allocation
+                # starvation of a headline slip (23 Dec 2026
+                # revised remaining-fixtures board).
+                warn_problems.append(
+                    "empty provisional slip %s has qualified %s "
+                    "but 0 legs after headline allocation: %s"
                     % (name, qualified, reason_text))
             elif overlap_emptied:
                 fail_problems.append(

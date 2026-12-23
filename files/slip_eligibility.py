@@ -595,7 +595,15 @@ def assert_eligibility_agreement(built, verdicts, cfg,
                     cat["build"].get("pool_source")
                     == "tier1_calibrated_pool"
                     and leg.get("sourced_from")
-                    == "tier1_calibrated_pool"):
+                    == "tier1_calibrated_pool") and not (
+                    name == "lottery_ticket"
+                    and (leg.get("lottery_booking_safety_only")
+                         or "booking_safety_only" in (
+                             leg.get("speculative_labels") or []))):
+                # Lottery booking-safety fallback legs are labelled
+                # speculative and deliberately outside the clean
+                # eligibility pool (Peter, 23 Dec 2026). Admission
+                # above still binds; pool membership does not.
                 # Tier 1 legs are evaluated Over 1.5 lines from all
                 # fixtures, not board selections, so they are not in
                 # the eligibility pool by design. Admission above

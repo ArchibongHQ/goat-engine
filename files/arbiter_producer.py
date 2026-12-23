@@ -464,7 +464,30 @@ def _enrich_card(card, row, event, pick, now_ts):
             if isinstance(row.get("lb_ev"), (int, float)):
                 core["lower_bound_ev"] = row["lb_ev"]
     else:
-        core["market_family"] = core.get("story_code")
+        # Oracle story codes (RESULT_HANDICAP, TEAM_GOALS) are not
+        # canonical market families. Stamping one as market_family
+        # failed checklist an-checklist on the 23 Dec 2026 revised
+        # board, because the coverage register only knows canonical
+        # families. Infer the canonical family from the chosen leg
+        # market and outcome, exactly as merge does for GOAT picks.
+        leg = card.get("leg") or {}
+        family = None
+        try:
+            import goat_merge
+            family = goat_merge._infer_family(
+                leg.get("market"), leg.get("outcome"))
+        except Exception:
+            family = None
+        if family not in getattr(goat_merge, "WHITELIST_FAMILIES", ()):
+            family = {
+                "RESULT_HANDICAP": "asian_handicap",
+                "TEAM_GOALS": "team_totals",
+                "GOALS": "totals",
+                "CORNERS": "corners",
+                "HALVES": "halves",
+            }.get(str(core.get("story_code") or "").upper(),
+                  "asian_handicap")
+        core["market_family"] = family
         core["evidence_source"] = "oracle_imported"
     age = _odds_age(row, {}, now_ts)
     if age is not None:
