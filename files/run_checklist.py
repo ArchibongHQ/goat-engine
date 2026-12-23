@@ -1586,6 +1586,46 @@ def empty_slip_check(sdata):
     return "PASS", base + "; every empty category named"
 
 
+def fixture_coverage_check(sdata):
+    """(status, evidence) for the selected fixture census.
+
+    Every selected fixture makes a slip or carries a named
+    reason: kickoff inside the buffer, thin data, audit bar,
+    clean floor, lottery fence, share cap, nonsenior routing
+    or a full forty. A record whose covered plus uncovered
+    counts do not reach the selected count, or an uncovered
+    fixture with no reason, is a silent drop and fails. A
+    missing record warns by name, because run folders built
+    before the census cannot prove coverage either way."""
+    record = (sdata or {}).get("fixture_coverage") \
+        if isinstance(sdata, dict) else None
+    if not isinstance(record, dict):
+        return ("WARN", "no fixture coverage census recorded; "
+                "selected fixtures cannot be proven covered "
+                "or named")
+    selected = record.get("selected")
+    covered = record.get("covered")
+    uncovered = record.get("uncovered") or []
+    if not isinstance(selected, int) \
+            or not isinstance(covered, int):
+        return ("FAIL", "fixture coverage census has no "
+                "selected and covered counts")
+    unnamed = [str(row.get("eventId") or "?")
+               for row in uncovered
+               if not str((row or {}).get("reason")
+                          or "").strip()]
+    evidence = ("%d selected fixture(s), %d covered by a "
+                "slip, %d uncovered with named reasons"
+                % (selected, covered, len(uncovered)))
+    if unnamed:
+        return ("FAIL", evidence + "; silent drop, no reason "
+                "for: " + ", ".join(unnamed))
+    if covered + len(uncovered) != selected:
+        return ("FAIL", evidence + "; census does not account "
+                "for every selected fixture, silent drop")
+    return "PASS", evidence
+
+
 def _checklist_parse_time(value):
     if not value:
         return None
@@ -3139,6 +3179,14 @@ def main():
             fail_problems.append("empty slips: " + _empty_evidence)
         elif _empty_status == "WARN":
             warn_problems.append("empty slips: " + _empty_evidence)
+        _cov_status, _cov_evidence = fixture_coverage_check(
+            sdata)
+        if _cov_status == "FAIL":
+            fail_problems.append(
+                "fixture coverage: " + _cov_evidence)
+        elif _cov_status == "WARN":
+            warn_problems.append(
+                "fixture coverage: " + _cov_evidence)
         st19, ev19 = val_status("R19")
         _proven_note = ("; " + "; ".join(_proven_empty)
                         if _proven_empty else "")
