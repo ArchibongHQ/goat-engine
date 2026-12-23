@@ -1392,6 +1392,7 @@ def drop_reason_allowed(reason):
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
                                     or reason.startswith("already_started:")
                                     or reason.startswith("release_gate:")
+                                    or reason.startswith("slip_contract:")
                                     or reason.startswith("bind_error:")):
         return True
     return False
