@@ -3,6 +3,7 @@ outside the manifest, no repo-to-live sync step existed in the cron
 bodies, and early empty slips carried no named empty reason, so the
 early checklist final gate failed slip-build on honest empty slips.
 """
+import ast
 import json
 import os
 import sys
@@ -69,6 +70,63 @@ class ManifestEntrypoints(unittest.TestCase):
                      "backup_to_r2.py",
                      "backup_to_dropbox.py"):
             self.assertIn(name, names)
+
+    def test_arbiter_producer_full_module_set_is_in_manifest(self):
+        # The producer is a board entrypoint. If any module it can
+        # import, directly or through a sibling, sits outside the
+        # manifest, live sync and run folder sync can leave that
+        # module stale or missing while the producer itself moves.
+        # Derive the set from the code so a new import cannot
+        # quietly reopen the omission.
+        modules = {}
+        for base, dirs, filenames in os.walk(FILES):
+            dirs[:] = [d for d in dirs
+                       if d not in ("tests", "tmp", "__pycache__",
+                                    "oracle_imported", "golden_master")]
+            for filename in filenames:
+                if not filename.endswith(".py"):
+                    continue
+                rel = os.path.relpath(os.path.join(base, filename), FILES)
+                name = rel[:-3].replace(os.sep, ".")
+                if name.endswith(".__init__"):
+                    name = name[:-9]
+                modules[name] = rel
+        seen = set()
+        queue = ["arbiter_producer"]
+        while queue:
+            current = queue.pop(0)
+            if current in seen:
+                continue
+            seen.add(current)
+            with open(os.path.join(FILES, modules[current]),
+                      encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            imported = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.extend(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.append(node.module)
+            for name in imported:
+                parts = name.split(".")
+                for end in range(len(parts), 0, -1):
+                    candidate = ".".join(parts[:end])
+                    if candidate in modules:
+                        if candidate not in seen:
+                            queue.append(candidate)
+                        break
+        required = {modules[name] for name in seen}
+        required.update(("arbiter_config.json", "trinity_config.json",
+                         "oracle_imported/MANIFEST.json"))
+        with open(os.path.join(FILES, "oracle_imported", "MANIFEST.json"),
+                  encoding="utf-8") as fh:
+            oracle_files = json.load(fh)["files"]
+        required.update("oracle_imported/" + name for name in oracle_files)
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        names = set(manifest["modules"]) | set(manifest["import_closure"])
+        self.assertEqual(sorted(required - names), [])
 
 
 class SyncLiveFromRepo(unittest.TestCase):
