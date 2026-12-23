@@ -180,9 +180,11 @@ test('review: export and delete ownership, deleted user token and session die', 
     assert.equal(delA.body.deleted, true);
     assert.equal((await call('/api/auth/me', { token: a.token })).status, 401);
     assert.equal((await call('/api/dashboard/export', { token: a.token })).status, 401);
+    // Test-change-reason: SEC-014 retired this route outright, so
+    // a deleted account token and a live one refuse the same way.
     const redeem = await call('/api/auth/telegram/redeem', { method: 'POST',
       body: { token: link.body.token, telegramId: 'tg_dead' } });
-    assert.equal(redeem.status, 422);
+    assert.equal(redeem.status, 410);
   } finally { server.close(); }
 });
 
