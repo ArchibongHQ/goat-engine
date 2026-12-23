@@ -245,8 +245,10 @@ class TestStrategyBuild(unittest.TestCase):
         optional_counts = Counter()
         for name in STRATEGY_12:
             for leg in self.built[name]["legs"]:
-                key = (leg["eventId"], leg.get("market"),
-                       leg.get("outcome"))
+                # The cap unit is the fixture. Alternative
+                # markets on one fixture count together, which
+                # is stricter than counting exact legs.
+                key = leg["eventId"]
                 all_counts[key] += 1
                 if name in optional:
                     optional_counts[key] += 1

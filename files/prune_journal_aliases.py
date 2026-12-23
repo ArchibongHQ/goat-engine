@@ -48,8 +48,23 @@ import slip_builder  # noqa: E402
 # Rush 10 on 23 Dec 2026, so the current config display map no
 # longer resolves the old journal key and the stale snake_case
 # alias beside it would survive the prune.
-HISTORICAL_DISPLAY_ALIASES = {"Corners 10": "corners_10",
-                              "Steady 2": "steady_2"}
+HISTORICAL_DISPLAY_ALIASES = {
+    "Corners 10": "corners_10",
+    "Steady 2": "steady_2",
+    # Retired 23 Dec 2026. Old journals keyed by these
+    # display names must still group with their snake-case
+    # alias, or the stale alias survives the prune.
+    "Top 3 by Slip Score": "top_3_slip_score",
+    "Top 3 by Slip Score (provisional)": "top_3_slip_score",
+    "Short 5 by Slip Score": "top_5_slip_score",
+    "Short 5 by Slip Score (provisional)": "top_5_slip_score",
+    "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
+    "Top 8 by Slip Score (provisional, step-up only)":
+        "top_8_slip_score",
+    "Non-Under Three": "non_under_three",
+    "Verified Three": "verified_three",
+    "Plus-Line Away Five": "plus_line_away_five",
+}
 
 
 def _canonical_slip_key(key, internal_by_name):

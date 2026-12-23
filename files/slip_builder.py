@@ -7369,8 +7369,15 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
                 _doctrine.max_handicap_legs(len(trial)):
             return False
         trial_set = {eid(leg) for leg in trial}
-        if name in KEEP_LEGS_CATEGORIES:
+        if (name in KEEP_LEGS_CATEGORIES
+                and name in _empty_gate.CORE_CATEGORIES):
             return True
+        # Optional names in KEEP_LEGS_CATEGORIES do not take
+        # the shortcut. They are exempt only from the overlap
+        # cap, so a refill that would exactly duplicate an
+        # earlier slip is judged below and the bridge takes
+        # the next lawful leg instead of building a set that
+        # final dedup would empty whole.
         # An intermediate refill set that happens to equal a
         # smaller slip is not yet a duplicate code: Banker Treble
         # refilling 00 then 01 equals Steady 2 at two legs, but
@@ -7392,7 +7399,11 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
         if not final_possible:
             return True
         for other_name, info in (built or {}).items():
-            if other_name == name:
+            if other_name == name or other_name == "singles_basket":
+                # Singles Basket is separate one-leg codes,
+                # never one combined code, so matching its set
+                # is not a duplicate and must not force a
+                # weaker leg into a combined slip.
                 continue
             other = {eid(leg) for leg in info.get("legs") or []}
             if other and other == trial_set:

@@ -597,14 +597,21 @@ class TestCodesMessageBuilder(unittest.TestCase):
                 if code:
                     for part in code.split(","):
                         self.assertIn(part.strip(), text)
+            # Test-change-reason: the canonical order now
+            # carries all twenty-one active display names
+            # (Peter, 23 Dec 2026 18:22 WAT), including
+            # Corners Rush 10, Double Pick, Single Pick,
+            # Singles Basket, EV+ Six and 3.0 Odds Enhanced.
+            # A historical 1 Dec board must still render every
+            # active name, booked or grouped empty, with every
+            # code present and the message inside one send.
+            self.assertEqual(len(bcm.CATEGORY_ORDER), 21)
+            for retired in ("Corners 10", "Steady 2",
+                            "Verified Three", "Plus-Line Away Five"):
+                self.assertNotIn(retired, bcm.CATEGORY_ORDER)
             for name in bcm.CATEGORY_ORDER:
                 # Plain reader names replace shorthand slip names.
-                # Test-change-reason: Corners 10 was renamed
-                # Corners Rush 10 on 23 Dec 2026. A historical
-                # 1 Dec board renders under the current plain
-                # reader name, with its code still present.
                 shown = {"xG 10": "Expected Goals 10",
-                         "Corners 10": "Corners Rush 10",
                          "NONSENIOR": "Lower Level Fixtures"}.get(name, name)
                 self.assertIn(shown, text)
 

@@ -58,28 +58,27 @@ import tomorrow_close
 MAX_TEXT_UTF16 = 4096
 LOTTERY_HIT_RATE = 0.01
 
-# The 12 approved slips (2 Dec 2026, Peter-approved, plus xg_10
-# Peter-ordered 5 Dec 2026, plus NONSENIOR, D-17, Peter, 10 Dec 2026;
-# slips_config.json v2.3 global.board_order), in board order. Display names are exactly
-# the keys of codes.json and the "name" of each slip in slips.json.
-# This list is the CANONICAL board order and the fallback for names a
-# run folder does not have — it is no longer the driver of which slips
-# are emitted. The pre-2-Dec 22-category order was the driver, and it
-# went stale: the builder failed "codes lost" on 8/10 codes against the
-# 4 Dec board, and an 11-name list would fail the same way on the 1 Dec
-# board and on any future board. build() now derives the emitted names
-# from the run folder's own slips.json + codes.json (see the order
-# block there). Overnight is last: slips.json lists it first, but the
-# delivered 4 Dec message prints it last.
-# Absent canonical names print as no qualifying selections, so this
-# fallback order stays short: newer categories (EV+ Six, Verified
-# Three, Plus-Line Away Five, 3.0 Odds Enhanced) print from the run
-# folder slips file order when present, never as absent lines that
-# push old boards past the 4096 UTF-16 send limit.
+# The twenty-one active slips (Peter final classification,
+# 23 Dec 2026 18:22 WAT: thirteen core and eight optional,
+# six retired), in board order, by current display name.
+# Display names are the keys of codes.json and the name of
+# each slip in slips.json on a new board. Historical names
+# such as Steady 2 and Corners 10 still resolve through
+# BOOKING_KEYS and the plain heading map, so an old board
+# stays readable. This list is the canonical fallback for
+# names a run folder does not have, so an absent active slip
+# prints as a named empty slip instead of vanishing. The
+# emitted order still derives from the run folder slips and
+# codes, with booked slips first and empty slips grouped.
+# Absent names group under one plain reason line, so naming
+# all twenty-one does not push old boards past the 4096
+# UTF-16 send limit; compaction below is the second guard.
 CATEGORY_ORDER = [
-    "3 odds", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
-    "Long 50", "Long 100+", "Goal Rush", "Corners 10",
-    "Halves 10", "Value Picks", "Banker Treble", "Clean Sheet",
+    "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5",
+    "Bold 10", "Bold 20", "Long 50", "Long 100+",
+    "Goal Rush", "Corners Rush 10", "Halves 10", "Value Picks",
+    "Banker Treble", "Clean Sheet", "Single Pick",
+    "Singles Basket (separate codes)", "EV+ Six",
     "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
 ]
 
