@@ -166,8 +166,10 @@ def _leg_row(date, leg, in_live, in_shadow):
 def record_shadow(run_dir, date, ranked_pool, live_legs, build=None,
                   events_by_id=None, enrichment=None):
     """Write/replace this date's pending paired rows (measurement)."""
-    if not run_dir:
-        return None
+    if not run_dir or (os.path.basename(os.path.normpath(run_dir))
+                       == "files" and os.path.exists(
+                           os.path.join(run_dir, "slip_builder.py"))):
+        return None  # never write measurement rows into the repo tree
     pool = rank_shadow(enrich_pool(ranked_pool, events_by_id, enrichment))
     acc = accumulate_shadow(pool, build)
     live_ids = {l.get("eventId") for l in live_legs or []}
