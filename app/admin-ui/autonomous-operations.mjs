@@ -123,7 +123,8 @@ const fingerprint = (parts) => createHash('sha256')
   .update(parts.join('|')).digest('hex').slice(0, 24);
 
 function proposedTask({ kind, title, detail, action = 'create_task',
-  evidenceRefs, count = null, touches = [], seam }) {
+  evidenceRefs, count = null, touches = [], seam,
+  fingerprintSeed = null }) {
   const autonomy = classifyAutonomy(action).level;
   const refusedTouch = touches.find(
     (touch) => classifyAutonomy(touch).level === 'peter_only');
@@ -131,7 +132,9 @@ function proposedTask({ kind, title, detail, action = 'create_task',
   const state = level === 'peter_only' ? 'refused_peter_only'
     : level === 'ask_first' ? 'awaiting_peter_approval' : 'open';
   return {
-    fingerprint: fingerprint([kind, title, ...refs(evidenceRefs)]),
+    fingerprint: fingerprintSeed
+      ? fingerprint([kind, fingerprintSeed])
+      : fingerprint([kind, title, ...refs(evidenceRefs)]),
     kind, title: text(title, 240), detail: text(detail, 600),
     action, autonomy: level, state,
     touches: arr(touches).map((touch) => text(touch, 80)).filter(Boolean),
@@ -366,7 +369,8 @@ export function buildMorningSweep(input = {}) {
           detail: 'A named data source stopped answering. Restore '
             + 'it or fall back honestly and name the gap. Never '
             + 'invent the missing data.',
-          evidenceRefs: ['producer_health.json'], seam }),
+          evidenceRefs: ['producer_health.json'], seam,
+          fingerprintSeed: `vendor:${text(source, 80)}` }),
           stageTriggers.identity_matching);
       }
       continue;
@@ -413,7 +417,8 @@ export function buildMorningSweep(input = {}) {
         + 'edge cases to Peter on Slack.'
         + (oldestAgeHours === null ? ' Oldest case age is unknown.'
           : ` Oldest open case is ${oldestAgeHours} hours old.`),
-      evidenceRefs: group.references, count, seam }));
+      evidenceRefs: group.references, count, seam,
+      fingerprintSeed: `support:${group.tag}` }));
   }
 
   const vendorHealth = arr(input.vendorHealth
@@ -432,7 +437,8 @@ export function buildMorningSweep(input = {}) {
       detail: 'Name the failing route and restore it or fall back '
         + 'honestly. Vendor state unknown or stale never reads '
         + 'healthy by assumption.',
-      evidenceRefs: [vendor?.ref || 'vendor-health'], seam }));
+      evidenceRefs: [vendor?.ref || 'vendor-health'], seam,
+      fingerprintSeed: `vendor:${text(vendor?.name, 80) || 'unnamed'}` }));
   }
 
   const security = dependencyFindings(arr(input.manifests),
@@ -680,6 +686,9 @@ export function createAutonomousTaskStore({ path = null,
           if (existing) {
             existing.lastSeenAt = at;
             existing.seenCount = (existing.seenCount || 1) + 1;
+            existing.title = proposed.title;
+            existing.detail = proposed.detail;
+            existing.evidenceRefs = proposed.evidenceRefs;
             if (proposed.count !== null) existing.count = proposed.count;
             duplicates += 1;
           } else {

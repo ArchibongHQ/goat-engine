@@ -233,6 +233,14 @@ test('deduplication survives rerun and restart, paused sweep creates none', () =
     const reopened = createAutonomousTaskStore({ path, now: () => MORNING });
     assert.equal(reopened.tasks().length, first.created);
     assert.equal(reopened.digest('2026-12-24').board.state, 'withheld');
+    const grown = sweepInput();
+    grown.supportCases = [...grown.supportCases,
+      { reference: 'SUP-9', tag: 'billing', status: 'pending',
+        createdAt: '2026-12-23T12:00:00.000Z' }];
+    const regrown = runAutonomousSweep({ store: reopened, ...grown });
+    assert.equal(regrown.created, 0);
+    assert.equal(reopened.tasks().find(
+      (task) => task.kind === 'support_open').count, 3);
     const paused = runAutonomousSweep({ store: reopened,
       ...sweepInput({ now: Date.parse('2026-12-23T21:00:00.000Z') }) });
     assert.equal(paused.state, 'paused_board_priority');
