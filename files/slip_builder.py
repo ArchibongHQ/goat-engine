@@ -6096,13 +6096,27 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 def board_coverage(built, eligible_count=0):
     """Count unique fixtures, total legs, repetition ratio and
-    identical leg set groups across built slips. Collapse is true
-    when at least ten eligible selections exist and unique fixture
-    coverage falls below one quarter of eligible selections."""
+    identical leg set groups across built slips.
+
+    Collapse is judged on clean slips alone: Lottery, Overnight
+    and Singles Basket are overlap-exempt, and counting their
+    unique fixtures masked the 23 Dec 2026 collapse (28 unique
+    overall, 17 clean, repetition above two). Collapse is true
+    when at least ten eligible selections exist and clean unique
+    coverage falls below one third of eligible selections, or
+    clean legs repeat each fixture more than twice on average.
+    """
     fixtures=set(); total=0; seen={}; identical=[]
+    clean_fixtures=set(); clean_total=0; empty=[]
     for name,info in (built or {}).items():
         legs=info.get("legs") or []
         total+=len(legs)
+        if not legs:
+            empty.append(name)
+        if name not in OVERLAP_EXEMPT:
+            clean_total+=len(legs)
+            clean_fixtures.update(
+                str(leg.get("eventId") or "") for leg in legs)
         for leg in legs:
             fixtures.add(str(leg.get("eventId") or ""))
         if legs:
@@ -6110,11 +6124,19 @@ def board_coverage(built, eligible_count=0):
             if key in seen: identical.append([seen[key],name])
             else: seen[key]=name
     unique=len([f for f in fixtures if f])
+    clean_unique=len([f for f in clean_fixtures if f])
+    clean_ratio=(clean_total/clean_unique if clean_unique else 0.0)
     return {"unique_fixtures":unique,"total_legs":total,
             "repetition_ratio":(total/unique if unique else 0.0),
+            "clean_unique_fixtures":clean_unique,
+            "clean_total_legs":clean_total,
+            "clean_repetition_ratio":clean_ratio,
+            "empty_categories":empty,
             "identical_leg_sets":identical,
             "eligible_count":eligible_count,
-            "collapse":bool(eligible_count>=10 and unique<eligible_count/4)}
+            "collapse":bool(eligible_count>=10 and (
+                clean_unique<eligible_count/3
+                or (clean_total>=10 and clean_ratio>2.0)))}
 
 
 # Overlap cap priority, coverage first (Peter order 17:10 WAT
@@ -6169,9 +6191,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # toward the same fixture cap as the board pick (B5).
         return str(leg.get("eventId") or "")
 
+    _pool_cache = {}
+
     def pool_for(name):
+        if name in _pool_cache:
+            return _pool_cache[name]
         cat = cats.get(name)
         if cat is None or eligible is None:
+            _pool_cache[name] = []
             return []
         try:
             if _family_sources(cat):
@@ -6180,41 +6207,142 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 return pool
             pool = _filtered_pool(cat, eligible, cfg)
         except Exception:  # noqa: BLE001 - refill never crashes build
+            _pool_cache[name] = []
             return []
-        return _one_leg_per_fixture(
+        result = _one_leg_per_fixture(
             RANKERS[_effective_rank_key(cat)](pool))
+        _pool_cache[name] = result
+        return result
 
-    # Reserve the exact minimum legs of the small approved
-    # slips before large categories spend beyond their own
-    # minimums. Coverage first still governs every other leg,
-    # the cap stays three, and no slip is padded. A reserved
-    # leg is counted once here and kept when its slip is
-    # reached in priority order.
-    reserve_names = ("steady_2", "banker_treble", "three_odds",
-                     "three_odds_enhanced", "verified_three")
-    reserved = {}
-    for name in reserve_names:
-        if name not in built or name in OVERLAP_EXEMPT:
-            continue
-        cat = cats.get(name) or {}
-        build = cat.get("build") or {}
-        want = (build.get("exact_legs") or build.get("n")
+    # Reserve every category minimum before any category spends
+    # cap slots beyond its minimum. Smallest minimums allocate
+    # first: largest-first allocation on 23 Dec 2026 spent cap
+    # three on Long/Bold slips built from the same admitted pool
+    # and left Steady/Top/Single empty although pool legs existed.
+    # Extras still allocate in coverage-first priority order in
+    # the main loop below. The cap stays three, reserved legs are
+    # chosen lowest-count first to spread unique fixtures, and no
+    # slip is padded: a minimum ships short when cap capacity or
+    # the admitted pool cannot fill it.
+    def _minimum_want(name):
+        build = (cats.get(name) or {}).get("build") or {}
+        return (build.get("exact_legs") or build.get("n")
                 or build.get("min_legs")
                 or (build.get("optimizer") or {}).get("min_legs")
                 or 0)
-        legs = (built[name].get("legs") or [])[:want] if want else []
-        reserved[name] = {id(leg) for leg in legs}
-        for leg in legs:
+
+    reserved = {}
+    reserved_refills = {}
+    # Category minimums can sum past cap capacity (unique pool
+    # fixtures times cap). Scale every minimum by the same share
+    # then, with a floor of one leg where a candidate exists, so
+    # neither large nor small categories starve to empty while
+    # another category fills in full. Extras below restore the
+    # large slips first from any remaining cap capacity.
+    _candidates = {}
+    _all_ids = set()
+    for _name in order:
+        _built = list(built[_name].get("legs") or [])
+        _pool = pool_for(_name) if len(_built) < _minimum_want(_name) else []
+        _ids = {key(leg) for leg in _built + _pool if key(leg)}
+        _candidates[_name] = _ids
+        _all_ids.update(_ids)
+    _effective = {}
+    for n in order:
+        _want = _minimum_want(n)
+        if not _want:
+            continue
+        # Full minimum for small slips, half minimum floor for
+        # large slips; medium duplicate categories allocate in
+        # the main priority loop from remaining capacity.
+        if _want <= 3 or n == "steady_5":
+            _target = _want
+        elif n in ("bold_10", "bold_20", "long_50", "long_100"):
+            _target = (_want + 1) // 2
+        else:
+            continue
+        _effective[n] = min(_target, len(_candidates[n]))
+    _capacity = len(_all_ids) * cap
+    _total_want = sum(_effective.values())
+    if _total_want and _capacity and _total_want > _capacity:
+        _targets = {n: max(1, round(w * _capacity / _total_want))
+                    if w else 0 for n, w in _effective.items()}
+        while sum(_targets.values()) > _capacity:
+            _trim = max((n for n in _targets if _targets[n] > 1),
+                        key=lambda n: (_targets[n], -order.index(n)),
+                        default=None)
+            if _trim is None:
+                break
+            _targets[_trim] -= 1
+    else:
+        _targets = dict(_effective)
+    reserve_order = sorted(
+        (n for n in order if _targets.get(n)),
+        key=lambda n: (_targets[n], order.index(n)))
+    for name in reserve_order:
+        want = _targets[name]
+        build = (cats.get(name) or {}).get("build") or {}
+        built_legs = list(built[name].get("legs") or [])
+        candidates = [(i, leg) for i, leg in enumerate(built_legs)]
+        if len(built_legs) < want:
+            seen_ids = {key(leg) for leg in built_legs}
+            for i, leg in enumerate(pool_for(name)):
+                if key(leg) not in seen_ids:
+                    candidates.append((len(built_legs) + i, leg))
+        # Lowest appearance count first, then category rank order.
+        candidates.sort(key=lambda item: (counts.get(key(item[1]), 0),
+                                          item[0]))
+        legs, on_ids = [], set()
+        for _rank, leg in candidates:
+            if len(legs) >= want:
+                break
+            if key(leg) in on_ids or counts.get(key(leg), 0) >= cap:
+                continue
+            if id(leg) not in {id(x) for x in built_legs}:
+                # A pool reserve must pass the same basic fences as
+                # a refill; built legs already passed their build.
+                if _gate_false(leg) or _gate_false(
+                        by_id.get(key(leg))):
+                    continue
+                if is_under_direction(leg):
+                    continue
+                if build.get("exclude_thin_data") and \
+                        leg.get("thin_data") and \
+                        not _arbiter_final(leg):
+                    continue
+                if rollover_guard_build(name, cfg) is not None and (
+                        leg.get("market") != "Over/Under"
+                        or leg.get("outcome") != "Over 1.5"
+                        or leg.get("thin_data")):
+                    continue
+                if (_num(leg.get("odds")) or 0.0) <= 1.0:
+                    continue
+                if _parity is not None:
+                    verdict = by_id.get(key(leg))
+                    if verdict is None:
+                        continue
+                    _parity.ensure_lb_fields(leg)
+                    if not _parity.slip_admission_ok(name, leg) or \
+                            not _parity.shippable_proof_ok(leg) or \
+                            not _parity.verdict_r25_ok(verdict):
+                        continue
+            legs.append(leg)
+            on_ids.add(key(leg))
             counts[key(leg)] = counts.get(key(leg), 0) + 1
+        reserved[name] = legs
+        reserved_refills[name] = sum(
+            1 for leg in legs
+            if id(leg) not in {id(x) for x in built_legs})
     removals = {}
     for name in order:
         info = built[name]
         cat = cats.get(name) or {}
         build = cat.get("build") or {}
-        kept, removed = [], 0
+        kept = list(reserved.get(name) or [])
+        kept_ids = {key(leg) for leg in kept}
+        removed = 0
         for leg in info.get("legs") or []:
-            if id(leg) in reserved.get(name, ()):
-                kept.append(leg)
+            if id(leg) in {id(x) for x in kept} or key(leg) in kept_ids:
                 continue
             if counts.get(key(leg), 0) >= cap:
                 removed += 1
@@ -6227,7 +6355,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         ceiling = build.get("ceiling")
         target = build.get("target")
         max_legs = build.get("cap") or cat.get("max_legs") or want
-        refilled = 0
+        refilled = reserved_refills.get(name, 0)
         if eligible is not None and (
                 len(kept) < want or (target and kept and
                                      combined_odds(kept) < target
