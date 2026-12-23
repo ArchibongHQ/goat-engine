@@ -629,6 +629,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "judge_resolution_source": judge_resolution["source"],
               "judge_resolution_gate": judge_resolution["gate"],
               "judge_verdict": None, "judge_reason": None,
+              "judge_fallback_cause": None,
               "model_fact_check_ran": False,
               "model_fact_check_note": (
                   "No model fact check ran for this fixture, because "
@@ -723,16 +724,22 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     # frozen bucket proves, and the scorecard decides when the
     # evidence does not separate the two cards.
     fallback = run_factcheck(packet, deterministic_evidence_checker, code)
+    cause_words = {
+        "no_judge_checker_injected": (
+            "no judge checker was injected by the caller"),
+        "out_of_token": "the judge model was out of token",
+        "unavailable": "the judge model was unavailable",
+        "abstain_twice": "the judge model abstained twice",
+    }.get(fallback_cause, "the judge model did not return a verdict")
     record.update(
         factcheck=fallback["log"], judge_route="deterministic_fallback",
         judge_model=DETERMINISTIC_CHECKER_MODEL,
+        judge_fallback_cause=fallback_cause,
         model_fact_check_ran=False,
         model_fact_check_note=(
-            "No model fact check ran for this fixture. The judge model "
-            "was %s, so the deterministic evidence checker and "
-            "scorecard decided instead."
-            % ("out of token" if fallback_cause == "out_of_token"
-               else "unavailable")))
+            "No model fact check ran for this fixture, because %s. "
+            "The deterministic evidence checker and scorecard "
+            "decided instead." % cause_words))
     if fallback["status"] == "ok":
         verdict = fallback["output"]["verdict"]
         winner = order[0] if verdict == "A_stands" else order[1]
@@ -776,9 +783,14 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
             "factcheck_ran": sum(1 for r in records
                                  if (r.get("factcheck") or {})
                                  .get("attempts", 0) > 0),
+            # A deterministic fallback that ran and decided is the
+            # approved honest fallback, not a failed fact check.
+            # Failed means a judge trigger fired and no checker,
+            # model or deterministic, ever ran for that fixture.
             "factcheck_failed": sum(
                 1 for r in records
-                if r["judge_route"] == "deterministic_fallback"),
+                if r["judge_triggers"] and not r["producer_fault"]
+                and not (r.get("factcheck") or {}).get("attempts")),
             "judge_routed": sum(1 for r in records
                                 if r["judge_triggers"]
                                 and not r["producer_fault"]),

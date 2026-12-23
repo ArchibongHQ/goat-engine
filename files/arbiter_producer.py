@@ -9,13 +9,21 @@ GOAT card: the verdict selection when present, else the story pick,
 else the best evaluated family line. That is GOAT analysis pick for
 every fixture, even when slip gates fail.
 
-Oracle card: the imported Oracle run supplies its own pick and its
-own evidence through oracle_evidence on the verdict row. Until that
-faithful import supplies it, the fallback card in this module is a
-copied producer card and is labelled plainly as not Oracle as
-imported, with Oracle evidence named missing. The joining layer
-never copies GOAT coverage, honesty, story, coherence, or audit
-values onto the Oracle card, and no audit is forced supported.
+Oracle card: Oracle exactly as imported, run through the adapter
+by the card producers in arbiter_producers.py over the same frozen
+bucket. This module never ranks GOAT candidates into a copied
+producer card and never calls that Oracle. If imported Oracle
+returns no pick, its own reason travels on a No bet Oracle card
+and the Arbiter chooses the GOAT pick and records why. The
+joining layer never copies GOAT coverage, honesty, story,
+coherence, or audit values onto the Oracle card.
+
+Judge checker: a checker injected by the caller fact-checks
+disagreements through the registered route. With no judge
+injected, or the judge unavailable or out of token, the
+deterministic evidence checker and scorecard decide and the
+record, the summary, the presentation and the board stamp name
+that fallback plainly. No model fact check is claimed.
 
 Slips fill through the repository slip builder from the Arbiter
 final picks only, under the approved slip rules, with no padding
@@ -52,13 +60,13 @@ import argparse
 import copy
 import json
 import os
-import re
 import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
 import arbiter_live
+import arbiter_producers
 
 WAT = timezone(timedelta(hours=1))
 
@@ -246,32 +254,6 @@ def goat_pick(row, cands, offered):
     return None
 
 
-def oracle_pick(row, cands, offered):
-    """Oracle stats-v1 ranking: story, central line, coherence, blend."""
-    story_family = (row.get("story_pick") or {}).get("family")
-    scored = []
-    for cand in cands:
-        exact = _exact(cand, offered)
-        if not exact:
-            continue
-        fair = exact["implied_prob"]
-        blend = 0.2 * exact["probability"] + 0.8 * fair
-        # Central estimate: Oracle prefers a line near its central
-        # chance, not the shortest price. 0.62 is the stats-v1 centre.
-        line_distance = abs(blend - 0.62)
-        coherence = 1 - min(1.0, abs(exact["probability"] - fair) * 2)
-        story_bonus = 0.18 if exact["family"] == story_family else 0.0
-        score = story_bonus + 0.45 * blend + 0.25 * coherence - 0.35 * line_distance
-        scored.append((score, dict(exact, probability=min(0.99, max(0.01, blend)),
-                                   oracle_score=round(score, 4),
-                                   reason="Oracle story %s, central line distance %.3f, "
-                                          "chance 20 percent model plus 80 percent fair price."
-                                          % (exact["family"], line_distance))))
-    if not scored:
-        return None
-    return max(scored, key=lambda item: item[0])[1]
-
-
 def _raw_markets(event, cands):
     markets = []
     source = ((event.get("odds") or {}).get("markets")
@@ -303,26 +285,6 @@ def _raw_markets(event, cands):
             for k, v in by_market.items()]
 
 
-def _manifest(raw_markets, pick, cands):
-    priced = {(c["market"], c["specifier"]) for c in cands}
-    chosen = (pick["market"], pick["specifier"]) if pick else None
-    rows = []
-    for market in raw_markets:
-        key = (market["market_name"], market["specifier"])
-        if key == chosen:
-            disposition, reason = "priced_selectable", "engine pick from this market"
-        elif key in priced:
-            disposition, reason = "priced_not_selected", "evaluated family, weaker fit"
-        elif any(_banned(market["market_name"], o["outcome"])
-                 for o in market["outcomes"]):
-            disposition, reason = "record_only", "offered, not selected; banned direction never picked"
-        else:
-            disposition, reason = "market_unmodeled", "offered in bucket, no priced family line"
-        rows.append({"market_name": key[0], "specifier": key[1],
-                     "disposition": disposition, "reason": reason})
-    return rows
-
-
 def _coverage(row):
     """GOAT coverage from the GOAT verdict row only."""
     data = row.get("data_score_published") or row.get("data_score") or 50
@@ -338,35 +300,6 @@ def _coverage(row):
         "elo": 1.0 if row.get("elo_present") else base / 2,
         "news": 1.0 if row.get("news_rows_verified") else 0.0,
     }
-
-
-def _engine_evidence(row, engine):
-    """Evidence supplied by that engine itself, never by the other.
-
-    The faithful Oracle import lane supplies oracle_evidence from the
-    imported Oracle run. Until it does, Oracle evidence is missing
-    and named missing. The joining layer must not copy GOAT coverage,
-    honesty, story, or audit values onto the Oracle card.
-    """
-    value = row.get("%s_evidence" % engine)
-    return value if isinstance(value, dict) else {}
-
-
-def _numeric_coverage(value):
-    out = {}
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if isinstance(item, bool):
-                out[str(key)] = 1.0 if item else 0.0
-            elif isinstance(item, (int, float)):
-                out[str(key)] = min(1.0, max(0.0, float(item)))
-            elif str(item).lower() in ("fresh", "present"):
-                out[str(key)] = 1.0
-            elif str(item).lower() == "proxy":
-                out[str(key)] = 0.5
-            elif str(item).lower() == "missing":
-                out[str(key)] = 0.0
-    return out
 
 
 def _data_score(row):
@@ -424,147 +357,123 @@ def _odds_age(row, evidence, now_ts):
     return max(0.0, now_ts - parsed.timestamp())
 
 
-def _bound_audit(row, engine, pick, evidence):
-    """Real audit of the exact leg, or an honest unverifiable stamp.
+def _bucket_event(row, event, raw_markets):
+    """One bucket event for the card producers.
 
-    A supported stamp is carried only when an audit record names the
-    exact market, specifier, outcome, and odds of this pick. No audit
-    is forced supported by the joining layer.
+    The acquired event travels as acquired, with its native
+    statistics blocks, so Oracle exactly as imported reads the same
+    frozen bucket GOAT read. Only a run folder with no event markets
+    falls back to a slim event built from the exact candidate legs,
+    and that slim shape is named on the event itself.
     """
-    leg = {"market": pick["market"], "specifier": pick["specifier"],
-           "outcome": pick["outcome"]}
-    candidates = []
-    supplied = evidence.get("audit")
-    if isinstance(supplied, dict):
-        candidates.append(supplied)
-    if engine == "goat":
-        verifier = row.get("goal_verifier") or {}
-        for name in ("evidence_audit", "swap_target_audit"):
-            audit = verifier.get(name)
-            if isinstance(audit, dict):
-                candidates.append(audit)
-    for audit in candidates:
-        key = audit.get("evidence_key") if isinstance(
-            audit.get("evidence_key"), dict) else {}
-        audited_leg = audit.get("leg") if isinstance(audit.get("leg"), dict) else {}
-        market = (audited_leg.get("market") or audited_leg.get("market_name")
-                  or key.get("market") or audit.get("audited_market"))
-        specifier = (audited_leg.get("specifier") or key.get("specifier")
-                     or audit.get("audited_specifier") or "")
-        outcome = (audited_leg.get("outcome") or key.get("outcome")
-                   or audit.get("audited_outcome"))
-        odds = audit.get("odds") or key.get("odds") or audit.get("audited_odds")
-        status = str(audit.get("accepted_verdict") or audit.get("verdict")
-                     or audit.get("status") or "").upper()
-        if (str(market or "") == pick["market"]
-                and str(specifier or "") == pick["specifier"]
-                and str(outcome or "") == pick["outcome"]
-                and isinstance(odds, (int, float))
-                and abs(float(odds) - float(pick["odds"])) < 1e-9
-                and status in ("SUPPORTED", "WEAKLY_SUPPORTED",
-                               "NOT_SUPPORTED", "UNVERIFIABLE")):
-            ts = audit.get("ts") or audit.get("audited_at_ts")
-            return {"status": status, "leg": leg, "odds": pick["odds"],
-                    "ts": ts if isinstance(ts, (int, float)) else None,
-                    "evidence_ids": list(audit.get("evidence_ids") or []),
-                    "method": audit.get("method") or "engine_evidence_audit"}
-    return {"status": "UNVERIFIABLE", "leg": leg, "odds": pick["odds"],
-            "ts": None, "evidence_ids": [],
-            "method": "no_bound_audit_for_exact_leg"}
-
-
-def _card(engine, row, pick, packet, raw_markets, cands, now_ts, event=None):
-    evidence = _engine_evidence(row, engine)
-    supplied_coverage = _numeric_coverage(evidence.get("coverage"))
-    if supplied_coverage:
-        coverage = supplied_coverage
-    elif engine == "goat":
-        coverage = _coverage(row)
-    else:
-        coverage = {"oracle_evidence": 0.0}
-    coverage_mean = sum(coverage.values()) / len(coverage) if coverage else 0.0
-    thin = _thin(row, event, coverage if engine == "goat" else
-                 _coverage(row))
-    honesty = evidence.get("honesty_prior")
-    if not isinstance(honesty, (int, float)):
-        honesty = round(coverage_mean, 4) if engine == "goat" else None
-    story_alignment = evidence.get("story_alignment")
-    if not isinstance(story_alignment, (int, float)):
-        story_alignment = (
-            0.9 if pick["family"] == (row.get("story_pick") or {}).get("family")
-            else 0.6) if engine == "goat" else None
-    coherence = evidence.get("coherence")
-    if not isinstance(coherence, (int, float)):
-        coherence = max(0.0, 1 - abs(
-            pick["probability"] - pick["implied_prob"]) * 2) \
-            if engine == "goat" else None
-    evidence_ids = [str(x) for x in (evidence.get("evidence_ids") or [])]
-    if not evidence_ids and engine == "goat":
-        evidence_ids = ["verdict:%s" % row["eventId"]]
-    version = evidence.get("engine_version")
-    copied = engine == "oracle" and not version
-    if not version:
-        version = ("goat-live-20261220" if engine == "goat"
-                   else "copied-producer-not-oracle-import")
-    rationale = pick.get("reason") or ""
-    if len(str(rationale)) < 20:
-        rationale = ("%s pick from the same frozen bucket, exact offered "
-                     "leg, chosen by its own method." % engine)
-    if copied:
-        rationale = ("Copied producer card, not Oracle as imported. "
-                     + str(rationale))
-    if thin:
-        rationale = (str(rationale) + " Thin data: no statistics "
-                     "enrichment before ranking.")
+    markets = ((event.get("odds") or {}).get("markets")
+               or event.get("listing_markets"))
+    if event and markets:
+        out = dict(event)
+        out["eventId"] = str(row["eventId"])
+        if not out.get("home"):
+            out["home"] = row.get("home")
+        if not out.get("away"):
+            out["away"] = row.get("away")
+        if not (out.get("kickoff") or out.get("kickoff_wat")
+                or out.get("kickoff_utc")):
+            kickoff = _kickoff(row)
+            out["kickoff_wat"] = kickoff.isoformat() if kickoff else None
+        if not out.get("league"):
+            out["league"] = row.get("league")
+        return out
     return {
-        "engine": engine, "event_id": str(row["eventId"]),
-        "bucket_hash": packet["bucket_hash"], "decision": "pick",
-        "leg": {"market_name": pick["market"], "specifier": pick["specifier"],
-                "outcome": pick["outcome"]},
-        "odds": pick["odds"], "probability": pick["probability"],
-        "rationale": str(rationale)[:500],
-        "coverage": coverage,
-        "gates": {"identity": True, "exact_leg": True, "not_banned": True},
-        "market_manifest": _manifest(raw_markets, pick, cands),
-        "core": {
-            "engine_version": version,
-            "odds_age_s": _odds_age(row, evidence, now_ts),
-            "raw_probability": evidence.get("raw_probability")
-                               if isinstance(evidence.get("raw_probability"),
-                                             (int, float))
-                               else pick["probability"],
-            "fair_probability": pick["implied_prob"],
-            "story_code": evidence.get("story_code") or pick["family"],
-            "story_alignment": story_alignment,
-            "coherence": coherence,
-            "honesty_prior": honesty,
-            "pick_stable": evidence.get("pick_stable")
-                           if isinstance(evidence.get("pick_stable"), bool)
-                           else None,
-            "evidence_ids": evidence_ids,
-            "audit": _bound_audit(row, engine, pick, evidence),
-            "lower_bound_ev": evidence.get("lower_bound_ev")
-                              if isinstance(evidence.get("lower_bound_ev"),
-                                            (int, float))
-                              else row.get("lb_ev") if engine == "goat"
-                              else None,
-            "slip_score": evidence.get("slip_score")
-                          if isinstance(evidence.get("slip_score"),
-                                        (int, float))
-                          else row.get("combined_score")
-                          or pick.get("combined_score")
-                          if engine == "goat" else None,
-            "tags": list(evidence.get("tags") or [])
-                    + (["copied_producer_not_oracle_import"] if copied else []),
-            "thin_data": thin,
-            "data_tier": "thin" if thin else "full",
-            "market_family": pick.get("family"),
-            "evidence_source": evidence.get("source") or (
-                "goat_verdict" if engine == "goat" else "missing"),
-        },
+        "eventId": str(row["eventId"]),
+        "home": row.get("home") or "Home",
+        "away": row.get("away") or "Away",
+        "kickoff_wat": (_kickoff(row).isoformat()
+                        if _kickoff(row) else None),
+        "league": row.get("league"),
+        "listing_only": True,
+        "odds": {"markets": [
+            {"name": market["market_name"],
+             "specifier": market["specifier"],
+             "outcomes": {outcome["outcome"]: outcome["odds"]
+                          for outcome in market["outcomes"]}}
+            for market in raw_markets]},
     }
 
+
+def _bucket_verdict(row, pick, now_ts):
+    """The GOAT verdict as the card producers read it.
+
+    The analysis pick is the exact GOAT pick for this fixture, even
+    behind a No bet board gate. Coverage and honesty are GOAT
+    values from the GOAT row only. Nothing here is copied onto the
+    Oracle card, because the Oracle producer never reads this
+    verdict.
+    """
+    coverage = _coverage(row)
+    verdict = dict(row)
+    verdict["analysis_pick"] = {
+        "market": pick["market"], "specifier": pick["specifier"],
+        "outcome": pick["outcome"], "odds": pick["odds"],
+        "confidence": round(pick["probability"] * 100, 2),
+        "family": pick.get("family"),
+    }
+    verdict["no_bet"] = row.get("verdict") != "SELECTION"
+    verdict["no_bet_reason_code"] = row.get("no_bet_reason_code")
+    verdict["coverage"] = coverage
+    if coverage:
+        verdict["honesty_prior"] = round(
+            sum(coverage.values()) / len(coverage), 4)
+    age = _odds_age(row, {}, now_ts)
+    if age is not None:
+        verdict["odds_age_s"] = age
+    story = row.get("story_pick") or {}
+    if story.get("story"):
+        verdict["story"] = story["story"]
+    return verdict
+
+
+def _enrich_card(card, row, event, pick, now_ts):
+    """Joining metadata the board surfaces read from the final pick.
+
+    Thin truth, the data tier, the market family, the evidence
+    source and the odds age describe the fixture and the chosen
+    leg. They are stamped here in one place for both cards. The
+    engine evidence, coverage, audit and rationale on each card
+    stay exactly as that engine producer made them.
+    """
+    core = card.setdefault("core", {})
+    coverage = _coverage(row)
+    thin = _thin(row, event, coverage)
+    core["thin_data"] = thin
+    core["data_tier"] = "thin" if thin else "full"
+    if card.get("engine") == "goat":
+        core["market_family"] = pick.get("family")
+        core["evidence_source"] = "goat_verdict"
+        if not isinstance(core.get("slip_score"), (int, float)):
+            score = row.get("combined_score")
+            if isinstance(score, (int, float)):
+                core["slip_score"] = score
+        if not isinstance(core.get("lower_bound_ev"), (int, float)):
+            if isinstance(row.get("lb_ev"), (int, float)):
+                core["lower_bound_ev"] = row["lb_ev"]
+    else:
+        core["market_family"] = core.get("story_code")
+        core["evidence_source"] = "oracle_imported"
+    age = _odds_age(row, {}, now_ts)
+    if age is not None:
+        core["odds_age_s"] = age
+    return card
+
+
 def build(run_dir, now=None, future_only=True, checker=None):
+    """Build the live Arbiter record for one run folder.
+
+    GOAT and Oracle cards come from the card producers in
+    arbiter_producers.py over one frozen bucket. Oracle runs
+    exactly as imported through the adapter. A judge checker
+    injected by the caller decides disagreements. With no judge
+    injected, the deterministic fallback decides and the record,
+    the summary and the board stamp name that plainly.
+    """
     now = now or datetime.now(WAT)
     with open(os.path.join(run_dir, "verdicts.json"), encoding="utf-8") as fh:
         verdicts = json.load(fh)
@@ -590,72 +499,66 @@ def build(run_dir, now=None, future_only=True, checker=None):
             continue
         selected.append(row)
     selected.sort(key=lambda r: _kickoff(r) or now)
-    fixtures, prepared = [], []
+    bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
         cands = candidates(row)
         event = events.get(str(row["eventId"]), {})
         raw = _raw_markets(event, cands)
         if not raw:
+            skipped.append({
+                "event_id": str(row["eventId"]),
+                "reason": "no exact offered markets in the run folder"})
             continue
         offered = {(m["market_name"], m["specifier"], o["outcome"]): o["odds"]
                    for m in raw for o in m["outcomes"]}
-        goat = goat_pick(row, cands, offered)
-        oracle = oracle_pick(row, cands, offered)
-        if not goat and not oracle:
+        pick = goat_pick(row, cands, offered)
+        if pick is None:
+            skipped.append({
+                "event_id": str(row["eventId"]),
+                "reason": "GOAT supplied no exact analysis pick, so "
+                          "no card pair can be built honestly"})
             continue
-        # Must-pick contract: both cards carry a pick. If one engine
-        # has no exact candidate, the other exact pick is mirrored as
-        # that engine card only with an honest missing stamp in core
-        # tags, so Arbiter still chooses one of the two cards and
-        # never invents a third leg.
-        goat_missing = goat is None
-        oracle_missing = oracle is None
-        goat = goat or dict(oracle, reason="GOAT exact candidate missing; Oracle exact pick stands for Arbiter choice.")
-        oracle = oracle or dict(goat, reason="Oracle exact candidate missing; GOAT exact pick stands for Arbiter choice.")
-        evidence_ids = ["verdict:%s" % row["eventId"]]
-        for engine in ("goat", "oracle"):
-            for item in (_engine_evidence(row, engine).get("evidence_ids")
-                         or []):
-                if str(item) not in evidence_ids:
-                    evidence_ids.append(str(item))
-        fixtures.append({
-            "event_id": str(row["eventId"]),
-            "kickoff": (_kickoff(row) or now).isoformat(),
-            "home": row.get("home") or event.get("home") or "Home",
-            "away": row.get("away") or event.get("away") or "Away",
-            "evidence_ids": evidence_ids,
-            "raw_markets": raw,
-        })
-        prepared.append((row, event, raw, cands, goat, oracle,
-                         goat_missing, oracle_missing))
-    if not fixtures:
-        raise ValueError("no future fixture with an exact GOAT or Oracle pick")
-    packet = arbiter_card.make_bucket_packet(fixtures, now.isoformat())
-    goat_cards, oracle_cards = [], []
-    for row, event, raw, cands, goat, oracle, goat_missing, oracle_missing in prepared:
-        g = _card("goat", row, goat, packet, raw, cands, now.timestamp(),
-                  event=event)
-        o = _card("oracle", row, oracle, packet, raw, cands, now.timestamp(),
-                  event=event)
-        if goat_missing:
-            g["core"]["honesty_prior"] = 0.1
-            g["core"]["tags"] = list(g["core"].get("tags") or []) + [
-                "goat_exact_candidate_missing"]
-        if oracle_missing:
-            o["core"]["honesty_prior"] = 0.1
-            o["core"]["tags"] = list(o["core"].get("tags") or []) + [
-                "oracle_exact_candidate_missing"]
-        goat_cards.append(g)
-        oracle_cards.append(o)
-    bundle = {"packet": packet, "goat_cards": goat_cards,
-              "oracle_cards": oracle_cards, "now_ts": now.timestamp(),
-              "booking_ts": now.timestamp(),
-              "board_id": "arbiter-live-%s" % now.strftime("%Y-%m-%d")}
+        bucket_events.append(_bucket_event(row, event, raw))
+        bucket_verdicts.append(
+            _bucket_verdict(row, pick, now.timestamp()))
+        prepared.append((row, event, pick))
+    if not prepared:
+        raise ValueError("no future fixture with an exact GOAT pick")
+    packet = arbiter_producers.build_bucket(
+        bucket_events, bucket_verdicts, now.isoformat())
+    bundle = arbiter_producers.build_live_bundle(
+        packet, now.timestamp(), booking_ts=now.timestamp(),
+        board_id="arbiter-live-%s" % now.strftime("%Y-%m-%d"))
+    by_id = {str(row["eventId"]): (row, event, pick)
+             for row, event, pick in prepared}
+    for card in bundle["goat_cards"] + bundle["oracle_cards"]:
+        row, event, pick = by_id[str(card["event_id"])]
+        _enrich_card(card, row, event, pick, now.timestamp())
     result = arbiter_live.run_live(bundle, checker=checker)
-    result["future_fixtures"] = len(fixtures)
+    result["future_fixtures"] = len(prepared)
+    result["producer_skipped"] = skipped
     result["restored_missing_kicked_off"] = [
         row["eventId"] for row in restored]
     result["generated_at_wat"] = now.isoformat()
+    result["oracle_contract"] = {
+        "engine_version": arbiter_producers.ORACLE_VERSION,
+        "copied_producer_cards": sum(
+            1 for fixture in result["fixtures"]
+            if (fixture["oracle_card"].get("core") or {}).get(
+                "engine_version")
+            == "copied-producer-not-oracle-import"),
+        "oracle_picks": result["summary"]["oracle_picks"],
+        "oracle_no_picks": result["summary"]["oracle_no_picks"],
+    }
+    result["judge_contract"] = {
+        "checker_injected": checker is not None,
+        "model_fact_checks_ran":
+            result["summary"]["model_fact_checks_ran"],
+        "deterministic_fallbacks":
+            result["summary"]["deterministic_fallbacks"],
+        "fallback_causes":
+            result["summary"]["judge_fallback_causes"],
+    }
     applied = apply_to_verdicts(result, rows, now=now)
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir)
@@ -694,6 +597,7 @@ def build(run_dir, now=None, future_only=True, checker=None):
         result["booking_allowed"] = False
         result["withheld"] = True
     return result, rows, selected
+
 
 
 def _headline_divergence(row, final, board_is_selection=True):
@@ -820,6 +724,22 @@ def apply_to_verdicts(result, rows, now=None):
                 "agreement": final.get("agreement"),
                 "goat_pick": fixture["goat_card"].get("leg"),
                 "oracle_pick": fixture["oracle_card"].get("leg"),
+                "goat_decision": fixture["goat_card"].get("decision"),
+                "oracle_decision":
+                    fixture["oracle_card"].get("decision"),
+                "oracle_no_bet_reason":
+                    fixture["oracle_card"].get("no_bet_reason"),
+                "oracle_engine_version": (
+                    fixture["oracle_card"].get("core") or {}).get(
+                        "engine_version"),
+                "judge_route": record.get("judge_route"),
+                "judge_model": record.get("judge_model"),
+                "judge_fallback_cause":
+                    record.get("judge_fallback_cause"),
+                "model_fact_check_ran": bool(
+                    record.get("model_fact_check_ran")),
+                "model_fact_check_note":
+                    record.get("model_fact_check_note"),
                 "presentation": fixture.get("presentation"),
                 "record_slip_eligible": bool(
                     record.get("slip_eligible")),
@@ -1088,6 +1008,23 @@ def main(argv=None):
                   ensure_ascii=False)
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],
                       "chosen": result["summary"]["chosen"],
+                      "chosen_goat": result["summary"]["chosen_goat"],
+                      "chosen_oracle":
+                          result["summary"]["chosen_oracle"],
+                      "oracle_picks": result["summary"]["oracle_picks"],
+                      "oracle_no_picks":
+                          result["summary"]["oracle_no_picks"],
+                      "copied_producer_cards":
+                          result["oracle_contract"][
+                              "copied_producer_cards"],
+                      "model_fact_checks_ran":
+                          result["summary"]["model_fact_checks_ran"],
+                      "deterministic_fallbacks":
+                          result["summary"]["deterministic_fallbacks"],
+                      "judge_fallback_causes":
+                          result["summary"]["judge_fallback_causes"],
+                      "factcheck_failed":
+                          result["summary"]["factcheck_failed"],
                       "producer_faults": result["summary"]["producer_faults"],
                       "agreements": result["summary"]["agreements"],
                       "booking_allowed": result["booking_allowed"],

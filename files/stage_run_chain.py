@@ -83,6 +83,10 @@ STAGE_FILES = (
     "arbiter_booking.py", "karpathy_audit.py", "arbiter_live.py",
     "arbiter_producer.py", "arbiter_producers.py",
     "arbiter_config.json",
+    # Judge model resolution: arbiter_core imports this at module
+    # load, so an unstaged run folder cannot import the Arbiter
+    # judge seam at all.
+    "latest_model.py",
     # Oracle exactly as imported: the adapter stages with the chain
     # and the imported Oracle tree stages beside it byte for byte,
     # so a run folder never runs a changed or missing Oracle.
