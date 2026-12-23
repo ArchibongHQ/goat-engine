@@ -17,6 +17,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import arbiter_core
+import arbiter_judge
+import trinity_router
 import arbiter_live
 import arbiter_producer as producer
 import arbiter_producers
@@ -199,6 +201,31 @@ class JudgeInjection(unittest.TestCase):
         self.assertEqual(stamp["judge_model"],
                          arbiter_core.DETERMINISTIC_CHECKER_MODEL)
         self.assertFalse(stamp["model_fact_check_ran"])
+
+
+class ProductionJudgeInjection(unittest.TestCase):
+    def test_entrypoint_injects_judge_checker(self):
+        import inspect
+        source = inspect.getsource(producer.main)
+        self.assertIn("default_judge_checker()", source)
+        self.assertIn("checker=", source)
+
+    def test_default_judge_unavailable_until_live_wiring(self):
+        checker = arbiter_judge.default_judge_checker()
+        with self.assertRaises(arbiter_judge.JudgeUnavailable):
+            checker({"packet_hash": "x"}, route={"judge_route": "kimi_judge"})
+
+    def test_mock_transport_judge_decides_through_producer(self):
+        reply = json.dumps({
+            "verdict": "A_stands", "killed_premises": [],
+            "unsupported_claims": [], "checker_confidence": 0.9,
+            "reason": "Candidate A premises stand."})
+        checker = arbiter_judge.make_judge_checker(
+            transport=trinity_router.MockTransport(reply=reply))
+        result, _rows, _selected = build(
+            checker=checker, oracle_results=oracle_pick())
+        self.assertEqual(result["summary"]["model_fact_checks_ran"], 1)
+        self.assertTrue(result["judge_contract"]["checker_injected"])
 
 
 if __name__ == "__main__":
