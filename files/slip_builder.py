@@ -1343,7 +1343,10 @@ def apply_booking_cap_reserve(name, legs, pool, cfg=None):
     ships short and cap-clean, never padded past a cap.
     """
     legs = _one_leg_per_fixture(list(legs or []))
-    if not legs:
+    if not legs or name == "singles_basket":
+        # Singles Basket is ten separate one-leg codes, never one
+        # combined slip, so family and handicap caps judged on
+        # the set trimmed ten singles to four (23 Dec 2026).
         return legs, []
     cat = next((c for c in (cfg or {}).get("categories") or []
                 if c.get("name") == name), {})
@@ -6666,8 +6669,37 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             if rnote:
                 info["notes"].append(rnote)
         else:
-            info["legs"] = kept
+            # No removal or refill: kept is still in reserve
+            # allocation order (lowest appearance count first).
+            # Ship category rank order on every exit, or Steady
+            # and Bold slips publish out of order (23 Dec 2026).
+            info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
     return removals
+
+def restamp_final_honesty(built, cfg=None):
+    """Honesty describes the final shipped composition.
+
+    Honesty was stamped at build time, then overlap refill,
+    dedup and contract exclusions changed leg counts, so the
+    diagnostics could describe four legs on a six leg slip
+    (23 Dec 2026). Restamp once after every composition change.
+    """
+    for name, info in (built or {}).items():
+        if not isinstance(info, dict):
+            continue
+        legs = info.get("legs") or []
+        if _HONESTY_AVAILABLE:
+            honesty = slip_honesty.honesty_for_slip(
+                name, legs,
+                combined_odds=info.get("combined_odds"))
+        else:
+            honesty = {"slip": name, "status": "unavailable"}
+        honesty["n_legs"] = len(legs)
+        info["honesty"] = honesty
+        if legs:
+            info["legs"] = sort_slip_legs(name, legs, cfg)
+    return built
+
 
 def _restamp_shortfall_notes(built):
     """Restamp shortfall counts from the final leg count.
@@ -7727,6 +7759,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
+    restamp_final_honesty(out, cfg)
     _restamp_shortfall_notes(out)
     _finalize_empty_reasons(out)
     # Final empty stamp, after every fence: an empty category

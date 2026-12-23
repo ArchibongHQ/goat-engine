@@ -150,6 +150,39 @@ class ChecklistCase(unittest.TestCase):
                            "markets_logged_only": 5,
                            "scored_share": 0.95, "floor": 0.95,
                            "fixtures_analysed": n, "residue": []}, f)
+            # Test-change-reason: producer health gate (23 Dec
+            # 2026) judges expected goals, weather and football
+            # data on every board, so a clean fixture must carry
+            # healthy producer records or every clean board test
+            # fails enrichment for a fixture reason, not a rule.
+            _ids = [v.get("eventId") for v in self.vs
+                    if isinstance(v, dict)] if isinstance(
+                        self.vs, list) else ["sr:match:100"]
+            if isinstance(self.vs, list):
+                _vs = []
+                for v in self.vs:
+                    v = dict(v)
+                    v.setdefault("xg_kind", "real")
+                    v.setdefault("xg_source", "football-data")
+                    _vs.append(v)
+                with open(os.path.join(self.dir, "verdicts.json"),
+                          "w") as f:
+                    json.dump(_vs, f)
+            with open(os.path.join(self.dir, "fixtures.json"),
+                      "w") as f:
+                json.dump([{"eventId": i} for i in _ids], f)
+            with open(os.path.join(self.dir,
+                                   "football_data.json"), "w") as f:
+                json.dump({"blocks": {i: {"covered": True}
+                                      for i in _ids}}, f)
+            _ev = []
+            for e in self.ev:
+                e = dict(e)
+                e["external"] = {"weather": {"value": {"temp_c": 20}}}
+                _ev.append(e)
+            with open(os.path.join(self.dir, "events.json"),
+                      "w") as f:
+                json.dump(_ev, f)
             with open(os.path.join(self.dir,
                                    "xg_join_2026-12-02.json"), "w") as f:
                 json.dump({"date": "2026-12-02", "status": "ok",
@@ -1192,7 +1225,10 @@ class TestRepFixtures(ChecklistCase):
             json.dump({"sr:match:100": {"msport_1x2": {"Home": 2.1, "Draw": 3.4,
                                                        "Away": 3.1}}}, f)
         with open(os.path.join(self.dir, "football_data.json"), "w") as f:
-            json.dump({"coverage": {"covered": 0}}, f)
+            # Test-change-reason: producer gate reads blocks, a
+            # coverage-only stub reads as a dead producer.
+            json.dump({"coverage": {"covered": 1}, "blocks": {
+                "sr:match:100": {"covered": True}}}, f)
         if self.fx_html is not None:
             fx_path = os.path.join(self.dir,
                                    "all_fixtures_2026-12-02.html")
