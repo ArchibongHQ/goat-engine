@@ -22,7 +22,7 @@ import { createServer } from 'node:http';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, loadavg } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +71,9 @@ import {
   dispatchRepairViaPaperclip,
 } from './paperclip-dispatch.mjs';
 import { createGoatMcpServer } from './goat-mcp-server.mjs';
+import {
+  createAutonomousTaskStore, runAutonomousSweep,
+} from './autonomous-operations.mjs';
 
 // Hash chain helpers live with the store adapters; re-exported so existing
 // imports keep working.
@@ -287,6 +290,8 @@ export const ROUTES = Object.freeze([
   { method: 'POST', path: '/api/operations/auto-repair', minRole: 'operator', stepUp: true, permission: 'operations:operate' },
   { method: 'GET', path: '/api/operations/incident-queue', minRole: 'viewer', permission: 'operations:view' },
   { method: 'POST', path: '/api/operations/incident-sweep', minRole: 'operator', stepUp: true, permission: 'operations:operate' },
+  { method: 'GET', path: '/api/operations/autonomous', minRole: 'viewer', permission: 'operations:view' },
+  { method: 'POST', path: '/api/operations/autonomous-sweep', minRole: 'operator', stepUp: true, permission: 'operations:operate' },
   { method: 'GET', path: '/api/agents', minRole: 'operator', permission: 'agents:view' },
   { method: 'GET', path: '/api/agents/injected-proof', minRole: 'operator', permission: 'agents:view' },
   { method: 'POST', path: '/api/agents/dispatch-repair', minRole: 'operator', stepUp: true, permission: 'agents:operate' },
@@ -1489,6 +1494,78 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }, incidentSweepMs);
     timer.unref?.();
   }
+  // Autonomous operations phase one, operations core only. The
+  // morning sweep reads joined God Mode records and forms
+  // deduplicated tasks, the analytics quality note, documentation
+  // tasks and the daily digest record. It executes nothing itself:
+  // repair execution stays the Herdr and Repair dual mode above,
+  // and the Chief Executive Officer seam is the merged Paperclip
+  // seam, prepared only until provisioning proof passes. Board
+  // windows and high load pause the sweep by name inside the
+  // module, so agent work never competes with board production.
+  const autonomousOpsPath = env.ADMIN_AUTONOMOUS_OPS_PATH
+    || (recordsPath ? join(dirname(recordsPath),
+      'autonomous-operations.json') : null);
+  const autonomousStore = createAutonomousTaskStore({
+    path: autonomousOpsPath, now: () => now().getTime() });
+  const adminUiDir = dirname(fileURLToPath(import.meta.url));
+  const readLocalText = (path) => {
+    try { return readFileSync(path, 'utf8'); } catch { return null; }
+  };
+  const autonomousInput = () => {
+    if (env.autonomousSweepInput) return env.autonomousSweepInput;
+    const operations = buildOperations({
+      dailyRunsDir: defaultDailyRunsDir(env), now: now().getTime(),
+      deliveryLedgerPath: env.GOAT_DELIVERY_LEDGER_PATH || null,
+      backupManifestPath: env.GOAT_BACKUP_MANIFEST_PATH || null,
+      injected: { modelReceipts: env.modelReceipts || [],
+        tokenPass: env.tokenPass || null } });
+    let realSupport = [];
+    try { realSupport = realSupportItems(); } catch { realSupport = []; }
+    const readme = readLocalText(join(adminUiDir, 'README.md'));
+    let advisories = env.securityAdvisories ?? null;
+    if (advisories === null && env.GOAT_SECURITY_ADVISORIES_PATH) {
+      try {
+        const parsed = JSON.parse(readFileSync(
+          env.GOAT_SECURITY_ADVISORIES_PATH, 'utf8'));
+        advisories = Array.isArray(parsed) ? parsed : null;
+      } catch { advisories = null; }
+    }
+    return {
+      now: now().getTime(),
+      load1m: typeof env.autonomousLoad1m === 'number'
+        ? env.autonomousLoad1m : loadavg()[0],
+      operations,
+      // Reference, tag, status and age only. Subscriber identity
+      // and free text never enter the sweep.
+      supportCases: [...state.supportQueue, ...realSupport].map(
+        (item) => ({ reference: item.reference || item.id,
+          tag: item.tag || item.kind || 'general',
+          status: item.status, createdAt: item.createdAt })),
+      incidentQueue: incidentDispatcher.queue(),
+      manifests: [
+        { ref: 'app/admin-ui/package.json', kind: 'npm',
+          text: readLocalText(join(adminUiDir, 'package.json')) },
+        { ref: 'app/package.json', kind: 'npm',
+          text: readLocalText(join(adminUiDir, '..', 'package.json')) },
+        { ref: 'requirements.txt', kind: 'python',
+          text: readLocalText(join(adminUiDir, '..', '..',
+            'requirements.txt')) },
+      ],
+      advisories,
+      docChecks: ROUTES
+        .filter((route) => route.path.startsWith('/api/operations')
+          || route.path === '/api/home')
+        .map((route) => ({ behaviour: `${route.method} ${route.path}`,
+          marker: route.path, docRef: 'app/admin-ui/README.md',
+          docText: readme })),
+      spend: { tokenPass: operations.internal.tokenPass,
+        vendorFeed: state.costFeed.length ? state.costFeed : null },
+      blockedOnPeter: env.blockedOnPeter || [],
+      proposedActions: env.proposedActions || [],
+      paperclip: { configured: env.PAPERCLIP_CONNECTED === '1' },
+    };
+  };
   // A written reason is text a person typed: no coercion of objects,
   // arrays, numbers or booleans, and zero-width format characters alone
   // are blank. Same rule the liveproof guard enforces, so the direct
@@ -2054,6 +2131,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             open: incidentDispatcher.queue()
               .filter((i) => !['done', 'failed', 'refused']
                 .includes(i.state)).length },          agentRepairStore: agentRepairStore.status,
+          autonomousOperations: { store: autonomousStore.status,
+            openTasks: autonomousStore.tasks()
+              .filter((task) => task.state === 'open').length,
+            lastSweepState: autonomousStore.lastSweep()?.state || null },
           repairControl: repairController.snapshot(),
           mcp: {
             state: typeof env.paperclipMcpAuthenticate === 'function'
@@ -2603,6 +2684,43 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             trigger: r.item.trigger, state: r.item.state,
             duplicate: r.duplicate })),
           queue: result.queue });
+      }
+      if (path === '/api/operations/autonomous' && req.method === 'GET') {
+        const session = gate(req, res, { permission: 'operations:view' }); if (!session) return;
+        audit(session, 'operations.autonomous_view', 'autonomous-operations',
+          'Viewed autonomous operations tasks and digest record', {});
+        return json(res, 200, { ok: true,
+          store: autonomousStore.status,
+          lastSweep: autonomousStore.lastSweep(),
+          tasks: autonomousStore.tasks(),
+          digests: autonomousStore.digests() });
+      }
+      if (path === '/api/operations/autonomous-sweep' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
+        const session = gate(req, res, { minRole: 'operator', stepUp: true,
+          permission: 'operations:operate', reason: body.reason, mutation: true }); if (!session) return;
+        let result;
+        try {
+          result = runAutonomousSweep({ store: autonomousStore,
+            auditStore: auditLog, ...autonomousInput() });
+        } catch (error) {
+          return fail(res, 503, 'autonomous_store_corrupt',
+            { detail: String(error?.message || error) });
+        }
+        audit(session, 'operations.autonomous_sweep',
+          'autonomous-operations', body.reason,
+          { state: result.state, created: result.created,
+            duplicates: result.duplicates,
+            boardPause: result.boardPause.window });
+        return json(res, 200, { ok: true, state: result.state,
+          boardPause: result.boardPause, created: result.created,
+          duplicates: result.duplicates,
+          proposedTaskCount: result.proposedTaskCount,
+          existingIncidentTasks: result.existingIncidentTasks,
+          unknownStages: result.unknownStages,
+          sources: result.sources, qualityNote: result.qualityNote,
+          digest: result.digest, ceoSeam: result.ceoSeam,
+          tasks: result.storedTasks });
       }
       if (path === '/api/operations/personal-record' && req.method === 'POST') {
         const body = await readBody(req); if (!body) return fail(res, 400, 'invalid_json');
