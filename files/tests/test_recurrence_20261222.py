@@ -193,7 +193,10 @@ class Recurrence20261222Test(unittest.TestCase):
         self.assertIn("minmax(0,1fr)", css)
         self.assertIn("code{overflow-wrap:anywhere}", css)
         self.assertIn("overflow-x:clip", css)
-        self.assertIn("html{scroll-behavior:smooth;overflow-x:clip}", css)
+        # Anchor landing must be immediate and visible. Smooth scrolling
+        # captured blank sections in phone and desktop proof.
+        self.assertIn("html{scroll-behavior:auto;overflow-x:clip}", css)
+        self.assertIn("scroll-margin-top:76px", css)
         self.assertIn(
             ".slips,.fixtures{grid-template-columns:1fr}", css)
         # 22 Dec 2026 all fixtures shape: a long unbroken fixture

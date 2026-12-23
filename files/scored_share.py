@@ -275,10 +275,10 @@ def _pct(share):
 def header_stat_html(census):
     """One statgrid cell for the board header."""
     if census.get("unavailable") is not None:
-        return ('<div class="stat"><b>n/a</b>Markets scored '
-                '(census unavailable)</div>')
-    return ('<div class="stat"><b>%s</b>Markets scored '
-            '(floor 95%%)</div>' % _pct(census.get("scored_share")))
+        return ('<div class="stat"><b>n/a</b>Markets checked '
+                '(count unavailable)</div>')
+    return ('<div class="stat"><b>%s</b>Markets checked '
+            '(target 95%%)</div>' % _pct(census.get("scored_share")))
 
 
 def _esc(text):
@@ -293,12 +293,12 @@ def header_note_html(census):
     residue table sits in a details block so the header stays short.
     """
     if census.get("unavailable") is not None:
-        return ('<p class="note"><b>Markets scored: census unavailable.</b> '
+        return ('<p class="note"><b>Markets checked: count unavailable.</b> '
                 '%s — the share is not printed rather than guessed.</p>'
                 % _esc(census["unavailable"]))
     share = census.get("scored_share")
-    flag = ('<b>BELOW the 95% floor.</b>' if census.get("below_floor")
-            else '<b>At or above the 95% floor.</b>')
+    flag = ('<b>Below the 95% target.</b>' if census.get("below_floor")
+            else '<b>At or above the 95% target.</b>')
     top = census.get("residue", [])[:8]
     top_txt = "; ".join("%s %d" % (r["market"] or "(unnamed)",
                                    r["logged_only"]) for r in top)
@@ -309,14 +309,14 @@ def header_note_html(census):
         for r in census.get("residue", []))
     table = ""
     if rows:
-        table = ('<details><summary>Logged-only residue by market '
+        table = ('<details><summary>Markets not checked, by market '
                  '(%d markets, %d lines)</summary>'
                  '<table><tr><th>Market</th><th>Offered</th>'
-                 '<th>Logged only</th></tr>%s</table></details>'
+                 '<th>Not checked</th></tr>%s</table></details>'
                  % (len(census.get("residue", [])),
                     census.get("markets_logged_only", 0), rows))
-    return ('<p class="note"><b>Markets scored: %d of %d (%s).</b> %s '
-            'Logged only: %d markets. Largest gaps: %s.</p>%s'
+    return ('<p class="note"><b>Markets checked: %d of %d (%s).</b> %s '
+            'Not checked: %d markets. Biggest gaps: %s.</p>%s'
             % (census.get("markets_scored", 0),
                census.get("markets_offered", 0), _pct(share), flag,
                census.get("markets_logged_only", 0),

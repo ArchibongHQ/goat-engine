@@ -1364,7 +1364,7 @@ def _fmt_injuries(event, home_uid=None, away_uid=None):
         inj = _data(event["stats"], "stats_season_injuries")
         if isinstance(inj, list):
             if not inj:
-                return "None listed in the gismo response"
+                return "None listed in the season data"
             if home_uid is None and away_uid is None:
                 return None
             ko = None
@@ -1573,7 +1573,7 @@ def _enrichment_rows(enrich, event):
                        + " · player markets not priced (explicit "
                          "non-goal, no player model)")
         rows.append((f"Avg-squad players — {side}", val,
-                     "sportradar gismo stats_team_averagesquad",
+                     "Season squad statistics",
                      ts_enr, val is not None))
 
     # Fun facts (gismo match_funfacts, distilled; capped at 3 sentences).
@@ -1585,7 +1585,7 @@ def _enrichment_rows(enrich, event):
             val += f" (+{len(facts) - 3} more)"
     else:
         val = None
-    rows.append(("Fun facts", val, "sportradar gismo match_funfacts",
+    rows.append(("Fun facts", val, "Season match facts",
                  ts_enr, val is not None))
 
     # Audit fixes 4-5 rows: book-probability cross-check, odds
@@ -1628,7 +1628,7 @@ def _enrichment_rows(enrich, event):
                                   p.get("red_cards"), p.get("matches"))
             for p in tc[:3] if isinstance(p, dict))
     rows.append(("Season card leaders", tc_val,
-                 "sportradar gismo stats_season_topcards", ts_enr,
+                 "Season card statistics", ts_enr,
                  tc_val is not None))
     sr = da.get("season_referees") or {}
     sr_val = None
@@ -1638,7 +1638,7 @@ def _enrichment_rows(enrich, event):
             sr_val += (" · match referee on roster: %s"
                        % ("yes" if sr["match_referee_in_roster"] else "no"))
     rows.append(("Season referee roster", sr_val,
-                 "sportradar gismo stats_season_referees (identity-only)",
+                 "Season referee record",
                  ts_enr, sr_val is not None))
 
     # Next-5 fixtures (congestion context, per side).
@@ -1655,7 +1655,7 @@ def _enrichment_rows(enrich, event):
                 parts.append(f"{d}: {m.get('home') or '?'} v {m.get('away') or '?'}")
             val = "; ".join(parts) if parts else None
         rows.append((f"Next 5 fixtures — {side}", val,
-                     "sportradar gismo stats_team_nextx", ts_enr, val is not None))
+                     "Season next matches", ts_enr, val is not None))
 
     # 1st-half corner markets (odds, from the event's own market list).
     fh = da.get("first_half_corner_markets") or []
@@ -1674,11 +1674,11 @@ def _enrichment_rows(enrich, event):
         val = "; ".join(parts) if parts else None
     ts_odds = ((event or {}).get("odds") or {}).get("retrieved_at") or "—"
     rows.append(("1st-half corner markets", val,
-                 "Bookie Nigeria (event endpoint)", ts_odds, val is not None))
+                 "Bookmaker event record", ts_odds, val is not None))
 
     # Combined expected corners + total-corners hit rates (last-5 rates).
     ngr = enr.get("non_goal_rates") or {}
-    ngr_src = ngr.get("source") or "sportradar gismo match_statistics (last 5)"
+    ngr_src = ngr.get("source") or "season match statistics, last 5 matches"
     ngr_ts = ngr.get("retrieved_at") or ts_enr
     for side, key in (("Home", "home"), ("Away", "away")):
         sd = ngr.get(key) or {}
@@ -1703,7 +1703,7 @@ def _enrichment_rows(enrich, event):
 
     # 15-min goal bands (timeline last-10, per side).
     gt = enr.get("goal_timing") or {}
-    gt_src = gt.get("source") or "sportradar gismo stats_match_timeline (last 10)"
+    gt_src = gt.get("source") or "Season match timeline, last 10 matches"
     gt_ts = gt.get("retrieved_at") or ts_enr
     bands = ["0-15", "16-30", "31-45+", "46-60", "61-75", "76-90+"]
     for side, key in (("Home", "home"), ("Away", "away")):
@@ -1765,9 +1765,9 @@ def _livescore_rows(enrich, event):
     g_txt = f"{gref['name']}" + (f" (id {gref['id']})" if gref.get("id") else "") if gref else "—"
     l_txt = f"{lref_name}" + (f" (id {lref_id})" if lref_id else "") if lref_name else "—"
     flag = _referee_agrees(gref, {"name": lref_name, "id": lref_id} if lref_name else None)
-    val = (f"gismo: {g_txt} · livescore: {l_txt} · {_agreement_txt(flag)}"
+    val = (f"Season record: {g_txt} · Live score record: {l_txt} · {_agreement_txt(flag)}"
            if (gref or lref_name) else None)
-    rows.append(("Referee (gismo vs livescore)", val, ls_src, ls_ts, val is not None))
+    rows.append(("Referee (season record and live score record)", val, ls_src, ls_ts, val is not None))
 
     # Stadium + capacity (livescore) vs the gismo venue row.
     st = (ls or {}).get("stadium") or {}
@@ -1783,9 +1783,9 @@ def _livescore_rows(enrich, event):
         gname = gstad.get("name")
         if gname:
             if gname == st_name:
-                val += " · agrees with gismo venue"
+                val += " · agrees with season venue record"
             else:
-                val += f" · DIFFERS from gismo: {gname}"
+                val += f" · Differs from season venue record: {gname}"
                 if gstad.get("capacity") is not None:
                     val += f" (capacity {gstad['capacity']})"
     rows.append(("Stadium (livescore)", val, ls_src, ls_ts, val is not None))
@@ -1878,31 +1878,31 @@ def raw_rows(event, verdict, msport, enrich=None):
             venue += f", {stadium['country']}"
         if stadium.get("capacity"):
             venue += f" (capacity {stadium['capacity']})"
-    add("Venue", venue, "gismo", ts_stats, bool(venue))
+    add("Venue", venue, "Season data", ts_stats, bool(venue))
 
     # League table
     for side, uid in (("Home", home_uid), ("Away", away_uid)):
         row = _table_row(event, uid)
         add(f"League table — {side} ({(event.get('home') or verdict.get('home') or '—') if side == 'Home' else (event.get('away') or verdict.get('away') or '—')})",
-            _fmt_table_row(row), "gismo: season tables", ts_stats, row is not None)
+            _fmt_table_row(row), "Season tables", ts_stats, row is not None)
         add(f"Goals home/away split — {side}",
-            _fmt_goals_split(row, side == "Home"), "gismo: season tables", ts_stats,
+            _fmt_goals_split(row, side == "Home"), "Season tables", ts_stats,
             _fmt_goals_split(row, side == "Home") is not None)
 
     # Form
     for side, key in (("Home", "home"), ("Away", "away")):
         f = _fmt_form(event, key)
-        add(f"Last-5 form — {side}", f, "gismo: match form", ts_stats, f is not None)
+        add(f"Last-5 form — {side}", f, "Season match form", ts_stats, f is not None)
 
     # H2H
     h = _fmt_h2h(event, home_uid, away_uid)
-    add("Head-to-head", h, "gismo: team versus recent", ts_stats, h is not None)
+    add("Head-to-head", h, "Season head to head record", ts_stats, h is not None)
 
     # Over/Under rates
     for side, uid in (("Home", home_uid), ("Away", away_uid)):
         s, n = _fmt_ou_rates(event, uid)
         add(f"Over/Under rates — {side}", (s + f" ({n})") if s and n else s,
-            "gismo: season over/under", ts_stats, s is not None)
+            "Season goals record", ts_stats, s is not None)
 
     # Both Halves measured rate (D-18, 10 Dec 2026): the rate behind a
     # Both Halves pick, counted from half-time scores; "Not publicly
@@ -1924,10 +1924,10 @@ def raw_rows(event, verdict, msport, enrich=None):
                 None, "half-time scores", ts_stats, False)
 
     # Top scorers / injuries
-    add("Top scorers (league)", _fmt_top_scorers(event), "gismo: season top goals", ts_stats,
+    add("Top scorers (league)", _fmt_top_scorers(event), "Season top scorers", ts_stats,
         _fmt_top_scorers(event) is not None)
     inj = _fmt_injuries(event, home_uid, away_uid)
-    add("Injuries / suspensions", inj, "gismo: season injuries", ts_stats, inj is not None)
+    add("Injuries / suspensions", inj, "Season injuries", ts_stats, inj is not None)
 
     # xG
     fm = ext.get("fotmob") or {}
@@ -1973,8 +1973,8 @@ def raw_rows(event, verdict, msport, enrich=None):
     add("FootyMetrics league rates", fval, "FootyMetrics", ts_stats, fval is not None)
 
     # Market inventory + MSport
-    add("Market inventory", f"{odds.get('market_count', '?')} markets offered on Bookie Nigeria",
-        "Bookie Nigeria (event endpoint)", ts_odds, True)
+    add("Market inventory", f"{odds.get('market_count', '?')} markets offered by the bookmaker",
+        "Bookmaker event record", ts_odds, True)
     if msport:
         m12 = msport.get("msport_1x2") or {}
         msel = msport.get("selected_market_price")
@@ -2042,7 +2042,7 @@ def inventory_rows(event, verdict):
 # ---------------------------------------------------------------- HTML
 CSS = """
 :root{--black:#05070a;--ink:#101722;--text:#101722;--muted:#5b6b7d;--sky:#2e96ff;--sky-dark:#0874d8;--sky-soft:#e8f4ff;--white:#fff;--card:#fff;--bg:#f4f8fc;--line:#dbe7f3;--border:#dbe7f3;--good:#087a45;--good-bg:#e7f7ee;--caution:#9a6200;--caution-bg:#fff4d6;--bad:#b42318;--bad-bg:#fdeceb;--accent:#0874d8;--accent-bg:#e8f4ff}
-*{box-sizing:border-box}html{scroll-behavior:smooth;overflow-x:clip}body{margin:0;overflow-x:clip;max-width:100vw;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+*{box-sizing:border-box}html{scroll-behavior:auto;overflow-x:clip}body{margin:0;overflow-x:clip;max-width:100vw;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
 a{color:var(--sky-dark)}button{font:inherit}main,.wrap{max-width:min(1180px,100vw);margin:0 auto;padding:0 20px 56px}
 .hero{background:radial-gradient(circle at 88% 12%,rgba(46,150,255,.55),transparent 34%),linear-gradient(135deg,#05070a,#07182b 62%,#0a2c4d);color:var(--white);overflow:hidden;position:relative}
 .hero:before{content:"";position:absolute;inset:auto -10% -55% 45%;height:320px;background:repeating-linear-gradient(115deg,rgba(255,255,255,.13) 0 2px,transparent 2px 18px);transform:rotate(-4deg);animation:drift 14s linear infinite}
@@ -2050,15 +2050,15 @@ a{color:var(--sky-dark)}button{font:inherit}main,.wrap{max-width:min(1180px,100v
 .hero-inner{max-width:1180px;margin:0 auto;padding:28px 20px 38px;position:relative}.topbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;gap:12px;font-weight:900}.mark{width:44px;height:44px;border-radius:14px;background:var(--white);color:var(--black);display:grid;place-items:center;font-size:28px;font-weight:950;position:relative;box-shadow:0 14px 34px rgba(46,150,255,.35)}.mark:after{content:"";width:10px;height:10px;border-radius:50%;background:var(--sky);position:absolute;right:7px;bottom:7px;animation:pulse 1.8s ease-in-out infinite}@keyframes pulse{50%{transform:scale(1.45);opacity:.65}}
 .pause{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.1);color:var(--white);border-radius:999px;padding:10px 16px;min-height:44px;cursor:pointer;font-weight:800}.hero h1{font-size:clamp(38px,7vw,76px);line-height:.98;margin:34px 0 14px;max-width:860px;letter-spacing:-.04em}.hero p{max-width:780px;color:#d8ecff;font-size:clamp(17px,2.4vw,21px)}.hero-meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}.pill{border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.09);border-radius:999px;padding:8px 13px;font-weight:750}
 nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}nav .nav-inner{max-width:1180px;margin:0 auto;padding:10px 20px;display:flex;gap:8px;overflow-x:auto}nav a{white-space:nowrap;text-decoration:none;font-weight:850;color:var(--ink);padding:9px 13px;border-radius:999px}nav a:hover{background:var(--sky-soft)}
-section{margin-top:38px}h2{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.03em;margin:0 0 8px}h3{font-size:20px;margin:22px 0 8px}.lede,.sub{color:var(--muted);max-width:800px}.card,.tile,.panel,.slip,.fixture{background:var(--white);border:1px solid var(--line);border-radius:22px;box-shadow:0 12px 34px rgba(7,24,43,.07);padding:20px;margin:12px 0}
-.badge{display:inline-flex;align-items:center;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:900;letter-spacing:.02em;text-transform:uppercase}.badge.pick,.badge.pass{background:var(--good-bg);color:var(--good)}.badge.nobet,.badge.bad{background:var(--bad-bg);color:var(--bad)}.badge.flag,.badge.sky{background:var(--sky-soft);color:var(--sky-dark)}.badge.warn{background:var(--caution-bg);color:var(--caution)}
-.statgrid,.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:12px 0}.stat,.tile{padding:20px;position:relative;overflow:hidden}.stat b,.tile b{display:block;font-size:36px;line-height:1;letter-spacing:-.04em}.tile span{color:var(--muted);font-weight:750}.tile small{display:block;color:var(--muted);margin-top:8px}.tile:after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgba(46,150,255,.14),transparent 62%);transform:translateX(-120%);animation:sheen 5s ease-in-out infinite}@keyframes sheen{45%,100%{transform:translateX(120%)}}
-table{width:100%;max-width:100%;border-collapse:collapse;font-size:14px;display:block;overflow-x:auto}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}code{overflow-wrap:anywhere}p,li,a,span,div{overflow-wrap:anywhere}ul{overflow-wrap:anywhere;word-break:break-word}nav{overflow:hidden}nav .nav-inner{max-width:100%}.card,.tile,.panel,.slip,.fixture,.stat,.metric,.fact{min-width:0}img,svg{max-width:100%}th{background:var(--sky-soft)}tr.sel td{background:var(--good-bg);font-weight:600}.num{font-variant-numeric:tabular-nums}.pos{color:var(--good);font-weight:700}.neg{color:var(--bad);font-weight:700}
+section{margin-top:38px;scroll-margin-top:76px}h2[id],h3[id]{scroll-margin-top:76px}h2{font-size:clamp(28px,4vw,42px);line-height:1.08;letter-spacing:-.03em;margin:0 0 8px}h3{font-size:20px;margin:22px 0 8px}.lede,.sub{color:var(--muted);max-width:800px}.card,.tile,.panel,.slip,.fixture{background:var(--white);border:1px solid var(--line);border-radius:22px;box-shadow:0 12px 34px rgba(7,24,43,.07);padding:20px;margin:12px 0}
+.badge{display:inline-flex;align-items:center;white-space:nowrap;flex:0 0 auto;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:900;letter-spacing:.02em;text-transform:uppercase}.badge.pick,.badge.pass{background:var(--good-bg);color:var(--good)}.badge.nobet,.badge.bad{background:var(--bad-bg);color:var(--bad)}.badge.flag,.badge.sky{background:var(--sky-soft);color:var(--sky-dark)}.badge.warn{background:var(--caution-bg);color:var(--caution)}
+.statgrid,.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:12px 0}.stat,.tile{padding:20px;position:relative;overflow:hidden}.stat b,.tile b{display:block;font-size:36px;line-height:1;letter-spacing:-.04em}.tile span{color:var(--muted);font-weight:750}.tile small{display:block;color:var(--muted);margin-top:8px}
+table{width:100%;max-width:100%;border-collapse:collapse;font-size:14px;display:block;overflow-x:auto}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}td:first-child,th:first-child{white-space:normal;min-width:170px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}code{overflow-wrap:anywhere}p,li,a,span,div{overflow-wrap:anywhere}ul{overflow-wrap:anywhere;word-break:break-word}nav{overflow:hidden}nav .nav-inner{max-width:100%}.card,.tile,.panel,.slip,.fixture,.stat,.metric,.fact{min-width:0}img,svg{max-width:100%}th{background:var(--sky-soft)}tr.sel td{background:var(--good-bg);font-weight:600}.num{font-variant-numeric:tabular-nums}.pos{color:var(--good);font-weight:700}.neg{color:var(--bad);font-weight:700}
 details{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}details summary{cursor:pointer;font-weight:900;color:var(--sky-dark);min-height:32px}details table{margin-top:6px}
 .slips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.slip{display:flex;flex-direction:column;gap:14px;margin:0}.slip h3,.fixture h3{margin:0;line-height:1.2}.slip-top{display:flex;justify-content:space-between;gap:12px;align-items:start}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.metric{background:#f4f8fc;border-radius:14px;padding:10px}.metric b{display:block;font-size:19px}.metric span{color:var(--muted);font-size:12px;font-weight:800;text-transform:uppercase}
-.code{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--black);color:var(--white);border-radius:16px;padding:13px 15px;overflow-wrap:anywhere}.code a{color:var(--white);font-weight:900}.copy{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.12);color:var(--white);border-radius:999px;padding:8px 12px;min-height:40px;cursor:pointer;font-weight:850}.empty{background:#fff8e6;border:1px solid #f2d492;color:#6b4a00;border-radius:16px;padding:13px 15px;font-weight:750}
+.code{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:12px;background:var(--black);color:var(--white);border-radius:16px;padding:13px 15px;overflow-wrap:anywhere}.code a{color:var(--white);font-weight:900}.code>div:last-child{display:flex;flex-wrap:wrap;gap:8px}.copy{white-space:nowrap;flex:0 0 auto;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.12);color:var(--white);border-radius:999px;padding:8px 12px;min-height:40px;cursor:pointer;font-weight:850}.empty{background:#fff8e6;border:1px solid #f2d492;color:#6b4a00;border-radius:16px;padding:13px 15px;font-weight:750}
 .fixtures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.fixture{margin:0}.fixture-head{display:flex;justify-content:space-between;gap:14px;align-items:start}.fixture-head .teams{font-weight:850;font-size:20px;line-height:1.2}.meta{color:var(--muted);font-size:14px;font-weight:650}.final{background:linear-gradient(135deg,var(--sky-soft),#fff);border:1px solid #bcdcff;border-radius:18px;padding:16px;margin:16px 0}.final small{display:block;color:var(--sky-dark);font-weight:950;text-transform:uppercase;letter-spacing:.06em}.final strong{display:block;font-size:21px;line-height:1.3;margin:4px 0}.market-line{font-size:16px;margin:8px 0}.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.fact{background:#f4f8fc;border-radius:14px;padding:10px}.fact b{display:block}.fact span{color:var(--muted);font-size:12px;font-weight:800;text-transform:uppercase}.rationale{margin:8px 0}.note{background:var(--caution-bg);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:10px 0}.warn{background:var(--bad-bg);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:10px 0}.verifier{margin:10px 0;padding:10px 12px;border:1px dashed var(--line);border-radius:14px;font-size:13px;color:var(--muted)}.verifier p{margin:4px 0}.verifier .verifier-title{font-weight:800;color:var(--ink)}
-.reveal{animation:rise .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*55ms)}@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}body.paused *,body.paused *:before,body.paused *:after{animation-play-state:paused!important}.offscreen{animation-play-state:paused!important}footer{color:var(--muted);margin-top:44px;border-top:1px solid var(--line);padding-top:20px}
+.reveal{animation:rise .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*55ms)}@keyframes rise{from{transform:translateY(8px)}to{transform:none}}body.paused *,body.paused *:before,body.paused *:after{animation-play-state:paused!important}.offscreen{animation-play-state:paused!important}footer{color:var(--muted);margin-top:44px;border-top:1px solid var(--line);padding-top:20px}
 @media(max-width:900px){.statgrid,.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.slips,.fixtures{grid-template-columns:1fr}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){main,.wrap{padding:0 14px 44px}.metrics,.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.card,.tile,.panel,.slip,.fixture{padding:14px}table{font-size:12px}.hero-inner{padding:22px 14px 32px}.statgrid,.tiles{gap:10px}.stat,.tile{padding:16px}.stat b,.tile b{font-size:30px}.code{align-items:flex-start;flex-direction:column}.topbar{align-items:flex-start}.pause{padding:9px 12px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
@@ -2289,7 +2289,7 @@ def slip_note_html(note):
 
 
 def slip_table(slips, codes, display=None, booked_names=None,
-               verdicts=None):
+               verdicts=None, booked_entries=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -2303,13 +2303,20 @@ def slip_table(slips, codes, display=None, booked_names=None,
     codes_missing = codes is None
     byid = {v.get("eventId"): v for v in verdicts or []
             if isinstance(v, dict)}
+    booked_by_category = {
+        entry.get("category"): entry for entry in booked_entries or []
+        if isinstance(entry, dict) and entry.get("category")
+        and entry.get("code")}
     for i, s in enumerate(slips, 1):
         code = ""
         if codes:
             # D-21: resolve across the three codes-map keyings
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
-            code = _slip_code(codes, s, display) or codes.get(str(i)) or ""
+            _booked_entry = booked_by_category.get(s.get("category")) or {}
+            code = (_booked_entry.get("code")
+                    if s.get("category") != "singles_basket" else "")
+            code = code or _slip_code(codes, s, display) or codes.get(str(i)) or ""
             if s.get("category") == "singles_basket":
                 _numbered = []
                 for _k in sorted(codes):
@@ -2344,48 +2351,40 @@ def slip_table(slips, codes, display=None, booked_names=None,
             # honesty check and misleads the reader.
             code_cell = booking_links.codes_html(code)
         elif len(s["legs"]) == 0:
-            code_cell = ("<i>No code — %s</i>" % esc(s["empty_reason"])
-                         if s.get("empty_reason") else
-                         "<i>No code — no selections in this category</i>")
+            code_cell = "<i>%s</i>" % esc(
+                board_presentation.plain_empty_reason(
+                    s.get("empty_reason"), s.get("category"),
+                    s.get("name")))
         else:
             code_cell = ("<i>Code not yet booked — this table updates once "
                          "booking completes.</i>")
-        note = ""
+        # Slip checks stay plain. Raw builder notes, joint maths and
+        # overlap diagnostics remain in source data and Checks, not
+        # scattered through every slip card in internal language.
+        note_lines = []
         if below:
-            note = " <span class='neg'>Below the 1% publication threshold — listed for the record.</span>"
-        if _p2 is not None:
-            # Audit live (14 Dec 2026): joint honesty prints on every
-            # slip row. When slips.json carries none (older build,
-            # booked/regen path), compute it live from the legs here
-            # instead of silently omitting the honest joint rate.
-            _joint = s.get("joint_honesty")
-            if (not _joint or _joint.get("naive_joint") is None) \
-                    and s.get("legs"):
-                try:
-                    import audit_live_wiring as _alw
-                    _joint = _alw.joint_for_slip(
-                        s.get("category") or s.get("name"), s["legs"],
-                        combined_odds=s.get("combined_odds"))
-                except Exception:
-                    _joint = s.get("joint_honesty")
-            for _line in (_p2.joint_line(_joint),
-                          _p2.overlap_line(s.get("overlap"))
-                          if s.get("category") in ("goal_rush",
-                                                   "three_odds") else ""):
-                if _line and _line not in (s["note"] or ""):
-                    note += f"<br><span class='meta'>{esc(_line)}</span>"
-        if s.get("metrics_line"):
-            note += (f"<br><span class='meta'>"
-                     f"{esc(s['metrics_line'])}</span>")
-        # D1/D2: provisional explanation and trial label print on
-        # the row itself, even when the config note is stale.
-        for _label in board_presentation.slip_label_lines(
-                s.get("category"), s.get("name"),
-                existing=(s.get("note") or "") + " "
-                + (s.get("metrics_line") or "")):
-            note += f"<br><span class='meta'>{esc(_label)}</span>"
-        if s["note"]:
-            note += slip_note_html(s["note"])
+            note_lines.append(
+                "High risk ticket. Estimated chance is below 1%, "
+                "so it is listed for the record.")
+        labels = board_presentation.slip_label_lines(
+            s.get("category"), s.get("name"))
+        if any(label.startswith("Slip Score") for label in labels):
+            note_lines.append(
+                "Slip Score is still being measured. Its ranking "
+                "is not proven yet.")
+        if any(label.startswith("Trial slip") for label in labels):
+            note_lines.append(
+                "Trial slip still being measured, not approved "
+                "permanent.")
+        raw_note = str(s.get("note") or "").strip()
+        if (raw_note and len(raw_note) <= 220
+                and not board_presentation.presentation_violations(raw_note)
+                and "trial slip" not in raw_note.lower()
+                and "slip score" not in raw_note.lower()):
+            note_lines.append(raw_note)
+        note = "".join(
+            "<br><span class='meta'>%s</span>" % esc(line)
+            for line in note_lines)
         leg_list = ""
         if s["leg_summaries"]:
             # B2: a family slip leg that differs from the board pick
@@ -2414,14 +2413,39 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 items += "".join(
                     f"<li>{esc(x)}</li>"
                     for x in s["leg_summaries"][len(s.get("legs") or []):])
-            leg_list = (f"<details><summary>Legs ({len(s['legs'])})</summary>"
+            _entry = booked_by_category.get(s.get("category")) or {}
+            _booked_n = _entry.get("booked_legs") or _entry.get("legs")
+            _legs_label = ("Legs (%d intended, %d booked)"
+                           % (len(s["legs"]), _booked_n)
+                           if isinstance(_booked_n, int)
+                           and _booked_n != len(s["legs"])
+                           else "Legs (%d)" % len(s["legs"]))
+            leg_list = (f"<details><summary>{_legs_label}</summary>"
                         f"<ol>{items}</ol></details>")
         # F-351: heading is the BOOKED (achieved-odds) name when
         # booking renamed the slip -- never the target name over a
         # sub-band slip ("1000 odds" over 462.66 booked).
-        heading = board_presentation.slip_display_name(
-            s.get("category"),
-            (booked_names or {}).get(s.get("category")) or s["name"])
+        booked_entry = booked_by_category.get(s.get("category")) or {}
+        booked_legs = booked_entry.get("booked_legs")
+        if not isinstance(booked_legs, int) or isinstance(booked_legs, bool):
+            booked_legs = booked_entry.get("legs")
+        if not isinstance(booked_legs, int) or isinstance(booked_legs, bool):
+            booked_legs = len(s["legs"])
+        booked_odds = (booked_entry.get("achieved_odds")
+                       or booked_entry.get("combined_odds")
+                       or booked_entry.get("recorded_total_odds")
+                       or s.get("combined_odds"))
+        heading = board_presentation.plain_slip_heading(
+            board_presentation.slip_display_name(
+                s.get("category"),
+                booked_entry.get("display_name")
+                or (booked_names or {}).get(s.get("category"))
+                or s["name"]),
+            legs=booked_legs, odds=booked_odds)
+        if heading.startswith("Short today:"):
+            note += ("<br><span class='meta'>%s</span>" % esc(
+                board_presentation.plain_shortfall_line(
+                    booked_entry.get("shortfall") or "short")))
         copy_buttons = "".join(
             "<button class='copy' type='button' data-copy='%s'>"
             "Copy code</button>" % esc(part)
@@ -2432,30 +2456,66 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "<div class='empty'>%s</div>" % code_cell)
         status = "Booked" if code else (
             "Empty" if not s["legs"] else "Code pending")
-        rows.append(
+        code_parts = booking_links.split_codes(code)
+        metric_count = len(code_parts) if (
+            s.get("category") == "singles_basket" and code_parts) else booked_legs
+        metric_label = ("Separate codes" if (
+            s.get("category") == "singles_basket" and code_parts) else "Legs")
+        if s.get("category") == "singles_basket" and code_parts and len(code_parts) != len(s["legs"]):
+            note += ("<br><span class='meta'>%d separate codes are "
+                     "listed. The slip record held %d intended "
+                     "singles, so the count above matches the codes "
+                     "you can load.</span>" % (len(code_parts), len(s["legs"])))
+        card = (
             f"<article class='slip reveal' style='--i:{(i - 1) % 9}'>"
-            f"<div class='slip-top'><h3>{i}. {esc(heading)}</h3>"
+            f"<div class='slip-top'><h3>{esc(heading)}</h3>"
             f"<span class='badge {'sky' if code else 'warn'}'>"
             f"{status}</span></div>"
-            f"<div class='metrics'>"
-            f"<div class='metric'><b>{len(s['legs'])}</b>"
-            f"<span>Legs</span></div>"
-            f"<div class='metric'><b>{fmt_combined(s['combined_odds'])}</b>"
-            f"<span>Combined odds</span></div>"
-            f"<div class='metric'><b>{hit}</b>"
-            f"<span>Estimated hit rate</span></div></div>"
-            f"{code_panel}"
-            + (f"<div class='meta'>{note}</div>" if note else "")
+            + ("" if status == "Empty" else
+               f"<div class='metrics'>"
+               f"<div class='metric'><b>{metric_count}</b>"
+               f"<span>{metric_label}</span></div>")
+            + (f"<div class='metric'><b>1</b>"
+               f"<span>Leg in each code</span></div>"
+               f"<div class='metric'><b>{len(code_parts)}</b>"
+               f"<span>Codes listed</span></div></div>"
+               if s.get("category") == "singles_basket" and code_parts else
+               "" if status == "Empty" else
+               f"<div class='metric'><b>{fmt_combined(booked_odds)}</b>"
+               f"<span>Combined odds</span></div>"
+               f"<div class='metric'><b>{hit}</b>"
+               f"<span>Estimated hit rate</span></div></div>")
+            + f"{code_panel}"
+            + (f"<details><summary>Slip checks</summary>"
+               f"<div class='meta'>{note}</div></details>" if note else "")
             + leg_list + "</article>")
-    head = ("<p><b>SportyBet codes only — no stake is placed by this "
-            "report.</b> Each code carries its SportyBet load link. "
-            "Odds are acquisition-time Bookie Nigeria prices (~00:40 WAT); booking re-reads live odds "
-            "and books at whatever live odds for the chosen market; a leg is dropped only if its market "
-            "is no longer offered or its kickoff is inside 30 minutes.</p>")
+        rows.append((
+            board_presentation.slip_order_key(
+                s.get("category"), heading, has_code=bool(code),
+                is_empty=not code and not s["legs"]),
+            status, card))
+    head = ("<p><b>Booked slips come first.</b> Each code has a "
+            "SportyBet load link beside it. No stake is placed by "
+            "this report. Slips with no code are grouped after the "
+            "booked slips, with one plain reason each. Booking "
+            "re-reads live odds for the chosen market. A leg is "
+            "dropped only if its market is no longer offered or "
+            "its kickoff is inside 30 minutes.</p>")
     if codes_missing:
         head += ("<p class='note'>Booking codes are being generated now and will be added to this "
                  "table once booking completes. No code is shown here yet — none has been invented.</p>")
-    return head + "<div class='slips'>" + "".join(rows) + "</div>"
+    rows.sort(key=lambda item: item[0])
+    groups = []
+    for title, statuses in (
+            ("Booked slips", ("Booked",)),
+            ("Code pending", ("Code pending",)),
+            ("No code today", ("Empty",))):
+        cards = [card for _key, status, card in rows if status in statuses]
+        if cards:
+            groups.append(
+                "<h3>%s (%d)</h3><div class='slips'>%s</div>"
+                % (title, len(cards), "".join(cards)))
+    return head + "".join(groups)
 
 
 # ------------------------------------------------- report honesty (A3 etc)
@@ -2693,74 +2753,69 @@ def _pick_row(i, v):
 
 
 def dashboard_honesty_html(verdicts, now=None):
-    """EV headline, edge-vs-EV line, Strongest 5, Best value, Top 10.
-    All from headline_pool, so the header cannot crown a pick the
-    slips exclude."""
+    """Plain strongest and value summary for the main reading path.
+
+    The detailed exclusion audit stays in Checks. Here the reader
+    sees only how many picks passed every headline check, the
+    strongest picks that actually qualify, and the best value pick.
+    Headings always carry the true count.
+    """
     sels = [v for v in verdicts or []
             if isinstance(v, dict) and v.get("verdict") == "SELECTION"]
     h = headline_picks(sels, now)
     ev_pos = sum(1 for v in sels if (_ev_pts(v) or 0) > 0)
-    edge_pos = sum(1 for v in sels
-                   if (_num_or_none(v.get("value_edge")) or 0) > 0)
-    both = sum(1 for v in sels if (_ev_pts(v) or 0) > 0
-               and (_num_or_none(v.get("value_edge")) or 0) > 0)
-    ex = h["excluded"]
     parts = [
-        f"<p><b>EV-positive picks: {ev_pos} of {len(sels)}</b> "
-        f"selections. Positive value edge: {edge_pos} of {len(sels)}; "
-        f"only {both} of those are also EV-positive. Edge is the gap "
-        f"to the de-vigged fair price; EV is what the price pays. "
-        f"A positive edge with negative EV still loses on average: "
-        f"edge is not profit.</p>",
-        f"<p class='meta'>Headlines below use the headline pool "
-        f"with positive gate proof, a stricter subset of the "
-        f"slip-eligible clean pool ({len(h['pool'])} of {len(sels)} "
-        f"selections; excluded from headlines: {ex['thin']} thin, "
-        f"{ex['not_supported']} audit NOT_SUPPORTED, "
-        f"{ex['slip_ineligible']} slip-ineligible, "
-        f"{ex['no_gate_proof']} watchlist with no positive gate "
-        f"proof). Thin picks are speculative, not suitable for "
-        f"slips.</p>",
-        "<p class='meta'>Headline pool: "
-        + esc(", ".join("%s v %s" % (v.get("home"), v.get("away"))
-                        for v in h["pool"]) or "none")
-        + ".</p>",
+        "<p><b>Picks priced better than fair value: %d of %d.</b> "
+        "Fair value means the price that matches the estimated "
+        "chance. A better price can still lose. It only means the "
+        "price pays more than the estimated chance requires.</p>"
+        % (ev_pos, len(sels)),
+        "<p class='meta'>Only %d of %d selections passed every "
+        "headline check. The rest stay in the fixture cards with "
+        "their reason. Thin data picks are not used in slips.</p>"
+        % (len(h["pool"]), len(sels)),
     ]
     bv = h["best_value"]
     if bv is not None:
         parts.append(
-            f"<p><b>Best value (by EV):</b> {esc(bv.get('home'))} v "
-            f"{esc(bv.get('away'))}, {esc(bv.get('market'))} "
-            f"{esc(bv.get('outcome'))} @ {fmt_odds(bv.get('odds'))}, "
-            f"confidence {bv.get('confidence')}%, edge "
-            f"{fmt_edge(bv.get('value_edge'))}, EV "
-            f"{fmt_edge(_ev_pts(bv))} points per 100 staked, "
-            f"lower-bound EV {fmt_edge(_lb_ev_pts(bv))}.</p>")
+            "<p><b>Best value pick:</b> %s v %s, %s %s at %s odds, "
+            "estimated chance %s%%. Value margin %s points per 100 "
+            "staked. Cautious value margin %s.</p>"
+            % (esc(bv.get("home")), esc(bv.get("away")),
+               esc(bv.get("market")), esc(bv.get("outcome")),
+               fmt_odds(bv.get("odds")), esc(bv.get("confidence")),
+               fmt_edge(_ev_pts(bv)), fmt_edge(_lb_ev_pts(bv))))
     else:
-        parts.append("<p><b>Best value:</b> none (no EV recorded on "
-                     "the headline pool).</p>")
-    head = ("<table><tr><th>Fixture</th><th>Market</th><th>Odds</th>"
-            "<th>Conf.</th><th>Edge</th><th>EV</th>"
-            "<th>Lower-bound EV</th></tr>")
-    s5 = h["strongest"]
-    if s5:
-        combined = math.prod(float(v["odds"]) for v in s5
+        parts.append("<p><b>Best value pick:</b> none qualified.</p>")
+    head = ("<table><tr><th>Fixture</th><th>Pick</th><th>Odds</th>"
+            "<th>Estimated chance</th><th>Price margin</th>"
+            "<th>Value margin</th><th>Cautious value margin</th></tr>")
+    strongest = h["strongest"]
+    parts.append("<h3>%s</h3>" % esc(
+        board_presentation.strongest_heading(len(strongest))))
+    if strongest:
+        combined = math.prod(float(v["odds"]) for v in strongest
                              if _num_or_none(v.get("odds")))
-        hit = math.prod(float(v["confidence"]) / 100 for v in s5
+        hit = math.prod(float(v["confidence"]) / 100 for v in strongest
                         if _num_or_none(v.get("confidence")) is not None)
         parts.append(
-            f"<p><b>Strongest 5</b> (headline pool, by confidence; "
-            f"combined odds {fmt_combined(combined)}, est. hit rate "
-            f"{fmt_hitrate(hit)}):</p>" + head
-            + "".join(_pick_row(i, v) for i, v in enumerate(s5, 1))
+            "<p class='meta'>Ranked by estimated chance. Together "
+            "they make %s odds, with an estimated chance of %s that "
+            "all of them win.</p>" % (fmt_combined(combined),
+                                      fmt_hitrate(hit)))
+        parts.append(head + "".join(
+            _pick_row(i, v) for i, v in enumerate(strongest, 1))
             + "</table>")
+    else:
+        parts.append("<p>No pick passed every headline check.</p>")
     if h["top10"]:
         parts.append(
-            "<p><b>Top 10</b> (headline pool, by value edge; EV and "
-            "lower-bound EV beside it, so a high edge at a short "
-            "price cannot hide a negative EV):</p>" + head
-            + "".join(_pick_row(i, v)
-                      for i, v in enumerate(h["top10"], 1))
+            "<h3>Best value picks (%d)</h3>" % len(h["top10"])
+            + "<p class='meta'>Ranked by price margin. The value "
+              "margin sits beside it, so a short price cannot hide "
+              "poor value.</p>"
+            + head + "".join(
+                _pick_row(i, v) for i, v in enumerate(h["top10"], 1))
             + "</table>")
     return "\n".join(parts)
 
@@ -2802,7 +2857,7 @@ def future_selections_index_html(verdicts, now, anchor_by_id=None):
             "%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>"
             % (esc(kickoff_short(
                 {"kickoff_wat": row.get("kickoff_wat") or ""})), label,
-               esc(row.get("league")), esc(row.get("eventId")),
+               esc(row.get("league")), "",
                esc(selection.strip()), esc(fmt_odds(row.get("odds"))),
                esc(row.get("confidence"))))
     parts.append("</table>")
@@ -2892,24 +2947,24 @@ def coverage_manifest_text(m):
     if m.get("markets_offered"):
         floor = m.get("scored_floor")
         parts.append(
-            f"Markets scored {m['markets_scored']:,} of "
+            f"Markets checked {m['markets_scored']:,} of "
             f"{m['markets_offered']:,} markets offered "
-            f"(markets scored / markets offered = "
+            f"(checked share = "
             f"{m['scored_share'] * 100:.1f}%"
-            + (f", floor {floor * 100:.0f}%" if floor else "")
+            + (f", target {floor * 100:.0f}%" if floor else "")
             + ")")
     else:
-        parts.append("Markets scored: census unavailable, share not "
+        parts.append("Markets checked: count unavailable, share not "
                      "printed rather than guessed")
     parts.append("odds + market inventory "
                  + _share_text(m.get("odds_present_share"),
                                m["fixtures"]))
     parts.append("stats " + _share_text(m.get("stats_present_share"),
                                         m["fixtures"]))
-    parts.append("xG " + _share_text(m.get("xg_share"), m["fixtures"]))
+    parts.append("expected goals data " + _share_text(m.get("xg_share"), m["fixtures"]))
     parts.append("weather " + _share_text(m.get("weather_share"),
                                           m["fixtures"]))
-    parts.append("Elo " + _share_text(m.get("elo_share"), m["fixtures"]))
+    parts.append("team strength ratings " + _share_text(m.get("elo_share"), m["fixtures"]))
     if m.get("leagues_total"):
         parts.append(f"{m['leagues_total']} leagues")
     fails = m.get("per_source_failures") or {}
@@ -3072,38 +3127,40 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
     if v["eventId"] == ARNETT_ID:
         flags.append("<span class='badge flag'>Kicked off before delivery — record only, not in any slip</span>")
     if SRL_MARKER in (v.get("home") or "") or SRL_MARKER in (v.get("away") or ""):
-        flags.append("<span class='badge bad'>Simulated fixture (SRL): no bet</span>")
+        flags.append("<span class='badge bad'>Simulated fixture: no bet</span>")
     if v["verdict"] == "SELECTION" and _is_thin(v):
-        flags.append("<span class='badge flag'>thin data: speculative, "
-                     "not suitable for slips</span>")
+        flags.append("<span class='badge flag'>Thin data: analysis only, not for slips</span>")
     if v.get("flag_for_oddsportal"):
-        flags.append("<span class='badge flag'>Flagged for odds comparison (|edge| &gt; 10)</span>")
+        flags.append("<span class='badge flag'>Price margin is unusually large</span>")
     flag_html = " ".join(flags)
     if flag_html:
         flag_html = f"<div style='margin:6px 0'>{flag_html}</div>"
 
-    # The market line is card_text verbatim, so structured board
-    # data copies the exact printed line.
-    final_text = board_presentation.card_text(v, now)
+    # First view stays short. The full plain number line is kept
+    # in audit detail and structured board data, not repeated in
+    # bold above the same fact tiles.
+    final_text = board_presentation.card_headline(v, now)
     body = ""
+    audit_body = ("<p class='meta'><b>Pick numbers:</b> %s</p>"
+                  % esc(board_presentation.card_text(v, now)))
     if v["verdict"] != "NO_BET":
         if True:
             _diag = board_presentation.raw_edge_diagnostic(v)
             if _diag:
-                body += f"<p class='meta'>{esc(_diag)}</p>"
+                audit_body += f"<p class='meta'>{esc(_diag)}</p>"
             _age = board_presentation.leg_odds_age(v, now or datetime.now(timezone.utc))
-            body += f"<p class='meta'>{esc(_age['text'])}.</p>"
+            audit_body += f"<p class='meta'>{esc(_age['text'])}.</p>"
             _cov = board_presentation.coverage_vector(
                 v, now or datetime.now(timezone.utc),
                 enrich=enrich, event=event)
-            body += f"<p class='meta'>{esc(_cov['text'])}</p>"
+            audit_body += f"<p class='meta'>{esc(_cov['text'])}</p>"
             _watch = board_presentation.watchlist_reason(v, now)
             if _watch:
-                body += (f"<p class='meta'>Watchlist reason: "
+                audit_body += (f"<p class='meta'>Watchlist reason: "
                          f"{esc(_watch)}.</p>")
             _conflict = board_presentation.story_conflict_line(v)
             if _conflict:
-                body += f"<p class='meta'>{esc(_conflict)}</p>"
+                audit_body += f"<p class='meta'>{esc(_conflict)}</p>"
     # D-18 (10 Dec 2026): a Both Halves pick prints its measured rate
     # with its sample sizes — the rate is the pick's evidence, counted
     # from half-time scores, never a Poisson total. When the rate is
@@ -3128,22 +3185,34 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
             _xg_label = _p2.xg_fallback_label(v)
         if not _xg_label:
             _kind = str(v.get("xg_kind") or "none").lower()
-            _xg_label = ("xG real (source %s)" % (
+            _xg_label = ("Expected goals data: measured (source %s)" % (
                 v.get("xg_source") or "Not publicly available")
                 if _kind == "real" else
-                "xG fallback: no engine xG input "
-                "(Not publicly available)")
-        if _xg_missing(v) and "goals-only" not in _xg_label:
-            _xg_label = "goals-only: " + _xg_label
-        body += (f"<p class='meta'><span class='badge flag'>"
+                "Expected goals data: Not publicly available")
+        if _xg_missing(v):
+            _xg_label = ("Expected goals data: Not publicly "
+                         "available. Goals data only.")
+        else:
+            _xg_label = str(_xg_label).replace(
+                "xG", "expected goals data")
+        audit_body += (f"<p class='meta'><span class='badge flag'>"
                  f"{esc(_xg_label)}</span></p>")
-        body += _membership_html(v, membership)
+        audit_body += _membership_html(v, membership)
+    rationale = board_presentation.scrub_rationale(
+        v.get('rationale', ''))
+    body += "<h4>Plain reason</h4>"
     body += ("<p class='rationale'>%s</p>" % esc(
-        board_presentation.scrub_rationale(v.get('rationale', ''))))
+        rationale or "No plain reason was recorded for this pick."))
     body += render_story_line(story)
+    body += "<h4>Data limits</h4>"
+    body += ("<p class='meta'>Missing data is named as Not "
+             "publicly available. It is never invented.</p>")
+    body += "<h4>Audit detail</h4>" + audit_body
     body += render_two_picks(v)
     body += render_goal_verifier(v)
     body += render_llm_check_line(v)
+    body += ("<p class='meta'>Fixture record: %s</p>"
+             % esc(v.get("eventId") or "Not publicly available"))
 
     # Raw data dropdown
     rows = raw_rows(event, v, msport, enrich=enrich)
@@ -3158,7 +3227,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
     # Market inventory dropdown
     inv = inventory_rows(event, v)
     sel_count = sum(1 for r in inv if r[3])
-    ihtml = [f"<p class='meta'>{len(inv)} markets offered on Bookie Nigeria. "
+    ihtml = [f"<p class='meta'>{len(inv)} markets offered for this fixture. "
              f"The highlighted row is the selected market. The other markets were not chosen because "
              f"none of them fit this fixture's story as well as the selected market at the available price.</p>"
              "<table><tr><th>Market</th><th>Line</th><th>Outcomes &amp; odds</th></tr>"]
@@ -3176,27 +3245,28 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
                        and not isinstance(confidence, bool)
                        else "Not publicly available")
     ev_value = _ev_pts(v)
-    ev_text = ("Value edge %s" % fmt_edge(v.get("value_edge"))
+    ev_text = ("Price margin %s" % fmt_edge(v.get("value_edge"))
                if v.get("value_edge") is not None
                else "Not publicly available")
     return (
         f"<article class='fixture reveal' style='--i:{(n - 1) % 9}' "
         f"id='f{n}'><div class='fixture-head'>"
         f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
-        f"<span class='badge {badge}'>{esc(pick_label)}</span></div>"
+        f"<span class='badge {badge}'>{esc({'Slip-eligible': 'Can be used in slips', 'Analysis pick (watchlist)': 'Analysis only'}.get(pick_label, pick_label))}</span></div>"
         f"<div class='meta'>{esc(v['league'])} · Kickoff "
-        f"{esc(kickoff_short(v))} WAT · {esc(v['eventId'])}</div>"
+        f"{esc(kickoff_short(v))} WAT</div>"
         f"{flag_html}"
         f"<div class='final'><small>Final pick</small>"
         f"<strong>{esc(final_text)}</strong></div>"
         f"<div class='facts'>"
         f"<div class='fact'><b>{esc(confidence_text)}</b>"
-        f"<span>Interim chance</span></div>"
+        f"<span>Estimated chance</span></div>"
         f"<div class='fact'><b>{esc(fmt_odds(v.get('odds')))}</b>"
         f"<span>Odds</span></div>"
-        f"<div class='fact'><b>{esc(ev_text)}</b><span>Value</span></div>"
-        f"<div class='fact'><b>{esc(pick_label)}</b>"
-        f"<span>Status</span></div></div>"
+        f"<div class='fact'><b>{esc(ev_text)}</b>"
+        f"<span>Price value</span></div>"
+        f"<div class='fact'><b>{esc(kickoff_short(v))} WAT</b>"
+        f"<span>Kickoff</span></div></div>"
         f"<details><summary>Why this pick</summary>{body}</details>"
         f"{raw_html}{inv_html}</article>")
 
@@ -5192,59 +5262,59 @@ def main(argv=None):
 <style>{CSS}</style></head>
 <body>{hero_html}
 <nav aria-label="Report sections"><div class="nav-inner">
-<a href="#summary">Summary</a><a href="#dashboard">Dashboard</a>
+<a href="#summary">Summary</a><a href="#codes">Slip codes</a>
+<a href="#fixtures">Fixtures</a>
 <a href="#future-selections">Future selections</a>
-<a href="#count-reconciliation">Count reconciliation</a>
-<a href="#codes">Slip codes</a><a href="#fixtures">Fixtures</a>
 <a href="#checks">Checks</a><a href="#notes">Notes</a></div></nav>
 <main>
 {revised_banner}
 <section id="summary"><h2>Summary</h2>
-<p class="lede">These numbers tell you what is on the board and what can
-still be booked. Warnings sit directly below the summary, before the codes,
-so the reader sees the limits in time.</p>
-<p class="sub">GOAT AI (Game Outcome AI Technologies), {len(verdicts_sorted)}
-fixtures from Bookie Nigeria. {esc(interim_line)} {esc(header_times)}
-{esc(_config_line)} Odds are acquisition-time Bookie Nigeria prices.
-Booking re-reads live odds.</p>
+<p class="lede">Start here. Booked slips come next. Empty slips are
+grouped after them with plain reasons. Fixture cards and audit detail
+come later.</p>
+<p class="sub">{len(verdicts_sorted)} fixtures analysed. Estimated
+chance is judgement today, not a proven hit rate. Booking checks live
+odds again before a code is made.</p>
 <div class="statgrid">
-<div class="stat tile reveal" style="--i:0"><b>{_board_data['header']['counts']['slip_eligible']}</b><span>Slip eligible</span></div>
-<div class="stat tile reveal" style="--i:1"><b>{_board_data['header']['counts']['watchlist']}</b><span>Analysis pick (watchlist)</span></div>
-<div class="stat tile reveal" style="--i:2"><b>{_board_data['header']['counts']['started']}</b><span>Started, not bookable</span></div>
-<div class="stat tile reveal" style="--i:3"><b>{_board_data['header']['counts']['no_bets']}</b><span>No bets</span></div>
-<div class="stat tile reveal" style="--i:4"><b>{mean_conf:.1f}%</b><span>Mean confidence</span></div>
-<div class="stat tile reveal" style="--i:5"><b>{len(ev_pos)} of {len(bookable)}</b><span>Value positive picks</span></div>
+<div class="stat tile reveal" style="--i:0"><b>{_board_data['header']['counts']['slip_eligible']}</b><span>Can be used in slips</span></div>
+<div class="stat tile reveal" style="--i:1"><b>{_board_data['header']['counts']['watchlist']}</b><span>Analysis only</span></div>
+<div class="stat tile reveal" style="--i:2"><b>{_board_data['header']['counts']['started']}</b><span>Already started</span></div>
+<div class="stat tile reveal" style="--i:3"><b>{_board_data['header']['counts']['no_bets']}</b><span>No bet</span></div>
+<div class="stat tile reveal" style="--i:4"><b>{mean_conf:.1f}%</b><span>Average estimated chance</span></div>
+<div class="stat tile reveal" style="--i:5"><b>{len(ev_pos)} of {len(bookable)}</b><span>Priced better than fair value</span></div>
 {_ss_stat}
 </div>
 <div class="panel"><h3>What needs care</h3>
 <p>{esc(odds_line)}</p>
-<p><b>Coverage.</b> {esc(cov_line)}</p>
-{verifier_line}
-{_ss_note}</div>
+<p>Data limits are named on each fixture card. Missing data reads
+Not publicly available and is never invented.</p></div>
 {dashboard_html}
 </section>
-
-{future_index_html}
-
-{reconciliation_html}
 
 <section id="codes"><h2>Slip codes, SportyBet</h2>
 <p class="lede">Each card has one job. It shows the slip name, the legs,
 the combined odds, the estimated hit rate, and the SportyBet code with its
 load link. Empty and short slips keep their plain reason on the card.</p>
-{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted)}
+{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else None))}
 </section>
 
 <section id="fixtures"><h2>Fixtures, {len(verdicts_sorted)} in kickoff order</h2>
 <p class="lede">The final pick is the large panel on each card. Reasoning,
 raw data, and the market inventory stay hidden until you open them.</p>
-<p class="sub">{esc(cov_line)}</p>
+<p class="sub">Future fixtures first. Started fixtures are grouped at the end.</p>
 <div class="fixtures">{''.join(fixture_html)}</div>
 </section>
+
+{future_index_html}
 
 <section id="checks"><h2>Checks and audit detail</h2>
 <p class="lede">This detail sits after the decisions. It supports the board
 without scattering audit tables through the main reading path.</p>
+<p class="sub">{esc(interim_line)} {esc(header_times)} {esc(_config_line)}</p>
+<p><b>Data coverage.</b> {esc(cov_line)}</p>
+{verifier_line}
+{_ss_note}
+{reconciliation_html}
 {postmortem_html}
 {calibration_html}
 {information_html}

@@ -89,12 +89,13 @@ class HelperCase(unittest.TestCase):
     def test_note_wording(self):
         note = rb.revised_note("Monday 14 Dec 2026",
                                rb.parse_old_codes(OLD))
-        self.assertTrue(note.startswith("REVISED / FRESH BOARD — "
+        # Test-change-reason: revised note is now compact, with the
+        # instruction first and cancelled codes grouped below it.
+        self.assertTrue(note.startswith("REVISED / FRESH BOARD - "
                                         "Monday 14 Dec 2026"))
-        self.assertIn("re-analysed and re-booked after this "
-                      "morning's board", note)
-        self.assertIn("Use ONLY the codes below", note)
-        self.assertIn("DO NOT PLACE: 3 odds SportyBet code OLD111 · Goal Rush SportyBet code OLD222",
+        self.assertIn("Use only the codes below", note)
+        self.assertIn("Cancelled morning codes (2), do not place:", note)
+        self.assertIn("3 odds SportyBet code OLD111; Goal Rush SportyBet code OLD222",
                       note)
         self.assertNotIn("WITHHELD", note)
 
@@ -119,7 +120,7 @@ class HelperCase(unittest.TestCase):
         html = rb.revised_banner_html(
             "Monday 14 Dec 2026",
             rb.parse_old_codes(["A<B=OLD111"]))
-        self.assertIn("A&lt;B SportyBet code OLD111", html)
+        self.assertIn("A&lt;B SportyBet code <b>OLD111</b>", html)
         self.assertIn("REVISED / FRESH BOARD", html)
 
 
@@ -135,7 +136,8 @@ class TelegramCase(unittest.TestCase):
         # hyphen, never an em dash, at the output boundary.
         self.assertTrue(text.startswith("REVISED / FRESH BOARD - "
                                         "Monday 14 Dec 2026"))
-        self.assertIn("DO NOT PLACE: 3 odds SportyBet code OLD111", text)
+        self.assertIn("Cancelled morning codes (2), do not place:", text)
+        self.assertIn("3 odds SportyBet code OLD111", text)
         self.assertIn("NEW111", text)
         self.assertNotIn("kicked off before 06:00", text)
 
@@ -180,8 +182,8 @@ class WhatsAppCase(unittest.TestCase):
         specs0 = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json")))
         job = specs0["jobs"][0]["delivery_text"]
-        self.assertIn("REVISED / FRESH BOARD — Monday 14 Dec 2026", job)
-        self.assertIn("DO NOT PLACE: 3 odds SportyBet code OLD111 · Goal Rush SportyBet code OLD222",
+        self.assertIn("REVISED / FRESH BOARD - Monday 14 Dec 2026", job)
+        self.assertIn("3 odds SportyBet code OLD111; Goal Rush SportyBet code OLD222",
                       job)
         self.assertNotIn("supersedes the WITHHELD page", job)
         pkg = open(os.path.join(self.run,

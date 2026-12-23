@@ -70,11 +70,14 @@ class TestHeadlinePool(unittest.TestCase):
 
     def test_dashboard_ev_headline_and_edge_line(self):
         html = br.dashboard_honesty_html(BOARD)
-        self.assertIn("EV-positive picks: 6 of 6", html)
-        self.assertIn("Positive value edge: 6 of 6", html)
-        self.assertIn("edge is not profit", html)
-        self.assertIn("Strongest 5", html)
-        self.assertIn("Top 10", html)
+        # Test-change-reason: dashboard now uses plain words and
+        # headings carry the true count, never Strongest 5 for 3.
+        self.assertIn("Picks priced better than fair value: 6 of 6", html)
+        self.assertIn("A better price can still lose", html)
+        self.assertIn("Strongest 3", html)
+        self.assertIn("Best value picks (3)", html)
+        self.assertNotIn("Strongest 5", html)
+        self.assertNotIn("Top 10", html)
         self.assertNotIn("ThinBest", html)
         self.assertNotIn("NotSupported", html)
         for label in ("AGREE", "MODIFY"):
@@ -94,9 +97,9 @@ class TestCoverageManifest(unittest.TestCase):
         text = br.coverage_manifest_text(m)
         self.assertIn("8,161 of 23,915 markets offered", text)
         self.assertIn("34.1%", text)
-        self.assertIn("xG 0.0% of 158 fixtures", text)
+        self.assertIn("expected goals data 0.0% of 158 fixtures", text)
         self.assertIn("weather 65.8% of 158 fixtures", text)
-        self.assertIn("Elo 32.3% of 158 fixtures", text)
+        self.assertIn("team strength ratings 32.3% of 158 fixtures", text)
 
     def test_notes_same_source_and_formulas(self):
         m = br.coverage_manifest(self.COV, self.CENSUS, BOARD)
@@ -125,9 +128,9 @@ class TestFixtureCard(unittest.TestCase):
 
     def test_ev_lb_goals_only_and_slips(self):
         html = self.card(BOARD[3])  # CleanA, xG none
-        self.assertIn("Headline EV +20.0", html)
-        self.assertIn("lower-bound EV -18.0", html)
-        self.assertIn("goals-only", html)
+        self.assertIn("Value margin +20.0", html)
+        self.assertIn("Cautious value margin -18.0", html)
+        self.assertIn("Goals data only", html)
         self.assertIn("In slips: Steady 5", html)
 
     def test_alt_leg_printed_against_board_pick(self):
@@ -159,9 +162,9 @@ class TestFixtureCard(unittest.TestCase):
         self.assertIn("different from this slip leg", html)
 
     def test_thin_speculative_and_real_xg_no_goals_only(self):
-        self.assertIn("speculative, not suitable for slips",
+        self.assertIn("Thin data: analysis only, not for slips",
                       self.card(BOARD[0]))
-        self.assertNotIn("goals-only", self.card(BOARD[5]))
+        self.assertNotIn("Goals data only", self.card(BOARD[5]))
 
     def test_no_slips_says_so(self):
         self.assertIn("In slips: none", self.card(BOARD[5]))
@@ -174,8 +177,8 @@ class TestOddsAge(unittest.TestCase):
         now = datetime(2026, 12, 18, 5, 28, tzinfo=timezone.utc)
         line = br.odds_age_line(vs, [], now=now)
         self.assertIn("4h 22m", line)
-        self.assertIn("over 4h", line)
-        self.assertIn("re-reads live odds", line)
+        self.assertIn("over 4 hours old", line)
+        self.assertIn("Booking checks live odds again", line)
 
     def test_missing_time_disclosed_not_invented(self):
         line = br.odds_age_line([pick("A")], [],

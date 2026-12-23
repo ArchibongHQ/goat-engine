@@ -549,11 +549,10 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         } for i in range(1, 6)]
         html = br.dashboard_honesty_html(picks)
         self.assertEqual(html.count("Fallback ranking"), 0)
-        # Test-change-reason: the rendered label now carries a comma
-        # after the headline pool words. The exact label is still
-        # pinned once, at the same strength as before.
-        self.assertEqual(
-            html.count("Strongest 5</b> (headline pool,"), 1)
+        # Test-change-reason: dashboard heading is plain and carries
+        # the true count. Five qualifying picks read Strongest 5.
+        self.assertEqual(html.count("<h3>Strongest 5</h3>"), 1)
+        self.assertNotIn("headline pool", html)
 
 
 if __name__ == "__main__":
