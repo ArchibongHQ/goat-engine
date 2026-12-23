@@ -443,6 +443,29 @@ def run_suite_cmd(cmd, exec_timeout=SUITE_TIMEOUT_S,
     return proc.returncode, "".join(out_lines), "", None
 
 
+def wait_for_load(max_load=8.0, timeout_s=SUITE_QUEUE_TIMEOUT_S,
+                  read_load=None, sleep=None, now=None):
+    """Wait until the box load is at or under max_load. Returns (ok, load).
+
+    The suite execution cap is 900s. Starting the suite while other
+    lanes saturate the box burns that cap on contention, not on tests
+    (23 Dec 2026: recorded 900s timeout, then a contended full suite
+    took 1017s). Queueing for a quiet box is queue time, with its own
+    cap, never execution time. Fail closed if the box stays busy.
+    """
+    read_load = read_load or (lambda: os.getloadavg()[0])
+    sleep = sleep or time.sleep
+    now = now or time.time
+    started = now()
+    while True:
+        load = read_load()
+        if load <= max_load:
+            return True, load
+        if now() - started >= timeout_s:
+            return False, load
+        sleep(min(30, max(1, timeout_s - (now() - started))))
+
+
 def load_verdicts(path):
     with open(path, encoding="utf-8") as f:
         v = json.load(f)
@@ -816,13 +839,6 @@ def load_recorded_suite_result(path, expected_hash):
         return None
     if rec.get("status") not in ("PASS", "FAIL"):
         return None
-    if rec.get("exit_code") == 124:
-        # A timeout under load is not a verdict on the code
-        # (23 Dec 2026: the recorded 900s timeout FAIL was reused by
-        # the next acceptance run, so the step could never pass on
-        # the same board and code). Run the suite again; a real test
-        # failure record still reuses.
-        return None
     return rec
 
 
@@ -917,41 +933,50 @@ def main():
             ev.append(f"cause: {recorded['cause']}")
         results["suite"] = step("2/7 suite", recorded["status"], ev)
     elif os.path.exists(suite):
-        rc, out, err, timeout_kind = run_suite_cmd(
-            [sys.executable, suite])
-        combined = out + "\n" + err
-        ran_line, res_line = parse_suite_result(combined)
-        cause = None
-        if rc == 124 and timeout_kind == "queue":
-            cause = (f"suite queue timeout after "
-                     f"{SUITE_QUEUE_TIMEOUT_S}s -- the suite never "
-                     "started because another suite held the lock; "
-                     "this is a failure, not a neutral record "
-                     "(re-run with --force-suite once the box is free)")
-        elif rc == 124:
-            cause = (f"suite timeout after {SUITE_TIMEOUT_S}s of "
-                     "execution -- the suite started and did not "
-                     "finish; this is a failure, not a neutral record "
-                     "(re-run with --force-suite once the cause is "
-                     "fixed)")
-        status = "PASS" if rc == 0 else "FAIL"
-        try:
-            record_suite_result(suite_result_path, board_hash, status, rc,
-                                cause=cause, ran_line=ran_line,
-                                result_line=res_line)
-            recorded_note = f"result recorded: {suite_result_path}"
-        except Exception as e:
-            recorded_note = f"could not record suite result: {e}"
-        ev = [f"command: {sys.executable} {suite}",
-              f"board+code hash: {board_hash}",
-              recorded_note,
-              f"exit: {rc}",
-              f"expected: exit 0 and an OK result line",
-              f"observed: {(ran_line if ran_line else '(no Ran line)')}",
-              f"result line: {(res_line if res_line else '(none)')}",]
-        if cause:
-            ev.append(f"cause: {cause}")
-        results["suite"] = step("2/7 suite", status, ev)
+        load_ok, load_now = wait_for_load()
+        if not load_ok:
+            results["suite"] = step(
+                "2/7 suite", "FAIL",
+                [f"box load {load_now:.1f} stayed over 8 for "
+                 f"{SUITE_QUEUE_TIMEOUT_S}s; the suite was not started, "
+                 "so its 900s execution cap was not burned on "
+                 "contention (re-run once the box is free)"])
+        else:
+            rc, out, err, timeout_kind = run_suite_cmd(
+                [sys.executable, suite])
+            combined = out + "\n" + err
+            ran_line, res_line = parse_suite_result(combined)
+            cause = None
+            if rc == 124 and timeout_kind == "queue":
+                cause = (f"suite queue timeout after "
+                         f"{SUITE_QUEUE_TIMEOUT_S}s -- the suite never "
+                         "started because another suite held the lock; "
+                         "this is a failure, not a neutral record "
+                         "(re-run with --force-suite once the box is free)")
+            elif rc == 124:
+                cause = (f"suite timeout after {SUITE_TIMEOUT_S}s of "
+                         "execution -- the suite started and did not "
+                         "finish; this is a failure, not a neutral record "
+                         "(re-run with --force-suite once the cause is "
+                         "fixed)")
+            status = "PASS" if rc == 0 else "FAIL"
+            try:
+                record_suite_result(suite_result_path, board_hash, status, rc,
+                                    cause=cause, ran_line=ran_line,
+                                    result_line=res_line)
+                recorded_note = f"result recorded: {suite_result_path}"
+            except Exception as e:
+                recorded_note = f"could not record suite result: {e}"
+            ev = [f"command: {sys.executable} {suite}",
+                  f"board+code hash: {board_hash}",
+                  recorded_note,
+                  f"exit: {rc}",
+                  f"expected: exit 0 and an OK result line",
+                  f"observed: {(ran_line if ran_line else '(no Ran line)')}",
+                  f"result line: {(res_line if res_line else '(none)')}",]
+            if cause:
+                ev.append(f"cause: {cause}")
+            results["suite"] = step("2/7 suite", status, ev)
     else:
         results["suite"] = step("2/7 suite", "FAIL",
                                 [f"suite not found: {suite}"])

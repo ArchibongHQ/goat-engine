@@ -167,26 +167,27 @@ class ChecklistEvidenceTest(unittest.TestCase):
         self.assertNotIn("a-ok", text)
 
 
-class RecordedSuiteTimeoutTest(unittest.TestCase):
-    def test_timeout_record_is_not_reused(self):
-        # A suite timeout under load is not a verdict on the code.
-        # Reusing the recorded timeout FAIL blocks every later
-        # acceptance run on the same board and code, even after the
-        # box is free. A real test failure record still reuses.
-        with tempfile.TemporaryDirectory() as td:
-            path = os.path.join(td, "suite_result.json")
-            acceptance.record_suite_result(
-                path, "hash1", "FAIL", 124,
-                cause="suite timeout after 900s of execution")
-            self.assertIsNone(
-                acceptance.load_recorded_suite_result(path, "hash1"))
-            acceptance.record_suite_result(path, "hash1", "FAIL", 1)
-            rec = acceptance.load_recorded_suite_result(path, "hash1")
-            self.assertIsNotNone(rec)
-            self.assertEqual(rec["status"], "FAIL")
-            acceptance.record_suite_result(path, "hash1", "PASS", 0)
-            self.assertIsNotNone(
-                acceptance.load_recorded_suite_result(path, "hash1"))
+class SuiteLoadWaitTest(unittest.TestCase):
+    def test_waits_for_quiet_box_then_starts(self):
+        loads = iter([12.0, 9.5, 4.0])
+        clock = [0.0]
+        ok, load = acceptance.wait_for_load(
+            max_load=8.0, timeout_s=300,
+            read_load=lambda: next(loads),
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            now=lambda: clock[0])
+        self.assertTrue(ok)
+        self.assertEqual(load, 4.0)
+
+    def test_busy_box_fails_closed_without_starting(self):
+        clock = [0.0]
+        ok, load = acceptance.wait_for_load(
+            max_load=8.0, timeout_s=60,
+            read_load=lambda: 12.0,
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            now=lambda: clock[0])
+        self.assertFalse(ok)
+        self.assertEqual(load, 12.0)
 
 
 class CopyRunFolderTest(unittest.TestCase):
