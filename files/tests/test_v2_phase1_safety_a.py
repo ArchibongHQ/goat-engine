@@ -120,6 +120,39 @@ class ScoringCallerTests(unittest.TestCase):
                                "scoring_artifact.json")) as fh:
             self.assertEqual(json.load(fh)["date"], "2026-12-18")
 
+    def test_real_verdicts_shape_no_bet_and_duplicate_market(self):
+        # Real board shape, 22 Dec 2026: verdicts.json is an object
+        # with a verdicts list. No bet rows carry no market or
+        # outcome. The same market on two fixtures is two picks,
+        # not a duplicate. Closing prices are keyed by eventId
+        # with market_id and odds.
+        self.write("manifest.json", {"run_date": "2026-12-22"})
+        sel = {"eventId": "sr:match:1", "market": "Home Team Or Over X.5",
+               "market_id": "548", "specifier": "total=2.5",
+               "outcome": "Yes"}
+        sel2 = dict(sel, eventId="sr:match:2")
+        no_bet = {"eventId": "sr:match:3", "market": None,
+                  "specifier": "", "outcome": None,
+                  "no_bet_reason_code": "data_void"}
+        self.write("verdicts.json",
+                   {"date": "2026-12-22",
+                    "verdicts": [sel, sel2, no_bet]})
+        self.write("closing_prices.json",
+                   {"date": "2026-12-22", "prices": {
+                       "sr:match:1": [{"market_id": "548",
+                                       "specifier": "total=2.5",
+                                       "outcome": "Yes",
+                                       "odds": 1.9,
+                                       "retrieved_at":
+                                           "2026-12-22T10:00:00Z"}]}})
+        art = scoring_caller.run_scoring("2026-12-22", self.run_dir,
+                                         runner=lambda argv: 0)
+        cov = art["closing_coverage"]
+        self.assertEqual(cov["total"], 2)
+        self.assertEqual(cov["covered"], 1)
+        self.assertEqual(cov["fraction"], 0.5)
+        self.assertTrue(cov["alarm"])
+
     def test_runner_failure_writes_no_artifact(self):
         self.write("manifest.json", {"run_date": "2026-12-18"})
         with self.assertRaises(scoring_caller.ScoringFault):
