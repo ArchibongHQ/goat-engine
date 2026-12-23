@@ -65,9 +65,12 @@ class OverlapReserveTest(unittest.TestCase):
         slip_builder.apply_overlap_cap(built, cfg)
         self.assertEqual(len(built["steady_2"]["legs"]), 2)
         self.assertEqual(len(built["banker_treble"]["legs"]), 3)
-        # The three odds exact minimum is two legs; a third leg
-        # stays subject to the cap like every other leg.
-        self.assertEqual(len(built["three_odds"]["legs"]), 2)
+        # Test-change-reason: 23 Dec 2026 rollover reserve. The
+        # three odds slip reserves every chosen leg, not only
+        # the two-leg optimizer minimum, because stripping the
+        # third leg dropped a 3.03 slip below its band and
+        # emptied the priority slip. The cap still binds below.
+        self.assertEqual(len(built["three_odds"]["legs"]), 3)
         # The cap of three still binds every fixture board wide.
         counts = {}
         for info in built.values():

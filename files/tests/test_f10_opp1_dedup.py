@@ -597,13 +597,15 @@ class TestReplay(unittest.TestCase):
                       built["lottery_ticket"]["shortfall"])
         # Test-change-reason: an exact duplicate slip now refills
         # from its own pool under the overlap cap instead of
-        # staying empty, so Long 100+ books the two senior legs
-        # its pool can refill, with a leg set distinct from
+        # staying empty, so Long 100+ books the senior legs
+        # its pool can refill (three since the 23 Dec 2026
+        # reserve allocation spreads cap slots before extras),
+        # with a leg set distinct from
         # Long 50, its shortfall named, and no stale duplicate
         # marker on any legged slip. The dedup invariant below
         # is pinned on every legged slip at full strength.
         long_100 = built["long_100"]
-        self.assertEqual(len(long_100["legs"]), 2)
+        self.assertEqual(len(long_100["legs"]), 3)
         self.assertTrue(all(
             not slip_builder.is_nonsenior_leg(v)
             for v in long_100["legs"]))

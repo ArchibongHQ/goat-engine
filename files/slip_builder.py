@@ -6623,8 +6623,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if ceiling is not None and prod * odds >= ceiling:
                     continue
                 trial = kept + [cand]
+                # A non-halves refill that lowers an already
+                # over-cap halves share must not be blocked by
+                # the share it is fixing: 5 halves in 13 legs
+                # blocked every refill at 5/14, although 5/15
+                # is inside the cap (23 Dec 2026).
                 if name not in HALVES_GUARD_EXEMPT and \
-                        halves_share(trial) > 0.35:
+                        halves_share(trial) > 0.35 and \
+                        halves_share(trial) >= halves_share(kept):
                     continue
                 if _doctrine is not None and _doctrine.ah_cap_on() \
                         and sum(1 for l in trial
@@ -7228,7 +7234,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             # Removing lb_ev legs can push halves share over the
             # cap; trim lowest-ranked halves legs back under it.
             if name in _parity.CLEAN_CATEGORIES and \
-                    name != "halves_10":
+                    name not in ("halves_10", "singles_basket"):
                 _trimmed = 0
                 while len(legs) > 1 and halves_share(legs) > 0.35:
                     for _i in range(len(legs) - 1, -1, -1):
@@ -7243,7 +7249,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "halves cap after clean gate: %d halves "
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
-        if _doctrine is not None and legs and not _build.get(
+        if _doctrine is not None and legs and name != "singles_basket" and not _build.get(
                 "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
@@ -7322,7 +7328,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 name, legs, _alts, _preserve_dc, notes,
                 run_dir=run_dir,
                 definition_exempt=bool(_build.get(
-                    "definition_caps_exempt"))))
+                    "definition_caps_exempt"))
+                or name == "singles_basket"))
         # Final admission guard: doctrine/direction swaps must not
         # reintroduce legs failing slip admission (clean gate,
         # coherence quarantine, Lottery fence), or excess halves
@@ -7344,7 +7351,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _label and _label not in (notes or []):
                 notes = list(notes or []) + [_label]
             if name in _parity.CLEAN_CATEGORIES and \
-                    name != "halves_10":
+                    name not in ("halves_10", "singles_basket"):
                 while len(legs) > 1 and halves_share(legs) > 0.35:
                     for _i in range(len(legs) - 1, -1, -1):
                         if _is_halves_leg(legs[_i]):
@@ -7603,7 +7610,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if not _legs or (_name == "overnight" and any(
                     v.get("early_pass_done") for v in _legs)):
                 continue
-            if (cats[_name].get("build") or {}).get(
+            if _name == "singles_basket" or (cats[_name].get("build") or {}).get(
                     "definition_caps_exempt"):
                 continue
             if sum(1 for v in _legs if _doctrine.is_handicap(v)) <= \
@@ -7683,7 +7690,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _name, _legs, _alts, _preserve, _notes,
                 run_dir=run_dir,
                 definition_exempt=bool(_build.get(
-                    "definition_caps_exempt"))))
+                    "definition_caps_exempt"))
+                or _name == "singles_basket"))
             if [v.get("eventId") for v in _new] != \
                     [v.get("eventId") for v in _legs]:
                 _info["legs"] = _new
