@@ -99,8 +99,22 @@ def setup_scratch():
     os.makedirs(TMP, exist_ok=True)
     for rel in LINKS:
         dst = os.path.join(RUN, rel)
-        if not os.path.lexists(dst):
-            os.symlink(os.path.join(RUN2, rel), dst)
+        src = os.path.join(RUN2, rel)
+        if os.path.islink(dst) and not os.path.exists(dst):
+            os.unlink(dst)
+        if os.path.lexists(dst):
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.exists(src):
+            os.symlink(src, dst)
+        elif os.path.exists(src + ".gz"):
+            # Archived run: plain name was replaced by .gz sibling.
+            import gzip
+            import shutil as _shutil
+            with gzip.open(src + ".gz", "rb") as fin, open(dst, "wb") as fout:
+                _shutil.copyfileobj(fin, fout)
+        else:
+            os.symlink(src, dst)
     # The instrumented copies run from TMP and need the staged scorer.
     # NE31: refresh the staged scorer from the live file on EVERY run.
     # It used to copy only when TMP/goat_scoring.py did not exist, so

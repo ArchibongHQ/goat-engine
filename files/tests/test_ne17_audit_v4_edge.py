@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import load_json_file, requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))  # staging dir: patched modules
@@ -318,8 +318,8 @@ class AuditBoardCase(unittest.TestCase):
     def setUpClass(cls):
         with open(os.path.join(RUN_DIR, "verdicts.json")) as fh:
             cls.regen = json.load(fh)["verdicts"]
-        with open(os.path.join(RUN_DIR, "enrichment_v2.json")) as fh:
-            cls.enrichment = json.load(fh)
+        cls.enrichment = load_json_file(
+            os.path.join(RUN_DIR, "enrichment_v2.json"))
         with open(os.path.join(BACKUP_DIR, "verdicts.json")) as fh:
             cls.morning = json.load(fh)["verdicts"]
 

@@ -1365,7 +1365,10 @@ def apply_booking_cap_reserve(name, legs, pool, cfg=None):
     ships short and cap-clean, never padded past a cap.
     """
     legs = _one_leg_per_fixture(list(legs or []))
-    if not legs:
+    if not legs or name == "singles_basket":
+        # Singles Basket is ten separate one-leg codes, never one
+        # combined slip, so family and handicap caps judged on
+        # the set trimmed ten singles to four (23 Dec 2026).
         return legs, []
     cat = next((c for c in (cfg or {}).get("categories") or []
                 if c.get("name") == name), {})
@@ -5915,6 +5918,7 @@ HALVES_MAX_SHARE = 0.35
 # Every non-lottery slip except the family-specific Halves slip
 # itself (100% halves by definition, named as such).
 HALVES_GUARD_EXEMPT = ("lottery_ticket", "halves_10", "overnight",
+                       "singles_basket",
                        "xg_10", "corners_10", "match_result_10",
                        "goal_rush", "clean_sheet")
 RAW_EDGE_QUARANTINE_PTS = 10.0
@@ -6644,8 +6648,14 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                 if ceiling is not None and prod * odds >= ceiling:
                     continue
                 trial = kept + [cand]
+                # A non-halves refill that lowers an already
+                # over-cap halves share must not be blocked by
+                # the share it is fixing: 5 halves in 13 legs
+                # blocked every refill at 5/14, although 5/15
+                # is inside the cap (23 Dec 2026).
                 if name not in HALVES_GUARD_EXEMPT and \
-                        halves_share(trial) > 0.35:
+                        halves_share(trial) > 0.35 and \
+                        halves_share(trial) >= halves_share(kept):
                     continue
                 if _doctrine is not None and _doctrine.ah_cap_on() \
                         and sum(1 for l in trial
@@ -6696,8 +6706,41 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
             # rank order, and it shipped on 23 Dec 2026 when
             # nothing was removed or refilled, withholding the
             # board on slip ranking. Sort on every exit.
+
             info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
     return removals
+
+def restamp_final_honesty(built, cfg=None, consensus=None):
+    """Honesty describes the final shipped composition.
+
+    Honesty was stamped at build time, then overlap refill,
+    dedup and contract exclusions changed leg counts, so the
+    diagnostics could describe four legs on a six leg slip
+    (23 Dec 2026). Restamp once after every composition change.
+    """
+    for name, info in (built or {}).items():
+        if not isinstance(info, dict):
+            continue
+        legs = info.get("legs") or []
+        if name == "singles_basket":
+            # Ten separate codes: no accumulator honesty figure
+            # over the set may ever be quoted.
+            info["honesty"] = {"slip": name, "status": "singles",
+                               "n_legs": len(legs), "flags": []}
+            continue
+        if _HONESTY_AVAILABLE:
+            honesty = slip_honesty.honesty_for_slip(
+                name, legs,
+                combined_odds=info.get("combined_odds"),
+                consensus=consensus)
+        else:
+            honesty = {"slip": name, "status": "unavailable"}
+        honesty["n_legs"] = len(legs)
+        info["honesty"] = honesty
+        if legs:
+            info["legs"] = sort_slip_legs(name, legs, cfg)
+    return built
+
 
 def _restamp_shortfall_notes(built):
     """Restamp shortfall counts from the final leg count.
@@ -7216,7 +7259,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             # Removing lb_ev legs can push halves share over the
             # cap; trim lowest-ranked halves legs back under it.
             if name in _parity.CLEAN_CATEGORIES and \
-                    name != "halves_10":
+                    name not in ("halves_10", "singles_basket"):
                 _trimmed = 0
                 while len(legs) > 1 and halves_share(legs) > 0.35:
                     for _i in range(len(legs) - 1, -1, -1):
@@ -7231,7 +7274,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                         "halves cap after clean gate: %d halves "
                         "leg(s) trimmed to hold share <=35%%"
                         % _trimmed)
-        if _doctrine is not None and legs and not _build.get(
+        if _doctrine is not None and legs and name != "singles_basket" and not _build.get(
                 "definition_caps_exempt") and not (
                 name == "overnight" and any(
                     v.get("early_pass_done") for v in legs)):
@@ -7310,7 +7353,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 name, legs, _alts, _preserve_dc, notes,
                 run_dir=run_dir,
                 definition_exempt=bool(_build.get(
-                    "definition_caps_exempt"))))
+                    "definition_caps_exempt"))
+                or name == "singles_basket"))
         # Final admission guard: doctrine/direction swaps must not
         # reintroduce legs failing slip admission (clean gate,
         # coherence quarantine, Lottery fence), or excess halves
@@ -7332,7 +7376,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _label and _label not in (notes or []):
                 notes = list(notes or []) + [_label]
             if name in _parity.CLEAN_CATEGORIES and \
-                    name != "halves_10":
+                    name not in ("halves_10", "singles_basket"):
                 while len(legs) > 1 and halves_share(legs) > 0.35:
                     for _i in range(len(legs) - 1, -1, -1):
                         if _is_halves_leg(legs[_i]):
@@ -7591,7 +7635,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if not _legs or (_name == "overnight" and any(
                     v.get("early_pass_done") for v in _legs)):
                 continue
-            if (cats[_name].get("build") or {}).get(
+            if _name == "singles_basket" or (cats[_name].get("build") or {}).get(
                     "definition_caps_exempt"):
                 continue
             if sum(1 for v in _legs if _doctrine.is_handicap(v)) <= \
@@ -7671,7 +7715,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 _name, _legs, _alts, _preserve, _notes,
                 run_dir=run_dir,
                 definition_exempt=bool(_build.get(
-                    "definition_caps_exempt"))))
+                    "definition_caps_exempt"))
+                or _name == "singles_basket"))
             if [v.get("eventId") for v in _new] != \
                     [v.get("eventId") for v in _legs]:
                 _info["legs"] = _new
@@ -7757,6 +7802,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
     ensure_unique_display_names(out)
+    restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
     _finalize_empty_reasons(out)
     # Final empty stamp, after every fence: an empty category

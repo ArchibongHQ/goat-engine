@@ -353,6 +353,14 @@ class TestBackfillRefill(unittest.TestCase):
                 "ev_value": 35.0,
                 "kickoff_wat": "2099-01-01T00:00:00Z",
                 "sourced_from": "family_best_line:draw_no_bet",
+                # Test-change-reason: 23 Dec 2026 release gate
+                # synthetic leg fence. A family best line leg
+                # must carry its marker, confidence basis and
+                # coherent value edge, or the refill drop names
+                # that fence before bind drift is judged.
+                "evaluated_not_selected": True,
+                "confidence_basis": "recorded_best_line",
+                "value_edge": 18.0, "raw_prob": 60.0,
                 # Exact-leg audit and odds age (Q4/Q17), so the
                 # drop reason is the bind drift fence itself.
                 "odds_age_hours": 1.0,

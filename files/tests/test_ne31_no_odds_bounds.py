@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import materialize_archived_run, requires_fixture
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Phase 5: the verifier files moved into engine/ (verifier_agent.py
@@ -72,8 +72,11 @@ class TestBuildBatch5CandWrapper(unittest.TestCase):
             driver = os.path.join(tmp, "run_build_cands.py")
             with open(driver, "w") as f:
                 f.write(self.DRIVER % FILES)
+            env = dict(os.environ, GOAT_RUN_DIR=materialize_archived_run(
+                "/home/hatch/workspace/daily-runs/2026-12-02",
+                os.path.join(tmp, "run")))
             proc = subprocess.run(
-                [sys.executable, driver],
+                [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)
             self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
             self.assertIn("CANDS=3", proc.stdout)
@@ -148,8 +151,11 @@ print('PICK_C=sub65')
             driver = os.path.join(tmp, "run_pick_ne31.py")
             with open(driver, "w") as f:
                 f.write(self.PICK_DRIVER % FILES)
+            env = dict(os.environ, GOAT_RUN_DIR=materialize_archived_run(
+                "/home/hatch/workspace/daily-runs/2026-12-02",
+                os.path.join(tmp, "run")))
             proc = subprocess.run(
-                [sys.executable, driver],
+                [sys.executable, driver], env=env,
                 capture_output=True, text=True, cwd=FILES, timeout=300)
             self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
             self.assertIn("PICK_A=1.05", proc.stdout)

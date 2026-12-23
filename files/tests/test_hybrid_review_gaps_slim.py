@@ -44,6 +44,7 @@ class RecordProblemWrapper(unittest.TestCase):
     def test_strict_recorder_called_when_present(self):
         import pipeline_health as ph
         calls = []
+        _orig_recorder = getattr(ph, "record_health_event", None)
         ph.record_health_event = lambda rd, code, detail="": calls.append(
             (rd, code, detail))
         try:
@@ -53,7 +54,13 @@ class RecordProblemWrapper(unittest.TestCase):
                 self.assertEqual(doc["problems"][0]["code"], "x_code")
             self.assertEqual(calls[0][1], "x_code")
         finally:
-            del ph.record_health_event
+            # Restore, never delete: deleting the shared recorder
+            # broke later expected goals tests in the same suite
+            # process (23 Dec 2026).
+            if _orig_recorder is None:
+                del ph.record_health_event
+            else:
+                ph.record_health_event = _orig_recorder
 
 
 class CronSlimLines(unittest.TestCase):

@@ -415,12 +415,12 @@ class TestRegenEndToEnd(unittest.TestCase):
         # achieved odds name instead of the full label.
         self.assertEqual(
             sorted(s["name"] for s in slips),
-            # Test-change-reason: both three odds slips build
-            # short on this frozen board and carry their achieved
-            # odds names, the enhanced one naming its target. No
-            # slip is padded to the full label.
-            sorted(["2.64 odds",
-                    "2.64 odds (target 3.0 Odds Enhanced)",
+            # Test-change-reason: 23 Dec 2026 rollover reserve
+            # and halves refill fixes let both three odds slips
+            # reach their band on this frozen board, so they
+            # carry their full names again. No slip is padded.
+            sorted(["3 odds",
+                    "3.0 Odds Enhanced",
                     "Banker Treble",
                     "Bold 10", "Bold 20", "Clean Sheet", "Corners 10",
                     "Double Pick", "EV+ Six", "Goal Rush", "Halves 10",

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from ci_skip import requires_fixture
+from ci_skip import load_json_file, requires_fixture
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERIFY = os.path.join(HERE, "..", "verify_board.py")
@@ -179,8 +179,8 @@ class TestVerifier(unittest.TestCase):
         """Original v6 Bradford: recorded H1 34% / H2 55% (P(either) 70.3%)
         against raw half-level data that implies the true rates (~20%/35%,
         P(either) ~48-54%). The verifier must MISMATCH, never pass it."""
-        with open(os.path.join(RUN_DIR, "enrichment_v2.json")) as fh:
-            real_enrichment = json.load(fh)
+        real_enrichment = load_json_file(
+            os.path.join(RUN_DIR, "enrichment_v2.json"))
         bradford_halves = copy.deepcopy(
             real_enrichment["sr:match:72341434"]["goal_timing_halves"])
         # The real halves record has matches=10; keep it as-is (real data).
@@ -567,10 +567,9 @@ class TestVerifier(unittest.TestCase):
             verdicts = json.load(fh)
         with open(os.path.join(RUN_DIR, "slips_v6_corrected.json")) as fh:
             slips = json.load(fh)
-        with open(os.path.join(RUN_DIR, "enrichment_v2.json")) as fh:
-            enrichment = json.load(fh)
-        with open(os.path.join(RUN_DIR, "events.json")) as fh:
-            events = json.load(fh)
+        enrichment = load_json_file(
+            os.path.join(RUN_DIR, "enrichment_v2.json"))
+        events = load_json_file(os.path.join(RUN_DIR, "events.json"))
         events_by_id = {e["eventId"]: e for e in events}
         slip_ids = set()
         for cat in ("top_10", "top_40"):

@@ -713,6 +713,59 @@ def proven_empty_inventory(run, vs):
     return proof
 
 
+def run_date_for(run):
+    """Run date for a folder: itself, else parent, else basename.
+
+    Fresh and revised boards live in subfolders under the date
+    folder. Deriving the date from the basename alone looked for
+    all_fixtures_fresh-1104.html and reported the file missing
+    under the fresh folder name (23 Dec 2026). Same resolution
+    order as resolve_xg_join.
+    """
+    run = os.path.normpath(run or "")
+    base = os.path.basename(run)
+    cur = run
+    for _ in range(6):
+        name = os.path.basename(cur)
+        if _XG_DATE_RE.match(name):
+            return name
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return base
+
+
+def scored_share_for_run(run, board_fixtures=None, verdicts=None,
+                         events=None):
+    """Scored share status, deriving the census when missing.
+
+    The census was written only by the report render, so a
+    slips-only build left the checklist failing on a missing
+    scored_share.json (23 Dec 2026). Derive and write it here
+    from the same inputs, never a guessed figure.
+    """
+    census, err = safe_load(os.path.join(run, "scored_share.json"),
+                            None)
+    if err:
+        return ("FAIL", "scored_share.json corrupt (%s): the board "
+                "header carries no scored-share figure" % err)
+    if not isinstance(census, dict) or census.get("unavailable"):
+        # Rederive an unavailable census and never write one: an
+        # early derivation before candidate files exist must not
+        # poison every later checklist run.
+        try:
+            import scored_share as _ss
+            census = _ss.compute_scored_share(
+                run, events=events, verdicts=verdicts)
+            if not census.get("unavailable"):
+                _ss.write_scored_share(run, census)
+        except Exception as exc:  # noqa: BLE001
+            return ("FAIL", "scored-share census could not be "
+                    "derived: %s" % exc)
+    return scored_share_status(census, board_fixtures=board_fixtures)
+
+
 def scored_share_status(census, board_fixtures=None):
     """(status, evidence) for an-scored-share from the census alone.
 
@@ -2316,10 +2369,8 @@ def main():
             _fixture_rows = fixtures if isinstance(fixtures, list) else (
                 fixtures.get("fixtures") or fixtures.get("events") or []
                 if isinstance(fixtures, dict) else [])
-            _date_match = re.search(r"(\d{4}-\d{2}-\d{2})",
-                                    os.path.basename(run))
             _producer_report = producer_health.build_report(
-                run, _date_match.group(1) if _date_match else "",
+                run, run_date_for(run),
                 fixtures=_fixture_rows, verdicts=vs, events=events)
             _producer_status, _producer_evidence = (
                 producer_health.checklist_status(_producer_report))
@@ -2798,15 +2849,9 @@ def main():
         # shortfall stays visible. The census lives in scored_share.json,
         # written by build_report.py; the floor is read from the census
         # itself (scored_share.SCORED_SHARE_FLOOR is the single source).
-        _ss, _ss_err = safe_load(os.path.join(run, "scored_share.json"), None)
-        if _ss_err:
-            set_("an-scored-share", "FAIL",
-                 "scored_share.json corrupt (%s): the board header "
-                 "carries no scored-share figure" % _ss_err)
-        else:
-            _ss_status, _ss_ev = scored_share_status(
-                _ss, board_fixtures=len(vs) or None)
-            set_("an-scored-share", _ss_status, _ss_ev)
+        _ss_status, _ss_ev = scored_share_for_run(
+            run, board_fixtures=len(vs) or None, verdicts=vs)
+        set_("an-scored-share", _ss_status, _ss_ev)
     else:
         if verdicts_exists:
             # Finding 5: the verdicts file is present but yields no verdicts
@@ -3654,7 +3699,7 @@ def main():
     # verify_fixtures_file.py check 9 (determinism) is proven by the
     # builder's proof manifest (F-337: input/builder/output hashes, no
     # second build -- that rebuild OOM-killed 12 Dec). 9/9 required.
-    fx_date = os.path.basename(run.rstrip("/"))
+    fx_date = run_date_for(run)
     fx_expected = "all_fixtures_%s.html" % fx_date
     fx_candidates = sorted(f for f in os.listdir(run)
                            if f.startswith("all_fixtures_") and f.endswith(".html")) \
@@ -3730,11 +3775,14 @@ def main():
                      "verify_fixtures_file.py checks 1-9 PASS "
                      "(determinism by proof manifest, F-337)")
     # results / calibration: yesterday's run folder
-    run_date = os.path.basename(run.rstrip("/"))
+    run_date = run_date_for(run)
     try:
         y, m, d = map(int, run_date.split("-"))
         yday = (date(y, m, d) - timedelta(days=1)).isoformat()
-        yres = os.path.join(os.path.dirname(run.rstrip("/")), yday, "results.json")
+        _day_dir = run.rstrip("/")
+        while os.path.basename(_day_dir) != run_date and os.path.dirname(_day_dir) != _day_dir:
+            _day_dir = os.path.dirname(_day_dir)
+        yres = os.path.join(os.path.dirname(_day_dir), yday, "results.json")
         set_("rep-calib", "PASS" if os.path.exists(yres) else "N/A",
              f"results.json for {yday} present" if os.path.exists(yres)
              else f"no results.json for {yday} yet (day 1, or results not fetched)")
@@ -4018,7 +4066,7 @@ def main():
                 "rule": it["rule"], "blocking": cur.get("blocking", it["blocking"]),
                 "status": cur["status"], "evidence": cur["evidence"]}
         for _extra_key in ("reconciliation", "four_conditions",
-                           "count_reconciliation"):
+                           "count_reconciliation", "producer_health"):
             if _extra_key in cur:
                 _out[_extra_key] = cur[_extra_key]
         out_items.append(_out)
@@ -4098,12 +4146,17 @@ def main():
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
     print("wrote checklist.json and checklist.html in " + run)
     if nonblocking_fails:
+        if final and not blocked_bad and nonblocking_fails == ["rep-fixtures"]:
+            note = " (shipped with disclosure: fixtures file withheld)"
+        elif ship_with_fail_reason and final and not blocked_bad:
+            note = (" (shipped with disclosed reason: %s)"
+                    % ship_with_fail_reason)
+        elif final:
+            note = " (final gate blocks: no ship-with-fail reason)"
+        else:
+            note = ""
         print("  NON-BLOCKING FAIL(S): " + ", ".join(nonblocking_fails)
-              + (" (shipped with disclosed reason: %s)"
-                 % ship_with_fail_reason
-                 if ship_with_fail_reason and final and not blocked_bad
-                 else " (final gate blocks: no ship-with-fail reason)"
-                 if final else ""))
+              + note)
     return 1 if blocked_bad else 0
 
 
