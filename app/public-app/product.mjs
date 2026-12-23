@@ -17,6 +17,18 @@ import { createTrackingAlerts } from './tracking-alerts.mjs';
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
 export const REFERRAL_CAP = 10;
+// Farming brake: at most this many rewarded claims per referrer in
+// any rolling day. The lifetime cap alone let ten fresh accounts
+// mint thirty free days in one sitting.
+export const REFERRAL_DAILY_CAP = 3;
+// C-20 desk structure: cancellation and credit claims carry a named
+// reason from a fixed list, so the desk can count why people leave
+// or claim instead of mining free text. Free text still rides in
+// the thread message.
+export const CANCEL_REASONS = Object.freeze(['too-expensive', 'not-using',
+  'board-quality', 'payment-problem', 'taking-a-break', 'other']);
+export const CREDIT_REASONS = Object.freeze(['duplicate-payment',
+  'board-missed', 'pass-not-applied', 'wrong-plan', 'other']);
 export const FOUNDING_CAP = 50;
 // CP-02: a guest gets one free conversion a day, no sign up. One is
 // the whole offer, so the cap is visible before and after the run.
@@ -40,7 +52,8 @@ export function referralPage() {
     + 'You get 3 extra days for every friend who joins, up to 10 friends.</p>'
     + '<ul><li>Extra days add to the pass you already have.</li>'
     + '<li>No cash, no points trick. Days only.</li>'
-    + '<li>One claim per person. You cannot claim your own code.</li></ul>'
+    + '<li>One claim per person. You cannot claim your own code.</li>'
+    + '<li>At most 3 rewarded friends a day, so fresh accounts cannot farm days in one sitting.</li></ul>'
     + '<p>Sign in to see your code and link on <a href="/api/referral">your referral page data</a>.</p>'
     + '<p>18+ only. Analysis only, no profit promise.</p>');
 }
@@ -143,7 +156,7 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
   return { scores, dropped };
 }
 
-export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null, trackingSender = null }) {
+export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null, trackingSender = null, supportWindowHours = null }) {
   const trackingAlerts = createTrackingAlerts({ db, now, provider: liveScoreProvider, sender: trackingSender });
   for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions']) {
     db.data[key] = db.data[key] || [];
@@ -276,6 +289,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     },
     startTrial(userId) {
       if (trialRow(userId)) return { ok: false, reason: 'trial_already_used' };
+      // SEC-015: a deleted account that rejoins under the same
+      // identity carries this flag from its tombstone, so delete
+      // and rejoin cannot mint a second one-time trial.
+      const owner = (db.data.users || []).find((u) => u.id === userId);
+      if (owner?.trialUsedBeforeDeletion) return { ok: false, reason: 'trial_already_used' };
       const board = getBoard();
       const t = now();
       // No code is captured or shown at trial start. The 3 odds code
@@ -320,6 +338,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       return { ok: true, code: row.code, link: `/referral?ref=${row.code}`,
         giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cap: REFERRAL_CAP,
         joined: row.claimedBy.length, daysEarned: row.claimedBy.length * REFERRAL_DAYS,
+        dailyCap: REFERRAL_DAILY_CAP,
+        rewardedToday: (row.claimLog || []).filter((c) => now() - c.at < DAY).length,
         claimed: Boolean(row.claimedCode),
         note: 'Give 3 days, get 3 days per friend, up to 10 friends. Days only, never cash.' };
     },
@@ -330,6 +350,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       if (!owner) return { ok: false, reason: 'referral_code_unknown' };
       if (owner.userId === userId) return { ok: false, reason: 'referral_self_claim' };
       if (owner.claimedBy.length >= REFERRAL_CAP) return { ok: false, reason: 'referral_cap_reached' };
+      owner.claimLog = (owner.claimLog || []).filter((c) => now() - c.at < DAY);
+      if (owner.claimLog.length >= REFERRAL_DAILY_CAP) {
+        return { ok: false, reason: 'referral_daily_limit',
+          note: 'At most 3 rewarded friends a day. This code can reward again tomorrow; no days were granted or lost.' };
+      }
+      owner.claimLog.push({ userId, at: now() });
       owner.claimedBy.push(userId);
       mine.claimedCode = owner.code;
       const friend = grantDays(userId, REFERRAL_DAYS, 'referral');
@@ -341,10 +367,24 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     foundingFor,
     cancelInfo() {
       return { ok: true, selfServeCancel: false, route: 'support-chat',
+        reasons: CANCEL_REASONS, creditReasons: CREDIT_REASONS,
+        // The named response window is a staffing decision. Until
+        // the owner sets SUPPORT_RESPONSE_WINDOW_HOURS the desk
+        // promises the reference and same-thread confirmation, and
+        // says plainly that the window is not named yet.
+        responseWindowHours: supportWindowHours,
+        responseWindow: supportWindowHours
+          ? `Support answers cancellation and credit threads within ${supportWindowHours} hours.`
+          : 'Support confirms in the same thread under your reference. The named response window is set by the desk rota and is not published yet.',
         faq: 'How to cancel: open support chat, say you want to cancel, support confirms in the same thread with a reference. Your pass runs to the end of the days you paid for. No refunds, credit only where the terms allow.',
         page: '/cancel' };
     },
-    requestCancel(userId) {
+    requestCancel(userId, { reason = null } = {}) {
+      if (reason !== null && !CANCEL_REASONS.includes(reason)) {
+        return { ok: false, reason: 'cancel_reason_unknown', reasons: CANCEL_REASONS,
+          entitlementChanged: false,
+          note: 'Pick a cancellation reason from the list, or send none.' };
+      }
       // Decision 48 hard wall, but the request is a real support
       // thread: reference, message and pending status, so the admin
       // queue can answer it and the user can quote it back. The pass
@@ -361,10 +401,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           entitlementChanged: false, thread: open, ...this.cancelInfo() };
       }
       const at = new Date(now()).toISOString();
-      const summary = 'Cancellation request. Please cancel my plan and confirm here.';
+      const summary = 'Cancellation request. Please cancel my plan and confirm here.'
+        + (reason ? ` Reason: ${reason}.` : '');
       const thread = { id: `cancel-${randomBytes(6).toString('hex')}`,
         reference: `SUP-${randomBytes(3).toString('hex').toUpperCase()}`,
-        userId, kind: 'cancellation', tag: 'account', summary,
+        userId, kind: 'cancellation', tag: 'account', summary, reason,
         status: 'pending', createdAt: at, updatedAt: at,
         messages: [{ from: 'user', text: summary, at }] };
       db.data.supportThreads.push(thread);
@@ -373,6 +414,45 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       db.save();
       return { ok: false, reason: 'cancellation_support_chat_only', hardWall: true,
         entitlementChanged: false, thread, ...this.cancelInfo() };
+    },
+    // C-20 credit desk: same thread shape as cancellation. The
+    // claim names its receipt and reason; entitlement never moves
+    // here. Credit is applied as pass days by staff behind the
+    // confirm card after the receipt is checked, and the decision
+    // lands in this thread. One open claim per receipt.
+    creditClaim(userId, { receiptReference = null, reason = null, detail = null } = {}) {
+      const receipt = typeof receiptReference === 'string'
+        ? receiptReference.trim().slice(0, 120) : '';
+      if (!receipt) return { ok: false, reason: 'receipt_reference_required',
+        entitlementChanged: false,
+        note: 'Name the payment receipt reference so support can check the exact payment.' };
+      if (!CREDIT_REASONS.includes(reason)) {
+        return { ok: false, reason: 'credit_reason_unknown', reasons: CREDIT_REASONS,
+          entitlementChanged: false, note: 'Pick a credit reason from the list.' };
+      }
+      db.reloadCollection?.('supportThreads');
+      const open = db.data.supportThreads.find((t) => t.userId === userId
+        && t.kind === 'credit-claim' && t.receiptReference === receipt
+        && ['pending', 'answered'].includes(t.status));
+      if (open) return { ok: true, deduped: true, entitlementChanged: false,
+        thread: open, ...this.cancelInfo() };
+      const at = new Date(now()).toISOString();
+      const cleanDetail = typeof detail === 'string' ? detail.trim().slice(0, 500) : '';
+      const summary = `Credit claim for receipt ${receipt}. Reason: ${reason}.`
+        + (cleanDetail ? ` ${cleanDetail}` : '');
+      const thread = { id: `credit-${randomBytes(6).toString('hex')}`,
+        reference: `SUP-${randomBytes(3).toString('hex').toUpperCase()}`,
+        userId, kind: 'credit-claim', tag: 'payment', summary,
+        reason, receiptReference: receipt,
+        status: 'pending', createdAt: at, updatedAt: at,
+        messages: [{ from: 'user', text: summary, at }] };
+      db.data.supportThreads.push(thread);
+      audit('billing.credit_claimed',
+        { userId, threadId: thread.id, reference: thread.reference, reason });
+      db.save();
+      return { ok: true, deduped: false, entitlementChanged: false,
+        thread, ...this.cancelInfo(),
+        note: 'Claim received. Support checks the receipt and answers in this thread. Approved credit lands as pass days; no cash moves.' };
     },
     liveScores() {
       return { ok: true, status: 'ai_search_day_one', source: 'ai_search',

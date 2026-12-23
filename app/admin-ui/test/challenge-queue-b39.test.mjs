@@ -45,6 +45,15 @@ test('challenge entry joins admin queue for real, second decision 409', async ()
     body: { email: 'b39@example.com', password: 'password123',
       ageDeclared18: true, legalVersion: '2026-12-draft' } });
   assert.equal(reg.status, 201, JSON.stringify(reg.body));
+  // Test-change-reason: SEC-013 derives Challenge tier from server
+  // entitlement; an unpaid entry is practice and stays out of the
+  // prize queue, so the entrant buys JJC for real.
+  const co = await pubCall('/api/payments/checkout', { method: 'POST',
+    token: reg.body.token, body: { tier: 'jjc', days: 1, provider: 'paystack' } });
+  assert.equal(co.status, 201, JSON.stringify(co.body));
+  const sim = await pubCall('/api/payments/simulate-success', { method: 'POST',
+    body: { reference: co.body.checkout.reference } });
+  assert.equal(sim.body.entitlementGranted, true, JSON.stringify(sim.body));
   const kickoffAt = new Date(Date.now() + 3 * 3600e3).toISOString();
   const sub = await pubCall('/api/challenge/submit', { method: 'POST', token: reg.body.token,
     body: { tier: 'jjc', legs: [

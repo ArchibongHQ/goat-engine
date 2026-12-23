@@ -10,9 +10,9 @@ async function withServer(fn, start = '2026-12-16T12:00:00Z') {
   const server = createApp({ now: () => new Date(clock), env: {} });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = async (path, { method = 'GET', body, token } = {}) => {
+  const call = async (path, { method = 'GET', body, token, headers = {} } = {}) => {
     const r = await fetch(base + path, { method,
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
@@ -86,20 +86,25 @@ test('settings validation, role escalation refused, cross-user isolation', async
   });
 });
 
-test('telegram link routes: issue, redeem once, second account cannot claim', async () => {
-  await withServer(async (call, advance) => {
+// Test-change-reason: SEC-014. The legacy redeem route bound a
+// caller-supplied Telegram identifier with no ownership proof, so
+// both legacy routes now refuse and the bot code flow is the one
+// link path.
+test('telegram link routes: legacy redeem retired, bot code flow binds', async () => {
+  await withServer(async (call) => {
     const a = (await register(call, 'tg-a@example.com', { legalVersion: LEGAL_VERSION })).body.token;
-    const b = (await register(call, 'tg-b@example.com', { legalVersion: LEGAL_VERSION })).body.token;
     const issued = await call('/api/auth/telegram/link-token', { method: 'POST', token: a, body: {} });
-    assert.equal(issued.status, 201);
-    const redeemed = await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: issued.body.token, telegramId: 'tg_42' } });
-    assert.equal(redeemed.status, 200);
-    assert.equal((await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: issued.body.token, telegramId: 'tg_42' } })).status, 422);
-    const issuedB = await call('/api/auth/telegram/link-token', { method: 'POST', token: b, body: {} });
-    assert.equal((await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: issuedB.body.token, telegramId: 'tg_42' } })).body.reason, 'telegram_already_linked');
-    const issued2 = await call('/api/auth/telegram/link-token', { method: 'POST', token: a, body: {} });
-    advance(11 * 60_000);
-    assert.equal((await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: issued2.body.token, telegramId: 'tg_43' } })).body.reason, 'token_expired');
+    assert.equal(issued.status, 410);
+    const redeemed = await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: 'x', telegramId: '424242' } });
+    assert.equal(redeemed.status, 410);
+    assert.equal(redeemed.body.error, 'telegram_link_flow_moved');
+    const start = await call('/api/telegram/link-start', { method: 'POST', token: a, body: {} });
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    const hook = await call('/api/telegram/webhook', { method: 'POST',
+      headers: { 'x-telegram-bot-api-secret-token': 'local-placeholder-webhook-secret' },
+      body: { update_id: 77001, message: { message_id: 1, text: `/link ${start.body.linkCode}`,
+        from: { id: 424242, username: 'tga' }, chat: { id: 424242, type: 'private' } } } });
+    assert.equal(hook.status, 200, JSON.stringify(hook.body));
     const me = await call('/api/auth/me', { token: (await call('/api/auth/login', { method: 'POST', body: { email: 'tg-a@example.com', password: 'password123' } })).body.token });
     assert.equal(me.body.user.telegramLinked, true);
   });
@@ -122,7 +127,11 @@ test('export own data only without secrets; delete erases rows, anonymises audit
     assert.equal(del.body.deleted, true);
     assert.equal(del.body.dsr.kind, 'delete');
     assert.ok(Date.parse(del.body.dsr.dueAt) > Date.now());
-    assert.deepEqual(del.body.vendorDeletion, ['clerk:queued_placeholder', 'neon:queued_placeholder']);
+    // Test-change-reason: SEC-015 names the provider step honestly
+    // instead of claiming a queued placeholder deletion.
+    assert.deepEqual(del.body.vendorDeletion, ['clerk:provider_step_required', 'neon:canonical_store_migration']);
+    assert.ok(del.body.receipt.reference);
+    assert.ok(del.body.receipt.retained.length >= 3);
     assert.equal((await call('/api/auth/me', { token: b.token })).status, 401);
     assert.equal((await call('/api/auth/login', { method: 'POST', body: { email: 'del-b@example.com', password: 'password123' } })).status, 401);
   });

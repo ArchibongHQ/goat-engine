@@ -10,7 +10,7 @@ import { TIERS, getTierPolicy } from '../backend/chat-tiers/index.js';
 import { CATEGORIES as CHALLENGE_CATEGORIES, PRIZE_MULTIPLIERS, createChallengeStore } from '../backend/challenge/index.js';
 import { CATEGORIES as CODE_CATEGORIES, createCodeHub } from '../backend/code-hub/src/code-hub.js';
 import { STREAK_LADDER, REDEEM_CATALOGUE, EARN_RULES, LoyaltyLedger } from '../backend/loyalty/src/loyalty.js';
-import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION } from './local-services.mjs';
+import { createLocalDb, createLocalAuth, createLocalPayments, vendorStatus, LEGAL_VERSION, identityHash } from './local-services.mjs';
 import { createVendorClients } from './vendors.mjs';
 import { loadBoard, boardForTier, groundedChatPrompt } from './board-feed.mjs';
 import { createDashboard } from './dashboard.mjs';
@@ -27,7 +27,7 @@ import { createProduct, referralPage, cancelPage, liveScoresPage } from './produ
 import { createLiveScoreProvider } from './live-scores-provider.mjs';
 import { createTicketTools } from './ticket-tools.mjs';
 import { cspWithClerkHost, NEVER_LIST, ANNOUNCEMENTS, MANIFEST, ICON_SVG, SERVICE_WORKER, communityPage, neverPage } from './refill2.mjs';
-import { onboardingPayload, createPushStore, createTrialPreviewWiring } from './first-run.mjs';
+import { onboardingPayload, createPushStore } from './first-run.mjs';
 import { createLifecycleAlerts } from './lifecycle-alerts.mjs';
 import { buildOpenApi } from './openapi.mjs';
 import { createSubscriberLedger } from './subscriber-ledger.mjs';
@@ -161,6 +161,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
+    bachsEnabled: env.BACHS_STAGED_ENABLED === '1',
     webhookSecret: env.PAYSTACK_SECRET_KEY
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;
@@ -187,7 +188,10 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const loyalty = new LoyaltyLedger({ now: () => now().getTime() });
   // Database client injected from outside public-app; see vendors.mjs.
   const vendors = createVendorClients({ env, database, ...(fetchImpl ? { fetchImpl } : {}) });
+  const supportWindowHours = Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) > 0
+    ? Number(env.SUPPORT_RESPONSE_WINDOW_HOURS) : null;
   const product = createProduct({ db, prices: PRICES, now: () => now().getTime(),
+    supportWindowHours,
     getBoard: loadCurrentBoard,
     tierPolicy: (tier) => { try { return getTierPolicy(tier); } catch { return null; } },
     // Decision 58: live scores by Gemini grounded search. Null when
@@ -208,7 +212,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
   };
-  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore }) });
+  const dashboard = createDashboard({ db, payments, now: () => now().getTime(), boardFor: (tier, userId) => boardViewFor(tier, userId), rawBoard: loadCurrentBoard, privacyStores: () => ({ loyalty, apiKeys, pushStore, billing }) });
   const chatTelegram = createChatTelegram({ db, payments, vendors, now: () => now().getTime(),
     promptFor: (tier, message) => groundedChatPrompt(boardForTier(loadCurrentBoard(), tier), message) });
   // Beta slice 2 billing: test mode or mock only, live keys fail
@@ -252,8 +256,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // P0: write routes take identity from the verified session only.
   const ledger = createSubscriberLedger({ db, now: () => now().getTime() });
   const ticketTools = createTicketTools({ boardFor: loadCurrentBoard });
-  // Q84/Q86/Q19 first-run wiring: onboarding map, push shape, one
-  // Free Trial conversion preview. In-memory until Neon
+  // Q84/Q86 first-run wiring: onboarding map and push shape.
+  // In-memory until Neon
   // persistence lands at deploy; gated pieces say so.
   const pushStore = createPushStore({ env });
   // B53 lifecycle alerts (Q32 plus Q86 gate): expiry from server
@@ -263,10 +267,6 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
     expiryFor: (userId) => payments.entitlementFor(userId)?.expiresAt
       ?? product.trialStatus(userId).trial?.expiresAt ?? null,
     pushConfig: () => pushStore.config(),
-  });
-  const trialPreview = createTrialPreviewWiring({
-    now: () => now().getTime(),
-    trialWindow: (userId) => product.trialStatus(userId).trial,
   });
   const writeGuard = createSessionAuthGuard({ verifySession: (token) => auth.verify(token) });
   const guarded = async (req, path, body) => writeGuard.authorizeWrite({ method: req.method, path, headers: req.headers, body });
@@ -523,33 +523,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
           : pushStore.unsubscribe(user.id, body.endpoint);
         return json(res, r.ok ? 200 : 422, r);
       }
-      // Q19: one Free Trial conversion preview. Double opt-in, then
-      // a per-leg report with no code minted and no quota charged.
-      if (path === '/api/trial/preview/opt-in' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        return json(res, 200, trialPreview.requestOptIn(user.id));
-      }
-      if (path === '/api/trial/preview/confirm' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = trialPreview.confirmOptIn(user.id, body.token);
-        return json(res, r.status === 'opted-in' ? 200 : 422, r);
-      }
-      if (path === '/api/trial/conversion-preview' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        if (!Array.isArray(body.legs) || body.legs.length === 0 || body.legs.length > 50)
-          return json(res, 422, { error: 'legs_required', note: 'Send 1 to 50 legs: fixtureId, market, selection per leg.' });
-        if (!body.idempotencyKey) return json(res, 422, { error: 'idempotency_key_required' });
-        const r = await trialPreview.preview({
-          user, entitlement: payments.entitlementFor(user.id),
-          legs: body.legs, idempotencyKey: String(body.idempotencyKey),
-        });
-        return json(res, r.status === 'preview' ? 200 : 422, r);
+      // C-19 / PROD-043: Free Trial value is the 3 odds slip code,
+      // one code one time, and nothing else. The conversion preview
+      // was extra free value beside that rule, so its routes are
+      // retired for every caller, trial or paid. Conversion itself
+      // stays behind paid entitlement on the convert routes, and
+      // the capped guest conversion stays its own public tool.
+      if ((path === '/api/trial/preview/opt-in'
+        || path === '/api/trial/preview/confirm'
+        || path === '/api/trial/conversion-preview') && req.method === 'POST') {
+        return json(res, 410, { ok: false, error: 'trial_preview_removed',
+          note: 'Free Trial value is the 3 odds slip code, shown one time only. There is no trial preview. Paid plans convert codes for real.' });
       }
       // B53 lifecycle alerts: own consent, pending reminders and
       // mock outbox only. Identity from the session; expiry from
@@ -629,6 +613,49 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.ok ? 200 : r.reason === 'thread_not_found' ? 404 : 422, r);
       }
       if (path === '/api/vendors') return json(res, 200, { vendors: vendorStatus(env), validation: vendors.validation(), note: 'Names and codes only, never values. Partial or malformed vendor config fails closed; production never runs on a placeholder.' });
+      // C-27 account recovery. Sign-in identity is Clerk, so the
+      // first recovery path is Clerk itself: sign in again with the
+      // same Google, Apple, Facebook, X, phone or username method,
+      // or recover that account with its provider. A locked-out
+      // subscriber who lost that method too gets a support intake
+      // reference here. Intake grants nothing and proves nothing:
+      // staff must verify identity against the Clerk contact on
+      // file before any account change, never by persuasion in
+      // chat. The reply is identical whether or not the contact
+      // matches an account, and the contact is stored hashed only.
+      if (path === '/api/auth/recovery' && req.method === 'GET') {
+        return json(res, 200, { ok: true, provider: 'Clerk',
+          steps: [
+            'Sign in again with the same method you joined with: Google, Apple, Facebook, X, phone or username. Clerk keeps that identity, so a lost app session needs no reset here.',
+            'If you lost that method, recover it with its provider first, for example your Google or Apple account recovery.',
+            'If you cannot recover the method, send a recovery request and quote the reference. Support verifies identity against the Clerk contact on file before any change.',
+          ],
+          requestRoute: '/api/auth/recovery/request',
+          note: 'Support never resets access from chat claims alone, and a recovery request never issues a session.' });
+      }
+      if (path === '/api/auth/recovery/request' && req.method === 'POST') {
+        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
+        const extra = unknownFields(body, ['contact', 'note']);
+        if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+        const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
+        if (contact.length < 3 || contact.length > 120) {
+          return json(res, 422, { error: 'contact_required',
+            note: 'Send the email or phone number on your Clerk account.' });
+        }
+        db.data.recoveryRequests = (db.data.recoveryRequests || [])
+          .filter((r) => now().getTime() - r.createdAtMs < 30 * 24 * 3600e3)
+          .slice(-999);
+        const reference = `REC-${randomBytes(3).toString('hex').toUpperCase()}`;
+        db.data.recoveryRequests.push({ reference,
+          contactHash: identityHash('recovery-contact', contact),
+          note: typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '',
+          status: 'pending-identity-proof',
+          createdAtMs: now().getTime() });
+        db.audit('auth.recovery_requested', { reference }, now().getTime());
+        db.save();
+        return json(res, 202, { ok: true, reference,
+          note: 'Recovery request received. If the contact matches an account, support verifies identity against the Clerk contact on file and answers through that contact. Quote your reference. This request alone changes nothing and issues no session.' });
+      }
       if (path === '/api/auth/register' && req.method === 'POST') {
         if (deployed) return json(res, 403, { error: 'social_login_required', note: 'Password sign-in is off. Sign in through Clerk with Google, Apple, Facebook, X, phone or username. No KYC at all.' });
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
@@ -667,7 +694,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!r.ok) return json(res, 422, r);
         // Free Trial starts once, on first Clerk sign-in. A returning
         // user gets trial_already_used and keeps the original window.
-        product.startTrial(r.user.id);
+        // A deleted identity that rejoins starts no second trial.
+        if (!r.trialAlreadyUsed) product.startTrial(r.user.id);
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
@@ -681,16 +709,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = auth.acceptLegal(user.id, body.legalVersion);
         return json(res, r.ok ? 200 : 422, r);
       }
-      if (path === '/api/auth/telegram/link-token' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        const r = auth.issueTelegramLink(user.id);
-        return json(res, r.ok ? 201 : 422, r);
-      }
-      if (path === '/api/auth/telegram/redeem' && req.method === 'POST') {
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = auth.redeemTelegramLink(body.token, body.telegramId);
-        return json(res, r.ok ? 200 : 422, r);
+      // SEC-014: the legacy redeem route bound a caller-supplied
+      // Telegram identifier with no proof the caller controlled that
+      // Telegram account, so anyone could bind a victim identifier
+      // to their own account. Both legacy routes are retired. The
+      // one link flow is POST /api/telegram/link-start, then the
+      // code is sent from inside Telegram to the bot, which proves
+      // control of the Telegram side before anything binds.
+      if ((path === '/api/auth/telegram/link-token'
+        || path === '/api/auth/telegram/redeem') && req.method === 'POST') {
+        return json(res, 410, { ok: false, error: 'telegram_link_flow_moved',
+          note: 'Start linking while signed in at POST /api/telegram/link-start, then send the code to the bot from your own Telegram account. A Telegram identifier sent in a request body is never bound.' });
       }
       if (path === '/api/auth/telegram/unlink' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
@@ -739,6 +768,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
         if (env.PAYSTACK_HELPER_PATH && body.event === 'charge.success') {
           const reference = body.data?.reference;
+          // Fence before any outbound provider call: a forged call
+          // with an invented reference must not spend provider
+          // quota. The provider signature header must be present
+          // and the reference must name a checkout this server
+          // created; entitlement still comes only from the
+          // provider verify result matching amount and currency.
+          if (!req.headers['x-paystack-signature']
+            || !payments.checkoutState(reference)) {
+            return json(res, 422, { ok: false, reason: 'unknown_reference',
+              entitlementGranted: false });
+          }
           const verified = await vendors.payments.paystackVerify(reference);
           const r = payments.grantVerifiedPaystack({ reference, amountMinor: verified.amountMinor, currency: verified.currency, status: verified.status });
           return json(res, r.ok ? 200 : 422, r);
@@ -918,6 +958,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        // SEC-013: tier is a privilege field. It comes from the
+        // server entitlement for the verified session only; any
+        // tier named in the body is overwritten, never trusted.
+        // No paid entitlement means Free Trial practice entry.
+        const entitlement = payments.entitlementFor(a.userId);
+        a.body.tier = entitlement ? entitlement.tier : 'free-trial';
         const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }
@@ -1233,6 +1279,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       if (path === '/api/billing/cancel-info' && req.method === 'GET') return json(res, 200, product.cancelInfo());
       if (path.startsWith('/api/trial') || path.startsWith('/api/referral')
         || path === '/api/founding' || path === '/api/billing/cancel'
+        || path === '/api/billing/credit-claim'
         || path === '/api/convert/fan-out' || path === '/api/convert/fan-out/job'
         || path === '/api/live-scores/track'
         || path.startsWith('/api/live-scores/watch')
@@ -1259,8 +1306,18 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         if (path === '/api/billing/cancel' && req.method === 'POST') {
           // Decision 48 hard wall: no self-serve cancel exists. The
-          // request opens a support thread, entitlement is untouched.
-          return json(res, 403, product.requestCancel(user.id));
+          // request opens a support thread with a structured
+          // reason, entitlement is untouched.
+          const extra = unknownFields(body, ['reason']);
+          if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+          const r = product.requestCancel(user.id, { reason: body.reason ?? null });
+          return json(res, r.reason === 'cancel_reason_unknown' ? 422 : 403, r);
+        }
+        if (path === '/api/billing/credit-claim' && req.method === 'POST') {
+          const extra = unknownFields(body, ['receiptReference', 'reason', 'detail']);
+          if (extra.length) return json(res, 422, { error: 'unknown_fields', fields: extra });
+          const r = product.creditClaim(user.id, body);
+          return json(res, r.ok ? 201 : 422, r);
         }
         if (path === '/api/live-scores/track' && req.method === 'POST') {
           const r = await product.liveScoresTracked(body.legs);

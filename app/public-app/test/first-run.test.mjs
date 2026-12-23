@@ -105,37 +105,22 @@ test('Q86 push shape: config names the gate, subscribe stores public shape only'
   assert.equal((await del.json()).removed, true);
 });
 
-test('Q19 trial preview: double opt-in, one preview, no code, replay safe', async () => {
-  const legs = [
-    { fixtureId: 'f1', market: 'Over/Under', selection: 'Over 2.5' },
-    { fixtureId: '', market: 'BTTS', selection: 'Yes' },
-  ];
-  const early = await post('/api/trial/conversion-preview', { legs, idempotencyKey: 'k1' });
-  assert.equal(early.status, 422);
-  assert.equal(early.body.status, 'opt-in-required');
-  assert.equal(early.body.code, null);
-  const opt = await post('/api/trial/preview/opt-in', {});
-  assert.equal(opt.body.status, 'opt-in-pending');
-  const wrong = await post('/api/trial/preview/confirm', { token: 'nope' });
-  assert.equal(wrong.status, 422);
-  const conf = await post('/api/trial/preview/confirm', { token: opt.body.token });
-  assert.equal(conf.body.status, 'opted-in');
-  const run = await post('/api/trial/conversion-preview', { legs, idempotencyKey: 'k1' });
-  assert.equal(run.status, 200);
-  assert.equal(run.body.status, 'preview');
-  assert.equal(run.body.code, null);
-  assert.equal(run.body.quotaCharged, 0);
-  assert.equal(run.body.legs[0].ok, true);
-  assert.equal(run.body.legs[0].targetMarket, 'Over/Under');
-  assert.equal(run.body.legs[1].ok, false);
-  const replay = await post('/api/trial/conversion-preview', { legs, idempotencyKey: 'k1' });
-  assert.equal(replay.status, 200);
-  assert.deepEqual(replay.body.legs, run.body.legs);
-  const second = await post('/api/trial/conversion-preview', { legs, idempotencyKey: 'k2' });
-  assert.equal(second.status, 422);
-  assert.equal(second.body.status, 'preview-already-used');
-  const anon = await post('/api/trial/conversion-preview', { legs, idempotencyKey: 'k3' }, false);
-  assert.equal(anon.status, 401);
+// Test-change-reason: C-19 and PROD-043. Trial value is the 3 odds
+// code one time only, so the preview routes retire for everyone.
+test('Q19 trial preview retired: every preview route returns 410', async () => {
+  const legs = [{ fixtureId: 'f1', market: 'Over/Under', selection: 'Over 2.5' }];
+  for (const [path, body] of [
+    ['/api/trial/preview/opt-in', {}],
+    ['/api/trial/preview/confirm', { token: 'x' }],
+    ['/api/trial/conversion-preview', { legs, idempotencyKey: 'k1' }],
+  ]) {
+    const r = await post(path, body);
+    assert.equal(r.status, 410, path);
+    assert.equal(r.body.error, 'trial_preview_removed');
+  }
+  const anon = await post('/api/trial/conversion-preview',
+    { legs, idempotencyKey: 'k3' }, false);
+  assert.equal(anon.status, 410);
 });
 
 test('Q31 help: articles served and the page carries help plus report form', async () => {

@@ -65,11 +65,22 @@ if (process.env.GEMINI_API_KEY) {
   step('chat real Gemini reply', null, `GEMINI_API_KEY not set, aiMode=${chat.body.aiMode}, reply=${chat.body.reply}, exact step: enter the key via Secure Vault, restart with it injected as env`);
 }
 
-const link = await call('/api/auth/telegram/link-token', { method: 'POST', token, body: {} });
-const redeem = link.body.token
-  ? await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: link.body.token, telegramId: `e2e-${Date.now()}` } })
-  : { status: 0 };
-step('Telegram link token and redeem (local)', link.status === 201 && redeem.status === 200,
+// SEC-014: linking proves Telegram control through the bot code
+// flow. Locally the webhook call stands in for the bot update; the
+// secret header is the local placeholder only.
+const link = await call('/api/telegram/link-start', { method: 'POST', token, body: {} });
+let redeem = { status: 0 };
+if (link.body.linkCode) {
+  const tgId = 900000 + (Date.now() % 99999);
+  const r = await fetch(BASE + '/api/telegram/webhook', { method: 'POST',
+    headers: { 'content-type': 'application/json',
+      'x-telegram-bot-api-secret-token': process.env.TELEGRAM_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' },
+    body: JSON.stringify({ update_id: Date.now() % 2000000000,
+      message: { message_id: 1, text: `/link ${link.body.linkCode}`,
+        from: { id: tgId, username: 'e2e' }, chat: { id: tgId, type: 'private' } } }) });
+  redeem = { status: r.status };
+}
+step('Telegram bot code link (local)', link.status === 200 && redeem.status === 200,
   'real bot delivery still needs TELEGRAM_BOT_TOKEN via Secure Vault');
 
 const admin = await call('/api/admin');

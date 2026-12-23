@@ -20,8 +20,8 @@ async function withApp(fn) {
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   try { await fn(`http://127.0.0.1:${app.address().port}`); } finally { app.close(); }
 }
-const post = async (base, path, body, token) => {
-  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+const post = async (base, path, body, token, headers = {}) => {
+  const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, body: JSON.stringify(body) });
   return { status: r.status, body: await r.json() };
 };
 
@@ -36,7 +36,14 @@ test('paystack helper checkout hosted URL, simulate off, webhook verify grants e
     assert.equal(sim.status, 404);
     const before = await (await fetch(base + '/api/payments/entitlement', { headers: { authorization: `Bearer ${token}` } })).json();
     assert.equal(before.entitlement, null);
-    const wh = await post(base, '/api/payments/webhook', { event: 'charge.success', data: { reference: co.body.checkout.reference, amount: 59900, currency: 'NGN', status: 'success' } });
+    // Forged webhook with an invented reference is fenced before
+    // any outbound provider verify call (SEC-016 fence).
+    const forged = await post(base, '/api/payments/webhook', { event: 'charge.success', data: { reference: 'invented-ref', amount: 59900, currency: 'NGN', status: 'success' } }, null, { 'x-paystack-signature': 'forged' });
+    assert.equal(forged.status, 422);
+    assert.equal(forged.body.entitlementGranted, false);
+    // Test-change-reason: real Paystack webhooks always carry the
+    // signature header; the fence requires it before verify.
+    const wh = await post(base, '/api/payments/webhook', { event: 'charge.success', data: { reference: co.body.checkout.reference, amount: 59900, currency: 'NGN', status: 'success' } }, null, { 'x-paystack-signature': 'test-signature' });
     assert.equal(wh.status, 200, JSON.stringify(wh.body));
     assert.equal(wh.body.entitlementGranted, true);
     const after = await (await fetch(base + '/api/payments/entitlement', { headers: { authorization: `Bearer ${token}` } })).json();

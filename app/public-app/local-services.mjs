@@ -131,7 +131,8 @@ export function validateVendorEnv(env = process.env) {
 
 export const LEGAL_VERSION = '2026-12-draft';
 const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
-  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], usage: [], codeHubEntries: [],
+  telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], identityTombstones: [],
+  recoveryRequests: [], usage: [], codeHubEntries: [],
   challengeEntries: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
@@ -335,6 +336,33 @@ export function createLocalDb({ path = null } = {}) {
 }
 
 const hashToken = (t) => createHash('sha256').update(t).digest('hex');
+// SEC-015 identity tombstones. Deleting an account must not reset
+// the one-time trial or a self exclusion when the same identity
+// rejoins. Only a salted-by-kind hash and two flags survive: no
+// email, Clerk subject or Telegram identifier is retained in plain
+// text. A brand new identity at the provider is a new person to
+// this store; identity strength itself is the provider step.
+export const identityHash = (kind, value) =>
+  createHash('sha256').update(`${kind}:${String(value).trim().toLowerCase()}`).digest('hex');
+export function tombstoneFor(db, kind, value) {
+  if (value === null || value === undefined || String(value) === '') return null;
+  const hash = identityHash(kind, value);
+  return (db.data.identityTombstones || []).find((t) => t.hash === hash) || null;
+}
+export function recordTombstone(db, kind, value, { trialUsed = false, excluded = false } = {}, at) {
+  if (value === null || value === undefined || String(value) === '') return null;
+  db.data.identityTombstones = db.data.identityTombstones || [];
+  const hash = identityHash(kind, value);
+  let row = db.data.identityTombstones.find((t) => t.hash === hash);
+  if (!row) {
+    row = { hash, kind, trialUsed: false, excluded: false, deletedAt: at || null };
+    db.data.identityTombstones.push(row);
+  }
+  row.trialUsed = row.trialUsed || trialUsed;
+  row.excluded = row.excluded || excluded;
+  if (at) row.deletedAt = at;
+  return row;
+}
 const hashPassword = (password, salt = randomBytes(16).toString('hex')) =>
   ({ salt, hash: scryptSync(password, salt, 64).toString('hex') });
 function passwordMatches(password, stored) {
@@ -372,9 +400,12 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalised)) return { ok: false, reason: 'invalid_email' };
       if (!password || password.length < 8) return { ok: false, reason: 'password_too_short' };
       if (db.data.exclusionHashes.includes(hashToken(normalised))) return { ok: false, reason: 'account_excluded' };
+      const tomb = tombstoneFor(db, 'email', normalised);
+      if (tomb?.excluded) return { ok: false, reason: 'account_excluded' };
       if (db.data.users.some((u) => u.email === normalised)) return { ok: false, reason: 'email_taken' };
       const user = { id: `usr_${randomBytes(8).toString('hex')}`, email: normalised, password: hashPassword(password), createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
         telegramId: null, emailConfirmedAt: null,
+        trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
         legalVersion: legalVersion || null, legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
       db.data.users.push(user);
       db.audit('auth.register', { userId: user.id }, now());
@@ -413,6 +444,8 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
         return { ok: false, reason: 'missing_subject' };
       let user = db.data.users.find((u) => u.clerkId === principal.id);
       const roles = principal.roles?.length ? principal.roles : ['viewer'];
+      const tomb = tombstoneFor(db, 'clerk', principal.id);
+      if (!user && tomb?.excluded) return { ok: false, reason: 'account_excluded' };
       if (!user) {
         if (ageDeclared18 !== true) return { ok: false, reason: 'age_declaration_required' };
         if (legalVersion !== undefined && legalVersion !== LEGAL_VERSION)
@@ -422,11 +455,13 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
           clerkTier: principal.tier || null,
           createdAt: new Date(now()).toISOString(), paused: false, excluded: false,
           telegramId: null, emailConfirmedAt: null,
+          trialUsedBeforeDeletion: Boolean(tomb?.trialUsed),
           legalVersion: legalVersion || null,
           legalAcceptedAt: legalVersion ? new Date(now()).toISOString() : null };
         db.data.users.push(user);
         db.audit('auth.clerk_provisioned', { userId: user.id }, now());
-        return { ok: true, provisioned: true, user: publicUser(user), token: issue(user) };
+        return { ok: true, provisioned: true, trialAlreadyUsed: Boolean(tomb?.trialUsed),
+          user: publicUser(user), token: issue(user) };
       }
       if (user.paused || user.excluded) return { ok: false, reason: 'account_paused_or_excluded' };
       user.roles = roles;
@@ -517,7 +552,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
 // (stablecoin). Hosted checkout shape, webhook-only entitlement: a client
 // return grants nothing. Webhooks are HMAC-signed; locally the secret is a
 // placeholder, at deploy it is PAYSTACK_SECRET_KEY / BACHS_WEBHOOK_SECRET.
-export function createLocalPayments({ db, prices, now = () => Date.now(), webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
+export function createLocalPayments({ db, prices, now = () => Date.now(), bachsEnabled = false, webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
   const sign = (rawBody) => createHmac('sha512', webhookSecret).update(rawBody).digest('hex');
   return {
     sign,
@@ -527,6 +562,9 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       const plan = (prices[tier] || []).find((p) => p.days === days && p.naira > 0);
       if (!plan) return { ok: false, reason: 'plan_not_found' };
       if (tier === 'jjc' && provider !== 'paystack') return { ok: false, reason: 'jjc_local_rails_only' };
+      // SEC-005: Bachs webhook scheme is unconfirmed, so the rail
+      // stays staged off on this route too, not only in billing.
+      if (provider === 'bachs' && !bachsEnabled) return { ok: false, reason: 'bachs_staged_gated' };
       const t = now();
       if (tier === 'jjc' && db.data.checkouts.some((c) => c.userId === userId && c.tier === 'jjc' && t - c.createdAt < 7 * 24 * 3600e3)) {
         return { ok: false, reason: 'jjc_once_per_7_days' };
@@ -571,6 +609,13 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       if (db.data.webhookEvents.includes(event.id)) return { ok: true, deduped: true, entitlementGranted: false };
       const checkout = db.data.checkouts.find((c) => c.reference === event.reference);
       if (!checkout) return { ok: false, reason: 'unknown_reference', entitlementGranted: false };
+      // Paid is terminal. A replay under a fresh event id, or a
+      // late failure event for a paid checkout, grants nothing and
+      // moves nothing: entitlement is granted once per checkout.
+      if (checkout.status === 'paid') {
+        db.data.webhookEvents.push(event.id); db.save();
+        return { ok: true, deduped: true, entitlementGranted: false };
+      }
       if (event.type !== 'charge.success' || event.status !== 'success') {
         db.data.webhookEvents.push(event.id); checkout.status = 'failed'; db.save();
         return { ok: false, reason: 'not_a_successful_charge', entitlementGranted: false };
@@ -585,7 +630,14 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== checkout.userId);
       db.data.entitlements.push(entitlement);
       db.audit('payments.entitlement_granted', { userId: checkout.userId, tier: checkout.tier }, t);
+      db.save();
       return { ok: true, entitlementGranted: true, entitlement };
+    },
+    // Reference lookup for the webhook fence: does this server know
+    // the checkout at all, before any outbound provider verify.
+    checkoutState(reference) {
+      const checkout = db.data.checkouts.find((c) => c.reference === reference);
+      return checkout ? { reference: checkout.reference, status: checkout.status } : null;
     },
     // Local only: stands in for the provider calling the webhook after a
     // hosted checkout. Clearly labelled, grants through the webhook path.
