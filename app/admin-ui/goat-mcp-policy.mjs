@@ -11,8 +11,12 @@
 // may be Allowed in Paperclip. Every write starts Ask first and every
 // destructive tool starts Off, set before any agent receives the
 // connection. Overrides here can only tighten policy, never loosen it.
-// Ship and deploy authority is Peter's unanswered decision, so that tool
-// stays Off and refuses by name. No tool accepts a raw shell command, raw
+// Peter decided the Chief Executive Officer may ship and deploy an
+// allowed repair automatically after independent review, exact head gate,
+// tests, and health proof, with a Slack notice to Peter. Boundary, money,
+// credential, and standing rule work stops and waits for Peter. The tool
+// still starts Off here and only a server-side provisioning policy can
+// enable that narrow path. Agent runtime choice remains pending. No tool accepts a raw shell command, raw
 // database access, raw Docker access, an arbitrary command, an arbitrary
 // file path, a credential, a money movement, or a standing rule change.
 import { FORBIDDEN_TOUCHES } from './auto-repair-router.mjs';
@@ -32,7 +36,7 @@ export const PAPERCLIP_GOAT_DEPLOYMENT_CONTRACT = Object.freeze({
   taskCreationDefault: 'off',
   writePolicyDefault: 'ask_first',
   destructivePolicyDefault: 'off',
-  shipDeployAuthority: 'peter_decision_pending',
+  shipDeployAuthority: 'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice',
 });
 
 const tool = (name, kind, scope, roles, args) => Object.freeze({
@@ -71,7 +75,8 @@ export const GOAT_MCP_TOOLS = Object.freeze([
   tool('tests.run_named', 'action', 'goat:action:tests',
     ['ceo', 'worker', 'reviewer', 'quality'], ['suiteName', 'incidentId']),
   tool('changes.request_ship_deploy', 'destructive',
-    'goat:action:ship_deploy', ['ceo'], ['changeRef']),
+    'goat:action:ship_deploy', ['ceo'],
+    ['changeRef', 'incidentId', 'touches', 'proof']),
 ]);
 
 export const GOAT_MCP_FORBIDDEN_TOOLS = Object.freeze([
@@ -166,6 +171,34 @@ function validateArgs(definition, args) {
       return 'goat_mcp_forbidden_touch';
     }
   }
+  if (definition.name === 'changes.request_ship_deploy') {
+    const proof = args.proof;
+    if (!safeId(args.changeRef) || !safeId(args.incidentId)
+      || !proof || typeof proof !== 'object' || Array.isArray(proof)) {
+      return 'goat_mcp_ship_deploy_proof_required';
+    }
+    const review = proof.independentReview;
+    if (!review || review.approved !== true
+      || !safeId(review.reviewerAgentId)
+      || !safeId(review.workerAgentId)
+      || review.reviewerAgentId === review.workerAgentId) {
+      return 'goat_mcp_independent_review_required';
+    }
+    if (!proof.exactHeadGate || proof.exactHeadGate.status !== 'pass'
+      || !safeId(proof.exactHeadGate.head)) {
+      return 'goat_mcp_exact_head_gate_required';
+    }
+    if (!proof.tests || proof.tests.status !== 'pass') {
+      return 'goat_mcp_tests_required';
+    }
+    if (!proof.healthProof || proof.healthProof.status !== 'pass') {
+      return 'goat_mcp_health_proof_required';
+    }
+    if (!proof.slackNotice || proof.slackNotice.sent !== true
+      || proof.slackNotice.channel !== 'slack') {
+      return 'goat_mcp_slack_notice_required';
+    }
+  }
   return null;
 }
 
@@ -184,16 +217,23 @@ export function createGoatMcpGateway({
   handlers = {},
   auditStore = null,
   policyOverrides = {},
+  shipDeployPolicy = 'off',
   approvalVerifier = null,
   now = () => Date.now(),
 } = {}) {
   const effectivePolicy = (definition) => {
     const override = policyOverrides[definition.name];
+    // Overrides tighten only. A write can never be loosened to Allowed
+    // here. Ship and deploy is the one named exception, and only the
+    // server-side provisioning policy below can enable it, never a
+    // Paperclip policy override and never an agent.
+    if (definition.name === 'changes.request_ship_deploy'
+      && shipDeployPolicy === 'ceo_allowed_repair_auto') {
+      return override === 'off' ? 'off' : 'allowed';
+    }
     if (!Object.hasOwn(POLICY_RANK, override)) {
       return definition.paperclipPolicy;
     }
-    // Overrides tighten only. A write can never be loosened to Allowed
-    // here, and a destructive tool can never be loosened at all.
     return POLICY_RANK[override] >= POLICY_RANK[definition.paperclipPolicy]
       ? override : definition.paperclipPolicy;
   };
@@ -261,10 +301,10 @@ export function createGoatMcpGateway({
       const policy = effectivePolicy(definition);
       if (policy === 'off') {
         return refuse(principal, definition, args, 'goat_mcp_policy_off', {
-          needsPeterApproval: definition.name
-            === 'changes.request_ship_deploy',
+          needsPeterApproval: false,
           authority: definition.name === 'changes.request_ship_deploy'
-            ? 'peter_decision_pending' : null,
+            ? 'ceo_allowed_repairs_after_proof_policy_off_until_provisioning'
+            : null,
         });
       }
       if (policy === 'ask_first') {

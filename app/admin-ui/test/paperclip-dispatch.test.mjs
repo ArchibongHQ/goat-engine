@@ -146,7 +146,7 @@ test('issue body carries evidence by reference and strips sensitive fields', () 
   assert.equal('workerRole' in issue, false);
   assert.equal('review' in issue, false);
   assert.match(issue.description, /Chief Executive Officer only/);
-  assert.match(issue.description, /Ship and deploy authority/);
+  assert.match(issue.description, /may ship and deploy an allowed repair automatically/);
   assert.equal('model' in issue, false);
   assert.equal(text.includes('workerKind'), false);
   assert.deepEqual(issue.labels,
@@ -283,7 +283,7 @@ test('server exposes Paperclip as not configured and dispatch held by default', 
     assert.equal(view.body.paperclip.goatMcp.destructivePolicyDefault,
       'off');
     assert.equal(view.body.paperclip.goatMcp.shipDeployAuthority,
-      'peter_decision_pending');
+      'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice');
 
     await call('/api/auth/step-up', { method: 'POST',
       token: operator.body.token,

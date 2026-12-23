@@ -31,7 +31,7 @@ test('deployment contract isolates stacks and keeps Paperclip private', () => {
   assert.equal(contract.taskCreationDefault, 'off');
   assert.equal(contract.writePolicyDefault, 'ask_first');
   assert.equal(contract.destructivePolicyDefault, 'off');
-  assert.equal(contract.shipDeployAuthority, 'peter_decision_pending');
+  assert.equal(contract.shipDeployAuthority, 'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice');
   for (const separate of ['networks', 'volumes', 'databases',
     'environment', 'secrets', 'resource_limits', 'domains']) {
     assert.ok(contract.separate.includes(separate), separate);
@@ -170,24 +170,74 @@ test('writes need approval and forbidden arguments never reach handlers', async 
   assert.equal(calls, 1);
 });
 
-test('ship and deploy stays off while Peter authority is unanswered', async () => {
+test('CEO ship and deploy is automatic only after proof and provisioning policy', async () => {
   let calls = 0;
-  const gateway = createGoatMcpGateway({
-    handlers: {
-      'changes.request_ship_deploy': async () => { calls += 1; return {}; },
+  const handlers = {
+    'changes.request_ship_deploy': async () => {
+      calls += 1;
+      return { shipped: true, deployed: true };
     },
-    policyOverrides: { 'changes.request_ship_deploy': 'allowed' },
-  });
-  const result = await gateway.call({
-    principal: ceo, tool: 'changes.request_ship_deploy',
-    args: { changeRef: 'change-1' },
-    approval: { approvalId: 'approval-1', approvedByRole: 'ceo' },
-  });
-  assert.equal(result.ok, false);
-  assert.equal(result.error, 'goat_mcp_policy_off');
-  assert.equal(result.needsPeterApproval, true);
-  assert.equal(result.authority, 'peter_decision_pending');
+  };
+  const proof = {
+    independentReview: { approved: true, reviewerAgentId: 'reviewer-1',
+      workerAgentId: 'worker-1' },
+    exactHeadGate: { status: 'pass', head: 'abc123' },
+    tests: { status: 'pass' },
+    healthProof: { status: 'pass' },
+    slackNotice: { sent: true, channel: 'slack' },
+  };
+  const args = { changeRef: 'change-1', incidentId: 'incident-1',
+    touches: ['joining_plumbing_code'], proof };
+
+  // Default and Paperclip override alone stay Off until provisioning
+  // policy is set on the GOAT server.
+  for (const gateway of [
+    createGoatMcpGateway({ handlers }),
+    createGoatMcpGateway({ handlers,
+      policyOverrides: { 'changes.request_ship_deploy': 'allowed' } }),
+  ]) {
+    const held = await gateway.call({
+      principal: ceo, tool: 'changes.request_ship_deploy', args });
+    assert.equal(held.error, 'goat_mcp_policy_off');
+    assert.equal(held.needsPeterApproval, false);
+  }
   assert.equal(calls, 0);
+
+  const enabled = createGoatMcpGateway({ handlers,
+    shipDeployPolicy: 'ceo_allowed_repair_auto' });
+  assert.equal(enabled.listTools().find(
+    (item) => item.name === 'changes.request_ship_deploy')
+    .paperclipPolicy, 'allowed');
+
+  const shipped = await enabled.call({
+    principal: ceo, tool: 'changes.request_ship_deploy', args });
+  assert.equal(shipped.ok, true);
+  assert.equal(calls, 1);
+
+  const weakProofs = [
+    { ...args, proof: { ...proof, independentReview: {
+      approved: true, reviewerAgentId: 'worker-1',
+      workerAgentId: 'worker-1' } } },
+    { ...args, proof: { ...proof,
+      exactHeadGate: { status: 'fail', head: 'abc123' } } },
+    { ...args, proof: { ...proof, tests: { status: 'fail' } } },
+    { ...args, proof: { ...proof, healthProof: { status: 'unknown' } } },
+    { ...args, proof: { ...proof,
+      slackNotice: { sent: false, channel: 'slack' } } },
+    { ...args, touches: ['money_movement'] },
+    { ...args, touches: ['credentials'] },
+    { ...args, touches: ['standing_rule'] },
+  ];
+  for (const weak of weakProofs) {
+    const refused = await enabled.call({
+      principal: ceo, tool: 'changes.request_ship_deploy', args: weak });
+    assert.equal(refused.ok, false);
+  }
+  const worker = await enabled.call({
+    principal: principal('worker', ['goat:action:ship_deploy']),
+    tool: 'changes.request_ship_deploy', args });
+  assert.equal(worker.error, 'goat_mcp_scope_refused');
+  assert.equal(calls, 1);
 });
 
 test('missing handlers default off and raw tools refuse by name', async () => {

@@ -21,8 +21,12 @@
 // task, and directive goes idempotently to the Paperclip Chief Executive
 // Officer only. The Chief Executive Officer triages and delegates inside
 // Paperclip and may direct backend changes through the narrow Model
-// Context Protocol contract. Ship and deploy authority is Peter's
-// unanswered decision and is never assumed here. One incident gets one
+// Context Protocol contract. Peter decided the Chief Executive Officer
+// may ship and deploy an allowed repair automatically after independent
+// review, exact head gate, tests, and health proof, with a Slack notice
+// to Peter. Boundary, money, credential, and standing rule work stops
+// and waits for Peter. Write tools still start Ask first or Off until
+// provisioning policy is set, and agent runtime choice remains pending. One incident gets one
 // Paperclip issue, even across retries and restarts.
 import { classifyRepair, FORBIDDEN_TOUCHES } from './auto-repair-router.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
@@ -472,8 +476,11 @@ export function buildPaperclipIssue(event = {}, {
       + 'more if it can.',
     'Backend access: named GOAT Model Context Protocol tools only. No raw '
       + 'shell, database, Docker, arbitrary command, credential, money '
-      + 'movement, or standing rule change. Ship and deploy authority '
-      + 'waits on Peter and is not assumed.',
+      + 'movement, or standing rule change. The Chief Executive Officer '
+      + 'may ship and deploy an allowed repair automatically only after '
+      + 'independent review, exact head gate, tests, and health proof, '
+      + 'with a Slack notice to Peter. Boundary, money, credential, and '
+      + 'standing rule work stops and waits for Peter.',
     'Data rule: evidence by reference only. Do not request or record '
       + 'subscriber identity, picks, codes, credentials, or secrets.',
     '',
@@ -527,7 +534,7 @@ export function buildPaperclipStatus({
       reachability: 'paperclip_stack_only_never_public',
       writePolicyDefault: 'ask_first',
       destructivePolicyDefault: 'off',
-      shipDeployAuthority: 'peter_decision_pending',
+      shipDeployAuthority: 'ceo_allowed_repairs_after_review_gate_tests_health_slack_notice',
     },
     owners: PAPERCLIP_FUNCTION_OWNERS,
     deepLinks: {

@@ -309,8 +309,12 @@ database. The Paperclip interface stays private and the GOAT Model
 Context Protocol endpoint is reachable only from the Paperclip
 stack, never publicly. Directives go to the Paperclip Chief
 Executive Officer only. Write tools start Ask first, destructive
-tools start Off, and ship and deploy stays Off until Peter decides
-that authority. Task creation defaults off, and no Paperclip
+tools start Off until provisioning policy is set. Peter decided the
+Chief Executive Officer may then ship and deploy an allowed repair
+automatically after independent review, exact head gate, tests, and
+health proof, with a Slack notice to Peter. Boundary, money,
+credential, and standing rule work stops and waits for Peter. Agent
+runtime choice remains pending. Task creation defaults off, and no Paperclip
 address or credential is read by this setting.
 
 Telegram switches: GOAT_TELEGRAM_BOT_DISABLED,
