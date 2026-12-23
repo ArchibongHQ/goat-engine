@@ -151,6 +151,29 @@ class TestFetchEventReasons(unittest.TestCase):
         self.assertIsNotNone(out)
         self.assertEqual(reasons, {})
 
+    def test_empty_book_retries_within_tick_until_book_returns(self):
+        # 23 Dec 2026 sr:match:77499746: empty book at T-35 and T-30,
+        # full book minutes later. Empty is transient, not success.
+        calls = {"n": 0}
+        def side_effect(*a, **kw):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return _proc({"bizCode": 10000, "data": {
+                    "eventId": "sr:match:1", "markets": []}})
+            return _proc({"bizCode": 10000,
+                          "data": _book("sr:match:1")})
+        out, reasons = self._fetch(side_effect)
+        self.assertIsNotNone(out)
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(reasons, {})
+
+    def test_empty_book_exhausted_returns_none_named(self):
+        out, reasons = self._fetch(
+            lambda *a, **kw: _proc({"bizCode": 10000, "data": {
+                "eventId": "sr:match:1", "markets": []}}))
+        self.assertIsNone(out)
+        self.assertEqual(reasons["sr:match:1"], "empty_book")
+
 
 class TestCaptureDueReasons(unittest.TestCase):
     """capture_due fills failures_out for every event with no rows."""

@@ -94,6 +94,36 @@ class TestCoverageAlarmDueOnly(unittest.TestCase):
         self.assertEqual(doc["coverage"]["total"], 1)
         self.assertFalse(doc["coverage"]["alarm"])
 
+    def test_no_price_in_window_is_pending_retry_not_missed(self):
+        # sr:match:77499746: no price at 35 and 30 minutes to
+        # kickoff, book back before kickoff. A miss is only named
+        # once the window closes uncaptured.
+        fixtures = [fixture("a", 35)]
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "state.json")
+            sweep = ClosingSweep(path)
+            sweep.tick(fixtures, NOW, lambda f: None)
+            cov = sweep.coverage(fixtures, now=NOW)
+            self.assertNotIn("a", cov["missed"])
+            self.assertEqual(sweep.due_after_restart(fixtures, NOW),
+                             ["a"])
+            later = NOW + timedelta(minutes=5)
+            sweep.tick(fixtures, later, lambda f: 1.90)
+            cov = sweep.coverage(fixtures, now=later)
+        self.assertEqual(cov["captured"], 1)
+        self.assertNotIn("a", cov["missed"])
+
+    def test_no_price_after_window_closes_is_named_missed(self):
+        fixtures = [fixture("a", 35)]
+        with tempfile.TemporaryDirectory() as root:
+            sweep = ClosingSweep(os.path.join(root, "state.json"))
+            sweep.tick(fixtures, NOW, lambda f: None)
+            later = NOW + timedelta(minutes=11)
+            sweep.tick(fixtures, later, lambda f: None)
+            cov = sweep.coverage(fixtures, now=later)
+        self.assertEqual(cov["missed"]["a"],
+                         "no price returned in window")
+
 
 if __name__ == "__main__":
     unittest.main()
