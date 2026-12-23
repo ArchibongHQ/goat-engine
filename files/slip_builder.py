@@ -7080,6 +7080,358 @@ def _finalize_empty_reasons(built):
     return built
 
 
+def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
+                                     verdicts=None,
+                                     booking_time=None):
+    """Final Oracle-style distribution pass over the shipped slips.
+
+    Oracle scans the whole candidate pool while accepting legs,
+    gives fixtures no other slip took a coverage home, and adds
+    standing-pool legs until a planned odds target is first reached.
+    This builder instead applies several fence passes after slips
+    are built. Those passes can leave a category below its planned
+    odds or leg count, or leave an eligible fixture on no slip,
+    although its own category pool still has a lawful leg.
+
+    This pass revisits only each category's own admitted pool. It
+    tops planned-odds slips up to target, refills top-N slips,
+    then rescues uncovered eligible fixtures into a lawful slip
+    with room, swapping only a fixture that remains covered
+    elsewhere. Overlap cap, ceilings, leg caps, admission, parity,
+    contract, halves and handicap fences all still bind. Nothing
+    is padded: a fixture with no lawful home is reported uncovered.
+    Three-odds keeps its specialist guard and Singles Basket keeps
+    its separate-code contract, so neither is rebuilt here.
+    """
+    cfg = cfg or {}
+    cats = {c.get("name"): c for c in cfg.get("categories") or []
+            if isinstance(c, dict) and c.get("name")}
+    by_id = {str(v.get("eventId")): v for v in verdicts or []
+             if isinstance(v, dict) and v.get("eventId")}
+    cap_spec = ((cfg.get("global") or {}).get("overlap_cap") or {})
+    overlap_cap = cap_spec.get("cap")
+    if not isinstance(overlap_cap, int) or overlap_cap <= 0:
+        overlap_cap = 3
+    combined_cap = ((cfg.get("global") or {}).get(
+        "combined_odds_cap") or {})
+    combined_exempt = set(combined_cap.get("exempt") or [])
+    pools = {}
+    actions = {}
+
+    def eid(leg):
+        return str((leg or {}).get("eventId") or "")
+
+    def coverage_counts():
+        counts = {}
+        for info in (built or {}).values():
+            for leg in info.get("legs") or []:
+                if eid(leg):
+                    counts[eid(leg)] = counts.get(eid(leg), 0) + 1
+        return counts
+
+    def clean_counts():
+        counts = {}
+        for name, info in (built or {}).items():
+            if name in OVERLAP_EXEMPT:
+                continue
+            for leg in info.get("legs") or []:
+                if eid(leg):
+                    counts[eid(leg)] = counts.get(eid(leg), 0) + 1
+        return counts
+
+    eligible_ids = []
+    for leg in eligible or []:
+        if eid(leg) and eid(leg) not in eligible_ids:
+            eligible_ids.append(eid(leg))
+    initially_uncovered = [item for item in eligible_ids
+                           if item not in coverage_counts()]
+
+    def pool_for(name):
+        if name in pools:
+            return pools[name]
+        cat = cats.get(name)
+        if cat is None or eligible is None:
+            pools[name] = []
+            return pools[name]
+        try:
+            pool = category_pool(cat, eligible, verdicts, cfg)
+            ranked = RANKERS[_effective_rank_key(cat)](pool)
+            pools[name] = _one_leg_per_fixture(ranked)
+        except Exception:  # noqa: BLE001 - rescue never crashes build
+            pools[name] = []
+        return pools[name]
+
+    def room(name):
+        cat = cats.get(name) or {}
+        build = cat.get("build") or {}
+        kind = build.get("kind")
+        if name in ("three_odds", "three_odds_enhanced",
+                    "singles_basket"):
+            return 0
+        if kind == "accumulate":
+            return int(build.get("cap") or cat.get("max_legs") or 0)
+        if kind == "top_n":
+            return int(build.get("n") or cat.get("max_legs") or 0)
+        return 0
+
+    def trial_ok(name, trial, cand, before=None):
+        cat = cats.get(name) or {}
+        build = cat.get("build") or {}
+        odds = _num(cand.get("odds")) or 0.0
+        if odds <= 1.0 or _gate_false(cand) or is_under_direction(cand):
+            return False
+        verdict = by_id.get(eid(cand))
+        if _gate_false(verdict):
+            return False
+        if not slip_admission(cand, cfg, name, verdict=verdict)[0]:
+            return False
+        if build.get("exclude_thin_data") and cand.get("thin_data") \
+                and not _arbiter_final(cand):
+            return False
+        if _parity is not None:
+            if verdict is None:
+                return False
+            _parity.ensure_lb_fields(cand)
+            if not _parity.slip_admission_ok(name, cand) \
+                    or not _parity.shippable_proof_ok(cand) \
+                    or not _parity.verdict_r25_ok(verdict):
+                return False
+        if _contract is not None and _contract.leg_contract_reason(
+                name, cand, booking_time=booking_time):
+            return False
+        ceiling = build.get("ceiling")
+        product = combined_odds(trial)
+        if ceiling is not None and product >= float(ceiling):
+            return False
+        cap_value = _num(combined_cap.get("cap"))
+        if build.get("kind") == "top_n" and cap_value \
+                and name not in combined_exempt \
+                and product > cap_value:
+            return False
+        if name not in HALVES_GUARD_EXEMPT \
+                and halves_share(trial) > 0.35 \
+                and halves_share(trial) >= halves_share(
+                    before if before is not None else trial[:-1]):
+            return False
+        if _doctrine is not None and _doctrine.ah_cap_on() \
+                and sum(1 for leg in trial
+                        if _doctrine.is_handicap(leg)) > \
+                _doctrine.max_handicap_legs(len(trial)):
+            return False
+        trial_set = {eid(leg) for leg in trial}
+        if name in KEEP_LEGS_CATEGORIES:
+            return True
+        for other_name, info in (built or {}).items():
+            if other_name == name:
+                continue
+            other = {eid(leg) for leg in info.get("legs") or []}
+            if other and other == trial_set:
+                return False
+        return True
+
+    def can_add(name, cand):
+        info = built.get(name) or {}
+        legs = list(info.get("legs") or [])
+        if not room(name) or len(legs) >= room(name):
+            return False
+        if eid(cand) in {eid(leg) for leg in legs}:
+            return False
+        if name not in OVERLAP_EXEMPT \
+                and clean_counts().get(eid(cand), 0) >= overlap_cap:
+            return False
+        return trial_ok(name, legs + [cand], cand, before=legs)
+
+    def stamp(name, note):
+        info = built[name]
+        legs = sort_slip_legs(name, info.get("legs") or [], cfg)
+        info["legs"] = legs
+        info["combined_odds"] = combined_odds(legs) if legs else None
+        if legs:
+            info["empty_reason"] = None
+        disp, renamed, rename_note = achieved_display_name(
+            name, info["combined_odds"], cfg, n_legs=len(legs))
+        info["display_name"] = disp
+        info["renamed"] = renamed
+        notes = info.setdefault("notes", [])
+        if note not in notes:
+            notes.append(note)
+        if renamed and rename_note and rename_note not in notes:
+            notes.append(rename_note)
+        actions[name] = actions.get(name, 0) + 1
+
+    def add(name, cand, why):
+        built[name].setdefault("legs", []).append(cand)
+        stamp(name, "Oracle distribution bridge: %s fixture %s "
+              "from the category pool; no padding" % (why, eid(cand)))
+
+    # Planned odds first. Add in category rank order until target
+    # and minimum legs are met, exactly as a standing target slip
+    # accumulates. A cap-bound slip may swap a lower-odds leg for
+    # a higher-odds pool leg only when coverage cannot be lost.
+    for name, cat in cats.items():
+        if name not in built:
+            continue
+        build = cat.get("build") or {}
+        if build.get("kind") != "accumulate" \
+                or name in ("three_odds", "three_odds_enhanced"):
+            continue
+        target = _num(build.get("target"))
+        if not target:
+            continue
+        min_legs = int(build.get("min_legs") or 0)
+        while True:
+            legs = built[name].get("legs") or []
+            if len(legs) >= min_legs \
+                    and combined_odds(legs) >= target:
+                break
+            if len(legs) >= room(name):
+                break
+            pool = [cand for cand in pool_for(name)
+                    if eid(cand) not in {eid(leg) for leg in legs}]
+            # Target-aware standing pool: when one lawful leg can
+            # first reach the planned odds, take the highest ranked
+            # such leg instead of spending the last room on a low
+            # price and leaving the slip short. This is fill when
+            # possible, never a quota and never padding.
+            reaching = [
+                cand for cand in pool
+                if len(legs) + 1 >= min_legs
+                and combined_odds(legs) * (_num(cand.get("odds"))
+                                           or 0.0) >= target]
+            added = False
+            for cand in reaching + [cand for cand in pool
+                                    if cand not in reaching]:
+                if can_add(name, cand):
+                    add(name, cand, "topped planned odds up with")
+                    added = True
+                    break
+            if not added:
+                break
+        while combined_odds(built[name].get("legs") or []) < target:
+            legs = list(built[name].get("legs") or [])
+            if len(legs) < room(name):
+                break
+            coverage = coverage_counts()
+            best = None
+            for cand in pool_for(name):
+                if eid(cand) in {eid(leg) for leg in legs}:
+                    continue
+                if name not in OVERLAP_EXEMPT \
+                        and clean_counts().get(eid(cand), 0) \
+                        >= overlap_cap:
+                    continue
+                for victim in sorted(
+                        legs, key=lambda leg: _num(leg.get("odds")) or 0):
+                    if coverage.get(eid(victim), 0) <= 1:
+                        continue
+                    if (_num(cand.get("odds")) or 0) <= \
+                            (_num(victim.get("odds")) or 0):
+                        continue
+                    trial = [cand if leg is victim else leg
+                             for leg in legs]
+                    if trial_ok(name, trial, cand, before=legs):
+                        gain = combined_odds(trial)
+                        if best is None or gain > best[0]:
+                            best = (gain, victim, cand, trial)
+                        break
+            if best is None:
+                break
+            _gain, victim, cand, trial = best
+            built[name]["legs"] = trial
+            stamp(name, "Oracle distribution bridge: swapped fixture "
+                  "%s for higher-odds pool fixture %s to reach "
+                  "planned odds; swapped fixture remains covered "
+                  "elsewhere" % (eid(victim), eid(cand)))
+
+    # Top-N refill, Lottery first so its complete forty is settled
+    # before other top-N categories spend pool legs. Uncovered
+    # fixtures go first, then category rank.
+    top_names = [name for name, cat in cats.items()
+                 if name in built
+                 and (cat.get("build") or {}).get("kind") == "top_n"
+                 and name != "singles_basket"]
+    top_names.sort(key=lambda name: name != "lottery_ticket")
+    for name in top_names:
+        while len(built[name].get("legs") or []) < room(name):
+            coverage = coverage_counts()
+            candidates = sorted(
+                enumerate(pool_for(name)),
+                key=lambda item: (bool(coverage.get(eid(item[1]))),
+                                  item[0]))
+            added = False
+            for _index, cand in candidates:
+                if can_add(name, cand):
+                    add(name, cand, "refilled with")
+                    added = True
+                    break
+            if not added:
+                break
+
+    # Coverage rescue. A full Lottery or top-N slip may swap a
+    # fixture covered elsewhere for an uncovered pool fixture.
+    # This is the coverage-floor idea without inventing a new
+    # lower-confidence product or weakening any fence.
+    for fixture_id in list(initially_uncovered):
+        if fixture_id in coverage_counts():
+            continue
+        rescued = False
+        for name in top_names:
+            cand = next((leg for leg in pool_for(name)
+                         if eid(leg) == fixture_id), None)
+            if cand is None:
+                continue
+            if can_add(name, cand):
+                add(name, cand, "rescued uncovered")
+                rescued = True
+                break
+            legs = list(built[name].get("legs") or [])
+            if len(legs) < room(name):
+                continue
+            coverage = coverage_counts()
+            if name not in OVERLAP_EXEMPT \
+                    and clean_counts().get(fixture_id, 0) >= overlap_cap:
+                continue
+            for victim in reversed(legs):
+                if coverage.get(eid(victim), 0) <= 1:
+                    continue
+                trial = [cand if leg is victim else leg
+                         for leg in legs]
+                if trial_ok(name, trial, cand, before=legs):
+                    built[name]["legs"] = trial
+                    stamp(name, "Oracle distribution bridge: rescued "
+                          "uncovered fixture %s by swapping fixture "
+                          "%s, which remains covered elsewhere"
+                          % (fixture_id, eid(victim)))
+                    rescued = True
+                    break
+            if rescued:
+                break
+
+    final_coverage = coverage_counts()
+    report = {
+        "initially_uncovered": initially_uncovered,
+        "rescued": [item for item in initially_uncovered
+                    if item in final_coverage],
+        "uncovered": [item for item in eligible_ids
+                      if item not in final_coverage],
+        "actions": actions,
+    }
+    anchor = built.get("lottery_ticket") or next(
+        iter((built or {}).values()), None)
+    if isinstance(anchor, dict):
+        anchor["oracle_distribution_bridge"] = report
+        if report["uncovered"]:
+            note = ("Oracle distribution bridge: %d eligible "
+                    "fixture(s) have no lawful slip home after "
+                    "every category pool and fence; named in the "
+                    "bridge record, never padded"
+                    % len(report["uncovered"]))
+            notes = anchor.setdefault("notes", [])
+            if note not in notes:
+                notes.append(note)
+    return report
+
+
 def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 regen_time=None, consensus=None, events=None,
                 enrichment=None, league_table=None, stakes_labels=None,
@@ -7866,6 +8218,16 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # D-21: display names must be unique across the board (a rename
     # collision is disambiguated, never silently shared).
     ensure_unique_display_names(out)
+    # Oracle distribution bridge (23 Dec 2026): fence passes after
+    # allocation can leave planned odds unfilled, top-N slips short
+    # and eligible fixtures on no slip although a category pool has
+    # a lawful leg. Revisit those pools once, under every fence,
+    # before the contract pass stamps metrics and asserts the final
+    # composition, so bridge legs carry fresh metrics and can never
+    # ship uncontracted, duplicated or blocked.
+    apply_oracle_distribution_bridge(
+        out, cfg, eligible=ranked_eligible, verdicts=verdicts,
+        booking_time=regen_time)
     apply_slip_contract(out, cfg, eligible=ranked_eligible,
                         verdicts=verdicts, regen_time=regen_time)
     # Identical sets rebuilt by the contract short family are
