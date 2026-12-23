@@ -681,16 +681,17 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = auth.acceptLegal(user.id, body.legalVersion);
         return json(res, r.ok ? 200 : 422, r);
       }
-      if (path === '/api/auth/telegram/link-token' && req.method === 'POST') {
-        const user = auth.verify(bearer(req));
-        if (!user) return json(res, 401, { error: 'auth_required' });
-        const r = auth.issueTelegramLink(user.id);
-        return json(res, r.ok ? 201 : 422, r);
-      }
-      if (path === '/api/auth/telegram/redeem' && req.method === 'POST') {
-        const body = await readBody(req); if (!body) return json(res, 400, { error: 'invalid_json' });
-        const r = auth.redeemTelegramLink(body.token, body.telegramId);
-        return json(res, r.ok ? 200 : 422, r);
+      // SEC-014: the legacy redeem route bound a caller-supplied
+      // Telegram identifier with no proof the caller controlled that
+      // Telegram account, so anyone could bind a victim identifier
+      // to their own account. Both legacy routes are retired. The
+      // one link flow is POST /api/telegram/link-start, then the
+      // code is sent from inside Telegram to the bot, which proves
+      // control of the Telegram side before anything binds.
+      if ((path === '/api/auth/telegram/link-token'
+        || path === '/api/auth/telegram/redeem') && req.method === 'POST') {
+        return json(res, 410, { ok: false, error: 'telegram_link_flow_moved',
+          note: 'Start linking while signed in at POST /api/telegram/link-start, then send the code to the bot from your own Telegram account. A Telegram identifier sent in a request body is never bound.' });
       }
       if (path === '/api/auth/telegram/unlink' && req.method === 'POST') {
         const user = auth.verify(bearer(req));
@@ -918,6 +919,12 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
         const a = await guarded(req, path, body); if (!a.ok) return json(res, a.status, { error: a.error });
+        // SEC-013: tier is a privilege field. It comes from the
+        // server entitlement for the verified session only; any
+        // tier named in the body is overwritten, never trusted.
+        // No paid entitlement means Free Trial practice entry.
+        const entitlement = payments.entitlementFor(a.userId);
+        a.body.tier = entitlement ? entitlement.tier : 'free-trial';
         const result = challenge().submit(a.body);
         return json(res, result.ok ? 201 : 422, result);
       }

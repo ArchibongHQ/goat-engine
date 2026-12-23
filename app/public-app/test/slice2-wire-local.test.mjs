@@ -101,10 +101,21 @@ test('telegram parity: link, same plan quota history, wrong user rejected, unlin
   await withApp(async (base) => {
     const token = await paidUser(base, 'tg@example.com');
     await post(base, '/api/chat', { message: 'hello' }, token);
-    const link = await post(base, '/api/auth/telegram/link-token', {}, token);
-    assert.equal(link.status, 201);
-    const redeem = await post(base, '/api/auth/telegram/redeem', { token: link.body.token, telegramId: '4242' });
-    assert.equal(redeem.body.ok, true);
+    // Test-change-reason: SEC-014 retired the caller-supplied
+    // identifier redeem; linking proves Telegram control through
+    // the bot code flow.
+    const linkViaBot = async (updateId) => {
+      const start = await post(base, '/api/telegram/link-start', {}, token);
+      assert.equal(start.status, 200, JSON.stringify(start.body));
+      const hook = await post(base, '/api/telegram/webhook',
+        { update_id: updateId, message: { message_id: updateId,
+          text: `/link ${start.body.linkCode}`,
+          from: { id: 4242, username: 'parity' },
+          chat: { id: 4242, type: 'private' } } },
+        null, { 'x-telegram-bot-api-secret-token': 'local-placeholder-webhook-secret' });
+      assert.equal(hook.status, 200, JSON.stringify(hook.body));
+    };
+    await linkViaBot(88001);
     const parity = await get(base, '/api/telegram/parity?telegramId=4242', null, { 'x-telegram-parity-secret': 'local-placeholder-parity-secret' });
     assert.equal(parity.status, 200, JSON.stringify(parity.body));
     assert.equal(parity.body.subscription.tier, 'odogwu');
@@ -118,8 +129,8 @@ test('telegram parity: link, same plan quota history, wrong user rejected, unlin
     const unlink = await post(base, '/api/auth/telegram/unlink', {}, token);
     assert.equal(unlink.body.ok, true);
     assert.equal((await get(base, '/api/telegram/parity?telegramId=4242', null, { 'x-telegram-parity-secret': 'local-placeholder-parity-secret' })).status, 404);
-    const link2 = await post(base, '/api/auth/telegram/link-token', {}, token);
-    assert.equal((await post(base, '/api/auth/telegram/redeem', { token: link2.body.token, telegramId: '4242' })).body.ok, true);
+    await linkViaBot(88002);
+    assert.equal((await get(base, '/api/telegram/parity?telegramId=4242', null, { 'x-telegram-parity-secret': 'local-placeholder-parity-secret' })).status, 200);
   });
 });
 

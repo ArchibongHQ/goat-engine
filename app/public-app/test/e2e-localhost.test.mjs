@@ -31,10 +31,10 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
   const server = createApp({ env: {}, boardDir: fixtureBoardDir() });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const call = async (path, { method = 'GET', body, token } = {}) => {
+  const call = async (path, { method = 'GET', body, token, headers = {} } = {}) => {
     const r = await fetch(base + path, {
       method,
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: r.status, body: await r.json().catch(() => ({})) };
@@ -82,11 +82,16 @@ test('e2e localhost: account, real board dashboard, chat, entitlement, telegram,
     assert.equal(chat.body.aiMode, 'local-placeholder');
     assert.match(chat.body.reply, /Local placeholder/);
 
-    // Telegram link token issue and redeem.
-    const link = await call('/api/auth/telegram/link-token', { method: 'POST', token, body: {} });
-    assert.equal(link.status, 201);
-    const redeem = await call('/api/auth/telegram/redeem', { method: 'POST', body: { token: link.body.token, telegramId: 'e2e-telegram-id' } });
-    assert.equal(redeem.status, 200);
+    // Telegram bot code link (SEC-014: no caller-supplied identifier).
+    const link = await call('/api/telegram/link-start', { method: 'POST', token, body: {} });
+    assert.equal(link.status, 200, JSON.stringify(link.body));
+    const redeem = await call('/api/telegram/webhook', { method: 'POST',
+      headers: { 'x-telegram-bot-api-secret-token': 'local-placeholder-webhook-secret' },
+      body: { update_id: 99001, message: { message_id: 1,
+        text: `/link ${link.body.linkCode}`,
+        from: { id: 515001, username: 'e2e' },
+        chat: { id: 515001, type: 'private' } } } });
+    assert.equal(redeem.status, 200, JSON.stringify(redeem.body));
     assert.equal((await call('/api/dashboard', { token })).body.profile.telegram.linked, true);
 
     // Admin route is never open unauthenticated.
