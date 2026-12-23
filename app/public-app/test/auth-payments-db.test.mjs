@@ -44,7 +44,12 @@ test('auth register requires 18+, login works, wrong password fails, me gated', 
 test('checkout needs auth, exact plan, webhook-only entitlement end to end', async () => {
   const noAuth = await post('/api/payments/checkout', { tier: 'odogwu', days: 30, provider: 'bachs' });
   assert.equal(noAuth.status, 401);
-  const co = await post('/api/payments/checkout', { tier: 'odogwu', days: 30, provider: 'bachs' }, { authorization: `Bearer ${token}` });
+  // Test-change-reason: SEC-005 keeps Bachs staged off until its
+  // webhook scheme is confirmed, on this route as well as billing.
+  const bachs = await post('/api/payments/checkout', { tier: 'odogwu', days: 30, provider: 'bachs' }, { authorization: `Bearer ${token}` });
+  assert.equal(bachs.status, 422);
+  assert.equal(bachs.body.reason, 'bachs_staged_gated');
+  const co = await post('/api/payments/checkout', { tier: 'odogwu', days: 30, provider: 'paystack' }, { authorization: `Bearer ${token}` });
   assert.equal(co.status, 201);
   assert.equal(co.body.checkout.amountMinor, 999900);
   assert.equal(co.body.entitlementGranted, false);

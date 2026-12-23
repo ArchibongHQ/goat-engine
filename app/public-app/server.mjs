@@ -161,6 +161,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   const db = createLocalDb({ path: dbPath });
   const auth = createLocalAuth({ db, now: () => now().getTime() });
   const payments = createLocalPayments({ db, prices: PRICES, now: () => now().getTime(),
+    bachsEnabled: env.BACHS_STAGED_ENABLED === '1',
     webhookSecret: env.PAYSTACK_SECRET_KEY
       || (deployed ? null : env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret') });
   const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer\s+/i, '') || null;

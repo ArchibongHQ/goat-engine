@@ -552,7 +552,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
 // (stablecoin). Hosted checkout shape, webhook-only entitlement: a client
 // return grants nothing. Webhooks are HMAC-signed; locally the secret is a
 // placeholder, at deploy it is PAYSTACK_SECRET_KEY / BACHS_WEBHOOK_SECRET.
-export function createLocalPayments({ db, prices, now = () => Date.now(), webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
+export function createLocalPayments({ db, prices, now = () => Date.now(), bachsEnabled = false, webhookSecret = process.env.GOAT_LOCAL_WEBHOOK_SECRET || 'local-placeholder-webhook-secret' } = {}) {
   const sign = (rawBody) => createHmac('sha512', webhookSecret).update(rawBody).digest('hex');
   return {
     sign,
@@ -562,6 +562,9 @@ export function createLocalPayments({ db, prices, now = () => Date.now(), webhoo
       const plan = (prices[tier] || []).find((p) => p.days === days && p.naira > 0);
       if (!plan) return { ok: false, reason: 'plan_not_found' };
       if (tier === 'jjc' && provider !== 'paystack') return { ok: false, reason: 'jjc_local_rails_only' };
+      // SEC-005: Bachs webhook scheme is unconfirmed, so the rail
+      // stays staged off on this route too, not only in billing.
+      if (provider === 'bachs' && !bachsEnabled) return { ok: false, reason: 'bachs_staged_gated' };
       const t = now();
       if (tier === 'jjc' && db.data.checkouts.some((c) => c.userId === userId && c.tier === 'jjc' && t - c.createdAt < 7 * 24 * 3600e3)) {
         return { ok: false, reason: 'jjc_once_per_7_days' };
