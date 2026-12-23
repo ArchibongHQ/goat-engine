@@ -93,7 +93,9 @@ test('account menu, motion pause, help answers and error wiring are in script', 
   assert.match(js, /function setFieldError/);
   assert.match(js, /aria-invalid/);
   assert.match(js, /parseField\('guestLegs'/);
-  assert.match(js, /parseField\('trialLegs'/);
+  // W0-04 retired the Free Trial conversion preview: no trial legs
+  // field or preview route may return to the page script.
+  assert.doesNotMatch(js, /trialLegs|conversion-preview|trial-preview/);
   // Hold to confirm names the action and takes Space as well as Enter.
   assert.match(js, /Confirm: /);
   assert.match(js, /e\.key===' '/);
