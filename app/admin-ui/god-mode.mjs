@@ -1,36 +1,23 @@
-// Operations and accountability console data layer. One dated run
-// record joins every pipeline stage, and every number names its
-// source record and freshness. Missing or stale records read as
-// missing or stale, never green. Subscriber identity is hidden by
-// default for every non-owner role. Personal record opening is
-// purpose bound for non-owner roles, and the act of looking is
-// audited before fields are shown. Peter corrected the access
-// rule on 21 December 2026: the Owner, also called Master
-// Admin, has unfettered access to everything, every view, and
-// every audience view, at any seniority or curiosity level. The
-// owner assigns what an admin sees and does. Owner views and
-// actions still write audit trail entries, because unfettered
-// access is not unaudited access.
+// Operations and accountability console data layer.
+// Canonical rule: fresh evidence earns passed. Missing evidence is
+// unknown, old evidence is stale, and named failures are failed.
+// Codes, picks, chat identifiers and subscriber identity never leave
+// this module. Owner access is unfettered and still audited by callers.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const STAGES = ['acquisition', 'enrichment', 'goat', 'oracle',
-  'arbiter', 'slips', 'booking', 'delivery', 'scoring'];
+export const STAGES = ['acquisition', 'identity_matching', 'enrichment',
+  'goat', 'oracle', 'arbiter', 'slips', 'release_gate', 'booking',
+  'delivery', 'scoring'];
 export const PURPOSES = Object.freeze(['support_case', 'payment_dispute',
   'security_incident', 'harm_review', 'legal_request', 'account_recovery']);
 export const OWNER_ROLE = 'owner';
 export const isOwner = (role) => role === OWNER_ROLE;
-// Audience views are the ways the console can present itself:
-// one per seniority level, plus demonstration data, the masked
-// support presentation, and the aggregate presentation with
-// identity hidden. The owner may open every audience view. A
-// non-owner role may open its own seniority view and below,
-// plus demonstration, masked support, and aggregate views.
 export const AUDIENCE_VIEWS = Object.freeze(['owner', 'admin',
   'operator', 'support', 'viewer', 'demonstration',
   'masked_support', 'aggregate']);
-const AUDIENCE_RANK = { viewer: 1, support: 2, operator: 3,
-  admin: 4, owner: 5 };
+const AUDIENCE_RANK = { viewer: 1, support: 2, operator: 3, admin: 4, owner: 5 };
 export function canViewAudience({ role, audience }) {
   if (!AUDIENCE_VIEWS.includes(audience)) {
     return { ok: false, error: 'unknown_audience_view', audience };
@@ -48,6 +35,12 @@ export const RESTRICTION_TOGGLES = Object.freeze([
   'role_scope', 'alert_routing', 'external_sharing',
 ]);
 
+const arr = (v) => (Array.isArray(v) ? v : []);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const count = (v) => (Array.isArray(v) ? v.length : null);
+const text = (v, limit = 160) => (typeof v === 'string' && v.trim()
+  ? v.trim().slice(0, limit) : null);
 const readJson = (path) => {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
 };
@@ -58,169 +51,530 @@ const readLines = (path, limit = 500) => {
       .filter(Boolean);
   } catch { return []; }
 };
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const count = (v) => (Array.isArray(v) ? v.length : null);
-const freshness = (path, now) => {
+function fileMeta(path, now) {
   try {
-    const ageMs = now - statSync(path).mtimeMs;
-    return { ageMinutes: Math.round(ageMs / 60000),
+    const mtimeMs = statSync(path).mtimeMs;
+    const ageMs = now - mtimeMs;
+    return { path, mtimeMs, ageMinutes: Math.round(ageMs / 60000),
       state: ageMs > 26 * 3600000 ? 'stale' : 'fresh' };
-  } catch { return { ageMinutes: null, state: 'missing' }; }
+  } catch { return { path, mtimeMs: null, ageMinutes: null, state: 'missing' }; }
+}
+function wat(ms) {
+  if (!Number.isFinite(ms)) return null;
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
+    minute: '2-digit', hour12: false }).format(new Date(ms)) + ' WAT';
+}
+function record(runDir, names, injectedValue, now) {
+  if (injectedValue !== undefined) {
+    return { value: injectedValue, source: 'injected record',
+      freshness: { state: injectedValue ? 'fresh' : 'missing',
+        ageMinutes: injectedValue ? 0 : null, mtimeMs: injectedValue ? now : null } };
+  }
+  for (const name of names) {
+    const path = join(runDir || '', name);
+    const value = readJson(path);
+    if (value !== null) return { value, source: name, freshness: fileMeta(path, now) };
+  }
+  return { value: null, source: names[0], freshness: fileMeta(join(runDir || '', names[0]), now) };
+}
+function stage(name, state, detail, rec, opts = {}) {
+  const freshness = rec?.freshness || { state: 'missing', ageMinutes: null, mtimeMs: null };
+  let finalState = state;
+  if (finalState === 'passed' && freshness.state === 'stale') finalState = 'stale';
+  if (finalState === 'passed' && freshness.state === 'missing') finalState = 'unknown';
+  return {
+    name, state: finalState, detail, source: rec?.source || 'no record joined',
+    freshness: { state: freshness.state, ageMinutes: freshness.ageMinutes },
+    lastSuccessAtWAT: finalState === 'passed' || finalState === 'stale'
+      ? wat(opts.lastSuccessMs ?? freshness.mtimeMs) : null,
+    durationMs: num(opts.durationMs), errorCount: num(opts.errorCount) ?? 0,
+    affectedFixtures: arr(opts.affectedFixtures).slice(0, 20).map(String),
+    nextAction: opts.nextAction || (finalState === 'passed'
+      ? 'No action. Keep watching freshness.'
+      : 'Open the named source record and assign the repair owner.'),
+    ...(opts.demonstration ? { demonstration: true } : {}),
+  };
+}
+const confidenceSpread = (verdicts) => {
+  const values = verdicts.map((v) => num(v?.confidence_pct ?? v?.confidence))
+    .filter((v) => v !== null).sort((a, b) => a - b);
+  if (!values.length) return null;
+  return { min: values[0], median: values[Math.floor(values.length / 2)],
+    max: values[values.length - 1], count: values.length };
 };
-const stage = (name, state, detail, source, fresh) => ({
-  name, state, detail, source, freshness: fresh,
-});
+const reasonCounts = (rows, keys) => {
+  const out = {};
+  for (const row of rows) {
+    const reason = keys.map((k) => text(row?.[k], 80)).find(Boolean);
+    if (reason) out[reason] = (out[reason] || 0) + 1;
+  }
+  return out;
+};
 
-export function buildRunRecord({ runDir, date, now = Date.now(), injected = {} }) {
-  const at = (name) => join(runDir || '', name);
-  const codes = injected.codes ?? readJson(at('codes.json'));
-  const verdictsDoc = injected.verdicts ?? readJson(at('verdicts.json'));
-  const checklist = injected.checklist ?? readJson(at('checklist.json'));
-  const coverage = injected.coverage ?? readJson(at('coverage.json'))
-    ?? readJson(at('coverage_v2.json'));
-  const ledger = injected.consumptionLedger
-    ?? readJson(at('consumption_ledger.json'));
-  const arbiter = injected.arbiter ?? readJson(at('arbiter.json'))
-    ?? readJson(at('arbiter_record.json'));
-  const booking = injected.bookingJournal
-    ?? readJson(at(`booking_${date}_journal.json`)) ?? readJson(at('booking_journal.json'));
-  const delivery = injected.deliveryLedger
-    ?? readJson(at('delivery_ledger.json'));
-  const scoring = injected.scoring ?? readJson(at('scoring.json'))
-    ?? readJson(at('scorecard.json'));
-  const withheld = injected.withheld ?? readJson(at(`withheld_${date}.json`));
-  const verdicts = Array.isArray(verdictsDoc?.verdicts) ? verdictsDoc.verdicts : [];
-  const slips = Array.isArray(codes?.slips) ? codes.slips : [];
-  const summary = checklist?.summary || {};
+export function buildRunRecord({ runDir, date, runId = date, now = Date.now(),
+  injected = {}, deliveryLedger = null, deliveryLedgerFreshness = null } = {}) {
+  const verdictsRec = record(runDir, ['verdicts.json'], injected.verdicts, now);
+  const coverageRec = record(runDir, ['coverage.json', 'coverage_v2.json'],
+    injected.coverage, now);
+  const manifestRec = record(runDir, ['coverage_manifest.json'],
+    injected.coverageManifest, now);
+  const enrichmentRec = record(runDir,
+    ['enrichment_summary.json', 'enrichment_v2.json'], injected.enrichment, now);
+  const restoredRec = record(runDir, ['restored_endpoint_coverage.json'],
+    injected.restoredEndpointCoverage, now);
+  const producerRec = record(runDir, ['producer_health.json'],
+    injected.producerHealth, now);
+  const arbiterRec = record(runDir, ['arbiter_record.json'], injected.arbiter, now);
+  const slipsRec = record(runDir, ['slips.json', 'slips_arbiter.json'],
+    injected.slipsDoc, now);
+  const codesRec = record(runDir, ['codes.json'], injected.codes, now);
+  const releaseRec = record(runDir, ['release_gate.json'], injected.releaseGate, now);
+  const checklistRec = record(runDir, ['checklist.json'], injected.checklist, now);
+  const bookingNames = [`booking_${runId}_journal.json`, `booking_${date}_journal.json`,
+    'booking_journal.json', `booking_${runId}.json`, `booking_${date}.json`];
+  const bookingRec = record(runDir, bookingNames,
+    injected.booking ?? injected.bookingJournal, now);
+  const scoringRec = record(runDir,
+    ['scoring_artifact.json', 'scoring.json', 'scorecard.json'],
+    injected.scoring, now);
+  const withheldRec = record(runDir, [`withheld_${date}.json`],
+    injected.withheld, now);
+  const verdicts = arr(verdictsRec.value?.verdicts);
+  const selections = verdicts.filter((v) => v?.verdict === 'SELECTION');
+  const noBets = verdicts.filter((v) => v?.verdict !== 'SELECTION');
+  const coverage = obj(coverageRec.value);
+  const manifest = obj(manifestRec.value);
+  const enrichment = obj(enrichmentRec.value);
+  const restored = obj(restoredRec.value);
+  const producer = obj(producerRec.value);
+  const arbiter = obj(arbiterRec.value);
+  const arbiterSummary = obj(arbiter.summary);
+  const slipsDoc = arr(slipsRec.value?.slips);
+  const codedSlips = arr(codesRec.value?.slips);
+  const release = obj(releaseRec.value);
+  const checklist = obj(checklistRec.value);
+  const summary = obj(checklist.summary);
+  const booking = obj(bookingRec.value);
+  const bookingSlips = Array.isArray(booking.slips) ? booking.slips
+    : Object.entries(obj(booking.slips)).map(([name, value]) => ({ name, ...obj(value) }));
+  const drops = arr(booking.drops ?? codesRec.value?.drops);
+  const withheld = withheldRec.value;
+  const withheldOpen = Boolean(withheld && withheld.fixed !== true
+    && String(withheld.status || '').toLowerCase() !== 'fixed');
+
+  const deadSources = arr(manifest.dead_sources ?? producer.dead_sources);
+  const staleSources = arr(manifest.stale_sources);
+  const sourceRows = arr(manifest.sources ?? producer.sources).map((s) => ({
+    name: text(s?.name, 80), status: text(s?.status, 40),
+    coveragePercent: num(s?.coverage_percent ?? s?.coveragePercent),
+    fixturesCovered: num(s?.fixtures_covered ?? s?.fixturesCovered),
+    error: text(s?.error, 120),
+  }));
+  const enrichmentSteps = arr(enrichment.steps);
+  const failedSteps = enrichmentSteps.filter((s) =>
+    /fail|error|missing/i.test(String(s?.status || '')));
+  const endpointRows = arr(restored.consumption_ledger).map((row) => ({
+    family: text(row?.family, 80), present: row?.present ?? null,
+    eligible: num(row?.eligible), consumed: row?.consumed ?? null,
+    honestGap: text(row?.honest_gap, 120),
+  }));
+  const finalPicks = arr(arbiter.final_picks);
+  const enginePicks = arr(arbiter.engine_picks);
+  const chosenEngines = finalPicks.map((p) =>
+    String(p?.chosen_engine || p?.source || '').toLowerCase());
+  const boundaryViolations = chosenEngines.filter((engine) =>
+    engine && !['goat', 'oracle'].includes(engine)).length
+    + (num(arbiterSummary.reject_both) || 0);
+  const boundaryProof = !arbiterRec.value ? 'unknown'
+    : boundaryViolations ? 'failed' : 'passed';
+  const categoryHealth = (slipsDoc.length ? slipsDoc : codedSlips).map((s) => {
+    const legs = Array.isArray(s?.legs) ? s.legs.length : num(s?.legs);
+    const coded = codedSlips.find((c) =>
+      (c?.name || c?.category || c?.display_name) === (s?.name || s?.category));
+    return { name: text(s?.name || s?.category || s?.display_name, 80) || 'unnamed',
+      legs, booked: Boolean(coded?.code || s?.code),
+      combinedOdds: num(s?.combined_odds ?? s?.achieved_odds ?? coded?.achieved_odds),
+      emptyReason: text(s?.empty_reason, 180),
+      thin: legs !== null && legs > 0 && legs < 3,
+      labelledLottery: /lottery/i.test(String(s?.name || s?.category || '')) };
+  });
+  const releaseChecks = Object.entries(obj(release.checks)).map(([name, value]) => ({
+    name, passed: typeof value === 'boolean' ? value : value?.passed ?? null,
+  }));
+  const ledger = injected.deliveryLedger ?? deliveryLedger;
+  const entries = Object.values(obj(ledger?.entries))
+    .filter((e) => e?.run_date === date);
+  const notices = arr(ledger?.notices)
+    .filter((e) => e?.run_date === date);
+  const channels = {};
+  for (const entry of entries) {
+    const kind = String(entry?.channel_kind || entry?.channel || 'unknown')
+      .split(':')[0].toLowerCase();
+    channels[kind] ||= { sent: 0, failed: 0, notSent: 0, superseded: 0, attempts: 0 };
+    channels[kind].attempts += num(entry?.attempt_number) || 1;
+    if (entry?.status === 'SENT') channels[kind].sent += 1;
+    else if (/FAIL/.test(String(entry?.status || ''))) channels[kind].failed += 1;
+    else if (entry?.status === 'SUPERSEDED') channels[kind].superseded += 1;
+    else channels[kind].notSent += 1;
+  }
+  const deliveryFailures = Object.values(channels)
+    .reduce((sum, c) => sum + c.failed, 0);
+  const scoring = obj(scoringRec.value);
+  const accuracy = scoringRec.value ? {
+    hitRate: num(scoring.hit_rate ?? scoring.hitRate),
+    claimedConfidence: num(scoring.claimed_confidence ?? scoring.claimedConfidence),
+    closingLineValue: num(scoring.closing_line_value ?? scoring.closingLineValue),
+    calibration: scoring.calibration ?? null,
+    flatReturn: num(scoring.flat_return ?? scoring.flatReturn),
+    brier: num(scoring.brier), logLoss: num(scoring.log_loss ?? scoring.logLoss),
+    decidedLegs: num(scoring.decided_legs ?? scoring.decidedLegs ?? scoring.settled),
+    separateBoards: num(scoring.separate_boards ?? scoring.separateBoards)
+      ?? count(scoring.sample_dates),
+    uncertainty: scoring.uncertainty ?? null,
+    coverage: scoring.closing_coverage ?? scoring.coverage ?? null,
+    byEngine: scoring.by_engine ?? null,
+    byMarketFamily: scoring.by_market_family ?? null,
+    byOddsBand: scoring.by_odds_band ?? null,
+  } : null;
 
   const stages = [
-    stage('acquisition', verdicts.length ? 'healthy' : 'unknown',
-      { fixtures: verdicts.length || null,
-        selections: verdicts.filter((v) => v?.verdict === 'SELECTION').length || null },
-      'verdicts record', freshness(at('verdicts.json'), now)),
-    stage('enrichment', coverage ? 'healthy' : 'missing',
-      { families: coverage ? Object.keys(coverage).slice(0, 40) : [],
-        consumptionKeys: ledger ? Object.keys(ledger).length : null },
-      'coverage and consumption ledger', freshness(at('coverage.json'), now)),
-    stage('goat', verdicts.length ? 'healthy' : 'unknown',
-      { analysed: verdicts.length || null }, 'verdicts record',
-      freshness(at('verdicts.json'), now)),
-    stage('oracle', arbiter ? 'healthy' : 'missing',
-      { producerFaults: num(arbiter?.producer_faults ?? arbiter?.producerFaults) },
-      'arbiter record', freshness(at('arbiter.json'), now)),
-    stage('arbiter', arbiter ? 'healthy' : 'missing',
-      { fixtures: num(arbiter?.fixtures ?? arbiter?.fixture_count),
-        chosen: num(arbiter?.chosen ?? arbiter?.chosen_count),
-        disagreements: num(arbiter?.disagreements),
-        factChecks: num(arbiter?.fact_checks ?? arbiter?.factChecks),
-        factCheckFailures: num(arbiter?.fact_check_failures),
-        producerFaults: num(arbiter?.producer_faults ?? arbiter?.producerFaults) },
-      'arbiter record', freshness(at('arbiter.json'), now)),
-    stage('slips', slips.length ? 'healthy' : 'missing',
-      { categories: slips.length || null,
-        booked: slips.filter((s) => s?.code).length || null,
-        empty: slips.filter((s) => !s?.code).length || null,
-        categoryHealth: slips.map((s) => ({ name: String(s?.name || 'unnamed').slice(0, 80),
-          legs: count(s?.legs), booked: Boolean(s?.code),
-          combinedOdds: num(s?.total_odds ?? s?.totalOdds) })) },
-      'codes record, codes and picks never shown', freshness(at('codes.json'), now)),
-    stage('booking', booking ? 'healthy' : 'missing',
-      { attempts: count(booking?.attempts ?? booking?.entries),
-        failures: count(booking?.failures),
-        reloadVerified: num(booking?.reload_verified ?? booking?.reloadVerified) },
-      'booking journal', freshness(at(`booking_${date}_journal.json`), now)),
-    stage('delivery', delivery ? 'healthy' : 'missing',
-      { channels: delivery?.channels || null,
-        receipts: count(delivery?.receipts ?? delivery?.sends),
-        failures: count(delivery?.failures) },
-      'delivery ledger', freshness(at('delivery_ledger.json'), now)),
-    stage('scoring', scoring ? 'healthy' : 'missing',
-      { settled: num(scoring?.settled), hitRate: num(scoring?.hit_rate ?? scoring?.hitRate),
-        claimedConfidence: num(scoring?.claimed_confidence),
-        brier: num(scoring?.brier), logLoss: num(scoring?.log_loss ?? scoring?.logLoss),
-        closingLineValue: num(scoring?.closing_line_value),
-        flatReturn: num(scoring?.flat_return ?? scoring?.flatReturn) },
-      'scoring record', freshness(at('scoring.json'), now)),
+    stage('acquisition', verdicts.length ? 'passed' : 'unknown', {
+      fixtures: verdicts.length || num(coverage.listed_fixtures),
+      selections: verdicts.length ? selections.length : null,
+      noBets: verdicts.length ? noBets.length : null,
+      listedFixtures: num(coverage.listed_fixtures),
+      oddsPresentShare: num(coverage.odds_present_share),
+      droppedByReason: coverage.dropped_records_by_reason ?? null,
+    }, verdictsRec, { errorCount: withheldOpen ? 1 : 0,
+      nextAction: verdicts.length ? 'No action. Keep watching freshness.'
+        : 'Check SportyBet Nigeria acquisition and the verdicts record.' }),
+    stage('identity_matching', !manifestRec.value && !producerRec.value ? 'unknown'
+      : deadSources.length ? 'failed' : staleSources.length ? 'stale' : 'passed', {
+      fixturesTotal: num(manifest.fixtures_total ?? producer.fixtures_total),
+      deadSources: deadSources.map(String).slice(0, 20),
+      staleSources: staleSources.map(String).slice(0, 20),
+      sources: sourceRows,
+    }, manifestRec.value ? manifestRec : producerRec,
+    { errorCount: deadSources.length,
+      nextAction: deadSources.length
+        ? 'Repair or replace each dead source and rerun identity matching.'
+        : 'No action. Keep watching source freshness.' }),
+    stage('enrichment', !enrichmentRec.value && !restoredRec.value ? 'unknown'
+      : failedSteps.length || enrichment.partial ? 'failed' : 'passed', {
+      partial: enrichment.partial ?? null,
+      missingSteps: arr(enrichment.missing_steps).map(String),
+      steps: enrichmentSteps.map((s) => ({ name: text(s?.name, 80),
+        status: text(s?.status, 40), durationMs: num(s?.duration_ms) })),
+      endpointFamilies: endpointRows,
+      consumptionKeys: injected.consumptionLedger
+        ? Object.keys(obj(injected.consumptionLedger)).length : null,
+      xgShare: num(coverage.xg_share), weatherShare: num(coverage.weather_share),
+      statsPresentShare: num(coverage.stats_present_share),
+    }, enrichmentRec.value ? enrichmentRec : restoredRec, {
+      durationMs: enrichmentSteps.reduce((sum, s) => sum + (num(s?.duration_ms) || 0), 0) || null,
+      errorCount: failedSteps.length + arr(enrichment.missing_steps).length,
+      nextAction: failedSteps.length || enrichment.partial
+        ? 'Name each missing data family and affected fixture before the next board.'
+        : 'No action. Keep watching coverage and consumption.' }),
+    stage('goat', verdicts.length ? 'passed' : 'unknown', {
+      analysed: verdicts.length || null, selections: selections.length || null,
+      noBets: noBets.length || null, confidenceSpread: confidenceSpread(verdicts),
+      noBetReasons: reasonCounts(noBets, ['reason_code', 'reason', 'watchlist_reason']),
+      marketFamilies: [...new Set(verdicts.map((v) =>
+        text(v?.market_family || v?.taxonomy, 60)).filter(Boolean))].slice(0, 30),
+    }, verdictsRec, { errorCount: num(summary.FAIL) || 0 }),
+    stage('oracle', !arbiterRec.value || !Object.keys(arbiterSummary).length ? 'unknown'
+      : (num(arbiterSummary.producer_faults) || 0) ? 'failed' : 'passed', {
+      exactlyAsImported: true,
+      enginePicks: enginePicks.filter((p) =>
+        String(p?.source || '').toLowerCase() === 'oracle').length || null,
+      chosen: num(arbiterSummary.chosen_oracle),
+      producerFaults: num(arbiterSummary.producer_faults),
+      note: 'Oracle output and joining plumbing are measured. Oracle code is not changed here.',
+    }, arbiterRec, { errorCount: num(arbiterSummary.producer_faults) || 0 }),
+    stage('arbiter', !arbiterRec.value || !(num(arbiterSummary.chosen) || finalPicks.length) ? 'unknown'
+      : boundaryProof === 'failed' || (num(arbiterSummary.factcheck_failed) || 0)
+        ? 'failed' : 'passed', {
+      fixtures: num(arbiterSummary.fixtures), chosen: num(arbiterSummary.chosen),
+      chosenGoat: num(arbiterSummary.chosen_goat),
+      chosenOracle: num(arbiterSummary.chosen_oracle),
+      agreements: num(arbiterSummary.agreements),
+      disagreements: num(arbiterSummary.disagreements),
+      factChecksNeeded: num(arbiterSummary.factcheck_needed),
+      factChecksRan: num(arbiterSummary.factcheck_ran),
+      factCheckFailures: num(arbiterSummary.factcheck_failed),
+      rejectBoth: num(arbiterSummary.reject_both),
+      boundaryProof,
+      boundaryRule: 'Arbiter fact checks and chooses the GOAT pick or the Oracle pick. It does not invent, swap or reject both.',
+      cardsJoined: arr(arbiter.fixtures).filter((f) => f?.goat_card && f?.oracle_card).length || null,
+    }, arbiterRec, { errorCount: boundaryViolations
+      + (num(arbiterSummary.factcheck_failed) || 0),
+    nextAction: boundaryProof === 'failed'
+      ? 'Withhold the board and inspect every Arbiter final against both engine cards.'
+      : 'No action. Keep proving the choice boundary on every board.' }),
+    stage('slips', !categoryHealth.length ? 'unknown'
+      : categoryHealth.some((s) => s.legs) ? 'passed' : 'failed', {
+      categories: categoryHealth.length || null,
+      booked: categoryHealth.filter((s) => s.booked).length,
+      empty: categoryHealth.filter((s) => !s.legs).length,
+      thin: categoryHealth.filter((s) => s.thin).length,
+      categoryHealth,
+      note: 'Category health only. Codes and picks are not shown.',
+    }, slipsRec.value ? slipsRec : codesRec,
+    { errorCount: categoryHealth.filter((s) => !s.legs && !s.emptyReason).length }),
+    stage('release_gate', !releaseRec.value && !Object.keys(summary).length ? 'unknown'
+      : release.passed === false || release.withheld || checklist.final_gate?.blocked
+        || (num(summary.FAIL) || 0) ? 'failed' : 'passed', {
+      passed: release.passed ?? null, withheld: release.withheld ?? withheldOpen,
+      checks: releaseChecks,
+      checklist: checklistRec.value ? { pass: num(summary.PASS),
+        fail: num(summary.FAIL), warn: num(summary.WARN),
+        pending: num(summary.PENDING) } : null,
+      withheldOpen,
+      failingChecks: arr(withheld?.failing_checks)
+        .map((c) => text(c?.id || c?.title || c, 100)).filter(Boolean),
+    }, releaseRec.value ? releaseRec : checklistRec, {
+      errorCount: (num(summary.FAIL) || 0) + (withheldOpen ? 1 : 0),
+      nextAction: release.passed === false || withheldOpen
+        ? 'Keep the board withheld, fix the named gate at cause, then rerun without double booking.'
+        : 'No action. Keep the gate evidence with the board record.' }),
+    stage('booking', !bookingRec.value ? 'unknown'
+      : bookingSlips.some((s) => s?.error)
+        || !bookingSlips.some((s) => s?.code || s?.booked) ? 'failed' : 'passed', {
+      attempts: bookingSlips.length || null,
+      booked: bookingSlips.filter((s) => s?.code || s?.booked).length,
+      failures: bookingSlips.filter((s) => s?.error).length,
+      reloadVerified: bookingSlips.filter((s) => s?.verified === true).length,
+      droppedLegs: drops.length,
+      dropReasons: reasonCounts(drops, ['reason']),
+      identityRule: 'Market name, specifier and outcome. Numeric identifiers alone never prove a leg.',
+      oddsDrift: booking.bind_audit?.max_drift ?? booking.odds_drift ?? null,
+    }, bookingRec, { errorCount: drops.length
+      + bookingSlips.filter((s) => s?.error).length,
+    affectedFixtures: drops.map((d) => d?.match).filter(Boolean),
+    nextAction: drops.length
+      ? 'Review every dropped leg by name and prove reload identity before delivery.'
+      : 'No action. Keep reload verification on every code.' }),
+    stage('delivery', !ledger ? 'unknown' : deliveryFailures ? 'failed'
+      : entries.some((e) => e?.status === 'SENT') ? 'passed' : 'unknown', {
+      channels, receipts: entries.filter((e) => e?.status === 'SENT').length,
+      failures: deliveryFailures,
+      withheldNotices: notices.filter((n) => /withheld/i.test(
+        String(n?.kind || n?.artifact || ''))).length,
+      duplicatePrevention: 'Ledger status and attempt count join here. Codes and chat identifiers are stripped.',
+      dashboardReceipts: channels.dashboard ?? 'unknown',
+      emailReceipts: channels.email ?? 'unknown',
+    }, { source: ledger ? 'delivery ledger' : 'delivery ledger not joined',
+      freshness: deliveryLedgerFreshness || { state: ledger ? 'fresh' : 'missing', ageMinutes: null, mtimeMs: injected.deliveryLedger ? now : null } },
+    { errorCount: deliveryFailures,
+      nextAction: deliveryFailures
+        ? 'Retry only through the delivery ledger so a sent board is never duplicated.'
+        : ledger ? 'No action. Keep receipts by channel.'
+          : 'Join the delivery ledger. A job spec is not a receipt.' }),
+    stage('scoring', scoringRec.value && (num(scoring.decided_legs ?? scoring.decidedLegs ?? scoring.settled) || num(scoring.hit_rate ?? scoring.hitRate) !== null) ? 'passed' : 'unknown', {
+      accuracy,
+      note: scoringRec.value
+        ? 'Accuracy shows sample size, separate boards, uncertainty and coverage beside quality.'
+        : 'No settled scoring record is joined for this run yet. Inputs are not proof.',
+    }, scoringRec, { nextAction: scoringRec.value
+      ? 'Review calibration and closing line value with sample size beside them.'
+      : 'Join the settled scoring artifact after results settle.' }),
   ];
   return {
-    date, stages,
-    checklist: checklist ? { pass: num(summary.PASS), fail: num(summary.FAIL),
-      warn: num(summary.WARN), pending: num(summary.PENDING) } : null,
-    withheld: withheld ? { open: withheld.fixed !== true,
-      causes: (withheld.failing_checks || []).slice(0, 8).map(String) } : null,
+    date, runId, stages,
+    checklist: checklistRec.value ? { pass: num(summary.PASS),
+      fail: num(summary.FAIL), warn: num(summary.WARN),
+      pending: num(summary.PENDING) } : null,
+    withheld: withheld ? { open: withheldOpen,
+      causes: arr(withheld.failing_checks)
+        .map((c) => text(c?.id || c?.title || c, 120)).filter(Boolean).slice(0, 8),
+      fixAttempts: count(withheld.fix_attempts),
+      supersededBy: text(withheld.superseded_by, 80) } : null,
+    incidents: withheldOpen ? [{ id: `withheld-${runId}`,
+      title: `Withheld board for ${date}`, state: 'open',
+      owner: 'board repair owner', nextAction: stages[7].nextAction }] : [],
     identityHiddenByDefault: true,
   };
 }
 
-export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {} }) {
-  let dates = [];
-  try {
-    dates = readdirSync(dailyRunsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name))
-      .map((e) => e.name).sort().reverse().slice(0, 14);
-  } catch { dates = []; }
-  const runs = dates.map((date) => buildRunRecord({
-    runDir: join(dailyRunsDir || '', date), date, now,
-    injected: injected.runs?.[date] || {},
+export function suppressSmallGroups(groups = {}, threshold = 5) {
+  return Object.fromEntries(Object.entries(obj(groups)).map(([name, value]) => {
+    const n = num(value);
+    return [name, n !== null && n > 0 && n < threshold
+      ? { count: null, suppressed: true }
+      : { count: n, suppressed: false }];
   }));
-  const modelReceipts = injected.modelReceipts || [];
+}
+
+function discoverRuns(dailyRunsDir) {
+  try {
+    return readdirSync(dailyRunsDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$/i.test(e.name))
+      .map((e) => {
+        const date = e.name.slice(0, 10);
+        let mtimeMs = 0;
+        try { mtimeMs = statSync(join(dailyRunsDir, e.name)).mtimeMs; } catch {}
+        return { runId: e.name, date, mtimeMs };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.mtimeMs - a.mtimeMs)
+      .slice(0, 14);
+  } catch { return []; }
+}
+function backupSummary(path, injected) {
+  if (injected) return injected;
+  const rows = path ? readLines(path, 200) : [];
+  const latest = rows.at(-1) || null;
+  return latest ? { state: 'recorded', records: rows.length,
+    lastBackupAt: latest.uploaded_at || latest.created_at || latest.at || null,
+    size: num(latest.size),
+    restoreDrillAt: latest.restore_drill_at || null,
+    note: 'Backup manifest joined. Restore proof still needs its own drill record.' }
+    : { state: 'unknown', lastBackupAt: null, restoreDrillAt: null,
+      note: 'Backup record not joined yet, shown as unknown rather than green.' };
+}
+
+export function buildOperations({ dailyRunsDir, now = Date.now(), injected = {},
+  deliveryLedgerPath = null, backupManifestPath = null } = {}) {
+  const ledgerPath = deliveryLedgerPath || join(homedir(), 'workspace', 'goals',
+    'daily-oracle-report-pipeline', 'hidden_files', 'delivery_ledger.json');
+  const deliveryLedger = injected.deliveryLedger ?? readJson(ledgerPath);
+  const runs = discoverRuns(dailyRunsDir).map(({ runId, date }) => buildRunRecord({
+    runDir: join(dailyRunsDir || '', runId), date, runId, now,
+    injected: injected.runs?.[runId] || injected.runs?.[date] || {},
+    deliveryLedger,
+    deliveryLedgerFreshness: injected.deliveryLedger ? null : fileMeta(ledgerPath, now),
+  }));
+  const modelReceipts = arr(injected.modelReceipts);
   const byModel = {};
+  const byFeature = {};
   for (const r of modelReceipts) {
     const key = String(r?.model || 'unknown');
-    byModel[key] = byModel[key] || { calls: 0, tokens: 0, fallbacks: 0, errors: 0 };
+    byModel[key] ||= { calls: 0, tokens: 0, fallbacks: 0, errors: 0,
+      latencyMsTotal: 0, fallbackReasons: {} };
     byModel[key].calls += 1;
     byModel[key].tokens += num(r?.tokens) || 0;
-    if (r?.fallback) byModel[key].fallbacks += 1;
+    byModel[key].latencyMsTotal += num(r?.latencyMs) || 0;
+    if (r?.fallback) {
+      byModel[key].fallbacks += 1;
+      const reason = text(r?.fallbackReason, 80) || 'not recorded';
+      byModel[key].fallbackReasons[reason] =
+        (byModel[key].fallbackReasons[reason] || 0) + 1;
+    }
     if (r?.error) byModel[key].errors += 1;
+    const feature = String(r?.feature || r?.task || 'unknown');
+    byFeature[feature] = (byFeature[feature] || 0) + (num(r?.tokens) || 0);
+  }
+  for (const value of Object.values(byModel)) {
+    value.averageLatencyMs = value.calls
+      ? Math.round(value.latencyMsTotal / value.calls) : null;
+    delete value.latencyMsTotal;
   }
   const tokenPass = injected.tokenPass || null;
+  const queues = arr(injected.queues);
+  const incidents = runs.flatMap((run) => run.incidents || []);
   return {
     runs,
+    wall: {
+      openIncidents: incidents.length,
+      queueAgeMinutes: queues.reduce((max, q) =>
+        Math.max(max, num(q?.ageMinutes) || 0), 0) || null,
+      deliveryProof: runs[0]?.stages.find((s) => s.name === 'delivery')?.detail || null,
+      subscriberIdentity: 'absent',
+    },
     internal: {
-      failureLoop: injected.failureLoop || { open: null, rootCauses: [],
+      failureLoop: injected.failureLoop || { state: 'unknown', open: null,
+        rootCauses: [], recurrence: null, permanentTests: null,
         note: 'Failure loop record not joined yet, shown as unknown rather than green.' },
-      modelRouting: { byModel, receipts: modelReceipts.length,
+      modelRouting: { byModel, byFeature, receipts: modelReceipts.length,
+        state: modelReceipts.length ? 'joined' : 'unknown',
         note: modelReceipts.length ? 'Model receipts joined.'
           : 'No model receipts joined yet, shown as unknown rather than green.' },
       tokenPass: tokenPass ? { ...tokenPass,
         burnRatePerHour: num(tokenPass.burnRatePerHour) }
         : { state: 'not_purchased', monthlyAllowance: null, windowCapPercent: 20,
           remaining: null, burnRatePerHour: null, cappedFallbacks: null,
-          note: 'Token Pass is not purchased. Allowance monitoring is ready before purchase.' },
-      queues: injected.queues || [],
-      backups: injected.backups || { lastBackupAt: null, restoreDrillAt: null,
-        note: 'Backup record not joined yet, shown as unknown rather than green.' },
-      scheduledJobs: injected.scheduledJobs || [],
-      securityEvents: injected.securityEvents || [],
-      paymentsOps: injected.paymentsOps || { webhookReceived: null,
-        webhookRejected: null, badSignatures: null, pendingAgeMinutes: null },
-      accountsAggregate: injected.accountsAggregate || { identityHidden: true },
+          budgetByFeature: byFeature,
+          note: 'Token Pass is not purchased. Allowance and burn rate are unknown, never live facts.' },
+      queues,
+      backups: backupSummary(backupManifestPath || join(homedir(), 'workspace',
+        'goals', 'daily-oracle-report-pipeline', 'hidden_files',
+        'r2_backup_manifest.jsonl'), injected.backups),
+      scheduledJobs: arr(injected.scheduledJobs),
+      securityEvents: arr(injected.securityEvents),
+      paymentsOps: injected.paymentsOps || { state: 'unknown',
+        webhookReceived: null, webhookRejected: null, badSignatures: null,
+        pendingAgeMinutes: null, refunds: null, disputes: null },
+      business: injected.business ? { ...injected.business,
+        subscribers: suppressSmallGroups({ subscribers: injected.business.subscribers }).subscribers,
+        entitlements: suppressSmallGroups({ entitlements: injected.business.entitlements }).entitlements,
+        note: 'Aggregate counts only. Groups below five are suppressed and identity stays hidden.' }
+        : { state: 'unknown',
+          note: 'Business aggregates join from account and payment records. Identity stays hidden.' },
+      accountsAggregate: injected.accountsAggregate
+        ? { identityHidden: true,
+          groups: suppressSmallGroups(injected.accountsAggregate.groups || {}) }
+        : { identityHidden: true, groups: {},
+          note: 'Account aggregate not joined yet. Small groups are suppressed when joined.' },
     },
     external: {
       publicSurface: injected.publicSurface || { state: 'unknown' },
-      bookmakerRoutes: injected.bookmakerRoutes || [],
-      vendorHealth: injected.vendorHealth || [],
-      deliveryChannels: injected.deliveryChannels || [],
+      bookmakerRoutes: arr(injected.bookmakerRoutes),
+      vendorHealth: arr(injected.vendorHealth),
+      deliveryChannels: arr(injected.deliveryChannels),
       paymentWebhooks: injected.paymentWebhooks || { state: 'unknown' },
+      hosting: injected.hosting || { state: 'unknown',
+        note: 'Production home is not bought or proven yet.' },
+      domainCertificate: injected.domainCertificate || { state: 'unknown' },
+    },
+    privacy: {
+      identityHiddenByDefault: true,
+      liveSubscriberMap: false, subscriberLocation: false,
+      namedBrowsingList: false, peopleSearch: false,
+      smallGroupSuppressionThreshold: 5,
     },
     identityHiddenByDefault: true,
     demonstration: false,
   };
 }
 
-export function demoOperations() {
-  const base = buildOperations({ dailyRunsDir: null, injected: {
-    runs: {}, modelReceipts: [{ model: 'demo-model', tokens: 1200 }],
+export function demoOperations(now = Date.now()) {
+  const run = buildRunRecord({ runDir: null, date: '2099-01-01',
+    runId: 'demonstration', now, injected: {
+      verdicts: { verdicts: [{ verdict: 'SELECTION', confidence_pct: 70 }] },
+      coverage: { listed_fixtures: 1, odds_present_share: 1 },
+      coverageManifest: { fixtures_total: 1, dead_sources: [],
+        stale_sources: [], sources: [] },
+      enrichment: { partial: false, missing_steps: [], steps: [] },
+      arbiter: { summary: { fixtures: 1, chosen: 1, chosen_goat: 1,
+        producer_faults: 0, reject_both: 0, factcheck_failed: 0 },
+      final_picks: [{ chosen_engine: 'goat' }], engine_picks: [] },
+      slipsDoc: { slips: [{ name: 'Demonstration slip', legs: [{}],
+        combined_odds: 2 }] },
+      releaseGate: { passed: true, withheld: false, checks: {} },
+      checklist: { summary: { PASS: 1, FAIL: 0, WARN: 0, PENDING: 0 } },
+      booking: { slips: {}, drops: [] },
+      deliveryLedger: { entries: {}, notices: [] },
+      scoring: { hit_rate: 0.5, claimed_confidence: 0.5, decided_legs: 10,
+        separate_boards: 2, uncertainty: 'demonstration only' },
+    } });
+  run.stages = run.stages.map((s) => ({ ...s, demonstration: true }));
+  return { runs: [run], wall: { openIncidents: 0, queueAgeMinutes: null,
+    deliveryProof: 'demonstration data', subscriberIdentity: 'absent',
+    demonstration: true },
+  internal: { demonstration: true,
     tokenPass: { state: 'demonstration', monthlyAllowance: 100, remaining: 80,
-      windowCapPercent: 20, burnRatePerHour: 2, cappedFallbacks: 0 },
-  } });
-  return { ...base, demonstration: true,
-    note: 'Demonstration mode. Every value here is invented and marked.' };
+      burnRatePerHour: 2 },
+    note: 'Demonstration data on every panel. Every value is invented.' },
+  external: { demonstration: true, publicSurface: { state: 'demonstration' } },
+  privacy: { identityHiddenByDefault: true, demonstration: true },
+  restrictions: Object.fromEntries(Object.entries(defaultRestrictions())
+    .map(([name, value]) => [name, { ...value, demonstration: true }])),
+  purposes: PURPOSES,
+  identityHiddenByDefault: true, demonstration: true,
+  note: 'Demonstration mode. Every value here is invented and marked.' };
 }
 
-// Granular restriction toggles. Safe defaults: identity hidden,
-// export off, personal opening purpose bound, external sharing off.
-// Every change carries actor, reason, and automatic expiry.
 export function defaultRestrictions() {
   return Object.fromEntries(RESTRICTION_TOGGLES.map((name) => [name, {
     name, enabled: name === 'alert_routing', changedBy: 'system default',
@@ -228,18 +582,21 @@ export function defaultRestrictions() {
     roles: ['owner', 'admin'],
   }]));
 }
+const WIDENING_TOGGLES = new Set(['identity_visibility', 'export',
+  'personal_record_opening', 'external_sharing']);
 export function applyRestrictionToggle(state, { name, enabled, actor,
   actorRole = null, reason, expiresAt, assignedRoles = null,
-  now = Date.now() }) {
+  secondApprover = null, now = Date.now() }) {
   if (!RESTRICTION_TOGGLES.includes(name)) return { ok: false, error: 'unknown_toggle' };
   const owner = isOwner(actorRole);
-  // Only the owner assigns what an admin sees. A non-owner admin
-  // may flip a toggle inside the assignment the owner gave, and
-  // may never widen that assignment for itself or anyone else.
   if (assignedRoles !== null && !owner) {
     return { ok: false, error: 'owner_assignment_only' };
   }
   if (!owner && !reason) return { ok: false, error: 'reason_required' };
+  if (!owner && enabled && WIDENING_TOGGLES.has(name)
+    && (!secondApprover || secondApprover === actor)) {
+    return { ok: false, error: 'second_approver_required' };
+  }
   const expiry = expiresAt ? Date.parse(expiresAt)
     : owner ? null : now + 24 * 3600000;
   if (expiry !== null && (!Number.isFinite(expiry) || expiry <= now)) {
@@ -248,11 +605,11 @@ export function applyRestrictionToggle(state, { name, enabled, actor,
   const roles = assignedRoles !== null
     ? [...new Set(['owner', ...assignedRoles.map(String)])]
     : (state?.[name]?.roles || ['owner', 'admin']);
-  const next = { ...state, [name]: { name, enabled: Boolean(enabled), changedBy: actor,
-    changedAt: new Date(now).toISOString(),
+  const next = { ...state, [name]: { name, enabled: Boolean(enabled),
+    changedBy: actor, changedAt: new Date(now).toISOString(),
     reason: reason || 'Owner assignment recorded for audit.',
-    expiresAt: expiry === null ? null : new Date(expiry).toISOString(),
-    roles } };
+    secondApprover: owner ? null : secondApprover,
+    expiresAt: expiry === null ? null : new Date(expiry).toISOString(), roles } };
   return { ok: true, state: next };
 }
 export function effectiveRestrictions(state, now = Date.now()) {
@@ -263,17 +620,13 @@ export function effectiveRestrictions(state, now = Date.now()) {
     return [name, expired || !item ? defaults[name] : item];
   }));
 }
-
 export function openPersonalRecord({ purpose, caseReference, restrictions,
   actorRole = null, audience = null, now = Date.now() }) {
-  // The owner opens any record in any audience view with no
-  // purpose gate and no case reference gate. The caller still
-  // writes the audit trail entry for the act of looking.
   if (isOwner(actorRole)) {
     return { ok: true, purpose: purpose || null,
       caseReference: caseReference || null, masked: false,
       identityVisible: true, audience: audience || 'owner',
-      via: 'owner_unfettered' };
+      via: 'owner_unfettered', auditBeforeFields: true };
   }
   if (audience) {
     const view = canViewAudience({ role: actorRole, audience });
@@ -282,23 +635,18 @@ export function openPersonalRecord({ purpose, caseReference, restrictions,
   const effective = effectiveRestrictions(restrictions, now);
   if (!PURPOSES.includes(purpose)) return { ok: false, error: 'purpose_not_permitted' };
   if (!caseReference) return { ok: false, error: 'case_reference_required' };
-  if (!effective.personal_record_opening.enabled
-    && purpose !== 'security_incident') {
-    // Purpose bound opening is the safe default path. The toggle
-    // when enabled widens opening, and never removes purpose need.
-  }
   return { ok: true, purpose, caseReference, masked: true,
-    identityVisible: effective.identity_visibility.enabled };
+    identityVisible: effective.identity_visibility.enabled,
+    auditBeforeFields: true };
 }
 export function requestExport({ purpose, caseReference, secondApprover, actor,
-  actorRole = null, restrictions, now = Date.now() }) {
-  // The owner exports with no toggle gate, no purpose gate, no
-  // case reference gate, and no second approval gate. The caller
-  // still writes the audit trail entry for the export.
+  actorRole = null, restrictions, recipient = null, expiresAt = null,
+  retention = null, now = Date.now() }) {
   if (isOwner(actorRole)) {
     return { ok: true, purpose: purpose || null,
       caseReference: caseReference || null,
-      secondApprover: secondApprover || null, via: 'owner_unfettered' };
+      secondApprover: secondApprover || null, recipient, expiresAt, retention,
+      via: 'owner_unfettered' };
   }
   const effective = effectiveRestrictions(restrictions, now);
   if (!effective.export.enabled) return { ok: false, error: 'export_toggle_off' };
@@ -308,32 +656,37 @@ export function requestExport({ purpose, caseReference, secondApprover, actor,
   if (!secondApprover || secondApprover === actor) {
     return { ok: false, error: 'second_approver_required' };
   }
-  return { ok: true, purpose, caseReference, secondApprover };
+  if (!text(recipient, 120)) return { ok: false, error: 'export_recipient_required' };
+  const expiry = Date.parse(expiresAt || '');
+  if (!Number.isFinite(expiry) || expiry <= now) {
+    return { ok: false, error: 'export_expiry_required' };
+  }
+  if (!text(retention, 200)) return { ok: false, error: 'export_retention_required' };
+  return { ok: true, purpose, caseReference, secondApprover,
+    recipient: text(recipient, 120), expiresAt: new Date(expiry).toISOString(),
+    retention: text(retention, 200) };
 }
-
-// Injected failure proof. Known failures must turn the console red
-// by name, because a green screen that cannot turn red is not
-// monitoring.
 export function injectedFailureProof() {
   const run = buildRunRecord({ runDir: null, date: '2026-12-21', injected: {
     verdicts: { verdicts: [] }, checklist: { summary: { FAIL: 2 } },
-    withheld: { fixed: false, failing_checks: ['injected_acquisition_failure'] },
-    arbiter: { producer_faults: 3, fact_check_failures: 1 },
-    bookingJournal: { attempts: [{}], failures: [{}] },
-    deliveryLedger: { receipts: [], failures: [{}] },
+    withheld: { fixed: false, failing_checks: [{ id: 'injected_acquisition_failure' }] },
+    arbiter: { summary: { producer_faults: 3, factcheck_failed: 1,
+      reject_both: 1 }, final_picks: [{ chosen_engine: 'invented' }] },
+    releaseGate: { passed: false, withheld: true, checks: {} },
+    booking: { slips: { x: { error: 'identity mismatch' } },
+      drops: [{ reason: 'identity mismatch', match: 'Demo fixture' }] },
+    deliveryLedger: { entries: { x: { run_date: '2026-12-21',
+      channel_kind: 'telegram', status: 'FAILED_TERMINAL' } }, notices: [] },
   } });
+  const byName = Object.fromEntries(run.stages.map((s) => [s.name, s]));
   const named = [];
   if (run.withheld?.open) named.push('withheld_board_open');
-  if (run.checklist?.fail) named.push('checklist_failures');
-  if (run.stages.find((s) => s.name === 'arbiter')?.detail.producerFaults) {
-    named.push('oracle_producer_faults');
-  }
-  if (run.stages.find((s) => s.name === 'booking')?.detail.failures) {
-    named.push('booking_failures');
-  }
-  if (run.stages.find((s) => s.name === 'delivery')?.detail.failures) {
-    named.push('delivery_failures');
-  }
-  return { ok: named.length === 5, named };
+  if (byName.release_gate.state === 'failed') named.push('release_gate_failed');
+  if (byName.arbiter.state === 'failed') named.push('arbiter_boundary_failed');
+  if (byName.booking.state === 'failed') named.push('booking_failures');
+  if (byName.delivery.state === 'failed') named.push('delivery_failures');
+  if (byName.scoring.state === 'unknown') named.push('scoring_unknown_not_green');
+  return { ok: named.length === 6, named,
+    states: Object.fromEntries(run.stages.map((s) => [s.name, s.state])) };
 }
 export { readLines as readJsonLines, existsSync };

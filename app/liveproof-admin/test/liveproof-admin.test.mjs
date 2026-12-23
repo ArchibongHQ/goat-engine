@@ -123,9 +123,9 @@ const CALLS = {
   'milestone.create': ['/api/milestones', { title: 'Added in live proof', phase: 'later', status: 'planned' }],
   'milestone.update': ['/api/milestones/ms1', { status: 'in-progress', notes: 'Started in live proof.' }],
   'costs.feed': ['/api/costs/feed', { lines: [{ vendor: 'Clerk', spent: 10, cap: 100, currency: 'USD' }] }],
-  'operations.restriction': ['/api/operations/restrictions/export', { enabled: true }],
+  'operations.restriction': ['/api/operations/restrictions/export', { enabled: true, secondApprover: 'second-approver' }],
   'operations.personal-record': ['/api/operations/personal-record', { recordReference: 'case-x', purpose: 'support_case', caseReference: 'case-x' }],
-  'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver' }],
+  'operations.export': ['/api/operations/export', { purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes' }],
   'evaluations.regression-gate': ['/api/evaluations/regression-gate', {}],
   'notifications.route': ['/api/notifications/route', { severity: 'cosmetic', source: 'probe', title: 'Probe alert' }],
   'notifications.acknowledge': ['/api/notifications/alert-1/acknowledge', {}],
@@ -327,6 +327,17 @@ test('every ready mutation succeeds with step-up and reason, and writes its audi
   // Sign out everywhere runs last with a dedicated token, because it
   // really ends every session for that account, including the shared
   // operator token the other operator mutations use.
+  // Canonical God Mode access is assigned by the owner, never
+  // automatic for an admin. Grant only the sensitive operations
+  // permissions these ready mutations exercise.
+  for (const permission of ['operations:administer', 'operations:export']) {
+    const grant = await call('/api/access/assignments', {
+      method: 'POST', token: owner,
+      body: { subject: 'local-admin', permission, days: 1,
+        reason: 'live proof owner assignment' },
+    });
+    assert.equal(grant.status, 200, JSON.stringify(grant.body));
+  }
   const ready = MUTATIONS.filter((x) => x.status === 'ready')
     .sort((a, b) => (a.id === 'auth.logout-all') - (b.id === 'auth.logout-all'));
   for (const m of ready) {
