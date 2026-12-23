@@ -269,7 +269,7 @@ if(!sessionToken){clerkOut('Clerk session had no token. Sign in again.');return 
 const body=clerkDeclared()?{ageDeclared18:true,legalVersion:clerkCfg.legalVersion}:{};
 const r=await api('/api/auth/clerk-session',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+sessionToken},body:JSON.stringify(body)});
 if(r.body.token){token=r.body.token;localStorage.setItem('goatToken',token);sessionStorage.removeItem('goatClerkAge18');
-clerkOut('Signed in with Clerk.'+(r.body.provisioned?' Your 1 day Free Trial has started: full board, no chat.':'')+' Plan: '+(r.body.entitlement?r.body.entitlement.tier:'Free Trial')+'.');me();return true}
+clerkOut('Signed in with Clerk.'+(r.body.provisioned?' Your 1 day Free Trial has started: the 3 odds slip code one time only, no chat.':'')+' Plan: '+(r.body.entitlement?r.body.entitlement.tier:'Free Trial')+'.');me();return true}
 if(r.body.reason==='age_declaration_required'||r.body.reason==='legal_version_outdated'){
 clerkOut('One step left: tick the 18 or older box, then tap Complete sign-in.');return false}
 clerkOut('Sign-in was refused: '+(r.body.reason||r.status)+'. No app session was stored.');return false}

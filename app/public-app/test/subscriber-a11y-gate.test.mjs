@@ -60,19 +60,19 @@ test('skip link, landmarks, focus, targets and overflow rules exist in style', (
   assert.ok(!html.includes('\u2014') && !css.includes('\u2014'), 'em dash ban on this surface');
 });
 
-test('board, payment and trial status are word live regions, not colour alone', () => {
-  for (const id of ['boardStatus', 'payStatus', 'trialStatus', 'copyStatus']) {
+test('board and payment status are word live regions, not colour alone', () => {
+  for (const id of ['boardStatus', 'payStatus', 'copyStatus']) {
     assert.match(html, new RegExp(`id="${id}"[^>]*role="status"[^>]*aria-live="polite"`), id);
   }
-  for (const id of ['dailyBoardOut', 'payOut', 'trialOut', 'accountOut', 'dashOut']) {
+  for (const id of ['dailyBoardOut', 'payOut', 'accountOut', 'dashOut']) {
     assert.match(html, new RegExp(`id="${id}"[^>]*role="status"`), id);
   }
   assert.match(html, /Board status: not loaded yet/);
   assert.match(html, /Payment status: not started/);
-  assert.match(html, /Trial status: not run yet/);
+  assert.match(html, /Free Trial sees the 3 odds slip code one time only/);
+  assert.doesNotMatch(html, /trialStatus|trialOut|trialLegs|conversion preview/);
   assert.match(js, /Board status: /);
   assert.match(js, /Payment status: /);
-  assert.match(js, /Trial status: /);
   assert.match(js, /Code copied/);
   assert.match(js, /Copy failed/);
 });
