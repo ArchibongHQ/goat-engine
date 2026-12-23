@@ -52,16 +52,16 @@ import repro_b15  # staged; SHOTS-heavy packet mirroring sr:match:72221446
 # DS19 slips (PR #829): Steady 2 renamed Double Pick plus Single
 # Pick, slip-score Top 3 / Short 5 / Top 8, Non-Under Three and
 # Singles Basket, for 27 total.
-APPROVED_27 = ["3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20",
-               "Long 50", "Long 100+", "Goal Rush", "Corners 10",
+# Test-change-reason: Peter retired Top 3, Short 5, Top 8,
+# Non-Under Three, Verified Three and Plus-Line Away Five on
+# 23 Dec 2026 and renamed Corners 10 display to Corners Rush
+# 10. Twenty-one active categories remain.
+APPROVED_21 = ["3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20",
+               "Long 50", "Long 100+", "Goal Rush", "Corners Rush 10",
                "Halves 10", "Value Picks", "Banker Treble",
                "Clean Sheet", "Single Pick",
-               "Top 3 by Slip Score (provisional)",
-               "Short 5 by Slip Score (provisional)",
-               "Top 8 by Slip Score (provisional, step-up only)",
-               "Non-Under Three", "Singles Basket (separate codes)",
-               "EV+ Six", "Verified Three",
-               "Plus-Line Away Five", "Lottery ticket", "xG 10",
+               "Singles Basket (separate codes)",
+               "EV+ Six", "Lottery ticket", "xG 10",
                "NONSENIOR", "Overnight"]
 RETIRED = ["Strongest 5", "Top 3 treble", "3 odds slip", "Top 10 singles",
            "Best value 5", "Value acca, max 10", "Top Best 20", "40 best",
@@ -163,20 +163,27 @@ class ChecklistHarness(unittest.TestCase):
 # ---------------------------------------------------------------- B12
 class TestB12ApprovedSlips(ChecklistHarness):
     def _slips(self, names):
-        legs = [dict(self.vs[0], combined_score=70.0)]
-        return {n: {"legs": legs} for n in names}
+        # Six legs at 2.00 odds: every named ladder slip clears
+        # half its target, so no slip reads below-half empty.
+        # One shared 1.30 leg made Bold 10 and above silent
+        # empty under the feasible-core gate.
+        legs = [dict(self.vs[0], combined_score=70.0, odds=2.0,
+                     eventId="sr:match:%d" % (100 + i))
+                for i in range(6)]
+        return {n: {"legs": legs, "combined_odds": 64.0}
+                for n in names}
 
     def test_new_approved_names_pass(self):
         self.slips = self._slips(["Double Pick", "Long 100+",
                                   "Lottery ticket", "Value Picks",
                                   "Banker Treble", "Clean Sheet",
-                                  "Corners 10"])
+                                  "Corners Rush 10"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
 
-    def test_all_twenty_approved_names_pass(self):
-        self.slips = self._slips(APPROVED_27)
+    def test_all_twenty_one_approved_names_pass(self):
+        self.slips = self._slips(APPROVED_21)
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "PASS",
                          items["slip-build"]["evidence"])
@@ -185,7 +192,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Strongest 5"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 27", items["slip-build"]["evidence"])
+        self.assertIn("approved 21", items["slip-build"]["evidence"])
         self.assertIn("Strongest 5", items["slip-build"]["evidence"])
 
     def test_every_retired_name_fails(self):
@@ -200,7 +207,7 @@ class TestB12ApprovedSlips(ChecklistHarness):
         self.slips = self._slips(["Mystery slip"])
         items = self.check()
         self.assertEqual(items["slip-build"]["status"], "FAIL")
-        self.assertIn("approved 27", items["slip-build"]["evidence"])
+        self.assertIn("approved 21", items["slip-build"]["evidence"])
 
     def test_rerun_categories_still_allowed(self):
         self.slips = self._slips(["top_10", "top_40", "over15_3odds"])

@@ -89,30 +89,27 @@ ODDS_TARGET_CATEGORIES = frozenset({
 BANNED_LABEL_PHRASES = ("low-variance", "low variance", "safe",
                         "banker guaranteed", "sure thing")
 
-# P1-P7 shapes. P8 is a presentation list, not a slip.
+# Active short shapes after Peter retired six categories on
+# 23 Dec 2026. Single Pick and Singles Basket remain core.
+# Double Pick reuses steady_2 and is built by the config builder.
 SHORT_SLIP_SPECS = (
     ("single_pick", "Single Pick", 1),
-    # P2 Double Pick reuses steady_2 (display name only, Slice U
-    # verdict): no new category here or in the config.
-    # D1/D4 (19 Dec 2026): provisional label in every display
-    # name; P4 is Short 5, existing Top 5 keeps its name.
-    ("top_3_slip_score", "Top 3 by Slip Score (provisional)", 3),
-    ("top_5_slip_score", "Short 5 by Slip Score (provisional)", 5),
-    ("top_8_slip_score",
-     "Top 8 by Slip Score (provisional, step-up only)", 8),
-    ("non_under_three", "Non-Under Three", 3),
 )
 SINGLES_BASKET = ("singles_basket", "Singles Basket (separate codes)", 10)
 SHORT_SLIP_NAMES = frozenset(
     [s[0] for s in SHORT_SLIP_SPECS] + [SINGLES_BASKET[0]])
 
-# P1 to P7 labels for the checker. P2 is steady_2 renamed, P8 is
-# presentation only and never books.
+# Active P labels only. Historical P3 to P6 labels stay in a
+# separate map so old records can be read without making retired
+# categories buildable or bookable on a new board.
 P_CATEGORY = {"single_pick": "P1", "steady_2": "P2",
-              "top_3_slip_score": "P3", "top_5_slip_score": "P4",
-              "top_8_slip_score": "P5", "non_under_three": "P6",
               "singles_basket": "P7"}
-
+HISTORICAL_P_CATEGORY = {
+    "top_3_slip_score": "P3", "top_5_slip_score": "P4",
+    "top_8_slip_score": "P5", "non_under_three": "P6"}
+RETIRED_CATEGORIES = frozenset({
+    "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
+    "non_under_three", "verified_three", "plus_line_away_five"})
 WAT = timezone(timedelta(hours=1), "WAT")
 
 
@@ -679,12 +676,15 @@ def _eligible_pool(category, verdicts, booking_time=None):
 
 
 COMBINED_CAP_CATEGORIES = frozenset({
+    "goal_rush", "corners_10", "halves_10", "value_picks",
+    "banker_treble", "clean_sheet", "xg_10"})
+HISTORICAL_COMBINED_CAP_CATEGORIES = frozenset({
     "top_3_slip_score", "top_5_slip_score", "top_8_slip_score",
     "non_under_three"})
 
 
 def apply_combined_odds_cap(category, legs, cfg=None):
-    """D12 (19 Dec 2026): P3 to P6 combined odds cap 1000 from
+    """Combined odds cap 1000 for active top_n categories from
     config global.combined_odds_cap.cap. Legs arrive ranked, so
     dropping from the end drops the lowest-ranked legs first.
     Never below 1 leg. Returns (kept, dropped_records)."""
@@ -723,11 +723,11 @@ def _empty_reason(qualified, exclusions):
 
 
 def build_short_slips(verdicts, booking_time=None, cfg=None):
-    """P1 and P3 to P7 from the slip-eligible pool.
+    """Single Pick and Singles Basket from the slip pool.
 
-    P2 Double Pick reuses steady_2 (display name only) and is
-    built by the config builder, never here, so no second Double
-    Pick can appear. P8 is no_bet_list. Every slip ships short
+    Double Pick reuses steady_2 and is built by the config
+    builder, never here, so no second Double Pick can appear.
+    Retired short categories are never built. Every slip ships short
     rather than padded, renames when short, asserts its contract
     under its shipped display name, and carries metrics, the
     printed line and exclusions. The singles basket carries no
@@ -765,8 +765,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "label_class": label_class(name, kept, cfg),
             "exclusions": all_exclusions,
             "shortfall": note,
-            "step_up_only": name == "top_8_slip_score",
-            "default": name != "top_8_slip_score",
+            "step_up_only": False,
+            "default": True,
         }
     name, display, n = SINGLES_BASKET
     pool, exclusions = _eligible_pool(name, verdicts, booking_time)
@@ -1078,7 +1078,7 @@ def slip_score_null_reason(category, leg, booking_time=None,
     return "slip_score_null:unexplained"
 
 
-def compute_slip_score(leg, category="top_3_slip_score",
+def compute_slip_score(leg, category="single_pick",
                        booking_time=None, ranking_time=None,
                        gate_cfg=None):
     """Slip Score, ranking only inside eligibility.
@@ -1140,7 +1140,7 @@ def slip_score_sort_key(leg, scored):
             str((leg or {}).get("outcome") or ""))
 
 
-def rank_by_slip_score(legs, category="top_3_slip_score",
+def rank_by_slip_score(legs, category="single_pick",
                        booking_time=None, ranking_time=None,
                        gate_cfg=None):
     """Eligible scored legs, best first. Null scores never rank.

@@ -273,10 +273,10 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         self.assertEqual(rc, 0)
         log = json.load(open(os.path.join(
             self.out_dir, "booking_2026-12-02.json")))
-        # Test-change-reason: the approved P categories
-        # (19 Dec 2026) take the board to 27 approved slips;
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026, leaving 21 approved slips;
         # singles_basket books as separate 1-leg codes, so the
-        # log holds the other 26 plus one entry per basket leg.
+        # log holds the other 20 plus one entry per basket leg.
         # Test-change-reason: singles are exempt from combined
         # slip caps (23 Dec 2026), so six legs clear every
         # release gate on this frozen board and the basket
@@ -288,12 +288,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "goal_rush", "corners_10", "halves_10",
                                  "value_picks", "banker_treble",
                                  "clean_sheet", "single_pick",
-                                 "top_3_slip_score",
-                                 "top_5_slip_score",
-                                 "top_8_slip_score",
-                                 "non_under_three", "ev_plus_six",
-                                 "verified_three",
-                                 "plus_line_away_five",
+                                 "ev_plus_six",
                                  "lottery_ticket",
                                  "singles_basket_01", "singles_basket_02",
                                  "singles_basket_03", "singles_basket_04",
@@ -314,11 +309,13 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # fill the coverage ticket and it journals under its
         # display name like every booked slip.
         self.assertIn("Lottery ticket", journal["slips"])
-        # Test-change-reason: only one leg clears every release
-        # gate on this frozen board, so Double Pick ships empty
-        # and journals nothing. A booked slip still journals
+        # Test-change-reason: core allocation reserves first and
+        # Lottery fills second (Peter, 23 Dec 2026), so on this
+        # frozen thin board Bold 20 ships honestly empty and
+        # journals nothing. A booked core slip still journals
         # under its display name, which is the spelling proof.
-        self.assertIn("Bold 20", journal["slips"])
+        self.assertNotIn("Bold 20", journal["slips"])
+        self.assertIn("Banker Treble", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
         codes = json.load(open(os.path.join(self.out_dir, "codes.json")))

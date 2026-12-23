@@ -36,6 +36,7 @@ _stub("slip_builder",
       category_rank_key=lambda cat, leg: leg.get(
           "ranking_penalty_pts") or 0)
 _stub("slip_gate", leg_definition_ok=lambda cat, leg, cfg: True,
+      _norm=lambda cat: str(cat or "").strip().lower().replace(" ", "_").replace("-", "_"),
       _family_name=lambda leg: leg.get("market_family") or "x",
       _max_capped_legs=lambda n, cap: n,
       family_cap_for=lambda cat, cfg: {},

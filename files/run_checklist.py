@@ -119,6 +119,7 @@ from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededE
 import board_presentation  # dash guard for the checklist fragment
 import run_date as _run_date  # one calendar date from any run label
 import postbooking_quality  # booked and rendered board quality gate
+import empty_majority_gate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -196,21 +197,16 @@ BADGE = {"PASS": "#1a7f37", "FAIL": "#cf222e", "WARN": "#9a6700",
 # slip list, Peter, 10 Dec 2026 ~19:50 WAT;
 # display names from slips_config.json).
 APPROVED_CATEGORIES = {
-    "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5", "Bold 10", "Bold 20", "Long 50",
-    "Long 100+", "Goal Rush", "Corners 10", "Halves 10",
-    "Value Picks", "Banker Treble", "Clean Sheet",
-    # Audit 18 Dec 2026: 3 new slips plus restored 3 odds and
-    # 3.0 Odds Enhanced beside it, 21 categories.
-    "EV+ Six", "Verified Three", "Plus-Line Away Five",
-    # DS19 slips (PR #829): Steady 2 renamed Double Pick, plus
-    # Single Pick, slip-score Top 3 / Short 5 / Top 8, Non-Under
-    # Three and Singles Basket. 27 categories, matching
-    # slips_config.json approved_slips.
-    "Single Pick", "Top 3 by Slip Score (provisional)",
-    "Short 5 by Slip Score (provisional)",
-    "Top 8 by Slip Score (provisional, step-up only)",
-    "Non-Under Three", "Singles Basket (separate codes)",
-    "Lottery ticket", "xG 10", "NONSENIOR", "Overnight",
+    # Twenty-one active categories, Peter decision 23 Dec 2026
+    # 18:22 WAT: thirteen core and eight optional. Six retired
+    # categories stay in the display map below only so historical
+    # boards resolve; they are not approved for a new board.
+    "3 odds", "3.0 Odds Enhanced", "Double Pick", "Steady 5",
+    "Bold 10", "Bold 20", "Long 50", "Long 100+", "Goal Rush",
+    "Corners Rush 10", "Halves 10", "Value Picks",
+    "Banker Treble", "Clean Sheet", "EV+ Six", "Single Pick",
+    "Singles Basket (separate codes)", "Lottery ticket", "xG 10",
+    "NONSENIOR", "Overnight",
 }
 # Re-run slips from 1 Dec, which are not daily categories but are legitimate.
 RERUN_CATEGORIES = {"top_10", "top_40", "over15_3odds"}
@@ -235,11 +231,14 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Match result 10": "match_result_10",
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
+    "Corners Rush 10": "corners_10",
     "xG 10": "xg_10",
     "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
     "Steady 2": "steady_2", "Double Pick": "steady_2",
     "Single Pick": "single_pick",
+    # Historical aliases only, so a retired row on a new board
+    # resolves and is rejected. They are not approved categories.
     "Top 3 by Slip Score (provisional)": "top_3_slip_score",
     "Short 5 by Slip Score (provisional)": "top_5_slip_score",
     "Top 8 by Slip Score (provisional, step-up only)": "top_8_slip_score",
@@ -1499,18 +1498,15 @@ def empty_slip_audit(sdata, slip_legs):
     rate = len(empty) / len(slip_legs) if slip_legs else 0.0
     return empty, rate, silent
 def empty_slip_check(sdata):
-    """(status, evidence) for empty slip categories.
+    """(status, evidence) from the shared feasible-core gate.
 
-    Empty is honest when the gates fail; padding is never the
-    fix. Silent is the defect: an empty category with no named
-    reason FAILs at any rate, a qualified-but-empty category
-    whose reason does not name the qualified count FAILs, and
-    over half the categories empty FAILs naming the rate and
-    categories (20 Dec 2026: 17 of 27 empty, 63 percent, found
-    by Peter; 23 Dec 2026 the same shape shipped as a warning
-    on an eighty eligible selection board, so warning was not
-    a gate). Thin days are judged by the completeness gate
-    eligible count; this check judges category shape only."""
+    Peter decision, 23 Dec 2026 18:22 WAT: empty majority judges
+    feasible core categories only. Optional empties need reasons
+    but never dilute or trigger the count. Retired rows on a new
+    board are record defects. Historical boards without the
+    current frozen record remain readable and their retired rows
+    are named but not counted.
+    """
     slips = []
     if isinstance(sdata, dict) and isinstance(sdata.get("slips"), list):
         slips = [s for s in sdata["slips"] if isinstance(s, dict)]
@@ -1523,71 +1519,32 @@ def empty_slip_check(sdata):
                  and isinstance(s.get("legs"), list)]
     if not slips:
         return "N/A", "no slips to judge for empty categories"
-    empty = [s for s in slips if not (s.get("legs") or [])]
-    total = len(slips)
-    rate = len(empty) / total if total else 0.0
-    names = [str(s.get("category") or s.get("name") or "?")
-             for s in empty]
-    unnamed = [str(s.get("category") or s.get("name") or "?")
-               for s in empty
-               if not str(s.get("empty_reason") or "").strip()]
-    silent_qualified = []
-    overlap_emptied = []
-    for s in empty:
-        qualified = s.get("qualified")
-        if not isinstance(qualified, (int, float)):
-            qualified = (s.get("pool_counts") or {}).get(
-                "qualified")
-        reason = str(s.get("empty_reason") or "")
-        if isinstance(qualified, (int, float)) and qualified > 0 \
-                and "%d qualified" % qualified not in reason:
-            silent_qualified.append(
-                "%s (qualified %d, legs 0)"
-                % (s.get("category") or s.get("name") or "?",
-                   qualified))
-        # A qualified category emptied by the overlap cap is
-        # allocation starvation, not an honest empty: the legs
-        # existed and earlier categories spent their fixture
-        # appearances first (fresh board, 23 Dec 2026: Halves,
-        # Value, Clean Sheet, Short 5, Top 8 and EV+ Six).
-        # Shipping that shape as a named reason hid the defect
-        # behind honest wording, so it fails the gate and the
-        # board rebuilds with fair allocation instead.
-        if isinstance(qualified, (int, float)) and qualified > 0 \
-                and "overlap cap" in reason \
-                and "removed every leg" in reason \
-                and str(s.get("category") or "") not in (
-                    "top_5_slip_score", "top_8_slip_score",
-                    "short_5_slip_score"):
-            overlap_emptied.append(
-                "%s (qualified %d, legs 0)"
-                % (s.get("category") or s.get("name") or "?",
-                   qualified))
-    base = ("%d of %d slip categories empty (%.0f%%)%s"
-            % (len(empty), total, rate * 100.0,
-               ": " + ", ".join(names) if names else ""))
-    if unnamed:
-        return "FAIL", (base + "; empty with no named reason: "
-                        + ", ".join(unnamed))
-    if silent_qualified:
-        return "FAIL", (base + "; qualified legs shipped none "
-                        "without naming the qualified count: "
-                        + ", ".join(silent_qualified))
-    if overlap_emptied:
-        return "FAIL", (base + "; qualified categories emptied "
-                        "by the overlap cap, allocation "
-                        "starvation, rebuild with fair "
-                        "allocation, never padded: "
-                        + ", ".join(overlap_emptied))
-    if rate > 0.5 and total >= 10:
-        return "FAIL", (base + "; over half empty on a main "
-                        "board, board withheld, no padding added")
-    if rate > 0.5:
-        return "WARN", (base + "; over half empty on a thin "
-                        "early board, every empty category "
-                        "carries its named reason")
-    return "PASS", base + "; every empty category named"
-
+    categories = {
+        slip_canonical(s.get("category") or s.get("name"))
+        for s in slips}
+    board_type = None
+    if not (isinstance(sdata, dict)
+            and (sdata.get("empty_majority_gate")
+                 or sdata.get("board_type"))):
+        # Historical early files carried only Overnight and
+        # Nonsenior and no board type record. They stay readable
+        # as early boards. A new early board stamps its type.
+        if categories and categories <= {"overnight", "nonsenior"}:
+            board_type = "early"
+    try:
+        with open(os.path.join(HERE, "slips_config.json"),
+                  encoding="utf-8") as fh:
+            config = json.load(fh)
+    except (OSError, ValueError):
+        config = None
+    result = empty_majority_gate.assess(
+        sdata, stage="prebooking", board_type=board_type,
+        config=config)
+    evidence = " ".join(result["evidence"])
+    if result["failures"]:
+        return "FAIL", evidence + " Failures: " + "; ".join(
+            result["failures"])
+    return "PASS", evidence
 
 def fixture_coverage_check(sdata):
     """(status, evidence) for the selected fixture census.
@@ -1602,6 +1559,12 @@ def fixture_coverage_check(sdata):
     before the census cannot prove coverage either way."""
     record = (sdata or {}).get("fixture_coverage") \
         if isinstance(sdata, dict) else None
+    if not isinstance(record, dict) and isinstance(sdata, dict) \
+            and not isinstance(sdata.get("slips"), list):
+        # Legacy partial record shape has nowhere to carry the
+        # census. It stays readable and is not a new board.
+        return ("N/A", "partial historical record carries no "
+                "fixture coverage census")
     if not isinstance(record, dict):
         return ("WARN", "no fixture coverage census recorded; "
                 "selected fixtures cannot be proven covered "
@@ -1870,7 +1833,12 @@ PROVEN_EMPTY_MARKERS = (
 def empty_slip_gate(slip_rows):
     """(fail_problems, warn_problems, proven_notes) for empty slips."""
     rows = [r for r in (slip_rows or []) if isinstance(r, dict)]
-    empty_rows = [r for r in rows if not (r.get("legs") or [])]
+    empty_rows = [r for r in rows if not (r.get("legs") or [])
+                  and not (slip_canonical(
+                      r.get("category") or r.get("name"))
+                      == "singles_basket" and any(
+                          (single or {}).get("legs")
+                          for single in r.get("singles") or []))]
     fail_problems, warn_problems, proven_notes = [], [], []
     for row in empty_rows:
         name = row.get("category") or row.get("name")
@@ -1894,24 +1862,19 @@ def empty_slip_gate(slip_rows):
             and "removed every leg" in reason_text.lower())
         if overlap_emptied:
             proven = False
-        if isinstance(qualified, (int, float)) and qualified > 0:
+        canonical = slip_canonical(name)
+        if canonical in empty_majority_gate.RETIRED_CATEGORIES:
+            # Historical retired row. It stays readable and warns
+            # here. On a new board the shared gate separately
+            # fails it as a record defect, so this warning cannot
+            # let a retired category ship.
+            warn_problems.append(
+                "retired historical empty slip %s: qualified %s, %s"
+                % (name, qualified, reason_text or "no reason"))
+        elif isinstance(qualified, (int, float)) and qualified > 0:
             if proven:
                 proven_notes.append(
                     "empty slip %s proven empty: qualified %s, %s"
-                    % (name, qualified, reason_text))
-            elif overlap_emptied and name in (
-                    "top_5_slip_score", "top_8_slip_score",
-                    "short_5_slip_score"):
-                # Provisional duplicate categories reserve after
-                # every headline slip. On a thin clean pool cap
-                # capacity can be mathematically exhausted by
-                # headline categories, so a provisional duplicate
-                # emptying is a named warning, never allocation
-                # starvation of a headline slip (23 Dec 2026
-                # revised remaining-fixtures board).
-                warn_problems.append(
-                    "empty provisional slip %s has qualified %s "
-                    "but 0 legs after headline allocation: %s"
                     % (name, qualified, reason_text))
             elif overlap_emptied:
                 fail_problems.append(
@@ -1926,13 +1889,6 @@ def empty_slip_gate(slip_rows):
         elif not reason_text:
             warn_problems.append(
                 "empty slip %s has no exact reason" % name)
-    if rows and len(empty_rows) * 2 > len(rows):
-        warn_problems.append(
-            "empty slips %d of %d categories (%.0f%%): %s"
-            % (len(empty_rows), len(rows),
-               100.0 * len(empty_rows) / len(rows),
-               ", ".join(str(r.get("category") or r.get("name"))
-                         for r in empty_rows)))
     return fail_problems, warn_problems, proven_notes
 
 
@@ -3095,7 +3051,11 @@ def main():
                   or "all selections" in n.lower() or "ladder" in n.lower()]
         if banned:
             fail_problems.append(f"banned category names (agree/modify/all-selections/ladder): {banned}")
-        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES]
+        # Corners 10 is the pre-23-Dec-2026 display name of the
+        # same corners_10 category, now Corners Rush 10. The old
+        # spelling stays readable on historical boards; it is
+        # not a twenty-second category.
+        unknown = [n for n in slip_legs if n not in APPROVED_CATEGORIES and n not in APPROVED_INTERNAL and n not in RERUN_CATEGORIES and n != "Corners 10"]
         if unknown:
             fail_problems.append(f"category names not in the approved {len(APPROVED_CATEGORIES)}: {unknown}")
         # Empty-rate audit: rate always in evidence; a silent
@@ -3109,9 +3069,6 @@ def main():
             fail_problems.append(
                 f"silent empty slip(s) with qualified legs and "
                 f"no empty_reason: {_silent}; {_empty_note}")
-        elif _empty_rate > 0.5:
-            warn_problems.append(
-                f"high empty-rate: {_empty_note}")
         _slip_rows = (sdata.get("slips")
                       if isinstance(sdata, dict) else None) or []
         for _r in _slip_rows:

@@ -224,6 +224,7 @@ except Exception:  # noqa: BLE001 - final pass records unavailable
 # published-score ranking module is mandatory: absence is a
 # broken run folder and fails loud, never a silent unranked pool.
 import one_engine  # Slice A: published score ranking
+import empty_majority_gate as _empty_gate
 
 # Doctrine category context: rankers do not receive the category, so
 # build_slips sets this before each category build (lottery exempt
@@ -462,8 +463,58 @@ def load_config(path=None):
         raise SlipConfigError(
             f"{path}: categories must be exactly the approved slips in "
             f"board order; got {names}")
+    gate_spec = glob.get("empty_majority_gate") or {}
+    if gate_spec:
+        if gate_spec.get("version") != _empty_gate.CONFIG_VERSION:
+            raise SlipConfigError(
+                f"{path}: empty-majority gate version must be "
+                f"{_empty_gate.CONFIG_VERSION}")
+        if list(gate_spec.get("core") or []) != list(
+                _empty_gate.CORE_CATEGORIES):
+            raise SlipConfigError(
+                f"{path}: empty-majority core list does not match "
+                "the approved thirteen core categories")
+        if list(gate_spec.get("optional") or []) != list(
+                _empty_gate.OPTIONAL_CATEGORIES):
+            raise SlipConfigError(
+                f"{path}: empty-majority optional list does not "
+                "match the approved eight optional categories")
+        if list(gate_spec.get("retired") or []) != list(
+                _empty_gate.RETIRED_CATEGORIES):
+            raise SlipConfigError(
+                f"{path}: empty-majority retired list does not "
+                "match the six categories retired 23 Dec 2026")
+        if set(approved) != set(_empty_gate.ACTIVE_CATEGORIES):
+            raise SlipConfigError(
+                f"{path}: approved slips must be exactly the "
+                "twenty-one active categories")
+        retired_defs = {
+            c.get("name"): c
+            for c in cfg.get("retired_categories") or []
+            if isinstance(c, dict)}
+        for retired_name in _empty_gate.RETIRED_CATEGORIES:
+            definition = retired_defs.get(retired_name) or {}
+            if definition.get("gate_class") != "retired" or not str(
+                    definition.get("retired_reason") or "").strip():
+                raise SlipConfigError(
+                    f"{path}: retired category {retired_name!r} "
+                    "needs a retired definition with a dated reason")
+        overlap_exempt = set(
+            (glob.get("overlap_cap") or {}).get("exempt") or [])
+        if overlap_exempt != set(_empty_gate.OVERLAP_EXEMPT_CATEGORIES):
+            raise SlipConfigError(
+                f"{path}: overlap exemption must be the eight "
+                "optional categories plus Lottery and Singles Basket")
     for cat in cats:
         name = cat["name"]
+        if gate_spec:
+            expected_class = (
+                "core" if name in _empty_gate.CORE_CATEGORIES
+                else "optional")
+            if cat.get("gate_class") != expected_class:
+                raise SlipConfigError(
+                    f"{path}: category {name!r} gate_class must be "
+                    f"{expected_class!r}")
         if name in retired:
             raise SlipConfigError(
                 f"{path}: category {name!r} is RETIRED and must not be built")
@@ -5092,7 +5143,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  sharp_closes=None,
                                  sharp_missing_reason=None,
                                  sharp_include_raw_close=False,
-                                 run_dir=None):
+                                 run_dir=None, lawful_pool_sink=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -5165,6 +5216,23 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  _excluded.items())),
                    len(_admitted)))
         ranked = _admitted
+    if lawful_pool_sink is not None and cat["name"] == "three_odds":
+        # Freeze the admitted Tier 1 pool before ranking choices,
+        # league caps or allocation. The empty-majority gate
+        # recomputes Three Odds feasibility from this record and
+        # the lawful selected-leg fallback pool, never from the
+        # builder reason text.
+        lawful_pool_sink[:] = [{
+            "eventId": row.get("eventId"),
+            "odds": _num(row.get("ft_over15_odds")),
+            "p_model_pct": (_num(row.get("p_model_pct"))
+                            if _num(row.get("p_model_pct")) is not None
+                            else ((_num(row.get("p_model")) or 0) * 100.0
+                                  if _num(row.get("p_model")) is not None
+                                  and _num(row.get("p_model")) <= 1.0
+                                  else _num(row.get("p_model")))),
+            "confidence": _num(row.get("c_hat")),
+        } for row in ranked]
     # F-352 goals-rich: shadow logs would-be accumulate, shipped
     # ranking unchanged; promoted (shadow=false, post-proof + Peter
     # decision) accumulates from the bonus order. Dead-rubber
@@ -5639,19 +5707,18 @@ def _slip_leg_set(legs):
     return frozenset(_booking_leg_key(v) for v in legs)
 
 
-# Slips that keep their legs when their leg set is identical to
-# an earlier slip: family products defined by their market
-# family (F-342), plus the P1-P7 accuracy family, nested by
-# design, each shape booking under its own category with the
-# identity noted (19 Dec 2026). Enhanced three odds ships daily
-# beside the live slip by owner order, so an identical choice
-# keeps its legs too. One shared set, so the dedup and every
-# board invariant judge the same categories.
+# Core family products that keep their legs when their leg set
+# is identical to an earlier core slip: family products defined
+# by their market family (F-342), plus Single Pick and Singles
+# Basket as separate-code products. Optional categories are not
+# exempt from exact-duplicate dedup after Peter decision on
+# 23 Dec 2026: an optional duplicate empties as a named
+# duplicate and mints no second code. Retired categories are
+# absent because they never build on a new board.
 KEEP_LEGS_CATEGORIES = frozenset({
     "match_result_10", "halves_10", "corners_10", "xg_10",
-    "defensible_10", "single_pick", "top_3_slip_score",
-    "top_5_slip_score", "top_8_slip_score", "non_under_three",
-    "singles_basket", "three_odds_enhanced"})
+    "defensible_10", "single_pick", "singles_basket",
+    "three_odds_enhanced"})
 
 
 def apply_exact_duplicate_dedup(built):
@@ -5677,18 +5744,14 @@ def apply_exact_duplicate_dedup(built):
     only a subset of another is not a duplicate. Mutates ``built``
     in place and returns the list of (duplicate, kept) pairs found.
 
-    Family-product exception (F-342, 12 Dec 2026 fresh board): the
-    family slips (match_result_10, halves_10, corners_10, xg_10) are
-    distinct products defined by their market family. On a thin day
-    every selection can be one family (12 Dec: all 4 selections were
-    corners), so the family slip's leg set equals a generic slip's
-    (top_5) and dedup emptied Corners 10 despite 4 corners
-    selections — delivered as "no eligible legs", which was false.
-    A family slip identical to an earlier slip therefore keeps its
-    legs and books under its own category, with the identity
-    recorded in its notes; it does not register in ``seen``, so a
-    later generic duplicate of the generic slip still dedups.
-    Generic-vs-generic dedup (the D-21 defect) is unchanged.
+    Family-product exception (F-342, narrowed by Peter on
+    23 Dec 2026): a core family slip identical to an earlier
+    core slip keeps its legs and books under its own category,
+    with the identity recorded in its notes. Optional categories
+    are exempt only from the three-appearance overlap cap. Exact
+    duplicate dedup still binds them, so an optional duplicate
+    empties with a named duplicate reason and mints no second
+    code. Retired categories never build on a new board.
     """
     family_products = KEEP_LEGS_CATEGORIES
     seen = {}
@@ -5698,6 +5761,8 @@ def apply_exact_duplicate_dedup(built):
     # therefore empties the later generic slip, never Lottery.
     _order = [n for n in ("three_odds", "lottery_ticket")
               if n in built]
+    _order += [n for n in _empty_gate.CORE_CATEGORIES
+               if n in built and n not in _order]
     _order += [n for n in built if n not in _order]
     for name in _order:
         info = built[name]
@@ -5722,7 +5787,8 @@ def apply_exact_duplicate_dedup(built):
                         and note.startswith("Identical to ")
                         and note.endswith("not booked separately"))]
         key = _slip_leg_set(legs)
-        if key in seen and name in family_products:
+        if key in seen and name in family_products \
+                and name in _empty_gate.CORE_CATEGORIES:
             _note = (
                 f"Identical leg set to {seen[key]} — family product, "
                 "booked separately under its own category (F-342)")
@@ -5866,7 +5932,7 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
     if name == "corners_10" and not corners_flag_on():
         counts["corners_flag"] = "OFF"
         return ("corners flag OFF or proof bar unrecorded/unmet: "
-                "Corners 10 not built, 0 legs; no corners-family "
+                "Corners Rush 10 not built, 0 legs; no corners-family "
                 "leg on any slip until both clear"), counts
     if name in ("corners_10", "match_result_10", "halves_10"):
         senior = sum(1 for v in eligible if not v.get("early_pass_done")
@@ -5900,12 +5966,6 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
                 % (qualified,
                    (": " + detail) if detail else "")), counts
     shortfall = info.get("shortfall")
-    if name in ("top_3_slip_score", "top_5_slip_score",
-                "top_8_slip_score") and counts.get("qualified"):
-        return ("Slip Score wiring fault: %s qualified leg(s) but "
-                "0 scored legs shipped; check data tier, story "
-                "value and odds age inputs. Ships empty, never "
-                "padded" % counts["qualified"]), counts
     qualified = info.get("qualified")
     if isinstance(qualified, (int, float)) and qualified > 0:
         detail = shortfall or (
@@ -5930,7 +5990,11 @@ def empty_slip_summary(built):
     unnamed empties and warns loudly over half empty."""
     built = built or {}
     empty = [name for name, info in built.items()
-             if not (info or {}).get("legs")]
+             if not (info or {}).get("legs") and not (
+                 name == "singles_basket"
+                 and any((single or {}).get("legs")
+                         for single in (info or {}).get(
+                             "singles") or []))]
     unnamed = [name for name in empty
                if not str((built[name] or {}).get(
                    "empty_reason") or "").strip()]
@@ -5946,6 +6010,12 @@ def empty_slip_summary(built):
     return {"total": total, "empty": len(empty),
             "empty_rate": round(rate, 4),
             "empty_categories": empty,
+            "empty_core_categories": [
+                name for name in empty
+                if name in _empty_gate.CORE_CATEGORIES],
+            "empty_optional_categories": [
+                name for name in empty
+                if name in _empty_gate.OPTIONAL_CATEGORIES],
             "unnamed_empty": unnamed,
             "warning": warning}
 
@@ -6369,8 +6439,8 @@ def board_coverage(built, eligible_count=0):
     """Count unique fixtures, total legs, repetition ratio and
     identical leg set groups across built slips.
 
-    Collapse is judged on clean slips alone: Lottery, Overnight
-    and Singles Basket are overlap-exempt, and counting their
+    Collapse is judged on core slips alone: optional categories,
+    Lottery and Singles Basket are overlap-exempt, and counting their
     unique fixtures masked the 23 Dec 2026 collapse (28 unique
     overall, 17 clean, repetition above two). Collapse is true
     when at least ten eligible selections exist and clean unique
@@ -6416,22 +6486,15 @@ def board_coverage(built, eligible_count=0):
 # read as the same few games repeated. Cap three unchanged.
 # Larger slips ship short and are never padded.
 OVERLAP_PRIORITY = ("long_100", "long_50", "bold_20", "bold_10",
-                    "corners_10", "halves_10", "clean_sheet",
-                    "xg_10", "nonsenior", "top_8_slip_score",
-                    "goal_rush", "steady_5", "top_5_slip_score",
-                    "ev_plus_six", "plus_line_away_five",
-                    "value_picks", "non_under_three",
-                    "top_3_slip_score", "single_pick", "steady_2",
-                    "verified_three", "banker_treble", "three_odds")
-# Audit section 5: the three new slips sit after the existing
-# small and Bold slips in overlap priority, so adding them cannot
-# strip an existing slip; the Long bands absorb removals last.
-OVERLAP_EXEMPT = frozenset({
-    "lottery_ticket", "overnight",
-    # Singles Basket is a labelled set of separate codes, not
-    # one slip, so the overlap cap cannot judge it. The other
-    # short slips sit in OVERLAP_PRIORITY above.
-    "singles_basket"})
+                    "corners_10", "goal_rush", "steady_5",
+                    "single_pick", "steady_2", "banker_treble",
+                    "three_odds")
+# Peter decision, 23 Dec 2026 18:22 WAT: the eight optional
+# categories are exempt only from the three-appearance overlap
+# cap. Lottery and Singles Basket keep their existing exemption.
+# Exempt slips do not spend core appearances. Every other fence,
+# including concentration caps and exact-duplicate dedup, binds.
+OVERLAP_EXEMPT = _empty_gate.OVERLAP_EXEMPT_CATEGORIES
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
@@ -6596,10 +6659,7 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # with their reason before a headline slip starves.
     _headline = ("steady_2", "banker_treble", "single_pick",
                  "steady_5", "bold_10", "bold_20", "long_50",
-                 "long_100", "goal_rush", "corners_10",
-                 "halves_10", "non_under_three", "verified_three",
-                 "plus_line_away_five", "clean_sheet", "value_picks",
-                 "ev_plus_six", "xg_10", "nonsenior", "top_3_slip_score")
+                 "long_100", "goal_rush", "corners_10")
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
@@ -7410,7 +7470,11 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
                  if name in built
                  and (cat.get("build") or {}).get("kind") == "top_n"
                  and name != "singles_basket"]
-    top_names.sort(key=lambda name: name != "lottery_ticket")
+    _config_order = {name: index for index, name in enumerate(cats)}
+    top_names.sort(key=lambda name: (
+        0 if name == "lottery_ticket"
+        else 1 if name in _empty_gate.CORE_CATEGORIES else 2,
+        _config_order.get(name, 999)))
     for name in top_names:
         while len(built[name].get("legs") or []) < room(name):
             coverage = coverage_counts()
@@ -7492,31 +7556,10 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
     return report
 
 
-def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
-    """Oracle odds3 bridge when the Tier 1 pool cannot fill 3 odds.
-
-    Oracle build_odds3 searches value qualified senior legs of
-    any market, three to five legs whose odds multiply to about
-    3.0 with the highest joint chance. The GOAT Tier 1 pool is
-    Over 1.5 only and needs the events inventory for a price, so
-    it shipped empty on days clean selected legs could fill the
-    band (23 Dec 2026: seven qualified Tier 1 legs, best clean
-    combination 1.47, band unreachable; the joint floor was not
-    the binding guard, the narrow pool was). The bridge lowers
-    that pool guard only: clean admitted selected legs of any
-    market, same band [3.00, 4.00), same joint floor, same
-    per leg odds cap, thin and audit fences unchanged, never
-    padded. Enhanced copies the fallback legs when its own pool
-    also failed, keeping its identical leg set exception."""
-    import itertools
-    info = built.get("three_odds") or {}
-    if info.get("legs"):
-        return
+def _three_odds_fallback_pool(ranked_eligible, cfg):
+    """Lawful selected legs for the Oracle Three Odds bridge."""
     cats = {c["name"]: c for c in cfg.get("categories") or []}
     build = (cats.get("three_odds") or {}).get("build") or {}
-    target = float(build.get("product_floor") or 3.0)
-    ceiling = float(build.get("ceiling") or 4.0)
-    joint_floor = float(build.get("joint_floor") or 0.25)
     band_cap = float(build.get("band_cap") or 2.1)
     pool = []
     for leg in ranked_eligible or []:
@@ -7535,8 +7578,42 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
             continue
         pool.append(leg)
     pool.sort(key=lambda leg: cplus_rank_key(leg, "three_odds"))
+    return pool
+
+
+def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
+    """Oracle odds3 bridge when the Tier 1 pool cannot fill 3 odds.
+
+    Oracle build_odds3 searches value qualified senior legs of
+    any market, three to five legs whose odds multiply to about
+    3.0 with the highest joint chance. The GOAT Tier 1 pool is
+    Over 1.5 only and needs the events inventory for a price, so
+    it shipped empty on days clean selected legs could fill the
+    band (23 Dec 2026: seven qualified Tier 1 legs, best clean
+    combination 1.47, band unreachable; the joint floor was not
+    the binding guard, the narrow pool was). The bridge lowers
+    that pool guard only: clean admitted selected legs of any
+    market, same band [3.00, 4.00), same joint floor, same
+    per leg odds cap, thin and audit fences unchanged, never
+    padded. Enhanced takes the best distinct combination when
+    its own pool also failed. Exact duplicate dedup still binds
+    optional slips (Peter, 23 Dec 2026), so Enhanced never copies
+    the Three Odds leg set; with no distinct combination it
+    ships empty named duplicate, never a second code."""
+    import itertools
+    info = built.get("three_odds") or {}
+    if info.get("legs"):
+        return
+    cats = {c["name"]: c for c in cfg.get("categories") or []}
+    build = (cats.get("three_odds") or {}).get("build") or {}
+    target = float(build.get("product_floor") or 3.0)
+    ceiling = float(build.get("ceiling") or 4.0)
+    joint_floor = float(build.get("joint_floor") or 0.25)
+    band_cap = float(build.get("band_cap") or 2.1)
+    pool = _three_odds_fallback_pool(ranked_eligible, cfg)
     search = pool[:24]
     best = None
+    runner = None
     for size in range(2, 6):
         for combo in itertools.combinations(search, size):
             if size == 5 and min(
@@ -7554,24 +7631,44 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
             if joint < joint_floor:
                 continue
             key = (joint, -size, -abs(prod - target))
+            cand = (key, list(combo), prod, joint)
+            cand_ids = {str(l.get("eventId")) for l in combo}
             if best is None or key > best[0]:
-                best = (key, list(combo), prod, joint)
+                if best is not None and (
+                        runner is None or best[0] > runner[0]) and {
+                        str(l.get("eventId"))
+                        for l in best[1]} != cand_ids:
+                    runner = best
+                best = cand
+            elif {str(l.get("eventId")) for l in best[1]} != cand_ids \
+                    and (runner is None or key > runner[0]):
+                runner = cand
     if best is None:
         info.setdefault("notes", []).append(
             "Oracle odds3 bridge: no clean selected leg "
             "combination reaches the band either; ships empty "
             "with the Tier 1 reason, never padded")
         return
-    _key, legs, prod, joint = best
-    note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
-            "not fill the band, so %d clean selected leg(s) of "
-            "any market fill %.2f odds at %.1f%% joint "
-            "confidence, same band and joint floor, never "
-            "padded" % (len(legs), prod, joint * 100.0))
+    picks = {"three_odds": best,
+             "three_odds_enhanced": runner}
     for name in ("three_odds", "three_odds_enhanced"):
         target_info = built.get(name)
         if target_info is None or target_info.get("legs"):
             continue
+        pick = picks[name]
+        if pick is None:
+            target_info["empty_reason"] = (
+                "duplicate: the only lawful band combination is "
+                "the Three Odds leg set, and exact duplicate "
+                "dedup binds optional slips, so no second code "
+                "is minted")
+            continue
+        _key, legs, prod, joint = pick
+        note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
+                "not fill the band, so %d clean selected leg(s) of "
+                "any market fill %.2f odds at %.1f%% joint "
+                "confidence, same band and joint floor, never "
+                "padded" % (len(legs), prod, joint * 100.0))
         target_info["legs"] = list(legs)
         target_info["oracle_bridge"] = True
         target_info["combined_odds"] = prod
@@ -7789,7 +7886,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
                 sharp_closes=None, story_verdicts=None,
-                day_effect=None, run_dir=None):
+                day_effect=None, run_dir=None, board_type="main"):
     """Build the approved slips from verdicts carrying goal_verifier
     blocks (14 with the Phase 4 flag ON — the adopted slip list,
     including Top 5 and Goal Rush — 13 with it OFF, top_5 dropped).
@@ -7872,6 +7969,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     shared printing (joint hit rate, joint c_hat, market-implied
     joint, break-even) — populated for Tier 1, break-even only for
     slips whose legs do not yet carry the joint inputs."""
+    if board_type not in _empty_gate.BOARD_TYPES:
+        raise ValueError(
+            "board_type must be declared before building as main, "
+            "remaining-fixtures or early")
     if cfg is None:
         cfg = load_config()
     elif isinstance(cfg, str):
@@ -7945,6 +8046,36 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     if _story_conviction_key(v) is not None)
     _cov_total = len(eligible)
     built = {}
+    # Freeze lawful core pools before category building choices
+    # and before every allocation pass. Three Odds adds its
+    # admitted Tier 1 pool during its build, before allocation.
+    _lawful_core_pool = {}
+    for _core_name in _empty_gate.CORE_CATEGORIES:
+        if _core_name == "three_odds":
+            _lawful_core_pool[_core_name] = [
+                {"eventId": leg.get("eventId"),
+                 "odds": _num(leg.get("odds")),
+                 "p_model_pct": _num(leg.get("p_model_pct")),
+                 "confidence": _num(leg.get("confidence"))}
+                for leg in _three_odds_fallback_pool(
+                    ranked_eligible, cfg)]
+            continue
+        _core_cat = cats.get(_core_name)
+        if _core_cat is None:
+            _lawful_core_pool[_core_name] = []
+            continue
+        try:
+            _pool = category_pool(
+                _core_cat, ranked_eligible, verdicts, cfg)
+        except Exception:  # noqa: BLE001 - no proof, stays feasible
+            _pool = None
+        _lawful_core_pool[_core_name] = None if _pool is None else [
+            {"eventId": leg.get("eventId"),
+             "odds": _num(leg.get("odds")),
+             "p_model_pct": _num(leg.get("p_model_pct")),
+             "confidence": _num(leg.get("confidence"))}
+            for leg in _pool if isinstance(leg, dict)]
+    _tier1_lawful_pool = []
 
     # F-260 (10 Dec 2026): the Overnight slip is a RECORD of the
     # already-booked early-pass code, not a fresh build — resolve the
@@ -8326,7 +8457,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     sharp_closes=effective_closes,
                     sharp_missing_reason=sharp_missing_reason,
                     sharp_include_raw_close=sharp_include_raw_close,
-                    run_dir=run_dir)
+                    run_dir=run_dir,
+                    lawful_pool_sink=(_tier1_lawful_pool
+                                      if name == "three_odds"
+                                      else None))
                 _record(name, legs, qualified, shortfall, notes)
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
@@ -8395,6 +8529,14 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         f"slip list {list(out)} != approved {approved}")
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
+    _lawful_core_pool["three_odds"] = (
+        list(_tier1_lawful_pool)
+        + list(_lawful_core_pool.get("three_odds") or []))
+    _gate_record = _empty_gate.frozen_record(
+        board_type, len(eligible), _lawful_core_pool)
+    for _info in out.values():
+        _info["board_type"] = board_type
+        _info["empty_majority_gate"] = _gate_record
     # Opp-1 (5 Dec 2026, option b; re-affirmed 11 Dec 2026, D-21):
     # exact-duplicate slips book once, flag ON or OFF. Runs here so
     # every downstream consumer (slips.json, the booker, the report)
@@ -8670,7 +8812,8 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                 league_table=None, stakes_labels=None,
                 stakes_parsed_path=None, stakes_as_of=None,
                 team_mapping=None, enforce_strict_tier=None,
-                sharp_closes=None, story_verdicts=None, run_dir=None):
+                sharp_closes=None, story_verdicts=None, run_dir=None,
+                board_type="main"):
     """Full build with pools, eligibility funnel and exposure.
 
     Returns {"slips": <build_slips() output>, "pools": {pool_name:
@@ -8709,7 +8852,7 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
                         enforce_strict_tier=enforce_strict_tier,
                         sharp_closes=sharp_closes,
                         story_verdicts=story_verdicts,
-                        run_dir=run_dir)
+                        run_dir=run_dir, board_type=board_type)
     eligible, ineligible = eligible_legs(
         verdicts, cfg, regen_time=regen_time,
         exclude_event_ids=exclude_event_ids)
@@ -8759,6 +8902,11 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
         "empty_slips": empty_slip_summary(slips),
+        "board_type": board_type,
+        "empty_majority_gate": next(
+            (info.get("empty_majority_gate")
+             for info in slips.values()
+             if info.get("empty_majority_gate")), None),
         # P8 presentation: not slip-eligible, with reasons.
         "no_bet_list": _contract.no_bet_list(
             verdicts, booking_time=_parse_time(regen_time)),
@@ -8939,8 +9087,14 @@ def slips_document(built, display=None):
                  "metrics_line": s.get("metrics_line")}
                 for s in info.get("singles") or []],
         })
+    gate_record = next(
+        (info.get("empty_majority_gate") for info in built.values()
+         if isinstance(info, dict)
+         and info.get("empty_majority_gate")), None)
     return {"build_flags": build_flags(),
             "ranking_flags": ranking_flags(), "slips": slips,
+            "board_type": (gate_record or {}).get("board_type"),
+            "empty_majority_gate": gate_record,
             "fixture_coverage": (
                 (built.get("lottery_ticket") or {}).get(
                     "fixture_coverage")),

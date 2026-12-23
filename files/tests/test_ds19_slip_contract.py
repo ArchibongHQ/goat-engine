@@ -194,25 +194,19 @@ class TestDs19SlipContract(unittest.TestCase):
 
     # --------------------------------------------------------------- P1-P8
 
-    def test_p1_to_p8_shapes(self):
+    def test_active_short_shapes(self):
+        # Peter retired P3 to P6 on 23 Dec 2026. Single Pick and
+        # Singles Basket are the active short shapes here.
+        # Double Pick reuses steady_2 in the config builder.
         built = sc.build_short_slips(pool(14), booking_time=BOOKING)
-        shapes = {name: len(info["legs"]) for name, info in built.items()}
-        assert shapes["single_pick"] == 1          # P1
-        assert shapes["top_3_slip_score"] == 3                # P3
-        assert shapes["top_5_slip_score"] == 5          # P4
-        assert shapes["top_8_slip_score"] == 8        # P5
-        assert shapes["non_under_three"] == 3     # P6
-        # P7: ten separate 1-leg codes, not one 10-leg slip.
+        assert set(built) == {"single_pick", "singles_basket"}
+        assert len(built["single_pick"]["legs"]) == 1
         basket = built["singles_basket"]
         assert len(basket["singles"]) == 10
         assert all(len(s["legs"]) == 1 for s in basket["singles"])
-        # P5 is step-up only, never default.
-        assert built["top_8_slip_score"]["step_up_only"] is True
-        assert built["top_8_slip_score"]["default"] is False
-        # Nested accuracy family: P1 leg is inside P2 inside P3.
-        ids = lambda info: [l["eventId"] for l in info["legs"]]  # noqa: E731
-        assert ids(built["single_pick"])[0] in ids(built["top_3_slip_score"])
-        # Every P slip prints joint probability and 1-in-N.
+        assert sc.P_CATEGORY == {
+            "single_pick": "P1", "steady_2": "P2",
+            "singles_basket": "P7"}
         for name, info in built.items():
             if name == "singles_basket":
                 continue
@@ -220,8 +214,7 @@ class TestDs19SlipContract(unittest.TestCase):
             assert info["metrics"]["one_in_n"] is not None
             assert "1-in-" in info["metrics_line"]
 
-
-    def test_p6_keeps_over_legs_and_drops_under_outcomes(self):
+    def test_direction_ban_keeps_over_and_drops_under(self):
         mixed = [leg(0, conf=90.0, outcome="Under 2.5"),
                  leg(1, conf=89.0, market="Over/Under",
                      outcome="Over 2.5"),
@@ -232,13 +225,15 @@ class TestDs19SlipContract(unittest.TestCase):
                  leg(4, conf=86.0, market="GG/NG", outcome="No",
                      market_family="btts")]
         built = sc.build_short_slips(mixed, booking_time=BOOKING)
-        legs = built["non_under_three"]["legs"]
-        assert [l["eventId"] for l in legs] == [
-            mixed[1]["eventId"], mixed[2]["eventId"], mixed[3]["eventId"]]
+        legs = built["single_pick"]["legs"]
+        assert [l["eventId"] for l in legs] == [mixed[1]["eventId"]]
         reasons = {e["eventId"]: e["reason"]
-                   for e in built["non_under_three"]["exclusions"]}
+                   for e in built["single_pick"]["exclusions"]}
         assert "under" in reasons[mixed[0]["eventId"]]
-
+        basket_ids = [s["legs"][0]["eventId"]
+                      for s in built["singles_basket"]["singles"]]
+        assert mixed[0]["eventId"] not in basket_ids
+        assert mixed[4]["eventId"] not in basket_ids
 
     def test_p8_no_bet_list_presentation(self):
         verdicts = pool(3) + [
@@ -260,9 +255,12 @@ class TestDs19SlipContract(unittest.TestCase):
         thin_pool = pool(2) + [leg(9, conf=90.0, thin_data=True),
                                leg(10, conf=89.0, lb_ev=-0.40)]
         built = sc.build_short_slips(thin_pool, booking_time=BOOKING)
-        assert len(built["top_5_slip_score"]["legs"]) == 2
-        assert built["top_5_slip_score"]["display_name"] != "Top 5 by Slip Score"
+        assert len(built["single_pick"]["legs"]) == 1
         assert len(built["singles_basket"]["singles"]) == 2
+        shipped = {s["legs"][0]["eventId"]
+                   for s in built["singles_basket"]["singles"]}
+        assert thin_pool[2]["eventId"] not in shipped
+        assert thin_pool[3]["eventId"] not in shipped
 
 
     # --------------------------------------------------------------- Q17
@@ -386,6 +384,12 @@ class TestDs19SlipContract(unittest.TestCase):
                 kept, exclusions = sc.enforce_slip_contract(
                     cat, [one], pool=[], requested=1,
                     booking_time=BOOKING)
+                if cat == "lottery_ticket" and token == "unverifiable":
+                    # Lottery fence: UNVERIFIABLE is a printed
+                    # speculative label, not a pool drain.
+                    # NOT_SUPPORTED and stale still block.
+                    assert len(kept) == 1, (cat, token, exclusions)
+                    continue
                 assert kept == [], (cat, token)
                 assert token in exclusions[0]["reason"], exclusions
 

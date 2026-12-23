@@ -234,6 +234,10 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Match result 10": "match_result_10",
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
+    "Corners Rush 10": "corners_10",
+    "3.0 Odds Enhanced": "three_odds_enhanced",
+    "EV+ Six": "ev_plus_six",
+    "Plus-Line Away Five": "plus_line_away_five",
     "xG 10": "xg_10",
     "NONSENIOR": "nonsenior",
     "Overnight": "overnight",
@@ -244,6 +248,8 @@ SLIP_DISPLAY_TO_NORMALIZED = {
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
     "Single Pick": "single_pick", "Double Pick": "steady_2",
+    # Historical aliases only for categories retired on
+    # 23 Dec 2026. A new board carrying one is refused below.
     "Top 3 by Slip Score": "top_3_slip_score",
     "Top 5 by Slip Score": "top_5_slip_score",
     "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
@@ -263,10 +269,6 @@ SLIP_DISPLAY_TO_NORMALIZED = {
 # so the same slip mints the same record on both paths.
 P_CATEGORY = (_contract_mod.P_CATEGORY if _contract_mod is not None
               else {"single_pick": "P1", "steady_2": "P2",
-                    "top_3_slip_score": "P3",
-                    "top_5_slip_score": "P4",
-                    "top_8_slip_score": "P5",
-                    "non_under_three": "P6",
                     "singles_basket": "P7"})
 
 
@@ -287,6 +289,51 @@ def stable_slip_id(category, singles_index=None):
 def expand_singles_basket(slips):
     """Singles Basket as separate 1-leg codes (slip_contract)."""
     return _require_contract().expand_singles_basket(slips)
+
+
+def booking_order_slips(slips, cfg=None, slips_doc=None):
+    """Core booking order and retired-row refusal for new boards.
+
+    Three Odds books first, Lottery second, other core next and
+    optional after core, so optional booking or refill cannot
+    starve a core slip. A board carrying the current frozen
+    empty-majority record must contain only the twenty-one
+    active categories. Historical boards without that record
+    remain readable and keep their recorded order after active
+    categories.
+    """
+    build_order = (((cfg or {}).get("global") or {}).get(
+        "build_order") or [])
+    rank = {name: index for index, name in enumerate(build_order)}
+    frozen = (slips_doc or {}).get("empty_majority_gate") or {}
+    current = frozen.get("config_version") == \
+        "empty-majority-core-2026-12-23-v1"
+    active = set(build_order)
+    retired = {
+        "top_3_slip_score", "top_5_slip_score",
+        "top_8_slip_score", "non_under_three",
+        "verified_three", "plus_line_away_five"}
+    decorated = []
+    for index, slip in enumerate(slips or []):
+        category = str((slip or {}).get("category") or "")
+        if not category:
+            category = SLIP_DISPLAY_TO_NORMALIZED.get(
+                (slip or {}).get("name"),
+                str((slip or {}).get("name") or ""))
+        base = category
+        if base.startswith("singles_basket_"):
+            base = "singles_basket"
+        if current and base in retired:
+            raise ValueError(
+                "retired category %s appears on a new board; "
+                "booking refused" % category)
+        if current and active and base not in active:
+            raise ValueError(
+                "unknown category %s appears on a new board; "
+                "booking refused" % category)
+        decorated.append((rank.get(base, len(rank) + index),
+                          index, slip))
+    return [slip for _rank, _index, slip in sorted(decorated)]
 
 
 def booking_manifest_for_log(log, date=None, booker=None):
@@ -3365,7 +3412,7 @@ def main():
             return 0
         if args.book:
             refuse_if_withheld(run_dir)
-        _, slips = load_slips(run_dir)
+        slips_doc, slips = load_slips(run_dir)
         slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
         # config (same defaulting as book_main_slips.py). The
@@ -3380,6 +3427,7 @@ def main():
             display_by_internal = {}
         display_to_internal = {d: i for i, d in
                                display_by_internal.items()}
+        slips = booking_order_slips(slips, cfg, slips_doc)
         internal_by_name = _internal_by_name(
             slips, display_by_internal)
         slips_by_name = {s.get("name"): s for s in slips}

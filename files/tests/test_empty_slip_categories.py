@@ -336,9 +336,9 @@ class TestNonSeniorAndEmptyReasons(unittest.TestCase):
         for v in vs:
             v["xg"] = {"home": None, "away": None, "source": "footystats"}
         out = build(vs)
-        # Test-change-reason: approved P categories (19 Dec
-        # 2026) take the board from 21 to 27 approved slips.
-        self.assertEqual(len(out), 27)
+        # Test-change-reason: Peter retired six categories on
+        # 23 Dec 2026, leaving twenty-one active slips.
+        self.assertEqual(len(out), 21)
         for name, info in out.items():
             self.assertIn("empty_reason", info, name)
             self.assertIn("pool_counts", info, name)
@@ -373,7 +373,11 @@ class TestTelegramEmptyReason(unittest.TestCase):
             with open(os.path.join(d, "verdicts.json"), "w") as f:
                 json.dump({"verdicts": []}, f)
             text = telegram.build(d, "2026-12-11")
-        self.assertIn("xG 10 - 0/172 fixtures with xG values", text)
+        # Plain heading, exact recorded count preserved.
+        self.assertIn(
+            "Expected Goals 10: Expected goals data was not "
+            "publicly available for enough fixtures: 0/172 "
+            "fixtures with expected goals values", text)
 
 
 if __name__ == "__main__":

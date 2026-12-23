@@ -13,7 +13,9 @@ delivery for correction. It never pads a slip and never lowers
 an existing floor.
 """
 import html
+import json
 import math
+import os
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +23,7 @@ try:
     import board_presentation as _board_presentation
 except Exception:  # noqa: BLE001 - fallback literal below
     _board_presentation = None
+import empty_majority_gate
 # Allocation denominator buffer: the shared definition in
 # board_presentation, matching the booker thirty minutes, so
 # the coverage floor counts only selections that could still
@@ -38,6 +41,8 @@ TARGET_FLOOR_SHARE = 0.5
 TARGET_ODDS = {
     "three_odds": 3.0,
     "three_odds_enhanced": 3.0,
+    "steady_2": 2.0,
+    "steady_5": 5.0,
     "bold_10": 10.0,
     "bold_20": 20.0,
     "long_50": 50.0,
@@ -186,22 +191,51 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
         for row in slip_rows for leg in (row.get("legs") or [])
         if isinstance(leg, dict)
         and (leg.get("eventId") or leg.get("event_id"))}
+    try:
+        with open(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)),
+                "slips_config.json"), encoding="utf-8") as fh:
+            gate_config = json.load(fh)
+    except (OSError, ValueError):
+        gate_config = None
+    gate_result = empty_majority_gate.assess(
+        slips_doc, stage="postbooking", eligible_count=eligible,
+        booking_doc=booking_doc, config=gate_config)
+    empty_categories = (gate_result["empty_core"]
+                        + gate_result["optional_empty"])
     metrics = {
-        "categories": len(categories),
+        "categories": gate_result["active_category_count"],
         "empty_categories": len(empty_categories),
+        "feasible_core_categories": len(
+            gate_result["feasible_core"]),
+        "empty_core_categories": len(gate_result["empty_core"]),
+        "coded_core_categories": len(gate_result["coded_core"]),
+        "empty_optional_categories": len(
+            gate_result["optional_empty"]),
+        "historical_retired_rows": gate_result[
+            "historical_retired_rows"],
         "eligible_selections": eligible,
         "unique_booked": len(unique_booked),
         "coded_entries": coded_entries,
         "prebook_unique": len(prebook_unique),
     }
-
-    if len(categories) >= 10 and len(empty_categories) * 2 > len(categories):
-        failures.append(
-            "empty majority after booking: %d of %d categories "
-            "have no coded booked slip (%s); correct the board "
-            "or withhold it, never pad a slip"
-            % (len(empty_categories), len(categories),
-               ", ".join(empty_categories)))
+    failures.extend(gate_result["failures"])
+    # A retired or unknown booking entry on a board carrying
+    # the current frozen record is a record defect. Historical
+    # booking files remain readable and are not counted.
+    frozen = (slips_doc or {}).get("empty_majority_gate") or {}
+    if frozen.get("config_version") == \
+            empty_majority_gate.CONFIG_VERSION:
+        for category in sorted(by_category):
+            base = re.sub(r"(_part\d+|_\d+)$", "", category)
+            if base in empty_majority_gate.RETIRED_CATEGORIES:
+                failures.append(
+                    "retired category %s appears in the booking "
+                    "record for a new board" % category)
+            elif base not in empty_majority_gate.ACTIVE_CATEGORIES:
+                failures.append(
+                    "unknown category %s appears in the booking "
+                    "record for a new board" % category)
 
     if eligible >= 10:
         floor = math.ceil(eligible * COVERAGE_FLOOR_SHARE)
@@ -309,15 +343,25 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
                    if markers else ""))
             break
 
-    if categories and empty_categories and not failures:
+    if empty_categories and not failures:
         warnings.append(
-            "%d of %d categories empty after booking, every one "
-            "named on the board face"
-            % (len(empty_categories), len(categories)))
+            "%d active categories empty after booking, made of "
+            "%d empty feasible core categories and %d empty "
+            "optional categories, every one named on the board "
+            "face" % (len(empty_categories),
+                      len(gate_result["empty_core"]),
+                      len(gate_result["optional_empty"])))
     return {
         "passed": not failures,
         "failures": failures,
         "warnings": warnings,
         "metrics": metrics,
         "empty_category_names": empty_categories,
+        "empty_majority_gate": {
+            "passed": gate_result["passed"],
+            "failures": gate_result["failures"],
+            "evidence": gate_result["evidence"],
+            "board_type": gate_result["board_type"],
+            "config_version": gate_result["config_version"],
+        },
     }

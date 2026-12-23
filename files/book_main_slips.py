@@ -107,6 +107,7 @@ sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pip
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+import empty_majority_gate as _empty_gate
 import run_date as _run_date  # one calendar date from any run label
 try:
     import leg_parity as _parity_mod
@@ -489,6 +490,9 @@ _FALLBACK_DISPLAY_TO_INTERNAL = {
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
     "Single Pick": "single_pick", "Double Pick": "steady_2",
+    "Corners Rush 10": "corners_10",
+    # Historical aliases only for categories retired on
+    # 23 Dec 2026. A new board carrying one is refused below.
     "Top 3 by Slip Score": "top_3_slip_score",
     "Top 5 by Slip Score": "top_5_slip_score",
     "Top 8 by Slip Score (step-up only)": "top_8_slip_score",
@@ -501,6 +505,34 @@ _FALLBACK_DISPLAY_TO_INTERNAL = {
     "Singles Basket (separate codes)": "singles_basket",
     "Verified Three": "verified_three", "EV +6": "ev_plus_six",
 }
+
+
+def validate_new_board_categories(slips_doc, cfg):
+    """Refuse retired or unknown rows on a current new board.
+
+    Historical boards without the current frozen gate record
+    remain readable. A board carrying that record must contain
+    only the twenty-one approved active categories.
+    """
+    frozen = (slips_doc or {}).get("empty_majority_gate") or {}
+    if frozen.get("config_version") != _empty_gate.CONFIG_VERSION:
+        return True
+    active = set(cfg.get("approved_slips") or [])
+    for slip in (slips_doc or {}).get("slips") or []:
+        category = str((slip or {}).get("category") or "")
+        if not category:
+            category = _FALLBACK_DISPLAY_TO_INTERNAL.get(
+                (slip or {}).get("name"),
+                str((slip or {}).get("name") or ""))
+        base = ("singles_basket"
+                if category.startswith("singles_basket_")
+                else category)
+        if base not in active:
+            raise ValueError(
+                "category %s is not one of the twenty-one active "
+                "categories on a new board; booking refused"
+                % category)
+    return True
 
 
 def _require_contract():
@@ -766,7 +798,8 @@ def _leg_key(x):
 
 def categories(vs, full, cfg, regen_time=None, events=None,
                enrichment=None, stakes_parsed_path=None, stakes_as_of=None,
-               team_mapping=None, story_verdicts=None, run_dir=None):
+               team_mapping=None, story_verdicts=None, run_dir=None,
+               board_type="main"):
     """Build every configured slip from verdicts + merge board lists.
 
     Delegates entirely to slip_builder (slips_config.json is the only
@@ -803,7 +836,8 @@ def categories(vs, full, cfg, regen_time=None, events=None,
                                      stakes_as_of=stakes_as_of,
                                      team_mapping=team_mapping,
                                      story_verdicts=story_verdicts,
-                                     run_dir=run_dir)
+                                     run_dir=run_dir,
+                                     board_type=board_type)
     cats = {name: info["legs"] for name, info in built.items()}
     singles = slip_builder.singles_categories(cfg)
     top10 = []
@@ -1206,6 +1240,7 @@ def _main():
     slip_builder._HONESTY_AVAILABLE = False
     slip_builder.RANKERS["edge_winsorized"] = slip_builder._rank_edge
     slips_doc = load_slips()
+    validate_new_board_categories(slips_doc, cfg)
     print(f"slips.json: verified md5 {SLIPS_JSON_MD5[:12]}… "
           f"({len(slips_doc.get('slips') or [])} slips)")
     vs, full = load_verdicts()
@@ -1273,7 +1308,10 @@ def _main():
                                        stakes_as_of=stakes_as_of,
                                        team_mapping=team_mapping,
                                        story_verdicts=story_verdicts,
-                                       run_dir=RUN)
+                                       run_dir=RUN,
+                                       board_type=(
+                                           slips_doc.get("board_type")
+                                           or "main"))
     print("bookable legs:", len(bookable))
     for name, legs in cats.items():
         print(f"  {name}: {len(legs)} legs")
@@ -1718,7 +1756,8 @@ def _main():
         print(f"{name}: {code_info['code']} {len(sels)}/{len(legs)} legs "
               f"total {total} (ticket {code_info['ticket_legs']})")
 
-    # Booking order is the config order; singles categories are
+    # Booking order is build order: Three Odds first, Lottery
+    # second, other core next, optional after core. Singles are
     # deferred to the end (as in the original script) and booked one leg
     # at a time. never_rebook categories are logged from
     # early_codes.json and never re-booked.
@@ -1726,9 +1765,11 @@ def _main():
     # (top_5 while the Phase 4 flag is OFF) has no legs in cats — leave
     # it out of the booking order instead of KeyErroring on cats[name]
     # below. The booking loop then books exactly the slips built.
-    order = [c["name"] for c in cfg["categories"]
-             if c["name"] in cats
-             and c["name"] not in slip_builder.singles_categories(cfg)]
+    _build_order = ((cfg.get("global") or {}).get("build_order")
+                    or [c["name"] for c in cfg["categories"]])
+    order = [name for name in _build_order
+             if name in cats
+             and name not in slip_builder.singles_categories(cfg)]
     for name in order:
         if name in never_rebook:
             # 4 Dec 2026 fix (Conflict A): early_codes.json records the

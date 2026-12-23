@@ -93,10 +93,13 @@ class TestFifthFloor70(unittest.TestCase):
 
 
 class TestReserveOrder(unittest.TestCase):
-    def test_three_odds_reserves_before_enhanced(self):
-        # Cap one makes reserve order visible: whichever rollover
-        # reserves first keeps the shared fixtures. three_odds
-        # must win even though Enhanced is the smaller slip.
+    def test_three_odds_reserves_before_core_enhanced_exempt(self):
+        # Cap one makes core reserve order visible. Three Odds
+        # reserves before other core. Enhanced is optional and
+        # exempt from the overlap cap after Peter decision on
+        # 23 Dec 2026, so it keeps its legs without spending
+        # core appearances. Exact duplicate dedup still binds
+        # it in the full builder.
         cfg = copy.deepcopy(CFG)
         cfg.setdefault("global", {})["overlap_cap"] = {"cap": 1}
         built = {
@@ -115,7 +118,9 @@ class TestReserveOrder(unittest.TestCase):
         self.assertEqual(
             [row["eventId"] for row in built["three_odds"]["legs"]],
             list("abcde"))
-        self.assertEqual(built["three_odds_enhanced"]["legs"], [])
+        self.assertEqual(
+            [row["eventId"] for row in
+             built["three_odds_enhanced"]["legs"]], ["a", "b"])
 
 
 if __name__ == "__main__":

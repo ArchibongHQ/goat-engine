@@ -2,7 +2,7 @@
 """Allocation starvation recurrence, fresh board 23 Dec 2026.
 
 The fresh board shipped thirteen of twenty seven categories
-empty. Halves, Value, Clean Sheet, Short 5, Top 8 and EV+ Six
+empty. Halves, Value, Clean Sheet and EV+ Six
 each had qualified legs, yet every leg was removed by the
 overlap cap because earlier generic categories and the small
 slip reserves spent all three appearances of their fixtures
@@ -46,10 +46,8 @@ class AllocationStarvationTest(unittest.TestCase):
                "categories": [
                    cat("long_100", 18), cat("bold_20", 10),
                    cat("halves_10", 10), cat("value_picks", 5),
-                   cat("clean_sheet", 5), cat("top_8_slip_score", 8),
-                   cat("steady_5", 5), cat("top_5_slip_score", 5),
-                   cat("ev_plus_six", 6), cat("non_under_three", 3),
-                   cat("top_3_slip_score", 3), cat("steady_2", 2),
+                   cat("clean_sheet", 5), cat("steady_5", 5),
+                   cat("ev_plus_six", 6), cat("steady_2", 2),
                    cat("banker_treble", 3), cat("single_pick", 1)]}
         built = {
             "long_100": {"legs": [leg(i) for i in range(1, 12)]},
@@ -57,29 +55,27 @@ class AllocationStarvationTest(unittest.TestCase):
             "halves_10": {"legs": [leg(i) for i in range(1, 8)]},
             "value_picks": {"legs": [leg(1), leg(2)]},
             "clean_sheet": {"legs": [leg(1)]},
-            "top_8_slip_score": {"legs": [leg(i)
-                                          for i in range(1, 9)]},
             "steady_5": {"legs": [leg(i) for i in range(1, 6)]},
-            "top_5_slip_score": {"legs": [leg(i)
-                                          for i in range(1, 6)]},
             "ev_plus_six": {"legs": [leg(1)]},
-            "non_under_three": {"legs": [leg(i)
-                                         for i in range(1, 4)]},
-            "top_3_slip_score": {"legs": [leg(i)
-                                          for i in range(1, 4)]},
             "steady_2": {"legs": [leg(1), leg(2)]},
             "banker_treble": {"legs": [leg(i)
                                        for i in range(1, 4)]},
             "single_pick": {"legs": [leg(1)]},
         }
         slip_builder.apply_overlap_cap(built, cfg)
+        # Test-change-reason: Peter retired six categories and
+        # exempted optional categories from the overlap cap on
+        # 23 Dec 2026. Optional specialised slips keep legs and
+        # do not spend core appearances.
         for name in ("halves_10", "value_picks", "clean_sheet",
-                     "top_5_slip_score", "top_8_slip_score",
                      "ev_plus_six"):
             self.assertTrue(built[name]["legs"],
                             "%s starved empty" % name)
         counts = {}
-        for info in built.values():
+        for name, info in built.items():
+            if name in ("halves_10", "value_picks", "clean_sheet",
+                        "ev_plus_six"):
+                continue
             for item in info["legs"]:
                 counts[item["eventId"]] = \
                     counts.get(item["eventId"], 0) + 1
@@ -104,12 +100,36 @@ class AllocationStarvationTest(unittest.TestCase):
         self.assertEqual(proven, [])
 
     def test_honest_empty_category_still_passes(self):
-        slips = [{"category": "corners_10", "legs": [],
-                  "pool_counts": {"qualified": 0},
-                  "empty_reason": "0 candidate leg(s): no "
-                  "positive-edge corners best line"},
-                 {"category": "steady_5",
-                  "legs": [leg(i) for i in range(1, 6)]}]
+        # Full twenty-one category board. One honest empty core
+        # category and empty optional categories do not withhold.
+        core = ["three_odds", "lottery_ticket", "steady_2",
+                "steady_5", "bold_10", "bold_20", "long_50",
+                "long_100", "banker_treble", "single_pick",
+                "singles_basket", "goal_rush", "corners_10"]
+        optional = ["three_odds_enhanced", "halves_10",
+                    "value_picks", "clean_sheet", "ev_plus_six",
+                    "xg_10", "nonsenior", "overnight"]
+        slips = []
+        for name in core + optional:
+            if name == "corners_10":
+                slips.append({
+                    "category": name, "legs": [],
+                    "pool_counts": {"qualified": 0},
+                    "empty_reason": "0 candidate leg(s): no "
+                    "positive-edge corners best line"})
+            elif name in optional:
+                slips.append({
+                    "category": name, "legs": [],
+                    "pool_counts": {"qualified": 0},
+                    "empty_reason": "no lawful leg today"})
+            elif name == "singles_basket":
+                slips.append({
+                    "category": name, "legs": [],
+                    "singles": [{"legs": [leg(1)]}]})
+            else:
+                slips.append({
+                    "category": name, "legs": [leg(1)],
+                    "combined_odds": 100.0})
         status, evidence = run_checklist.empty_slip_check(
             {"slips": slips})
         self.assertEqual(status, "PASS", evidence)

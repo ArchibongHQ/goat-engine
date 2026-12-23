@@ -481,7 +481,7 @@ def write_pool_lists(run_dir, cfg, regen_time):
     return pools
 
 
-def build_slips_file(run_dir, env_extra=None):
+def build_slips_file(run_dir, env_extra=None, board_type="main"):
     """Rebuild slips.json from the new builder, on the regen verdicts (M4).
 
     The regen must not verify against the morning's 22-category
@@ -503,12 +503,18 @@ def build_slips_file(run_dir, env_extra=None):
     slips.json directly — it never rebuilds slips from verdicts — so
     the booker books exactly the verified board this rebuild produces.
     """
+    # Board type is declared before building and frozen in the
+    # board record. A remaining-fixtures regeneration passes
+    # --board-type remaining-fixtures here; it is never inferred
+    # after empty slips are known (Peter, 23 Dec 2026).
     run_step("slips (rebuild slips.json from the new builder)",
-             [sys.executable, "build_report.py", "--slips-only"],
+             [sys.executable, "build_report.py", "--slips-only",
+              "--board-type", board_type],
              run_dir, env_extra)
 
 
-def apply_post_verify_gate(run_dir, env_extra=None):
+def apply_post_verify_gate(run_dir, env_extra=None,
+                           board_type="main"):
     """Board-gate the promoted board before report/book (F-322).
 
     The merge-time gate runs in the analyse step; the self-check's
@@ -531,7 +537,7 @@ def apply_post_verify_gate(run_dir, env_extra=None):
                 "--out", os.path.join(run_dir, "verdicts.json")]
     run_step("board gate (post-self-check swaps)", gate_cmd, run_dir,
              env_extra)
-    build_slips_file(run_dir, env_extra)
+    build_slips_file(run_dir, env_extra, board_type)
 
 
 def default_verifier_cmd(run_dir, verdicts, slips, date):
@@ -583,6 +589,13 @@ def _main(argv=None):
     # run's journal or files.
     ap.add_argument("--regen-dir", default=None,
                     help="regen folder (default: <run-dir>/regen_v2)")
+    ap.add_argument("--board-type", default="main",
+                    choices=("main", "remaining-fixtures", "early"),
+                    help="board type declared before building and "
+                    "frozen in the board record; a remaining "
+                    "fixtures regeneration must declare "
+                    "remaining-fixtures, never inferred after "
+                    "empty slips are known")
     ap.add_argument("--book", action="store_true",
                     help="actually book (default is dry-run: no codes minted)")
     ap.add_argument("--force", action="store_true",
@@ -738,7 +751,7 @@ def _main(argv=None):
             # blocks. F-322: gate the promoted board and rebuild
             # slips before report/book — swaps must never reintroduce
             # a pick the merge-time gate cut. Fail-closed.
-            apply_post_verify_gate(run_dir, env_extra)
+            apply_post_verify_gate(run_dir, env_extra, args.board_type)
             # NE14: pool lists for the report dashboard
             # (best-effort — skipped when the verdicts carry no
             # goal_verifier blocks), from the gated board.
@@ -803,7 +816,9 @@ def _main(argv=None):
                 # before codes.json existed and never re-rendered).
                 place_regen_codes(run_dir, regen_dir, date)
                 run_step("report (re-render with codes)",
-                         [sys.executable, "build_report.py"], run_dir, env_extra)
+                         [sys.executable, "build_report.py",
+                          "--board-type", args.board_type],
+                         run_dir, env_extra)
                 ok, problems = verify_report_codes(
                     run_dir, os.path.join(regen_dir, "codes.json"),
                     os.path.join(run_dir, "report.html"), cfg)
@@ -826,8 +841,9 @@ def _main(argv=None):
             # coordinator's landing step copies the staged build_report.py
             # + slips_config.json into the run folder / live files first);
             # the merged copy resolves slips_config.json next to itself.
-            run_step("report", [sys.executable, "build_report.py"], run_dir,
-                     env_extra)
+            run_step("report", [sys.executable, "build_report.py",
+                                "--board-type", args.board_type],
+                     run_dir, env_extra)
             continue
         run_step(name, cmd, run_dir, env_extra)
         if name == "analyse":
@@ -862,7 +878,7 @@ def _main(argv=None):
             # builder on the regen verdicts, BEFORE verify — see
             # build_slips_file. Runs whether or not the gate dropped
             # anything: the morning's slips.json is stale either way.
-            build_slips_file(run_dir, env_extra)
+            build_slips_file(run_dir, env_extra, args.board_type)
 
     print(f"[regen] done: {manifest['included']} fixtures regenerated, "
           f"{manifest['excluded']} excluded as already kicked off; "

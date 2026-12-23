@@ -111,7 +111,7 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
             bound.append(bound_leg)
         if not bound:
             continue
-        if slip["key"] == "singles_basket_10":
+        if slip["key"] == "singles_basket":
             chunks = [[leg] for leg in bound]
         else:
             chunks = split_for_booking(bound, cfg)

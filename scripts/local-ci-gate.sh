@@ -92,7 +92,8 @@ case "$MODE" in
 files.tests.test_arbiter_pipeline_seams_20261223 \
       files.tests.test_three_odds_fifth70_20261223 \
       files.tests.test_lottery_40_second_20261223 \
-      files.tests.test_oracle_distribution_bridge_20261223
+      files.tests.test_oracle_distribution_bridge_20261223 \
+      files.tests.test_empty_majority_core_gate_20261223
     run app-test sh -c 'cd app && npm test'
     run app-liveproof sh -c 'cd app && npm run test:liveproof'
     run app-lint sh -c 'cd app && npm run lint'

@@ -101,6 +101,10 @@ BOOKING_KEYS = {
     "Match result 10": "match_result_10",
     "Halves 10": "halves_10",
     "Corners 10": "corners_10",
+    "Corners Rush 10": "corners_10",
+    "Double Pick": "steady_2",
+    "EV+ Six": "ev_plus_six",
+    "NONSENIOR": "nonsenior",
     "xG 10": "xg_10",
     "Overnight": "overnight",
     "Steady 2": "steady_2", "Steady 5": "steady_5",
@@ -108,7 +112,8 @@ BOOKING_KEYS = {
     "Long 50": "long_50", "Long 100+": "long_100",
     "Value Picks": "value_picks", "Banker Treble": "banker_treble",
     "Clean Sheet": "clean_sheet",
-    # D1/D4 approved names (19 Dec 2026); P4 is Short 5.
+    # Historical aliases only for retired categories, so an old
+    # booking record resolves. New boards must not present them.
     "Single Pick": "single_pick",
     "Top 3 by Slip Score (provisional)": "top_3_slip_score",
     "Short 5 by Slip Score (provisional)": "top_5_slip_score",
