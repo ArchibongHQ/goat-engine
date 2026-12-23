@@ -72,6 +72,9 @@ class TestPushNotFolded(unittest.TestCase):
         self.assertEqual(v["p_win_pct"], 85.8)
         self.assertEqual(v["p_push_pct"], 9.8)
         self.assertEqual(v["p_lose_pct"], 4.4)
+        # Canonical value basis: win plus half push, so the value
+        # probability is 85.8 plus 4.9 and the edge over the
+        # de-vigged implied 90.2 is half a point.
         self.assertEqual(v["c_hat_value_prob"], 90.7)
         self.assertEqual(v["value_edge"], 0.5)
 
