@@ -54,6 +54,160 @@ class AliasCanonicalisation(unittest.TestCase):
                 booker._canonical_market_name(*reloaded),
                 (wanted, reloaded))
 
+    def test_all_proven_24_dec_alias_shapes(self):
+        pairs = [
+            (("Handicap", "hcp=0:2"), ("Asian Handicap", "hcp=0:2")),
+            (("2nd Half Total", "total=0.5"),
+             ("2nd Half Over/Under", "total=0.5")),
+            (("2nd Half - Total", "total=0.5"),
+             ("2nd Half - Over/Under", "total=0.5")),
+            (("Excluded Goals", ""), ("Excluded Number of Goals", "")),
+            (("Both Halves Under X.5", "total=1.5"),
+             ("Both Halves Under 1.5", "total=1.5")),
+        ]
+        for wanted, reloaded in pairs:
+            self.assertEqual(
+                booker._canonical_market_name(*wanted),
+                booker._canonical_market_name(*reloaded),
+                (wanted, reloaded))
+        self.assertEqual(
+            booker._canonical_market_name(
+                "Away O/U", "total=0.5", home="Home FC", away="Away FC"),
+            booker._canonical_market_name(
+                "Away FC Over/Under", "total=0.5",
+                home="Home FC", away="Away FC"))
+
+    def test_reload_selection_count_is_authoritative(self):
+        leg = {"eventId": "e1", "market": "Over/Under",
+               "specifier": "total=1.5", "outcome": "Over 1.5",
+               "odds": 1.50, "_match": "Home v Away"}
+        got = [dict(leg, _market_name="Over/Under",
+                    _outcome_desc="Over 1.5", _odds=1.50)]
+        with mock.patch.object(booker, "_share_read",
+                               return_value={"bizCode": 10000}), \
+                mock.patch.object(booker, "_share_legs_and_total",
+                                  return_value=(got, 1.50, None)):
+            ok, detail = booker.verify_code(
+                "ABC123", 1, 1.50, want_selections=[leg, dict(leg)])
+        self.assertFalse(ok)
+        self.assertIn("2", detail["mismatch"])
+
+    def test_reload_per_leg_odds_cannot_compensate(self):
+        want = [
+            {"eventId": "e1", "market": "Over/Under",
+             "specifier": "total=1.5", "outcome": "Over 1.5",
+             "odds": 2.00, "_match": "Home v Away"},
+            {"eventId": "e2", "market": "Over/Under",
+             "specifier": "total=1.5", "outcome": "Over 1.5",
+             "odds": 2.00, "_match": "Home v Away"},
+        ]
+        got = [
+            {"eventId": "e1", "_market_name": "Over/Under",
+             "specifier": "total=1.5", "_outcome_desc": "Over 1.5",
+             "_odds": 3.00},
+            {"eventId": "e2", "_market_name": "Over/Under",
+             "specifier": "total=1.5", "_outcome_desc": "Over 1.5",
+             "_odds": 1.33},
+        ]
+        with mock.patch.object(booker, "_share_read",
+                               return_value={"bizCode": 10000}), \
+                mock.patch.object(booker, "_share_legs_and_total",
+                                  return_value=(got, 3.99, None)):
+            ok, detail = booker.verify_code(
+                "ABC123", 2, 4.00, want_selections=want)
+        self.assertFalse(ok)
+        self.assertIn("odds", detail["mismatch"])
+
+    def test_journal_record_keeps_verification_and_supersession(self):
+        old = {"code": "OLD123", "verified": False,
+               "error": "reload mismatch after re-book",
+               "booked_at_utc": "2026-12-24T05:20:00+00:00"}
+        record = booker.journal_code_record(
+            old, {"code": "NEW123", "loadUrl": "https://example.invalid"},
+            booked=2, total=3.00, display_name="Double Pick",
+            category="steady_2", verified=True, error=None,
+            reload_detail={"reload_legs": 2},
+            booked_at_utc="2026-12-24T06:55:00+00:00")
+        self.assertTrue(record["verified"])
+        self.assertEqual(record["reload"], {"reload_legs": 2})
+        self.assertEqual(record["superseded"][0]["code"], "OLD123")
+        self.assertFalse(record["superseded"][0]["verified"])
+        again = booker.journal_code_record(
+            record, {"code": "NEW123",
+                     "loadUrl": "https://example.invalid"},
+            booked=2, total=3.00, display_name="Double Pick",
+            category="steady_2", verified=True, error=None,
+            reload_detail={"reload_legs": 2},
+            booked_at_utc="2026-12-24T06:56:00+00:00")
+        self.assertEqual(len(again["superseded"]), 1)
+        ambiguous = booker.ambiguous_journal_record(
+            "Double Pick", "timeout", 2, category="steady_2",
+            existing=[record, {"code": "ALIAS1", "verified": True}])
+        self.assertEqual(
+            {row["code"] for row in ambiguous["superseded"]},
+            {"OLD123", "NEW123", "ALIAS1"})
+        self.assertFalse(ambiguous["verified"])
+
+    def test_exact_24_dec_lottery_reload_alias_set_verifies(self):
+        shapes = [
+            ("sr:match:72814364", "Asian Handicap", "hcp=0:2",
+             "Away (0:2)", "Handicap 0:2"),
+            ("sr:match:72942646", "Away Or Any Clean Sheet", "",
+             "Yes", "Away Team or Any Clean Sheet"),
+            ("sr:match:73463792", "Double Chance & Total", "total=1.5",
+             "Home/Away & Over 1.5",
+             "Double Chance & Over/Under 1.5"),
+            ("sr:match:73774680", "Away Or Any Clean Sheet", "",
+             "Yes", "Away Team or Any Clean Sheet"),
+            ("sr:match:77708598", "Double Chance & Total", "total=1.5",
+             "Home/Away & Over 1.5",
+             "Double Chance & Over/Under 1.5"),
+        ]
+        want = [{"eventId": event, "market": market,
+                 "specifier": specifier, "outcome": outcome,
+                 "odds": 1.50, "_match": "Home v Away"}
+                for event, market, specifier, outcome, _reload in shapes]
+        got = [{"eventId": event, "_market_name": reload_name,
+                "specifier": specifier, "_outcome_desc": outcome,
+                "_odds": 1.50}
+               for event, _market, specifier, outcome, reload_name
+               in shapes]
+        with mock.patch.object(booker, "_share_read",
+                               return_value={"bizCode": 10000}), \
+                mock.patch.object(
+                    booker, "_share_legs_and_total",
+                    return_value=(got, 1.50 ** len(got), None)):
+            ok, detail = booker.verify_code(
+                "L99RNB", len(want), round(1.50 ** len(want), 2),
+                want_selections=want)
+        self.assertTrue(ok, detail)
+
+    def test_reload_substitution_injection_fails_by_identity(self):
+        want = [{"eventId": "e1", "market": "Asian Handicap",
+                 "specifier": "hcp=0:2", "outcome": "Away (0:2)",
+                 "odds": 1.50, "_match": "Home v Away"}]
+        injections = [
+            {"eventId": "e2", "_market_name": "Handicap 0:2",
+             "specifier": "hcp=0:2", "_outcome_desc": "Away (0:2)",
+             "_odds": 1.50},
+            {"eventId": "e1", "_market_name": "Handicap 0:1",
+             "specifier": "hcp=0:1", "_outcome_desc": "Away (0:2)",
+             "_odds": 1.50},
+            {"eventId": "e1", "_market_name": "Handicap 0:2",
+             "specifier": "hcp=0:2", "_outcome_desc": "Home (0:2)",
+             "_odds": 1.50},
+        ]
+        for got in injections:
+            with mock.patch.object(booker, "_share_read",
+                                   return_value={"bizCode": 10000}), \
+                    mock.patch.object(
+                        booker, "_share_legs_and_total",
+                        return_value=([got], 1.50, None)):
+                ok, detail = booker.verify_code(
+                    "ABC123", 1, 1.50, want_selections=want)
+            self.assertFalse(ok, got)
+            self.assertFalse(detail.get("alias_only"), detail)
+
     def test_unknown_alias_only_mismatch_is_named(self):
         want = [{"eventId": "e1", "market": "Some Market",
                  "specifier": "total=1.5", "outcome": "Yes",
@@ -151,6 +305,30 @@ class PostBookingTrimmed(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("Lottery" in p and "unverified" in p
                             for p in problems), problems)
+
+    def test_postbooking_quality_itself_fails_trimmed_code(self):
+        slips = {"empty_majority_gate": {
+                     "config_version":
+                         empty_majority_gate.CONFIG_VERSION},
+                 "slips": [{"category": "lottery_ticket",
+                            "name": "Lottery ticket", "legs": []}]}
+        booking = {"slips": {"Lottery ticket": {
+            "category": "lottery_ticket", "code": "L99RNB",
+            "booked": 25, "totalOdds": 9829.99, "verified": False,
+            "error": "reload mismatch after re-book",
+            "reload": {"reload_legs": 25,
+                       "mismatch": "substitution or trim"},
+            "booked_legs": []}}}
+        result = postbooking_quality.assess_postbooking(
+            slips, booking, {"verdicts": []}, "")
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("unverified" in failure
+                            or "trimmed" in failure
+                            for failure in result["failures"]),
+                        result["failures"])
+        self.assertTrue(any("booked_legs" in failure
+                            for failure in result["failures"]),
+                        result["failures"])
 
     def test_numeric_category_names_are_not_unknown(self):
         slips = {"empty_majority_gate": {
