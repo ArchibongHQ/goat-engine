@@ -194,6 +194,13 @@ STAGE_FILES = (
     # import before any gate can withhold or deliver.
     "empty_majority_gate.py",
     "run_date.py",
+    # 24 Dec 2026: release_gates hard imports funnel_census at
+    # module load, and build_report prints the data consumption
+    # census line from data_consumption_census. Unstaged, a staged
+    # run folder dies on ModuleNotFoundError before the release
+    # gate can judge the board, or prints the census unavailable.
+    "funnel_census.py",
+    "data_consumption_census.py",
 )
 
 

@@ -173,7 +173,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v15")  # v15: 24 Dec Peter goal-rich registry correction, see promotion_log
+        self.assertEqual(manifest["master_version"], "v16")  # v16: 24 Dec clean floor is penalty plus label, not a fence, see promotion_log
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -215,10 +215,17 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 657 FAIL, 33 WARN", validate_txt)  # v15: neutral leagues emit no unresolved-registry warnings, see promotion_log
+        # Test-change-reason: v16 promotion, 24 Dec 2026. Peter
+        # discarded the clean floor as a fence, so the 50
+        # per-leg R31 clean-gate FAILs on this frozen board
+        # are replaced by 2 summary FAILs naming negative
+        # lb_ev legs shipped without the below clean floor
+        # label. Net 657 to 609 FAIL, WARN unchanged at 33,
+        # verify output and board hash unchanged.
+        self.assertIn("124 verdicts checked, 609 FAIL, 33 WARN", validate_txt)
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
-        self.assertEqual(len(fails), 657, fails)
+        self.assertEqual(len(fails), 609, fails)
         r27 = [f for f in fails if " FAIL R27 " in f]
         self.assertEqual(len(r27), 257, r27)  # v11: probability-truth findings moved R27 to R31 parity (100 R31)
         for known in KNOWN_FAILS:

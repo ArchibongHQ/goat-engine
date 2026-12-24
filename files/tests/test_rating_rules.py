@@ -37,9 +37,14 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [(1881, "league_position"),
-                          (1884, "league_position")],
+    "story_selector.py": [(1924, "league_position"),
+                          (1927, "league_position")],
                         # Test-change-reason: re-pinned 24 Dec 2026.
+                        # The same two livescore reads shifted from
+                        # 1881 and 1884 to 1924 and 1927 as lines
+                        # were added above them. Live and repo
+                        # copies agree byte for byte, and grep shows
+                        # no new league_position use in the file.
                         # The four rationale citation sites pinned at
                         # 4343 to 4347 on 20 Dec 2026 moved unchanged
                         # into selector_data_scoring.py in commit
@@ -48,7 +53,7 @@ EXPECTED_LIVE_HITS = {
                         # pinned below so the tripwire still covers
                         # all six known sites. The two sites left
                         # here read position into feats["livescore"]
-                        # at 1881 and 1884. The stale pin kept passing
+                        # at 1924 and 1927. The stale pin kept passing
                         # against the stale live copy until the
                         # canonical sync merged in df09fcac brought
                         # the repo copy live byte identical on

@@ -278,5 +278,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong (24 Dec 2026 11:22 Nigerian time fence policy; suite group A lane brief to regenerate through the documented path after confirming the diff is policy caused)",
+  "at_utc": "2026-12-24T11:35:24.526586+00:00",
+  "from_version": "v15",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Peter policy 24 Dec 2026 11:22 Nigerian time: the clean floor is a ranking penalty plus a printed label, not a fence. On the unchanged frozen 1 Dec board the validator no longer FAILs each below-floor leg under the old clean gate. Validate moves from 657 FAIL and 33 WARN to 609 FAIL and 33 WARN, with summary lines naming negative lb_ev legs shipped without the below clean floor label. Verify output and board hash are unchanged. Reviewed diff before promote; legitimate approved behaviour change, not a regression.",
+  "to_version": "v16",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]

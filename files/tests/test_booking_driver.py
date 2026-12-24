@@ -304,10 +304,17 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # singles_basket books as separate 1-leg codes, so the
         # log holds the other 20 plus one entry per basket leg.
         # Test-change-reason: singles are exempt from combined
-        # slip caps (23 Dec 2026), so six legs clear every
-        # release gate on this frozen board and the basket
-        # holds those six, shipping short rather than padding
-        # with gated legs.
+        # slip caps (23 Dec 2026). Peter discarded the clean
+        # floor as a fence on 24 Dec 2026, so below-floor legs
+        # ship labelled with a ranking penalty. The builder
+        # take on this frozen board was ten quarantined legs,
+        # which the slip contract drops whole. The contract
+        # pass now refills the basket from its contract-clean
+        # short-family pool, so ten lawful singles book as ten
+        # separate codes, two of them below the former floor
+        # and labelled. No quarantined leg books, and nothing
+        # pads: eleven contract-clean verdicts exist and the
+        # basket takes the ten highest confidence ones.
         self.assertEqual(sorted(log["slips"]),
                          sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
@@ -319,6 +326,8 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "singles_basket_01", "singles_basket_02",
                                  "singles_basket_03", "singles_basket_04",
                                  "singles_basket_05", "singles_basket_06",
+                                 "singles_basket_07", "singles_basket_08",
+                                 "singles_basket_09", "singles_basket_10",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.
@@ -338,14 +347,21 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # Test-change-reason: the allocation fix merged after
         # this expectation was written (f49dab2c, 23 Dec 2026,
         # stop allocation inflating and bypassing slips) moved
-        # this frozen thin board. Bold 20 now books five legs
-        # and Banker Treble ships honestly empty. The regen
-        # time string crash in setUp hid the move, because the
-        # test never reached these assertions on main. A booked
-        # core slip still journals under its display name,
-        # which is the spelling proof, and an empty core slip
-        # still journals nothing.
-        self.assertIn("Bold 20", journal["slips"])
+        # this frozen thin board, and Peter discarded the
+        # overlap fence on 24 Dec 2026. Bold 20 now holds the
+        # same single leg as Steady 5, so exact duplicate
+        # dedup empties Bold 20 and mints no second code for
+        # the identical leg set. Steady 5 books that leg under
+        # its achieved odds name, below half its target and
+        # renamed, never suppressed and never padded. Banker
+        # Treble ships honestly empty. A booked core slip
+        # still journals under its display name, which is the
+        # spelling proof, and an empty core slip still
+        # journals nothing.
+        self.assertTrue(any(
+            name.startswith("Steady 5")
+            for name in journal["slips"]), journal["slips"].keys())
+        self.assertNotIn("Bold 20", journal["slips"])
         self.assertNotIn("Banker Treble", journal["slips"])
         # codes.json in the regen out-dir shows the standing Overnight
         # code; the real run folder's codes.json is untouched.
@@ -601,7 +617,17 @@ class TestBookingDriverLegKeying(unittest.TestCase):
                 self._verdicts(), {"verdicts": self._verdicts()}, cfg,
                 regen_time=REGEN_TIME, events=self._events())
             self.assertEqual(len(built["banker_treble"]["legs"]), 3)
-            self.assertNotIn("duplicate_of", built["banker_treble"])
+            # Test-change-reason: overlap is report only since
+            # Peter discarded that fence on 24 Dec 2026, so
+            # Banker Treble can empty as an exact duplicate in
+            # an early pass and refill before the next dedup
+            # pass. Refill clears the duplicate marker to None,
+            # the representation test_f10_opp1_dedup pins for a
+            # refilled slip. The proof is that Banker Treble is
+            # not a duplicate and books its own three legs,
+            # asserted above leg by leg.
+            self.assertIsNone(
+                built["banker_treble"].get("duplicate_of"))
             self.assertEqual(len(built["three_odds"]["legs"]), 3)
         finally:
             shutil.rmtree(parent, ignore_errors=True)
