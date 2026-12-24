@@ -80,34 +80,64 @@ def _is_suite_log_name(name):
     return not _BACKUP_TOKENS.intersection(tokens)
 
 
-# The real unittest result forms only: OK, optionally with a
-# skipped count, or FAILED with failures or errors counts (a
-# skipped count may follow). A line that merely starts with the
-# letters OK or FAILED, such as OKLAHOMA, is not a result.
-_OK_RE = re.compile(r"^OK(?: \(skipped=\d+\))?$")
+# The real unittest result forms only. The runner appends
+# skipped, expected failures and unexpected successes counts, in
+# that order, to either word; OK never carries unexpected
+# successes (that run is not successful), and FAILED always
+# carries at least one of failures, errors or unexpected
+# successes. NO TESTS RAN is deliberately not a result here: an
+# empty suite proves nothing. A line that merely starts with
+# the letters OK or FAILED, such as OKLAHOMA, is not a result.
+_OK_RE = re.compile(
+    r"^OK(?: \((?:skipped=\d+(?:, expected failures=\d+)?"
+    r"|expected failures=\d+)\))?$")
 _FAILED_RE = re.compile(
-    r"^FAILED \((?:failures|errors)=\d+"
-    r"(?:, (?:failures|errors|skipped)=\d+)*\)$")
+    r"^FAILED \((?:"
+    r"failures=\d+(?:, errors=\d+)?(?:, skipped=\d+)?"
+    r"(?:, expected failures=\d+)?"
+    r"(?:, unexpected successes=\d+)?"
+    r"|errors=\d+(?:, skipped=\d+)?"
+    r"(?:, expected failures=\d+)?"
+    r"(?:, unexpected successes=\d+)?"
+    r"|(?:skipped=\d+(?:, expected failures=\d+)?"
+    r"|expected failures=\d+), unexpected successes=\d+"
+    r"|unexpected successes=\d+)\)$")
+# A result counts only after a Ran line in the runner's form:
+# a count, the word test or tests, and the duration when
+# present (the runner prints decimal seconds; whole seconds
+# appear in older logs), and only when that count is at least
+# one, because the runner never prints OK for an empty run.
+# A line merely starting with the word Ran, such as
+# "Ran away", proves no run.
+_RAN_RE = re.compile(
+    r"^Ran (\d+) tests?(?: in \d+(?:\.\d+)?s)?$")
 
 
 def _parse_suite_log(log_path):
     """(ran_line, result_line) for one suite log.
 
-    The deciding result line must come after the last Ran line:
-    a new Ran line clears any earlier result, so a re-run
-    appended to the same log file that crashed or is still
-    running can never hide behind the finished run before it.
-    Only the real unittest result forms count. Raises OSError
-    when the log cannot be read.
+    A green result counts only after the last Ran line in the
+    runner's form: an OK before the first such Ran line never
+    counts, because no run is proven, and a new Ran line clears
+    any earlier result, so a re-run appended to the same log
+    file that crashed or is still running can never hide behind
+    the finished run before it. A red FAILED line counts
+    wherever it appears, because reading it as red can only
+    stop booking, never open it. Only the real unittest result
+    forms count. Raises OSError when the log cannot be read.
     """
     ran_line = result_line = None
+    ran_count = 0
     with open(log_path, encoding="utf-8", errors="replace") as f:
         for ln in f:
             ln = ln.strip()
-            if ln.startswith("Ran "):
+            ran = _RAN_RE.match(ln)
+            if ran:
                 ran_line = ln
+                ran_count = int(ran.group(1))
                 result_line = None
-            elif _OK_RE.match(ln) or _FAILED_RE.match(ln):
+            elif _FAILED_RE.match(ln) or (
+                    ran_count and _OK_RE.match(ln)):
                 result_line = ln
     return ran_line, result_line
 

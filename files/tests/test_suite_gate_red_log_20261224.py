@@ -298,6 +298,131 @@ class TestCanonicalLogCommandLine(RedLogCase):
         self.assertIn("main_regression_suite.log", proc.stdout)
 
 
+class TestRealUnittestResultGrammar(RedLogCase):
+    # The unittest runner appends skipped, expected failures and
+    # unexpected successes counts, in that order, to either word.
+    # Every form it can really print must read green or red as
+    # printed, never corrupt.
+    def record(self, text):
+        path = self.write_log("main_regression_suite.log", text,
+                              offset=-600)
+        return suite_gate.record_suite_result(
+            self.run, path, 0, REPO_SUITE, now=NOW)
+
+    def test_ok_expected_failures_forms_record_pass(self):
+        for result in ("OK (expected failures=1)",
+                       "OK (skipped=1, expected failures=1)"):
+            with self.subTest(result=result):
+                rec = self.record(
+                    f"Ran 5 tests in 1.000s\n{result}\n")
+                self.assertEqual(rec["status"], "PASS")
+                self.assertEqual(rec["result_line"], result)
+
+    def test_failed_real_forms_read_red_and_stop(self):
+        for result in (
+                "FAILED (errors=2, skipped=3, expected failures=1)",
+                "FAILED (failures=1, errors=2, skipped=3, "
+                "expected failures=1, unexpected successes=1)",
+                "FAILED (unexpected successes=1)",
+                "FAILED (skipped=1, unexpected successes=1)"):
+            with self.subTest(result=result):
+                self.write_log("main_regression_suite.log",
+                               f"Ran 5 tests in 1.000s\n{result}\n")
+                allowed, reasons = self.gate()
+                self.assertFalse(allowed)
+                joined = " ".join(reasons)
+                self.assertIn("main_regression_suite.log", joined)
+                self.assertIn(result, joined)
+                self.assertIn("later red result", joined)
+
+    def test_failed_without_a_failure_count_is_corrupt(self):
+        # The runner never prints FAILED carrying only skipped or
+        # expected failure counts, so those forms prove nothing.
+        for result in ("FAILED (skipped=1)",
+                       "FAILED (expected failures=1)",
+                       "FAILED (expected failures=1, skipped=1)"):
+            with self.subTest(result=result):
+                self.write_log("main_regression_suite.log",
+                               f"Ran 5 tests in 1.000s\n{result}\n")
+                allowed, reasons = self.gate()
+                self.assertFalse(allowed)
+                self.assertIn("corrupt", " ".join(reasons))
+
+    def test_no_tests_ran_stays_corrupt_and_records_fail(self):
+        # An empty suite proves nothing, on purpose.
+        text = "Ran 0 tests in 0.000s\nNO TESTS RAN\n"
+        self.write_log("main_regression_suite.log", text)
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        self.assertIn("corrupt", " ".join(reasons))
+        rec = self.record(text)
+        self.assertEqual(rec["status"], "FAIL")
+
+
+class TestResultNeedsRealRanLine(RedLogCase):
+    def record(self, text):
+        path = self.write_log("main_regression_suite.log", text,
+                              offset=-600)
+        return suite_gate.record_suite_result(
+            self.run, path, 0, REPO_SUITE, now=NOW)
+
+    def test_ok_alone_is_corrupt_and_records_fail(self):
+        self.write_log("main_regression_suite.log", "OK\n")
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        joined = " ".join(reasons)
+        self.assertIn("main_regression_suite.log", joined)
+        self.assertIn("corrupt", joined)
+        rec = self.record("OK\n")
+        self.assertEqual(rec["status"], "FAIL")
+        self.assertIsNone(rec["result_line"])
+
+    def test_ran_away_then_ok_is_corrupt_and_records_fail(self):
+        text = "Ran away\nOK\n"
+        self.write_log("main_regression_suite.log", text)
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        self.assertIn("corrupt", " ".join(reasons))
+        rec = self.record(text)
+        self.assertEqual(rec["status"], "FAIL")
+        self.assertIsNone(rec["result_line"])
+
+    def test_result_before_first_ran_line_never_counts(self):
+        text = "OK\nRan 5 tests in 1.000s\n"
+        self.write_log("main_regression_suite.log", text)
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        self.assertIn("corrupt", " ".join(reasons))
+        rec = self.record(text)
+        self.assertEqual(rec["status"], "FAIL")
+        self.assertIsNone(rec["result_line"])
+
+    def test_ran_zero_tests_then_ok_is_corrupt(self):
+        # The runner prints NO TESTS RAN for an empty run, never
+        # OK, so this pairing is not a real green result.
+        self.write_log("main_regression_suite.log",
+                       "Ran 0 tests in 0.000s\nOK\n")
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        self.assertIn("corrupt", " ".join(reasons))
+
+    def test_failed_alone_still_reads_red_and_stops(self):
+        # Red needs no proven run: reading it as red can only
+        # stop booking, never open it.
+        self.write_log("main_regression_suite.log",
+                       "FAILED (failures=1)\n")
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        joined = " ".join(reasons)
+        self.assertIn("main_regression_suite.log", joined)
+        self.assertIn("later red result", joined)
+
+    def test_single_test_ran_line_then_ok_records_pass(self):
+        rec = self.record("Ran 1 test in 0.001s\nOK\n")
+        self.assertEqual(rec["status"], "PASS")
+        self.assertEqual(rec["ran_line"], "Ran 1 test in 0.001s")
+
+
 class TestMissingRecordNamesDiscoveredLog(RedLogCase):
     def test_missing_record_names_red_regression_log(self):
         os.remove(os.path.join(self.run, "suite_result.json"))
