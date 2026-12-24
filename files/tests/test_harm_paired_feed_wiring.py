@@ -241,9 +241,10 @@ class TestSettleRunWiring(unittest.TestCase):
         self.assertIs(gr["enabled"], True)
         self.assertIs(gr["shadow"], False)
         self.assertIs(gr["kill_switch"], False)
-        # Test-change-reason: strategy slips (17 Dec 2026) retired
-        # three_odds; goals-rich promotion is Goal Rush only.
-        self.assertEqual(gr["promoted_categories"], ["goal_rush"])
+        # Test-change-reason: Peter 24 Dec 2026 correction; the named
+        # goal-rich bonus applies in Three Odds, Enhanced and Goal Rush only.
+        self.assertEqual(gr["promoted_categories"],
+                         ["three_odds", "three_odds_enhanced", "goal_rush"])  # Peter 24 Dec: named-list bonus in these three slips only
 
 
 class TestNightlyHook(unittest.TestCase):

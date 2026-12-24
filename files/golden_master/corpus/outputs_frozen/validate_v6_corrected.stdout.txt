@@ -1,7 +1,7 @@
 R29 story rates: exact 0/123, fallthrough-only 0, aligned 0/123, disagrees 123, pivoted 45 (unrecorded 0), self-check agree 0/123
-R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 1, '2': 0, '3': 5, '4': 4}, resolved 5, unresolved 5, unknown country 1
-R31 top_40: 40 leg(s), priority classes {'0': 1, '1': 1, '2': 0, '3': 25, '4': 13}, resolved 15, unresolved 25, unknown country 4
-validate_board: 124 verdicts checked, 657 FAIL, 62 WARN
+R31 top_10: 10 leg(s), priority classes {'0': 0, '1': 0, '2': 10, '3': 0}, resolved 0, unresolved 10, unknown country 0
+R31 top_40: 40 leg(s), priority classes {'0': 0, '1': 0, '2': 40, '3': 0}, resolved 0, unresolved 40, unknown country 1
+validate_board: 124 verdicts checked, 657 FAIL, 33 WARN
   WARN R25 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R33 JS Talangai v Diables Noirs (sr:match:76998392): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R25 Turan Tovuz v FK Kapaz (sr:match:76420390): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
@@ -34,36 +34,7 @@ validate_board: 124 verdicts checked, 657 FAIL, 62 WARN
   WARN R24 Alvechurch v Hitchin Town (sr:match:77006592): missing bookAs fields (market_id='10', specifier=None, outcome='Home or Draw') — a missing specifier key is a failure; an empty string is valid for a line-free market
   WARN R25 Club Sando v Violette AC (sr:match:76244858): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R33 Club Sando v Violette AC (sr:match:76244858): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
-  WARN R31 top_10: league 'DFB Pokal' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_10: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_10: league '2. Division' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_10: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
-  WARN R31 top_10: league 'U21 Professional Development League' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'DFB Pokal' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league '2. Division' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
-  WARN R31 top_40: league 'U21 Professional Development League' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: ambiguous league '1st Division' with no country hint; registry must not guess, so no priority class can be proven
-  WARN R31 top_40: league 'Coppa Italia' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'KNVB beker' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   WARN R31 top_40: ambiguous league 'Premier League' with no country hint; registry must not guess, so no priority class can be proven
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: ambiguous league 'First Division' with no country hint; registry must not guess, so no priority class can be proven
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Romania Cup' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'KNVB beker' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'FIFA World Cup, Women, Qualification, UEFA' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
-  WARN R31 top_40: league 'Copa del Rey' does not resolve in the goals registry; treated as unmeasured, never as goals-rich
   FAIL R31 parity: top_10: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: clean slip ships leg failing the clean gate (negative lb_ev below -0.218, or lb_ev missing) Notts County v AFC Wimbledon (lb_ev=None, ev_value=None)
   FAIL R31 parity: top_10: coherence quarantine leg shipped Notts County v AFC Wimbledon (confidence 61.0, implied None, gap 0.0 pts)

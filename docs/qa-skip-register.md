@@ -80,6 +80,8 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_rank_key_fix.py:137 | evidence absent under {base} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:157 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:170 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_qa_gates_slice_c.py:310 | repo-root writing scope; live files layout has no app tree | qa gates test owner | 2027-01-23 | The app tree is present in the repo layout, so the writing scope check runs instead of skipping |
+| files/tests/test_qa_gates_slice_c.py:329 | repo-root writing scope; live files layout | qa gates test owner | 2027-01-23 | The writing scope plan document is present in the repo layout, so the check runs instead of skipping |
 | files/tests/test_rating_rules.py:185 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
 | files/tests/test_rating_rules.py:198 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
 | files/tests/test_story_selector.py:267 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |

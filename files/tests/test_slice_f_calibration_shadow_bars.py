@@ -160,10 +160,10 @@ class TestShadowBars(unittest.TestCase):
         self.assertEqual(harm.monitor([])["status"], "INSUFFICIENT")
         with open(os.path.join(HERE, "slips_config.json")) as fh:
             cfg = json.load(fh)["global"]["goals_rich"]
-        # Test-change-reason: strategy slips (17 Dec 2026) retired
-        # three_odds; priority-first live on Goal Rush only.
+        # Test-change-reason: Peter 24 Dec 2026 correction; named-list
+        # goal-rich bonus in Three Odds, Enhanced and Goal Rush only.
         self.assertEqual(sorted(cfg["promoted_categories"]),
-                         ["goal_rush"])
+                         ["goal_rush", "three_odds", "three_odds_enhanced"])  # Peter 24 Dec named-list slips
         self.assertFalse(cfg["kill_switch"])
 
     def test_shrink_prints_rung_and_n_and_claims_no_above_market(self):

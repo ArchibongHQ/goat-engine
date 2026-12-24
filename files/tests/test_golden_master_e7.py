@@ -173,7 +173,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v14")  # v14: 22 Dec R11 wording, see promotion_log
+        self.assertEqual(manifest["master_version"], "v15")  # v15: 24 Dec Peter goal-rich registry correction, see promotion_log
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -215,7 +215,7 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         backstop, landed 2 Dec 2026.)"""
         validate_txt = read_text(os.path.join(
             CORPUS, "outputs_frozen", "validate_v6_corrected.stdout.txt"))
-        self.assertIn("124 verdicts checked, 657 FAIL, 62 WARN", validate_txt)  # v13: 18 Dec audit R33 DC pricing, see promotion_log
+        self.assertIn("124 verdicts checked, 657 FAIL, 33 WARN", validate_txt)  # v15: neutral leagues emit no unresolved-registry warnings, see promotion_log
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
         self.assertEqual(len(fails), 657, fails)

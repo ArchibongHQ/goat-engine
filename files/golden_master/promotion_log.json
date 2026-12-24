@@ -258,5 +258,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Peter Archibong",
+  "at_utc": "2026-12-24T06:59:03.997917+00:00",
+  "from_version": "v14",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "Peter 24 Dec 2026 correction: goal-rich registry holds only the named Tier A and Tier B list plus neutral Austria Bundesliga and nonsenior Premier League 2; every other league is neutral with no demotion, so R31 priority classes are neutral and unresolved-league warnings no longer fire.",
+  "to_version": "v15",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]
