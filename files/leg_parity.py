@@ -350,7 +350,9 @@ def is_verdict_leg(leg, verdict):
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
         return False
     sourced = str(leg.get("sourced_from") or "")
-    if sourced and sourced != "family_final_selection":
+    if sourced and sourced not in (
+            "family_final_selection",
+            "slip_contract_short_refill"):
         return False
     if str(leg.get("market_id") or "") or \
             str(verdict.get("market_id") or ""):

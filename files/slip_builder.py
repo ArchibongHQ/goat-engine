@@ -7742,6 +7742,13 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                 # family alternatives without one, so refill
                 # takes verdict legs or parity-passed legs only.
                 _verdict = _verdict_by_id.get(_eid) or {}
+                # Senior slips never take women, youth or reserve
+                # fixtures; those route to NONSENIOR. The short
+                # pool ranks every lawful single, so refill must
+                # apply the seniority rule itself.
+                if str(_cand.get("level")
+                       or _verdict.get("level") or "") != "Senior":
+                    continue
                 _is_verdict_leg = (
                     str(_cand.get("market") or "")
                     == str(_verdict.get("market") or "")
