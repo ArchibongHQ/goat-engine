@@ -121,6 +121,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.expanduser("~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import booking_journal  # journal schema, leg hashes, atomic writes
+import booking_links  # validated share code and load URL
 import slip_builder
 import empty_majority_gate as _empty_gate
 import run_date as _run_date  # one calendar date from any run label
@@ -212,10 +214,9 @@ SLIPS_JSON_MD5 = "a62cfdd3655f07fd761569d894a5c951"
 # Display names come from the slips config (slip_builder.display_map);
 # no category names are hardcoded in this file.
 def atomic_write_json(path, obj):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2)
-    os.replace(tmp, path)
+    """Shared durable writer: unique staging, owner-only
+    permissions, file and folder sync (booking_journal)."""
+    return booking_journal.atomic_write_json(path, obj)
 
 
 def get_json(url, timeout=25):
@@ -1145,10 +1146,16 @@ def create_code(selections, attempts=3):
         if resp.get("bizCode") == 10000 and \
                 (resp.get("data") or {}).get("shareCode"):
             data = resp["data"]
+            try:
+                code, load_url = booking_links.validated_code_info(data)
+            except ValueError as exc:
+                raise RuntimeError(
+                    "AMBIGUITY: success response carried an "
+                    "invalid share code (%s); a code may exist "
+                    "server-side, never retried" % exc)
             return {
-                "code": data["shareCode"],
-                "loadUrl": data.get("shareURL") or
-                f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+                "code": code,
+                "loadUrl": load_url,
                 "ticket_legs": len(
                     (data.get("ticket") or {}).get("selections") or []),
                 "mint_attempts": attempt,
@@ -1165,14 +1172,13 @@ def load_journal(journal_path=None):
     try:
         with open(journal_path, encoding="utf-8") as f:
             j = json.load(f)
-        if not isinstance(j, dict) or not isinstance(j.get("slips"), dict):
-            raise ValueError("journal has wrong shape")
-        return j
+        return booking_journal.validate_journal(j)
     except Exception as e:
         print(f"FATAL: booking journal corrupt ({journal_path}): {e}")
-        print("Aborting — the journal may already hold live codes; "
-              "re-booking would mint duplicates. Re-run with --force only "
-              "to deliberately re-book every slip.")
+        print("Aborting. The journal may already hold live codes and "
+              "re-booking would mint duplicates. A corrupt journal "
+              "aborts even under --force. Repair or archive the "
+              "journal by hand, with the codes named, then rerun.")
         raise SystemExit(2)
 
 
@@ -1463,6 +1469,8 @@ def _main():
               "Overnight preserved (never_rebook); no FATAL; nothing written")
         return 0
 
+    _journal_lock = (booking_journal.acquire_journal_lock(JOURNAL)
+                     if getattr(args, "book", False) else None)
     journal = load_journal()
     # F-244: a journal-skipped slip keeps its recorded booking. The
     # journal holds code/odds only, so the legs come from the existing
@@ -1511,7 +1519,8 @@ def _main():
             return f"{disp} — Part {part}"
         return disp
 
-    def journal_code(name, code_info, n_legs, total, disp_name):
+    def journal_code(name, code_info, n_legs, total, disp_name,
+                     booked_legs=None, category=None):
         # D-77: a re-book under the canonical name drops any alias
         # entry for the same slip, so the journal never holds two keys
         # for one slip again.
@@ -1520,12 +1529,26 @@ def _main():
                     _k, internal_by_name) == _canonical_slip_key(
                     name, internal_by_name):
                 del journal["slips"][_k]
-        journal["slips"][name] = {
-            "code": code_info["code"], "loadUrl": code_info["loadUrl"],
+        entry = {
+            "code": code_info["code"],
+            "loadUrl": booking_links.load_url(
+                code_info["code"], code_info.get("loadUrl")),
             "booked": n_legs, "totalOdds": total,
-            "display_name": disp_name,
+            "display_name": disp_name, "category": category,
+            # This legacy booker does no reload verification, so
+            # the entry is honestly unverified until the API
+            # booker reload-proves it.
+            "verified": False,
+            "error": "reload verification pending",
             "booked_at_utc": datetime.now(timezone.utc).isoformat(),
         }
+        if booked_legs:
+            entry["leg_identity_hash"] = \
+                booking_journal.leg_identity_hash(
+                    booked_legs, category=category)
+            entry["leg_set_hash"] = booking_journal.leg_set_hash(
+                booked_legs, category=category)
+        journal["slips"][name] = entry
         atomic_write_json(JOURNAL, journal)
 
     def book_slip(name, legs):
@@ -1556,18 +1579,39 @@ def _main():
         # form the file was keyed under.
         _jkey, _j = _lookup_by_canonical(
             journal["slips"], name, internal_by_name)
-        if _jkey is not None and not args.force:
+        if _jkey is not None and _j.get("status") in (
+                "ambiguous", "intent", "pending"):
+            log["slips"][name] = {
+                "code": None, "requested": len(legs), "booked": 0,
+                "totalOdds": None, "booked_legs": [],
+                "unmatched": [], "verified": False,
+                "error": "%s booking entry journaled; NOT retried "
+                         "without Peter's decision"
+                         % _j.get("status")}
+            print(f"{name}: SKIPPED ({_j.get('status')} journal "
+                  "entry; not retried without Peter's decision)")
+            return
+        if _jkey is not None and not args.force and _j.get("code"):
             j = _j
             _ekey, _prev = _lookup_by_canonical(
                 _existing_slips, name, internal_by_name)
-            prev = _prev or {}
-            prev_legs = prev.get("booked_legs") or []
+            prev = _prev if isinstance(_prev, dict) else {}
+            prev_legs = prev.get("booked_legs")
+            if not isinstance(prev_legs, list):
+                prev_legs = []
             prev_unmatched = prev.get("unmatched") or []
+            _proof, _why = booking_journal.journal_skip_proof(
+                j, legs, prev_legs,
+                category=j.get("category") or name)
             if prev_legs:
-                # F-244: keep the recorded booking verbatim.
-                log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
+                # F-244 legs kept for audit, verified only on leg
+                # identity hash proof (security review high 8).
+                log["slips"][name] = {"code": j["code"],
+                                      "loadUrl": booking_links.load_url(
+                                          j["code"], j.get("loadUrl")),
                                       "requested": len(legs), "booked": j["booked"],
                                       "totalOdds": j["totalOdds"],
+                                      "verified": bool(_proof),
                                       # D-21: re-derive from the journaled
                                       # booked odds (old journals carry no
                                       # display_name) so the code still
@@ -1576,12 +1620,17 @@ def _main():
                                           name, j.get("totalOdds")),
                                       "booked_legs": prev_legs,
                                       "unmatched": prev_unmatched,
-                                      "error": None,
+                                      "error": None if _proof else _why,
                                       "note": "skipped: already journaled "
-                                              f"{j['code']} — kept"}
+                                              f"{j['code']}"
+                                              + ("; identity proof"
+                                                 if _proof else
+                                                 "; identity unproven")}
                 print(f"{name}: SKIPPED (already journaled {j['code']})")
                 return
-            log["slips"][name] = {"code": j["code"], "loadUrl": j["loadUrl"],
+            log["slips"][name] = {"code": j["code"],
+                                  "loadUrl": booking_links.load_url(
+                                      j["code"], j.get("loadUrl")),
                                   "requested": len(legs), "booked": j["booked"],
                                   "totalOdds": j["totalOdds"],
                                   # D-21: re-derive from the journaled
@@ -1592,7 +1641,8 @@ def _main():
                                       name, j.get("totalOdds")),
                                   "booked_legs": [],
                                   "unmatched": [],
-                                  "error": "skipped: already journaled"}
+                                  "verified": False,
+                                  "error": _why}
             print(f"{name}: SKIPPED (already journaled {j['code']})")
             return
         sels, unmatched, kept_legs = [], [], []
@@ -1756,6 +1806,13 @@ def _main():
         try:
             code_info, resp = create_code(sels)
         except Exception as e:
+            if str(e).startswith("AMBIGUITY"):
+                journal["slips"][name] = {
+                    "status": "ambiguous", "code": None,
+                    "booked": 0, "totalOdds": None,
+                    "requested": len(legs), "error": str(e),
+                    "verified": False}
+                atomic_write_json(JOURNAL, journal)
             log["slips"][name] = {"code": None, "requested": len(legs),
                                   "booked": len(sels), "totalOdds": None,
                                   "display_name": _display_name_for(name, None),
@@ -1786,9 +1843,16 @@ def _main():
         # still matches either form, so old internal-keyed journals
         # are skipped correctly too.
         jkey = display.get(name, name)
-        journal_code(jkey, code_info, len(sels), total, disp_name)
         _cat = ("singles_basket" if name.startswith(
             "singles_basket_") else name)
+        journal_code(
+            jkey, code_info, len(sels), total, disp_name,
+            category=_cat,
+            booked_legs=[{"eventId": s["eventId"],
+                          "bound_market": s["_market"],
+                          "bound_specifier": s["specifier"],
+                          "bound_outcome": s["_outcome"],
+                          "bound_odds": s["odds"]} for s in sels])
         _idx = _require_contract()._singles_index_of(name) \
             if _cat == "singles_basket" else None
         log["slips"][name] = {
@@ -1859,9 +1923,9 @@ def _main():
             if not cats[name]:
                 log["slips"][name] = {
                     "code": (e or {}).get("code"),
-                    "loadUrl": (e or {}).get("loadUrl") or
-                    (f"https://www.sportybet.com/ng/?shareCode="
-                     f"{e['code']}" if e and e.get("code") else None),
+                    "loadUrl": (booking_links.load_url(
+                        e["code"], e.get("loadUrl"))
+                     if e and e.get("code") else None),
                     "requested": 0, "booked": 0, "totalOdds": None,
                     "display_name": _display_name_for(name, None),
                     "booked_legs": [], "unmatched": [],
@@ -1901,8 +1965,8 @@ def _main():
                 # requested != booked and book-verify's shortfall line
                 # fails.
                 log["slips"][name] = {"code": e["code"],
-                                      "loadUrl": e.get("loadUrl") or
-                                      f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                                      "loadUrl": booking_links.load_url(
+                                          e["code"], e.get("loadUrl")),
                                       "requested": len(eb_legs),
                                       "booked": len(eb_legs),
                                       "totalOdds": e.get("combined_odds"),
@@ -1910,12 +1974,16 @@ def _main():
                                           name, e.get("combined_odds")),
                                       "booked_legs": eb_legs,
                                       "unmatched": eb_unmatched,
-                                      "error": None,
+                                      "verified": False,
+                                      "error": "early code identity "
+                                               "unproven in legacy "
+                                               "booker; reload proof "
+                                               "required",
                                       "note": "already booked by early pass — not re-booked"}
             else:
                 log["slips"][name] = {"code": e["code"],
-                                      "loadUrl": e.get("loadUrl") or
-                                      f"https://www.sportybet.com/ng/?shareCode={e['code']}",
+                                      "loadUrl": booking_links.load_url(
+                                          e["code"], e.get("loadUrl")),
                                       "requested": e.get("legs") or len(cats[name]),
                                       "booked": e.get("legs") or len(cats[name]),
                                       "totalOdds": e.get("combined_odds"),

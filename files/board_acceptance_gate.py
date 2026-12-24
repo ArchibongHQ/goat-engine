@@ -487,7 +487,7 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         board_receipts = {}
         for channel in ("telegram", "whatsapp", "main"):
             found = [r for r in sent if r.get("channel") == channel
-                     and r.get("kind") in ("board", "correction", None)]
+                     and r.get("kind") in ("board", "correction")]
             if not found:
                 fail("delivery", "no sent %s receipt" % channel)
             else:
@@ -634,6 +634,26 @@ def _load(path):
         return json.load(fh)
 
 
+def _load_delivery(path):
+    """Receipts through the strict writer schema, never raw JSON.
+
+    A planted or legacy receipts file that the writer would call
+    corrupt must fail the gate, not unlock Feeling Lucky proof.
+    Corrupt returns an empty record naming the failure, so the
+    delivered stage fails on missing receipts."""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        import delivery_receipts
+        return delivery_receipts.load_delivery_receipts(path)
+    except Exception as exc:
+        return {"schema": "delivery-receipts-v1",
+                "correction_id": None,
+                "prior_withheld_message_id": None,
+                "cancelled_codes": [], "receipts": [],
+                "corrupt": str(exc)}
+
+
 def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
                    delivery_path=None, scoring_path=None):
     date = os.path.basename(os.path.abspath(run_dir))
@@ -658,7 +678,7 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         arbiter=_load(os.path.join(run_dir, "arbiter_record.json")),
         suite=_load(os.path.join(run_dir, "suite_result.json")),
         enrichment=_load(os.path.join(run_dir, "enrichment_summary.json")),
-        delivery=_load(delivery_path or os.path.join(
+        delivery=_load_delivery(delivery_path or os.path.join(
             run_dir, "delivery_receipts.json")),
         scoring=_load(scoring_path),
         stage=stage, file_times=times, expected_head=expected_head)

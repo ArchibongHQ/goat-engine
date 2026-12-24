@@ -218,10 +218,16 @@ class AmbiguousBookingTest(unittest.TestCase):
         self.assertIsNone(entry["code"])
         self.assertTrue(BSA.journal_entry_blocks_retry(entry))
         self.assertTrue(BSA.journal_entry_blocks_retry(entry, force=True))
-        booked = {"code": "ABC123", "status": "booked"}
+        booked = {"code": "ABC123", "status": "booked",
+                  "booked": 2, "totalOdds": 3.10, "verified": True}
         self.assertTrue(BSA.journal_entry_blocks_retry(booked))
         self.assertFalse(
             BSA.journal_entry_blocks_retry(booked, force=True))
+        # Security review 24 Dec 2026: a booked claim with no leg
+        # count or total is corrupt and blocks even forced.
+        corrupt = {"code": "ABC123", "status": "booked"}
+        self.assertTrue(
+            BSA.journal_entry_blocks_retry(corrupt, force=True))
         self.assertFalse(BSA.journal_entry_blocks_retry(None, force=True))
 
     def test_no_r32_only_validator_downgrade_in_checklist(self):

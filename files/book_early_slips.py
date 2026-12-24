@@ -149,9 +149,15 @@ def post_share(payload, timeout=60):
         if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
             return None, f"E3 business failure: {json.dumps(resp)[:400]}"
         data = resp["data"]
+        try:
+            code, load_url = booking_links.validated_code_info(data)
+        except ValueError:
+            return None, ("AMBIGUITY: success response carried "
+                          "an invalid share code; a code may "
+                          "exist server-side, never retried")
         return {
-            "code": data["shareCode"],
-            "loadUrl": data.get("shareURL") or f"https://www.sportybet.com/ng/?shareCode={data['shareCode']}",
+            "code": code,
+            "loadUrl": load_url,
             "ticket_legs": len((data.get("ticket") or {}).get("selections") or []),
         }, None
     return None, f"E3 POST failed after 3 attempts on curl exit 6/7: {last_err}"
@@ -163,9 +169,7 @@ def load_journal():
     try:
         with open(JOURNAL, encoding="utf-8") as f:
             data = json.load(f)
-        if not isinstance(data, dict) or not isinstance(data.get("slips"), dict):
-            raise ValueError("journal has wrong shape")
-        return data
+        return booking_journal.validate_journal(data)
     except (OSError, ValueError) as e:
         print(f"ABORT: booking journal {JOURNAL} is corrupt/unreadable: {e}")
         print("A corrupt journal is never treated as empty — it may hold live codes.")
@@ -173,12 +177,9 @@ def load_journal():
 
 
 def journal_write(data):
-    tmp = JOURNAL + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, JOURNAL)
+    """Shared durable writer: unique staging, owner-only
+    permissions, file and folder sync (booking_journal)."""
+    booking_journal.atomic_write_json(JOURNAL, data)
 
 
 
@@ -350,6 +351,8 @@ def bind_live(leg, event_cache):
 # is in gate_modules_manifest.json, so it syncs into every run
 # folder beside this booker; if it is absent the import fails and
 # nothing books, which is the safe direction.
+import booking_journal  # noqa: E402 journal schema, hashes, atomic writes
+import booking_links  # noqa: E402 validated share code and load URL
 from suite_gate import (  # noqa: E402,F401
     SUITE_LOG_NAMES,
     SUITE_MAX_AGE,
@@ -399,6 +402,8 @@ def main():
         return 0 if suite_gate_or_stop(RUN) else 2
     slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
     cats = [(s["name"], s) for s in slips_doc["slips"]]
+    _journal_lock = (booking_journal.acquire_journal_lock(JOURNAL)
+                     if args.book else None)
     journal = load_journal()
     print(f"journal: {len(journal['slips'])} slip(s) already recorded")
     for name, _ in cats:
@@ -433,16 +438,22 @@ def main():
     for name, s in cats:
         _journaled = journal["slips"].get(name) or {}
         if name in journal["slips"] and (
-                not args.force
-                or _journaled.get("status") == "ambiguous"):
+                _journaled.get("status") in (
+                    "ambiguous", "intent", "pending")
+                or (not args.force and _journaled.get("code"))):
             # Slice C item 6: ambiguous is never retried, --force
             # included; retry needs Peter's decision.
             results[name] = {"status": (
-                "ambiguous" if _journaled.get("status") == "ambiguous"
+                _journaled.get("status")
+                if _journaled.get("status") in (
+                    "ambiguous", "intent", "pending")
                 else "skipped_journaled"),
                              "code": journal["slips"][name].get("code"),
-                             "note": ("ambiguous journal entry; not retried without Peter's decision"
-                                      if _journaled.get("status") == "ambiguous"
+                             "note": ("%s journal entry; not retried without Peter's decision"
+                                      % _journaled.get("status")
+                                      if _journaled.get("status") in (
+                                          "ambiguous", "intent",
+                                          "pending")
                                       else "already journaled; use --force to deliberately re-book")}
             booking["slips"][name] = results[name]
             continue
@@ -507,20 +518,31 @@ def main():
                                   "bound_specifier": x["specifier"],
                                   "bound_outcome_id": x["outcomeId"],
                                   "fallback": None} for x in sels]}
+        entry["category"] = name
+        entry["verified"] = False
+        entry["error"] = "reload verification pending"
+        entry["leg_identity_hash"] = \
+            booking_journal.leg_identity_hash(
+                entry["booked_legs"], category=name)
+        entry["leg_set_hash"] = booking_journal.leg_set_hash(
+            entry["booked_legs"], category=name)
         journal["slips"][name] = entry
         journal_write(journal)  # atomic, immediately after E3 success
         results[name] = entry
         booking["slips"][name] = entry
         print(f"  {name}: BOOKED {code_info['code']} ({len(sels)}/{len(s['legs'])} legs, live odds {entry['combined_odds_live']})")
 
-    with open(os.path.join(RUN, "early_codes.json"), "w") as f:
-        json.dump({"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
-                   "slips": [{"category": n, "code": r.get("code"), "status": r.get("status"),
-                              "loadUrl": r.get("loadUrl"), "legs": r.get("booked"),
-                              "combined_odds": r.get("totalOdds")}
-                             for n, r in results.items()]}, f, indent=2)
-    with open(os.path.join(RUN, "early_booking.json"), "w") as f:
-        json.dump(booking, f, indent=2)
+    booking_journal.atomic_write_json(
+        os.path.join(RUN, "early_codes.json"),
+        {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+         "slips": [{"category": n, "code": r.get("code"),
+                    "status": r.get("status"),
+                    "loadUrl": r.get("loadUrl"),
+                    "legs": r.get("booked"),
+                    "combined_odds": r.get("totalOdds")}
+                   for n, r in results.items()]})
+    booking_journal.atomic_write_json(
+        os.path.join(RUN, "early_booking.json"), booking)
     n_booked = sum(1 for r in results.values() if r.get("status") == "booked")
     print(f"booked {n_booked}/{len(cats)} slips; codes in early_codes.json, record in early_booking.json")
     return 0
