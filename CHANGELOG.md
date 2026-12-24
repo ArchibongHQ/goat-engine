@@ -8,6 +8,21 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Batch split placeholder fix, 24 Dec 2026, branch
+  fix/batch-split-placeholder-20261224. The batch split script
+  now lives in the repository as files/main_split_batches.py
+  and is named in the gate manifest, so live sync and run
+  folder sync overwrite the stale run folder copy that
+  excluded every placeholder fixture. The script reuses the
+  shared placeholder probe in board_presentation.py, the same
+  probe acquire uses, so a priced placeholder fixture with
+  bindable markets is batched for analysis like any other
+  fixture. Unpriced, unbindable, simulated, and early fixtures
+  are excluded by name, and the counts reconcile to the whole
+  fixture list. The manifest grows from 363 to 364 entries,
+  with the core list growing from 46 to 47 and the import
+  closure unchanged at 317. Booking stays held until a fresh
+  full suite passes on the final merged head.
 - Rating tripwire repin, 24 Dec 2026, branch
   fix/rating-tripwire-repin-20261224. This test only change
   repins the rating tripwire to the canonical live tree. The
