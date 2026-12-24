@@ -772,7 +772,13 @@ def build(run_dir, now=None, future_only=True, checker=None,
             _bucket_verdict(row, pick, now.timestamp()))
         prepared.append((row, event, pick))
     if not prepared:
-        raise ValueError("no future fixture with an exact GOAT pick")
+        skipped_text = "; ".join(
+            "%s %s" % (row.get("event_id"), row.get("reason"))
+            for row in skipped)
+        raise ValueError(
+            "no future fixture with an exact GOAT pick"
+            + ("; skipped: " + skipped_text if skipped_text
+               else ""))
     packet = arbiter_producers.build_bucket(
         bucket_events, bucket_verdicts, now.isoformat())
     bundle = arbiter_producers.build_live_bundle(
