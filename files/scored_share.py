@@ -14,16 +14,17 @@ only batch 6 persisted its scored-candidate list that day.
 Definitions (plain words: a "market" here is one market at one line,
 for example Over/Under at 2.5 goals — not one side of the bet):
 
-- Offered: every distinct market entry SportyBet offered for a fixture
-  the board analysed. One entry is one row in the acquired payload's
-  markets list, identified by (fixture, market name, outcome names).
-  Entries listed twice with the same name and outcomes count once.
+- Offered: every distinct active market entry SportyBet offered for
+  a fixture the board analysed. One entry is one row in the acquired
+  payload markets list, identified by fixture, effective market name,
+  canonical specifier and outcome names. Effective name uses desc
+  only when name is blank, because consecutive-goals markets carry
+  their exact name there. Exact duplicate rows count once; different
+  specifiers or blank-name desc identities never collapse.
 - Scored: an offered entry counts as scored when the engine priced at
-  least one of its outcomes — that is, at least one persisted scored
-  candidate (analysis_results/batch_N_candidates.json) names that
-  fixture, that market and one of its outcomes. Matching is by market
-  name + outcome, which is exact: on 9 Dec all 6,456 persisted
-  candidates matched an offered line, zero unmatched.
+  least one exact outcome in that entry. Matching is by fixture,
+  market name, canonical specifier and outcome. A candidate with no
+  specifier joins only when exactly one offered row matches.
 - Logged only: an offered entry with no priced outcome. Itemised by
   market name in the census, so the biggest gaps are visible.
 - Fixtures: only fixtures with a verdict in verdicts.json count. A
@@ -51,6 +52,9 @@ import json
 import os
 import gzip
 from datetime import datetime, timezone
+
+from market_manifest import canonical_specifier
+from market_register import classify_market, effective_market_name
 
 # D-20: the floor. A board below it says so plainly in its header.
 SCORED_SHARE_FLOOR = 0.95
@@ -92,9 +96,9 @@ def _offered_entries(events, verdict_ids):
     """Distinct offered market entries for the analysed fixtures.
 
     Returns (entries, fixtures_with_payload, fixtures_without_payload)
-    where entries is a dict keyed by (eventId, market name,
-    tuple(sorted outcome names)) -> market name, and the two fixture
-    lists are the verdict fixtures found / not found in the payload.
+    where entries is keyed by eventId, effective market name,
+    canonical specifier and sorted outcome names. Values carry name,
+    specifier, family and register stage.
     """
     by_id = {}
     for e in events or []:
@@ -111,18 +115,29 @@ def _offered_entries(events, verdict_ids):
         with_payload.append(eid)
         markets = (ev.get("odds") or {}).get("markets") or []
         for m in markets:
-            if not isinstance(m, dict):
+            if not isinstance(m, dict) \
+                    or m.get("status") not in (0, None):
                 continue
             outcomes = m.get("outcomes") or {}
+            if isinstance(outcomes, list):
+                outcomes = {str(row.get("desc") or row.get("name")
+                                or ""): row.get("odds")
+                            for row in outcomes
+                            if isinstance(row, dict)}
             if not isinstance(outcomes, dict) or not outcomes:
                 continue
-            key = (eid, m.get("name") or "", tuple(sorted(outcomes)))
-            entries[key] = m.get("name") or ""
+            name = effective_market_name(m)
+            specifier = canonical_specifier(m.get("specifier"))
+            cls = classify_market(name, m.get("desc") or "")
+            key = (eid, name, specifier, tuple(sorted(outcomes)))
+            entries[key] = {"market": name, "specifier": specifier,
+                            "family": cls["family"],
+                            "stage": cls["stage"]}
     return entries, with_payload, without_payload
 
 
 def _scored_lines(run_dir):
-    """Distinct priced (eventId, market name, outcome) lines.
+    """Distinct priced eventId, market, specifier, outcome lines.
 
     Read from the persisted scored-candidate lists
     (analysis_results/batch_N_candidates.json). Returns
@@ -147,13 +162,27 @@ def _scored_lines(run_dir):
         for eid, rec in items:
             if not isinstance(rec, dict):
                 continue
-            for cand in rec.get("cands") or rec.get("candidates") or []:
+            cands = rec.get("cands") or rec.get("candidates") or []
+            if not cands and rec.get("market") and rec.get("outcome"):
+                cands = [rec]
+            for cand in cands:
                 if not isinstance(cand, dict):
                     continue
-                market = cand.get("market")
+                if isinstance(cand.get("ref"), dict):
+                    merged = dict(cand["ref"])
+                    merged.update({key: value for key, value in
+                                   cand.items() if key != "ref"
+                                   and value is not None})
+                    cand = merged
+                cand_eid = cand.get("eid") or cand.get("event_id") \
+                    or cand.get("eventId") or eid
+                market = cand.get("market_name") or cand.get("market")
                 outcome = cand.get("outcome")
-                if eid and market and outcome:
-                    lines.add((eid, market, outcome))
+                if cand_eid and market and outcome:
+                    lines.add((cand_eid, market,
+                               canonical_specifier(
+                                   cand.get("specifier")),
+                               outcome))
     return lines, len(paths)
 
 
@@ -188,6 +217,9 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
         "below_floor": None,
         "scored_outcome_lines": 0,
         "total_outcome_lines": 0,
+        "ambiguous_scored_lines": 0,
+        "unmatched_scored_lines": 0,
+        "by_stage": {},
         "residue": [],
     }
     try:
@@ -217,24 +249,73 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
         else:
             scored, n_files = _scored_lines(run_dir)
         census["candidate_files"] = n_files
-        # Total outcome lines offered (each outcome is one bettable side).
-        total_outcomes = sum(len(key[2]) for key in entries)
+        total_outcomes = sum(len(key[3]) for key in entries)
         census["total_outcome_lines"] = total_outcomes
-        offered_lines = {(eid, name, outcome)
-                         for (eid, name, outcomes) in entries
-                         for outcome in outcomes}
-        census["scored_outcome_lines"] = len(scored & offered_lines)
-        # An entry is scored when at least one of its outcomes was priced.
+        offered_lines = {(eid, name, specifier, outcome)
+                         for (eid, name, specifier, outcomes)
+                         in entries for outcome in outcomes}
+        loose_lines = {}
+        for line in offered_lines:
+            loose_lines.setdefault((line[0], line[1], line[3]),
+                                   []).append(line)
+        exact_scored = set()
+        ambiguous = 0
+        unmatched = 0
+        for line in scored:
+            if len(line) == 4:
+                exact = (line[0], line[1],
+                         canonical_specifier(line[2]), line[3])
+                if exact in offered_lines:
+                    exact_scored.add(exact)
+                elif not str(line[2] or "").strip():
+                    loose = loose_lines.get(
+                        (line[0], line[1], line[3]), [])
+                    if len(loose) == 1:
+                        exact_scored.add(loose[0])
+                    elif len(loose) > 1:
+                        ambiguous += 1
+                    else:
+                        unmatched += 1
+                else:
+                    unmatched += 1
+            elif len(line) == 3:
+                loose = loose_lines.get(tuple(line), [])
+                if len(loose) == 1:
+                    exact_scored.add(loose[0])
+                elif len(loose) > 1:
+                    ambiguous += 1
+                else:
+                    unmatched += 1
+            else:
+                unmatched += 1
+        census["ambiguous_scored_lines"] = ambiguous
+        census["unmatched_scored_lines"] = unmatched
+        census["scored_outcome_lines"] = len(exact_scored)
         scored_entries = 0
         logged_only_by_name = {}
         offered_by_name = {}
-        for (eid, name, outcomes), _ in entries.items():
+        by_stage = {stage: {"offered": 0, "scored": 0,
+                            "logged_only": 0}
+                    for stage in ("selectable", "shadow",
+                                  "record_only")}
+        for (eid, name, specifier, outcomes), meta in entries.items():
             offered_by_name[name] = offered_by_name.get(name, 0) + 1
-            if any((eid, name, outcome) in scored for outcome in outcomes):
+            stage = meta.get("stage") or "record_only"
+            by_stage.setdefault(stage, {"offered": 0, "scored": 0,
+                                        "logged_only": 0})
+            by_stage[stage]["offered"] += 1
+            if any((eid, name, specifier, outcome) in exact_scored
+                   for outcome in outcomes):
                 scored_entries += 1
+                by_stage[stage]["scored"] += 1
             else:
                 logged_only_by_name[name] = \
                     logged_only_by_name.get(name, 0) + 1
+                by_stage[stage]["logged_only"] += 1
+        for row in by_stage.values():
+            row["scored_share"] = (row["scored"] / row["offered"]
+                                   if row["offered"] else None)
+        census["by_stage"] = by_stage
         census["markets_offered"] = len(entries)
         census["markets_scored"] = scored_entries
         census["markets_logged_only"] = len(entries) - scored_entries

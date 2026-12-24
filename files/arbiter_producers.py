@@ -52,6 +52,9 @@ from datetime import datetime, timezone
 import arbiter_card
 import oracle_adapter
 import oracle_bucket_stats
+from market_manifest import canonical_specifier
+from market_register import classify_market, effective_market_name
+from selector_market_mapping import stamp_exact_identity
 
 SCHEMA = "arbiter-producers-v1"
 GOAT_VERSION = "goat-verdict-producer-v1"
@@ -234,8 +237,7 @@ def _normalise_markets(event):
             invalid.append({"market_name": "", "specifier": "",
                             "reason": "market_row_not_object"})
             continue
-        name = str(market.get("name") or market.get("market_name")
-                   or market.get("market") or "").strip()
+        name = effective_market_name(market)
         specifier = market.get("specifier")
         specifier = "" if specifier is None else str(specifier).strip()
         outcomes_raw = market.get("outcomes") or {}
@@ -656,26 +658,54 @@ def verify_audit_stamp(packet, event_id, card, now_ts,
 
 def _manifest(fixture, selected_leg, priced_keys, engine_label):
     rows = []
+    priced = {(name, canonical_specifier(spec))
+              for name, spec in (priced_keys or set())}
+    selected_key = None
+    if selected_leg:
+        selected_key = (selected_leg["market_name"],
+                        canonical_specifier(
+                            selected_leg.get("specifier")))
     for market in fixture["raw_markets"]:
         key = (market["market_name"], market["specifier"])
+        canon_key = (key[0], canonical_specifier(key[1]))
         legs = [_leg(key[0], key[1], o["outcome"])
                 for o in market["outcomes"]]
-        if selected_leg and key == (selected_leg["market_name"],
-                                    selected_leg["specifier"]):
+        cls = classify_market(key[0], market.get("desc") or "")
+        if selected_key and canon_key == selected_key:
             disposition = "priced_selectable"
             reason = "%s selected this exact market from the bucket" \
                 % engine_label
-        elif all(is_banned(leg) for leg in legs):
+        elif legs and all(is_banned(leg) for leg in legs):
             disposition = "banned_direction"
-            reason = "never Under or GG-No, pivot instead"
-        elif key in priced_keys:
+            reason = ("every outcome in this market row is a banned "
+                      "direction; Both Halves Under 1.5 Yes is banned, "
+                      "No is lawful")
+        elif canon_key in priced:
             disposition = "priced_not_selected"
             reason = "%s priced this market and did not select it" \
                 % engine_label
+            if cls["stage"] == "shadow":
+                reason += ("; shadow family %s stays unselectable "
+                           "until its proof bar passes: %s"
+                           % (cls["family"], cls["reason"]))
+            elif cls["stage"] == "record_only":
+                reason += ("; record-only family %s: %s"
+                           % (cls["family"], cls["reason"]))
+        elif cls["stage"] == "record_only" \
+                and cls["family"] != "unmapped":
+            disposition = "record_only"
+            reason = "record-only family %s: %s" % (
+                cls["family"], cls["reason"])
+        elif cls["family"] == "unmapped":
+            disposition = "market_unmodeled"
+            reason = ("unmapped market name; counted and named, "
+                      "never priced or selected")
         else:
             disposition = "market_unmodeled"
-            reason = "%s did not price this market from bucket data" \
-                % engine_label
+            reason = ("%s did not price this %s family market row; "
+                      "register stage %s: %s"
+                      % (engine_label, cls["family"], cls["stage"],
+                         cls["reason"]))
         if market.get("invalid_outcomes"):
             reason += "; invalid outcomes named: %s" % ", ".join(
                 market["invalid_outcomes"][:5])
@@ -683,6 +713,10 @@ def _manifest(fixture, selected_leg, priced_keys, engine_label):
             reason += "; duplicate raw rows merged: %d" \
                 % market["duplicate_rows"]
         rows.append({"market_name": key[0], "specifier": key[1],
+                     "family": cls["family"], "stage": cls["stage"],
+                     "outcomes": len(legs),
+                     "banned_outcomes": sum(
+                         1 for leg in legs if is_banned(leg)),
                      "disposition": disposition, "reason": reason})
     return rows
 
@@ -921,6 +955,29 @@ def _resolve_goat_leg(fixture, pick):
     return next(iter(unique.values()))
 
 
+def _priced_keys_from_story_legs(fixture, legs):
+    """Exact priced market rows from GOAT story and evaluated legs.
+
+    Story legs use canonical names such as Team Over and often carry
+    no outcome field. Exact identity derivation turns each leg into
+    offered market name, specifier and outcome before resolution.
+    Unresolvable legs are skipped here because the manifest must
+    then name that market unmodeled; the selected pick path still
+    fails closed in _resolve_goat_leg.
+    """
+    keys = set()
+    for row in legs or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            priced = _resolve_goat_leg(
+                fixture, stamp_exact_identity(dict(row)))
+        except ProducerError:
+            continue
+        keys.add((priced["market_name"], priced["specifier"]))
+    return keys
+
+
 def _goat_pick_record(verdict):
     for key in ("selection", "analysis_pick", "pick"):
         if isinstance(verdict.get(key), dict) and verdict[key]:
@@ -976,7 +1033,7 @@ def produce_goat_card(packet, event_id, now_ts, verified=None):
 def _produce_goat_card(packet, event_id, now_ts, verified):
     fixture = _fixture(packet, event_id, verified)
     verdict = fixture.get("verdict") or {}
-    pick = _goat_pick_record(verdict)
+    pick = stamp_exact_identity(dict(_goat_pick_record(verdict)))
     leg = _resolve_goat_leg(fixture, pick)
     pivot_from = None
     if is_banned(leg):
@@ -1065,15 +1122,9 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         base += (" The first read was a banned direction, so it pivoted "
                  "to this offered allowed leg and the pivot is recorded.")
     rationale = " ".join([base] + rationale_parts)[:1500]
-    priced_keys = set()
-    for row in (verdict.get("legs") or []) + \
-            (verdict.get("evaluated_not_selected") or []):
-        if isinstance(row, dict):
-            try:
-                priced = _resolve_goat_leg(fixture, row)
-            except ProducerError:
-                continue
-            priced_keys.add((priced["market_name"], priced["specifier"]))
+    priced_keys = _priced_keys_from_story_legs(
+        fixture, (verdict.get("legs") or [])
+        + (verdict.get("evaluated_not_selected") or []))
     manifest = _manifest(fixture, leg, priced_keys, "GOAT")
     event_key = str(fixture["event_id"])
     evidence_ids = ["ev:%s:verdict" % event_key,

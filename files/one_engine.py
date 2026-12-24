@@ -299,6 +299,31 @@ def fit_blend_weight(scored_rows, min_n=300):
 
 
 _MANIFEST = None
+_IDENTITY = None
+
+
+def _identity_module():
+    global _IDENTITY
+    if _IDENTITY is None:
+        import importlib.util
+        here = os.path.realpath(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "selector_market_mapping.py"))
+        alias = _alias_name("selector_market_mapping", here)
+        mod = sys.modules.get(alias)
+        if mod is None or os.path.realpath(
+                getattr(mod, "__file__", "")) != here:
+            spec = importlib.util.spec_from_file_location(alias, here)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[alias] = mod
+            try:
+                spec.loader.exec_module(mod)
+            except BaseException:
+                if sys.modules.get(alias) is mod:
+                    del sys.modules[alias]
+                raise
+        _IDENTITY = mod
+    return _IDENTITY
 
 
 def _market_manifest_summary(event, verdict):
@@ -327,12 +352,16 @@ def _market_manifest_summary(event, verdict):
                         del sys.modules[alias]
                     raise
             _MANIFEST = mod
-        priced = list(verdict.get("legs") or [])
+        stamp = _identity_module().stamp_exact_identity
+        priced = [stamp(dict(leg)) for leg in
+                  (verdict.get("legs") or []) if isinstance(leg, dict)]
         if isinstance(verdict.get("selection"), dict):
-            priced.append(verdict["selection"])
+            priced.append(stamp(dict(verdict["selection"])))
+        evaluated = [stamp(dict(leg)) for leg in
+                     (verdict.get("evaluated_not_selected") or [])
+                     if isinstance(leg, dict)]
         manifest = _MANIFEST.build_manifest(
-            event, priced_legs=priced,
-            evaluated_legs=verdict.get("evaluated_not_selected"))
+            event, priced_legs=priced, evaluated_legs=evaluated)
         return _MANIFEST.manifest_summary(manifest)
     except Exception as exc:
         return _manifest_problem_summary(
