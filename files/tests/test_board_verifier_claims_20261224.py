@@ -137,6 +137,29 @@ class ThinTruthBasis(unittest.TestCase):
             slips={"categories": {}})
         self.assertIn("thin_truth_mismatch", codes(result))
 
+    def test_generic_data_score_does_not_override_published(self):
+        # The generic data_score key alone is a different score,
+        # so it sits in the legacy tier. A published score of
+        # fifty five beside a generic score of twenty five is
+        # not thin.
+        rows = [row(data_score=25.0)]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertNotIn("thin_truth_mismatch", codes(result))
+        self.assertEqual(
+            verifier.reconcile_thin(rows[0])["data_score_published"],
+            55.0)
+
+    def test_published_thin_beside_legacy_high_still_fails(self):
+        rows = [row(data_score_published=35.0,
+                    story_data_100=35.0, data_score=65.0,
+                    verdict_data_score=65.0)]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertIn("thin_truth_mismatch", codes(result))
+
 
 class BookedLegIdentity(unittest.TestCase):
     def alt_leg(self, r):
@@ -197,7 +220,127 @@ class BookedLegIdentity(unittest.TestCase):
             rows, arbiter_record=record(rows), slips=slips)
         self.assertIn("booked_leg_odds_mismatch", codes(result))
 
+    def test_alternative_leg_on_steady_5_without_source_fails(self):
+        # A self stamped alternative leg on a clean category,
+        # with no family source stamp and confidence one, is
+        # not family proof. Steady 5 books the final leg only.
+        rows = [row()]
+        forged = self.alt_leg(rows[0])
+        forged["confidence"] = 1.0
+        del forged["sourced_from"]
+        slips = {"categories": {"steady_5": {"legs": [forged]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def test_alternative_leg_without_family_source_fails(self):
+        rows = [row()]
+        forged = self.alt_leg(rows[0])
+        del forged["sourced_from"]
+        slips = {"categories": {"halves_10": {"legs": [forged]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def test_alternative_leg_slip_leg_odds_mismatch_fails(self):
+        rows = [row()]
+        forged = self.alt_leg(rows[0])
+        forged["slip_leg"] = dict(forged["slip_leg"], odds=9.99)
+        slips = {"categories": {"halves_10": {"legs": [forged]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def test_alternative_leg_confidence_out_of_range_fails(self):
+        for confidence in (-1.0, 101.0):
+            rows = [row()]
+            forged = self.alt_leg(rows[0])
+            forged["confidence"] = confidence
+            slips = {"categories": {
+                "halves_10": {"legs": [forged]}}}
+            result = verifier.verify_board(
+                rows, arbiter_record=record(rows), slips=slips)
+            self.assertIn("booked_leg_alt_proof_missing",
+                          codes(result), confidence)
+
+    def test_tier1_corners_leg_fails(self):
+        # The Tier 1 proof is the full triple: the Over/Under
+        # market, the total 1.5 specifier and the Over 1.5
+        # outcome. A corners leg at total 9.5 that happens to
+        # carry an Over 1.5 outcome is not that proof.
+        rows = [row()]
+        corners = leg(rows[0], market="Total Corners",
+                      specifier="total=9.5", outcome="Over 1.5",
+                      odds=1.21, confidence=84.9,
+                      sourced_from="tier1_calibrated_pool")
+        slips = {"categories": {"three_odds": {"legs": [corners]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def test_tier1_wrong_total_fails(self):
+        rows = [row()]
+        wrong = leg(rows[0], market="Over/Under",
+                    specifier="total=2.5", outcome="Over 1.5",
+                    odds=1.21, confidence=84.9,
+                    sourced_from="tier1_calibrated_pool")
+        slips = {"categories": {"three_odds": {"legs": [wrong]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def safety_leg(self, r, **over):
+        # A labelled Lottery booking safety leg that also
+        # passes the shared admission fence: confidence
+        # seventy beside implied sixty five, and a lower
+        # bound expected value of minus ten percent.
+        base = {"confidence": 70.0, "implied_prob": 65.0,
+                "lb_ev": -0.10,
+                "speculative_labels": ["booking_safety_only"]}
+        base.update(over)
+        return leg(r, **base)
+
     def test_lottery_booking_safety_label_passes(self):
+        rows = [row(slip_eligible=False)]
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [self.safety_leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("booked_leg_not_eligible",
+                         codes(result))
+
+    def test_lottery_safety_coherence_gap_fails(self):
+        # Confidence 96.5 beside implied 64.66 is a gap of
+        # more than twenty five points. The label alone must
+        # not carry it onto the ticket.
+        rows = [row(slip_eligible=False, confidence=96.5)]
+        safety = self.safety_leg(rows[0], confidence=96.5,
+                                 implied_prob=64.66)
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [safety]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_not_eligible", codes(result))
+
+    def test_lottery_safety_confidence_below_fifty_fails(self):
+        rows = [row(slip_eligible=False, confidence=49.9)]
+        safety = self.safety_leg(rows[0], confidence=49.9,
+                                 implied_prob=50.0)
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [safety]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_not_eligible", codes(result))
+
+    def test_lottery_safety_missing_proof_fails_closed(self):
+        # No implied probability and no lower bound recorded:
+        # the allowance fails closed instead of trusting the
+        # label.
         rows = [row(slip_eligible=False)]
         safety = leg(rows[0],
                      speculative_labels=["booking_safety_only"])
@@ -205,8 +348,7 @@ class BookedLegIdentity(unittest.TestCase):
             "lottery_ticket": {"legs": [safety]}}}
         result = verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
-        self.assertNotIn("booked_leg_not_eligible",
-                         codes(result))
+        self.assertIn("booked_leg_not_eligible", codes(result))
 
     def test_unlabelled_ineligible_lottery_leg_fails(self):
         rows = [row(slip_eligible=False)]
@@ -227,6 +369,14 @@ class BookedLegIdentity(unittest.TestCase):
 
 
 class RepetitionScope(unittest.TestCase):
+    def test_overlap_exempt_set_is_shared_definition(self):
+        # One definition, imported, so the verifier scope can
+        # never drift from the empty majority gate scope.
+        import empty_majority_gate
+        self.assertIs(verifier.OVERLAP_EXEMPT_CATEGORIES,
+                      empty_majority_gate.OVERLAP_EXEMPT_CATEGORIES)
+
+
     def test_exempt_categories_do_not_collapse_ratio(self):
         rows = [row(i) for i in range(12)]
         core = [leg(r) for r in rows[:5]]
@@ -303,6 +453,25 @@ class ProducerStamps(unittest.TestCase):
             producer_result(), [r], now=NOW)[0]
         self.assertIs(applied["thin_data"], False)
         self.assertEqual(applied["data_tier"], "full")
+
+    def test_tier_restamp_keeps_tier_without_basis(self):
+        # No score and no story basis on the row: the tier is
+        # the only evidence left, so the restamp must not
+        # erase it to match a bare thin stamp.
+        r = row(verdict="NO_BET", market=None, specifier=None,
+                outcome=None, odds=None, data_tier="thin",
+                thin_data=False,
+                eventId="sr:match:kicked-off",
+                slip_eligible=None,
+                no_bet_reason="no markets",
+                no_bet_reason_code="no_markets")
+        for key in ("data_score_published", "story_data_100",
+                    "verdict_data_score", "story_thin_data"):
+            del r[key]
+        applied = producer.apply_to_verdicts(
+            producer_result(), [r], now=NOW)[0]
+        self.assertEqual(applied["data_tier"], "thin")
+        self.assertIs(applied["thin_data"], False)
 
     def test_repository_projection_carries_leg_proof(self):
         applied = [row()]

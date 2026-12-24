@@ -1112,8 +1112,21 @@ def apply_to_verdicts(result, rows, now=None):
         # only when blank and the kicked off row had no
         # Arbiter final. The thin stamp itself is not changed
         # here; the verifier judges it against the published
-        # score.
-        if isinstance(new.get("thin_data"), bool):
+        # score. The restamp needs a score or story basis on
+        # the row. With no basis at all the recorded tier is
+        # the only evidence left, so it stands as recorded
+        # and the verifier names any mismatch instead of the
+        # producer erasing the evidence first.
+        thin_basis = (
+            isinstance(new.get("story_thin_data"), bool)
+            or any(isinstance(new.get(key), (int, float))
+                   and not isinstance(new.get(key), bool)
+                   for key in ("data_score_published",
+                               "story_data_score",
+                               "story_data_100", "data_100",
+                               "verdict_data_score",
+                               "data_score")))
+        if thin_basis and isinstance(new.get("thin_data"), bool):
             new["data_tier"] = (
                 "thin" if new["thin_data"] else "full")
         eligible = _stamp_eligibility(

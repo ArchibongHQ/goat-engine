@@ -58,6 +58,9 @@ from __future__ import annotations
 import math
 import re
 
+import leg_parity
+from empty_majority_gate import OVERLAP_EXEMPT_CATEGORIES
+
 BANNED_DASHES = ("\u2014", "\u2013")
 SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT",
              "NO_BET", "SELECTION")
@@ -73,18 +76,27 @@ CHOSEN_ENGINES = ("goat", "oracle")
 # rubrics failed forty one fixtures on 24 December 2026 whose
 # published score was forty five to sixty five.
 _SCORE_KEYS = ("data_score_published", "story_data_score",
-               "story_data_100", "data_100", "data_score")
-_LEGACY_SCORE_KEYS = ("verdict_data_score",)
-# Categories exempt from the overlap cap, Peter 23 December
-# 2026: the eight optional categories plus Lottery and Singles
-# Basket. The repetition ratio binds only the categories the
-# cap binds, or a lawful optional halves slip and the overlap
-# exempt Lottery read as a collapse. This set must match
-# empty_majority_gate.OVERLAP_EXEMPT_CATEGORIES.
-OVERLAP_EXEMPT_CATEGORIES = frozenset({
-    "three_odds_enhanced", "halves_10", "value_picks",
-    "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
-    "overnight", "lottery_ticket", "singles_basket"})
+               "story_data_100", "data_100")
+# The generic data_score key alone is a different score and
+# never derives the published score, the same rule
+# slip_contract.py applies to tiers. It sits in the legacy
+# tier beside the verdict score: read only when no
+# authoritative score exists, never lowering a published one.
+_LEGACY_SCORE_KEYS = ("verdict_data_score", "data_score")
+# Categories exempt from the overlap cap are imported above
+# from empty_majority_gate, the one shared definition: the
+# eight optional categories plus Lottery and Singles Basket.
+# The repetition ratio binds only the categories the cap
+# binds, or a lawful optional halves slip and the overlap
+# exempt Lottery read as a collapse.
+# The four family categories whose builder stamps a family
+# best line alternative leg: Goal Rush, Corners Rush 10,
+# Halves 10 and Clean Sheet. The corners display alias maps
+# to corners_10 in empty_majority_gate, so it names the same
+# category, never a fifth one.
+FAMILY_ALT_CATEGORIES = frozenset({
+    "goal_rush", "corners_10", "corners_rush_10",
+    "halves_10", "clean_sheet"})
 
 
 def _rows(data, key="verdicts"):
@@ -477,13 +489,33 @@ def verify_board(rows, arbiter_record=None, slips=None,
         # ineligible leg, or the same label on a clean slip,
         # still fails.
         labels = leg.get("speculative_labels") or []
-        lottery_safety = (
+        lottery_label = (
             name == "lottery_ticket"
             and row.get("verdict") == "SELECTION"
             and not row.get("thin_data")
             and ("booking_safety_only" in labels
                  or leg.get("lottery_booking_safety_only")
                  is True))
+        # The label alone never carries a leg. When the
+        # booking safety allowance is relied on, because the
+        # row is not stamped eligible, the leg must also pass
+        # the one shared admission definition for the Lottery
+        # ticket, judged on the row fields merged with the
+        # leg fields, leg fields winning. Missing implied
+        # probability or a missing lower bound fails closed
+        # inside that definition. A labelled leg that fails
+        # it withholds the board until the builder removes
+        # the leg and the ticket ships short.
+        lottery_safety = lottery_label
+        safety_reasons = []
+        if lottery_label and row.get("slip_eligible") is not True:
+            merged = dict(row)
+            merged.update(leg)
+            lottery_safety = leg_parity.slip_admission_ok(
+                "lottery_ticket", merged)
+            if not lottery_safety:
+                safety_reasons = leg_parity.admission_reasons(
+                    "lottery_ticket", merged)
         if (row.get("verdict") != "SELECTION"
                 or row.get("slip_eligible") is not True) \
                 and not lottery_safety:
@@ -491,8 +523,14 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  "Slip %s books %s against %s, which is not a "
                  "stamped eligible selection and carries no "
                  "lawful labelled Lottery booking safety "
-                 "stamp."
-                 % (name, row.get("home"), row.get("away")))
+                 "stamp%s."
+                 % (name, row.get("home"), row.get("away"),
+                    (". The labelled leg also fails the shared "
+                     "Lottery admission fence: %s. Remove the "
+                     "leg in the builder and ship the ticket "
+                     "short, never book it under the label."
+                     % ", ".join(safety_reasons))
+                    if safety_reasons else ""))
         # Odds equality binds the same leg identity only. A
         # category alternative leg, for example a three odds
         # Over 1.5 leg or a halves family best line beside a
@@ -524,8 +562,26 @@ def verify_board(rows, arbiter_record=None, slips=None,
         else:
             board_pick = leg.get("board_pick") or {}
             slip_leg = leg.get("slip_leg") or {}
+            # Family proof binds only the four family
+            # categories, only with the family best line
+            # source stamp, and only when the stamped slip
+            # leg odds equal the leg odds being booked. A
+            # self stamped alternative leg on a clean
+            # category, or beside a moved price, is no proof.
+            stamped_odds = slip_leg.get("odds")
+            odds_match = (
+                isinstance(stamped_odds, (int, float))
+                and not isinstance(stamped_odds, bool)
+                and isinstance(leg.get("odds"), (int, float))
+                and not isinstance(leg.get("odds"), bool)
+                and abs(float(stamped_odds)
+                        - float(leg["odds"])) <= 1e-9)
             alt_proof = (
-                leg.get("is_alt") is True
+                name in FAMILY_ALT_CATEGORIES
+                and str(leg.get("sourced_from") or "").startswith(
+                    "family_best_line:")
+                and odds_match
+                and leg.get("is_alt") is True
                 and bool(leg.get("alt_reason"))
                 and str(board_pick.get("market") or "")
                 == str(row.get("market") or "")
@@ -539,14 +595,23 @@ def verify_board(rows, arbiter_record=None, slips=None,
                 == str(leg.get("specifier") or "")
                 and str(slip_leg.get("outcome") or "")
                 == str(leg.get("outcome") or ""))
+            # Tier 1 proof is the full triple, never the
+            # outcome alone: the Over/Under market, the
+            # total 1.5 specifier and the Over 1.5 outcome.
             tier1_proof = (
                 name in ("three_odds", "three_odds_enhanced")
                 and leg.get("sourced_from")
                 == "tier1_calibrated_pool"
+                and str(leg.get("market") or "") == "Over/Under"
+                and str(leg.get("specifier") or "")
+                == "total=1.5"
                 and str(leg.get("outcome") or "") == "Over 1.5")
-            has_claim = isinstance(
-                leg.get("confidence"), (int, float)) and not \
-                isinstance(leg.get("confidence"), bool)
+            confidence = leg.get("confidence")
+            has_claim = (
+                isinstance(confidence, (int, float))
+                and not isinstance(confidence, bool)
+                and math.isfinite(float(confidence))
+                and 0.0 <= float(confidence) <= 100.0)
             if not ((alt_proof or tier1_proof) and has_claim):
                 fail("booked_leg_alt_proof_missing",
                      "Slip %s books %s %s at odds %s for %s "
