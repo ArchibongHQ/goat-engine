@@ -32,7 +32,7 @@ test('reviewer: refund from a second instance survives restart, success replay n
   const a = boot(createFileStore(path));
   const { c, raw } = await paid(a);
   const b = boot(createFileStore(path));
-  const refund = JSON.stringify({ id: 'evt_refund_1', event: 'refund.processed', data: { reference: c.reference } });
+  const refund = JSON.stringify({ id: 'evt_refund_1', event: 'refund.processed', data: { reference: c.reference, currency: 'NGN' } });
   assert.equal(b.handleWebhook(refund, sign(refund)).revoked, true);
   const again = boot(createFileStore(path));
   assert.equal(again.snapshot('u1').tier, 'free-trial');
