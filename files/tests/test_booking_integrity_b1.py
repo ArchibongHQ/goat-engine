@@ -23,7 +23,8 @@ def _stub(name, **attrs):
 
 
 _stub("market_register",
-      is_gg_no=lambda market, outcome, family=None: False)
+      is_gg_no=lambda market, outcome, family=None: False,
+      is_simulated_fixture=lambda row: False)
 _stub("reprice")
 _stub("lineup_feed")
 _stub("slip_builder",

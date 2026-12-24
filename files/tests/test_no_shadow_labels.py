@@ -48,7 +48,8 @@ class TestConfigTruth(unittest.TestCase):
         self.assertNotIn("xG 10 and NONSENIOR shadow", cfg["source"])
         gr = cfg["global"]["goals_rich"]
         self.assertIs(gr["shadow"], False)
-        self.assertEqual(gr["promoted_categories"], ["goal_rush"])
+        self.assertEqual(gr["promoted_categories"],
+                         ["three_odds", "three_odds_enhanced", "goal_rush"])  # Peter 24 Dec: named-list bonus in these three slips only
         self.assertNotIn("shadow_scored_days",
                          json.dumps(gr["promotion"]))
 
