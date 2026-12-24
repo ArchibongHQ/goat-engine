@@ -49,6 +49,8 @@ class AliasCanonicalisation(unittest.TestCase):
              ("1st Half - Home Clean Sheet", "")),
             (("Double Chance & Total", "total=1.5"),
              ("Double Chance & Over/Under 1.5", "total=1.5")),
+            (("1X2 & Over/Under", "total=3.5"),
+             ("1X2 & Over/Under 3.5", "total=3.5")),
         ]
         for wanted, reloaded in pairs:
             self.assertEqual(

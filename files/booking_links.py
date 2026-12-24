@@ -69,6 +69,8 @@ def canonical_market_name(market, specifier="", home="", away=""):
     if name.endswith(" & Total") and total:
         return name[:-len(" & Total")] + \
             " & Over/Under " + total.group(1)
+    if name.endswith(" & Over/Under") and total:
+        return name + " " + total.group(1)
     half_total = re.fullmatch(r"(1st|2nd) Half( -)? Total", name)
     if half_total:
         return "%s Half%s Over/Under" % (
