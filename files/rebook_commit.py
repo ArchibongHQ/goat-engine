@@ -378,6 +378,19 @@ def _run_checklist(run_dir, date):
     booking = os.path.join(run_dir, "booking_%s.json" % date)
     if date and os.path.exists(booking):
         cmd += ["--booking", os.path.basename(booking)]
+    # Carry forward a ship-with-fail reason already recorded
+    # for this board. The rerun refreshes proof records; it
+    # must not silently drop a disclosed non-blocking fail
+    # decision and then withhold on its own omission. The
+    # checklist still decides: blocking fails never ship.
+    try:
+        prior = _load(os.path.join(run_dir, "checklist.json"))
+        reason = ((prior.get("final_gate") or {})
+                  .get("ship_with_fail_reason"))
+    except Exception:  # noqa: BLE001 - no recorded reason
+        reason = None
+    if reason:
+        cmd += ["--ship-with-fail", str(reason)]
     return subprocess.run(cmd, capture_output=True, text=True).returncode
 
 
