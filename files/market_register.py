@@ -71,7 +71,8 @@ def is_under_direction(market, outcome, family=None):
     Over No, Or Under combos, GG-No, totals Under, low Goal
     Bounds, To Score In Both Halves No, and To Win Either
     Half No. Lawful shapes stay lawful: GG Yes, mixed half
-    GG outcomes Yes/No and No/Yes, and Goal Bounds 0-3.
+    GG outcomes Yes/No and No/Yes, Goal Bounds 0-3, and the
+    Over side of a totals market named Over or Under.
     An outcome that starts with Under is banned on any
     market, the wider slip builder fence that already stood.
     The slip builder and board presentation copies drifted
@@ -90,7 +91,15 @@ def is_under_direction(market, outcome, family=None):
         return True
     if "both halves over" in m and o == "no":
         return True
-    if "or under" in m:
+    # Or Under combos ("Home Team Or Under X.5" / Yes) win on
+    # the Under leg alone, so the market name bans them. The
+    # totals market named Over or Under is not a combo: its
+    # Over side is the lawful side and its Under side is
+    # banned by the outcome arm above. Only that exact pairing
+    # is exempt, so a combo market stays banned for every
+    # outcome, an Over outcome included.
+    if "or under" in m and not (
+            "over or under" in m and o.startswith("over")):
         return True
     if is_gg_no(market, outcome, family):
         return True
