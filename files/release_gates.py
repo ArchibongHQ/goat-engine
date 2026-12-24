@@ -47,6 +47,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import funnel_census  # conversion-health alarm, 24 Dec 2026
+import aimode_consumption_census  # backfill consumption proof, 24 Dec 2026
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.join(_HERE, "gate_config.json")
@@ -834,7 +835,7 @@ def release_gate(board, cfg=None):
         "board_content", "board_completeness", "reconciliation",
         "cutoff", "freshness", "audit_completeness",
         "zero_threshold_violating_slip_legs", "arbiter_promotion",
-        "funnel_census")}
+        "funnel_census", "aimode_consumption_census")}
     # Arbiter promotion (23 Dec 2026): finals lived in sidecars
     # while slips, report and booking read the pre-Arbiter board,
     # and the automatic pipeline body never ran the producer at
@@ -1116,6 +1117,21 @@ def release_gate(board, cfg=None):
     for entry in census["alarms"]:
         checks["funnel_census"].append(
             entry["code"] + ": " + entry["message"])
+    # AI Mode backfill consumption (24 Dec 2026, Peter rule):
+    # accepted values are used as data with no source tag and no
+    # confidence penalty downstream. Answered but never consumed,
+    # accepted but never joined, and constant consumed values are
+    # funnel defects. No backfill record means no claim and no
+    # alarm on legacy boards.
+    aimode_census = aimode_consumption_census.build_aimode_consumption_census(
+        records=board.get("aimode_consumption_records"),
+        verdicts=cards, events=board.get("events"),
+        slips=board.get("slips"),
+        summary=board.get("google_ai_mode")
+        or board.get("aimode_summary"))
+    for entry in aimode_census["alarms"]:
+        checks["aimode_consumption_census"].append(
+            entry["code"] + ": " + entry["message"])
     result_checks = {name: {"passed": not failures,
                             "failures": failures}
                      for name, failures in checks.items()}
@@ -1148,6 +1164,10 @@ def release_gate(board, cfg=None):
                 "funnel_census": census,
                 "funnel_report": funnel_census.format_funnel_census(
                     census),
+                "aimode_consumption_census": aimode_census,
+                "aimode_consumption_report":
+                    aimode_consumption_census.format_aimode_consumption_census(
+                        aimode_census),
                 "quarantined": quarantined,
                 "bind_drift_flags": drift_flags,
                 "exclusions": [f for c in result_checks.values()
