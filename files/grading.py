@@ -112,6 +112,12 @@ def _resolve_family(pick):
     fam = pick.get("market_family")
     if fam == "excluded_goals":
         return "excluded_number_of_goals"
+    if fam == "win_to_nil":
+        # Win to nil is one clean-sheet shape (D-27); the register
+        # family and the story name differ, the grading rule is the
+        # clean-sheet branch below. Without this map a win-to-nil pick
+        # resolved no grade key and raised instead of grading.
+        return "clean_sheet"
     if fam in ("halves_double_chance", "half_double_chance"):
         return "halves"
     if fam and fam != "unknown":
@@ -165,6 +171,24 @@ def market_grade_key(pick):
         if "2nd Half" in market:
             return "team_totals:sh"
         return "team_totals"
+    # All-markets pricing arms C (24 Dec 2026): half-scoped and
+    # compound variants settle on their own scoreline shape, never on
+    # the full-time branch their family name alone would select.
+    if fam == "asian_handicap" and ("1st Half" in market
+                                    or "2nd Half" in market):
+        return "asian_handicap:fh" if "1st Half" in market \
+            else "asian_handicap:sh"
+    if fam == "handicap_3way" and ("1st Half" in market
+                                   or "2nd Half" in market):
+        return "handicap_3way:fh" if "1st Half" in market \
+            else "handicap_3way:sh"
+    if fam == "btts" and market in (
+            "1st Half - GG/NG", "2nd Half - GG/NG",
+            "1st/2nd Half GG/NG", "GG/NG 2+",
+            "No Draw Both Teams To Score Y/N"):
+        return "btts:variant"
+    if "GG in Both Halves" in market:
+        return "both_halves:gg"
     if fam in ("1x2", "double_chance", "draw_no_bet", "asian_handicap",
                "totals", "asian_totals", "btts",
                "second_half_goals", "goal_bounds", "handicap_3way",
@@ -392,6 +416,37 @@ def _not_gradeable(reason):
             "profit_fraction": None, "profit_units": None, "reason": reason}
 
 
+def _half_score(mr, market):
+    """(home, away) goals in the named half, else None.
+
+    Second-half goals are full-time minus half-time. A missing or
+    corrupt half-time score returns None so the caller refuses with a
+    reason instead of grading a half market on the full-time score.
+    """
+    if mr.home_goals_ht is None or mr.away_goals_ht is None:
+        return None
+    if (mr.home_goals_ht < 0 or mr.away_goals_ht < 0
+            or mr.home_goals_ht > mr.home_goals
+            or mr.away_goals_ht > mr.away_goals):
+        return None
+    if "1st Half" in market or market.startswith("HT "):
+        return mr.home_goals_ht, mr.away_goals_ht
+    if "2nd Half" in market:
+        return (mr.home_goals - mr.home_goals_ht,
+                mr.away_goals - mr.away_goals_ht)
+    return None
+
+
+def _win_loss(won, odds):
+    word = "win" if won else "loss"
+    frac = STAKE_FRACTION[word]
+    return {"outcome": og.RESULT_LETTER[word], "outcome_word": word,
+            "profit_fraction": frac,
+            "profit_units": profit_units(frac, odds)
+            if odds is not None else None,
+            "reason": None}
+
+
 def grade_goat_pick(pick, result_row):
     """Grade one GOAT AI selection against one results.json fixture row.
 
@@ -448,6 +503,21 @@ def grade_goat_pick(pick, result_row):
         # D-12's loud failure for genuinely rule-less markets (a
         # null-family leg on any other market still resolves no key)
         # while the fallback keeps working.
+        # Handicap family labels drift by story (RESULT_HANDICAP maps
+        # to handicap_3way even for an Asian line). The specifier
+        # shape is settlement truth: hcp=x:y is three-way, hcp=<number>
+        # is Asian. Route by shape so neither label mis-grades.
+        if fam in ("asian_handicap", "handicap_3way") \
+                and "handicap" in market.lower():
+            # Historical picks may carry no specifier; the outcome
+            # label then carries the shape, (0:3) three-way against
+            # (+1.0) Asian.
+            if re.search(r"hcp=\d+\s*:\s*\d+", str(spec)) or re.search(
+                    r"\(\d+\s*:\s*\d+\)", str(outcome)):
+                fam = "handicap_3way"
+            elif re.search(r"hcp=[+-]?\d", str(spec)) or re.search(
+                    r"\([+-]\d", str(outcome)):
+                fam = "asian_handicap"
         key = market_grade_key({**pick, "market_family": fam})
         if key is None:
             _no_rule(pick, key, "market shape matches no grading rule")
@@ -479,8 +549,15 @@ def grade_goat_pick(pick, result_row):
             if not og.is_settleable_line(line):
                 return _not_gradeable(
                     f"AH line {line} is not a whole/half/quarter line -- feed bug, refusing to guess")
-            goals_for = mr.home_goals if side == "home" else mr.away_goals
-            goals_against = mr.away_goals if side == "home" else mr.home_goals
+            _score = (mr.home_goals, mr.away_goals)
+            if "1st Half" in market or "2nd Half" in market:
+                _score = _half_score(mr, market)
+                if _score is None:
+                    return _not_gradeable(
+                        "half Asian handicap needs a sound half-time "
+                        "score")
+            goals_for = _score[0] if side == "home" else _score[1]
+            goals_against = _score[1] if side == "home" else _score[0]
             word = og.grade_asian_handicap(goals_for, goals_against, line)
             if word is None:
                 return _not_gradeable(f"AH line {line} could not be graded")
@@ -546,6 +623,50 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "btts":
+            if market in ("1st Half - GG/NG", "2nd Half - GG/NG"):
+                _score = _half_score(mr, market)
+                if _score is None:
+                    return _not_gradeable(
+                        "half GG/NG needs a sound half-time score")
+                if outcome not in ("Yes", "No"):
+                    return _not_gradeable(
+                        f"unparseable half GG/NG outcome: {outcome!r}")
+                _both = _score[0] >= 1 and _score[1] >= 1
+                return _win_loss(_both if outcome == "Yes"
+                                 else not _both, odds)
+            if market == "1st/2nd Half GG/NG":
+                _h1 = _half_score(mr, "1st Half")
+                _h2 = _half_score(mr, "2nd Half")
+                if _h1 is None or _h2 is None:
+                    return _not_gradeable(
+                        "1st/2nd Half GG/NG needs a sound half-time "
+                        "score")
+                _shape = "%s/%s" % (
+                    "Yes" if _h1[0] >= 1 and _h1[1] >= 1 else "No",
+                    "Yes" if _h2[0] >= 1 and _h2[1] >= 1 else "No")
+                if outcome not in ("Yes/Yes", "Yes/No", "No/Yes",
+                                   "No/No"):
+                    return _not_gradeable(
+                        f"unparseable 1st/2nd Half GG/NG outcome: "
+                        f"{outcome!r}")
+                return _win_loss(outcome == _shape, odds)
+            if market == "GG/NG 2+":
+                # Both teams score at least twice, never plain BTTS.
+                if outcome not in ("Yes", "No"):
+                    return _not_gradeable(
+                        f"unparseable GG/NG 2+ outcome: {outcome!r}")
+                _both2 = mr.home_goals >= 2 and mr.away_goals >= 2
+                return _win_loss(_both2 if outcome == "Yes"
+                                 else not _both2, odds)
+            if market == "No Draw Both Teams To Score Y/N":
+                if outcome not in ("Yes", "No"):
+                    return _not_gradeable(
+                        f"unparseable No Draw BTTS outcome: "
+                        f"{outcome!r}")
+                _yes = (mr.home_goals >= 1 and mr.away_goals >= 1
+                        and mr.home_goals != mr.away_goals)
+                return _win_loss(_yes if outcome == "Yes"
+                                 else not _yes, odds)
             side = {"Yes": "btts_yes", "No": "btts_no"}.get(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable BTTS outcome: {outcome!r}")
@@ -703,6 +824,20 @@ def grade_goat_pick(pick, result_row):
                     f"unparseable second-half-goals outcome: {outcome!r}")
             return _grade_via_leg(
                 f"sh_{direction}{_digits_line(total)}", mr, odds, line=total)
+        if "GG in Both Halves" in market:
+            _h1 = _half_score(mr, "1st Half")
+            _h2 = _half_score(mr, "2nd Half")
+            if _h1 is None or _h2 is None:
+                return _not_gradeable(
+                    "GG in Both Halves needs a sound half-time score")
+            if outcome not in ("Yes", "No"):
+                return _not_gradeable(
+                    f"unparseable GG in Both Halves outcome: "
+                    f"{outcome!r}")
+            _yes = (_h1[0] >= 1 and _h1[1] >= 1
+                    and _h2[0] >= 1 and _h2[1] >= 1)
+            return _win_loss(_yes if outcome == "Yes" else not _yes,
+                             odds)
         if fam == "both_halves":
             total = _spec_value(spec, "total")
             if total is None:
@@ -885,8 +1020,15 @@ def grade_goat_pick(pick, result_row):
                 if hm and (int(hm.group(1)), int(hm.group(2))) != (hcp_home, hcp_away):
                     return _not_gradeable(
                         f"handicap_3way specifier {spec!r} disagrees with outcome {outcome!r}")
-            adj_home = mr.home_goals + hcp_home
-            adj_away = mr.away_goals + hcp_away
+            _score = (mr.home_goals, mr.away_goals)
+            if "1st Half" in market or "2nd Half" in market:
+                _score = _half_score(mr, market)
+                if _score is None:
+                    return _not_gradeable(
+                        "half three-way handicap needs a sound "
+                        "half-time score")
+            adj_home = _score[0] + hcp_home
+            adj_away = _score[1] + hcp_away
             won_side = ("home" if adj_home > adj_away
                         else "away" if adj_away > adj_home else "draw")
             word = "win" if won_side == side else "loss"

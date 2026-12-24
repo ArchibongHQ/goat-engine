@@ -45,6 +45,10 @@ ENGINE_MARKET_FOR_STORY = {
     "H1 Over 0.5": "1st Half - Over/Under",
     "H2 Over 0.5": "2nd Half - Total",
     "Both Halves Under 1.5 - No": "Both Halves Under X.5",
+    # The banned Yes record carries the same offered identity; without
+    # this map it read as a differently named market and the exact
+    # Both Halves Under X.5 total=1.5 Yes outcome stayed unmodeled.
+    "Both Halves Under 1.5 - Yes": "Both Halves Under X.5",
     # F-309: engine candidates carry the book name "Corners -
     # Over/Under"; mapping to "Total Corners" meant a story
     # corners-total leg could never match an engine candidate.
