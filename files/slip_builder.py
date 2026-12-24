@@ -1749,9 +1749,10 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     shadow_ranked = _goals_rich.shadow_rank(
         cat_name, ranked, penalty_fn=penalty_pts, edge_fn=_edge_of,
         weights=weights)
-    shadow_ranked = _goals_rich.apply_league_cap(
-        shadow_ranked, len(shadow_ranked),
-        max_per_league=int(g.get("max_per_league") or 2))
+    # No league cap: Peter correction 24 Dec 2026 removed
+    # the maximum two legs per league proposal detail. Goal
+    # rich priority ranks only, three lawful same-league legs
+    # may ship subject to the other gates.
     shadow_legs = take(shadow_ranked)
     promoted = _goals_rich_promoted(g, cat_name)
     shipped = shadow_legs if promoted else take(ranked)
@@ -1762,14 +1763,13 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     notes.append(
         "goals-rich %s (F-352, registry %s/%s): pool %d, bonused %d; "
         "would-be legs %s; shipped legs %s; ranking-only bonus "
-        "inside penalty tier, max %d/league relax, "
+        "inside penalty tier, no league cap, "
         "labels/probability/EV unchanged"
         % (mode, reg["version"], reg["hash"], len(ranked),
            sum(1 for v in ranked
                if _goals_rich.bonus(cat_name, v, weights=weights)),
            [v.get("eventId") for v in shadow_legs],
-           [v.get("eventId") for v in shipped],
-           int(g.get("max_per_league") or 2)))
+           [v.get("eventId") for v in shipped]))
     for v in shipped:
         line = _goals_rich.rationale_line(
             cat_name, v, bonus_applied=(mode == "promoted"))
@@ -5237,8 +5237,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                    len(_admitted)))
         ranked = _admitted
     if lawful_pool_sink is not None and cat["name"] == "three_odds":
-        # Freeze the admitted Tier 1 pool before ranking choices,
-        # league caps or allocation. The empty-majority gate
+        # Freeze the admitted Tier 1 pool before ranking choices
+        # or allocation. The empty-majority gate
         # recomputes Three Odds feasibility from this record and
         # the lawful selected-leg fallback pool, never from the
         # builder reason text.
@@ -5259,14 +5259,11 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     # demotion stays a penalty tier the bonus cannot cross.
     _gr = _goals_rich_cfg(cfg)
     if _gr is not None and ranked and cat["name"] != "three_odds_enhanced":
-        _shadow_ranked = _goals_rich.apply_league_cap(
-            _goals_rich.shadow_rank(
-                "three_odds", ranked,
-                penalty_fn=lambda r: 25.0 if r.get(
-                    "dead_rubber_demoted") else 0.0,
-                weights=_gr.get("weights") or None),
-            len(ranked),
-            max_per_league=int(_gr.get("max_per_league") or 2))
+        _shadow_ranked = _goals_rich.shadow_rank(
+            "three_odds", ranked,
+            penalty_fn=lambda r: 25.0 if r.get(
+                "dead_rubber_demoted") else 0.0,
+            weights=_gr.get("weights") or None)
         # Peter 15 Dec: measured-low leagues are excluded from
         # three_odds/goal_rush unless strong fixture evidence;
         # kept only as fill when exclusion would leave <3 legs.
@@ -5294,7 +5291,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             "goals-rich %s (F-352): pool %d, bonused %d; would-be "
             "%s legs %s; priority-first classes %s (unmeasured/"
             "measured-low fill only after priority+strong, reason "
-            "stamped per leg); max %d/league relax, "
+            "stamped per leg); no league cap, "
             "c_hat/probability/EV unchanged"
             % (_mode, len(ranked),
                sum(1 for r in ranked
@@ -5302,8 +5299,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                         weights=_gr.get("weights"))),
                cat["name"],
                [r.get("eventId") for r in _shadow_legs],
-               _prio,
-               int(_gr.get("max_per_league") or 2)))
+               _prio))
         if _mode == "promoted":
             # P0-6 harm feed: pair shipped (with goals-rich) legs
             # against the without counterfactual (same pool/gates/
@@ -8783,11 +8779,13 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["empty_reason"] = (
                 "no qualifying selections after family haircut / "
                 "raw-edge quarantine / halves guard (F-333)")
-    # Oracle odds3 bridge runs after the doctrine and
-    # direction passes, which otherwise replace its legs and
-    # drop the product below the band; overlap reserve then
-    # protects the rollover legs like any 3 odds slip.
-    _three_odds_oracle_fallback(out, ranked_eligible, cfg)
+    # Three Odds and Enhanced are Tier 1 Over 1.5 only under
+    # the Peter-approved config directive. The Oracle odds3
+    # any-market bridge added 23 Dec 2026 has no directive
+    # register approval and is not called: when the Tier 1
+    # pool cannot fill the band the slip ships empty with
+    # its reason named, never filled from other markets.
+    # The bridge function stays for audit replay only.
     apply_overlap_cap(out, cfg, eligible=ranked_eligible,
                       verdicts=verdicts)
     apply_exact_duplicate_dedup(out)
