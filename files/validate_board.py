@@ -274,8 +274,14 @@ def is_under(x):
     # even though the outcome is just "Yes" and no family/outcome arm
     # below sees it. Any market whose name contains "Or Under" counts.
     # D-51 (10 Dec 2026): disallowed until rule 17 is written down
-    # plainly — the plan's rule 17 now names these combos explicitly.
-    if "Or Under" in m:
+    # plainly, the plan's rule 17 now names these combos explicitly.
+    # The totals market named "Over or Under" is not a combo: its
+    # Over side is the lawful side, and its Under side still counts
+    # here because only the Over outcome pairing is exempt. A combo
+    # market stays banned for every outcome, an Over outcome included.
+    if "or under" in m.lower() and not (
+            "over or under" in m.lower()
+            and o.strip().lower().startswith("over")):
         return True
     # BTTS/GG direction is a family semantic, not an exact name: any
     # market whose name carries a BTTS marker ("GG/NG", "BTTS", "Both

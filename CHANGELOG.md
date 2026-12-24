@@ -23,6 +23,22 @@ Commits and prints a dry run. It never tags or publishes by itself.
   without a line still fails by name. No check, floor, or
   gate was weakened, and no existing test assertion was
   changed.
+
+- Over in Over or Under market gate fix, 24 Dec 2026, branch
+  fix/over-or-under-gate-20261224. The never Under fence
+  banned any market whose name contains the words Or Under,
+  so a lawful Over pick in a totals market named Over or
+  Under failed the board gate. The market register, the
+  board validator and the Arbiter card fence now exempt
+  only that exact pairing, the Over side of an Over or
+  Under totals market. The Under side of that market stays
+  banned, and Or Under combo markets such as Home Team Or
+  Under stay banned for every outcome, an Over outcome
+  included. The slip builder and board presentation read
+  the market register, so all five surfaces now judge the
+  same shapes the same way. No banned shape became lawful
+  and no selection or slip rule changed.
+
 - Arbiter banned direction and booking identity fix, 24 Dec
   2026, branch fix/arbiter-banned-identity-20261224. The
   24 Dec main board withheld because Dodoma FC v Young
