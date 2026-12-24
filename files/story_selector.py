@@ -1620,6 +1620,25 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # candidate probability on the record, never a selection by itself.
     _ref_avg = ((enrichment.get("livescore_prep") or {})
                 .get("referee_avg"))
+    if not (isinstance(_ref_avg, dict) and (
+            _ref_avg.get("cards_per_game") is not None or
+            _ref_avg.get("cards_avg") is not None or
+            _ref_avg.get("cards_per_match") is not None)):
+        # Backfill referee shape: average, sample and scope travel
+        # together. A four match current-season average is named
+        # as that scope and cannot satisfy the ten match rule in
+        # apply_referee_card_rate.
+        _event_referee = event.get("referee") if isinstance(
+            event.get("referee"), dict) else {}
+        if _event_referee:
+            _ref_avg = {
+                "cards_avg": _event_referee.get("cards_avg"),
+                "cards_per_match":
+                    _event_referee.get("cards_per_match"),
+                "cards_sample":
+                    _event_referee.get("cards_sample"),
+                "cards_scope": _event_referee.get("cards_scope"),
+                "source": _event_referee.get("source")}
     _cards_adj, _ref_info = apply_referee_card_rate(
         {"home": feats["counts"]["cards"]["home"],
          "away": feats["counts"]["cards"]["away"]}, _ref_avg)
@@ -1917,6 +1936,13 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["referee"] = {
         "name": _ref_name or None,
         "cards_per_match": _ref_cards,
+        "cards_sample": _num(
+            _ref_avg_row.get("n_matches")
+            or _ref_avg_row.get("cards_sample")
+            or _event_ref.get("cards_sample")),
+        "cards_scope": (_ref_avg_row.get("cards_scope")
+                        or _ref_avg_row.get("scope")
+                        or _event_ref.get("cards_scope")),
         "present": bool(_ref_name or _ref_cards is not None),
         "source": ("enrichment referee block / livescore prep join / "
                    "backfill" if (_ref_name or _ref_cards is not None)
@@ -3717,13 +3743,22 @@ def apply_referee_card_rate(counts, referee_avg):
     away = float(counts.get("away") or 0.0)
     info = {"applied": False, "status": "not publicly available",
             "cards_per_game": None, "n_matches": None,
-            "source": None, "fetched_at": None, "delta_total": 0.0}
+            "scope": None, "source": None, "fetched_at": None,
+            "delta_total": 0.0}
     row = referee_avg if isinstance(referee_avg, dict) else {}
-    cpg = _num(row.get("cards_per_game"))
-    n = _num(row.get("n_matches"))
+    cpg = _num(row.get("cards_per_game")
+               if row.get("cards_per_game") is not None else
+               row.get("cards_avg")
+               if row.get("cards_avg") is not None else
+               row.get("cards_per_match"))
+    n = _num(row.get("n_matches")
+             if row.get("n_matches") is not None else
+             row.get("cards_sample"))
+    scope = row.get("cards_scope") or row.get("scope")
     info.update({"cards_per_game": cpg,
                  "n_matches": int(n) if n is not None else None,
-                 "source": row.get("source"),
+                 "scope": scope,
+                 "source": row.get("source") or scope,
                  "fetched_at": row.get("fetched_at")})
     if cpg is None or n is None or n < 10 or not row.get("usable", n >= 10):
         info["status"] = ("weak prior only (n<10), no move"

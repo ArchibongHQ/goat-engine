@@ -2136,14 +2136,18 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         ("listed" if entry.get("home_injuries")
                          else entry["status"]),
                         "missing_usual_starters":
-                            entry.get("home_missing_usual_starters")},
+                            entry.get("home_missing_usual_starters"),
+                        "top_scorer_out":
+                            entry.get("home_top_scorer_out")},
                     "away": {
                         "players": entry.get("away_injuries") or [],
                         "status": entry.get("away_status") or
                         ("listed" if entry.get("away_injuries")
                          else entry["status"]),
                         "missing_usual_starters":
-                            entry.get("away_missing_usual_starters")},
+                            entry.get("away_missing_usual_starters"),
+                        "top_scorer_out":
+                            entry.get("away_top_scorer_out")},
                     "home_count": entry.get("home_count")
                     if entry.get("home_injuries") else None,
                     "away_count": entry.get("away_count")
@@ -2578,12 +2582,50 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "parsed": 1, "accepted": 0, "still_missing": 1,
                 "still_missing_reason":
                 "referee_not_publicly_announced"})
-        home_out = list(fixture.get("home_out") or [])
-        away_out = list(fixture.get("away_out") or [])
-        home_out += [str(x) for x in fixture.get("home_doubtful")
-                     or []]
-        away_out += [str(x) for x in fixture.get("away_doubtful")
-                     or []]
+        def _absence_names(rows):
+            if isinstance(rows, str):
+                rows = [rows]
+            names, flagged = [], []
+            for row in rows or []:
+                if isinstance(row, dict):
+                    name = row.get("name") or row.get("player")
+                    if row.get("identity_flag") or \
+                            row.get("identity_suspicious"):
+                        flagged.append(str(name))
+                        continue
+                else:
+                    name = row
+                if name:
+                    names.append(str(name))
+            return names, flagged
+        def _rows(value):
+            if isinstance(value, str):
+                return [value]
+            return list(value or [])
+        home_out, home_flagged = _absence_names(
+            _rows(fixture.get("home_out")) +
+            _rows(fixture.get("home_doubtful")))
+        away_out, away_flagged = _absence_names(
+            _rows(fixture.get("away_out")) +
+            _rows(fixture.get("away_doubtful")))
+        suspicious = {str(x) for x in _rows(
+            fixture.get("suspicious_injuries") or
+            fixture.get("quarantined_injuries") or
+            fixture.get("identity_suspicious_injuries"))}
+        quarantined_names = sorted(
+            (set(home_out) | set(away_out)) & suspicious |
+            set(home_flagged) | set(away_flagged))
+        quarantine_reason = None
+        if quarantined_names:
+            home_out = [x for x in home_out
+                        if x not in quarantined_names]
+            away_out = [x for x in away_out
+                        if x not in quarantined_names]
+            # Reason rides the one fixture record. A second
+            # record would inflate the census denominator.
+            quarantine_reason = (
+                "identity_quarantine: suspicious absence identity "
+                "not consumed: " + ", ".join(quarantined_names))
         absences = fixture.get("absences")
         none_reported = bool(
             (isinstance(absences, str) and "none" in absences.lower())
@@ -2606,14 +2648,36 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "home_status": "listed" if home_out else status,
                 "away_status": "listed" if away_out else status,
                 "home_count": len(home_out) if home_out else None,
-                "away_count": len(away_out) if away_out else None}
+                "away_count": len(away_out) if away_out else None,
+                # Names alone never prove missing usual starters.
+                # The count travels only with an explicit proof
+                # flag from structured squad data.
+                "home_missing_usual_starters":
+                    fixture.get("home_missing_usual_starters")
+                    if fixture.get(
+                        "home_missing_usual_starters_proven")
+                    else None,
+                "away_missing_usual_starters":
+                    fixture.get("away_missing_usual_starters")
+                    if fixture.get(
+                        "away_missing_usual_starters_proven")
+                    else None,
+                "home_top_scorer_out":
+                    fixture.get("home_top_scorer_out")
+                    if fixture.get("home_top_scorer_out_proven")
+                    else None,
+                "away_top_scorer_out":
+                    fixture.get("away_top_scorer_out")
+                    if fixture.get("away_top_scorer_out_proven")
+                    else None}
         records.append({
             "field": "injuries", "eventId": eid, "unit_id": eid,
             "gap_before": 1, "queried": 1, "answered": 1, "parsed": 1,
             "accepted": 1 if status != "unknown" else 0,
             "still_missing": 0 if status != "unknown" else 1,
-            "still_missing_reason": None if status != "unknown"
-            else "injuries_unknown_not_none_reported",
+            "still_missing_reason": quarantine_reason or (
+                None if status != "unknown"
+                else "injuries_unknown_not_none_reported"),
             "value": status if status != "unknown" else None})
     write_json_atomic(ref_path, {"date": date, "source": SOURCE_SHARED,
                                  "generatedAt": utc_now_iso(),
