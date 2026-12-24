@@ -76,10 +76,7 @@ def _booking_entries(booking_doc):
 
 
 def _category(name, entry):
-    category = str((entry or {}).get("category") or "").strip()
-    if category:
-        return category
-    return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
+    return empty_majority_gate.canonical_category(name, entry)
 
 
 def _legs(entry):
@@ -168,9 +165,15 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
     for name, entry in _booking_entries(booking_doc):
         category = _category(name, entry)
         legs = _legs(entry)
-        coded = bool(entry.get("code")) and bool(legs) and \
-            entry.get("verified") is not False and \
-            not entry.get("error")
+        coded = (bool(entry.get("code")) and bool(legs)
+                 and entry.get("verified") is True
+                 and not entry.get("error")
+                 and empty_majority_gate.booking_entry_verified(entry))
+        if entry.get("code") and legs and not coded:
+            failures.append(
+                "%s has an unverified booking code; reload did "
+                "not prove the booked legs, so it does not count "
+                "as coded or covered" % category)
         coded_entries += 1 if coded else 0
         slot = by_category.setdefault(
             category, {"coded": False, "entries": []})
@@ -312,7 +315,8 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
                 % (category, entry.get("code"), reload_legs, booked))
 
     for name, entry in _booking_entries(booking_doc):
-        if not entry.get("code") or not _legs(entry):
+        if not entry.get("code") or not _legs(entry) or not \
+                empty_majority_gate.booking_entry_verified(entry):
             continue
         category = _category(name, entry)
         total = entry.get("totalOdds")

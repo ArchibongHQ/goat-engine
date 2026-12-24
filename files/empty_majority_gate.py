@@ -84,6 +84,17 @@ DISPLAY_ALIASES = {
     "non_under_three": "non_under_three",
     "verified_three": "verified_three",
     "plus_line_away_five": "plus_line_away_five",
+    "lottery_ticket": "lottery_ticket",
+    "steady_5": "steady_5", "bold_10": "bold_10",
+    "bold_20": "bold_20", "long_50": "long_50",
+    "long_100": "long_100", "long_100_plus": "long_100",
+    "banker_treble": "banker_treble",
+    "single_pick": "single_pick",
+    "singles_basket": "singles_basket",
+    "goal_rush": "goal_rush", "halves_10": "halves_10",
+    "value_picks": "value_picks", "clean_sheet": "clean_sheet",
+    "xg_10": "xg_10", "nonsenior": "nonsenior",
+    "overnight": "overnight",
 }
 # Legacy rerun categories are historical records, not daily
 # board categories. They stay readable in partial old files and
@@ -158,11 +169,44 @@ def _category(row):
             str((row or {}).get("name") or "").lower()).strip("_")
     else:
         category = re.sub(r"[^a-z0-9]+", "_", category.lower()).strip("_")
+    # Achieved-odds display names and separate-code indexes are
+    # presentation, not new categories. Strip only those exact
+    # suffix shapes; plain numeric category names stay intact.
+    category = re.sub(
+        r"_achieved_[0-9]+(?:_[0-9]+)?_odds$", "", category)
+    category = re.sub(
+        r"^singles_basket_separate_codes_\d+$",
+        "singles_basket", category)
     category = DISPLAY_ALIASES.get(category, category)
     category = re.sub(r"_part\d+$", "", category)
     if re.fullmatch(r"singles_basket_\d+", category):
         category = "singles_basket"
     return category
+
+
+def canonical_category(name, entry=None):
+    """One category identity for slips, booking and postbooking."""
+    row = dict(entry or {})
+    if not row.get("category"):
+        row["name"] = name
+    return _category(row)
+
+
+def booking_entry_verified(entry):
+    """A minted code counts only when reload did not fail.
+
+    Historical entries without a verified field stay readable.
+    An explicit verified false, reload mismatch, unproven alias
+    or trimmed reload never counts as coded, even when booked
+    legs are recorded as evidence.
+    """
+    entry = entry or {}
+    if entry.get("verified") is False:
+        return False
+    error = str(entry.get("error") or "").lower()
+    return not any(marker in error for marker in (
+        "reload mismatch", "alias unproven", "still trimmed",
+        "trimmed on reload"))
 
 
 def _legs(row):
@@ -402,7 +446,8 @@ def _booking_coded(booking_doc):
         if total is None:
             total = _num(entry.get("total_odds"))
         target = TARGET_ODDS.get(category)
-        is_coded = bool(entry.get("code")) and bool(legs)
+        is_coded = (bool(entry.get("code")) and bool(legs)
+                    and booking_entry_verified(entry))
         if is_coded and target and total is not None \
                 and total < target / 2.0:
             is_coded = False

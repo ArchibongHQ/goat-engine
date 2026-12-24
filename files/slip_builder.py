@@ -7686,6 +7686,45 @@ def _three_odds_fallback_pool(ranked_eligible, cfg):
     return pool
 
 
+def _oracle_bridge_leg_key(leg):
+    """Exact identity of one Oracle odds3 bridge leg.
+
+    Later overlap, dedup, contract and fence passes may replace
+    the stamped copy with an unstamped verdict copy of the same
+    selection. The key lets final composition restore the stamp
+    only for that exact fixture, market, specifier and outcome.
+    A replacement leg never inherits bridge authority.
+    """
+    leg = leg or {}
+    book = leg.get("bookAs") if isinstance(leg.get("bookAs"), dict) else {}
+    # Market id is never identity. SportyBet reassigns it.
+    return [
+        str(leg.get("eventId") or ""),
+        str(leg.get("market") or book.get("market")
+            or book.get("market_name") or ""),
+        str(leg.get("specifier") or book.get("specifier") or ""),
+        str(leg.get("outcome") or book.get("outcome")
+            or book.get("selection_desc") or ""),
+    ]
+
+
+def _restamp_oracle_bridge_legs(built):
+    """Restore bridge stamps lost by later rebuild passes."""
+    for name in ("three_odds", "three_odds_enhanced"):
+        info = (built or {}).get(name) or {}
+        keys = {tuple(key) for key in
+                info.get("oracle_bridge_leg_keys") or []
+                if isinstance(key, (list, tuple))}
+        if not keys:
+            continue
+        stamped = False
+        for leg in info.get("legs") or []:
+            if tuple(_oracle_bridge_leg_key(leg)) in keys:
+                leg["sourced_from"] = "oracle_odds3_bridge"
+                stamped = True
+        info["oracle_bridge"] = stamped
+
+
 def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
     """Oracle odds3 bridge when the Tier 1 pool cannot fill 3 odds.
 
@@ -7783,6 +7822,8 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
             dict(leg, sourced_from="oracle_odds3_bridge")
             for leg in legs]
         target_info["oracle_bridge"] = True
+        target_info["oracle_bridge_leg_keys"] = [
+            _oracle_bridge_leg_key(leg) for leg in legs]
         target_info["combined_odds"] = prod
         target_info["shortfall"] = None
         target_info["empty_reason"] = None
@@ -8907,6 +8948,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 "mint a misleading code, never padded"
                 % (_achieved, len(_legs), _target))
             _info["shortfall"] = _info["empty_reason"]
+    _restamp_oracle_bridge_legs(out)
     _complete_fixture_coverage(out, verdicts, eligible,
                                ineligible, cfg,
                                regen_time=regen_time)
@@ -9214,6 +9256,10 @@ def slips_document(built, display=None):
             "empty_reason": info.get("empty_reason"),
             "pool_counts": info.get("pool_counts"),
             "qualified": info.get("qualified"),
+            "oracle_bridge": bool(info.get("oracle_bridge")),
+            "oracle_bridge_leg_keys":
+                info.get("oracle_bridge_leg_keys") or [],
+            "fixture_coverage": info.get("fixture_coverage"),
             "shortfall": info.get("shortfall"),
             "honesty": info.get("honesty"),
             "joint_rates": info.get("joint_rates"),

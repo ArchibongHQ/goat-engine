@@ -20,6 +20,55 @@ BOOKMAKER = "SportyBet"
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
+def canonical_market_name(market, specifier="", home="", away=""):
+    """One identity for proven SportyBet market display aliases.
+
+    Booking identity remains market name, specifier and outcome.
+    SportyBet reload names the same market differently from the
+    listing name for a small proven set. Canonicalising only
+    those aliases prevents a true reload reading as trimmed and
+    minting a duplicate code, while specifier and outcome must
+    still match exactly. Each rule is a name shape proven in
+    booking logs, never a fixture.
+    """
+    name = " ".join(str(market or "").split())
+    spec = str(specifier or "")
+    if name == "Excluded Goals":
+        return "Excluded Number of Goals"
+    if name in ("Handicap", "Asian Handicap") or re.fullmatch(
+            r"(?:Asian )?Handicap [+-]?\d+(?:[.:]\d+)?", name):
+        return "Asian Handicap"
+    clean_sheet = re.fullmatch(
+        r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
+    if clean_sheet:
+        return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
+    half_clean_sheet = re.fullmatch(
+        r"((?:1st|2nd) Half - )?(Home|Away)(?: Team)? Clean Sheet",
+        name)
+    if half_clean_sheet:
+        return "%s%s Team Clean Sheet" % (
+            half_clean_sheet.group(1) or "",
+            half_clean_sheet.group(2))
+    total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
+    if name.endswith(" & Total") and total:
+        return name[:-len(" & Total")] + \
+            " & Over/Under " + total.group(1)
+    half_total = re.fullmatch(r"(1st|2nd) Half( -)? Total", name)
+    if half_total:
+        return "%s Half%s Over/Under" % (
+            half_total.group(1), half_total.group(2) or "")
+    if name in ("Home O/U", "Away O/U"):
+        return name.replace("O/U", "Over/Under")
+    for side, team in (("Home", home), ("Away", away)):
+        if team and name == "%s Over/Under" % str(team).strip():
+            return "%s Over/Under" % side
+    if "X.5" in name:
+        total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
+        if total:
+            name = name.replace("X.5", total.group(1))
+    return name
+
+
 def split_codes(code):
     """Booked codes from a codes.json value (comma-joined parts)."""
     if not isinstance(code, str):

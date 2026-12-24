@@ -126,6 +126,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
+import booking_links  # shared proven market aliases
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -1521,21 +1522,7 @@ def booked_leg_records(chunk):
     Lottery ticket as zero legs and recomputed odds 1.0 on
     24 Dec 2026. The audit trail rides every coded entry.
     """
-    return [{"eventId": s["eventId"], "match": s["_match"],
-             "bound_market": s["_market"],
-             "bound_market_id": s["_market_id"],
-             "bound_specifier": s["specifier"],
-             "bound_outcome": s["_outcome"],
-             "bound_outcome_id": s["outcomeId"],
-             "bound_odds": s["odds"],
-             "analysed_odds": s["_analysed_odds"],
-             "confidence": s.get("_confidence"),
-             "drift_flag": s.get("_drift_flag"),
-             "kickoff_wat": s.get("_kickoff_wat"),
-             "kickoff_minutes_from_booking":
-                 s.get("_minutes_to_kickoff"),
-             "market_family": s.get("_market_family")}
-            for s in chunk]
+    return [booked_leg_record(s) for s in chunk or []]
 
 def exact_legs_for(category, cfg):
     """Fixed leg count for a category, or None.
@@ -2421,10 +2408,30 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         "_minutes_to_kickoff": audit.get("minutes_to_kickoff"),
         "_kickoff_buffer_min": audit.get("kickoff_buffer_min"),
         "_match_status": audit.get("match_status"),
+        # Slip definition and support labels are part of the
+        # booked leg identity for checklist and postbooking.
+        # Dropping them here made a lawful Oracle odds3 bridge
+        # leg read as an unmarked any-market leg after booking.
+        "sourced_from": leg.get("sourced_from"),
+        "gate_labels": list(leg.get("gate_labels") or []),
+        "home": leg.get("home"), "away": leg.get("away"),
     }
     if reprice_record is not None:
         selection["_reprice"] = reprice_record
     return selection, None, audit
+
+
+def _booked_leg_records(chunk):
+    """Complete booked-leg evidence for verified and unverified codes.
+
+    A code with a total but no booked legs cannot be judged by
+    slip merge, book verify or postbooking coverage. On 24 Dec
+    2026 the Lottery reload mismatch branch recorded exactly
+    that empty shape. Every coded branch now records the same
+    bound identity and support labels. A source stamp is
+    evidence only. It never widens a slip definition.
+    """
+    return [booked_leg_record(s) for s in chunk or []]
 
 
 def create_code(selections, attempts=3):
@@ -2546,67 +2553,13 @@ def _share_legs_and_total(resp):
 
 
 def _canonical_market_name(market, specifier="", home="", away=""):
-    """One identity for proven SportyBet market display aliases.
+    """Delegate to the one proven alias table in booking_links.
 
-    Booking identity remains market name, specifier and outcome.
-    SportyBet reload names the same market differently from the
-    listing name for a small proven set. Canonicalising only
-    those aliases prevents a true reload reading as trimmed and
-    minting a duplicate code, while specifier and outcome must
-    still match exactly. Pairs proven in the 24 Dec 2026 booking
-    log: Handicap and Asian Handicap with its line suffix, half
-    Total and half Over/Under, Excluded Goals and Excluded Number
-    of Goals, Home or Away O/U and the named team Over/Under, and
-    an X.5 placeholder market and its specifier line. The later
-    24 Dec 2026 alignment booking proved three more shapes in
-    the same class: Asian Handicap against Handicap with a
-    colon line suffix such as 0:2, Home or Away Or Any Clean
-    Sheet against the same name with Team inserted, and a
-    compound market ending in Total against the same compound
-    ending in Over/Under with its line. Each rule is a name
-    shape, never a fixture, and specifier and outcome still
-    must match exactly before a reload can verify.
+    Reload verification and the final checklist must judge the
+    same market identity. Two copies drifted on 24 Dec 2026.
     """
-    name = " ".join(str(market or "").split())
-    spec = str(specifier or "")
-    if name == "Excluded Goals":
-        return "Excluded Number of Goals"
-    if name in ("Handicap", "Asian Handicap") or re.fullmatch(
-            r"(?:Asian )?Handicap [+-]?\d+(?:[.:]\d+)?", name):
-        return "Asian Handicap"
-    clean_sheet = re.fullmatch(
-        r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
-    if clean_sheet:
-        return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
-    # 24 Dec 2026 final booking: the listing name "2nd Half -
-    # Away Clean Sheet" reloads as "2nd Half - Away Team Clean
-    # Sheet". Same Team-insertion shape, half prefix kept.
-    half_clean_sheet = re.fullmatch(
-        r"((?:1st|2nd) Half - )?(Home|Away)(?: Team)? Clean Sheet",
-        name)
-    if half_clean_sheet:
-        return "%s%s Team Clean Sheet" % (
-            half_clean_sheet.group(1) or "",
-            half_clean_sheet.group(2))
-    total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
-    if name.endswith(" & Total") and total:
-        return name[:-len(" & Total")] + \
-            " & Over/Under " + total.group(1)
-    half_total = re.fullmatch(r"(1st|2nd) Half( -)? Total", name)
-    if half_total:
-        return "%s Half%s Over/Under" % (
-            half_total.group(1), half_total.group(2) or "")
-    if name in ("Home O/U", "Away O/U"):
-        return name.replace("O/U", "Over/Under")
-    for side, team in (("Home", home), ("Away", away)):
-        if team and name == "%s Over/Under" % str(team).strip():
-            return "%s Over/Under" % side
-    if "X.5" in name:
-        total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
-        if total:
-            name = name.replace("X.5", total.group(1))
-    return name
-
+    return booking_links.canonical_market_name(
+        market, specifier=specifier, home=home, away=away)
 
 def _canonical_specifier(specifier):
     """One identity for equivalent specifier spellings.
@@ -2875,6 +2828,7 @@ def booked_leg_record(sel):
     of trimmed, so every minted entry carries the same record.
     """
     return {"eventId": sel["eventId"], "match": sel["_match"],
+            "home": sel.get("home"), "away": sel.get("away"),
             "bound_market": sel["_market"],
             "bound_market_id": sel["_market_id"],
             "bound_specifier": sel.get("specifier"),
@@ -2888,6 +2842,8 @@ def booked_leg_record(sel):
             "kickoff_minutes_from_booking":
                 sel.get("_minutes_to_kickoff"),
             "market_family": sel.get("_market_family"),
+            "sourced_from": sel.get("sourced_from"),
+            "gate_labels": list(sel.get("gate_labels") or []),
             "reprice": sel.get("_reprice")}
 
 
@@ -4806,15 +4762,15 @@ def main():
                     # is proven and canonicalised.
                     log["slips"][part_name] = {
                         "code": code_info["code"],
-                        "requested": _requested, "booked": len(chunk),
-                        "totalOdds": total, "unmatched": unmatched,
                         "loadUrl": code_info.get("loadUrl"),
-                        "category": _internal_name_for(
-                            name, internal_by_name),
-                        "display_name": _display_name_for(
-                            name, total, cfg, internal_by_name),
-                        "booked_legs": [booked_leg_record(sel)
-                                        for sel in chunk],
+                        "ticket_legs": code_info.get("ticket_legs"),
+                        "requested": _requested, "booked": len(chunk),
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                         "backfill_added": [
                             backfill_leg_record(l) for l in
                             _backfill_added],
@@ -4844,15 +4800,15 @@ def main():
                     except Exception as e:
                         log["slips"][part_name] = {
                             "code": code_info["code"],
-                            "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total, "unmatched": unmatched,
                             "loadUrl": code_info.get("loadUrl"),
-                            "category": _internal_name_for(
-                                name, internal_by_name),
-                            "display_name": _display_name_for(
-                                name, total, cfg, internal_by_name),
-                            "booked_legs": [booked_leg_record(sel)
-                                            for sel in chunk],
+                            "ticket_legs": code_info.get("ticket_legs"),
+                            "requested": _requested, "booked": len(chunk),
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4873,15 +4829,15 @@ def main():
                     if code_info2 is None:
                         log["slips"][part_name] = {
                             "code": code_info["code"],
-                            "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total, "unmatched": unmatched,
                             "loadUrl": code_info.get("loadUrl"),
-                            "category": _internal_name_for(
-                                name, internal_by_name),
-                            "display_name": _display_name_for(
-                                name, total, cfg, internal_by_name),
-                            "booked_legs": [booked_leg_record(sel)
-                                            for sel in chunk],
+                            "ticket_legs": code_info.get("ticket_legs"),
+                            "requested": _requested, "booked": len(chunk),
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4911,15 +4867,15 @@ def main():
                     if not ok2:
                         log["slips"][part_name] = {
                             "code": code_info2["code"],
-                            "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total2, "unmatched": unmatched,
                             "loadUrl": code_info2.get("loadUrl"),
-                            "category": _internal_name_for(
-                                name, internal_by_name),
-                            "display_name": _display_name_for(
-                                name, total2, cfg, internal_by_name),
-                            "booked_legs": [booked_leg_record(sel)
-                                            for sel in chunk],
+                            "ticket_legs": code_info2.get("ticket_legs"),
+                            "requested": _requested, "booked": len(chunk),
+"totalOdds": total2, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total2, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4948,8 +4904,7 @@ def main():
                     "requested": _requested, "booked": len(chunk),
                     "ticket_legs": code_info["ticket_legs"],
                     "totalOdds": total,
-                    "booked_legs": [booked_leg_record(sel)
-                                    for sel in chunk],
+                    "booked_legs": _booked_leg_records(chunk),
                     "unmatched": unmatched,
                     "backfill_added": [backfill_leg_record(l) for l in
                                        _backfill_added],
