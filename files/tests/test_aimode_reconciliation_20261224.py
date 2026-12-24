@@ -121,8 +121,12 @@ class EvidenceGateTest(unittest.TestCase):
             row = out["events"][0]
             self.assertEqual(row["referee"]["name"], "Ref One")
             self.assertIn("injuries", row)
-            self.assertEqual(out["summary"]["consumed"]["referee"], 1)
-            self.assertEqual(out["summary"]["consumed"]["injuries"], 1)
+            # Landed is joined. Reader-proven consumed needs a
+            # verdict stamp, which the stage cannot have yet.
+            self.assertEqual(out["summary"]["joined"]["referee"], 1)
+            self.assertEqual(out["summary"]["joined"]["injuries"], 1)
+            self.assertEqual(out["summary"]["consumed"]["referee"], 0)
+            self.assertEqual(out["summary"]["consumed"]["injuries"], 0)
 
     def test_valid_xg_consumed_generic_and_identity_quarantined(self):
         payload = {"answered_wat": DATE, "fixtures": [{
@@ -182,6 +186,157 @@ class EvidenceGateTest(unittest.TestCase):
                                       "xg": {"teams": 2, "consumed": 2}})
         self.assertEqual(result["alarms"], [])
         self.assertEqual(len(result["fields"]), 2)
+
+
+class EvidenceMergeConflictTest(unittest.TestCase):
+    """8928 merge: found evidence is never silently erased.
+
+    Found against none-reported, and same-referee average or
+    sample disagreement, quarantine both answers by name. An
+    empty side of a found row never erases the other answer's
+    named detail.
+    """
+
+    def collect(self, referee_entry, injuries_entry, answer,
+                stale_store=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            aimode = Path(tmp) / "google_ai_mode" / "aimode"
+            aimode.mkdir(parents=True)
+            for name, entry in (("referee", referee_entry),
+                                ("injuries", injuries_entry)):
+                if entry is not None:
+                    (aimode / ("%s_%s.json" % (name, DATE))).write_text(
+                        json.dumps({"entries": [entry]}))
+            if stale_store:
+                store = (Path(tmp) / "google_ai_mode" /
+                         "oracle-store")
+                store.mkdir(parents=True)
+                (store / "injuries.json").write_text(json.dumps(
+                    {"injuries": [{
+                        "home": "Alpha FC", "away": "Beta FC",
+                        "fixture_id": "sr:match:1",
+                        "home_injuries": [{"name": "Jane Doe"}],
+                        "away_injuries": [], "home_count": 1,
+                        "away_count": 0, "home_status": "listed",
+                        "away_status": "none_reported",
+                        "source": "x", "fetchedAt": "x",
+                        "evidence": "x"}]}))
+            gam.collect_referee_injuries(
+                [event()], DATE, tmp, lambda q: answer, sleep_s=0)
+            out = {}
+            for name in ("referee", "injuries"):
+                rows = json.loads(
+                    (aimode / ("%s_%s.json" % (name, DATE)))
+                    .read_text())["entries"]
+                out[name] = rows[0] if rows else {}
+            store = (Path(tmp) / "google_ai_mode" / "oracle-store" /
+                     "injuries.json")
+            out["store_injuries"] = (
+                json.loads(store.read_text()).get("injuries")
+                if store.exists() else [])
+            return out
+
+    def test_found_vs_none_reported_quarantines_both_named(self):
+        out = self.collect(
+            {"eventId": "sr:match:1", "status": "found",
+             "referee": "Ref One", "cards_avg": 4.0,
+             "cards_sample": 20},
+            {"eventId": "sr:match:1", "status": "found",
+             "home_injuries": [{"name": "Jane Doe"}],
+             "away_injuries": []},
+            "Referee: not publicly announced.\nAlpha FC:\n"
+            "No injuries reported.\nBeta FC:\n"
+            "No injuries reported.")
+        # Referee audit is unknown, so found evidence stands.
+        self.assertEqual(out["referee"]["referee"], "Ref One")
+        inj = out["injuries"]
+        self.assertEqual(inj["status"], "quarantined")
+        self.assertIn("conflicting_injuries_found_vs_none_reported",
+                      inj["quarantine_reasons"][0])
+        self.assertEqual(
+            inj["conflict"]["existing"]["home_injuries"][0]["name"],
+            "Jane Doe")
+        self.assertEqual(inj["conflict"]["new"]["status"],
+                         "none_reported")
+        # Reverse: evidence none-reported, collector found names.
+        out = self.collect(
+            None,
+            {"eventId": "sr:match:1", "status": "none_reported",
+             "home_injuries": [], "away_injuries": []},
+            "Alpha FC:\n- Jane Doe - injured (ruled out)\n"
+            "Beta FC:\nNo injuries reported.", stale_store=True)
+        self.assertEqual(out["injuries"]["status"], "quarantined")
+        self.assertIn("found_vs_none_reported",
+                      out["injuries"]["quarantine_reasons"][0])
+        # Quarantined conflict never enters the consumer store.
+        self.assertEqual(out["store_injuries"], [])
+
+    def test_empty_side_found_never_erases_named_detail(self):
+        out = self.collect(
+            {"eventId": "sr:match:1", "status": "found",
+             "referee": "", "cards_avg": 9.0},
+            {"eventId": "sr:match:1", "status": "found",
+             "home_injuries": [{"name": "Jane Doe"}],
+             "away_injuries": []},
+            "Referee: Ref Two. He averages 4.0 yellow cards "
+            "per match.\nAlpha FC:\nNo injuries reported.\n"
+            "Beta FC:\n- John Roe - injured (ruled out)")
+        # Empty-name found row does not erase or poison the
+        # named collector referee, average included.
+        self.assertEqual(out["referee"]["referee"], "Ref Two")
+        self.assertEqual(out["referee"]["avgYellowCards"], 4.0)
+        inj = out["injuries"]
+        self.assertEqual(inj["status"], "found")
+        self.assertEqual(inj["home_injuries"][0]["name"], "Jane Doe")
+        self.assertEqual(inj["away_injuries"][0]["name"], "John Roe")
+
+    def test_same_referee_average_or_sample_conflict_quarantines(self):
+        out = self.collect(
+            {"eventId": "sr:match:1", "status": "found",
+             "referee": "Ref One", "cards_avg": 4.0,
+             "cards_sample": 20},
+            None,
+            "Referee: Ref One. He averages 3.0 yellow cards "
+            "per match.\nAlpha FC:\nNo injuries reported.\n"
+            "Beta FC:\nNo injuries reported.")
+        ref = out["referee"]
+        self.assertEqual(ref["status"], "quarantined")
+        self.assertIn("conflicting_referee_answers",
+                      ref["quarantine_reasons"][0])
+        self.assertEqual(ref["conflict"]["existing"]["cards_avg"], 4.0)
+        self.assertEqual(ref["conflict"]["new"]["avgYellowCards"], 3.0)
+
+
+    def test_top_scorer_only_found_vs_none_quarantines(self):
+        out = self.collect(
+            None,
+            {"eventId": "sr:match:1", "status": "found",
+             "home_injuries": [], "away_injuries": [],
+             "home_top_scorer_out": True},
+            "Alpha FC:\nNo injuries reported.\n"
+            "Beta FC:\nNo injuries reported.")
+        self.assertEqual(out["injuries"]["status"], "quarantined")
+
+    def test_existing_only_found_row_reaches_store(self):
+        out = self.collect(
+            {"eventId": "sr:match:1", "status": "found",
+             "referee": "Ref One", "cards_avg": 4.0,
+             "cards_sample": 20},
+            None, None)
+        self.assertEqual(out["referee"]["referee"], "Ref One")
+        self.assertEqual(out["referee"]["home"], "Alpha FC")
+
+    def test_summary_consumed_needs_accepted_joined_record(self):
+        joined, consumed = gam._joined_consumed(
+            {"referee": 1, "injuries": 1},
+            [{"field": "referee", "eventId": "sr:match:1",
+              "consumed": 1, "accepted": 0, "joined_bucket": 0},
+             {"field": "injuries", "eventId": "",
+              "consumed": 1, "accepted": 1, "joined_bucket": 1},
+             {"field": "injuries", "eventId": "sr:match:1",
+              "consumed": 1, "accepted": 1, "joined_bucket": 1}])
+        self.assertEqual(joined, {"referee": 1, "injuries": 1})
+        self.assertEqual(consumed, {"referee": 0, "injuries": 1})
 
 
 class EligibilitySchedulerTest(unittest.TestCase):

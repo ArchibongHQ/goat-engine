@@ -2555,19 +2555,15 @@ def collect_referee_injuries(events, date: str, run_dir,
     cache = core.load_json(cache_file, {})
     injury_rows_audit = core.build_entries(fixtures, cache)
     referee_rows_audit = referee_tool.build_entries(fixtures, cache)
-    store_path = root / "oracle-store" / "referee_assignments.json"
-    merged = referee_tool.merge_into_store(
-        referee_rows_audit, date, store_path)
-    injury_store = root / "oracle-store" / "injuries.json"
-    core.merge_into_store(injury_rows_audit, injury_store)
-    _normalise_store_file(store_path, "assignments")
-    _normalise_store_file(injury_store, "injuries")
     # Evidence ingestion writes these same detail stores before
     # the collectors run. An offline collector pass with an empty
-    # raw cache must never erase accepted evidence entries: merge
-    # by event, evidence found or none-reported beats an unknown
-    # audit row, a quarantined entry stays quarantined, and two
-    # different found answers quarantine as a conflict.
+    # raw cache must never erase accepted evidence entries, and a
+    # collector answer must never silently erase found evidence
+    # either. Found against none-reported quarantines both by
+    # name. An empty side of a found row merges around the other
+    # answer's named detail. Same referee with a different cards
+    # average, sample, scope or penalties average is a conflict,
+    # never an overwrite. Quarantined stays quarantined.
     def _merge_detail(detail_name, audit_rows, kind):
         existing = load_json(
             root / "aimode" / ("%s_%s.json" % (detail_name, date)),
@@ -2576,6 +2572,39 @@ def collect_referee_injuries(events, date: str, run_dir,
                   if isinstance(r, dict) and r.get("eventId")}
         order = [str(r.get("eventId")) for r in audit_rows
                  if isinstance(r, dict) and r.get("eventId")]
+
+        def _names(value):
+            out = set()
+            for item in value or []:
+                if isinstance(item, dict):
+                    item = item.get("name") or ""
+                out.add(_fold_team(str(item)))
+            return {n for n in out if n}
+
+        def _detail(row):
+            if kind == "referee":
+                return bool(_fold_team(row.get("referee")))
+            return bool(
+                _names(row.get("home_injuries")) or
+                _names(row.get("away_injuries")) or
+                _names(row.get("home_doubtful")) or
+                _names(row.get("away_doubtful")) or
+                row.get("home_missing_usual_starters") is not None or
+                row.get("away_missing_usual_starters") is not None or
+                row.get("home_top_scorer_out") is not None or
+                row.get("away_top_scorer_out") is not None)
+
+        def _quarantine(eid, reason, entry, audit):
+            return {"eventId": eid, "status": "quarantined",
+                    "quarantine_reasons": [reason],
+                    "conflict": {"existing": entry, "new": audit}}
+
+        def _first(row, keys):
+            for key in keys:
+                if row.get(key) is not None:
+                    return row.get(key)
+            return None
+
         for entry in existing.get("entries") or []:
             if not isinstance(entry, dict) or not entry.get("eventId"):
                 continue
@@ -2583,45 +2612,173 @@ def collect_referee_injuries(events, date: str, run_dir,
             audit = merged.get(eid)
             if audit is None:
                 merged[eid] = entry; order.append(eid); continue
-            if entry.get("status") == "quarantined":
+            e_status, a_status = entry.get("status"), audit.get("status")
+            if "quarantined" in (e_status, a_status):
+                keep = entry if e_status == "quarantined" else audit
+                other = audit if keep is entry else entry
+                if other.get("status") in ("found", "none_reported"):
+                    keep = dict(keep)
+                    conflict = keep.get("conflict")
+                    if not isinstance(conflict, dict):
+                        keep["conflict"] = {"existing": entry,
+                                            "new": audit}
+                    elif other not in (conflict.get("existing"),
+                                       conflict.get("new")):
+                        also = list(conflict.get("also") or [])
+                        if other not in also:
+                            also.append(other)
+                        keep["conflict"] = dict(conflict, also=also)
+                merged[eid] = keep; continue
+            if e_status not in ("found", "none_reported"):
+                continue
+            if a_status not in ("found", "none_reported"):
                 merged[eid] = entry; continue
-            if entry.get("status") in ("found", "none_reported") and \
-                    audit.get("status") not in ("found",
-                                                "none_reported"):
-                merged[eid] = entry; continue
-            if entry.get("status") == "found" and \
-                    audit.get("status") == "found":
-                if kind == "referee":
-                    conflict = bool(
-                        entry.get("referee") and audit.get("referee")
-                        and _fold_team(entry["referee"]) !=
-                        _fold_team(audit["referee"]))
+            if e_status != a_status:
+                found = entry if e_status == "found" else audit
+                if _detail(found):
+                    merged[eid] = _quarantine(
+                        eid,
+                        "conflicting_%s_found_vs_none_reported_"
+                        "quarantined" % kind, entry, audit)
                 else:
-                    def _names(value):
-                        out = set()
-                        for item in value or []:
-                            if isinstance(item, dict):
-                                item = item.get("name") or ""
-                            out.add(_fold_team(str(item)))
-                        return {n for n in out if n}
-                    conflict = any(
-                        _names(entry.get(k)) and
-                        _names(audit.get(k)) and
-                        _names(entry.get(k)) != _names(audit.get(k))
-                        for k in ("home_injuries", "away_injuries"))
-                if conflict:
-                    merged[eid] = {
-                        "eventId": eid, "status": "quarantined",
-                        "quarantine_reasons": [
-                            "conflicting_%s_answers_quarantined"
-                            % kind],
-                        "conflict": {"existing": entry,
-                                     "new": audit}}
-        return [merged[eid] for eid in order if eid in merged]
+                    merged[eid] = (audit if e_status == "found"
+                                   else entry)
+                continue
+            if e_status == "none_reported":
+                merged[eid] = entry; continue
+            # Both found.
+            if kind == "referee":
+                e_name = _fold_team(entry.get("referee"))
+                a_name = _fold_team(audit.get("referee"))
+                if e_name and a_name and e_name != a_name:
+                    merged[eid] = _quarantine(
+                        eid, "conflicting_referee_answers_quarantined",
+                        entry, audit); continue
+                if e_name and not a_name:
+                    merged[eid] = entry; continue
+                if a_name and not e_name:
+                    continue
+                if not e_name:
+                    continue
+                conflict = False
+                row = dict(audit)
+                for keys in (("cards_avg", "avgYellowCards"),
+                             ("cards_sample", "cards_n"),
+                             ("cards_scope",),
+                             ("penalties_avg", "penaltiesPerMatch")):
+                    e_val, a_val = _first(entry, keys), _first(audit, keys)
+                    if e_val is not None and a_val is not None and \
+                            e_val != a_val:
+                        conflict = True
+                    elif a_val is None and e_val is not None:
+                        row[keys[0]] = e_val
+                        if len(keys) > 1:
+                            row[keys[1]] = e_val
+                merged[eid] = (_quarantine(
+                    eid, "conflicting_referee_answers_quarantined",
+                    entry, audit) if conflict else row)
+                continue
+            conflict = any(
+                _names(entry.get(k)) and _names(audit.get(k)) and
+                _names(entry.get(k)) != _names(audit.get(k))
+                for k in ("home_injuries", "away_injuries",
+                          "home_doubtful", "away_doubtful"))
+            conflict = conflict or any(
+                entry.get(k) is not None and audit.get(k) is not None
+                and entry.get(k) != audit.get(k)
+                for k in ("home_missing_usual_starters",
+                          "away_missing_usual_starters",
+                          "home_top_scorer_out",
+                          "away_top_scorer_out"))
+            if conflict:
+                merged[eid] = _quarantine(
+                    eid, "conflicting_injuries_answers_quarantined",
+                    entry, audit); continue
+            row = dict(audit)
+            for key in ("home_injuries", "away_injuries",
+                        "home_doubtful", "away_doubtful",
+                        "home_missing_usual_starters",
+                        "away_missing_usual_starters",
+                        "home_top_scorer_out",
+                        "away_top_scorer_out"):
+                if not _names(row.get(key)) and _names(entry.get(key)):
+                    row[key] = entry[key]
+                elif row.get(key) is None and entry.get(key) is not None:
+                    row[key] = entry[key]
+            for side in ("home", "away"):
+                names = _names(row.get(side + "_injuries"))
+                row[side + "_count"] = len(names) if names else None
+                if names:
+                    row[side + "_status"] = "listed"
+            row["status"] = "found" if _detail(row) else a_status
+            merged[eid] = row
+        audit_by_id = {str(r.get("eventId")): r for r in audit_rows
+                       if isinstance(r, dict) and r.get("eventId")}
+        rows = []
+        for eid in order:
+            if eid not in merged:
+                continue
+            row = dict(merged[eid])
+            fixture = next((f for f in shaped
+                            if str(f.get("eventId")) == eid), {})
+            for key in ("home", "away", "league", "source",
+                        "fetchedAt", "evidence"):
+                if not row.get(key):
+                    row[key] = (audit_by_id.get(eid, {}).get(key)
+                                or fixture.get(key) or "")
+            if kind == "referee":
+                row.setdefault("avgYellowCards", row.get("cards_avg"))
+                row.setdefault("penaltiesPerMatch",
+                               row.get("penalties_avg"))
+            else:
+                for side in ("home", "away"):
+                    names = _names(row.get(side + "_injuries"))
+                    row.setdefault(side + "_injuries", [])
+                    row.setdefault(side + "_count",
+                                   len(names) if names else None)
+                    row.setdefault(side + "_status",
+                                   "listed" if names else
+                                   row.get("status"))
+            rows.append(row)
+        return rows
     referee_rows_audit = _merge_detail(
         "referee", referee_rows_audit, "referee")
     injury_rows_audit = _merge_detail(
         "injuries", injury_rows_audit, "injuries")
+    # Consumer stores merge only after the conflict merge, so a
+    # quarantined answer never enters a store as found data.
+    store_path = root / "oracle-store" / "referee_assignments.json"
+    merged = referee_tool.merge_into_store(
+        referee_rows_audit, date, store_path)
+    injury_store = root / "oracle-store" / "injuries.json"
+    core.merge_into_store(injury_rows_audit, injury_store)
+    _normalise_store_file(store_path, "assignments")
+    _normalise_store_file(injury_store, "injuries")
+    # A conflict quarantine or none-reported merge must not leave
+    # a stale found entry consumer-live in either store.
+    def _prune_store(path, list_key, rows):
+        dead = {(str(r.get("eventId") or ""),
+                 _fold_team(r.get("home")), _fold_team(r.get("away")))
+                for r in rows if r.get("status") != "found"}
+        if not dead:
+            return
+        payload = load_json(path, {})
+        entries = payload.get(list_key) if isinstance(
+            payload, dict) else None
+        if not isinstance(entries, list):
+            return
+        kept = [e for e in entries if not isinstance(e, dict) or
+                (str(e.get("fixture_id") or ""),
+                 _fold_team(e.get("home")),
+                 _fold_team(e.get("away"))) not in dead and
+                ("", _fold_team(e.get("home")),
+                 _fold_team(e.get("away"))) not in {
+                    ("", home, away) for _eid, home, away in dead}]
+        if len(kept) != len(entries):
+            payload[list_key] = kept
+            write_json_atomic(path, payload)
+    _prune_store(store_path, "assignments", referee_rows_audit)
+    _prune_store(injury_store, "injuries", injury_rows_audit)
     write_json_atomic(root / "aimode" / ("referee_%s.json" % date),
                       {"date": date, "source": SOURCE_SHARED,
                        "generatedAt": utc_now_iso(),
@@ -2799,14 +2956,16 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
             "query": query, "cache_file": str(cache_file),
             "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
             "verbatim": bool(verbatim), "shared": shared,
-            "consumed": applied["consumed"],
+            "joined": _joined_consumed(applied["consumed"])[0],
+            "consumed": _joined_consumed(applied["consumed"])[1],
             "census": census_fields(applied["events"], funnel={
                 "referee_injuries": {
                     "gap": shared["gap"], "queried": shared["queried"],
                     "answered": shared["answered"],
                     "parsed": shared["parsed"],
-                    "consumed": applied["consumed"]["referee"] +
+                    "joined": applied["consumed"]["referee"] +
                     applied["consumed"]["injuries"],
+                    "consumed": 0,
                     "remaining": shared["remaining_fixtures"]}})}
 
 
@@ -2981,14 +3140,16 @@ def ingest_cloud_referee_batch(events, date: str, run_dir,
             "egress": CLOUD_EGRESS,
             "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
             "verbatim": False, "shared": shared,
-            "consumed": applied["consumed"],
+            "joined": _joined_consumed(applied["consumed"])[0],
+            "consumed": _joined_consumed(applied["consumed"])[1],
             "census": census_fields(applied["events"], funnel={
                 "referee_injuries": {
                     "gap": shared["gap"], "queried": shared["queried"],
                     "answered": shared["answered"],
                     "parsed": shared["parsed"],
-                    "consumed": applied["consumed"]["referee"] +
+                    "joined": applied["consumed"]["referee"] +
                     applied["consumed"]["injuries"],
+                    "consumed": 0,
                     "remaining": shared["remaining_fixtures"]}})}
 
 
@@ -4996,8 +5157,29 @@ def merge_backfilled_into_run(events_backfilled, run_dir) -> dict:
     return {"merged": merged, "events": len(full)}
 
 
+def _joined_consumed(applied_consumed, records=None):
+    """Split landed counts into joined and reader-proven consumed.
+
+    Apply counts a field when it lands on the analysis event.
+    That is joined. Referee identity and injuries evidence are
+    consumed only where a stamped record proves a reader used
+    them, so without records their consumed count is zero and
+    the landed count rides as joined. Other fields keep their
+    landed count until their own reader stamp exists.
+    """
+    joined = dict(applied_consumed or {})
+    consumed = dict(joined)
+    for field in ("referee", "injuries"):
+        proven = {str(r.get("eventId")) for r in records or []
+                  if r.get("field") == field and r.get("consumed")
+                  and r.get("accepted") and r.get("joined_bucket")
+                  and str(r.get("eventId") or "")}
+        consumed[field] = len(proven)
+    return joined, consumed
+
+
 def census_fields(events, xg_teams_present=0, xg_teams_total=0,
-                  funnel=None) -> dict:
+                  funnel=None, reader_consumed=None) -> dict:
     """Source-neutral present, absent and consumed census fields.
 
     Present counts fields analysis can read on the event. Consumed
@@ -5030,12 +5212,18 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
                               "absent": max(0, xg_teams_total -
                                             xg_teams_present),
                               "consumed_fixtures": consumed["xg"]},
+        # Landed referee and injuries are joined, not consumed.
+        # Reader proof is stamped on consumption records later.
         "backfill_referee": {"present": referee_present, "of": total,
                              "absent": total - referee_present,
-                             "consumed": consumed["referee"]},
+                             "joined": consumed["referee"],
+                             "consumed": (reader_consumed or {}).get(
+                                 "referee", 0)},
         "backfill_injuries": {"present": injuries_present, "of": total,
                               "absent": total - injuries_present,
-                              "consumed": consumed["injuries"]},
+                              "joined": consumed["injuries"],
+                              "consumed": (reader_consumed or {}).get(
+                                  "injuries", 0)},
     }
     # Every gap field names its wiring state. Wired fields count
     # consumed only where apply landed them on the event. A field
@@ -5180,12 +5368,21 @@ def run_backfill_stage(events, date: str, run_dir,
         team_scopes=_team_xg_scopes(events, date), date=date)
     applied = apply_backfill_to_events(
         events, date, run_dir, structured_xg=structured_xg)
+    consumption_records = stamp_consumption_records(
+        list(evidence.get("records") or [])
+        + collector_consumption_records(
+            shared, stats, xg, applied["events"]),
+        applied["events"])
+    joined_counts, consumed_counts = _joined_consumed(
+        applied["consumed"], consumption_records)
     funnel = {
         "referee_injuries": {
             "gap": shared["gap"], "queried": shared["queried"],
             "answered": shared["answered"], "parsed": shared["parsed"],
-            "consumed": applied["consumed"]["referee"] +
-            applied["consumed"]["injuries"],
+            "joined": joined_counts["referee"] +
+            joined_counts["injuries"],
+            "consumed": consumed_counts["referee"] +
+            consumed_counts["injuries"],
             "remaining": shared["remaining_fixtures"],
             "route_blocked": shared["route_blocked"]},
         "stats": {"gap": stats.get("gap", 0),
@@ -5222,12 +5419,8 @@ def run_backfill_stage(events, date: str, run_dir,
     teams_present = teams_total - len(residual_xg_teams(
         list(team_priorities), xg["merged"]))
     census = census_fields(applied["events"], teams_present,
-                           teams_total, funnel=funnel)
-    consumption_records = stamp_consumption_records(
-        list(evidence.get("records") or [])
-        + collector_consumption_records(
-            shared, stats, xg, applied["events"]),
-        applied["events"])
+                           teams_total, funnel=funnel,
+                           reader_consumed=consumed_counts)
     summary = {"date": date, "deadline_epoch": deadline,
                "consumption_records": consumption_records,
                "evidence_pending": evidence.get("pending") or [],
@@ -5251,7 +5444,8 @@ def run_backfill_stage(events, date: str, run_dir,
                              "batches": len(_batches),
                              "fields": sorted({g["field"]
                                                for g in _gaps})},
-               "consumed": applied["consumed"], "census": census}
+               "joined": joined_counts,
+               "consumed": consumed_counts, "census": census}
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),
         summary)
@@ -5381,7 +5575,7 @@ def main(argv=None) -> int:
             cloud_summary["cloud_shared"] = {
                 k: ingested[k] for k in
                 ("seeded", "eventId", "query", "cache_file",
-                 "evidence_kind", "verbatim", "consumed")}
+                 "evidence_kind", "verbatim", "joined", "consumed")}
             cloud_summary["census"] = ingested["census"]
             cloud_summary["referee_found"] = ingested["shared"][
                 "referee_found"]
@@ -5392,11 +5586,13 @@ def main(argv=None) -> int:
             applied = apply_backfill_to_events(
                 events, args.date, run_dir, structured_xg=structured)
             cloud_summary["cloud_stats"] = ingested
-            cloud_summary["consumed"] = applied["consumed"]
+            cloud_summary["joined"], cloud_summary["consumed"] = \
+                _joined_consumed(applied["consumed"])
             cloud_summary["census"] = census_fields(
                 applied["events"], funnel={
                     "stats_cache": ingested["census"],
-                    "consumed": applied["consumed"]})
+                    "joined": applied["consumed"],
+                    "consumed": cloud_summary["consumed"]})
             events_out = Path(args.events_out) if args.events_out else (
                 run_dir / "events_backfilled.json")
             write_json_atomic(events_out, applied["events"])
@@ -5524,11 +5720,13 @@ def main(argv=None) -> int:
         run_dir / "events_backfilled.json")
     write_json_atomic(events_out, applied["events"])
     summary["events_out"] = str(events_out)
-    summary["consumed"] = applied["consumed"]
+    summary["joined"], summary["consumed"] = _joined_consumed(
+        applied["consumed"])
     summary["census"] = census_fields(applied["events"])
     write_json_atomic(run_dir / "google_ai_mode.json", summary)
-    print("[google-ai-mode] %s mode=%s consumed=%s -> %s"
-          % (args.date, args.mode, applied["consumed"], events_out))
+    print("[google-ai-mode] %s mode=%s joined=%s consumed=%s -> %s"
+          % (args.date, args.mode, summary["joined"],
+             summary["consumed"], events_out))
     return 0
 
 

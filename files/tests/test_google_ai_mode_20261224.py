@@ -494,7 +494,7 @@ class CloudEgressTest(unittest.TestCase):
             self.assertEqual(entry["source"], "google_ai_mode")
             self.assertEqual(out["census"]["backfill_referee"],
                              {"present": 1, "of": 1, "absent": 0,
-                              "consumed": 1})
+                              "joined": 1, "consumed": 0})
             self.assertEqual(out["census"]["backfill_injuries"]
                              ["present"], 1)
             self.assertNotIn("google_ai", json.dumps(out["census"]))
@@ -723,7 +723,7 @@ class CloudRefereeBatchTest(unittest.TestCase):
             # found plus none reported and never confirmed zero.
             self.assertEqual(out["census"]["backfill_referee"],
                              {"present": 5, "of": 13, "absent": 8,
-                              "consumed": 5})
+                              "joined": 5, "consumed": 0})
             self.assertEqual(
                 out["census"]["backfill_injuries"]["present"], 10)
             self.assertEqual(
@@ -1118,7 +1118,9 @@ class BackfillPolicyTest(unittest.TestCase):
             self.assertEqual(funnel["xg"]["gap"], 2)
             self.assertEqual(funnel["xg"]["consumed"], 2)
             self.assertEqual(
-                funnel["referee_injuries"]["consumed"], 2)
+                funnel["referee_injuries"]["joined"], 2)
+            self.assertEqual(
+                funnel["referee_injuries"]["consumed"], 0)
             self.assertEqual(result["events"][0]["xg"]["home"]["xgf"],
                              1.8)
             # Second pass resumes from cache and fills the same
