@@ -166,6 +166,18 @@ class FinalBoardGateTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assert_fails(board, text)
 
+    def test_negated_verifier_supported_disclosure_passes(self):
+        # Regression, 24 Dec 2026: the report's honest sentence
+        # "this board is not described as verifier-supported"
+        # failed the substring check as if it were the claim.
+        board = good_board()
+        board["report_html"] += (
+            " This board is not described as verifier-supported.")
+        result = self.assess(board)
+        self.assertTrue(result["passed"], result)
+        board["report_html"] += " A verifier supported board."
+        self.assert_fails(board, "described as verifier-supported")
+
     def test_delivered_stage_requires_receipts_and_lucky_privacy(self):
         board = good_board()
         result = self.assess(board, stage="delivered", delivery={"receipts": []})

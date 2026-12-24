@@ -3597,6 +3597,16 @@ def _load_gated_slips():
         raise ValueError(
             "--use-existing-slips: gated slips file %s has an empty "
             "'slips' list -- nothing to render" % path)
+    # Board proof records ride in the gated document. Rendering
+    # from existing slips dropped them, so the report printed
+    # the coverage census as missing although slips.json
+    # carried it (24 Dec 2026).
+    global LAST_EMPTY_MAJORITY_GATE, LAST_FIXTURE_COVERAGE
+    global LAST_EMPTY_SLIPS, LAST_FIXTURE_APPEARANCES
+    LAST_FIXTURE_COVERAGE = doc.get("fixture_coverage")
+    LAST_EMPTY_MAJORITY_GATE = doc.get("empty_majority_gate")
+    LAST_EMPTY_SLIPS = doc.get("empty_slips")
+    LAST_FIXTURE_APPEARANCES = doc.get("fixture_appearances")
     slips = []
     for s in doc["slips"]:
         if not isinstance(s, dict) or not isinstance(s.get("name"), str) \

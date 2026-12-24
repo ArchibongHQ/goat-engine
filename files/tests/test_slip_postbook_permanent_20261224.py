@@ -127,6 +127,31 @@ class ReportEnvelopeAndSupport(unittest.TestCase):
         self.assertIn("Steady 5 OLD789", cancelled)
         self.assertNotIn("NEW456", cancelled)
 
+    def test_gated_slips_loader_carries_coverage_census(self):
+        # Regression, 24 Dec 2026: rendering from existing
+        # slips dropped the census, so the report printed it
+        # as missing although slips.json carried it.
+        import tempfile
+        from unittest import mock
+        census = {"selected": 48, "covered": 34,
+                  "uncovered": [{"eventId": "e2",
+                                 "reason": "thin_data"}]}
+        doc = {"fixture_coverage": census, "slips": [{
+            "name": "Steady 5", "category": "steady_5",
+            "legs": [{"home": "Home", "away": "Away",
+                      "market": "Over/Under",
+                      "outcome": "Over 1.5", "odds": 1.34,
+                      "confidence": 73.8}],
+            "combined_odds": 1.34, "hit_rate": 0.7}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "slips.json"), "w") as fh:
+                json.dump(doc, fh)
+            with mock.patch.object(build_report, "BASE", tmp):
+                slips = build_report._load_gated_slips()
+        self.assertEqual(len(slips), 1)
+        self.assertEqual(
+            build_report.LAST_FIXTURE_COVERAGE, census)
+
 
 class BookingRecordCompleteness(unittest.TestCase):
     def test_booked_leg_record_keeps_identity_and_source_stamp(self):

@@ -444,7 +444,14 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
     if support and "support composition" not in report_l:
         fail("report",
              "support labels exist but support composition is not printed")
-    if "verifier-supported" in report_l or "verifier supported" in report_l:
+    # An explicit negation is the honest disclosure, not the
+    # claim. Strip negated mentions before checking, so "this
+    # board is not described as verifier-supported" passes and
+    # a plain claim still fails (24 Dec 2026).
+    report_claims = re.sub(
+        r"\bnot\b[^.<]{0,60}?verifier[ -]supported", "", report_l)
+    if ("verifier-supported" in report_claims
+            or "verifier supported" in report_claims):
         fail("report", "board is described as verifier-supported")
 
     coverage = (enrichment or {}).get("coverage") or enrichment or {}
