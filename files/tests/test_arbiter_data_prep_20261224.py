@@ -59,9 +59,17 @@ class FallbackDisclosure(unittest.TestCase):
             {"eventId": "sr:1", "verdict": "SELECTION",
              "market": "Over/Under", "specifier": "total=2.5",
              "outcome": "Over 2.5",
-             "arbiter": {"judge_route": "deterministic_fallback",
+             "arbiter": {"decision_cohort":
+                             "deterministic_fallback_degraded",
+                         "judge_route": "deterministic_fallback",
+                         "judge_model":
+                             "deterministic-evidence-checker-v1",
+                         "judge_degraded": True,
+                         "judge_error_kind":
+                             "no_judge_checker_injected",
                          "judge_fallback_cause":
                              "no_judge_checker_injected",
+                         "judge_triggers": ["disagreement"],
                          "model_fact_check_ran": False},
              "goal_verifier": {"evidence_audit": {
                  "verdict": "SUPPORTED",
@@ -72,7 +80,11 @@ class FallbackDisclosure(unittest.TestCase):
              "odds": 1.9},
             {"eventId": "sr:2", "verdict": "SELECTION",
              "market": "1X2", "specifier": "", "outcome": "Home",
-             "arbiter": {"judge_route": "deterministic_fast_path",
+             "arbiter": {"decision_cohort": "no_trigger",
+                         "judge_route": "deterministic_fast_path",
+                         "judge_model":
+                             "deterministic-evidence-checker-v1",
+                         "judge_triggers": [],
                          "model_fact_check_ran": False},
              "odds": 2.0},
         ]

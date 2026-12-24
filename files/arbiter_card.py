@@ -643,9 +643,19 @@ def score_day(rows: list[dict]) -> dict:
             if a.get("result") == "win" and any(
                     x and x.get("result") == "loss" for x in (g, o)):
                 chosen_beats_rejected += 1
+    def _coherent_cohort(row):
+        # The shared coherent judge group validator decides the
+        # slice. A missing or incoherent group is unknown, never
+        # credited from the raw cohort label alone.
+        try:
+            import arbiter_core
+        except ImportError:
+            from files import arbiter_core
+        return arbiter_core.coherent_judge_cohort(row) or "unknown"
     slices = {}
     for key_name, key_fn in (
             ("taxonomy", lambda r: r.get("taxonomy") or "unknown"),
+            ("decision_cohort", _coherent_cohort),
             ("market_family", lambda r: r.get("market_family") or "unknown"),
             ("odds_band", lambda r: _odds_band((r.get("arbiter") or {}).get("odds")))):
         groups: dict[str, list] = defaultdict(list)
@@ -674,8 +684,19 @@ def score_day(rows: list[dict]) -> dict:
         "arbiter_regret": regret, "reject_both_counterfactual_wins": reject_both_wins,
         "chosen_beats_rejected": chosen_beats_rejected,
         "taxonomy_counts": dict(taxonomy_counts), "slices": slices,
-        "cost_total": sum(r.get("cost") or 0 for r in rows),
-        "cost_per_fixture": (sum(r.get("cost") or 0 for r in rows) / len(rows)
+        "cost_total": (lambda total: total
+                       if math.isfinite(total) else None)(sum(
+            r.get("cost") for r in rows
+            if isinstance(r.get("cost"), (int, float))
+            and not isinstance(r.get("cost"), bool)
+            and math.isfinite(r.get("cost"))
+            and 0 <= r.get("cost") <= 1e12)),
+        "cost_per_fixture": (sum(
+            r.get("cost") for r in rows
+            if isinstance(r.get("cost"), (int, float))
+            and not isinstance(r.get("cost"), bool)
+            and math.isfinite(r.get("cost"))
+            and 0 <= r.get("cost") <= 1e12) / len(rows)
                              if rows else 0.0),
         "findings": findings,
     }
