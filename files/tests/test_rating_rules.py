@@ -37,22 +37,50 @@ LIVE = os.path.expanduser(
 #       no new use, verified by grep + scan.
 EXPECTED_LIVE_HITS = {
     "model_core.py": [],
-    "story_selector.py": [(1897, "league_position"),
-                          (1900, "league_position"),
-                          (4343, "league_position"),
-                          (4344, "league_position"),
-                          (4346, "league_position"),
-                          (4347, "league_position")],
-                        # Test-change-reason: re-pinned 20 Dec 2026.
-                        # Position is read into feats["livescore"]
-                        # (1897/1900) and cited in rationale only
-                        # (4343-4347); form_rating is the story signal,
-                        # league_position never feeds a rating or a
-                        # probability. Grep of story_selector.py in
-                        # the live tree and the repo copy (identical
-                        # files) shows exactly these six uses, the
-                        # same reads shifted by lines added above
-                        # them. No new use.
+    "story_selector.py": [(1866, "league_position"),
+                          (1869, "league_position")],
+                        # Test-change-reason: re-pinned 24 Dec 2026.
+                        # The four rationale citation sites pinned at
+                        # 4343 to 4347 on 20 Dec 2026 moved unchanged
+                        # into selector_data_scoring.py in commit
+                        # ed53d1d9 on 21 Dec 2026, the stage six data
+                        # scoring extraction, and that module is now
+                        # pinned below so the tripwire still covers
+                        # all six known sites. The two sites left
+                        # here read position into feats["livescore"]
+                        # at 1866 and 1869. The stale pin kept passing
+                        # against the stale live copy until the
+                        # canonical sync merged in df09fcac brought
+                        # the repo copy live byte identical on
+                        # 24 Dec 2026. form_rating is the story
+                        # signal; league_position never feeds a
+                        # rating or a probability. No new use.
+    "selector_data_scoring.py": [(127, "league_position"),
+                                 (128, "league_position"),
+                                 (130, "league_position"),
+                                 (131, "league_position")],
+                        # Test-change-reason: added 24 Dec 2026.
+                        # These are the same four rationale citation
+                        # sites that sat in story_selector.py before
+                        # commit ed53d1d9 moved the data citation
+                        # lines into this module unchanged on
+                        # 21 Dec 2026. They only build the cited
+                        # "league position" text line; the position
+                        # never feeds a rating, a score or a
+                        # probability. Pinning them here keeps the
+                        # tripwire covering the moved code instead
+                        # of silently dropping four known sites.
+    "selector_arbitration.py": [],
+    "selector_grid.py": [],
+    "selector_leg_identity.py": [],
+    "selector_market_mapping.py": [],
+    "selector_maths.py": [],
+    "selector_rates.py": [],
+    "selector_routing.py": [],
+                        # Test-change-reason: added 24 Dec 2026.
+                        # The extracted selector modules are pinned
+                        # empty so a future extraction cannot
+                        # silently drop tripwire coverage.
     "goat_scoring.py": [],
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],

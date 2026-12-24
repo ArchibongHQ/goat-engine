@@ -8,6 +8,17 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Rating tripwire repin, 24 Dec 2026, branch
+  fix/rating-tripwire-repin-20261224. This test only change
+  repins the rating tripwire to the canonical live tree. The
+  live story_selector.py now carries two league_position sites
+  at lines 1866 and 1869, and the four citation lines moved
+  unchanged into selector_data_scoring.py in commit ed53d1d9
+  are pinned there. All eight selector modules are now pinned,
+  with the seven modules that carry no site pinned empty, so a
+  future extraction cannot silently drop tripwire coverage. No
+  production behaviour changed. Booking stays held until a
+  fresh full suite passes on the final merged head.
 - Suite gate red log fix, 24 Dec 2026, branch
   fix/suite-gate-red-log-20261224. The booking suite gate now
   reads every lawful suite log name in the top of the run folder,
