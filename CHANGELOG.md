@@ -8,6 +8,18 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Suite gate red log fix, 24 Dec 2026, branch
+  fix/suite-gate-red-log-20261224. The booking suite gate now
+  reads every lawful suite log name in the top of the run folder,
+  not only the early and main names, so a newer red regression
+  log beside a green suite record stops booking and is named.
+  A green record must carry the real test runner result form,
+  with the result line after the last line that states how many
+  tests ran, so a hand written green claim cannot pass. Backup
+  copies, older logs and logs in subfolders do not stop booking,
+  and a symbolic link pointing outside the run folder fails
+  closed as corrupt evidence. Booking stays held until a fresh
+  full suite passes on the final merged head.
 - Canonical executing tree fix, 24 Dec 2026, branch
   fix/canonical-manifest-closure-20261224 stacked on the manifest
   closure branch. The manifest grows from 298 to 363 entries and
