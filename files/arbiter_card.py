@@ -152,6 +152,82 @@ def _leg_key(leg: dict) -> tuple:
     return (leg.get("market_name"), leg.get("specifier"), leg.get("outcome"))
 
 
+_OVERLAPPING_MARKET_MARKERS = (
+    "goal bounds", "excluded goal", "excluded number of goals",
+    "multi goals", "multigoals",
+)
+
+
+def fair_probability(fixture: dict, leg: dict):
+    """Market fair chance for one exact leg, or None.
+
+    De-vigging by dividing one outcome implied chance by the sum
+    over every outcome is valid only when the outcomes form a
+    partition: exactly one outcome can win. Goal Bounds ranges
+    overlap, Excluded Goals outcomes overlap, and Double Chance
+    outcomes overlap. Normalising those markets made a Goal
+    Bounds leg at odds 1.05 read as fair chance 0.096 on
+    24 Dec 2026, so Arbiter faulted a sound claim as price
+    implausible. Overlapping or incomplete markets therefore use
+    the leg own implied chance as the fair proxy. The margin is
+    not removed there, because no partition exists to remove it
+    from, and the record never claims otherwise. Double Chance
+    is derived from the de-vigged 1X2 partition when offered.
+    """
+    if not isinstance(fixture, dict) or not isinstance(leg, dict):
+        return None
+    market_name = str(leg.get("market_name") or leg.get("market")
+                      or "")
+    specifier = str(leg.get("specifier") or "")
+    outcome = str(leg.get("outcome") or "")
+    markets = fixture.get("raw_markets") or []
+    if "double chance" in market_name.lower():
+        for market in markets:
+            if str(market.get("market_name") or "").strip().lower() \
+                    not in ("1x2", "match winner"):
+                continue
+            implied = {}
+            for row in market.get("outcomes") or []:
+                odds = row.get("odds")
+                if _is_number(odds) and odds > 1:
+                    implied[str(row.get("outcome") or "")
+                            .strip().lower()] = 1.0 / float(odds)
+            total = sum(implied.values())
+            if not 0.9 <= total <= 1.35:
+                continue
+            fair = {name: value / total
+                    for name, value in implied.items()}
+            combos = {"1x": ("home", "draw"),
+                      "home or draw": ("home", "draw"),
+                      "12": ("home", "away"),
+                      "home or away": ("home", "away"),
+                      "x2": ("draw", "away"),
+                      "draw or away": ("draw", "away")}
+            parts = combos.get(outcome.strip().lower())
+            if parts and all(part in fair for part in parts):
+                return sum(fair[part] for part in parts)
+    for market in markets:
+        if (str(market.get("market_name") or ""),
+                str(market.get("specifier") or "")) != (
+                    market_name, specifier):
+            continue
+        implied = {}
+        for row in market.get("outcomes") or []:
+            odds = row.get("odds")
+            name = str(row.get("outcome") or "")
+            if name and _is_number(odds) and odds > 1:
+                implied[name] = 1.0 / float(odds)
+        if outcome not in implied:
+            return None
+        total = sum(implied.values())
+        overlapping = any(marker in market_name.lower()
+                          for marker in _OVERLAPPING_MARKET_MARKERS)
+        if overlapping or not 0.9 <= total <= 1.35:
+            return min(0.99, implied[outcome])
+        return implied[outcome] / total
+    return None
+
+
 _LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 

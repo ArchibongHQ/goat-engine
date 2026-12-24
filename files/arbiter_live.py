@@ -100,19 +100,11 @@ def _core_bucket(packet, fixture):
 
 
 def _fair_probability(fixture, leg):
-    if not leg:
-        return None
-    for market in fixture["raw_markets"]:
-        if (market["market_name"], market["specifier"]) != (
-                leg["market_name"], leg["specifier"]):
-            continue
-        implied = {o["outcome"]: 1.0 / float(o["odds"])
-                   for o in market["outcomes"]}
-        total = sum(implied.values())
-        if leg["outcome"] in implied and total > 0:
-            return implied[leg["outcome"]] / total
-    return None
+    """One fair-price definition, in arbiter_card.
 
+    Overlapping outcomes are never normalised as a partition.
+    """
+    return arbiter_card.fair_probability(fixture, leg)
 
 def _coverage_for_core(coverage):
     out = {}

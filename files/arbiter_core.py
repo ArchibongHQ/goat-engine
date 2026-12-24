@@ -288,6 +288,21 @@ def normalize_like_for_like(a, b, scores, config=DEFAULT_CONFIG):
             scores["a"]["components"]["coverage"] = mean
             scores["b"]["components"]["coverage"] = mean
         normalized.append("coverage")
+    # Story and coherence must not double count one reading.
+    # Both producers copied story alignment into coherence, so
+    # one unlike strength separated the cards twice, for thirty
+    # points in total. When coherence is exactly the story
+    # reading on both cards it is one measurement, not two, and
+    # it is neutralised to the pair average. A separately
+    # measured coherence still separates the cards.
+    if all(isinstance(card.get("story_alignment"), (int, float))
+           and card.get("coherence") == card.get("story_alignment")
+           for card in (a, b)):
+        mean = round((scores["a"]["components"]["coherence"]
+                      + scores["b"]["components"]["coherence"]) / 2, 4)
+        scores["a"]["components"]["coherence"] = mean
+        scores["b"]["components"]["coherence"] = mean
+        normalized.append("coherence")
     for name in ("honesty", "story", "coherence", "price",
                  "freshness", "coverage"):
         if name in normalized:
@@ -462,34 +477,53 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
         key = leg_key(cand.get("leg"))
         if cand.get("verdict") == "pick" and key not in offered:
             found.append(("unsupported_premise",
-                          "The exact leg is not offered in the bucket."))
+                          "The exact leg is not offered in the bucket.",
+                          3, "markets"))
+        if cand.get("verdict") == "pick" and is_banned_direction(
+                {"market_name": (cand.get("leg") or {}).get("market"),
+                 "specifier": (cand.get("leg") or {}).get("specifier"),
+                 "outcome": (cand.get("leg") or {}).get("outcome")}):
+            found.append(("unsupported_premise",
+                          "The leg breaks the standing Under and "
+                          "GG-No fence.", 3, "markets"))
         cited = set(cand.get("evidence_ids") or [])
         if not cited or not cited <= bucket_evidence:
             found.append(("unsupported_premise",
-                          "The card cites no bucket evidence for its pick."))
+                          "The card cites no bucket evidence for its pick.",
+                          3, "stats"))
         audit = cand.get("audit") or {}
         if cand.get("verdict") == "pick" and (
                 audit.get("status") != "SUPPORTED"
                 or leg_key(audit.get("leg")) != key):
             found.append(("unsupported_premise",
-                          "No supported audit binds to the exact leg."))
+                          "No supported audit binds to the exact leg.",
+                          2, "verdict"))
         interim, fair = (cand.get("interim_probability"),
                          cand.get("fair_probability"))
         if isinstance(interim, (int, float)) and isinstance(fair, (int, float)) \
                 and abs(interim - fair) > 0.25:
             found.append(("price_implausible",
-                          "The claimed chance sits far from fair price."))
+                          "The claimed chance sits far from fair price.",
+                          1, "markets"))
         coverage = cand.get("coverage") or {}
         if shared_cov_keys:
             frac = _coverage_fraction(coverage, shared_cov_keys)
             if frac is not None and frac < 0.4:
                 found.append(("thin_data_split",
-                              "The card coverage is thin."))
+                              "The card coverage is thin.", 1, "stats"))
         faults[label] = found
-        for taxonomy_code, claim in found:
-            if bucket_evidence:
+        for taxonomy_code, claim, _weight, suffix in found:
+            # Cite the bucket record that proves this fault,
+            # never the first identifier in the bucket. An
+            # identity record proves no market or audit claim.
+            cited_id = next(
+                (item for item in sorted(bucket_evidence)
+                 if item.endswith(":" + suffix)), None)
+            if cited_id is None and len(bucket_evidence) == 1:
+                cited_id = next(iter(bucket_evidence))
+            if cited_id:
                 killed.append({"candidate": label, "claim": claim,
-                               "evidence_id": sorted(bucket_evidence)[0],
+                               "evidence_id": cited_id,
                                "taxonomy": taxonomy_code})
             else:
                 unsupported.append("%s: %s" % (label, claim))
@@ -516,15 +550,23 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
             verdict, confidence = pick + "_stands", 0.9
             reason = ("The only pick has no unsupported premises "
                       "in the bucket.")
-    elif len(faults["A"]) == len(faults["B"]):
+    elif sum(row[2] for row in faults["A"]) == sum(
+            row[2] for row in faults["B"]):
         verdict, confidence = "abstain", 0.4
         reason = "The bucket evidence does not separate the two cards."
-    elif len(faults["A"]) < len(faults["B"]):
+    elif sum(row[2] for row in faults["A"]) < sum(
+            row[2] for row in faults["B"]):
         verdict, confidence = "A_stands", 0.9
-        reason = "Candidate A has fewer unsupported premises in the bucket."
+        reason = ("Candidate A has the lighter unsupported "
+                  "premises in the bucket. Exact leg, banned "
+                  "direction and missing evidence outweigh "
+                  "price and thin coverage faults.")
     else:
         verdict, confidence = "B_stands", 0.9
-        reason = "Candidate B has fewer unsupported premises in the bucket."
+        reason = ("Candidate B has the lighter unsupported "
+                  "premises in the bucket. Exact leg, banned "
+                  "direction and missing evidence outweigh "
+                  "price and thin coverage faults.")
     return {"verdict": verdict, "killed_premises": killed,
             "unsupported_claims": unsupported,
             "checker_confidence": confidence, "reason": reason,
@@ -574,7 +616,9 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
             status = "abstain_twice" if raw["verdict"] == "abstain" else "ok"
             return {"status": status, "output": raw, "log": log}
         feedback = "schema_errors:" + ",".join(errors)
-    return {"status": "abstain_twice", "log": log}
+    # Invalid output is not an abstention. Naming it as one
+    # would misstate why no model verdict stands.
+    return {"status": "invalid_twice", "log": log}
 
 
 def _sampled(seed, rate):
@@ -882,6 +926,8 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         "out_of_token": "the judge model was out of token",
         "unavailable": "the judge model was unavailable",
         "abstain_twice": "the judge model abstained twice",
+        "invalid_twice": ("the judge model returned invalid "
+                          "output twice"),
     }.get(fallback_cause, "the judge model did not return a verdict")
     record.update(
         factcheck=fallback["log"], judge_route="deterministic_fallback",

@@ -496,43 +496,13 @@ def _raw_odds(fixture, leg):
 
 
 def _fair_probability(fixture, leg):
-    if "double chance" in leg["market_name"].lower():
-        # Double Chance outcomes overlap, so implied prices must not
-        # be normalised across them. Derive the fair chance from the
-        # de-vigged 1X2 market in the same bucket when it is offered.
-        for market in fixture["raw_markets"]:
-            if market["market_name"].strip().lower() not in (
-                    "1x2", "match winner"):
-                continue
-            implied = {o["outcome"].strip().lower(): 1.0 / o["odds"]
-                       for o in market["outcomes"]}
-            total = sum(implied.values())
-            if total <= 0:
-                continue
-            fair = {k: v / total for k, v in implied.items()}
-            outcome = leg["outcome"].strip().lower()
-            combos = {"1x": ("home", "draw"),
-                      "home or draw": ("home", "draw"),
-                      "12": ("home", "away"),
-                      "home or away": ("home", "away"),
-                      "x2": ("draw", "away"),
-                      "draw or away": ("draw", "away")}
-            if outcome in combos and all(
-                    part in fair for part in combos[outcome]):
-                return sum(fair[part] for part in combos[outcome])
-        raw = _raw_odds(fixture, leg)
-        return min(0.99, 1.0 / raw) if raw else None
-    for market in fixture["raw_markets"]:
-        if (market["market_name"], market["specifier"]) != (
-                leg["market_name"], leg["specifier"]):
-            continue
-        implied = {o["outcome"]: 1.0 / o["odds"]
-                   for o in market["outcomes"]}
-        total = sum(implied.values())
-        if leg["outcome"] in implied and total > 0:
-            return implied[leg["outcome"]] / total
-    return None
+    """One fair-price definition, in arbiter_card.
 
+    Overlapping outcomes are never normalised as a partition.
+    See arbiter_card.fair_probability for the 24 Dec 2026
+    Goal Bounds and Excluded Goals failure this prevents.
+    """
+    return arbiter_card.fair_probability(fixture, leg)
 
 def _all_legs(fixture):
     for market in fixture["raw_markets"]:
@@ -688,8 +658,10 @@ def _manifest(fixture, selected_leg, priced_keys, engine_label):
 
 
 def _odds_age_s(packet, now_ts, fallback=None):
-    if _is_number(fallback):
-        return max(0.0, float(fallback))
+    # Freshness is a bucket property. Both engines read the same
+    # frozen packet, so packet age is the common definition and
+    # an engine-side age must not separate the cards. The
+    # verdict age is only a fallback when packet time is bad.
     created = packet.get("created_at")
     try:
         parsed = datetime.fromisoformat(
@@ -698,6 +670,8 @@ def _odds_age_s(packet, now_ts, fallback=None):
             parsed = parsed.replace(tzinfo=timezone.utc)
         return max(0.0, float(now_ts) - parsed.timestamp())
     except (TypeError, ValueError):
+        if _is_number(fallback):
+            return max(0.0, float(fallback))
         return None
 
 
