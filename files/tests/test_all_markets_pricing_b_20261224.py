@@ -1,10 +1,12 @@
 """All-markets pricing arms B regressions, 24 Dec 2026.
 
 Goal Bounds and Excluded Goals are selectable families. Exact Goals,
-Multigoals, Goal Range and Odd/Even are shadow families. Every exact
-variant offered on 24 December must be priced from the same score
-grid and half tensor, with its own scope: full time or half, total or
-one team. Shadow legs are priced and recorded, never selectable.
+Multigoals, Goal Range and Odd/Even are shadow families with one
+canonical pricing source, shadow_market_pricing verdict rows. Every
+exact variant offered on 24 December must be priced from the same
+score grid and half tensor, with its own scope: full time or half,
+total or one team. Shadow rows are priced and recorded, never
+selectable, and no shadow leg enters the leg pool.
 Low-count shapes that are Under by another name stay banned.
 """
 import os
@@ -250,8 +252,12 @@ class TestStoryArms(unittest.TestCase):
                      and l.get("outcome") == outcome), None)
 
     def test_every_variant_outcome_priced_or_banned(self):
+        shadow_priced = [r for r in
+                         self.verdict.get("shadow_market_rows") or []
+                         if r.get("p") is not None]
         manifest = build_manifest(
-            self.event, priced_legs=self.legs, evaluated_legs=self.ens)
+            self.event, priced_legs=self.legs + shadow_priced,
+            evaluated_legs=self.ens)
         rows = [r for r in manifest["rows"]
                 if r["family"] in ("goal_bounds",
                                    "excluded_number_of_goals",
@@ -276,15 +282,24 @@ class TestStoryArms(unittest.TestCase):
         excluded_away = self._leg("Excluded Goals - Away", "2")
         self.assertIsNotNone(excluded_away)
         self.assertTrue(excluded_away["eligible"])
+        # Exact and odd or even have one canonical source, the
+        # shadow verdict rows. No shadow leg enters the leg pool.
+        shadow_rows = {(r.get("market"), r.get("outcome")): r
+                       for r in
+                       self.verdict.get("shadow_market_rows") or []}
         for market, outcome in (
                 ("Exact Goals", "2"), ("Multigoals", "2-3"),
                 ("Goal Range", "2-3"), ("Odd/Even", "Odd"),
                 ("1st Half - Odd/Even", "Even")):
-            leg = self._leg(market, outcome)
-            self.assertIsNotNone(leg, (market, outcome))
-            self.assertFalse(leg["eligible"], (market, outcome))
-            self.assertTrue(leg.get("shadow"), (market, outcome))
-        exact = self._leg("Exact Goals", "2")
+            self.assertIsNone(self._leg(market, outcome),
+                              (market, outcome))
+            row = shadow_rows.get((market, outcome))
+            self.assertIsNotNone(row, (market, outcome))
+            self.assertIsNotNone(row.get("p"), (market, outcome))
+            self.assertFalse(row["selectable"], (market, outcome))
+            self.assertEqual(row["track"], "shadow",
+                             (market, outcome))
+        exact = shadow_rows[("Exact Goals", "2")]
         self.assertEqual(exact["specifier"],
                          "variant=sr:exact_goals:6+")
         selection = self.verdict.get("selection") or {}
@@ -298,11 +313,19 @@ class TestStoryArms(unittest.TestCase):
         ens_keys = {(l.get("market_name") or l.get("market"),
                      l.get("outcome")) for l in self.ens}
         for key in (("Goal Bounds", "1-2"), ("Goal Bounds", "0-2"),
-                    ("Exact Goals", "0"), ("Multigoals", "No goal"),
-                    ("Goal Range", "0-1"),
                     ("Excluded Goals", "5+")):
             self.assertNotIn(key, leg_keys)
             self.assertIn(key, ens_keys)
+        # Banned shadow shapes are banned shadow rows, never legs
+        # and never evaluated story records from a second source.
+        shadow_banned = {(r.get("market"), r.get("outcome"))
+                         for r in
+                         self.verdict.get("shadow_market_rows") or []
+                         if r.get("banned_direction")}
+        for key in (("Exact Goals", "0"), ("Multigoals", "No goal"),
+                    ("Goal Range", "0-1")):
+            self.assertNotIn(key, leg_keys)
+            self.assertIn(key, shadow_banned)
         # Lawful 0-anchored wide range and exact outcomes now price.
         self.assertIsNotNone(self._leg("Goal Bounds", "0-3"))
         self.assertIsNotNone(self._leg("Goal Bounds", "2"))

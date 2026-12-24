@@ -1,7 +1,7 @@
 {
   "_doc": "R12 pre-registered promotion bars for every P0 shadow, dated and hashed before shadows start. Changing a bar requires a new dated registry version and re-hash; the hash test fails otherwise. ROI is never the gate.",
-  "dated": "2026-12-21",
-  "version": 8,
+  "dated": "2026-12-24",
+  "version": 9,
   "bars": [
     {
       "id": "p0-band-map",
@@ -559,8 +559,98 @@
       "consumption_keys": [
         "failed_to_score_pct_last10"
       ]
+    },
+    {
+      "id": "exact-goals",
+      "shadow": "exact goals shadow family (full-time, team and half exact and multigoals variants priced from the matching score grid in shadow_market_pricing, never selectable)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "odd-even",
+      "shadow": "odd or even shadow family (full-time, team and half variants priced from the matching score grid in shadow_market_pricing, never selectable)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "winning-margin",
+      "shadow": "winning margin shadow family (score-grid margin pricing in shadow_market_pricing, never selectable)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "which-team-to-score",
+      "shadow": "which team to score shadow family (score-grid pricing in shadow_market_pricing, never selectable; None outcome is Under-direction and banned)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "combos",
+      "shadow": "combos shadow family (result and both-teams-score joints and parseable Smart Combo outcomes priced from the score grid or half tensor in shadow_market_pricing, never selectable; NG and Under legs banned)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
+    },
+    {
+      "id": "shots-on-target",
+      "shadow": "shots on target shadow family (partial count basis, no exact-variant pricing arm yet, never selectable)",
+      "dated": "2026-12-24",
+      "primary_metric": "paired Brier/log-loss vs devigged market on all candidate rows, day-clustered CI upper bound < 0",
+      "min_days": 7,
+      "min_paired_picks": 3000,
+      "max_family_share": 0.35,
+      "clv_secondary": true,
+      "clv_min_coverage": 0.8,
+      "clv_tiers_unpooled": true,
+      "roi_is_gate": false,
+      "roi_reporting": "CI only",
+      "doctrine_change": true
     }
   ],
-  "registry_hash": "0a1902b2ba6135ec3e9ff7a56c5bce83ccbdf72156ca20d57c2c597ceb774f02",
-  "decision_note": "Owner decision 15 Dec 2026: promotion bar 7 scored days, not 28 or 30; other bars unchanged. 16 Dec 2026 (Slice F items 10-11): calibration-edge-claim, corners-nb and apwin-xg bars registered here, mirroring their existing scattered bars; no bar lowered, no promotion. 20 Dec 2026 (Slice 5): ht conversion, referee, travel and altitude bars registered before any further pricing promotion; referee capped adjustment is traced by the consumption ledger and stays unpromoted until its bar clears; no bar lowered, no promotion. 20 Dec 2026 Peter zip hybrid: consumption-ht-win-conv, consumption-referee-averages and consumption-conditions registered beside slice5 bars; no bar lowered, no promotion, no pricing change. v6: consumption bars consolidated onto slice5 ids (duplicate consumption-* registrations retired, keys preserved). 21 Dec 2026 (archive partials): possession percentage, passing accuracy percentage, field tilt percentage, first half corners, clean sheet percentage and failed to score percentage over the last ten matches bars registered before any pricing use; shadow readers record only; no bar lowered, no promotion. 21 Dec 2026 (serial queue union): the gate bars registered on the main branch and the archive partials bars registered in this change are combined in registry version eight, where eight is the next registry version number after both sides claimed version seven; no bar was lowered and no bar was dropped."
+  "registry_hash": "df9ce364d58e4a1abced1616a1df0c93e1258304aaeb02f5132a44b662aa609e",
+  "decision_note": "Owner decision 15 Dec 2026: promotion bar 7 scored days, not 28 or 30; other bars unchanged. 16 Dec 2026 (Slice F items 10-11): calibration-edge-claim, corners-nb and apwin-xg bars registered here, mirroring their existing scattered bars; no bar lowered, no promotion. 20 Dec 2026 (Slice 5): ht conversion, referee, travel and altitude bars registered before any further pricing promotion; referee capped adjustment is traced by the consumption ledger and stays unpromoted until its bar clears; no bar lowered, no promotion. 20 Dec 2026 Peter zip hybrid: consumption-ht-win-conv, consumption-referee-averages and consumption-conditions registered beside slice5 bars; no bar lowered, no promotion, no pricing change. v6: consumption bars consolidated onto slice5 ids (duplicate consumption-* registrations retired, keys preserved). 21 Dec 2026 (archive partials): possession percentage, passing accuracy percentage, field tilt percentage, first half corners, clean sheet percentage and failed to score percentage over the last ten matches bars registered before any pricing use; shadow readers record only; no bar lowered, no promotion. 21 Dec 2026 (serial queue union): the gate bars registered on the main branch and the archive partials bars registered in this change are combined in registry version eight, where eight is the next registry version number after both sides claimed version seven; no bar was lowered and no bar was dropped. 24 Dec 2026 (all-markets shadow truth): exact-goals, odd-even, winning-margin, which-team-to-score, combos and shots-on-target family bars registered at the existing R12 bar before shadow pricing accumulation starts; corners keeps its corners-nb bar; no bar lowered, no family promoted, shadow rows never selectable."
 }

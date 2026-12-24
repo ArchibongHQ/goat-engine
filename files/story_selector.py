@@ -128,9 +128,12 @@ from goat_scoring import edge_component
 try:
     from market_register import classify_market as _classify_market
     from market_register import is_under_direction as _is_under_direction
+    from market_register import effective_market_name as \
+        _effective_market_name
 except ImportError:  # pragma: no cover - register lands with this file
     _classify_market = None
     _is_under_direction = None
+    _effective_market_name = None
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
@@ -2926,6 +2929,53 @@ _FAMILY_STAGE_PROBE = {
 }
 
 
+def attach_shadow_market_rows(verdict, event, grid, tensor):
+    """Price shadow families for proof accumulation on the verdict.
+
+    Shadow rows are record only: track shadow, selectable False,
+    never a leg, never in a slip, never booked. They exist so the
+    exact-goals, odd-even, winning-margin, which-team-to-score and
+    combos families accumulate settled proof against their
+    registered promotion bars instead of sitting unpriced while
+    the register calls them grid-priced. A pricing failure names
+    itself on the verdict and never kills selection.
+    """
+    try:
+        import shadow_market_pricing
+        rows = shadow_market_pricing.build_shadow_rows(
+            event, ft_grid=grid, tensor=tensor,
+            date=(event or {}).get("run_date")
+            or verdict.get("run_date"))
+    except Exception as exc:  # shadow proof never kills the board
+        verdict["shadow_market_rows"] = []
+        verdict["shadow_market_error"] = "%s: %s" % (
+            type(exc).__name__, exc)
+        return verdict
+    verdict["shadow_market_rows"] = rows
+    by_family = {}
+    for row in rows:
+        fam = by_family.setdefault(row["family"], {
+            "rows": 0, "priced": 0, "unpriced": 0,
+            "banned_direction": 0,
+            "promotion_bar": row.get("promotion_bar")})
+        fam["rows"] += 1
+        fam["priced" if row.get("p") is not None
+            else "unpriced"] += 1
+        if row.get("banned_direction"):
+            fam["banned_direction"] += 1
+    verdict["shadow_market_summary"] = {
+        "rows": len(rows),
+        "priced": sum(1 for r in rows if r.get("p") is not None),
+        "unpriced": sum(1 for r in rows if r.get("p") is None),
+        "selectable": 0,
+        "by_family": by_family,
+        "note": ("Shadow rows are priced and settled for family "
+                 "proof only. They never ship, never enter a slip "
+                 "and are never booked."),
+    }
+    return verdict
+
+
 def market_coverage_counts(event, legs, evaluated_not_selected=None,
                            selectable_legs=None):
     """Offered/priced/selectable/story-aligned counts for one fixture.
@@ -2967,7 +3017,13 @@ def market_coverage_counts(event, legs, evaluated_not_selected=None,
     for m in markets:
         if _classify_market is None:
             continue
-        c = _classify_market(m.get("name") or "", m.get("desc") or "")
+        # Blank-name rows carry the exact market name in desc
+        # (consecutive-goals markets); classifying the blank name
+        # filed them unmapped instead of record-only.
+        _name = (_effective_market_name(m)
+                 if _effective_market_name is not None
+                 else m.get("name") or "")
+        c = _classify_market(_name, m.get("desc") or "")
         offered_families.setdefault(c["family"], c["stage"])
         if c["stage"] == "record_only":
             counts["record_only_markets"] += 1
@@ -4454,10 +4510,14 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  "p_fair_method": "dc-overlap-devig (2*q/sum(q))"
                  if _dc_fair_map else "model-only (DC odds incomplete)"}))
     # EXACT-COUNT ARMS (24 Dec 2026 all-markets pricing arms B):
-    # Goal Bounds and Excluded Goals are selectable. Exact Goals,
-    # Multigoals, Goal Range and Odd/Even are shadow: priced and
-    # recorded on every variant, eligible False, never selected
-    # until the family proof bar passes. Every variant settles on
+    # Goal Bounds and Excluded Goals are selectable and priced here.
+    # Exact Goals, Multigoals, Goal Range and Odd/Even are shadow
+    # and have exactly one canonical pricing source:
+    # shadow_market_pricing.build_shadow_rows, attached to the
+    # verdict by attach_shadow_market_rows with promotion bar and
+    # settlement. This arm must not also mint shadow legs for them,
+    # or two prices for one exact identity compete and the leg pool
+    # carries ineligible duplicates. Every variant settles on
     # one count in one scope (period and side from the market
     # name), priced from the grid marginal or the half tensor
     # marginal at the caller's first-half share. No push exists in
@@ -4467,9 +4527,7 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     # with no proven settlement is named unmodeled in notes and
     # left for the manifest, never guessed.
     _count_stories = {"goal_bounds": "GOAL_BOUNDS",
-                      "excluded_number_of_goals": "GOAL_BOUNDS",
-                      "exact_goals": "EXACT_GOALS",
-                      "odd_even": "ODD_EVEN"}
+                      "excluded_number_of_goals": "GOAL_BOUNDS"}
     for _name, _rows in (idx.get("markets_by_name") or {}).items():
         if _classify_market is None:
             break
@@ -5883,7 +5941,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                         "runner_up": None,
                         "market_coverage": market_coverage_counts(
                             event, legs, ens)})
-        return verdict
+        return attach_shadow_market_rows(verdict, event, grid, tensor)
     # Slice 2 P0: scored arbitration across all stories (combined +
     # story strength), never first-hit in arbitration order.
     _order_rank = {s: i for i, s in enumerate(order)}
@@ -5950,7 +6008,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     if feats["thin_data"] and data100 >= 40:
         verdict["thin_reasons"].append(
             "thin_data flag set but Data %d >= 40 -- see V-T1" % data100)
-    return verdict
+    return attach_shadow_market_rows(verdict, event, grid, tensor)
 
 
 # ---------------------------------------------------------------- benchmark
@@ -5994,6 +6052,11 @@ def write_story_verdicts(path, verdicts, run_date=None, mode="shadow",
     board runner's summary when given (it carries run-level provenance
     such as the packet-adapter flags); otherwise it is recomputed here."""
     board_record = _one_engine().board_record
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict):
+            for row in verdict.get("shadow_market_rows") or []:
+                if isinstance(row, dict) and not row.get("date"):
+                    row["date"] = run_date
     verdicts = [board_record(v) for v in verdicts or []]
     doc = {"generated_at": datetime.now(timezone.utc).isoformat(),
            "selector_version": SELECTOR_VERSION, "mode": mode,

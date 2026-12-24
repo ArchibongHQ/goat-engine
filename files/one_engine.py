@@ -360,6 +360,16 @@ def _market_manifest_summary(event, verdict):
         evaluated = [stamp(dict(leg)) for leg in
                      (verdict.get("evaluated_not_selected") or [])
                      if isinstance(leg, dict)]
+        # Shadow families have one canonical pricing source, the
+        # verdict shadow rows. Priced shadow rows join the priced
+        # set so the manifest reads priced_shadow, never
+        # market_unmodeled, for exact goals and odd or even. The
+        # manifest banned check runs first, so a priced banned
+        # shadow outcome still reads banned_direction.
+        priced.extend(
+            stamp(dict(row)) for row in
+            (verdict.get("shadow_market_rows") or [])
+            if isinstance(row, dict) and row.get("p") is not None)
         manifest = _MANIFEST.build_manifest(
             event, priced_legs=priced, evaluated_legs=evaluated)
         return _MANIFEST.manifest_summary(manifest)

@@ -35,6 +35,8 @@ player markets are matched before generic handicap/half buckets
 handicap bucket, 1H corners in halves).
 """
 
+import re
+
 __all__ = ["classify_market", "register_summary", "STAGES",
            "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
            "is_gg_no", "is_under_direction", "is_simulated_fixture"]
@@ -117,6 +119,23 @@ def is_under_direction(market, outcome, family=None):
     fam = (family or "").strip().lower()
     if o.startswith("under"):
         return True
+    # Compound outcomes carry the banned leg as a token, for
+    # example Smart Combo "Home / Over 1.5 / NG" and
+    # "Away / Under 2.5". The lawful Over side of an
+    # Over/Under market is the bare outcome "Over X.5" and
+    # carries neither token.
+    if re.search(r"\bunder\b", o) and not o.startswith("over"):
+        return True
+    if re.search(r"\bng\b", o):
+        return True
+    # Exact zero goals is the Under side in exact clothing:
+    # Exact Goals "0", Multigoals "No goal" and Which Team
+    # To Score "None" all win only on no goals.
+    if ("exact goals" in m or "multigoals" in m) \
+            and o in ("0", "no goal"):
+        return True
+    if "which team to score" in m and o == "none":
+        return True
     if "both halves under" in m and o == "yes":
         return True
     if "both halves over" in m and o == "no":
@@ -196,12 +215,24 @@ _FAMILY_STAGE = {
                     "Peter 16 Dec 2026, proof tracked not gating"),
     "win_to_nil": ("selectable", "score grid joint; on by Peter "
                    "16 Dec 2026, proof tracked not gating"),
-    "exact_goals": ("shadow", "grid-priced, no family proof yet"),
-    "winning_margin": ("shadow", "grid-priced, no family proof yet"),
-    "odd_even": ("shadow", "grid-priced, no family proof yet"),
-    "which_team_to_score": ("shadow", "grid-priced, no family proof yet"),
-    "shots_on_target": ("shadow", "partial basis, no family proof yet"),
-    "combos": ("shadow", "joint grid variants, no family proof yet"),
+    "exact_goals": ("shadow", "exact-variant grid pricing in "
+                    "shadow_market_pricing, family proof bar "
+                    "exact-goals not met"),
+    "winning_margin": ("shadow", "score-grid margin pricing in "
+                       "shadow_market_pricing, family proof bar "
+                       "winning-margin not met"),
+    "odd_even": ("shadow", "exact-variant grid pricing in "
+                 "shadow_market_pricing, family proof bar "
+                 "odd-even not met"),
+    "which_team_to_score": ("shadow", "score-grid pricing in "
+                            "shadow_market_pricing, family proof "
+                            "bar which-team-to-score not met"),
+    "shots_on_target": ("shadow", "partial count basis, no exact "
+                        "variant pricing arm, family proof bar "
+                        "shots-on-target not met"),
+    "combos": ("shadow", "joint grid or half-tensor pricing in "
+               "shadow_market_pricing where semantics parse, "
+               "family proof bar combos not met"),
     "correct_score": ("record_only", "signal only, never a leg"),
     "ht_ft": ("record_only", "no half-joint proof basis"),
     "player_props": ("record_only", "no player-level model"),
@@ -270,9 +301,23 @@ def _family_for(name, desc=""):
         return "unmapped"
     if "goals in a row" in lname:
         return "consecutive_goals"
+    # Team both-halves markets are team markets, not player
+    # props: "Home To Score In Both Halves" carries no word
+    # "team", so the player rule below misfiled it as
+    # record-only while the batch scorer priced it as halves
+    # (16 scored record-only contradictions on 24 Dec 2026).
+    if lname in ("home to score in both halves",
+                 "away to score in both halves"):
+        return "both_halves"
+    # Smart Combo is a pre-canned joint outcome whose text
+    # states its legs (result / total / GG or NG). It is a
+    # shadow combo, priced only when the outcome text parses
+    # to a proven joint predicate, never a player prop.
+    if "smart combo" in lname:
+        return "combos"
     # Player / pre-canned first: outcomes name players, no model.
     if (lname.startswith("player") or lname.startswith("h2h")
-            or "pre-canned" in lname or "smart combo" in lname
+            or "pre-canned" in lname
             or "goalscorer" in lname or "first to score" in lname
             or "team assists" in lname or "to score" in lname
             and "team" not in lname):
