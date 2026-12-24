@@ -256,6 +256,37 @@ class CanonicalPromotionTest(unittest.TestCase):
             "differs from Arbiter final",
             gate["checks"]["arbiter_promotion"]["failures"][0])
 
+    def test_release_gate_allows_record_only_final_on_no_bet(self):
+        # 24 Dec 2026: the producer keeps a No bet verdict with
+        # empty market fields and records the Arbiter final for
+        # scoring only, for example a nonsenior thin-data
+        # exclusion. That shape is lawful and must not withhold.
+        # A No bet card that still carries market fields beside
+        # the final is a stripped pick and must withhold.
+        card = selection_row()
+        card["verdict"] = "NO_BET"
+        card["market"] = None
+        card["specifier"] = None
+        card["outcome"] = None
+        card["no_bet_reason"] = "Nonsenior thin data exclusion."
+        card["arbiter"] = {
+            "mode": "live", "chosen_engine": "oracle",
+            "final_pick": {"market": "Double Chance",
+                           "specifier": "",
+                           "outcome": "Home or Draw"}}
+        board = {"cards": [card], "slips": [],
+                 "arbiter_promoted": True,
+                 "booking_time": datetime.now(WAT).isoformat()}
+        gate = release_gates.release_gate(board)
+        self.assertTrue(
+            gate["checks"]["arbiter_promotion"]["passed"],
+            gate["checks"]["arbiter_promotion"]["failures"])
+        card["market"] = "Double Chance"
+        card["specifier"] = ""
+        card["outcome"] = "Home or Draw"
+        gate = release_gates.release_gate(board)
+        self.assertFalse(gate["checks"]["arbiter_promotion"]["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()
