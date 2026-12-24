@@ -376,9 +376,20 @@ def _reissued_codes(codes_doc):
     return found
 
 
-def _cancelled_codes_line(codes_doc):
-    """Plain do-not-use line for cancelled codes, empty if none."""
+def _cancelled_codes_line(codes_doc, extra_docs=None):
+    """Plain do-not-use line for cancelled codes, empty if none.
+
+    Extra documents, such as the early pass codes file, contribute
+    their cancelled entries to the same line, so a code cancelled
+    only there is still named do not use on the main board.
+    """
     cancelled = _cancelled_codes(codes_doc)
+    seen = {code.upper() for _name, code in cancelled}
+    for extra in extra_docs or []:
+        for name, code in _cancelled_codes(extra):
+            if code.upper() not in seen:
+                cancelled.append((name, code))
+                seen.add(code.upper())
     reissued = _reissued_codes(codes_doc)
     if not cancelled and not reissued:
         return ""
@@ -5610,8 +5621,14 @@ def main(argv=None):
             print("[build_report] evidence re-audit: %s"
                   % _reaudit_stats, file=sys.stderr)
     codes_raw = load("codes.json", None)
+    early_codes = load("early_codes.json", None)
+    # One cancelled set for the whole render. A code cancelled in
+    # the early pass file is cancelled everywhere, including the
+    # duplicate main codes entry the booker copied from it.
     cancelled_upper = {code.upper() for _n, code, _l
                        in _cancelled_entries(codes_raw)}
+    cancelled_upper |= {code.upper() for _n, code, _l
+                        in _cancelled_entries(early_codes)}
     codes = None
     booked_names = {}
     if isinstance(codes_raw, dict):
@@ -5633,7 +5650,10 @@ def main(argv=None):
                         and str(_s.get("status") or ""
                                 ).strip().lower() not in (
                                     "cancelled", "canceled",
-                                    "superseded"):
+                                    "superseded") \
+                        and str(_s.get("code") or ""
+                                ).strip().upper() \
+                        not in cancelled_upper:
                     codes.setdefault(_s["category"], _s["code"])
         if isinstance(codes, dict):
             # A cancelled code is never rendered as a current slip
@@ -5691,10 +5711,7 @@ def main(argv=None):
     # (KWTDBC) instead of the real early-pass code. Fall back to the
     # codes dict, and to a code-less note if neither has it.
     overnight_code = None
-    early_codes = load("early_codes.json", None)
-    early_cancelled = cancelled_upper | {
-        code.upper() for _n, code, _l
-        in _cancelled_entries(early_codes)}
+    early_cancelled = cancelled_upper
     if isinstance(early_codes, dict):
         for s in (early_codes.get("slips") or []):
             if isinstance(s, dict) and s.get("category") == "Overnight" \
@@ -5707,6 +5724,8 @@ def main(argv=None):
                 break
     if not overnight_code and isinstance(codes, dict):
         overnight_code = codes.get("Overnight") or codes.get("overnight")
+        if str(overnight_code or "").strip().upper() in cancelled_upper:
+            overnight_code = None
     overnight_note = (
         f"Overnight legs are the 22:00 early-pass selections, already booked ({booking_links.codes_text(overnight_code)}) — never re-booked."
         if overnight_code else
@@ -5740,6 +5759,8 @@ def main(argv=None):
                     break
         if not ns_code and isinstance(codes, dict):
             ns_code = codes.get("NONSENIOR") or codes.get("nonsenior")
+            if str(ns_code or "").strip().upper() in cancelled_upper:
+                ns_code = None
         ns_legs = early_nonsenior["legs"]
         ns_combined = 1.0
         ns_hit = 1.0
@@ -6169,7 +6190,7 @@ the combined odds, the estimated hit rate, and the SportyBet code with its
 load link. Empty and short slips keep their plain reason on the card.</p>
 <p class="lede">{esc(_support_composition_line(slips))}</p>
 <p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
-{("<p class=\"lede\"><b>" + esc(_cancelled_codes_line(codes_raw)) + "</b></p>") if _cancelled_codes_line(codes_raw) else ""}
+{("<p class=\"lede\"><b>" + esc(_cancelled_codes_line(codes_raw, [early_codes])) + "</b></p>") if _cancelled_codes_line(codes_raw, [early_codes]) else ""}
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
 </section>
 

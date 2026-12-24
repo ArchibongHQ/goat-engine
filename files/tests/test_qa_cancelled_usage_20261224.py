@@ -231,6 +231,15 @@ class CancelledUsageQaTest(unittest.TestCase):
         self.assertIn("shareCode=NEW999", html)
         self.assertNotIn("shareCode=OLD123", html)
         self.assertNotIn('data-copy="OLD123"', html)
+        # Early pass cancellation names the code on the main line
+        # even when the main codes document never declared it.
+        line = build_report._cancelled_codes_line(
+            {"codes": {"Overnight": "OLD123"}},
+            [{"slips": [{"category": "Overnight",
+                         "code": "OLD123",
+                         "status": "cancelled"}]}])
+        self.assertIn("OLD123", line)
+        self.assertIn("do not use", line)
         # Bare list shape names its cancelled entry do not use.
         line = build_report._cancelled_codes_line(
             [{"category": "3 odds", "code": "OLD123",
