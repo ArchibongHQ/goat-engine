@@ -61,9 +61,13 @@ class TestGoalBoundsConsidered(unittest.TestCase):
     def test_open_tail_ranges_build_legs(self):
         gb = {l.get("outcome") for l in self.legs
               if l.get("market") == "Goal Bounds"}
-        # Every non-Under range the book offers is considered; the
-        # 0-anchored ranges stay banned (rule 17).
-        self.assertEqual(gb, {"1-2", "1-3", "1-4", "1-5+", "2-3",
+        # Every lawful outcome the book offers is priced: exact
+        # counts, wide 0-anchored ranges and open tails. Low shapes
+        # 0, 0-1, 0-2 and 1-2 are Under-direction and stay banned
+        # (24 Dec 2026 pricing arms B corrected the old set, which
+        # shipped banned 1-2 and omitted lawful exact outcomes).
+        self.assertEqual(gb, {"1", "2", "3", "4", "5+", "0-3",
+                              "0-4", "1-3", "1-4", "1-5+", "2-3",
                               "2-4", "2-5+", "3-4", "3-5+", "4-5+"})
 
     def test_open_tail_probability_includes_tail(self):
@@ -80,7 +84,10 @@ class TestGoalBoundsConsidered(unittest.TestCase):
 
     def test_excluded_goals_identity_matches_book(self):
         ex = [l for l in self.legs if l.get("market") == "Excluded Goals"]
-        self.assertEqual({l.get("outcome") for l in ex}, {"1", "2", "3"})
+        # Excluding 0 or 4 is lawful and priced; excluding the 5+
+        # tail settles as four or fewer and stays banned.
+        self.assertEqual({l.get("outcome") for l in ex},
+                         {"0", "1", "2", "3", "4"})
         for leg in ex:
             # Book identity is name + specifier "" + outcome.
             self.assertEqual(leg["specifier"], "")

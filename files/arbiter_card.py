@@ -205,6 +205,16 @@ def is_banned_leg(leg: dict) -> bool:
     if "goal bounds" in market and outcome.replace(
             " ", "").replace("\u2013", "-") in _LOW_GOAL_BOUNDS:
         return True
+    # Exact-count low shapes and tail exclusions are Under by
+    # another name, matching market_register.is_under_direction.
+    if ("exact goals" in market or "multigoals" in market
+            or "goal range" in market) and (
+            outcome == "no goal"
+            or outcome.replace(" ", "") in _LOW_GOAL_BOUNDS):
+        return True
+    if "excluded" in market and outcome.replace(
+            " ", "").endswith("+"):
+        return True
     if family in ("totals", "asian_totals", "team_totals") \
             and outcome.startswith("under"):
         return True

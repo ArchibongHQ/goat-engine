@@ -148,6 +148,19 @@ def is_under_direction(market, outcome, family=None):
     if "goal bounds" in m and o.replace(" ", "") \
             in LOW_GOAL_BOUNDS:
         return True
+    # Exact-count low shapes are Under by another name: exactly
+    # zero, No goal, and the same low ranges banned on Goal Bounds.
+    # Wide 0-anchored ranges such as 0-3 stay lawful, as they do on
+    # Goal Bounds. Excluding the open tail ("5+", "3+") settles as
+    # below the tail, also Under-direction. Excluding one exact
+    # count, including zero, is lawful.
+    if ("exact goals" in m or "multigoals" in m
+            or "goal range" in m) and (
+            o == "no goal"
+            or o.replace(" ", "") in LOW_GOAL_BOUNDS):
+        return True
+    if "excluded" in m and o.replace(" ", "").endswith("+"):
+        return True
     if "to score in both halves" in m and o == "no":
         return True
     if "to win either half" in m and o == "no":
