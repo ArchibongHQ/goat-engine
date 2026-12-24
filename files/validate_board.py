@@ -1326,13 +1326,15 @@ def main():
                     fail(f"R26 slip {name}: validator error on leg {leg!r} "
                          f"({type(e).__name__}: {e})")
 
-    # R31 slip league audit (Slice C, 15 Dec 2026): three_odds and
-    # goal_rush are priority-first (goals-rich leagues first). The
-    # validator has no eligible pool, so bypass is not judged here;
-    # the trace gate judges it where the pool exists. Here: a shipped
-    # goals_rich stamp that disagrees with the registry FAILs (stale
-    # evidence), missing stamps, unknown country, and unresolved
-    # leagues WARN, and the per-slip class summary always prints.
+    # R31 slip league audit: Peter named goal-rich leagues first
+    # in the slip builder only (24 Dec 2026 correction). Every
+    # other league is neutral, never demoted or watchlisted. The
+    # validator has no eligible pool, so bypass is not judged here.
+    # A shipped goals_rich stamp that disagrees with the named
+    # registry FAILs as stale evidence; missing stamps and unknown
+    # country for an ambiguous named league WARN. A neutral league
+    # not resolving in the named registry is normal, not a finding.
+    # The per-slip class summary always prints.
     if sl is not None:
         try:
             import slip_league_audit as _sla
@@ -1354,7 +1356,7 @@ def main():
                     warns.append(_msg)
         except Exception as e:
             fail("R31 slip_league_audit unavailable (%s: %s): "
-                 "priority-first cannot be verified, do not book"
+                 "named-list priority cannot be verified, do not book"
                  % (type(e).__name__, e))
 
     # R32 D-42 hard gate (15 Dec 2026 audit Phase 1): a shipped

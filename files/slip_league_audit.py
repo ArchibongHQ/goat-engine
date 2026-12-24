@@ -1,36 +1,25 @@
-#!/usr/bin/env python3
-"""Board slip league audit gate (Slice C, 15 Dec 2026 WAT).
+"""Board slip league audit gate.
 
-Peter's priority-first directive (15 Dec 2026): three_odds and
-goal_rush picks come from priority goals-rich leagues first. Registry
-Tier A, then Tier B or measured goals-rich, then measured-ok or strong
-fixture evidence, then unmeasured leagues as deprioritised fill, then
-measured-low leagues last and excluded unless strong fixture evidence
-or exclusion would leave fewer than 3 legs.
+Peter correction 24 Dec 2026 07:25 WAT: goal-rich priority is his
+named league list only, in the slip builder only. Named Tier A
+first, named Tier B second, every other league neutral with no
+boost and no penalty. No league is demoted, watchlisted, excluded
+or capped by measured goals rates, and this audit must never
+re-impose such a rule.
 
-This gate audits a shipped slips artefact against that directive. It
-never re-ranks or changes a slip. It reports, per slip:
+This gate audits a shipped slips artefact against that directive.
+It never re-ranks or changes a slip. It reports, per slip:
+priority class counts (0 named Tier A, 1 named Tier B, 2 neutral,
+3 non-senior), named-list resolution, unknown country for an
+ambiguous named league with no country hint (Bundesliga, Premier
+League: the registry must not guess), stamp truth, and bypass
+only when the eligible pool is supplied.
 
-- priority class counts (goals_rich.priority classes 0 to 4),
-- registry resolution (resolved legs, unresolved legs),
-- unknown country (an ambiguous league name with no country hint,
-  where the registry must not guess: Bundesliga, Premier League),
-- stamp truth (a shipped goals_rich stamp that disagrees with the
-  recomputed class is stale evidence and FAILs),
-- bypass (only when the eligible pool is supplied): a priority pool
-  leg (class 0 or 1) left out while a worse leg shipped.
-
-Severity: FAIL when an unmeasured or measured-low leg shipped while
-an unexplained priority pool leg was bypassed, when a measured-low
-leg shipped while a better pool leg was bypassed, or on a stale
-stamp. WARN on lesser inversions, unknown country, unresolved
-registry entries, and missing stamps on priority slips.
-
-A bypass is explained, and therefore not a finding, when the pool
-leg carries a recorded exclusion, sits in a worse C-plus penalty
-tier than every shipped leg, or its league already fills the
-per-league cap on the shipped slip. Without a pool the gate cannot
-judge bypass and says so in the report; it never invents a pool.
+Severity: FAIL when a neutral leg shipped while an unexplained
+named Tier A or Tier B pool leg was bypassed, or on a stale
+stamp. A neutral leg shipping is never itself a failure. WARN on
+lesser inversions, unknown country and missing stamps. There is
+no per-league cap: three lawful same-league legs may ship.
 
 Usage:
     python3 slip_league_audit.py slips.json [--pool pool.json]
@@ -46,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import goals_rich as gr  # noqa: E402
 
-PRIORITY_SLIPS = ("steady_2", "goal_rush", "three_odds")
+PRIORITY_SLIPS = ("goal_rush", "three_odds", "three_odds_enhanced")
 
 # Shipped slips.json uses display names, and a shortfall slip is
 # renamed to its achieved odds (2.71 odds is three_odds). Without
@@ -82,9 +71,8 @@ def canonical_category(name):
     if key.endswith(" odds"):
         return "three_odds"  # achieved-odds rename of three_odds
     return key.replace(" ", "_")
-CLASS_LABELS = {0: "tier_a", 1: "tier_b_or_measured_rich",
-                2: "measured_ok_or_strong", 3: "unmeasured",
-                4: "measured_low"}
+CLASS_LABELS = {0: "tier_a", 1: "tier_b", 2: "neutral",
+                3: "non_senior"}
 EXCLUSION_FIELDS = ("audit_exclusion", "exclusion_reason",
                     "slip_excluded_reason", "dropped_reason")
 
@@ -118,20 +106,11 @@ def _penalty(leg):
         return 25.0 * len(leg.get("gate_labels") or [])
 
 
-def _strong(leg):
-    return (leg.get("market_band") == "A"
-            and (leg.get("lam_book") or 0) >= 3.0)
-
-
 def effective_class(leg, registry=None):
-    """Priority class with the measured-low strong-fixture exception:
-    a class 4 leg with strong fixture evidence counts as class 2,
-    matching slip_builder's measured-low exclusion rule."""
-    cls, label, reason = gr.priority(leg, registry)
-    if cls == 4 and _strong(leg):
-        return 2, "strong_fixture", reason + " (strong fixture evidence)"
-    return cls, label, reason
-
+    """Named-list priority class. Neutral stays neutral: strong
+    fixture evidence, measured rates and sample size never move
+    a league Peter did not name."""
+    return gr.priority(leg, registry)
 
 def _ambiguous(leg, registry):
     """True when the league name matches several registry entries, or
@@ -154,7 +133,7 @@ def _leg_key(leg, registry):
     return entry["key"] if entry else gr._norm(leg.get("league"))
 
 
-def audit_slips(slips, pool=None, registry=None, max_per_league=2):
+def audit_slips(slips, pool=None, registry=None):
     """Audit a slips artefact. pool: eligible legs for the priority
     slips (the Tier 1 calibrated pool), or None. Returns a report
     dict with verdict PASS, WARN or FAIL and flat findings."""
@@ -172,7 +151,7 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
     pool_legs = [p for p in (pool or []) if isinstance(p, dict)]
     for name, legs in slip_categories(slips):
         legs = [x for x in legs if isinstance(x, dict)]
-        classes = {str(c): 0 for c in range(5)}
+        classes = {str(c): 0 for c in range(4)}
         labels = {}
         resolved, unresolved, unknown_country = 0, [], []
         shipped = []  # (leg, effective class)
@@ -197,12 +176,9 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
                             "hint; registry must not guess, so no "
                             "priority class can be proven"
                             % (name, leg.get("league")))
-                else:
-                    finding("WARN", "unresolved_registry", name, leg,
-                            "%s: league %r does not resolve in the "
-                            "goals registry; treated as unmeasured, "
-                            "never as goals-rich"
-                            % (name, leg.get("league")))
+                # A league Peter did not name is neutral by
+                # design. Not resolving in the named registry is
+                # normal and is never a finding or a demotion.
             stamp = leg.get("goals_rich")
             if isinstance(stamp, dict) and stamp.get(
                     "priority_class") is not None:
@@ -231,10 +207,6 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
             continue
         shipped_ids = {leg.get("eventId") for leg, _c in shipped}
         shipped_classes = [c for _leg, c in shipped]
-        league_counts = {}
-        for leg, _c in shipped:
-            key = _leg_key(leg, registry)
-            league_counts[key] = league_counts.get(key, 0) + 1
         worst_shipped = max(shipped_classes) if shipped_classes else None
         min_shipped_penalty = min((_penalty(leg) for leg, _c in shipped),
                                   default=None)
@@ -248,46 +220,33 @@ def audit_slips(slips, pool=None, registry=None, max_per_league=2):
             if (min_shipped_penalty is not None
                     and _penalty(cand) > min_shipped_penalty):
                 continue  # worse penalty tier ranks below, by design
-            if league_counts.get(_leg_key(cand, registry), 0) \
-                    >= max_per_league:
-                continue  # per-league cap already filled
             bypassed.append((cand, cand_cls, cand_label))
         for cand, cand_cls, cand_label in bypassed:
-            if cand_cls <= 1 and worst_shipped is not None:
-                if worst_shipped >= 3:
-                    finding("FAIL", "priority_bypassed", name, cand,
-                            "%s: priority pool leg %s (%s, class %d) "
-                            "bypassed while a class %d leg shipped; "
-                            "priority leagues come first"
-                            % (name, cand.get("league"), cand_label,
-                               cand_cls, worst_shipped))
-                elif worst_shipped == 2:
-                    finding("WARN", "priority_bypassed", name, cand,
-                            "%s: priority pool leg %s (%s, class %d) "
-                            "bypassed while a class 2 leg shipped"
-                            % (name, cand.get("league"), cand_label,
-                               cand_cls))
-            elif cand_cls <= 1 and worst_shipped is None:
+            if cand_cls > 1:
+                continue  # neutral pool legs are never bypassed
+            if worst_shipped is not None and worst_shipped >= 2:
+                finding("FAIL", "priority_bypassed", name, cand,
+                        "%s: Peter named goal-rich pool leg %s "
+                        "(%s, class %d) bypassed while a neutral "
+                        "class %d leg shipped; named leagues come "
+                        "first in the slip builder, and the neutral "
+                        "leg itself is not demoted"
+                        % (name, cand.get("league"), cand_label,
+                           cand_cls, worst_shipped))
+            elif worst_shipped is not None and cand_cls < worst_shipped:
                 finding("WARN", "priority_bypassed", name, cand,
-                        "%s: slip shipped empty while priority pool "
-                        "leg %s (class %d) was available; the "
-                        "shortfall reason must be recorded"
-                        % (name, cand.get("league"), cand_cls))
-        # Measured-low shipped while a better pool leg was bypassed.
-        # The fewer-than-3 allowance lets a low leg fill a short
-        # slip; it never lets one jump a better pool leg. Strong
-        # fixture evidence already reads as effective class 2.
-        better_bypassed = [b for b in bypassed if b[1] <= 3]
-        for leg, eff in shipped:
-            if eff == 4 and better_bypassed:
-                finding("FAIL", "measured_low_shipped", name, leg,
-                        "%s: measured-low leg %s shipped while "
-                        "%d better pool leg(s) were bypassed; "
-                        "measured-low is excluded unless strong "
-                        "fixture evidence or it only fills a "
-                        "short slip"
-                        % (name, leg.get("league"),
-                           len(better_bypassed)))
+                        "%s: Peter named goal-rich pool leg %s "
+                        "(%s, class %d) bypassed while a class %d "
+                        "leg shipped"
+                        % (name, cand.get("league"), cand_label,
+                           cand_cls, worst_shipped))
+            elif worst_shipped is None:
+                finding("WARN", "priority_bypassed", name, cand,
+                        "%s: slip shipped empty while Peter named "
+                        "goal-rich pool leg %s (class %d) was "
+                        "available; the shortfall reason must be "
+                        "recorded" % (name, cand.get("league"),
+                                      cand_cls))
     verdict = "PASS"
     if any(f["severity"] == "FAIL" for f in findings):
         verdict = "FAIL"

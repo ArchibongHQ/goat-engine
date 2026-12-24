@@ -4,9 +4,10 @@ writing scope. Test-first: these tests define the gates.
 Rules under test:
 - A directive is live only when a shipped artefact proves it. Code
   presence, a tick, or a register entry alone never passes.
-- three_odds / goal_rush are priority-first. Shipping an unmeasured
-  or measured-low leg while an unexplained priority pool leg was
-  bypassed is a FAIL. Lesser inversions and unknown country WARN.
+- Peter named goal-rich leagues come first in the slip builder
+  only. Shipping a neutral leg while an unexplained named pool
+  leg was bypassed is a FAIL; the neutral leg is never demoted.
+  Lesser inversions and unknown country WARN.
 - The writing scan bans em dash and en dash in prose, exempts code,
   and its configured paths cover only surfaces cleaned to zero.
 """
@@ -62,7 +63,7 @@ class TestSlipLeagueAudit(unittest.TestCase):
         slip = report["slips"]["three_odds"]
         self.assertEqual(slip["legs"], 3)
         self.assertEqual(slip["priority_classes"]["0"], 2)
-        self.assertEqual(slip["priority_classes"]["3"], 1)
+        self.assertEqual(slip["priority_classes"]["2"], 1)  # neutral
         self.assertEqual(slip["resolved"], 2)
         self.assertEqual([u["eventId"] for u in slip["unresolved"]], ["3"])
 
@@ -91,23 +92,29 @@ class TestSlipLeagueAudit(unittest.TestCase):
         self.assertEqual(bypass[0]["severity"], "FAIL")
 
     def test_bypassed_priority_leg_with_measured_ok_shipped_warns(self):
+        # Measured rates create no class. Some League is neutral,
+        # so bypassing named Tier A Eredivisie for it FAILs, and
+        # the neutral leg itself carries no demotion.
         ok = leg("8", "Some League", league_status="usable",
                  league_mean_total=2.65, league_over15_prior=0.72)
         shipped = [stamped(ok)]
+        self.assertEqual(shipped[0]["goals_rich"]["priority"],
+                         "neutral")
         pool = [leg("1", "Eredivisie"), dict(ok)]
         report = sla.audit_slips(slips_doc("goal_rush", shipped),
                                  pool=pool)
-        self.assertEqual(report["verdict"], "WARN")
+        self.assertEqual(report["verdict"], "FAIL")
         bypass = [f for f in report["findings"]
                   if f["code"] == "priority_bypassed"]
-        self.assertEqual(bypass[0]["severity"], "WARN")
+        self.assertEqual(bypass[0]["severity"], "FAIL")
 
     def test_bypass_explained_by_penalty_tier_and_league_cap(self):
         shipped = [stamped(leg("9", "Nowhere League")),
                    stamped(leg("7", "Eredivisie")),
                    stamped(leg("8", "Eredivisie"))]
-        # Priority leg 1 is labelled (penalty tier below the clean
-        # shipped legs) and its league already fills the cap of 2.
+        # Priority leg 1 is labelled, so its penalty tier ranks
+        # below the clean shipped legs. There is no league cap:
+        # two Eredivisie legs shipped and a third may ship.
         pool = [leg("1", "Eredivisie", penalty=25),
                 leg("7", "Eredivisie"), leg("8", "Eredivisie"),
                 leg("9", "Nowhere League")]
@@ -127,14 +134,18 @@ class TestSlipLeagueAudit(unittest.TestCase):
                          {f["code"] for f in report["findings"]})
 
     def test_measured_low_shipped_while_better_pool_bypassed_fails(self):
+        # Austria Bundesliga is neutral, never measured-low or
+        # watchlisted. Shipping it while a neutral pool leg was
+        # not taken is not a failure.
         low = stamped(leg("9", "Bundesliga", country="Austria"))
-        self.assertEqual(low["goals_rich"]["priority_class"], 4)
+        self.assertEqual(low["goals_rich"]["priority_class"], 2)
+        self.assertEqual(low["goals_rich"]["priority"], "neutral")
         pool = [leg("2", "Nowhere League"),
                 leg("9", "Bundesliga", country="Austria")]
         report = sla.audit_slips(slips_doc("goal_rush", [low]), pool=pool)
-        self.assertEqual(report["verdict"], "FAIL")
-        self.assertIn("measured_low_shipped",
-                      {f["code"] for f in report["findings"]})
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertNotIn("measured_low_shipped",
+                         {f["code"] for f in report["findings"]})
 
     def test_measured_low_allowed_when_pool_below_three(self):
         low = stamped(leg("9", "Bundesliga", country="Austria"))
@@ -145,8 +156,8 @@ class TestSlipLeagueAudit(unittest.TestCase):
 
     def test_stale_stamp_fails_missing_stamp_warns(self):
         stale = leg("1", "Eredivisie")
-        stale["goals_rich"] = {"priority_class": 3,
-                               "priority": "unmeasured",
+        stale["goals_rich"] = {"priority_class": 2,
+                               "priority": "neutral",
                                "priority_reason": "stale"}
         report = sla.audit_slips(slips_doc("three_odds", [stale]))
         self.assertEqual(report["verdict"], "FAIL")

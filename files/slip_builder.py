@@ -146,7 +146,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from market_register import is_gg_no, is_under_direction as _register_under_direction  # noqa: E402
+from market_register import is_gg_no, is_simulated_fixture, is_under_direction as _register_under_direction  # noqa: E402
 from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # best-line (not the selected pick) for the three_odds totals pool.
 # goal_verifier_story lives in this same directory; its own import
@@ -167,7 +167,7 @@ except Exception:  # noqa: BLE001 — eligibility must never crash on this
         return None
 
 try:
-    import goals_rich as _goals_rich  # F-352 Option A shadow bonus
+    import goals_rich as _goals_rich  # Peter named goal-rich list, slip builder only
 except Exception:  # noqa: BLE001 — ranking bonus must never crash slips
     _goals_rich = None
 try:
@@ -1733,7 +1733,7 @@ def _goals_rich_promoted(g, cat_name):
 
 
 def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
-    """F-352: compute goals-rich order; shadow logs, promoted applies.
+    """Named-list goal-rich order for Goal Rush; shadow logs, promoted applies.
 
     ranked: current penalty-ranked pool. take(ranked)->legs applies
     the category's own selection (top-n / accumulate) so shadow and
@@ -1742,8 +1742,7 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     gated/labelled leg is rescued past a clean leg; probability,
     EV, confidence and labels are untouched and printed as before."""
     g = _goals_rich_cfg(cfg)
-    if g is None or cat_name not in ("steady_2", "value_picks",
-                                     "goal_rush"):
+    if g is None or cat_name not in ("goal_rush",):
         return take(ranked)
     weights = g.get("weights") or None
     shadow_ranked = _goals_rich.shadow_rank(
@@ -1761,7 +1760,7 @@ def _goals_rich_shadow(cat_name, ranked, cfg, notes, take):
     reg = _goals_rich.load_registry()
     mode = "promoted" if promoted else "shadow"
     notes.append(
-        "goals-rich %s (F-352, registry %s/%s): pool %d, bonused %d; "
+        "goals-rich %s (Peter named list only, registry %s/%s): pool %d, bonused %d; "
         "would-be legs %s; shipped legs %s; ranking-only bonus "
         "inside penalty tier, no league cap, "
         "labels/probability/EV unchanged"
@@ -2706,6 +2705,11 @@ def eligible_legs(verdicts, cfg, regen_time=None, exclude_event_ids=None):
     excluded = set(exclude_event_ids or ())
     eligible, ineligible = [], []
     for v in verdicts:
+        if is_simulated_fixture(v):
+            # Peter: Simulated Reality fixtures are not real and
+            # are banned. Named exclusion, never slip eligible.
+            ineligible.append((v, "srl_simulated"))
+            continue
         if v.get("eventId") in excluded:
             ineligible.append((v, "excluded_event_id"))
             continue
@@ -3542,11 +3546,21 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         if cat["name"] == "goal_rush" and ranked:
             # Peter 18 Dec 2026: enhanced A-D ordering on Goal Rush
             # pool, shape unchanged. Previous-method legs recorded
-            # paired beside enhanced legs for scoring.
+            # paired beside enhanced legs for scoring. Peter
+            # 24 Dec 2026: enhanced ordering stays inside the
+            # named-list priority class, so it can never undo
+            # named Tier A or Tier B membership, and neutral legs
+            # are never demoted below one another by league.
             try:
                 import three_odds_enhanced as _tos_g
                 _prev = list(legs)
                 ranked = _tos_g.rank_eligible(ranked)
+                _g2 = _goals_rich_cfg(cfg)
+                if _g2 is not None and _goals_rich_promoted(
+                        _g2, "goal_rush"):
+                    ranked = sorted(
+                        ranked,
+                        key=lambda v: _goals_rich.priority(v)[0])
                 legs = ranked[:n]
                 _run_dir = os.environ.get("GOAT_RUN_DIR")
                 if _run_dir:
@@ -3587,6 +3601,29 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 "65% market 35% c_hat, BTTS/FH boosts when carried, "
                 "disagreement demotion; shape unchanged, previous "
                 "method paired in goal_rush_enhanced_paired.jsonl")
+            _g3 = _goals_rich_cfg(cfg)
+            if _g3 is not None:
+                _promoted = _goals_rich_promoted(_g3, "goal_rush")
+                _would = _goals_rich.shadow_rank(
+                    "goal_rush", ranked, penalty_fn=penalty_pts,
+                    edge_fn=_edge_of,
+                    weights=_g3.get("weights") or None)[:n]
+                for _v in legs:
+                    _goals_rich.annotate(
+                        "goal_rush", _v,
+                        weights=_g3.get("weights") or None)
+                _classes = {}
+                for _v in legs:
+                    _lbl = _goals_rich.priority(_v)[1]
+                    _classes[_lbl] = _classes.get(_lbl, 0) + 1
+                notes.append(
+                    "goals-rich %s (Peter named list only): "
+                    "would-be legs %s; shipped legs %s; classes "
+                    "%s; every other league neutral with no "
+                    "penalty; no league cap, no quota"
+                    % ("promoted" if _promoted else "shadow",
+                       [v.get("eventId") for v in _would],
+                       [v.get("eventId") for v in legs], _classes))
         legs = _apply_combined_odds_cap(cat, legs, cfg, notes)
         return legs, len(pool), shortfall, notes
     pool = _filtered_pool(cat, eligible, cfg)
@@ -4704,6 +4741,10 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
     rated, ranked, verdict_by_id = [], [], {}
     for v in verdicts:
         eid = v.get("eventId")
+        if is_simulated_fixture(v):
+            reasons["srl_simulated"] = reasons.get(
+                "srl_simulated", 0) + 1
+            continue
         if eid in excluded:
             reasons["excluded_event_id"] = reasons.get(
                 "excluded_event_id", 0) + 1
@@ -5253,7 +5294,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                   else _num(row.get("p_model")))),
             "confidence": _num(row.get("c_hat")),
         } for row in ranked]
-    # F-352 goals-rich: shadow logs would-be accumulate, shipped
+    # Named-list goal-rich: shadow logs would-be accumulate, shipped
     # ranking unchanged; promoted (shadow=false, post-proof + Peter
     # decision) accumulates from the bonus order. Dead-rubber
     # demotion stays a penalty tier the bonus cannot cross.
@@ -5264,22 +5305,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             penalty_fn=lambda r: 25.0 if r.get(
                 "dead_rubber_demoted") else 0.0,
             weights=_gr.get("weights") or None)
-        # Peter 15 Dec: measured-low leagues are excluded from
-        # three_odds/goal_rush unless strong fixture evidence;
-        # kept only as fill when exclusion would leave <3 legs.
-        def _low_excluded(r):
-            return (_goals_rich.priority(r)[0] == 4
-                    and not (r.get("market_band") == "A"
-                             and (r.get("lam_book") or 0) >= 3.0))
-        _kept = [r for r in _shadow_ranked if not _low_excluded(r)]
-        if len(_kept) >= 3 and len(_kept) < len(_shadow_ranked):
-            notes.append(
-                "goals-rich measured-low excluded: %d leg(s) %s "
-                "(fill only if pool would fall below 3)"
-                % (len(_shadow_ranked) - len(_kept),
-                   [r.get("eventId") for r in _shadow_ranked
-                    if _low_excluded(r)]))
-            _shadow_ranked = _kept
+        # Peter 24 Dec 2026: no league is demoted or excluded
+        # by measured goals rates. Named Tier A, then Tier B,
+        # then every other league neutral with no penalty.
         _shadow_legs = _tier1_accumulate(_shadow_ranked, build)["legs"]
         _mode = ("promoted" if _goals_rich_promoted(
             _gr, cat["name"]) else "shadow")
@@ -5289,9 +5317,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             _prio[_lbl] = _prio.get(_lbl, 0) + 1
         notes.append(
             "goals-rich %s (F-352): pool %d, bonused %d; would-be "
-            "%s legs %s; priority-first classes %s (unmeasured/"
-            "measured-low fill only after priority+strong, reason "
-            "stamped per leg); no league cap, "
+            "%s legs %s; priority classes %s (Peter named Tier A, "
+            "then Tier B, then every other league neutral with no "
+            "penalty, reason stamped per leg); no league cap, "
             "c_hat/probability/EV unchanged"
             % (_mode, len(ranked),
                sum(1 for r in ranked

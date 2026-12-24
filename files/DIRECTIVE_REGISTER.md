@@ -246,3 +246,30 @@ book_slips_api (drop reason `gg_no_banned`).
   disagreement demotion). Paired scoring in scorecard. Keep both vs
   replace decided later on proof bar plus Peter approval. Live
   three_odds parameters unchanged.
+
+## Simulated Reality ban and named goal-rich list (Peter, 24 Dec 2026 07:25 WAT)
+
+- Simulated Reality fixtures are not real fixtures and are banned
+  in GOAT. Peter never instructed that they be added anywhere.
+  They are removed from the league registry entirely, not merely
+  marked non-senior or watch, and hard-excluded by the named
+  reason `srl_simulated` at acquisition, analysis eligibility,
+  Arbiter, slip building and booking mint time. One shared
+  classifier: `market_register.is_simulated_fixture`.
+- Goal-rich priority is Peter's specific named list, implemented
+  in the slip builder only. Tier A: OBOS-ligaen, Eliteserien,
+  Swiss Super League, Bundesliga (Germany), MLS, Eerste Divisie,
+  Eredivisie, Danish Superliga. Tier B: 2. Bundesliga (Germany),
+  A-League, Premier League (England). Austrian Bundesliga is the
+  named no-boost exception and stays neutral. Premier League 2
+  is non-senior under the standing youth and reserve rule.
+- Nobody asked for leagues to be demoted. Every league Peter did
+  not name is neutral fill: no measured-rich, measured-ok or
+  measured-low class, no measured-low exclusion, no watchlist
+  move, no ranking penalty, no league cap and no quota. The
+  measured registry must not affect slip order, enrichment order
+  or analysis order.
+- Before any league could ever be demoted, online research must
+  first establish whether it is goal-rich, and Peter must
+  approve. No code path demotes, watchlists or adds a league
+  from measured history.
