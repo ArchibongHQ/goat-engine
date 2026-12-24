@@ -208,7 +208,11 @@ def test_largest_catalogue_no_corners_gets_capped_probe():
     # fifty-five, and the rest stay unconfirmed, not confirmed absent.
     assert 0 < len(probes) <= iw.CORNERS_PROBE_TOP_N
     assert probes[0]["eventId"] == "sr:match:big"
-    assert all(p["listing_markets"] >= 105 for p in probes)
+    # Unified probe width is top ten (data parity lane), so the
+    # smallest probed listing here is 101, still largest first.
+    assert all(p["listing_markets"] >= 101 for p in probes)
+    assert [p["listing_markets"] for p in probes] == sorted(
+        (p["listing_markets"] for p in probes), reverse=True)
 
 
 def test_not_offered_confirmed_only_after_refetch():
