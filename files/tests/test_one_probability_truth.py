@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import board_gate
 import coherence_gate
 import doctrine
+import leg_parity
 
 ZARAGOZA = {
     "verdict": "SELECTION", "home": "Real Zaragoza", "away": "Barcelona",
@@ -125,6 +126,26 @@ class TestGateFailsBoard(unittest.TestCase):
              "push_split_known": True, "p_push_pct": 0.0}
         self.assertEqual(
             coherence_gate.probability_truth_violations(v), [])
+        leg = dict(v, lb_chance=0.007, lb_ev=-0.832, p_push=0.0)
+        self.assertEqual(
+            leg_parity.leg_probability_truth_violations(leg), [])
+
+    def test_legacy_fraction_confidence_is_named_not_converted(self):
+        # Legacy row: 0.7 was stamped as a fraction meaning
+        # 70 percent, and EV proves that reading. Percent is
+        # the board contract now, so name the migration defect
+        # instead of silently converting or reading 0.7 percent.
+        v = {"confidence": 0.7, "c_hat": 0.7,
+             "confidence_calibrated": 0.7, "odds": 1.5,
+             "ev_value": 5.0, "raw_prob": 72.0,
+             "push_split_known": True, "p_push_pct": 0.0}
+        self.assertIn(
+            "confidence_fraction_scale_legacy",
+            coherence_gate.probability_truth_violations(v))
+        leg = dict(v, lb_chance=0.65, lb_ev=-0.025, p_push=0.0)
+        self.assertIn(
+            "confidence_fraction_scale_legacy",
+            leg_parity.leg_probability_truth_violations(leg))
 
     def test_one_point_tolerance(self):
         v = copy.deepcopy(ALVECHURCH)

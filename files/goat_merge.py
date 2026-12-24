@@ -1885,9 +1885,24 @@ def propagate_preview_record(verdicts, story_by_eid):
     return counts
 
 
+# The expected-goals stamp is one record. Copying it field by
+# field and skipping missing values can splice a fresh home
+# value onto a stale complete away value, so the whole stamp
+# moves together, missing fields included.
+XG_STAMP_FIELDS = (
+    "xg_kind", "xg_source", "xg_src", "xg_w_used", "xg_w_home",
+    "xg_w_away", "xg_pair_complete", "xg_share", "xg_home_pg",
+    "xg_home_conc_pg", "xg_away_pg", "xg_away_conc_pg",
+    "xg_home_sample", "xg_away_sample", "xg_home_source",
+    "xg_away_source",
+)
+
 DATA_CONSUMPTION_FIELDS = (
     "weather", "xg_kind", "xg_source", "xg_src", "xg_w_used",
     "xg_w_home", "xg_w_away", "xg_pair_complete", "xg_share",
+    "xg_home_pg", "xg_home_conc_pg", "xg_away_pg",
+    "xg_away_conc_pg", "xg_home_sample", "xg_away_sample",
+    "xg_home_source", "xg_away_source",
     "elo_home", "elo_away", "elo_rd_home", "elo_rd_away",
     "elo_w", "elo_w_basis", "elo_missing_reason", "livescore",
     "livescore_form_present", "data_citations", "data_100",
@@ -1917,7 +1932,17 @@ def propagate_data_consumption_record(verdicts, story_by_eid):
             counts["no_story"] += 1
             continue
         copied = 0
+        if "xg_pair_complete" in story:
+            for field in XG_STAMP_FIELDS:
+                if field in story:
+                    verdict[field] = story[field]
+                else:
+                    verdict.pop(field, None)
+                copied += 1
         for field in DATA_CONSUMPTION_FIELDS:
+            if field in XG_STAMP_FIELDS and \
+                    "xg_pair_complete" in story:
+                continue
             if field not in story:
                 continue
             story_value = story[field]

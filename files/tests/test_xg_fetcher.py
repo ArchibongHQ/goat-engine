@@ -265,7 +265,8 @@ class TestAttachXg(unittest.TestCase):
         v = {"home": "CA Boca Juniors", "away": self.med_home}
         xf.attach_xg(v, [self.fs_boca, self.fs_med])
         self.assertEqual(v["xg"], {"home": 2.24, "away": 0.92,
-                                   "source": "footystats"})
+                                   "source": "footystats",
+                                   "home_n": 1, "away_n": 1})
 
     def test_mean_over_recent_matches(self):
         older = dict(self.fs_boca, fixture_date="2026-11-25", home_xg=1.96)
@@ -273,6 +274,18 @@ class TestAttachXg(unittest.TestCase):
         xf.attach_xg(v, [self.fs_boca, older])
         self.assertEqual(v["xg"]["home"], 2.1)  # (2.24 + 1.96) / 2
         self.assertIsNone(v["xg"]["away"])
+
+    def test_invalid_rows_never_count_toward_sample_or_mean(self):
+        rows = [dict(self.fs_boca, fixture_date="2026-11-27",
+                     home_xg=99.0),
+                dict(self.fs_boca, fixture_date="2026-11-26",
+                     home_xg=-96.0),
+                dict(self.fs_boca, fixture_date="2026-11-25",
+                     home_xg=1.5)]
+        v = {"home": "CA Boca Juniors", "away": "Nobody FC"}
+        xf.attach_xg(v, rows)
+        self.assertEqual(v["xg"]["home"], 1.5)
+        self.assertEqual(v["xg"]["home_n"], 1)
 
     def test_missing_side_is_none(self):
         v = {"home": "CA Boca Juniors", "away": "Some Unknown FC"}

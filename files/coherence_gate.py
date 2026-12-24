@@ -765,7 +765,7 @@ def normalise(v):
 # labelled; a label cannot make three probabilities one.
 PROBABILITY_TRUTH_VIOLATIONS = (
     "confidence_field_mismatch", "ev_basis_mismatch",
-    "c_hat_zero_shipped")
+    "c_hat_zero_shipped", "confidence_fraction_scale_legacy")
 CONFIDENCE_FIELD_TOLERANCE_PTS = 1.0
 EV_BASIS_TOLERANCE_PTS = 0.2
 
@@ -800,11 +800,20 @@ def probability_truth_violations(v):
                 split is not None and not split.get("known", True)):
             out.append("ev_basis_mismatch")
         else:
-            expected = ev_pts(c_hat, split["push"] if split
-                              else push_prob(v), odds)
+            push = split["push"] if split else push_prob(v)
+            expected = ev_pts(c_hat, push, odds)
             if expected is None or abs(ev - expected) \
                     > EV_BASIS_TOLERANCE_PTS:
                 out.append("ev_basis_mismatch")
+                # Migration guard: a legacy row stamped 0.7 as a
+                # fraction meaning 70 percent proves itself when
+                # EV matches only the fraction reading. Name it;
+                # never silently convert it to percent.
+                fraction_expected = ev_pts(c_hat * 100.0, push, odds)
+                if 0 < c_hat <= 1 and fraction_expected is not None \
+                        and abs(ev - fraction_expected) \
+                        <= EV_BASIS_TOLERANCE_PTS:
+                    out.append("confidence_fraction_scale_legacy")
     return out
 
 

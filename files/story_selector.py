@@ -1168,7 +1168,9 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 "%s_season_xg_against" % _side))
             _sample = _num(((fd_row.get(_side) or {}).get(
                 "venue_n"))) if isinstance(fd_row, dict) else None
-            _side_sample[_side] = _sample or 8
+            # A missing venue count stays missing. Inventing a
+            # sample would clear the slip sample floor on air.
+            _side_sample[_side] = _sample
             if _side == "home":
                 played_h = played_h or _side_sample[_side]
             else:
@@ -1189,8 +1191,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         _xga = _num(_row.get("xga"))
         if _xgf is None or _xga is None:
             continue
+        # No source on the block means no trusted label. The
+        # backfill producers stamp backfill_xg explicitly.
         _raw_source = str(_row.get("src") or _row.get("source")
-                          or xg_provenance.BACKFILL_XG_LABEL).lower()
+                          or "none").lower()
         _source = (xg_provenance.BACKFILL_XG_LABEL
                    if _raw_source in ("gapfill", "backfill",
                                       "xg_gapfill", "backfill_xg")
@@ -6160,6 +6164,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     verdict["xg_w_home"] = feats.get("xg_w_home")
     verdict["xg_w_away"] = feats.get("xg_w_away")
     verdict["xg_pair_complete"] = bool(feats.get("xg_pair_complete"))
+    # The numeric pair travels with the stamp. Slip eligibility
+    # must not trust pair-complete alone after a pick changes.
+    for _key in ("xg_home_pg", "xg_home_conc_pg", "xg_away_pg",
+                 "xg_away_conc_pg", "xg_home_sample",
+                 "xg_away_sample", "xg_home_source",
+                 "xg_away_source"):
+        verdict[_key] = feats.get(_key)
     # Step 3: goals grid + half splits.
     rho = (m2 or {}).get("rho", RHO_M0)
     p_infl = (m2 or {}).get("p_infl", 0.0)
