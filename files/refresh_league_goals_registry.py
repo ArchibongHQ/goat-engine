@@ -1,115 +1,94 @@
 #!/usr/bin/env python3
-"""Validate / refresh league_goals_registry.json (F-352).
+"""Validate league_goals_registry.json: Peter's named list only.
 
-Weekly: add the newest season row per league (two independent
-sources, disagreements recorded in the row notes), then run this
-with --write to recompute dynamic metrics, tiers (only for leagues
-with >=2 season rows, so a single verified season never silently
-demotes a plan tier), version bump and hash. Without --write it
-validates structure and hash only. Never invents a metric: missing
-over15/btts/sample stay null (Not publicly available)."""
+Peter correction 24 Dec 2026 07:25 WAT: he gave a specific
+goal-rich league list for the slip builder only. Nobody asked for
+leagues to be demoted or moved to a watchlist, and measured
+history must never add, promote, demote or watchlist a league.
+Simulated Reality fixtures are banned and must never appear.
+
+This tool therefore only validates: exactly the eleven named
+leagues plus the Austrian Bundesliga neutral exception and
+Premier League 2 non-senior, correct tiers, sourced seasons, and
+the registry hash. There is no history expansion and no tier
+recomputation. Changing the named list is Peter's decision after
+online research on whether a league is goal-rich.
+"""
 import argparse
 import hashlib
 import json
 import os
-import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goals_rich as gr  # noqa: E402
 
+EXPECTED = {}
+for _key in gr.NAMED_TIER_A:
+    EXPECTED[_key] = "A"
+for _key in gr.NAMED_TIER_B:
+    EXPECTED[_key] = "B"
+EXPECTED["Austria|Bundesliga|senior"] = "neutral"
+EXPECTED["England|Premier League 2|non-senior"] = "non-senior"
+
+
+def validate(reg):
+    problems = []
+    keys = [e.get("key") for e in reg.get("leagues") or []]
+    if sorted(keys) != sorted(EXPECTED):
+        problems.append(
+            "registry must hold exactly Peter's named list plus "
+            "the Austria neutral exception and Premier League 2; "
+            "extra=%s missing=%s"
+            % (sorted(set(keys) - set(EXPECTED)),
+               sorted(set(EXPECTED) - set(keys))))
+    blob = json.dumps(reg.get("leagues")).lower()
+    if "simulated" in blob or "srl" in blob:
+        problems.append("Simulated Reality entry present: banned, "
+                        "never added to the registry")
+    for e in reg.get("leagues") or []:
+        if EXPECTED.get(e.get("key")) not in (None, e.get("tier")):
+            problems.append("tier changed without Peter approval: "
+                            + str(e.get("key")))
+        if e.get("tier") == "watch":
+            problems.append("watchlist tier is not permitted: "
+                            + str(e.get("key")))
+        if not e.get("seasons") or not e["seasons"][0].get("source"):
+            problems.append("no sourced season " + str(e.get("key")))
+    expect = hashlib.sha256(json.dumps(
+        reg.get("leagues"), sort_keys=True).encode()).hexdigest()[:16]
+    if expect != reg.get("hash"):
+        problems.append("hash mismatch (registry edited outside "
+                        "the named-list correction)")
+    return problems
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--write", action="store_true")
+    ap.add_argument("--write", action="store_true",
+                    help="rejected: tiers are Peter's named list, "
+                         "never recomputed")
     ap.add_argument("--path", default=gr.REGISTRY_PATH)
     ap.add_argument("--from-history-db", default=None,
-                    help="settled-results DB: add measured senior "
-                         "leagues (sample>=100) not already registered")
+                    help="rejected: measured history must not add "
+                         "or demote leagues")
     ap.add_argument("--min-sample", type=int, default=100)
     args = ap.parse_args()
+    if args.write or args.from_history_db:
+        print("INVALID: measured history and tier recomputation "
+              "are not permitted. Peter named the goal-rich list "
+              "for the slip builder only; no league is added, "
+              "demoted or watchlisted by code. A change needs "
+              "online goal-rich research and Peter approval.")
+        return 1
     with open(args.path, encoding="utf-8") as f:
         reg = json.load(f)
-    problems = []
-    keys = set()
-    for e in reg["leagues"]:
-        if e["key"] in keys:
-            problems.append("duplicate key " + e["key"])
-        keys.add(e["key"])
-        if e["tier"] not in ("A", "B", "watch", "non-senior"):
-            problems.append("bad tier " + e["key"])
-        if not e["seasons"] or not e["seasons"][0].get("source"):
-            problems.append("no sourced season " + e["key"])
-    expect = hashlib.sha256(json.dumps(
-        reg["leagues"], sort_keys=True).encode()).hexdigest()[:16]
-    if expect != reg.get("hash"):
-        problems.append("hash mismatch (registry edited outside refresh)")
+    problems = validate(reg)
     if problems:
         print("INVALID: " + "; ".join(problems))
         return 1
     print("valid: %d leagues, version %s, hash %s"
           % (len(reg["leagues"]), reg["version"], reg["hash"]))
-    if args.from_history_db:
-        # Measured expansion (Peter 15 Dec 2026): the 13-league
-        # curated registry left most board leagues unmeasured, so
-        # priority never fired. Settled history classifies them.
-        conn = sqlite3.connect("file:%s?mode=ro" % args.from_history_db,
-                               uri=True)
-        rows = conn.execute(
-            "SELECT f.country, f.league, COUNT(*), "
-            "AVG(r.ft_home + r.ft_away), "
-            "100.0 * AVG(r.ft_home + r.ft_away >= 3), "
-            "100.0 * AVG(r.ft_home + r.ft_away >= 2) "
-            "FROM fixtures f JOIN results r "
-            "ON r.fixture_id = f.fixture_id AND r.run_date = f.run_date "
-            "WHERE r.ft_home IS NOT NULL AND f.country IS NOT NULL "
-            "AND f.league IS NOT NULL "
-            "GROUP BY f.country, f.league HAVING COUNT(*) >= ?",
-            (args.min_sample,)).fetchall()
-        conn.close()
-        bad = ("u17", "u18", "u19", "u20", "u21", "u23", "youth",
-               "reserve", "women", "cup", "trophy", "friendly")
-        have = {(e["country"].lower(), a.lower())
-                for e in reg["leagues"] for a in e["aliases"]}
-        added = 0
-        for country, league, n, gpm, o25, o15 in rows:
-            low = league.lower()
-            if any(b in low for b in bad):
-                continue
-            if (country.lower(), low) in have:
-                continue
-            season = {"season": "history-to-2026-12-15",
-                      "goals_per_match": round(gpm, 3),
-                      "over25_pct": round(o25, 1),
-                      "over15_pct": round(o15, 1),
-                      "btts_pct": None, "sample": int(n),
-                      "source": "goat_history.db settled results"}
-            metrics = gr.dynamic_metrics([season])
-            metrics["over15_pct"] = round(o15, 1)
-            reg["leagues"].append({
-                "key": "%s|%s|senior" % (country, league),
-                "competition": league, "country": country,
-                "seniority": "senior", "aliases": [league],
-                "tier": gr.tier_for(metrics), "seasons": [season],
-                "metrics": metrics,
-                "notes": "Measured from settled history, sample %d; "
-                         "shrunk toward global mean." % n})
-            have.add((country.lower(), low))
-            added += 1
-        reg["version"] = "2026-12-15.1"
-        print("history expansion: +%d measured leagues" % added)
-    if args.write or args.from_history_db:
-        for e in reg["leagues"]:
-            if len(e["seasons"]) >= 2 and e["seniority"] == "senior":
-                m = gr.dynamic_metrics(e["seasons"])
-                e["metrics"].update(m)
-                e["tier"] = gr.tier_for(m)
-        reg["hash"] = hashlib.sha256(json.dumps(
-            reg["leagues"], sort_keys=True).encode()).hexdigest()[:16]
-        with open(args.path, "w", encoding="utf-8") as f:
-            json.dump(reg, f, indent=1)
-            f.write("\n")
-        print("refreshed, new hash " + reg["hash"])
     return 0
 
 

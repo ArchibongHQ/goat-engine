@@ -912,20 +912,32 @@
   "goals_rich": {
    "enabled": true,
    "kill_switch": false,
-   "note": "17 Dec 2026: goals-rich priority on Goal Rush only (goals markets, 8 legs). Registry measured from settled history sample>=100. Kill switch restores prior ranking.",
+   "note": "Peter 24 Dec 2026: named goal-rich league list only, slip builder only (3 odds, 3.0 Odds Enhanced, Goal Rush). Every other league is neutral: no measured demotion, no watchlist, no league cap, no quota. Kill switch restores prior ranking.",
    "promoted_categories": [
+    "three_odds",
+    "three_odds_enhanced",
     "goal_rush"
    ],
    "promotion": {
     "status": "promoted-live",
     "promoted_categories": [
+     "three_odds",
+     "three_odds_enhanced",
      "goal_rush"
     ],
-    "note": "Goals-rich ranking is live on Goal Rush (shadow false). Paired counterfactual rows are measurement only and settle the harm monitor; they do not hold the ranking back."
+    "note": "Named-list goal-rich ranking is live in the slip builder only (shadow false). It never orders enrichment or analysis and never demotes a league Peter did not name."
    },
    "registry": "league_goals_registry.json",
    "shadow": false,
    "weights": {
+    "three_odds": {
+     "A": 1.5,
+     "B": 0.75
+    },
+    "three_odds_enhanced": {
+     "A": 1.5,
+     "B": 0.75
+    },
     "goal_rush": {
      "A": 1.5,
      "B": 0.75

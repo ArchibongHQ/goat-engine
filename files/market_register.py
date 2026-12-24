@@ -37,7 +37,37 @@ handicap bucket, 1H corners in halves).
 
 __all__ = ["classify_market", "register_summary", "STAGES",
            "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
-           "is_gg_no", "is_under_direction"]
+           "is_gg_no", "is_under_direction", "is_simulated_fixture"]
+
+
+def is_simulated_fixture(row):
+    """True for Simulated Reality League fixtures (Peter: banned).
+
+    SRL fixtures are not real fixtures. They are never acquired,
+    analysed, arbitrated, slipped or booked. One shared classifier
+    so every stage drops the same shapes by the named reason
+    ``srl_simulated``: league, competition or country naming the
+    simulated league, an SRL league suffix, or a team name ending
+    in Srl."""
+    if not isinstance(row, dict):
+        return False
+    for key in ("league", "competition", "country", "country_name",
+                "category_name"):
+        text = str(row.get(key) or "").strip().lower()
+        if "simulated" in text or text == "srl" \
+                or text.endswith(" srl") or " srl " in text:
+            return True
+    cat = row.get("category")
+    if isinstance(cat, dict):
+        text = str(cat.get("name") or "").strip().lower()
+        if "simulated" in text or text.endswith(" srl"):
+            return True
+    for key in ("home", "away", "home_team", "away_team",
+                "participant1Name", "participant2Name"):
+        text = str(row.get(key) or "").strip().lower()
+        if text.endswith(" srl") or "simulated" in text:
+            return True
+    return False
 
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 

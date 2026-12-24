@@ -1,4 +1,4 @@
-"""F-352 goals-rich league prioritisation (Option A, shadow-first)."""
+"""Peter named goal-rich list, slip builder only (24 Dec 2026 correction)."""
 import copy
 import json
 import os
@@ -35,7 +35,8 @@ def leg(eid, league, edge=5.0, penalty=0, family="totals",
 class TestRegistry(unittest.TestCase):
     def test_registry_loads_measured_with_hash(self):
         reg = gr.load_registry()
-        self.assertGreaterEqual(len(reg["leagues"]), 400)
+        # Named list only: 11 named + Austria neutral + PL2.
+        self.assertEqual(len(reg["leagues"]), 13)
         self.assertTrue(reg["version"])
         self.assertTrue(reg["hash"])
 
@@ -44,11 +45,12 @@ class TestRegistry(unittest.TestCase):
         de = gr.resolve(leg("2", "Bundesliga", country="Germany"))
         at = gr.resolve(leg("3", "Bundesliga", country="Austria"))
         self.assertEqual(de["tier"], "A")
-        self.assertEqual(at["tier"], "watch")
+        self.assertEqual(at["tier"], "neutral")
 
     def test_austria_watch_no_boost(self):
+        # Austria is neutral, not watchlisted or demoted.
         v = leg("1", "Bundesliga", country="Austria")
-        self.assertEqual(gr.bonus("top_5", v), 0.0)
+        self.assertEqual(gr.priority(v)[:2], (2, "neutral"))
         self.assertEqual(gr.bonus("three_odds", v), 0.0)
 
     def test_pl2_nonsenior_no_bonus(self):
@@ -59,10 +61,11 @@ class TestRegistry(unittest.TestCase):
 
     def test_bare_premier_league_no_bonus_england_hint_bonuses(self):
         self.assertIsNone(gr.resolve(leg("1", "Premier League")))
-        self.assertEqual(gr.bonus("top_5", leg("1", "Premier League")), 0.0)
+        self.assertEqual(
+            gr.bonus("three_odds", leg("1", "Premier League")), 0.0)
         en = leg("2", "Premier League", country="England")
         self.assertEqual(gr.resolve(en)["tier"], "B")
-        self.assertEqual(gr.bonus("top_5", en), 0.50)
+        self.assertEqual(gr.bonus("three_odds", en), 0.75)
 
     def test_three_odds_bonus_is_percentage_points_on_percent_chat(self):
         a = leg("a", "Ligue 1", c_hat=92.5)
@@ -85,30 +88,33 @@ class TestRegistry(unittest.TestCase):
                    {"goals_per_match": 3.0, "over25_pct": 58,
                     "sample": 300}]
         m = gr.dynamic_metrics(seasons)
-        self.assertEqual(gr.tier_for(m), "A")
+        self.assertEqual(gr.tier_for(m), "neutral")
         thin = gr.dynamic_metrics([{"goals_per_match": 4.0,
                                     "over25_pct": 80, "sample": 20}])
         self.assertLess(thin["goals_per_match"], 4.0)  # shrunk
+        # Measured rates never demote or watchlist a league.
         self.assertEqual(gr.tier_for({"goals_per_match": 2.7,
                                       "over25_pct": 51.3,
-                                      "sample": 500}), "watch")
+                                      "sample": 500}), "neutral")
 
 
 class TestBonus(unittest.TestCase):
     def test_weights(self):
         a = leg("1", "Eredivisie")
         self.assertEqual(gr.bonus("three_odds", a), 1.50)
-        self.assertEqual(gr.bonus("top_5", a), 1.00)
+        self.assertEqual(gr.bonus("goal_rush", a), 1.50)
+        # Slip builder categories only: no bonus elsewhere.
+        self.assertEqual(gr.bonus("top_5", a), 0.0)
+        self.assertEqual(gr.bonus("value_picks", a), 0.0)
         b = leg("2", "A-League", country="Australia")
         self.assertEqual(gr.bonus("three_odds", b), 0.75)
-        self.assertEqual(gr.bonus("top_5", b), 0.50)
         self.assertEqual(gr.bonus("hundred_odds", a), 0.0)
 
     def test_top5_non_goals_market_no_bonus(self):
         v = leg("1", "Eredivisie", family="corners",
                 market="Corners Over/Under", outcome="Over 9.5")
         self.assertFalse(gr.goals_aligned(v))
-        self.assertEqual(gr.bonus("top_5", v), 0.0)
+        self.assertEqual(gr.bonus("value_picks", v), 0.0)
 
     def test_goals_aligned_families(self):
         cases = [("totals", "Over 2.5"), ("btts", "Yes"),
@@ -123,29 +129,33 @@ class TestBonus(unittest.TestCase):
     def test_bonus_never_rescues_penalty_tier(self):
         clean = leg("c", "Ligue 1", edge=5.0)
         labelled = leg("l", "Eredivisie", edge=9.0, penalty=25)
-        ranked = gr.shadow_rank("top_5", [labelled, clean],
+        ranked = gr.shadow_rank("goal_rush", [labelled, clean],
                                 penalty_fn=sb.penalty_pts,
                                 edge_fn=sb._edge_of)
         self.assertEqual(ranked[0]["eventId"], "c")
 
     def test_cap_two_per_league_relaxes(self):
-        legs = [leg(str(i), "Eredivisie", edge=10 - i) for i in range(4)]
-        legs += [leg("o1", "Ligue 1", edge=1), leg("o2", "Serie A", edge=0)]
-        picked = gr.apply_league_cap(legs, 4, max_per_league=2)
-        self.assertEqual(sum(1 for v in picked
-                             if v["league"] == "Eredivisie"), 2)
-        only = gr.apply_league_cap(legs[:4], 5, max_per_league=2)
-        self.assertEqual(len(only), 4)  # relax, never pad/drop to short
+        # Peter did not ask for a league cap. No cap function
+        # exists and three same-league legs rank together.
+        self.assertFalse(hasattr(gr, "apply_league_cap"))
+        legs = [leg(str(i), "Eredivisie", edge=10 - i) for i in range(3)]
+        legs += [leg("o1", "Ligue 1", edge=1)]
+        ranked = gr.shadow_rank("goal_rush", legs,
+                                penalty_fn=lambda v: 0,
+                                edge_fn=lambda v: v["combined_score"])
+        self.assertEqual([v["league"] for v in ranked[:3]],
+                         ["Eredivisie"] * 3)
 
     def test_enrichment_order_tier_a_first_stable(self):
+        # Slip builder only: enrichment order never changes.
         fx = [leg("1", "Ligue 1"), leg("2", "Eredivisie"),
               leg("3", "A-League", country="Australia"),
               leg("4", "Eliteserien")]
         ordered = [v["eventId"] for v in gr.enrichment_order(fx)]
-        self.assertEqual(ordered, ["2", "4", "3", "1"])
+        self.assertEqual(ordered, ["1", "2", "3", "4"])
 
     def test_rationale_line_truthful(self):
-        line = gr.rationale_line("top_5", leg("1", "Eredivisie"),
+        line = gr.rationale_line("three_odds", leg("1", "Eredivisie"),
                                  bonus_applied=True)
         self.assertIn("Tier A", line)
         self.assertIn("3.18", line)
@@ -162,16 +172,15 @@ class TestSlipBuilderShadow(unittest.TestCase):
         # Peter 13 Dec: live config promotes three_odds/goal_rush only;
         # explicit shadow=False in a test means promote top_5 too.
         cfg["global"]["goals_rich"]["promoted_categories"] = (
-            [] if shadow else ["goal_rush", "value_picks"])
+            [] if shadow else ["goal_rush"])
         cfg["global"]["goals_rich"]["weights"] = {
-            "goal_rush": {"A": 1.5, "B": 0.75},
-            "value_picks": {"A": 1.0, "B": 0.5}}
+            "goal_rush": {"A": 1.5, "B": 0.75}}
         return cfg
 
     def pool(self):
         # Eredivisie leg just behind on edge; bonus would lift it in.
-        legs = [leg("a%d" % i, "Ligue 1", edge=6.0 - i * 0.1)
-                for i in range(6)]
+        legs = [leg("a%d" % i, "Ligue 1", edge=6.0 - i * 0.05)
+                for i in range(8)]
         legs.append(leg("gr", "Eredivisie", edge=5.45))
         return legs
 
@@ -182,41 +191,43 @@ class TestSlipBuilderShadow(unittest.TestCase):
         g = cfg["global"]["goals_rich"]
         self.assertTrue(g["enabled"])
         self.assertFalse(g["shadow"])
-        self.assertEqual(g["promoted_categories"], ["goal_rush"])
+        self.assertEqual(g["promoted_categories"],
+                         ["three_odds", "three_odds_enhanced",
+                          "goal_rush"])
         self.assertFalse(g["kill_switch"])
 
     def test_shadow_does_not_change_shipped_top5(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "value_picks"][0]
+               if c["name"] == "goal_rush"][0]
         legs, _q, _s, notes = sb._build_top_n(cat, self.pool(),
                                               self.cfg(shadow=True))
         self.assertNotIn("gr", [v["eventId"] for v in legs])
-        self.assertTrue(any("goals-rich shadow" in n for n in notes))
+        self.assertTrue(any("goals-rich shadow (Peter named list only" in n for n in notes))
 
     def test_promoted_mode_bonus_lifts_and_annotates(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "value_picks"][0]
+               if c["name"] == "goal_rush"][0]
         legs, _q, _s, _n = sb._build_top_n(cat, self.pool(),
                                            self.cfg(shadow=False))
         ids = [v["eventId"] for v in legs]
         self.assertIn("gr", ids)
         gr_leg = [v for v in legs if v["eventId"] == "gr"][0]
         self.assertEqual(gr_leg["goals_rich"]["tier"], "A")
-        self.assertEqual(gr_leg["goals_rich"]["bonus_pts"], 1.0)
+        self.assertEqual(gr_leg["goals_rich"]["bonus_pts"], 1.5)
         # probability/EV untouched
         self.assertEqual(gr_leg["raw_prob"], 0.70)
         self.assertEqual(gr_leg["confidence"], 70)
 
     def test_kill_switch_restores_ranking(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "value_picks"][0]
+               if c["name"] == "goal_rush"][0]
         legs, _q, _s, _n = sb._build_top_n(
             cat, self.pool(), self.cfg(shadow=False, kill=True))
         self.assertNotIn("gr", [v["eventId"] for v in legs])
 
     def test_deterministic_replay(self):
         cat = [c for c in self.cfg()["categories"]
-               if c["name"] == "value_picks"][0]
+               if c["name"] == "goal_rush"][0]
         a, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
         b, *_ = sb._build_top_n(cat, self.pool(), self.cfg(shadow=False))
         self.assertEqual([v["eventId"] for v in a],
@@ -228,8 +239,8 @@ if __name__ == "__main__":
 
 
 class TestPriorityFirst(unittest.TestCase):
-    """Peter 15 Dec 2026: 2/3 odds + Goal Rush from priority
-    goals-rich leagues first; low/unmeasured only fill after."""
+    """Peter named list first in the slip builder; every other
+    league neutral with no demotion (24 Dec 2026 correction)."""
 
     def rated(self, eid, league, country, c_hat, status="no_rate_strict_tier",
               band="C", xg="acceptable", lam_book=2.6):
@@ -240,14 +251,16 @@ class TestPriorityFirst(unittest.TestCase):
         return v
 
     def test_unmeasured_india_behind_measured_rich(self):
+        # Neither league is on Peter's named list, so both are
+        # neutral and ranking falls to the leg score alone.
         india = self.rated("in", "IFL", "India", 82.1, band="B")
         saudi = self.rated("sa", "Saudi Pro League", "Saudi Arabia", 80.4,
                            band="A", lam_book=3.47)
-        ranked = gr.shadow_rank("three_odds", [india, saudi],
+        ranked = gr.shadow_rank("three_odds", [saudi, india],
                                 penalty_fn=lambda v: 0)
-        self.assertEqual([v["eventId"] for v in ranked], ["sa", "in"])
-        self.assertEqual(gr.priority(india)[1], "unmeasured")
-        self.assertEqual(gr.priority(saudi)[1], "tier_b")
+        self.assertEqual([v["eventId"] for v in ranked], ["in", "sa"])
+        self.assertEqual(gr.priority(india)[1], "neutral")
+        self.assertEqual(gr.priority(saudi)[1], "neutral")
 
     def test_registry_a_beats_unmeasured_high_chat(self):
         india = self.rated("in", "IFL", "India", 95.0, band="B")
@@ -257,19 +270,20 @@ class TestPriorityFirst(unittest.TestCase):
         self.assertEqual(ranked[0]["eventId"], "er")
 
     def test_measured_low_last_and_annotate_records_reason(self):
+        # A measured low rate never demotes a league Peter did
+        # not name: Lebanon Premier League and India are both
+        # neutral, so the higher leg score ranks first.
         low = self.rated("lb", "Premier League", "Lebanon", 90.0)
-        # Lebanon entry arrives via history registry expansion; until
-        # then simulate measured-low fields.
         low.update({"league_status": "usable", "league_mean_total": 2.46,
                     "league_over15_prior": 0.662})
         un = self.rated("in", "IFL", "India", 80.0, band="B")
-        ranked = gr.shadow_rank("three_odds", [low, un],
+        ranked = gr.shadow_rank("three_odds", [un, low],
                                 penalty_fn=lambda v: 0)
-        self.assertEqual([v["eventId"] for v in ranked], ["in", "lb"])
+        self.assertEqual([v["eventId"] for v in ranked], ["lb", "in"])
         gr.annotate("three_odds", un)
-        self.assertEqual(un["goals_rich"]["priority"], "unmeasured")
-        self.assertIn("fill", un["goals_rich"]["priority_reason"])
-
+        self.assertEqual(un["goals_rich"]["priority"], "neutral")
+        self.assertIn("no boost and no penalty",
+                      un["goals_rich"]["priority_reason"])
 
 class TestCountryCarry(unittest.TestCase):
     def test_tier1_rating_carries_country(self):
@@ -279,4 +293,4 @@ class TestCountryCarry(unittest.TestCase):
               "odds": {"markets": []}}
         r = tier1_ratings.rate_fixture(ev, {}, None, None)
         self.assertEqual(r["country"], "Lebanon")
-        self.assertEqual(gr.priority(r)[1], "measured_low")
+        self.assertEqual(gr.priority(r)[1], "neutral")
