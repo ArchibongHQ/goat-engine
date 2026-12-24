@@ -674,6 +674,11 @@ def normalise(v):
     v["raw_edge"] = round(raw - implied, 1)
     v["value_edge"] = round(value_basis - implied, 1)
     v["ev_value"] = ev
+    # Printed claim moves with the recomputed EV at every
+    # normalise (swap, refresh, verifier): leaving the old
+    # stamp shipped a printed EV describing a superseded pick
+    # (validator R33, 24 Dec 2026 Dinamo City).
+    v["ev_printed_pts"] = ev
     v["negative_ev"] = bool(ev is not None and ev < 0)
     v["edge_basis"] = "calibrated_ev"
     # Unconditional split, printed wherever confidence is printed.
@@ -723,6 +728,18 @@ def normalise(v):
                          % (win_cal, split["push"],
                             max(0.0, 100.0 - win_cal - split["push"]),
                             win_cal, ev))
+    else:
+        # The basis text belongs to the Double Chance or Draw
+        # No Bet pick that earned it. When the pick has moved
+        # to another market, or the push split is unknown, the
+        # stale text is a printed EV claim for a superseded
+        # pick (24 Dec 2026: Dinamo City moved from Double
+        # Chance at -6.1 to Draw Or Any Clean Sheet at -5.4
+        # and dc_basis kept -6.1, failing validator R33).
+        # Clear it; a later Double Chance or Draw No Bet
+        # normalise restamps it from the shipped pick.
+        v.pop("dc_basis", None)
+        v.pop("p_win_dc", None)
     # Final-1710 audit: lb_*/direction/market-shrunk stamps are
     # pick-derived; every mutation that recomputes c_hat/EV here
     # (board-gate swap, odds refresh, verifier swap) must restamp

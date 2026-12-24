@@ -27,11 +27,24 @@ WAT = timezone(timedelta(hours=1), "WAT")
 
 
 def _verdict(event_id, kickoff_wat):
+    # Fence-passing shape: since 24 Dec 2026 the booking
+    # safety fallback judges the same parity fences as the
+    # validator (coherence quarantine, Lottery confidence,
+    # odds band, lower-bound floor, thin data, proof), so a
+    # bare verdict no longer enters the ticket on a label.
+    # The regen time assertions below are unchanged.
     return {
         "eventId": str(event_id), "verdict": "SELECTION",
         "level": "Senior", "market": "Over/Under",
+        "market_family": "totals",
         "outcome": "Over 1.5", "odds": 1.5,
-        "confidence": 60.0, "implied_prob": 55.0,
+        "confidence": 60.0, "c_hat": 60.0,
+        "confidence_calibrated": 60.0, "raw_prob": 60.0,
+        "implied_prob": 55.0, "p_push_pct": 0.0,
+        "ev_value": -10.0, "ev_printed_pts": -10.0,
+        "thin_data": False, "lb_ev": -0.1, "lb_chance": 0.6,
+        "lb_basis": "push_included_v2",
+        "push_split_known": True,
         "kickoff_wat": kickoff_wat,
         "home": "Home", "away": "Away", "league": "League",
     }
