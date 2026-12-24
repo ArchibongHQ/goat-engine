@@ -273,5 +273,22 @@ class TestInventoryRowsDisplayLabel(unittest.TestCase):
         self.assertNotIn("X.5", " ".join(row[0] for row in rows))
 
 
+class TestTemplateScrub(unittest.TestCase):
+    def test_scrub_names_line_never_invents(self):
+        self.assertEqual(
+            mr.scrub_template_text("Both Halves Under X.5 No"),
+            "Both Halves Under line No")
+        self.assertEqual(
+            mr.scrub_template_text("Away Team Or Over X.5"),
+            "Away Team Or Over line")
+
+    def test_gv_pick_resolves_line(self):
+        pick = {"market": "Both Halves Under X.5",
+                "specifier": "total=1.5", "outcome": "No",
+                "odds": 1.43}
+        self.assertIn("Both Halves Under 1.5 No",
+                      build_report._gv_pick(pick))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1396,7 +1396,8 @@ def main(argv=None):
     doc, stats = render(br, fixtures, ctx, date, generated_at)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import board_presentation  # dash guard for generated text
-    doc = board_presentation.clean_dashes(doc)
+    from market_register import scrub_template_text
+    doc = scrub_template_text(board_presentation.clean_dashes(doc))
     size_mb = len(doc.encode("utf-8")) / 1024 / 1024
     if args.split_mb is not None:
         print("Note: --split-mb is ignored; one full-data file, "

@@ -44,6 +44,7 @@ except ImportError:
 import board_presentation  # DS19: labels/EV/age/reasons/coverage
 try:
     from market_register import display_market_name as _display_market_name
+    from market_register import scrub_template_text as _scrub_template_text
 except Exception:  # noqa: BLE001 - label fallback keeps raw name
     def _display_market_name(market, specifier=""):
         return str(market or "")
@@ -849,7 +850,7 @@ def _gv_pick(pick):
     pick dict carries no market."""
     if not isinstance(pick, dict) or not pick.get("market"):
         return GV_NOT_AVAILABLE
-    s = f"{pick['market']} {pick.get('outcome') or ''}".strip()
+    s = f"{_display_market_name(pick['market'], pick.get('specifier'))} {pick.get('outcome') or ''}".strip()
     if pick.get("specifier"):
         s += f" ({pick['specifier']})"
     if pick.get("odds") is not None:
@@ -6237,7 +6238,8 @@ without scattering audit tables through the main reading path.</p>
         json.dump(_board_data, f, indent=2)
     out = os.path.join(BASE, "report.html")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(board_presentation.clean_dashes(doc))
+        f.write(_scrub_template_text(
+            board_presentation.clean_dashes(doc)))
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
     if getattr(args, "checklist_closeout", None):
         rc = run_checklist_closeout(

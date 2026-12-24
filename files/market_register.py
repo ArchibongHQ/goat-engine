@@ -107,6 +107,18 @@ def display_market_name(market, specifier=""):
     return name
 
 
+def scrub_template_text(text):
+    """Reader prose never prints the X.5 template placeholder.
+
+    Stored rationale, evidence strings and family tables can
+    carry the raw Sportradar template name. Where the exact
+    line is known the generators print it through
+    display_market_name; this last-resort scrub names it a line
+    market instead of inventing a line the text does not carry.
+    """
+    return str(text or "").replace(" X.5", " line").replace("X.5", "line")
+
+
 def selection_display_label(market, specifier="", outcome=""):
     """One reader label for a selection, Peter's wording.
 

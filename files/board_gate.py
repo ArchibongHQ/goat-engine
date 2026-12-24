@@ -74,6 +74,7 @@ except Exception:  # pragma: no cover
 import re
 import sys
 
+from market_register import display_market_name as _display_market_name  # noqa: E402
 from market_register import is_gg_no, is_under_direction as _shared_is_under_direction  # noqa: E402
 
 CONFIDENCE_FLOOR = 40.0
@@ -1470,6 +1471,7 @@ def stamp_two_picks(v):
             v.get("value_edge"),
             sp.get("arbitration_score") if exact else None,
             v.get("gate_labels") or [])
+        first["specifier"] = v.get("specifier") or ""
         first["story_aligned"] = bool(
             exact or v.get("story_aligned_fallthrough"))
     runner = None
@@ -1515,7 +1517,9 @@ def stamp_two_picks(v):
                "the story runner-up (%s %s, confidence %s%% at %s, "
                "EV %s pts) is the next story-aligned market and "
                "faced the same gates."
-               % (runner["market"], runner["outcome"],
+               % (_display_market_name(runner["market"],
+                                       runner.get("specifier")),
+                  runner["outcome"],
                   _fmt(runner["confidence"]), ("%.2f" % runner["odds"] if runner["odds"] else "unknown"),
                   _fmt(runner["ev_value"])))
     prior = v.get("two_picks") or {}

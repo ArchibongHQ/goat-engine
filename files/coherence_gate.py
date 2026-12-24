@@ -68,6 +68,8 @@ validator R27 via board_gate.selection_violations):
 """
 import re
 
+from market_register import display_market_name as _display_market
+
 EVIDENCE_SLIP_MAX = 5.0
 EVIDENCE_SELECTION_MAX = 10.0
 BH_PRIOR_MEAN = 0.65
@@ -1057,7 +1059,8 @@ def regenerate_rationale(v, labels=None):
     split = push_split(v)
     odds = _num(v.get("odds"))
     parts = ["Analysis pick: %s %s%s." % (
-        v.get("market") or "Not publicly available",
+        _display_market(v.get("market"), v.get("specifier"))
+        or "Not publicly available",
         v.get("outcome") or "",
         (" @ %.2f" % odds) if odds else "")]
     conf = _pct(v.get("c_hat"))
@@ -1166,13 +1169,17 @@ def regenerate_rationale(v, labels=None):
         parts.append("Evidence audit stale: described %s, not the "
                      "assigned %s %s; label downgraded to %s and "
                      "excluded from this rationale."
-                     % (described, v.get("market") or "",
+                     % (described,
+                        _display_market(v.get("market"),
+                                        v.get("specifier")),
                         v.get("outcome") or "",
                         v.get("evidence_audit_accepted_verdict")))
     elif ea and ea.get("verdict"):
         delta = _num(ea.get("delta_pts"))
         parts.append("Evidence audit (%s %s): %s%s."
-                     % (v.get("market") or "", v.get("outcome") or "",
+                     % (_display_market(v.get("market"),
+                                        v.get("specifier")),
+                        v.get("outcome") or "",
                         ea["verdict"],
                         (" (delta %.1f pts)" % delta)
                         if delta is not None else ""))
