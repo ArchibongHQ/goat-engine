@@ -42,6 +42,9 @@ EXTRACTED = (
     "serial_correlation", "fit_variance_ratio", "geometric_poisson_pmf",
     "count_distribution", "blend_corners_with_market",
     "compare_count_models", "price_count_over_under",
+    # Exact-count variant pricing, 24 Dec 2026 all-markets arms B.
+    "goal_count_scope", "goal_count_distribution",
+    "goal_count_outcome_probability",
 )
 
 

@@ -30,8 +30,15 @@ def specifier_for(market, line):
     name = (market or "").lower()
     # Excluded Goals: the book specifier is "" and the excluded number
     # is the outcome itself, so "total=<k>" would break the exact
-    # name + specifier + outcome booking identity.
-    if "excluded" in name:
+    # name + specifier + outcome booking identity. The same holds
+    # for every exact-count market: Goal Bounds, Exact Goals,
+    # Multigoals, Goal Range and Odd/Even carry the count in the
+    # outcome. Exact Goals variants carry a variant specifier from
+    # the book, which the leg builder stamps from the raw row; this
+    # helper must never invent a total line for them.
+    if any(word in name for word in (
+            "excluded", "goal bounds", "exact goals", "multigoals",
+            "goal range", "odd/even")):
         return ""
     if "handicap" in name or name == "ah":
         return "hcp=%g" % line

@@ -298,6 +298,16 @@ def is_under(x):
         return True
     if "Goal Bounds" in m and o.replace(" ", "") in LOW_GOAL_BOUNDS:
         return True
+    # Exact-count low shapes and tail exclusions are Under by
+    # another name, matching market_register.is_under_direction.
+    _ml, _ol = m.lower(), o.strip().lower()
+    if ("exact goals" in _ml or "multigoals" in _ml
+            or "goal range" in _ml) and (
+            _ol == "no goal"
+            or _ol.replace(" ", "") in LOW_GOAL_BOUNDS):
+        return True
+    if "excluded" in _ml and _ol.replace(" ", "").endswith("+"):
+        return True
     # "To Score In Both Halves No": the team fails to score in at least one
     # half — a low-goals (Under-direction) outcome.
     if "To Score In Both Halves" in m and o == "No":

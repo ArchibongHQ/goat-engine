@@ -345,7 +345,39 @@ def _grid_sum(grid, pred):
     return total
 
 
-def price_grid_market(grid, family, outcome, line=None):
+def _goal_count_probability(grid, family, outcome, market_name,
+                            h1_share):
+    """Exact-count probability from the shared selector grid helpers.
+
+    Scope comes from the market name: period and side. A half scope
+    with no first-half share supplied returns None, because pricing
+    a half count from the full-time grid would be a wrong price
+    wearing a right label. No market name means the plain full-time
+    total scope the older callers priced.
+    """
+    try:
+        from selector_grid import (goal_count_distribution,
+                                   goal_count_outcome_probability,
+                                   goal_count_scope)
+    except Exception:
+        return None
+    name = market_name or {
+        "exact_goals": "Exact Goals",
+        "goal_bounds": "Goal Bounds",
+        "excluded_number_of_goals": "Excluded Goals",
+        "odd_even": "Odd/Even",
+    }.get(family, "")
+    scope = goal_count_scope(name)
+    if scope is None:
+        return None
+    if scope[0] != "ft" and h1_share is None:
+        return None
+    dist = goal_count_distribution(grid, name, h1_share=h1_share)
+    return goal_count_outcome_probability(dist, family, outcome)
+
+
+def price_grid_market(grid, family, outcome, line=None,
+                      market_name=None, h1_share=None):
     """Price one outcome from one score grid by predicate.
 
     Returns a settlement vector, or None when this family has no grid
@@ -410,37 +442,11 @@ def price_grid_market(grid, family, outcome, line=None):
                         and h + a != line)
         push = _grid_sum(grid, lambda h, a: h + a == line)
         return settlement_vector(win, p_push=push)
-    if family in ("exact_goals", "goal_bounds"):
-        label = o.split()[0] if o.split() else ""
-        try:
-            if "-" in label:
-                lo_s, hi_s = label.split("-", 1)
-                lo, hi = int(lo_s), int(hi_s)
-                return settlement_vector(_grid_sum(
-                    grid, lambda h, a: lo <= h + a <= hi))
-            k = int(label.rstrip("+"))
-        except ValueError:
-            return None
-        if label.endswith("+"):
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: h + a >= k))
-        return settlement_vector(
-            _grid_sum(grid, lambda h, a: h + a == k))
-    if family == "excluded_number_of_goals":
-        try:
-            k = int(o.split()[0].rstrip("+"))
-        except (ValueError, IndexError):
-            return None
-        return settlement_vector(
-            _grid_sum(grid, lambda h, a: h + a != k))
-    if family == "odd_even":
-        if o == "odd":
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: (h + a) % 2 == 1))
-        if o == "even":
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: (h + a) % 2 == 0))
-        return None
+    if family in ("exact_goals", "goal_bounds",
+                  "excluded_number_of_goals", "odd_even"):
+        p_win = _goal_count_probability(
+            grid, family, outcome, market_name, h1_share)
+        return settlement_vector(p_win) if p_win is not None else None
     if family == "winning_margin":
         try:
             k = int(o.split()[-1].rstrip("+"))

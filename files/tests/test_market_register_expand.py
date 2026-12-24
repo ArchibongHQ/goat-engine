@@ -124,7 +124,10 @@ class StoryPoolTest(unittest.TestCase):
         self.assertTrue(all(l["eligible"] and not l.get("shadow")
                             for l in cs))
         gb = {l["line"] for l in legs if l["market"] == "Goal Bounds"}
-        self.assertTrue({"1-2", "1-3", "2-4"} <= gb)
+        # 1-2 is low Goal Bounds, Under-direction banned; lawful
+        # ranges and exact outcomes price instead (24 Dec 2026).
+        self.assertTrue({"1-3", "2-4"} <= gb)
+        self.assertNotIn("1-2", gb)
 
     def test_corner_handicap_not_in_goals_handicap(self):
         idx, legs = _legs()

@@ -127,8 +127,10 @@ from datetime import datetime, timezone
 from goat_scoring import edge_component
 try:
     from market_register import classify_market as _classify_market
+    from market_register import is_under_direction as _is_under_direction
 except ImportError:  # pragma: no cover - register lands with this file
     _classify_market = None
+    _is_under_direction = None
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
@@ -230,6 +232,10 @@ count_distribution = _selector_grid.count_distribution
 blend_corners_with_market = _selector_grid.blend_corners_with_market
 compare_count_models = _selector_grid.compare_count_models
 price_count_over_under = _selector_grid.price_count_over_under
+goal_count_scope = _selector_grid.goal_count_scope
+goal_count_distribution = _selector_grid.goal_count_distribution
+goal_count_outcome_probability = (
+    _selector_grid.goal_count_outcome_probability)
 
 _selector_arbitration = _load_selector_sibling("selector_arbitration")
 ARBITRATION_LEAD = _selector_arbitration.ARBITRATION_LEAD
@@ -2835,6 +2841,11 @@ def _leg_register_family(leg):
              "Win Either Half": "halves"}
     if market in exact:
         return exact[market]
+    if _classify_market is not None:
+        _fam = _classify_market(market)["family"]
+        if _fam in ("goal_bounds", "excluded_number_of_goals",
+                    "exact_goals", "odd_even"):
+            return _fam
     if "both halves" in name:
         return "both_halves"
     if "corner" in name:
@@ -2866,6 +2877,9 @@ def _leg_banned(leg):
     if "both halves under" in market.lower() and outcome == "yes":
         return True
     if outcome.startswith("under") or outcome == "no":
+        return True
+    if _is_under_direction is not None and _is_under_direction(
+            market, leg.get("outcome"), leg.get("family")):
         return True
     try:
         from market_register import is_gg_no
@@ -3155,6 +3169,7 @@ def index_inventory(event):
             continue
         idx["markets_by_name"].setdefault(name, []).append(
             {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+             "specifier": mk.get("specifier") or "",
              "outcomes": clean})
         lname = name.lower()
         if name == "1X2" and idx["1x2"] is None:
@@ -3588,9 +3603,139 @@ def _pair_fair(outcomes, label, devig_hook=None, devig_method=None,
 
 
 
+
+def _count_cell(label):
+    """[lo, hi] count cell for an exact-count outcome label.
+
+    hi None is the open tail. "No goal" is the zero cell. A range
+    into the tail ("1-5+") is lo to infinity. Returns None for a
+    label that is not a count cell.
+    """
+    text = " ".join(str(label or "").strip().lower().split())
+    if text == "no goal":
+        return (0, 0)
+    try:
+        if "-" in text:
+            lo_text, hi_text = text.split("-", 1)
+            lo = int(lo_text)
+            if hi_text.endswith("+"):
+                int(hi_text[:-1])
+                return (lo, None)
+            hi = int(hi_text)
+            return (lo, hi) if hi >= lo else None
+        if text.endswith("+"):
+            return (int(text[:-1]), None)
+        exact = int(text)
+        return (exact, exact)
+    except ValueError:
+        return None
+
+
+def _count_partition_cells(outcomes):
+    """Exact cells that partition the count, or None.
+
+    Only single-count and tail labels count as cells here, so Goal
+    Bounds ranges never pose as a partition. The cells must cover
+    zero to infinity with no gap and no overlap.
+    """
+    cells = []
+    for label in outcomes or {}:
+        text = str(label).strip().lower()
+        if "-" in text:
+            continue
+        cell = _count_cell(label)
+        if cell is not None:
+            cells.append((label, cell))
+    cells.sort(key=lambda row: row[1][0])
+    if not cells or cells[0][1][0] != 0:
+        return None
+    for (_, (_, prev_hi)), (_, (lo, _)) in zip(cells, cells[1:]):
+        if prev_hi is None or lo != prev_hi + 1:
+            return None
+    if cells[-1][1][1] is not None:
+        return None
+    return cells
+
+
+def _count_fair_map(family, outcomes, devig_hook=None,
+                    devig_method=None):
+    """{outcome: (p_fair, method)} for one exact-count market.
+
+    Fair prices come from the book, margin removed, never from the
+    model dressed as fair:
+    - odd or even: the two-way pair.
+    - a market whose outcomes partition the count (Exact Goals,
+      Goal Range): de-vig the partition.
+    - Goal Bounds: de-vig the exact-cell partition inside the
+      market, then sum the cells inside each range. Ranges overlap,
+      so the ranges themselves are never de-vigged as a partition.
+    - Excluded Goals: each outcome excludes one partition cell, so
+      the fair chances sum to cells minus one. The de-vigged share
+      is scaled back by that factor.
+    Anything else returns an empty map and the caller flags the leg
+    model-only. An incomplete partition is not completed by guess.
+    """
+    outcomes = outcomes or {}
+    if family == "odd_even":
+        fair = {}
+        for label in outcomes:
+            p_fair, _method = _pair_fair(
+                outcomes, label, devig_hook, devig_method,
+                family=family)
+            if p_fair is not None:
+                fair[label] = (p_fair, "pair-devig (Odd/Even)")
+        return fair
+    cells = _count_partition_cells(outcomes)
+    if cells:
+        labels = [label for label, _cell in cells]
+        shares = devig_market(
+            [outcomes[label] for label in labels], "multi",
+            devig_hook, devig_method, family=family)
+        if shares:
+            if family == "excluded_number_of_goals":
+                factor = len(labels) - 1
+                return {
+                    label: (min(1.0, factor * share),
+                            "excluded-overlap-devig "
+                            "((cells-1) x de-vigged share)")
+                    for label, share in zip(labels, shares)}
+            fair = {}
+            for label in outcomes:
+                cell = _count_cell(label)
+                if cell is None:
+                    continue
+                lo, hi = cell
+                fair[label] = (sum(
+                    share for (_cell_label, (clo, chi)), share
+                    in zip(cells, shares)
+                    if clo >= lo and (hi is None
+                                      or (chi is not None
+                                          and chi <= hi))),
+                    "exact-count-partition-devig")
+            return fair
+    # Goal Range outcomes are disjoint ranges covering the count.
+    ranged = [(label, _count_cell(label)) for label in outcomes]
+    if ranged and all(cell is not None for _label, cell in ranged):
+        ordered = sorted(ranged, key=lambda row: row[1][0])
+        covers = ordered[0][1][0] == 0 and ordered[-1][1][1] is None
+        for (_, (_, prev_hi)), (_, (lo, _)) in zip(
+                ordered, ordered[1:]):
+            if prev_hi is None or lo != prev_hi + 1:
+                covers = False
+        if covers:
+            labels = [label for label, _cell in ordered]
+            shares = devig_market(
+                [outcomes[label] for label in labels], "multi",
+                devig_hook, devig_method, family=family)
+            if shares:
+                return {label: (share, "range-partition-devig")
+                        for label, share in zip(labels, shares)}
+    return {}
+
+
 def build_legs(event, feats, central, grid, half_probs, idx, pool,
                devig_hook=None, devig_method=None, priced_ladders=None,
-               ladder_refusals=None):
+               ladder_refusals=None, h1_share=None):
     """Price every adapted story leg for one fixture (design step 7).
 
     ``priced_ladders`` is the ``by_line`` dict from
@@ -4048,48 +4193,85 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                 {"outcome": _label, "p_win": _p_union, "p_draw": pd_,
                  "p_fair_method": "dc-overlap-devig (2*q/sum(q))"
                  if _dc_fair_map else "model-only (DC odds incomplete)"}))
-    # GOAL_BOUNDS: exact-total probabilities from the grid; fair prices
-    # de-vigged over the exact-total partition (ranges overlap, so the
-    # ranges themselves are never de-vigged as a partition). Every
-    # non-Under range the book offers is considered (16 Dec 2026 probe:
-    # the book labels open tails "1-5+" / "2-5+" / "3-5+" / "4-5+",
-    # never closed "2-5" / "3-5", so the old labels built no leg and
-    # the widest ranges were never in the pool). 0-anchored ranges are
-    # Under-direction (rule 17) and stay out. Range is (lo, hi); hi
-    # None means the open tail (total >= lo).
-    if idx.get("goal_bounds"):
-        gb = idx["goal_bounds"]
-        _exact_keys = ["0", "1", "2", "3", "4", "5+"]
-        _exact_fair = None
-        if all(k in gb for k in _exact_keys):
-            _exact_fair = devig_market(
-                [gb[k] for k in _exact_keys], "multi", devig_hook,
-                devig_method, family="goal_bounds")
-        for _lbl, _rng in (("1-2", (1, 2)), ("1-3", (1, 3)),
-                           ("1-4", (1, 4)), ("1-5+", (1, None)),
-                           ("2-3", (2, 3)), ("2-4", (2, 4)),
-                           ("2-5+", (2, None)), ("3-4", (3, 4)),
-                           ("3-5+", (3, None)), ("4-5+", (4, None))):
-            if _lbl not in gb:
-                continue
-            _lo, _hi = _rng
-            _p_win = sum(grid[h][a] for h in range(len(grid))
-                         for a in range(len(grid[h]))
-                         if h + a >= _lo
-                         and (_hi is None or h + a <= _hi))
-            _p_fair = None
-            if _exact_fair:
-                _p_fair = sum(
-                    _exact_fair[i] for i, k in enumerate(_exact_keys)
-                    if (k == "5+" and _hi is None)
-                    or (k != "5+" and _lo <= int(k)
-                        and (_hi is None or int(k) <= _hi)))
-            legs.append(_mk_leg(
-                "GOAL_BOUNDS", "Goal Bounds", _lbl, gb[_lbl], _p_win, 0.0,
-                _p_fair if _p_fair is not None else _p_win,
-                {"outcome": _lbl, "range": _rng,
-                 "p_fair_method": "exact-total-partition-devig"
-                 if _p_fair is not None else "model-only (exact odds incomplete)"}))
+    # EXACT-COUNT ARMS (24 Dec 2026 all-markets pricing arms B):
+    # Goal Bounds and Excluded Goals are selectable. Exact Goals,
+    # Multigoals, Goal Range and Odd/Even are shadow: priced and
+    # recorded on every variant, eligible False, never selected
+    # until the family proof bar passes. Every variant settles on
+    # one count in one scope (period and side from the market
+    # name), priced from the grid marginal or the half tensor
+    # marginal at the caller's first-half share. No push exists in
+    # these shapes: exact, range, excluded and parity outcomes all
+    # win or lose outright. Low-count Under shapes and tail
+    # exclusions are recorded banned, never legs. An outcome shape
+    # with no proven settlement is named unmodeled in notes and
+    # left for the manifest, never guessed.
+    _count_stories = {"goal_bounds": "GOAL_BOUNDS",
+                      "excluded_number_of_goals": "GOAL_BOUNDS",
+                      "exact_goals": "EXACT_GOALS",
+                      "odd_even": "ODD_EVEN"}
+    for _name, _rows in (idx.get("markets_by_name") or {}).items():
+        if _classify_market is None:
+            break
+        _cls = _classify_market(_name)
+        _family = _cls["family"]
+        if _family not in _count_stories:
+            continue
+        for _row in _rows:
+            _outcomes = _row.get("outcomes") or {}
+            _dist = goal_count_distribution(
+                grid, _name, h1_share=h1_share)
+            _scope = goal_count_scope(_name)
+            _fair_map = _count_fair_map(
+                _family, _outcomes, devig_hook, devig_method)
+            for _label, _odds in _outcomes.items():
+                _p_win = goal_count_outcome_probability(
+                    _dist, _family, _label)
+                if _p_win is None:
+                    notes.append({
+                        "market_unmodeled": _name,
+                        "outcome": _label,
+                        "reason": "no proven settlement shape for "
+                                  "this exact-count outcome"})
+                    continue
+                _identity = {
+                    "market_name": _name,
+                    "specifier": _row.get("specifier") or "",
+                    "outcome": _label,
+                    "family": _family,
+                    "register_stage": _cls["stage"],
+                    "count_scope": ("%s_%s" % _scope
+                                    if _scope else None),
+                    "pricing_basis": (
+                        "half tensor marginal at first-half share"
+                        if _scope and _scope[0] != "ft"
+                        else "score grid marginal"),
+                }
+                if _is_under_direction is not None and \
+                        _is_under_direction(_name, _label, _family):
+                    ens.append(dict(
+                        _identity,
+                        story=_count_stories[_family], market=_name,
+                        line=_label, direction="under",
+                        eligible=False,
+                        reason="Under-direction - banned by rule 17",
+                        p_stats=round(_p_win, 4)))
+                    continue
+                _fair = _fair_map.get(_label)
+                _shadow = _cls["stage"] == "shadow"
+                legs.append(_mk_leg(
+                    _count_stories[_family], _name, _label, _odds,
+                    _p_win, 0.0,
+                    _fair[0] if _fair else _p_win,
+                    dict(_identity,
+                         eligible=not _shadow,
+                         shadow=_shadow,
+                         shadow_reason=(_cls["reason"]
+                                        if _shadow else None),
+                         p_fair_method=(
+                             _fair[1] if _fair else
+                             "model-only (no complete book "
+                             "partition to de-vig)"))))
     # TO_QUALIFY: cup-tie / aggregate concept — built from the 1X2 /
     # aggregate position (P(qualify) = P(win) + 0.5 * P(draw), the
     # engine's single-leg formula) and LABELLED as such
@@ -4371,32 +4553,8 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                         "reason": "Under-direction - banned by rule 17",
                         "p_stats": round(
                             _p_win_u / max(1 - _p_push_u, 1e-9), 4)})
-    # EXCLUDED GOALS: P(total != k) for offered exact k (k>=1; the
-    # k=0 exclusion is Over 0.5 by another name, already priced).
-    if idx.get("excluded"):
-        _ex = idx["excluded"]
-        _ex_keys = [k for k in ("0", "1", "2", "3", "4", "5+") if k in _ex]
-        _ex_fair = None
-        if len(_ex_keys) == 6:
-            _ex_fair = devig_market([_ex[k] for k in _ex_keys], "multi",
-                                    devig_hook, devig_method,
-                                    family="excluded_number_of_goals")
-        for _k in ("1", "2", "3"):
-            if _k not in _ex:
-                continue
-            _kv = int(_k)
-            _p_ex = 1.0 - sum(grid[h][a] for h in range(len(grid))
-                              for a in range(len(grid[h]))
-                              if h + a == _kv)
-            _pf_ex = None
-            if _ex_fair:
-                _pf_ex = 1.0 - _ex_fair[_ex_keys.index(_k)]
-            legs.append(_mk_leg(
-                "GOAL_BOUNDS", "Excluded Goals", _k, _ex[_k], _p_ex, 0.0,
-                _pf_ex if _pf_ex is not None else _p_ex,
-                {"outcome": _k,
-                 "p_fair_method": "exact-total-partition-devig"
-                 if _pf_ex is not None else "model-only"}))
+    # Excluded Goals variants price in the exact-count arms above,
+    # with every other Goal Bounds, Exact Goals and Odd/Even scope.
     # DOUBLE CHANCE & TOTAL: DC union AND Over line, grid joint.
     if idx.get("dc_total"):
         _dct = idx["dc_total"]
@@ -4974,7 +5132,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     legs, ens, notes = build_legs(event, feats, central, grid, half_probs,
                                   idx, pool, devig_hook, devig_method,
                                   priced_ladders=priced_ladders,
-                                  ladder_refusals=ladder_refusals)
+                                  ladder_refusals=ladder_refusals,
+                                  h1_share=h1_share)
     verdict["notes"] = notes
     # Corners market blend is already inside build_legs (P2 cross-market
     # input); record the serial-correlation diagnostics for the count
@@ -5059,7 +5218,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # plain first-wins duplicate protection.
     deduped, seen = [], {}
     for leg in stepped:
-        key = (leg["story"], leg["market"], leg.get("line"), leg["odds"])
+        key = (leg["story"], leg["market"], leg.get("line"), leg["odds"],
+               leg.get("outcome"), leg.get("specifier"))
         if key in seen:
             continue
         seen[key] = len(deduped)

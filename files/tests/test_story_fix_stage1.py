@@ -172,9 +172,10 @@ class TestNewArms(unittest.TestCase):
                                    "Draw or Away"})
         self.assertAlmostEqual(
             sum(l["p_fair"] for l in dc.values()), 2.0, places=6)
-        # Goal Bounds: only 1-3 / 2-4 (low ranges are Under-direction).
+        # Goal Bounds: lawful ranges and exact counts price; low
+        # shapes stay banned (24 Dec 2026 pricing arms B).
         gb = {l.get("outcome") for l in by_story["GOAL_BOUNDS"]}
-        self.assertEqual(gb, {"1-3", "2-4"})
+        self.assertEqual(gb, {"1", "2", "3", "4", "5+", "1-3", "2-4"})
         for leg in by_story["GOAL_BOUNDS"]:
             self.assertEqual(ss.specifier_for(leg["market"],
                                               leg["line"]), "")
