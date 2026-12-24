@@ -284,6 +284,34 @@ def esc(x):
     return html.escape("" if x is None else str(x), quote=True)
 
 
+# Visible prose longer than this is internal detail, not a reader
+# note. The postbooking quality gate fails a visible block over
+# 900 characters, so long evidence renders as a short visible
+# prefix with the full text in a closed details element. Nothing
+# is dropped: the reader can open the details and read it all.
+EVIDENCE_VISIBLE_LIMIT = 400
+
+
+def evidence_cell(text):
+    """Checklist evidence cell: short text visible, long text
+    behind a closed details element with a visible prefix."""
+    text = "" if text is None else str(text)
+    if len(text) <= EVIDENCE_VISIBLE_LIMIT:
+        return esc(text) if text else "—"
+    prefix = text[:EVIDENCE_VISIBLE_LIMIT].rsplit(" ", 1)[0]
+    return (esc(prefix) + "… "
+            "<details><summary>Full evidence</summary>"
+            + esc(text) + "</details>")
+
+
+def details_block(title, text):
+    """A titled internal-detail block, closed by default, so a
+    long audit text never prints as scattered visible prose."""
+    return ("<h3>%s</h3><details><summary>Full %s detail</summary>"
+            "<pre>%s</pre></details>"
+            % (esc(title), esc(title.lower()), esc(text)))
+
+
 def push_split_text(v):
     """Win/push/lose split for push markets (F-351), else ''.
 
@@ -2179,7 +2207,7 @@ def checklist_section():
         f"<tr><td>{i}</td><td><b>{esc(x.get('title', ''))}</b><br><span class='meta'>{esc(x.get('rule', ''))}</span></td>"
         f"<td><span class='badge' style='background:{colours.get(x.get('status'), '#57606a')};color:#fff'>"
         f"{esc(str(x.get('status', '?')))}</span></td>"
-        f"<td>{esc(x.get('evidence') or '—')}</td></tr>"
+        f"<td>{evidence_cell(x.get('evidence'))}</td></tr>"
         for i, x in enumerate(data.get("items", []), 1))
     fp_note = ""
     return (f"<h2 id=\"checklist\">Run checklist</h2>\n"
@@ -3789,8 +3817,8 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
             report = board_honesty.board_honesty_report(
                 verdicts, slips=slips, odds_retrieved_at=retrieved,
                 delivered_at=datetime.now(timezone.utc).isoformat())
-            parts.append("<h3>Board honesty</h3><pre>"
-                         + esc(board_honesty.render_text(report)) + "</pre>")
+            parts.append(details_block(
+                "Board honesty", board_honesty.render_text(report)))
             comp = report.get("data_completeness") or {}
             parts.append(
                 f"<p>Data lines: coverage tiers "
