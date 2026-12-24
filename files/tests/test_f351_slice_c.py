@@ -121,8 +121,12 @@ class XgRecovery(unittest.TestCase):
 
     def test_has_xg_accepts_fotmob_field(self):
         import slip_builder
+        # Test-change-reason: float xG now carries per-side
+        # sample counts and must clear the three-match floor.
         self.assertTrue(slip_builder.has_xg(
-            {"xg_fotmob": {"home": 1.4, "away": 0.9, "source": "fotmob"}}))
+            {"xg_fotmob": {"home": 1.4, "away": 0.9,
+                           "source": "fotmob",
+                           "home_n": 5, "away_n": 5}}))
         self.assertFalse(slip_builder.has_xg(
             {"xg_fotmob": {"home": 1.4, "away": None, "source": "fotmob"}}))
         self.assertFalse(slip_builder.has_xg(
@@ -131,7 +135,9 @@ class XgRecovery(unittest.TestCase):
     def test_xg_coverage_threshold_gate(self):
         import slip_builder
         verdicts = [{"verdict": "SELECTION"}] * 20
-        eligible = [{"xg": {"home": 1.0, "away": 1.0, "source": "x"}}] * 2
+        eligible = [{"xg": {"home": 1.0, "away": 1.0,
+                            "source": "fotmob",
+                            "home_n": 5, "away_n": 5}}] * 2
         ok, reason, counts = slip_builder.xg_coverage_gate(verdicts, eligible)
         self.assertFalse(ok)
         self.assertIn("threshold", reason)

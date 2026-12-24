@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import goat_merge
+import slip_builder
 import pi_ratings
 import producer_health
 import run_checklist
@@ -82,6 +83,22 @@ class StoryConsumptionPropagationTests(unittest.TestCase):
         self.assertTrue(verdict["weather"]["present"])
         self.assertEqual(verdict["data_citations"], ["Weather recorded."])
         self.assertEqual(verdict["xg_source"], "none")
+
+    def test_xg_stamp_copies_atomically_never_mixes_records(self):
+        stamp = {"xg_pair_complete": True, "xg_kind": "real",
+                 "xg_src": "backfill_xg", "xg_source": "backfill_xg",
+                 "xg_home_pg": 1.6, "xg_home_conc_pg": 1.0,
+                 "xg_away_pg": 1.2, "xg_away_conc_pg": 1.4,
+                 "xg_home_sample": 10, "xg_away_sample": 10,
+                 "xg_home_source": "backfill_xg",
+                 "xg_away_source": "backfill_xg"}
+        verdict = dict(stamp, eventId="sr:match:1")
+        story_stamp = dict(stamp, xg_pair_complete=False,
+                           xg_home_pg=1.9, xg_away_pg=None)
+        goat_merge.propagate_data_consumption_record(
+            [verdict], {"sr:match:1": story_stamp})
+        self.assertIsNone(verdict["xg_away_pg"])
+        self.assertFalse(slip_builder.has_xg(verdict))
 
 
 class ProducerHealthTests(unittest.TestCase):

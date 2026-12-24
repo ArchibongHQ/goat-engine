@@ -171,6 +171,17 @@ class StoryReader(unittest.TestCase):
         self.assertEqual(feats["xg_home_source"], "football-data")
         self.assertEqual(feats["xg_away_source"], "backfill_xg")
         self.assertEqual(feats["xg_away_sample"], 9)
+        # No venue count on the football-data row means the
+        # sample stays missing. It is never invented as eight.
+        self.assertIsNone(feats["xg_home_sample"])
+
+    def test_event_block_without_source_is_not_stamped_trusted(self):
+        ev = event(xg={
+            "home": {"xgf": 1.6, "xga": 1.0, "n": 10},
+            "away": {"xgf": 1.2, "xga": 1.4, "n": 10}})
+        feats = story_selector.build_features(copy.deepcopy(ev))
+        self.assertEqual(feats["xg_home_source"], "none")
+        self.assertEqual(feats["xg_away_source"], "none")
 
 
 class Tier1AndLabels(unittest.TestCase):

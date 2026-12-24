@@ -56,6 +56,7 @@ paid tier did the work (see the skill's fallback chain).
 """
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -830,7 +831,9 @@ def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N,
     """Attach recent-form per-match xG to a verdict (the enrich join).
 
     Sets verdict[key] = {"home": <float|None>, "away": <float|None>,
-    "source": source} and returns the verdict. ``key`` is "xg" by
+    "source": source, "home_n": int, "away_n": int} and returns
+    the verdict. The counts are the finite rows behind each mean,
+    so slip eligibility can enforce its sample floor. ``key`` is "xg" by
     default; a second source joins under its own key (D-26: FotMob
     rows join under "xg_fotmob") — the no-mix rule: never averaged,
     never written over the first source's field. Each side's value is the
@@ -849,7 +852,7 @@ def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N,
     """
     def side_xg(side_name):
         if not isinstance(side_name, str) or not side_name.strip():
-            return None
+            return None, 0
         own = []
         for row in sorted(
                 (r for r in rows
@@ -862,15 +865,22 @@ def attach_xg(verdict, rows, source="footystats", n=DEFAULT_RECENT_N,
                 own.append(row.get("away_xg"))
             if len(own) >= n:
                 break
-        own = [v for v in own if isinstance(v, (int, float))]
+        own = [float(v) for v in own
+               if isinstance(v, (int, float))
+               and not isinstance(v, bool) and math.isfinite(float(v))
+               and 0.0 <= float(v) <= 10.0]
         if not own:
-            return None
-        return round(sum(own) / len(own), 3)
+            return None, 0
+        return round(sum(own) / len(own), 3), len(own)
 
+    home, home_n = side_xg(verdict.get("home"))
+    away, away_n = side_xg(verdict.get("away"))
     verdict[key] = {
-        "home": side_xg(verdict.get("home")),
-        "away": side_xg(verdict.get("away")),
+        "home": home,
+        "away": away,
         "source": source,
+        "home_n": home_n,
+        "away_n": away_n,
     }
     return verdict
 

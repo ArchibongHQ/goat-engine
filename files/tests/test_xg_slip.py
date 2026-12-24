@@ -85,7 +85,8 @@ def make_verdict(i, market="Over/Under", outcome="Over 1.5", odds=1.30,
 
 
 def xg(home=1.73, away=0.83, source="PREV_XG"):
-    return {"home": home, "away": away, "source": source}
+    return {"home": home, "away": away, "source": source,
+            "home_n": 10, "away_n": 10}
 
 
 def load_prev_xg(run_folder):
@@ -110,7 +111,10 @@ def enrich_with_xg(verdicts, prev_xg, source="PREV_XG"):
         w = dict(v)
         pxg = prev_xg.get(v["eventId"])
         if pxg is not None:
-            w["xg"] = {"home": pxg[0], "away": pxg[1], "source": source}
+            # Synthetic proof rows carry the sample the producer
+            # now stamps; the historical PREV_XG tuple had none.
+            w["xg"] = {"home": pxg[0], "away": pxg[1],
+                       "source": source, "home_n": 10, "away_n": 10}
         out.append(w)
     return out
 
@@ -123,8 +127,10 @@ class TestHasXg(unittest.TestCase):
         self.assertTrue(slip_builder.has_xg(
             {"xg": xg(1.34, 1.58, "Football Charts")}))
 
-    def test_apwin_source_counts(self):
-        self.assertTrue(slip_builder.has_xg(
+    def test_apwin_shadow_source_does_not_count(self):
+        # Test-change-reason: APWin is shadow only pending
+        # promotion, so it cannot fill the measured xG slip.
+        self.assertFalse(slip_builder.has_xg(
             {"xg": xg(1.69, 0.91, "APWin (method unknown)")}))
 
     def test_no_xg_field(self):
@@ -151,10 +157,9 @@ class TestHasXg(unittest.TestCase):
             {"xg": {"home": 1.73, "away": 0.83, "source": "  "}}))
 
     def test_integer_xg_counts(self):
-        # APWin can render xGA as an integer (1, not 1.00).
         self.assertTrue(slip_builder.has_xg(
-            {"xg": {"home": 2, "away": 1,
-                    "source": "APWin (method unknown)"}}))
+            {"xg": {"home": 2, "away": 1, "source": "fotmob",
+                    "home_n": 10, "away_n": 10}}))
 
 
 class TestXgConfig(unittest.TestCase):
@@ -418,7 +423,12 @@ class TestHasXgBackfillShapes(unittest.TestCase):
                      "src": "backfill_xg"}}}
         self.assertTrue(slip_builder.has_xg(block))
         stamp = {"xg": None, "xg_pair_complete": True,
-                 "xg_kind": "real", "xg_src": "backfill_xg"}
+                 "xg_kind": "real", "xg_src": "backfill_xg",
+                 "xg_home_pg": 1.6, "xg_home_conc_pg": 1.0,
+                 "xg_away_pg": 1.2, "xg_away_conc_pg": 1.4,
+                 "xg_home_sample": 12, "xg_away_sample": 12,
+                 "xg_home_source": "backfill_xg",
+                 "xg_away_source": "backfill_xg"}
         self.assertTrue(slip_builder.has_xg(stamp))
         one_side = {"xg": {"home": {"xgf": 1.6, "xga": 1.0,
                                     "src": "backfill_xg"},
@@ -427,6 +437,80 @@ class TestHasXgBackfillShapes(unittest.TestCase):
         prior = {"xg_pair_complete": True, "xg_kind": "real",
                  "xg_src": "league_prior"}
         self.assertFalse(slip_builder.has_xg(prior))
+
+    def test_block_shape_rejects_bad_values_sample_and_sources(self):
+        def block(home=None, away=None):
+            base = {"xgf": 1.6, "xga": 1.0, "n": 12,
+                    "src": "backfill_xg"}
+            return {"xg": {"home": dict(base, **(home or {})),
+                           "away": dict(base, **(away or {}))}}
+
+        bad = [
+            block(home={"xgf": -0.1}),
+            block(home={"xgf": 99.0}),
+            block(home={"xgf": float("nan")}),
+            block(home={"xga": float("inf")}),
+            block(away={"xga": -1.0}),
+            block(home={"n": 2}),
+            block(home={"n": None}),
+            block(home={"n": 2.5}),
+            block(home={"n": True}),
+            block(home={"src": "league_prior"}),
+            block(away={"src": "none"}),
+            block(home={"src": "unknown"}),
+            block(home={"src": "proxy_shots"}),
+            block(away={"src": "mirrored"}),
+        ]
+        for row in bad:
+            with self.subTest(row=row):
+                self.assertFalse(slip_builder.has_xg(row))
+
+    def test_float_and_stamp_shapes_use_same_trust_rules(self):
+        for source in ("league_prior", "league prior", "none",
+                       "unknown", "proxy_shots", "mirrored",
+                       "totally_made_up", "fotmob:league_prior",
+                       "APWin", "google_ai"):
+            with self.subTest(source=source):
+                self.assertFalse(slip_builder.has_xg(
+                    {"xg": xg(source=source)}))
+        for home, away in ((-1.0, 1.0), (99.0, 1.0),
+                           (float("nan"), 1.0),
+                           (1.0, float("inf"))):
+            with self.subTest(home=home, away=away):
+                self.assertFalse(slip_builder.has_xg(
+                    {"xg": xg(home, away)}))
+
+        self.assertFalse(slip_builder.has_xg(
+            {"xg": {"home": 1.6, "away": 1.2, "source": "fotmob"}}),
+            "float shape with no sample")
+        thin = xg(1.6, 1.2, "fotmob")
+        thin["home_n"] = 1
+        self.assertFalse(slip_builder.has_xg({"xg": thin}))
+
+        stamp = {"xg_pair_complete": True, "xg_kind": "real",
+                 "xg_src": "backfill_xg"}
+        self.assertFalse(slip_builder.has_xg(stamp),
+                         "stale stamp with no numeric pair")
+        numeric = dict(stamp, xg_home_pg=1.6, xg_away_pg=1.2,
+                       xg_home_conc_pg=1.0, xg_away_conc_pg=1.4,
+                       xg_home_sample=12, xg_away_sample=12,
+                       xg_home_source="backfill_xg",
+                       xg_away_source="backfill_xg")
+        self.assertTrue(slip_builder.has_xg(numeric))
+        for change in ({"xg_home_pg": -1.0},
+                       {"xg_away_pg": 99.0},
+                       {"xg_home_pg": float("nan")},
+                       {"xg_away_conc_pg": float("inf")},
+                       {"xg_home_sample": 2},
+                       {"xg_away_sample": None},
+                       {"xg_src": "league_prior"},
+                       {"xg_src": "none"},
+                       {"xg_src": "proxy_shots"},
+                       {"xg_home_source": "league_prior"},
+                       {"xg_away_source": "unknown"}):
+            with self.subTest(change=change):
+                self.assertFalse(slip_builder.has_xg(
+                    dict(numeric, **change)))
 
 
 if __name__ == "__main__":

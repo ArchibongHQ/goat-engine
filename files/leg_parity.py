@@ -853,16 +853,22 @@ def leg_probability_truth_violations(leg):
     vals={k:_num(leg.get(k)) for k in required}
     if any(v is None for v in vals.values()):
         out.append("proof_fields_missing_or_nonfinite")
-    fields=[x*100 if x<=1 else x for x in (vals[k] for k in ("confidence","c_hat","confidence_calibrated")) if x is not None]
+    # Confidence fields are percent, including a true value at
+    # or below 1 percent. A legacy fraction stamp is named from
+    # its EV below, never silently converted.
+    fields=[vals[k] for k in ("confidence","c_hat","confidence_calibrated") if vals[k] is not None]
     if any(x<=0 or x>100 for x in fields): out.append("probability_out_of_range")
     if len(fields)>1 and max(fields)-min(fields)>1.0: out.append("confidence_field_mismatch")
-    c_hat=fields[1] if len(fields)>1 else None
+    c_hat=vals["c_hat"]
     if c_hat is not None and c_hat<=0: out.append("c_hat_zero_shipped")
     ev,odds=vals["ev_value"],vals["odds"]
     push=_push_pct(leg)
     if push<0 or push>100 or (c_hat is not None and c_hat+push>100.2): out.append("push_out_of_range")
     if ev is not None and c_hat is not None and odds:
-        if leg.get("push_split_known") is False or abs(ev-(c_hat*odds+push-100))>0.2: out.append("ev_basis_mismatch")
+        if leg.get("push_split_known") is False or abs(ev-(c_hat*odds+push-100))>0.2:
+            out.append("ev_basis_mismatch")
+            if 0<c_hat<=1 and abs(ev-(c_hat*100*odds+push-100))<=0.2:
+                out.append("confidence_fraction_scale_legacy")
     lb_ev,lb_chance=vals["lb_ev"],vals["lb_chance"]
     if lb_chance is not None and not (0<=lb_chance<=1): out.append("lb_chance_out_of_range")
     if lb_ev is not None and lb_chance is not None and odds:

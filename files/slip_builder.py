@@ -2981,18 +2981,74 @@ def _dedup_key(v):
     return (v["eventId"], v.get("market") or "")
 
 
-def has_xg(v):
-    """True iff the verdict carries xG data for the fixture.
+# Allowlist aligned with xg_provenance real sources, plus the
+# two legacy measured labels already on verdict rows. Anything
+# else, including league prior, proxy, mirrored, shadow and
+# invented labels, is untrusted for the measured xG slip.
+_XG_TRUSTED_SOURCES = frozenset({
+    "fotmob", "fotmob.com", "footystats", "footystats.org",
+    "understat", "understat.com", "fbref", "fbref.com",
+    "football-data", "football_data", "football-data.co.uk",
+    "gismo", "gapfill", "backfill", "backfill_xg",
+    "prev_xg", "football charts", "football_charts",
+})
 
-    The verdict's ``xg`` field is a dict {home, away, source} written by
-    the analysis when it records xG on the packet (PREV_XG, Football
-    Charts, APWin). Both teams' xG must be present as numbers and the
-    source must be a non-empty string — an xG number with no named
-    source is rejected. The source is recorded, not gated: any source
-    counts. APWin and Football Charts values are never blended
-    (different methods); the slip only checks presence, it never reads
-    the numbers. (5 Dec 2026, Peter-ordered, issue #12.)
+
+def _xg_value_ok(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and 0.05 <= float(value) <= 3.75)
+
+
+def _xg_sample_ok(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+            and float(value).is_integer()
+            and 3 <= int(value) <= 80)
+
+
+def _xg_source_ok(source):
+    if not isinstance(source, str) or not source.strip():
+        return False
+    parts = []
+    for part in source.split("+"):
+        part = part.strip().lower()
+        if "://" in part:
+            part = part.split("://", 1)[1].split("/", 1)[0]
+        if part.startswith("www."):
+            part = part[4:]
+        parts.append(part)
+    return bool(parts) and all(
+        part in _XG_TRUSTED_SOURCES for part in parts)
+
+
+def _xg_side_block_ok(side, fallback_source=None):
+    if not isinstance(side, dict):
+        return False
+    xgf, xga = side.get("xgf"), side.get("xga")
+    source = side.get("src") or side.get("source") \
+        or fallback_source
+    return (_xg_value_ok(xgf) and _xg_value_ok(xga)
+            and 0.5 <= float(xgf) + float(xga) <= 6.5
+            and _xg_sample_ok(side.get("n"))
+            and _xg_source_ok(source))
+
+
+def has_xg(v):
+    """True iff the verdict carries measured xG for both teams.
+
+    Every shape uses the same trust rules. Values must be finite
+    per-match rates in the validator range, block and stamp
+    samples must cover at least three matches, and a league
+    prior, none, proxy, mirrored or otherwise untrusted source
+    never counts. A verdict stamp must still carry its numeric
+    pair, samples and per-side sources, so a stale stamp left by
+    a superseded pick cannot fill the xG slip by itself.
     """
+    if not isinstance(v, dict):
+        return False
     # FootyStats joins under "xg", FotMob under "xg_fotmob"
     # (xg_join.py, no-mix rule). Either field counts for presence;
     # the numbers are never blended. F-351: checking only "xg"
@@ -3002,39 +3058,48 @@ def has_xg(v):
         if not isinstance(xg, dict):
             continue
         home, away = xg.get("home"), xg.get("away")
-        # Backfill event shape: each side is a measured block
-        # {xgf, xga, n, src}. Both sides must carry numbers.
-        if isinstance(home, dict) and isinstance(away, dict):
-            if all(isinstance(side.get("xgf"), (int, float))
-                   and not isinstance(side.get("xgf"), bool)
-                   and isinstance(side.get("xga"), (int, float))
-                   and not isinstance(side.get("xga"), bool)
-                   for side in (home, away)):
-                source = (xg.get("source") or xg.get("src")
-                          or home.get("src") or away.get("src"))
-                if isinstance(source, str) and source.strip():
-                    return True
+        top_source = xg.get("source") or xg.get("src")
+        if isinstance(home, dict) or isinstance(away, dict):
+            if top_source is not None and \
+                    not _xg_source_ok(top_source):
+                continue
+            if (_xg_side_block_ok(home, top_source)
+                    and _xg_side_block_ok(away, top_source)):
+                return True
             continue
-        if isinstance(home, bool) or isinstance(away, bool):
-            continue
-        if not isinstance(home, (int, float)):
-            continue
-        if not isinstance(away, (int, float)):
-            continue
-        source = xg.get("source")
-        if isinstance(source, str) and source.strip():
+        home_n = xg.get("home_n", xg.get("home_sample"))
+        away_n = xg.get("away_n", xg.get("away_sample"))
+        if (_xg_value_ok(home) and _xg_value_ok(away)
+                and _xg_sample_ok(home_n)
+                and _xg_sample_ok(away_n)
+                and _xg_source_ok(top_source)):
             return True
     # Verdict stamp shape: analysis consumed a measured pair and
-    # stamped pair-complete, kind and source on the verdict even
-    # when the raw xg block does not ride on the verdict row.
-    # On 24 Dec 2026 seven fixtures carried that stamp from
-    # backfill expected goals while this gate read zero.
-    if v.get("xg_pair_complete") and v.get("xg_kind") == "real":
-        source = v.get("xg_src") or v.get("xg_source")
-        if isinstance(source, str) and source.strip() and \
-                source not in ("none", "league_prior"):
-            return True
-    return False
+    # stamped the numeric pair with it. Pair-complete, kind and
+    # source alone are not proof after a pick changes.
+    if v.get("xg_pair_complete") is not True:
+        return False
+    if str(v.get("xg_kind") or "").strip().lower() != "real":
+        return False
+    if not _xg_source_ok(v.get("xg_src") or v.get("xg_source")):
+        return False
+    if not (_xg_value_ok(v.get("xg_home_pg"))
+            and _xg_value_ok(v.get("xg_away_pg"))
+            and _xg_sample_ok(v.get("xg_home_sample"))
+            and _xg_sample_ok(v.get("xg_away_sample"))
+            and _xg_source_ok(v.get("xg_home_source"))
+            and _xg_source_ok(v.get("xg_away_source"))):
+        return False
+    conc_home = v.get("xg_home_conc_pg")
+    conc_away = v.get("xg_away_conc_pg")
+    if (conc_home is None) != (conc_away is None):
+        return False
+    if conc_home is not None and not (
+            _xg_value_ok(conc_home) and _xg_value_ok(conc_away)
+            and 0.5 <= float(v["xg_home_pg"]) + float(conc_home) <= 6.5
+            and 0.5 <= float(v["xg_away_pg"]) + float(conc_away) <= 6.5):
+        return False
+    return True
 
 
 # Minimum eligible xG legs before the xG slip may book (F-351).
