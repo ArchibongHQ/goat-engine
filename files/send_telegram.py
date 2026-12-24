@@ -727,6 +727,21 @@ def is_exact_withheld_notice(artifact, filename):
             and fname.endswith(".txt")))
 
 
+def is_exact_watchdog_alert(artifact, filename):
+    """True only for the exact watchdog alert artefact.
+
+    24 Dec 2026: the watchdog alert about stale board proof was
+    blocked by the stale board proof it was reporting, so the
+    failure could not reach Telegram. The exemption is exact on
+    artifact label and file name and still requires the text to
+    be code-free at the send boundary, so no board artefact can
+    borrow it.
+    """
+    return (str(artifact or "") == "watchdog_alert"
+            and os.path.basename(str(filename or ""))
+            == "watchdog_alert_text.txt")
+
+
 def cmd_send_text(args):
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
@@ -745,7 +760,8 @@ def cmd_send_text(args):
     # leaves no trace.
     if not (args.allow_picks_text
             or os.environ.get("GOAT_ALLOW_PICKS_TEXT") == "on"
-            or is_exact_withheld_notice(artifact, args.file)):
+            or is_exact_withheld_notice(artifact, args.file)
+            or is_exact_watchdog_alert(artifact, args.file)):
         raise TelegramError(
             "picks-as-text refused: GOAT_ALLOW_PICKS_TEXT is not 'on' and "
             "--allow-picks-text was not passed. The HTML report is the "
@@ -1048,7 +1064,8 @@ def main(argv):
         # the emitted withheld page or the all-fixtures withheld
         # notice, code-free at the send boundary, may skip the gate.
         _exact_withheld = is_exact_withheld_notice(artifact, fname)
-        if _exact_withheld:
+        _exact_watchdog = is_exact_watchdog_alert(artifact, fname)
+        if _exact_withheld or _exact_watchdog:
             if _withheld_page is None:
                 print("send_telegram: WITHHELD -- withheld_page "
                       "module absent; delivery refused",
@@ -1063,7 +1080,7 @@ def main(argv):
                       "not code-free at send boundary: %s" % exc,
                       file=sys.stderr)
                 return 3
-        if not _exact_withheld:
+        if not _exact_withheld and not _exact_watchdog:
             run_dir = getattr(args, "run_dir", None) or os.path.dirname(
                 os.path.abspath(args.file))
             checklist = os.path.join(run_dir, "checklist.json")

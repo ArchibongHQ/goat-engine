@@ -36,6 +36,7 @@ Exit codes: 0 = tick complete (whether or not an alert fired);
 
 import argparse
 import fcntl
+import hashlib
 import re
 import subprocess
 import json
@@ -224,8 +225,49 @@ def _load_json_or_none(path):
         return None
 
 
-def semantic_checks_for(run_dir, run_date):
-    """(checks, board_identity) for the shipped board state."""
+def _parse_iso(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _artefact_hashes(run_dir, run_date):
+    """Provenance hashes for stage artefacts. Hashes only: codes,
+    chat ids and message ids never enter the watchdog record."""
+    hashes = {}
+    for name in ("codes.json", "checklist.json",
+                 "withheld_%s.json" % run_date, "report.html",
+                 "suite_result.json", "verdicts.json", "slips.json"):
+        path = os.path.join(run_dir, name)
+        try:
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(chunk)
+            hashes[name] = h.hexdigest()
+        except OSError:
+            hashes[name] = None
+    return hashes
+
+
+def semantic_checks_for(run_dir, run_date, delivery_ledger_path=None,
+                        now=None):
+    """(checks, board_identity) for the shipped board state.
+
+    One record names every failure class together: withheld state,
+    codes, final checklist blockers and freshness, suite gate, and
+    delivery completeness. A withheld board no longer returns
+    early and hides the checklist, suite or delivery state behind
+    it (24 Dec 2026: the watcher record named withheld only while
+    the final checklist was blocked and the alert itself failed).
+    """
     checks = []
 
     def check(name, ok, detail):
@@ -239,31 +281,135 @@ def semantic_checks_for(run_dir, run_date):
     is_withheld = isinstance(withheld, dict) and \
         withheld.get("status") == "withheld"
     codes_doc = _load_json_or_none(os.path.join(run_dir, "codes.json"))
-    if is_withheld:
-        check("board_not_withheld", False,
-              "withheld_%s.json status withheld" % run_date)
-        return checks, "withheld"
-    if not isinstance(codes_doc, dict):
-        check("board_present", False, "codes.json missing or unreadable")
-        return checks, "missing"
-    check("board_present", True, "codes.json present")
-    check("board_not_withheld", True, "no withheld record in force")
-    codes = codes_doc.get("codes") if isinstance(
-        codes_doc.get("codes"), dict) else {}
-    loadable = [c for c in codes.values()
-                if isinstance(c, str) and c.strip()]
-    check("codes_present", bool(loadable),
-          "%d loadable code(s)" % len(loadable))
-    check("codes_date_matches",
-          str(codes_doc.get("date") or run_date) == run_date,
-          "codes.json date %s, run date %s"
-          % (codes_doc.get("date"), run_date))
+    codes = {}
+    loadable = []
+    if isinstance(codes_doc, dict):
+        codes = codes_doc.get("codes") if isinstance(
+            codes_doc.get("codes"), dict) else {}
+        loadable = [c for c in codes.values()
+                    if isinstance(c, str) and c.strip()]
+    check("board_present", isinstance(codes_doc, dict),
+          "codes.json present" if isinstance(codes_doc, dict)
+          else "codes.json missing or unreadable")
+    check("board_not_withheld", not is_withheld,
+          "withheld_%s.json status withheld" % run_date if is_withheld
+          else "no withheld record in force")
+    if isinstance(codes_doc, dict):
+        check("codes_present", bool(loadable),
+              "%d loadable code(s)" % len(loadable))
+        check("codes_date_matches",
+              str(codes_doc.get("date") or run_date) == run_date,
+              "codes.json date %s, run date %s"
+              % (codes_doc.get("date"), run_date))
+
     checklist = _load_json_or_none(os.path.join(
         run_dir, "checklist.json"))
-    blocked = bool(isinstance(checklist, dict)
-                   and (checklist.get("final_gate") or {}).get("blocked"))
-    check("checklist_not_blocked", not blocked,
-          "final gate blocked" if blocked else "final gate not blocked")
+    if not isinstance(checklist, dict):
+        check("checklist_not_blocked", False,
+              "checklist.json missing or unreadable; final gate "
+              "state unproven")
+        check("checklist_current", False,
+              "checklist.json missing; freshness unproven, stale "
+              "proof cannot clear the board")
+    else:
+        final_gate = checklist.get("final_gate") or {}
+        blocked = bool(final_gate.get("blocked"))
+        blockers = [str(item.get("id")) for item in
+                    checklist.get("items") or []
+                    if isinstance(item, dict)
+                    and item.get("blocking")
+                    and str(item.get("status")).upper() == "FAIL"]
+        detail = ("final gate blocked by %s"
+                  % (", ".join(blockers[:12]) or "unnamed blockers")
+                  if blocked else "final gate not blocked")
+        if final_gate.get("final") is not True:
+            detail += "; checklist is not a final checklist"
+        check("checklist_not_blocked",
+              not blocked and final_gate.get("final") is True,
+              detail)
+        generated = _parse_iso(checklist.get("generated_at_utc")
+                               or checklist.get("generated_at"))
+        newest_name, newest_at = None, None
+        codes_at = _parse_iso(
+            codes_doc.get("generated_at_utc")
+            if isinstance(codes_doc, dict) else None)
+        if codes_at:
+            newest_name, newest_at = "codes.json", codes_at
+        for name in ("report.html", "codes.json"):
+            try:
+                mtime = datetime.fromtimestamp(
+                    os.path.getmtime(os.path.join(run_dir, name)),
+                    tz=timezone.utc)
+            except OSError:
+                continue
+            # File mtimes in synthetic fixtures are write time, not
+            # board time; only a report rebuilt after booking is a
+            # freshness floor, and only against a stamped checklist.
+            if name == "report.html" and generated and (
+                    newest_at is None or mtime > newest_at):
+                newest_name, newest_at = name, mtime
+        if generated is None:
+            check("checklist_current", False,
+                  "checklist has no generated_at_utc; freshness "
+                  "unproven, stale proof cannot clear the board")
+        elif newest_at and generated < newest_at:
+            check("checklist_current", False,
+                  "stale checklist: generated %s before %s at %s; "
+                  "re-run the final checklist on the final "
+                  "artefacts" % (generated.isoformat(), newest_name,
+                                 newest_at.isoformat()))
+        else:
+            check("checklist_current", True,
+                  "checklist generated %s, at or after final "
+                  "artefacts" % generated.isoformat())
+
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import suite_gate
+        try:
+            allowed, reasons = suite_gate.evaluate_suite_gate(
+                run_dir, now=now, run_date=run_date)
+        except TypeError:
+            # Exact-head suite binding is prepared separately.
+            # Until it merges, the older gate derives the run
+            # date from the run folder name.
+            allowed, reasons = suite_gate.evaluate_suite_gate(
+                run_dir, now=now)
+        check("suite_gate", allowed,
+              "suite gate open" if allowed else
+              "suite gate stops booking: %s"
+              % "; ".join(reasons)[:500])
+    except Exception as exc:  # watchdog must still write its record
+        check("suite_gate", False,
+              "suite gate unreadable: %r" % (exc,))
+
+    if delivery_ledger_path and not is_withheld \
+            and isinstance(codes_doc, dict) and loadable:
+        try:
+            import delivery_ledger
+            verdict = delivery_ledger.delivery_completeness(
+                delivery_ledger_path, run_date,
+                board_generated_at=codes_doc.get("generated_at_utc"),
+                expected_channel_kinds=("telegram", "whatsapp",
+                                        "main"))
+            missing = verdict.get("missing") or []
+            named = sorted({
+                "%s/%s (%s)" % (
+                    delivery_ledger.channel_kind(
+                        item.get("channel")),
+                    item.get("family"), item.get("status"))
+                for item in missing if isinstance(item, dict)})
+            check("delivery_complete", bool(verdict.get("ok")),
+                  "Telegram, WhatsApp, main and Feeling Lucky "
+                  "receipts complete" if verdict.get("ok") else
+                  "missing delivery receipts: %s"
+                  % (", ".join(named) or "unnamed"))
+        except Exception as exc:
+            check("delivery_complete", False,
+                  "delivery completeness unreadable: %r" % (exc,))
+
     ledger_ok = False
     ledger_path = os.path.join(run_dir, "bundle_ledger.jsonl")
     try:
@@ -281,8 +427,13 @@ def semantic_checks_for(run_dir, run_date):
     check("ledger_commitment_today", ledger_ok,
           "bundle commitment for %s %s"
           % (run_date, "present" if ledger_ok else "missing"))
-    identity = "board %s, %d loadable code(s)" % (run_date,
-                                                  len(loadable))
+    if is_withheld:
+        identity = "withheld"
+    elif not isinstance(codes_doc, dict):
+        identity = "missing"
+    else:
+        identity = "board %s, %d loadable code(s)" % (run_date,
+                                                      len(loadable))
     return checks, identity
 
 
@@ -414,7 +565,9 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
     shipped, withheld or missing, delivery ledger counts, and the
     pipeline health result with its reason.
     """
-    checks, identity = semantic_checks_for(run_dir, run_date)
+    checks, identity = semantic_checks_for(
+        run_dir, run_date,
+        delivery_ledger_path=delivery_ledger_path, now=now_wat)
     health = _health_state(health_runner)
     if health["result"] == "fail":
         checks.append({"name": "pipeline_health", "result": "fail",
@@ -440,6 +593,7 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
             "board": board,
             "ledger": _ledger_state(delivery_ledger_path, run_date),
             "health": health,
+            "artefact_sha256": _artefact_hashes(run_dir, run_date),
         },
         "runbook_route": RUNBOOK_ROUTE,
     }

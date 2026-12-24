@@ -126,6 +126,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
+import booking_links  # shared proven market aliases
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -1521,21 +1522,7 @@ def booked_leg_records(chunk):
     Lottery ticket as zero legs and recomputed odds 1.0 on
     24 Dec 2026. The audit trail rides every coded entry.
     """
-    return [{"eventId": s["eventId"], "match": s["_match"],
-             "bound_market": s["_market"],
-             "bound_market_id": s["_market_id"],
-             "bound_specifier": s["specifier"],
-             "bound_outcome": s["_outcome"],
-             "bound_outcome_id": s["outcomeId"],
-             "bound_odds": s["odds"],
-             "analysed_odds": s["_analysed_odds"],
-             "confidence": s.get("_confidence"),
-             "drift_flag": s.get("_drift_flag"),
-             "kickoff_wat": s.get("_kickoff_wat"),
-             "kickoff_minutes_from_booking":
-                 s.get("_minutes_to_kickoff"),
-             "market_family": s.get("_market_family")}
-            for s in chunk]
+    return [booked_leg_record(s) for s in chunk or []]
 
 def exact_legs_for(category, cfg):
     """Fixed leg count for a category, or None.
@@ -2421,10 +2408,30 @@ def bind_leg(leg, event_cache, listing, reprice_ctx=None,
         "_minutes_to_kickoff": audit.get("minutes_to_kickoff"),
         "_kickoff_buffer_min": audit.get("kickoff_buffer_min"),
         "_match_status": audit.get("match_status"),
+        # Slip definition and support labels are part of the
+        # booked leg identity for checklist and postbooking.
+        # Dropping them here made a lawful Oracle odds3 bridge
+        # leg read as an unmarked any-market leg after booking.
+        "sourced_from": leg.get("sourced_from"),
+        "gate_labels": list(leg.get("gate_labels") or []),
+        "home": leg.get("home"), "away": leg.get("away"),
     }
     if reprice_record is not None:
         selection["_reprice"] = reprice_record
     return selection, None, audit
+
+
+def _booked_leg_records(chunk):
+    """Complete booked-leg evidence for verified and unverified codes.
+
+    A code with a total but no booked legs cannot be judged by
+    slip merge, book verify or postbooking coverage. On 24 Dec
+    2026 the Lottery reload mismatch branch recorded exactly
+    that empty shape. Every coded branch now records the same
+    bound identity and support labels. A source stamp is
+    evidence only. It never widens a slip definition.
+    """
+    return [booked_leg_record(s) for s in chunk or []]
 
 
 def create_code(selections, attempts=3):
@@ -2546,64 +2553,44 @@ def _share_legs_and_total(resp):
 
 
 def _canonical_market_name(market, specifier="", home="", away=""):
-    """One identity for proven SportyBet market display aliases.
+    """Delegate to the one proven alias table in booking_links.
 
-    Booking identity remains market name, specifier and outcome.
-    SportyBet reload names the same market differently from the
-    listing name for a small proven set. Canonicalising only
-    those aliases prevents a true reload reading as trimmed and
-    minting a duplicate code, while specifier and outcome must
-    still match exactly. Pairs proven in the 24 Dec 2026 booking
-    log: Handicap and Asian Handicap with its line suffix, half
-    Total and half Over/Under, Excluded Goals and Excluded Number
-    of Goals, Home or Away O/U and the named team Over/Under, and
-    an X.5 placeholder market and its specifier line. The later
-    24 Dec 2026 alignment booking proved three more shapes in
-    the same class: Asian Handicap against Handicap with a
-    colon line suffix such as 0:2, Home or Away Or Any Clean
-    Sheet against the same name with Team inserted, and a
-    compound market ending in Total against the same compound
-    ending in Over/Under with its line. Each rule is a name
-    shape, never a fixture, and specifier and outcome still
-    must match exactly before a reload can verify.
+    Reload verification and the final checklist must judge the
+    same market identity. Two copies drifted on 24 Dec 2026.
     """
-    name = " ".join(str(market or "").split())
-    spec = str(specifier or "")
-    if name == "Excluded Goals":
-        return "Excluded Number of Goals"
-    if name in ("Handicap", "Asian Handicap") or re.fullmatch(
-            r"(?:Asian )?Handicap [+-]?\d+(?:[.:]\d+)?", name):
-        return "Asian Handicap"
-    clean_sheet = re.fullmatch(
-        r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
-    if clean_sheet:
-        return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
-    # 24 Dec 2026 final booking: the listing name "2nd Half -
-    # Away Clean Sheet" reloads as "2nd Half - Away Team Clean
-    # Sheet". Same Team-insertion shape, half prefix kept.
-    half_clean_sheet = re.fullmatch(
-        r"((?:1st|2nd) Half - )?(Home|Away)(?: Team)? Clean Sheet",
-        name)
-    if half_clean_sheet:
-        return "%s%s Team Clean Sheet" % (
-            half_clean_sheet.group(1) or "",
-            half_clean_sheet.group(2))
-    total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
-    if name.endswith(" & Total") and total:
-        return name[:-len(" & Total")] + \
-            " & Over/Under " + total.group(1)
-    name = re.sub(r"^(1st|2nd) Half - Total$",
-                  r"\1 Half - Over/Under", name)
-    if name in ("Home O/U", "Away O/U"):
-        return name.replace("O/U", "Over/Under")
-    for side, team in (("Home", home), ("Away", away)):
-        if team and name == "%s Over/Under" % str(team).strip():
-            return "%s Over/Under" % side
-    if "X.5" in name:
-        total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
-        if total:
-            name = name.replace("X.5", total.group(1))
-    return name
+    return booking_links.canonical_market_name(
+        market, specifier=specifier, home=home, away=away)
+
+def _canonical_specifier(specifier):
+    """One identity for equivalent specifier spellings.
+
+    Pair order and numeric spelling do not change a market.
+    A colon handicap is the same signed line the binder already
+    accepts: 1:0 is +1 and 0:2 is -2. Unknown values stay exact.
+    """
+    parts = []
+    for raw in str(specifier or "").split("&"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if "=" not in raw:
+            parts.append(raw)
+            continue
+        key, value = [part.strip() for part in raw.split("=", 1)]
+        colon = re.fullmatch(r"([+-]?\d+(?:\.\d+)?):([+-]?\d+(?:\.\d+)?)", value)
+        if key == "hcp" and colon:
+            line = float(colon.group(1)) - float(colon.group(2))
+            value = str(int(line)) if line.is_integer() else str(line)
+        else:
+            try:
+                number = float(value)
+            except ValueError:
+                pass
+            else:
+                value = (str(int(number)) if number.is_integer()
+                         else ("%f" % number).rstrip("0").rstrip("."))
+        parts.append("%s=%s" % (key, value))
+    return "&".join(sorted(parts))
 
 
 def verify_code(code, want_legs, want_total, want_selections=None,
@@ -2630,6 +2617,12 @@ def verify_code(code, want_legs, want_total, want_selections=None,
     legs, total, _ = _share_legs_and_total(resp)
     detail = {"reload_legs": len(legs),
               "reload_total": round(total, 2) if total is not None else None}
+    if want_selections is not None and want_legs != len(want_selections):
+        detail["mismatch"] = (
+            "booked leg count %s does not match %d booked selections; "
+            "reload identity cannot be proven"
+            % (want_legs, len(want_selections)))
+        return False, detail
     if want_legs and len(legs) != want_legs:
         detail["mismatch"] = (f"reload has {len(legs)} legs, "
                               f"booked {want_legs} (silently trimmed)")
@@ -2674,24 +2667,28 @@ def verify_code(code, want_legs, want_total, want_selections=None,
                     home=sel.get("home") or _home,
                     away=sel.get("away") or _away)
                 return (str(sel.get("eventId")), market,
-                        str(sel.get("specifier") or ""), outcome)
+                        _canonical_specifier(sel.get("specifier")),
+                        " ".join(outcome.split()))
             return (str(sel.get("eventId")),
                     str(sel.get("marketId") or sel.get("market_id")),
-                    str(sel.get("specifier") or ""),
+                    _canonical_specifier(sel.get("specifier")),
                     str(sel.get("outcomeId") or sel.get("outcome_id")))
-        want_keys = {_identity(s, ("market", "_market", "marketName"),
-                               ("outcome", "_outcome", "outcomeDesc"))
-                     for s in want_selections}
-        got_keys = {_identity(s, ("_market_name", "market",
+        from collections import Counter
+        want_list = [_identity(s, ("market", "_market", "marketName"),
+                                ("outcome", "_outcome", "outcomeDesc"))
+                     for s in want_selections]
+        got_list = [_identity(s, ("_market_name", "market",
                                    "marketName"),
                               ("_outcome_desc", "outcome",
                                "outcomeDesc"))
-                    for s in legs if isinstance(s, dict)}
+                    for s in legs if isinstance(s, dict)]
+        want_keys = Counter(want_list)
+        got_keys = Counter(got_list)
         if got_keys != want_keys:
             detail["mismatch"] = ("reloaded legs do not match the booked "
                                   "selections (substitution or trim)")
-            missing = want_keys - got_keys
-            extra = got_keys - want_keys
+            missing = list((want_keys - got_keys).elements())
+            extra = list((got_keys - want_keys).elements())
             detail["missing"] = sorted(missing)[:5]
             detail["extra"] = sorted(extra)[:5]
             # Alias-only mismatch: every differing leg pairs up
@@ -2706,6 +2703,49 @@ def verify_code(code, want_legs, want_total, want_selections=None,
                 sorted((k[0], k[2], k[3]) for k in missing) == \
                 sorted((k[0], k[2], k[3]) for k in extra)
             return False, detail
+        if check_total:
+            # Total odds can hide two wrong legs whose prices
+            # compensate. A fresh reload must also carry each
+            # booked leg price within the same fifteen percent
+            # neighbourhood, paired by full identity.
+            def _odds(sel, keys):
+                for key in keys:
+                    try:
+                        value = float(sel.get(key))
+                    except (TypeError, ValueError):
+                        continue
+                    if value > 0:
+                        return value
+                return None
+            want_odds = {}
+            for sel, key in zip(want_selections, want_list):
+                want_odds.setdefault(key, []).append(_odds(
+                    sel, ("odds", "_odds", "bound_odds")))
+            got_odds = {}
+            for sel, key in zip(
+                    [s for s in legs if isinstance(s, dict)], got_list):
+                got_odds.setdefault(key, []).append(_odds(
+                    sel, ("_odds", "odds", "bound_odds")))
+            for key in want_list:
+                wanted = sorted(want_odds[key],
+                                  key=lambda value: value is None)
+                reloaded = sorted(got_odds[key],
+                                    key=lambda value: value is None)
+                for booked_price, reload_price in zip(wanted, reloaded):
+                    if booked_price is not None and (
+                            reload_price is None or
+                            not (booked_price * 0.85 <= reload_price
+                                 <= booked_price * 1.15)):
+                        detail["mismatch"] = (
+                            "reload leg odds %s do not match booked "
+                            "odds %s for %s; total odds alone cannot "
+                            "prove this leg" % (
+                                reload_price, booked_price, key))
+                        detail["odds_mismatch"] = {
+                            "identity": key,
+                            "booked_odds": booked_price,
+                            "reload_odds": reload_price}
+                        return False, detail
     return True, detail
 
 
@@ -2734,7 +2774,34 @@ def load_journal(journal_path):
         raise SystemExit(2)
 
 
-def ambiguous_journal_record(name, error, requested, category=None):
+def _superseded_rows(existing, current_code=None, category=None):
+    entries = existing if isinstance(existing, list) else [existing]
+    rows = []
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for row in entry.get("superseded") or []:
+            if isinstance(row, dict) and row.get("code") and                     row["code"] != current_code and                     row["code"] not in seen:
+                rows.append(dict(row)); seen.add(row["code"])
+        old_code = entry.get("code")
+        if old_code and old_code != current_code and old_code not in seen:
+            rows.append({
+                "code": old_code, "loadUrl": entry.get("loadUrl"),
+                "booked": entry.get("booked"),
+                "totalOdds": entry.get("totalOdds"),
+                "display_name": entry.get("display_name"),
+                "category": entry.get("category") or category,
+                "verified": entry.get("verified"),
+                "error": entry.get("error"),
+                "reload": entry.get("reload"),
+                "booked_at_utc": entry.get("booked_at_utc")})
+            seen.add(old_code)
+    return rows
+
+
+def ambiguous_journal_record(name, error, requested, category=None,
+                             existing=None):
     """Journal entry for an ambiguous mint (Slice C item 6): the
     share-code request may have reached the server, so the slip is
     recorded ambiguous with no code and is never retried without
@@ -2747,7 +2814,69 @@ def ambiguous_journal_record(name, error, requested, category=None):
             "error": str(error),
             "note": "mint failed after 3 attempts; board "
                     "must be withheld, never shipped empty",
+            "verified": False,
+            "superseded": _superseded_rows(existing, category=category),
             "booked_at_utc": datetime.now(timezone.utc).isoformat()}
+
+
+def booked_leg_record(sel):
+    """The booked-leg audit record, verified or not.
+
+    An unverified code still has submitted legs. Omitting them
+    made slip-merge read a shortfall against empty unmatched and
+    made post-booking quality treat the code as uncoded instead
+    of trimmed, so every minted entry carries the same record.
+    """
+    return {"eventId": sel["eventId"], "match": sel["_match"],
+            "home": sel.get("home"), "away": sel.get("away"),
+            "bound_market": sel["_market"],
+            "bound_market_id": sel["_market_id"],
+            "bound_specifier": sel.get("specifier"),
+            "bound_outcome": sel["_outcome"],
+            "bound_outcome_id": sel["outcomeId"],
+            "bound_odds": sel["odds"],
+            "analysed_odds": sel.get("_analysed_odds"),
+            "confidence": sel.get("_confidence"),
+            "drift_flag": sel.get("_drift_flag"),
+            "kickoff_wat": sel.get("_kickoff_wat"),
+            "kickoff_minutes_from_booking":
+                sel.get("_minutes_to_kickoff"),
+            "market_family": sel.get("_market_family"),
+            "sourced_from": sel.get("sourced_from"),
+            "gate_labels": list(sel.get("gate_labels") or []),
+            "reprice": sel.get("_reprice")}
+
+
+def journal_code_record(existing, code_info, booked, total,
+                        display_name, category, verified=True,
+                        error=None, reload_detail=None,
+                        booked_at_utc=None):
+    """Build one journal code entry without losing prior truth.
+
+    Verification state rides in the journal itself. A later skip
+    must never turn an unverified or trimmed code clean merely
+    because the booking file was rebuilt. Replacing a different
+    code records that code as superseded once, with its own
+    verification state, so idempotent reruns do not duplicate
+    history and cancelled codes remain auditable.
+    """
+    superseded = _superseded_rows(
+        existing, current_code=code_info.get("code"),
+        category=category)
+    return {
+        "code": code_info.get("code"),
+        "loadUrl": code_info.get("loadUrl"),
+        "booked": booked,
+        "totalOdds": total,
+        "display_name": display_name,
+        "category": category,
+        "verified": bool(verified),
+        "error": error,
+        "reload": reload_detail,
+        "superseded": superseded,
+        "booked_at_utc": booked_at_utc or
+        datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def journal_entry_blocks_retry(entry, force=False):
@@ -4062,42 +4191,46 @@ def main():
                 journal["drop_summary"] = drop_summary(existing)
                 atomic_write_json(journal_path, journal)
 
-        def journal_code(name, code_info, n_legs, total):
+        def journal_code(name, code_info, n_legs, total,
+                         verified=True, error=None, reload_detail=None):
             # D-77: a re-book under the canonical name drops any alias
             # entry for the same slip (e.g. a snake_case key the legacy
             # booker wrote), so the journal never holds two keys for
-            # one slip again.
+            # one slip again. The replaced entry is captured first:
+            # a different prior code becomes superseded history, and
+            # verification truth rides in the journal so a skip can
+            # never clean an unverified code.
+            _existing = []
             for _k in list(journal["slips"]):
-                if _k != name and _entry_canon(
+                if _entry_canon(
                         _k, journal["slips"][_k],
                         internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
-                    del journal["slips"][_k]
-            journal["slips"][name] = {
-                "code": code_info["code"], "loadUrl": code_info["loadUrl"],
-                "booked": n_legs, "totalOdds": total,
-                # D-21 (F-286): the journal records the booked
-                # display name too, so a later run re-derives the
-                # same name from the journaled odds. Category rides
-                # along so the guard resolves this entry under any
-                # later achieved-odds rename (PR #480 residual).
-                "display_name": _display_name_for(
-                    name, total, cfg, internal_by_name),
-                "category": _internal_name_for(name, internal_by_name),
-                "booked_at_utc": datetime.now(timezone.utc).isoformat(),
-            }
+                    _existing.append(journal["slips"][_k])
+                    if _k != name:
+                        del journal["slips"][_k]
+            journal["slips"][name] = journal_code_record(
+                _existing, code_info, n_legs, total,
+                _display_name_for(name, total, cfg, internal_by_name),
+                _internal_name_for(name, internal_by_name),
+                verified=verified, error=error,
+                reload_detail=reload_detail)
             atomic_write_json(journal_path, journal)
 
         def journal_ambiguous(name, error, requested):
+            _existing = []
             for _k in list(journal["slips"]):
-                if _k != name and _entry_canon(
+                if _entry_canon(
                         _k, journal["slips"][_k],
                         internal_by_name) == _canonical_slip_key(
                         name, internal_by_name):
-                    del journal["slips"][_k]
+                    _existing.append(journal["slips"][_k])
+                    if _k != name:
+                        del journal["slips"][_k]
             journal["slips"][name] = ambiguous_journal_record(
                 name, error, requested,
-                category=_internal_name_for(name, internal_by_name))
+                category=_internal_name_for(name, internal_by_name),
+                existing=_existing)
             atomic_write_json(journal_path, journal)
 
         def book_one(name, legs):
@@ -4150,6 +4283,17 @@ def main():
                 prev = _prev or {}
                 prev_legs = prev.get("booked_legs") or []
                 prev_unmatched = prev.get("unmatched") or []
+                _verified = j.get("verified", prev.get("verified"))
+                _error = j.get("error") or prev.get("error")
+                if _verified is None:
+                    # Legacy entries predate the verified field.
+                    # Recorded legs with no error were the old
+                    # verified shape; explicit false in either
+                    # record still wins above. No legs remains
+                    # unproven in the branch below.
+                    _verified = bool(prev_legs and not _error)
+                elif not _verified and not _error:
+                    _error = "journal code is unverified"
                 if prev_legs:
                     # F-244: keep the recorded booking verbatim.
                     log["slips"][name] = {
@@ -4162,7 +4306,14 @@ def main():
                             prev.get("backfill_added") or [],
                         "backfill_candidates_dropped":
                             prev.get("backfill_candidates_dropped"),
-                        "error": None,
+                        "category": j.get("category") or
+                            prev.get("category"),
+                        "display_name": j.get("display_name") or
+                            prev.get("display_name"),
+                        "verified": bool(_verified),
+                        "reload": j.get("reload") or prev.get("reload"),
+                        "superseded": j.get("superseded") or [],
+                        "error": _error,
                         "note": "skipped: already journaled "
                                 f"{j['code']} — kept"}
                     print(f"{name}: SKIPPED (already journaled {j['code']})")
@@ -4214,7 +4365,15 @@ def main():
                         prev.get("backfill_added") or [],
                     "backfill_candidates_dropped":
                         prev.get("backfill_candidates_dropped"),
-                    "error": "skipped: already journaled"}
+                    "category": j.get("category") or prev.get("category"),
+                    "display_name": j.get("display_name") or
+                        prev.get("display_name"),
+                    "verified": False,
+                    "reload": j.get("reload") or prev.get("reload"),
+                    "superseded": j.get("superseded") or [],
+                    "error": _error or
+                        "skipped: already journaled but booked legs "
+                        "are missing, so reload identity is unproven"}
                 print(f"{name}: SKIPPED (already journaled {j['code']})")
                 return
             # F-351/F-362: legs are the FINAL (post-backfill)
@@ -4493,6 +4652,35 @@ def main():
                       f"{_bh.get('achieved_odds')} odds against "
                       f"{_bh.get('target_odds')} target)")
                 return
+            def mint_failure_drops(chunk):
+                drops = [
+                    {"eventId": s["eventId"], "match": s["_match"],
+                     "market": s["_market"], "outcome": s["_outcome"],
+                     "market_id": s["_market_id"],
+                     "specifier": s.get("specifier"),
+                     "reason": "mint_failed: E3 POST ambiguous "
+                               "after 3 attempts",
+                     "stage": "mint", "slip": name,
+                     "analysed_kickoff_wat":
+                         s.get("_analysed_kickoff_wat"),
+                     "live_estimate_start_time":
+                         s.get("_live_estimate_start_time"),
+                     "live_estimate_start_time_ms":
+                         s.get("_live_estimate_start_time_ms"),
+                     "not_offered_rechecked": False,
+                     "minutes_to_kickoff": s.get("_minutes_to_kickoff"),
+                     "kickoff_buffer_min": s.get("_kickoff_buffer_min"),
+                     "match_status": s.get("_match_status"),
+                     "not_offered_first_reason": None,
+                     "reprice": s.get("_reprice")}
+                    for s in chunk]
+                # The booking entry, journal drops and run drop
+                # summary must tell the same story. Mint failures
+                # previously reached only the booking entry.
+                journal_drops(drops)
+                all_drop_instances.extend(drops)
+                return drops
+
             # Split above the 50-leg site cap into sequential parts.
             parts = [sels[i:i + MAX_LEGS_PER_SLIP]
                      for i in range(0, len(sels), MAX_LEGS_PER_SLIP)]
@@ -4518,31 +4706,7 @@ def main():
                         "code": None, "requested": _requested,
                         "booked": 0, "totalOdds": None,
                         "booked_legs": [],
-                        "unmatched": unmatched + [
-                            {"eventId": s["eventId"],
-                             "match": s["_match"],
-                             "market": s["_market"],
-                             "outcome": s["_outcome"],
-                             "market_id": s["_market_id"],
-                             "specifier": s.get("specifier"),
-                             "reason": "mint_failed: E3 POST ambiguous "
-                                       "after 3 attempts",
-                             "stage": "mint", "slip": name,
-                             "analysed_kickoff_wat":
-                                 s.get("_analysed_kickoff_wat"),
-                             "live_estimate_start_time":
-                                 s.get("_live_estimate_start_time"),
-                             "live_estimate_start_time_ms":
-                                 s.get("_live_estimate_start_time_ms"),
-                             "not_offered_rechecked": False,
-                             "minutes_to_kickoff":
-                                 s.get("_minutes_to_kickoff"),
-                             "kickoff_buffer_min":
-                                 s.get("_kickoff_buffer_min"),
-                             "match_status": s.get("_match_status"),
-                             "not_offered_first_reason": None,
-                             "reprice": s.get("_reprice")}
-                            for s in chunk],
+                        "unmatched": unmatched + mint_failure_drops(chunk),
                         "backfill_added":
                             [backfill_leg_record(l) for l in
                              _backfill_added],
@@ -4559,31 +4723,7 @@ def main():
                         "code": None, "requested": _requested,
                         "booked": 0, "totalOdds": None,
                         "booked_legs": [],
-                        "unmatched": unmatched + [
-                            {"eventId": s["eventId"],
-                             "match": s["_match"],
-                             "market": s["_market"],
-                             "outcome": s["_outcome"],
-                             "market_id": s["_market_id"],
-                             "specifier": s.get("specifier"),
-                             "reason": "mint_failed: E3 POST ambiguous "
-                                       "after 3 attempts",
-                             "stage": "mint", "slip": name,
-                             "analysed_kickoff_wat":
-                                 s.get("_analysed_kickoff_wat"),
-                             "live_estimate_start_time":
-                                 s.get("_live_estimate_start_time"),
-                             "live_estimate_start_time_ms":
-                                 s.get("_live_estimate_start_time_ms"),
-                             "not_offered_rechecked": False,
-                             "minutes_to_kickoff":
-                                 s.get("_minutes_to_kickoff"),
-                             "kickoff_buffer_min":
-                                 s.get("_kickoff_buffer_min"),
-                             "match_status": s.get("_match_status"),
-                             "not_offered_first_reason": None,
-                             "reprice": s.get("_reprice")}
-                            for s in chunk],
+                        "unmatched": unmatched + mint_failure_drops(chunk),
                         "backfill_added":
                             [backfill_leg_record(l) for l in
                              _backfill_added],
@@ -4601,9 +4741,18 @@ def main():
                 for s in chunk:
                     total *= s["odds"]
                 total = round(total, 2)
-                # Reload-verify before journaling (runbook §7).
+                # Journal the minted code before reload verification.
+                # A crash in the verify window must not leave a live
+                # code invisible to the idempotency guard. It starts
+                # unverified and is updated in place, never re-minted
+                # by a rerun.
+                journal_code(
+                    part_name, code_info, len(chunk), total,
+                    verified=False,
+                    error="reload verification pending")
                 ok, detail = verify_code(code_info["code"], len(chunk),
                                          total, want_selections=chunk)
+                final_detail = detail
                 if not ok and detail.get("alias_only"):
                     # Display-name alias only: fixture, specifier
                     # and outcome all pair up. Re-booking mints a
@@ -4613,8 +4762,15 @@ def main():
                     # is proven and canonicalised.
                     log["slips"][part_name] = {
                         "code": code_info["code"],
+                        "loadUrl": code_info.get("loadUrl"),
+                        "ticket_legs": code_info.get("ticket_legs"),
                         "requested": _requested, "booked": len(chunk),
-                        "totalOdds": total, "unmatched": unmatched,
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                         "backfill_added": [
                             backfill_leg_record(l) for l in
                             _backfill_added],
@@ -4628,7 +4784,12 @@ def main():
                     print(f"{part_name}: {code_info['code']} reload "
                           "alias-only mismatch — not re-booking, "
                           "code UNVERIFIED")
-                    journal_code(part_name, code_info, len(chunk), total)
+                    journal_code(
+                        part_name, code_info, len(chunk), total,
+                        verified=False,
+                        error=("reload market-name alias unproven; "
+                               "not re-booked, duplicate mint refused"),
+                        reload_detail=detail)
                     continue
                 if not ok:
                     print(f"{part_name}: {code_info['code']} reload "
@@ -4639,8 +4800,15 @@ def main():
                     except Exception as e:
                         log["slips"][part_name] = {
                             "code": code_info["code"],
+                            "loadUrl": code_info.get("loadUrl"),
+                            "ticket_legs": code_info.get("ticket_legs"),
                             "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total, "unmatched": unmatched,
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4652,13 +4820,24 @@ def main():
                         print(f"{part_name}: re-book failed ({e}) — "
                               f"keeping first code {code_info['code']} "
                               "as UNVERIFIED")
-                        journal_code(part_name, code_info, len(chunk), total)
+                        journal_code(
+                            part_name, code_info, len(chunk), total,
+                            verified=False,
+                            error=f"reload mismatch; re-book failed: {e}",
+                            reload_detail=detail)
                         continue
                     if code_info2 is None:
                         log["slips"][part_name] = {
                             "code": code_info["code"],
+                            "loadUrl": code_info.get("loadUrl"),
+                            "ticket_legs": code_info.get("ticket_legs"),
                             "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total, "unmatched": unmatched,
+"totalOdds": total, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4668,18 +4847,35 @@ def main():
                             "verified": False, "reload": detail}
                         print(f"{part_name}: re-book failed — keeping "
                               f"first code {code_info['code']} as UNVERIFIED")
-                        journal_code(part_name, code_info, len(chunk), total)
+                        journal_code(
+                            part_name, code_info, len(chunk), total,
+                            verified=False,
+                            error="reload mismatch; re-book failed",
+                            reload_detail=detail)
                         continue
                     total2 = round(
                         __import__("math").prod(s["odds"] for s in chunk), 2)
+                    journal_code(
+                        part_name, code_info2, len(chunk), total2,
+                        verified=False,
+                        error="reload verification pending after re-book",
+                        reload_detail=detail)
                     ok2, detail2 = verify_code(code_info2["code"],
                                                len(chunk), total2,
                                                want_selections=chunk)
+                    final_detail = detail2
                     if not ok2:
                         log["slips"][part_name] = {
                             "code": code_info2["code"],
+                            "loadUrl": code_info2.get("loadUrl"),
+                            "ticket_legs": code_info2.get("ticket_legs"),
                             "requested": _requested, "booked": len(chunk),
-                            "totalOdds": total2, "unmatched": unmatched,
+"totalOdds": total2, "unmatched": unmatched,
+"category": _internal_name_for(
+    name, internal_by_name),
+"display_name": _display_name_for(
+    name, total2, cfg, internal_by_name),
+"booked_legs": _booked_leg_records(chunk),
                             "backfill_added":
                                 [backfill_leg_record(l) for l in
                                  _backfill_added],
@@ -4690,43 +4886,35 @@ def main():
                         print(f"{part_name}: {code_info2['code']} STILL "
                               f"trimmed on reload ({detail2}) — reporting "
                               "as trimmed")
-                        journal_code(part_name, code_info2, len(chunk), total2)
+                        journal_code(
+                            part_name, code_info2, len(chunk), total2,
+                            verified=False,
+                            error="reload mismatch after re-book",
+                            reload_detail=detail2)
                         continue
                     code_info, total = code_info2, total2
                     print(f"{part_name}: re-booked as {code_info['code']} "
                           "(reload verified)")
-                journal_code(part_name, code_info, len(chunk), total)
+                journal_code(
+                    part_name, code_info, len(chunk), total,
+                    verified=True, error=None,
+                    reload_detail=final_detail)
                 log["slips"][part_name] = {
                     "code": code_info["code"], "loadUrl": code_info["loadUrl"],
                     "requested": _requested, "booked": len(chunk),
                     "ticket_legs": code_info["ticket_legs"],
                     "totalOdds": total,
-                    "booked_legs": [{"eventId": s["eventId"],
-                                     "match": s["_match"],
-                                     "bound_market": s["_market"],
-                                     "bound_market_id": s["_market_id"],
-                                     "bound_specifier": s["specifier"],
-                                     "bound_outcome": s["_outcome"],
-                                     "bound_outcome_id": s["outcomeId"],
-                                     "bound_odds": s["odds"],
-                                     "analysed_odds": s["_analysed_odds"],
-                                     "confidence": s.get("_confidence"),
-                                     "drift_flag": s.get("_drift_flag"),
-                                     "kickoff_wat": s.get("_kickoff_wat"),
-                                     "kickoff_minutes_from_booking":
-                                         s.get("_minutes_to_kickoff"),
-                                     "market_family":
-                                         s.get("_market_family"),
-                                     # F5c: keep/reprice record when the
-                                     # re-price ran; None when no context
-                                     # was supplied (fail-open booking).
-                                     "reprice": s.get("_reprice")}
-                                    for s in chunk],
+                    "booked_legs": _booked_leg_records(chunk),
                     "unmatched": unmatched,
                     "backfill_added": [backfill_leg_record(l) for l in
                                        _backfill_added],
                     "backfill_candidates_dropped": _candidates_dropped,
                     "shortfall": _shortfall,
+                    "category": _internal_name_for(
+                        name, internal_by_name),
+                    "display_name": _display_name_for(
+                        name, total, cfg, internal_by_name),
+                    "reload": final_detail,
                     "error": None,
                     "verified": True}
                 print(f"{part_name}: {code_info['code']} "

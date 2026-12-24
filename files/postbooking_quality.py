@@ -76,10 +76,7 @@ def _booking_entries(booking_doc):
 
 
 def _category(name, entry):
-    category = str((entry or {}).get("category") or "").strip()
-    if category:
-        return category
-    return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
+    return empty_majority_gate.canonical_category(name, entry)
 
 
 def _legs(entry):
@@ -168,7 +165,18 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
     for name, entry in _booking_entries(booking_doc):
         category = _category(name, entry)
         legs = _legs(entry)
-        coded = bool(entry.get("code")) and bool(legs)
+        # Current booker entries always stamp verified true or
+        # false. Explicit false or any error never counts.
+        # Historical entries without the field stay readable.
+        coded = (bool(entry.get("code")) and bool(legs)
+                 and entry.get("verified") is not False
+                 and not entry.get("error")
+                 and empty_majority_gate.booking_entry_verified(entry))
+        if entry.get("code") and legs and not coded:
+            failures.append(
+                "%s has an unverified booking code; reload did "
+                "not prove the booked legs, so it does not count "
+                "as coded or covered" % category)
         coded_entries += 1 if coded else 0
         slot = by_category.setdefault(
             category, {"coded": False, "entries": []})
@@ -269,8 +277,49 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
             "after the pre-booking gates passed"
             % (len(unique_booked), len(prebook_unique)))
 
+    # A minted code is not a coded slip until reload identity is
+    # proven. The 24 Dec 2026 Lottery entry carried a code,
+    # verified false and a trimmed reload, but no booked_legs, so
+    # the coded checks below skipped it and this gate never named
+    # the trim. Judge verification before legs or totals.
     for name, entry in _booking_entries(booking_doc):
-        if not entry.get("code") or not _legs(entry):
+        if not entry.get("code"):
+            continue
+        category = _category(name, entry)
+        reload_detail = entry.get("reload") or {}
+        if entry.get("verified") is False or entry.get("error") or \
+                reload_detail.get("mismatch"):
+            failures.append(
+                "%s code %s is unverified or trimmed on reload (%s); "
+                "unproven codes never ship as verified"
+                % (category, entry.get("code"),
+                   entry.get("error")
+                   or reload_detail.get("mismatch")
+                   or "verified is false"))
+        legs = _legs(entry)
+        booked = entry.get("booked")
+        if not legs:
+            failures.append(
+                "%s code %s has no booked_legs record; reload "
+                "identity and slip accounting cannot be proven"
+                % (category, entry.get("code")))
+        elif isinstance(booked, int) and booked != len(legs):
+            failures.append(
+                "%s code %s records %d booked leg(s) but carries "
+                "%d booked_legs record(s); reload identity and slip "
+                "accounting cannot be proven"
+                % (category, entry.get("code"), booked, len(legs)))
+        reload_legs = reload_detail.get("reload_legs")
+        if isinstance(booked, int) and isinstance(reload_legs, int) \
+                and reload_legs != booked:
+            failures.append(
+                "%s code %s reload has %d leg(s) against %d booked "
+                "leg(s); trimmed codes never ship as verified"
+                % (category, entry.get("code"), reload_legs, booked))
+
+    for name, entry in _booking_entries(booking_doc):
+        if not entry.get("code") or not _legs(entry) or not \
+                empty_majority_gate.booking_entry_verified(entry):
             continue
         category = _category(name, entry)
         total = entry.get("totalOdds")

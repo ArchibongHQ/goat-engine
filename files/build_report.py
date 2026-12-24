@@ -71,6 +71,147 @@ except ImportError:
 # rendered by main(); empty when the v2 path did not run.
 LAST_ELIGIBILITY_LINES = []
 LAST_EMPTY_MAJORITY_GATE = None
+LAST_FIXTURE_COVERAGE = None
+LAST_EMPTY_SLIPS = None
+LAST_FIXTURE_APPEARANCES = None
+
+
+def _remember_slip_board_records(built):
+    """Keep board proof records the display slip list cannot carry.
+
+    The builder computes fixture coverage, empty slip summary
+    and fixture appearances. Returning only display rows dropped
+    them from slips.json on 24 Dec 2026, so the checklist could
+    not prove every selected fixture was covered or named.
+    """
+    global LAST_EMPTY_MAJORITY_GATE, LAST_FIXTURE_COVERAGE
+    global LAST_EMPTY_SLIPS, LAST_FIXTURE_APPEARANCES
+    built = built or {}
+    LAST_EMPTY_MAJORITY_GATE = next(
+        (info.get("empty_majority_gate") for info in built.values()
+         if isinstance(info, dict)
+         and info.get("empty_majority_gate")), None)
+    LAST_FIXTURE_COVERAGE = (
+        (built.get("lottery_ticket") or {}).get("fixture_coverage"))
+    try:
+        LAST_EMPTY_SLIPS = slip_builder.empty_slip_summary(built)
+    except Exception:
+        LAST_EMPTY_SLIPS = None
+    try:
+        LAST_FIXTURE_APPEARANCES = (
+            slip_builder._exposure_cap.fixture_appearances(built)
+            if getattr(slip_builder, "_exposure_cap", None) else {})
+    except Exception:
+        LAST_FIXTURE_APPEARANCES = {}
+
+
+def _support_composition_line(slips):
+    """Plain support counts for the slip legs actually shown.
+
+    Weak support and verifier disagreement are labels and
+    ranking penalties under the approved C-plus rule. They are
+    printed, never hidden, and the board is not described as
+    verifier-supported when those labels are present. Counts
+    can overlap because one leg can carry more than one label.
+    """
+    legs = []
+    for slip in slips or []:
+        legs.extend(slip.get("legs") or [])
+    def count(label):
+        return sum(1 for leg in legs
+                   if label in (leg.get("gate_labels") or []))
+    support_labels = {
+        "audit_weakly_supported", "audit_unverifiable",
+        "audit_not_supported", "verifier_labelled"}
+    clean = sum(1 for leg in legs if not support_labels.intersection(
+        leg.get("gate_labels") or []))
+    return (
+        "Support composition: %d slip leg(s) shown, %d with no "
+        "support warning, %d weakly supported, %d unverifiable, "
+        "%d not supported and %d verifier-labelled. Counts can "
+        "overlap. Weak support lowers rank and is printed; it "
+        "does not remove a leg by itself. This board is not "
+        "described as verifier-supported."
+        % (len(legs), clean, count("audit_weakly_supported"),
+           count("audit_unverifiable"),
+           count("audit_not_supported"),
+           count("verifier_labelled")))
+
+def _fixture_coverage_line(coverage):
+    """Plain fixture coverage counts, or a named missing census."""
+    if not isinstance(coverage, dict) or not coverage:
+        return ("Fixture coverage: census missing from this "
+                "report build, so coverage is not proven here.")
+    selected = coverage.get("selected")
+    covered = coverage.get("covered")
+    uncovered = coverage.get("uncovered") or []
+    reasons = coverage.get("uncovered_reasons") or {}
+    reason_text = ", ".join(
+        "%s %d" % (str(reason).replace("_", " "), count)
+        for reason, count in sorted(reasons.items()))
+    return (
+        "Fixture coverage: %s of %s selected fixture(s) reach "
+        "at least one slip. %d selected fixture(s) do not, each "
+        "named in the coverage census with a reason%s. "
+        "%s fixture(s) are No bet."
+        % (covered, selected, len(uncovered),
+           (" (%s)" % reason_text) if reason_text else "",
+           coverage.get("no_bet")))
+
+
+def _cancelled_codes(codes_doc):
+    """Cancelled or superseded codes recorded with the booking.
+
+    Current codes are never relabelled here. A code recorded as
+    both current and cancelled stays in this list so the reader
+    sees the conflict and the checklist can fail it.
+    """
+    found = []
+    def add(name, code):
+        code = str(code or "").strip()
+        if code and (name, code) not in found:
+            found.append((str(name or "Cancelled slip"), code))
+    def walk(name, value):
+        if isinstance(value, str):
+            add(name, value)
+        elif isinstance(value, dict):
+            if value.get("code"):
+                add(value.get("display_name") or value.get("category")
+                    or name, value.get("code"))
+            for key, item in value.items():
+                if key != "code":
+                    walk(key, item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(name, item)
+    if isinstance(codes_doc, dict):
+        walk("Cancelled slip", codes_doc.get("cancelled_codes"))
+        walk("Superseded slip", codes_doc.get("superseded_codes"))
+        for entry in codes_doc.get("slips") or []:
+            if not isinstance(entry, dict):
+                continue
+            name = (entry.get("display_name")
+                    or entry.get("category") or "Cancelled slip")
+            walk(name, entry.get("superseded"))
+            walk(name, entry.get("cancelled_codes"))
+            if entry.get("cancelled") or str(
+                    entry.get("status") or "").lower() in (
+                        "cancelled", "canceled", "superseded"):
+                add(name, entry.get("code"))
+    return found
+
+
+def _cancelled_codes_line(codes_doc):
+    """Plain do-not-use line for cancelled codes, empty if none."""
+    cancelled = _cancelled_codes(codes_doc)
+    if not cancelled:
+        return ""
+    return (
+        "Cancelled codes, do not use: "
+        + "; ".join("%s %s" % pair for pair in cancelled)
+        + ". These codes are cancelled or superseded. Do not "
+          "load them. Only the current codes on the slip cards "
+          "below are for use.")
 
 
 def remaining_fixtures_banner_html(slips, gate_record):
@@ -963,10 +1104,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         LAST_ELIGIBILITY_LINES = []
         built = slip_builder.build_slips(verdicts, data, cfg,
                                          **_build_kwargs)
-    LAST_EMPTY_MAJORITY_GATE = next(
-        (info.get("empty_majority_gate") for info in built.values()
-         if isinstance(info, dict)
-         and info.get("empty_majority_gate")), None)
+    _remember_slip_board_records(built)
     display = slip_builder.display_map(cfg)
     byid = {v["eventId"]: v for v in verdicts}
     slips = []
@@ -1013,6 +1151,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                     "metrics_line": metrics_line,
                     "empty_reason": empty_reason,
                     "pool_counts": pool_counts,
+                    "qualified": (info_extra or {}).get("qualified"),
+                    "shortfall": (info_extra or {}).get("shortfall"),
+                    "fixture_coverage":
+                        (info_extra or {}).get("fixture_coverage"),
                 })
                 return
             # No legs: the category still renders, with its real
@@ -1027,6 +1169,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 "metrics_line": metrics_line,
                 "empty_reason": empty_reason,
                 "pool_counts": pool_counts,
+                "qualified": (info_extra or {}).get("qualified"),
+                "shortfall": (info_extra or {}).get("shortfall"),
+                "fixture_coverage":
+                    (info_extra or {}).get("fixture_coverage"),
             })
             return
         if len(legs) > MAX_LEGS_PER_SLIP:
@@ -1079,6 +1225,16 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "joint_rates": (info_extra or {}).get("joint_rates"),
             "metrics_line": metrics_line or (info_extra or {}).get(
                 "metrics_line"),
+            "qualified": (info_extra or {}).get("qualified"),
+            "shortfall": (info_extra or {}).get("shortfall"),
+            "fixture_coverage":
+                (info_extra or {}).get("fixture_coverage"),
+            "singles": [
+                {"legs": [_leg_object(single["legs"][0])],
+                 "metrics": single.get("metrics"),
+                 "metrics_line": single.get("metrics_line")}
+                for single in (info_extra or {}).get("singles") or []
+                if single.get("legs")],
         })
 
     def fam(name, info, note="", category=None):
@@ -5196,9 +5352,13 @@ def main(argv=None):
                                       ).get("board_type"),
                        "empty_majority_gate":
                            LAST_EMPTY_MAJORITY_GATE,
+                       "fixture_coverage": LAST_FIXTURE_COVERAGE,
+                       "empty_slips": LAST_EMPTY_SLIPS,
+                       "fixture_appearances":
+                           LAST_FIXTURE_APPEARANCES,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                                + overnight_note,
-                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason")}
+                       "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
@@ -5550,6 +5710,9 @@ Not publicly available and is never invented.</p></div>
 <p class="lede">Each card has one job. It shows the slip name, the legs,
 the combined odds, the estimated hit rate, and the SportyBet code with its
 load link. Empty and short slips keep their plain reason on the card.</p>
+<p class="lede">{esc(_support_composition_line(slips))}</p>
+<p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
+{("<p class=\"lede\"><b>" + esc(_cancelled_codes_line(codes_raw)) + "</b></p>") if _cancelled_codes_line(codes_raw) else ""}
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else None))}
 </section>
 

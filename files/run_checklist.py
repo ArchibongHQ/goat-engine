@@ -119,6 +119,7 @@ from run_manifest import build_manifest, write_manifest_atomic, CostCapExceededE
 import board_presentation  # dash guard for the checklist fragment
 import run_date as _run_date  # one calendar date from any run label
 import postbooking_quality  # booked and rendered board quality gate
+import booking_links  # one proven market alias table
 import empty_majority_gate
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1568,7 +1569,14 @@ def bound_triple_matches(bl, sl_leg):
     want_spec = sl_leg.get("specifier", book_as.get("specifier"))
     want_out = sl_leg.get("outcome") or book_as.get("selection_desc")
     bo, wo = str(bl.get("bound_outcome") or ""), str(want_out or "")
-    return (str(bl.get("bound_market") or "") == str(want_name or "")
+    home = bl.get("home") or sl_leg.get("home") or ""
+    away = bl.get("away") or sl_leg.get("away") or ""
+    bound_name = booking_links.canonical_market_name(
+        bl.get("bound_market"), specifier=bl.get("bound_specifier"),
+        home=home, away=away)
+    slip_name = booking_links.canonical_market_name(
+        want_name, specifier=want_spec, home=home, away=away)
+    return (bound_name == slip_name
             and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
             and (bo == wo or bo.startswith(wo + " ")
                  or bo.startswith(wo + " (")))
@@ -1733,6 +1741,21 @@ def fixture_coverage_check(sdata):
         return ("N/A", "partial historical record carries no "
                 "fixture coverage census")
     if not isinstance(record, dict):
+        gate = (sdata or {}).get("empty_majority_gate") or {}
+        categories = {
+            row.get("category") for row in
+            (sdata or {}).get("slips") or []
+            if isinstance(row, dict)}
+        current = (
+            gate.get("config_version")
+            == empty_majority_gate.CONFIG_VERSION
+            or set(empty_majority_gate.ACTIVE_CATEGORIES)
+            <= categories)
+        if current:
+            return ("FAIL", "no fixture coverage census recorded "
+                    "on a current twenty-one category board; "
+                    "selected fixtures cannot be proven covered "
+                    "or named")
         return ("WARN", "no fixture coverage census recorded; "
                 "selected fixtures cannot be proven covered "
                 "or named")
@@ -3770,6 +3793,11 @@ def main():
                         "outcome": _bl.get("bound_outcome"),
                         "market_family": _bl.get("market_family")
                         or _fam_by_id.get(_bl.get("eventId")),
+                        "specifier": _bl.get("bound_specifier"),
+                        "home": _bl.get("home"),
+                        "away": _bl.get("away"),
+                        "sourced_from": _bl.get("sourced_from"),
+                        "gate_labels": _bl.get("gate_labels") or [],
                         "odds": _bl.get("bound_odds")})
                 if _booked:
                     _rec = _sg.validate_post_backfill(
@@ -3790,18 +3818,21 @@ def main():
                 problems.append(
                     f"{name}: slip_gate recompute failed ({_e}); "
                     "booked composition unverified")
-            # Definition recomputed from the booked legs themselves:
-            # Tier 1 slips are Over 1.5 only, whatever the gate said.
+            # Definition recomputed from booked legs. Tier 1 is
+            # Over 1.5 only in Three Odds and Enhanced alike.
+            # A source stamp never widens the definition.
             _cat0 = b.get("category") or slip_canonical(name)
-            if _cat0 == "three_odds":
+            if _cat0 in ("three_odds", "three_odds_enhanced"):
                 for _bl in b.get("booked_legs", []):
-                    if (_bl.get("bound_market") != "Over/Under"
-                            or _bl.get("bound_outcome") != "Over 1.5"):
+                    _tier1 = (
+                        _bl.get("bound_market") == "Over/Under"
+                        and _bl.get("bound_outcome") == "Over 1.5")
+                    if not _tier1:
                         problems.append(
                             f"{name}: booked leg "
                             f"{_bl.get('bound_market')} "
                             f"{_bl.get('bound_outcome')!r} breaks the "
-                            f"Over-1.5-only definition")
+                            f"Over-1.5-only Tier 1 definition")
             unmatched_n = len(b.get("unmatched", []))
             _added_n = len(b.get("backfill_added") or [])
             if (_cand_recorded is not None
@@ -3940,6 +3971,20 @@ def main():
         if "Board honesty, eligibility and coverage" not in html_text:
             rep_problems.append("report is missing the 'Board honesty, "
                                 "eligibility and coverage' section")
+        _booked_codes = [
+            entry.get("code") for entry in
+            ((booking or {}).get("slips") or {}).values()
+            if isinstance(entry, dict) and entry.get("code")
+            and entry.get("verified") is not False]
+        if _booked_codes and "Support composition:" not in html_text:
+            rep_problems.append(
+                "report built after booking is missing the plain "
+                "support composition line")
+        for _code in _booked_codes:
+            if ("shareCode=%s" % _code) not in html_text:
+                rep_problems.append(
+                    "booked code %s has no SportyBet load link "
+                    "in report" % _code)
         _codes_path = p(opt.get("codes"))
         rep_warns = []
         if _codes_path and os.path.exists(_codes_path):

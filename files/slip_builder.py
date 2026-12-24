@@ -1595,15 +1595,12 @@ def apply_slip_blocking_fence(out, verdicts, cfg=None):
             ceiling = float(guard.get("ceiling") or 4.0)
             cap = int(guard.get("cap") or 5)
             total = combined_odds(kept)
-            # Oracle odds3 bridge legs are clean selected legs
-            # of any market, stamped oracle_bridge by the
-            # fallback; thin still bars every leg, and an
-            # unstamped non Tier 1 leg is still filler.
+            # Tier 1 is Over 1.5 only. A source stamp is
+            # evidence, never authority to widen the slip.
             bad = [l for l in kept
                    if l.get("thin_data")
-                   or (not info.get("oracle_bridge")
-                       and (l.get("market") != "Over/Under"
-                            or l.get("outcome") != "Over 1.5"))]
+                   or l.get("market") != "Over/Under"
+                   or l.get("outcome") != "Over 1.5"]
             if bad or not (2 <= len(kept) <= cap) \
                     or total is None or not (target <= total < ceiling):
                 why = ("thin or non-Tier-1 filler leg present"
@@ -7661,138 +7658,6 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
     return report
 
 
-def _three_odds_fallback_pool(ranked_eligible, cfg):
-    """Lawful selected legs for the Oracle Three Odds bridge."""
-    cats = {c["name"]: c for c in cfg.get("categories") or []}
-    build = (cats.get("three_odds") or {}).get("build") or {}
-    band_cap = float(build.get("band_cap") or 2.1)
-    pool = []
-    for leg in ranked_eligible or []:
-        odds = _num(leg.get("odds"))
-        conf = _num(leg.get("confidence"))
-        if odds is None or conf is None or odds > band_cap:
-            continue
-        if is_nonsenior_leg(leg) or leg.get("early_pass_done"):
-            continue
-        if not slip_admission(leg, cfg, "three_odds",
-                              verdict=leg)[0]:
-            continue
-        if _parity is not None and not (
-                _parity.slip_admission_ok("three_odds", leg)
-                and _parity.shippable_proof_ok(leg)):
-            continue
-        pool.append(leg)
-    pool.sort(key=lambda leg: cplus_rank_key(leg, "three_odds"))
-    return pool
-
-
-def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
-    """Oracle odds3 bridge when the Tier 1 pool cannot fill 3 odds.
-
-    Oracle build_odds3 searches value qualified senior legs of
-    any market, three to five legs whose odds multiply to about
-    3.0 with the highest joint chance. The GOAT Tier 1 pool is
-    Over 1.5 only and needs the events inventory for a price, so
-    it shipped empty on days clean selected legs could fill the
-    band (23 Dec 2026: seven qualified Tier 1 legs, best clean
-    combination 1.47, band unreachable; the joint floor was not
-    the binding guard, the narrow pool was). The bridge lowers
-    that pool guard only: clean admitted selected legs of any
-    market, same band [3.00, 4.00), same joint floor, same
-    per leg odds cap, thin and audit fences unchanged, never
-    padded. Enhanced takes the best distinct combination when
-    its own pool also failed. Exact duplicate dedup still binds
-    optional slips (Peter, 23 Dec 2026), so Enhanced never copies
-    the Three Odds leg set; with no distinct combination it
-    ships empty named duplicate, never a second code."""
-    import itertools
-    info = built.get("three_odds") or {}
-    if info.get("legs"):
-        return
-    cats = {c["name"]: c for c in cfg.get("categories") or []}
-    build = (cats.get("three_odds") or {}).get("build") or {}
-    target = float(build.get("product_floor") or 3.0)
-    ceiling = float(build.get("ceiling") or 4.0)
-    joint_floor = float(build.get("joint_floor") or 0.25)
-    band_cap = float(build.get("band_cap") or 2.1)
-    pool = _three_odds_fallback_pool(ranked_eligible, cfg)
-    search = pool[:24]
-    best = None
-    runner = None
-    for size in range(2, 6):
-        for combo in itertools.combinations(search, size):
-            if size == 5 and min(
-                    _num(leg.get("confidence")) or 0.0
-                    for leg in combo) < float(
-                        build.get("fifth_min") or 75.0):
-                continue
-            prod = 1.0
-            joint = 1.0
-            for leg in combo:
-                prod *= float(leg["odds"])
-                joint *= float(leg["confidence"]) / 100.0
-            if not (target <= prod < ceiling):
-                continue
-            if joint < joint_floor:
-                continue
-            key = (joint, -size, -abs(prod - target))
-            cand = (key, list(combo), prod, joint)
-            cand_ids = {str(l.get("eventId")) for l in combo}
-            if best is None or key > best[0]:
-                if best is not None and (
-                        runner is None or best[0] > runner[0]) and {
-                        str(l.get("eventId"))
-                        for l in best[1]} != cand_ids:
-                    runner = best
-                best = cand
-            elif {str(l.get("eventId")) for l in best[1]} != cand_ids \
-                    and (runner is None or key > runner[0]):
-                runner = cand
-    if best is None:
-        info.setdefault("notes", []).append(
-            "Oracle odds3 bridge: no clean selected leg "
-            "combination reaches the band either; ships empty "
-            "with the Tier 1 reason, never padded")
-        return
-    picks = {"three_odds": best,
-             "three_odds_enhanced": runner}
-    for name in ("three_odds", "three_odds_enhanced"):
-        target_info = built.get(name)
-        if target_info is None or target_info.get("legs"):
-            continue
-        pick = picks[name]
-        if pick is None:
-            target_info["empty_reason"] = (
-                "duplicate: the only lawful band combination is "
-                "the Three Odds leg set, and exact duplicate "
-                "dedup binds optional slips, so no second code "
-                "is minted")
-            continue
-        _key, legs, prod, joint = pick
-        note = ("Oracle odds3 bridge: Tier 1 Over 1.5 pool could "
-                "not fill the band, so %d clean selected leg(s) of "
-                "any market fill %.2f odds at %.1f%% joint "
-                "confidence, same band and joint floor, never "
-                "padded" % (len(legs), prod, joint * 100.0))
-        # Stamp every bridge leg with its source, on a copy so
-        # the shared ranked pool leg keeps its own identity.
-        # The booking gate accepts any-market legs on the
-        # rollover slips only with this stamp; without it the
-        # Tier 1 Over 1.5 definition removes them at booking.
-        target_info["legs"] = [
-            dict(leg, sourced_from="oracle_odds3_bridge")
-            for leg in legs]
-        target_info["oracle_bridge"] = True
-        target_info["combined_odds"] = prod
-        target_info["shortfall"] = None
-        target_info["empty_reason"] = None
-        target_info.setdefault("notes", []).append(note)
-        disp, renamed, _rnote = achieved_display_name(
-            name, prod, cfg, n_legs=len(legs))
-        target_info["display_name"] = disp
-        target_info["renamed"] = renamed
-
-
 def _complete_fixture_coverage(built, verdicts, eligible,
                                ineligible, cfg, regen_time=None):
     """Every selected fixture makes a slip or carries a reason.
@@ -8195,13 +8060,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     _lawful_core_pool = {}
     for _core_name in _empty_gate.CORE_CATEGORIES:
         if _core_name == "three_odds":
-            _lawful_core_pool[_core_name] = [
-                {"eventId": leg.get("eventId"),
-                 "odds": _num(leg.get("odds")),
-                 "p_model_pct": _num(leg.get("p_model_pct")),
-                 "confidence": _num(leg.get("confidence"))}
-                for leg in _three_odds_fallback_pool(
-                    ranked_eligible, cfg)]
+            # Filled from the admitted Tier 1 pool during the
+            # Three Odds build below. Any-market selected legs
+            # never count toward Tier 1 feasibility.
+            _lawful_core_pool[_core_name] = []
             continue
         _core_cat = cats.get(_core_name)
         if _core_cat is None:
@@ -8672,9 +8534,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         f"slip list {list(out)} != approved {approved}")
     assert not (set(out) & retired), (
         f"retired categor(ies) built: {sorted(set(out) & retired)}")
-    _lawful_core_pool["three_odds"] = (
-        list(_tier1_lawful_pool)
-        + list(_lawful_core_pool.get("three_odds") or []))
+    _lawful_core_pool["three_odds"] = list(_tier1_lawful_pool)
     _gate_record = _empty_gate.frozen_record(
         board_type, len(eligible), _lawful_core_pool)
     for _info in out.values():
@@ -9214,6 +9074,7 @@ def slips_document(built, display=None):
             "empty_reason": info.get("empty_reason"),
             "pool_counts": info.get("pool_counts"),
             "qualified": info.get("qualified"),
+            "fixture_coverage": info.get("fixture_coverage"),
             "shortfall": info.get("shortfall"),
             "honesty": info.get("honesty"),
             "joint_rates": info.get("joint_rates"),
