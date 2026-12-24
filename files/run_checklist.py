@@ -1576,7 +1576,15 @@ def bound_triple_matches(bl, sl_leg):
         home=home, away=away)
     slip_name = booking_links.canonical_market_name(
         want_name, specifier=want_spec, home=home, away=away)
-    return (bound_name == slip_name
+    # Template and display spellings are one identity too:
+    # "Both Halves Under X.5" at total=1.5 is the bound
+    # "Both Halves Under 1.5" at total=1.5 (Peter, 24 Dec 2026).
+    from market_register import display_market_name
+    display_match = (
+        display_market_name(bl.get("bound_market"),
+                            bl.get("bound_specifier"))
+        == display_market_name(want_name, want_spec))
+    return ((bound_name == slip_name or display_match)
             and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
             and (bo == wo or bo.startswith(wo + " ")
                  or bo.startswith(wo + " (")))

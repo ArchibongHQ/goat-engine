@@ -45,6 +45,10 @@ ENGINE_MARKET_FOR_STORY = {
     "H1 Over 0.5": "1st Half - Over/Under",
     "H2 Over 0.5": "2nd Half - Total",
     "Both Halves Under 1.5 - No": "Both Halves Under X.5",
+    # The banned Yes record carries the same offered identity; without
+    # this map it read as a differently named market and the exact
+    # Both Halves Under X.5 total=1.5 Yes outcome stayed unmodeled.
+    "Both Halves Under 1.5 - Yes": "Both Halves Under X.5",
     # F-309: engine candidates carry the book name "Corners -
     # Over/Under"; mapping to "Total Corners" meant a story
     # corners-total leg could never match an engine candidate.
@@ -184,12 +188,15 @@ def outcome_for_leg(leg):
     market = leg.get("market")
     line = _fmt_line(leg.get("line"))
     team = (leg.get("team") or "").lower()
+    direction = str(leg.get("direction") or "").strip().lower()
     if market == "Over/Under":
-        return "Over %s" % line if line else None
+        side = "Under" if direction == "under" else "Over"
+        return "%s %s" % (side, line) if line else None
     if market == "BTTS":
-        return "Yes"
+        return "No" if direction == "no" else "Yes"
     if market == "Team Over":
-        return "Over %s" % line if line else None
+        side = "Under" if direction == "under" else "Over"
+        return "%s %s" % (side, line) if line else None
     if market == "1X2":
         return {"home": "Home", "away": "Away",
                 "draw": "Draw"}.get(team)
@@ -208,14 +215,56 @@ def outcome_for_leg(leg):
             return "%s (%+g)" % (team.capitalize(), float(leg["line"]))
         return None
     if market == "Win Either Half":
-        return "Yes"
+        return "No" if direction == "no" else "Yes"
     if market in ("Clean Sheet", "Win To Nil"):
-        return "Yes"
+        return "No" if direction == "no" else "Yes"
     if market in ("H1 Over 0.5", "H2 Over 0.5"):
-        return "Over 0.5"
+        return "Under 0.5" if direction == "under" else "Over 0.5"
     if market == "Both Halves Under 1.5 - No":
         return "No"
+    if market == "Both Halves Under 1.5 - Yes":
+        return "Yes"
+    if market == "Draw or BTTS":
+        return "No" if direction == "no" else "Yes"
     if isinstance(market, str) and (
             market.startswith("Total ") or market.startswith("Team ")):
-        return "Over %s" % line if line else None
+        side = "Under" if direction == "under" else "Over"
+        return "%s %s" % (side, line) if line else None
     return None
+
+
+def exact_identity_for_leg(leg):
+    """Raw offered identity for one story leg.
+
+    Returns market_name, specifier and outcome. This is the identity
+    every downstream consumer must use: outcome manifest, candidate
+    log, Arbiter priced-market manifest and booking. A canonical
+    story name such as Team Over is not an offered market name, and
+    a leg without an outcome cannot prove which offered outcome was
+    priced. Missing pieces stay empty or None, never guessed.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    market = leg.get("market_name") or engine_market_for_leg(leg)
+    specifier = leg.get("specifier")
+    if specifier is None:
+        specifier = ""
+    specifier = str(specifier).strip()
+    # The raw Both Halves market carries its 1.5 line in the
+    # specifier. The story leg name carries it in words and the
+    # builder leaves specifier empty, so exact identity restores it.
+    if market == "Both Halves Under X.5" and not specifier:
+        specifier = "total=1.5"
+    return {"market_name": market, "specifier": specifier,
+            "outcome": outcome_for_leg(leg)}
+
+
+def stamp_exact_identity(leg):
+    """Stamp exact offered identity onto a leg in place."""
+    if isinstance(leg, dict):
+        ident = exact_identity_for_leg(leg)
+        leg["market_name"] = ident["market_name"]
+        if ident["outcome"] and not leg.get("outcome"):
+            leg["outcome"] = ident["outcome"]
+        if ident["specifier"] and not leg.get("specifier"):
+            leg["specifier"] = ident["specifier"]
+    return leg

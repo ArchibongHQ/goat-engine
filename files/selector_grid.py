@@ -615,3 +615,133 @@ def price_count_over_under(dist, line, side="over"):
     w1, p1 = _half(l1)
     w2, p2 = _half(l2)
     return (w1, p1) if l1 == l2 else (0.5 * (w1 + w2), 0.5 * (p1 + p2))
+
+
+# --- Exact goal-count variants (24 Dec 2026 all-markets arms B) ---
+# Goal Bounds, Excluded Goals, Exact Goals, Multigoals, Goal Range
+# and Odd/Even all settle on one count: goals in a scope. The scope
+# is a period (full time, first half, second half) and a side (match
+# total, home, away). Full-time scopes are marginals of the score
+# grid. Half scopes are marginals of the half tensor, which is the
+# same grid split by the first-half share. No other basis is used,
+# and a name that is not a goals count returns no scope at all, so a
+# corners or cards count can never be priced as goals.
+
+_NON_GOAL_COUNT_WORDS = (
+    "corner", "card", "booking", "shot", "foul", "offside",
+    "throw-in", "substitution", "goal kick", "tackle", "save",
+    "player", "sending off")
+
+
+def goal_count_scope(market_name):
+    """(period, side) for a goals-count market name, or None.
+
+    Period is "ft", "h1" or "h2". Side is "total", "home" or
+    "away". Half-time spellings ("HT Home Total Odd/Even") are the
+    first half. A non-goals count market returns None.
+    """
+    name = " ".join(str(market_name or "").strip().lower().split())
+    if not name or any(word in name for word in _NON_GOAL_COUNT_WORDS):
+        return None
+    if ("1st half" in name or "first half" in name
+            or "half-time" in name or "halftime" in name
+            or name.startswith("ht ") or " ht " in name):
+        period = "h1"
+    elif "2nd half" in name or "second half" in name:
+        period = "h2"
+    else:
+        period = "ft"
+    if "home" in name:
+        side = "home"
+    elif "away" in name:
+        side = "away"
+    else:
+        side = "total"
+    return period, side
+
+
+def goal_count_distribution(grid, market_name, h1_share=None):
+    """{count: probability} for the market scope, or None.
+
+    Full time reads the score grid marginal. A half reads the half
+    tensor marginal at the caller's first-half share, defaulting to
+    the selector default share. The distribution sums to one.
+    """
+    scope = goal_count_scope(market_name)
+    if scope is None or not grid:
+        return None
+    period, side = scope
+    dist = {}
+    if period == "ft":
+        for h, row in enumerate(grid):
+            for a, p in enumerate(row):
+                count = h + a if side == "total" else (
+                    h if side == "home" else a)
+                dist[count] = dist.get(count, 0.0) + p
+    else:
+        share = H1_SHARE if h1_share is None else h1_share
+        for (h1, a1, h2, a2), p in half_tensor(grid, share).items():
+            if period == "h1":
+                count = h1 + a1 if side == "total" else (
+                    h1 if side == "home" else a1)
+            else:
+                count = h2 + a2 if side == "total" else (
+                    h2 if side == "home" else a2)
+            dist[count] = dist.get(count, 0.0) + p
+    total = sum(dist.values())
+    if total <= 0:
+        return None
+    return {count: p / total for count, p in sorted(dist.items())}
+
+
+def goal_count_outcome_probability(dist, family, outcome):
+    """Win probability of one exact-count outcome, or None.
+
+    Settlement shapes, all win or lose with no push:
+    - exact and goal bounds: "2" is exactly two, "3+" is at least
+      three, "1-3" is one to three, "1-5+" is at least one (the
+      range runs into the open tail), "No goal" is exactly zero.
+    - excluded: "2" is not exactly two, "5+" is not five or more,
+      which settles as four or fewer.
+    - odd or even: parity of the scope count.
+    An outcome shape outside this set returns None. It is named
+    unmodeled by the caller, never guessed.
+    """
+    if not dist:
+        return None
+    label = " ".join(str(outcome or "").strip().lower().split())
+    if family == "odd_even":
+        if label not in ("odd", "even"):
+            return None
+        want = 1 if label == "odd" else 0
+        return sum(p for count, p in dist.items()
+                   if count % 2 == want)
+    if label == "no goal":
+        return dist.get(0, 0.0)
+    try:
+        if family == "excluded_number_of_goals":
+            if label.endswith("+"):
+                tail = int(label[:-1])
+                return sum(p for count, p in dist.items()
+                           if count < tail)
+            exact = int(label)
+            return 1.0 - dist.get(exact, 0.0)
+        if "-" in label:
+            lo_text, hi_text = label.split("-", 1)
+            lo = int(lo_text)
+            if hi_text.endswith("+"):
+                int(hi_text[:-1])
+                return sum(p for count, p in dist.items()
+                           if count >= lo)
+            hi = int(hi_text)
+            if hi < lo:
+                return None
+            return sum(p for count, p in dist.items()
+                       if lo <= count <= hi)
+        if label.endswith("+"):
+            tail = int(label[:-1])
+            return sum(p for count, p in dist.items()
+                       if count >= tail)
+        return dist.get(int(label), 0.0)
+    except ValueError:
+        return None

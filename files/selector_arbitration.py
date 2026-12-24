@@ -51,7 +51,8 @@ STORY_FAMILY = {
     "RESULT_HANDICAP": "handicap_3way", "CLEAN_SHEET": "clean_sheet",
     "WIN_TO_NIL": "win_to_nil", "TO_QUALIFY": "to_qualify",
     "GOAL_BOUNDS": "goal_bounds", "CORRECT_SCORE": "correct_score",
-    "DRAW_OR_BTTS": "draw_or_btts",
+    "DRAW_OR_BTTS": "draw_or_btts", "EXACT_GOALS": "exact_goals",
+    "ODD_EVEN": "odd_even",
 }
 
 _MARKET_FAMILY_RULES = (
@@ -62,6 +63,8 @@ _MARKET_FAMILY_RULES = (
     ("match result", "1x2"), ("clean sheet", "clean_sheet"),
     ("win to nil", "win_to_nil"), ("to qualify", "to_qualify"),
     ("goal bounds", "goal_bounds"), ("correct score", "correct_score"),
+    ("exact goals", "exact_goals"), ("multigoals", "exact_goals"),
+    ("goal range", "exact_goals"), ("odd/even", "odd_even"),
     ("1st half", "halves"), ("2nd half", "halves"),
     ("half", "halves"), ("home o/u", "team_totals"),
     ("away o/u", "team_totals"), ("team over", "team_totals"),

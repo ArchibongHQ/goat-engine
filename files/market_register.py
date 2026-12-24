@@ -35,9 +35,14 @@ player markets are matched before generic handicap/half buckets
 handicap bucket, 1H corners in halves).
 """
 
+import re
+import re as _re
+
 __all__ = ["classify_market", "register_summary", "STAGES",
            "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
-           "is_gg_no", "is_under_direction", "is_simulated_fixture"]
+           "is_gg_no", "is_under_direction", "is_simulated_fixture",
+           "display_market_name", "selection_display_label",
+           "canonical_market_identity", "effective_market_name"]
 
 
 def is_simulated_fixture(row):
@@ -68,6 +73,66 @@ def is_simulated_fixture(row):
         if text.endswith(" srl") or "simulated" in text:
             return True
     return False
+
+
+_TOTAL_SPEC_RE = _re.compile(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)")
+
+
+def display_market_name(market, specifier=""):
+    """Reader-facing market name with the X.5 template resolved.
+
+    Sportradar template names carry a placeholder line: the raw
+    name is "Both Halves Under X.5" and the line lives in the
+    specifier (total=1.5). Peter, 24 Dec 2026: the market is
+    "Both Halves Under 1.5 - No", so every reader surface prints
+    the specifier line in place of X.5. The same class covers
+    Both Halves Over X.5 and the Home, Draw and Away Team Or
+    Over or Under X.5 combos. With no total in the specifier the
+    name stands unchanged: a line is never invented. Booking
+    identity is untouched; canonical_market_identity below is
+    the equality form and specifier and outcome still match
+    exactly.
+    """
+    name = " ".join(str(market or "").split())
+    if "X.5" not in name:
+        return name
+    match = _TOTAL_SPEC_RE.search(str(specifier or ""))
+    if match:
+        return name.replace("X.5", match.group(1))
+    # Story legs carry a bare line instead of a specifier
+    # string; a plain number is that line, nothing else is.
+    bare = str(specifier or "").strip()
+    if _re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", bare):
+        return name.replace("X.5", bare)
+    return name
+
+
+def selection_display_label(market, specifier="", outcome=""):
+    """One reader label for a selection, Peter's wording.
+
+    Yes and No outcomes read "Both Halves Under 1.5 - No". Any
+    other outcome follows the display name plainly, as in
+    "Over/Under Over 1.5".
+    """
+    name = display_market_name(market, specifier)
+    out = str(outcome or "").strip()
+    if not out:
+        return name
+    if out.lower() in ("yes", "no"):
+        return "%s - %s" % (name, out)
+    return "%s %s" % (name, out)
+
+
+def canonical_market_identity(market, specifier=""):
+    """Equality form of a market name plus specifier.
+
+    The template spelling and the display spelling are one
+    identity: "Both Halves Under X.5" at total=1.5 equals
+    "Both Halves Under 1.5" at total=1.5. The specifier stays
+    in the identity, so a different line never matches.
+    """
+    spec = str(specifier or "").strip().lower()
+    return (display_market_name(market, specifier).lower(), spec)
 
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 
@@ -102,7 +167,13 @@ def is_under_direction(market, outcome, family=None):
     Bounds, To Score In Both Halves No, and To Win Either
     Half No. Lawful shapes stay lawful: GG Yes, mixed half
     GG outcomes Yes/No and No/Yes, Goal Bounds 0-3, and the
-    Over side of a totals market named Over or Under.
+    Over side of a totals market named Over or Under. Peter,
+    24 Dec 2026 07:08 WAT, stated the Both Halves pair
+    plainly: "Both Halves Under 1.5 - Yes" is banned and
+    "Both Halves Under 1.5 - No" is not banned and allowed,
+    in template spelling (X.5) and display spelling alike.
+    Allowed in general is not a Tier 1 Over 1.5 leg: the
+    3 odds and Enhanced definition gate still refuses it.
     An outcome that starts with Under is banned on any
     market, the wider slip builder fence that already stood.
     The slip builder and board presentation copies drifted
@@ -115,7 +186,30 @@ def is_under_direction(market, outcome, family=None):
     m = (market or "").strip().lower()
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
-    if o.startswith("under"):
+    if o.startswith("under") or o == "u":
+        return True
+    # The outcome naming GG-No itself is banned whatever label
+    # the market carries, the arbiter_card fence shape.
+    if o.replace(" ", "").replace("-", "") in ("ggno", "bttsno"):
+        return True
+    if m in ("gg", "btts") and o in ("no", "ng"):
+        return True
+    # Compound outcomes carry the banned leg as a token, for
+    # example Smart Combo "Home / Over 1.5 / NG" and
+    # "Away / Under 2.5". The lawful Over side of an
+    # Over/Under market is the bare outcome "Over X.5" and
+    # carries neither token.
+    if re.search(r"\bunder\b", o) and not o.startswith("over"):
+        return True
+    if re.search(r"\bng\b", o):
+        return True
+    # Exact zero goals is the Under side in exact clothing:
+    # Exact Goals "0", Multigoals "No goal" and Which Team
+    # To Score "None" all win only on no goals.
+    if ("exact goals" in m or "multigoals" in m) \
+            and o in ("0", "no goal"):
+        return True
+    if "which team to score" in m and o == "none":
         return True
     if "both halves under" in m and o == "yes":
         return True
@@ -131,6 +225,14 @@ def is_under_direction(market, outcome, family=None):
     if "or under" in m and not (
             "over or under" in m and o.startswith("over")):
         return True
+    # The No complement of an Or Over market wins only when the
+    # result part fails and the total stays Under. The No complement
+    # of an Or GG market wins only when the result part fails and
+    # GG-No holds. Both are banned direction, not lawful No sides.
+    if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+        return True
+    if "or under" in o:
+        return True
     if is_gg_no(market, outcome, family):
         return True
     if fam in ("totals", "asian_totals", "team_totals") \
@@ -141,6 +243,19 @@ def is_under_direction(market, outcome, family=None):
         return True
     if "goal bounds" in m and o.replace(" ", "") \
             in LOW_GOAL_BOUNDS:
+        return True
+    # Exact-count low shapes are Under by another name: exactly
+    # zero, No goal, and the same low ranges banned on Goal Bounds.
+    # Wide 0-anchored ranges such as 0-3 stay lawful, as they do on
+    # Goal Bounds. Excluding the open tail ("5+", "3+") settles as
+    # below the tail, also Under-direction. Excluding one exact
+    # count, including zero, is lawful.
+    if ("exact goals" in m or "multigoals" in m
+            or "goal range" in m) and (
+            o == "no goal"
+            or o.replace(" ", "") in LOW_GOAL_BOUNDS):
+        return True
+    if "excluded" in m and o.replace(" ", "").endswith("+"):
         return True
     if "to score in both halves" in m and o == "no":
         return True
@@ -163,7 +278,9 @@ _FAMILY_STAGE = {
     "asian_totals": ("selectable", "score grid, push-adjusted"),
     "team_totals": ("selectable", "score grid team margin"),
     "btts": ("selectable", "score grid, Yes side only; GG-No banned"),
-    "both_halves": ("selectable", "measured rate only (D-18)"),
+    "both_halves": ("selectable", "half tensor shapes selectable; "
+                    "Both Halves Under No measured rate only (D-18), "
+                    "Both Halves Over Yes evaluated only"),
     "halves": ("selectable", "half tensor / measured rates"),
     "second_half_goals": ("selectable", "half tensor"),
     "result_and_totals": ("selectable", "score grid joint"),
@@ -177,12 +294,24 @@ _FAMILY_STAGE = {
                     "Peter 16 Dec 2026, proof tracked not gating"),
     "win_to_nil": ("selectable", "score grid joint; on by Peter "
                    "16 Dec 2026, proof tracked not gating"),
-    "exact_goals": ("shadow", "grid-priced, no family proof yet"),
-    "winning_margin": ("shadow", "grid-priced, no family proof yet"),
-    "odd_even": ("shadow", "grid-priced, no family proof yet"),
-    "which_team_to_score": ("shadow", "grid-priced, no family proof yet"),
-    "shots_on_target": ("shadow", "partial basis, no family proof yet"),
-    "combos": ("shadow", "joint grid variants, no family proof yet"),
+    "exact_goals": ("shadow", "exact-variant grid pricing in "
+                    "shadow_market_pricing, family proof bar "
+                    "exact-goals not met"),
+    "winning_margin": ("shadow", "score-grid margin pricing in "
+                       "shadow_market_pricing, family proof bar "
+                       "winning-margin not met"),
+    "odd_even": ("shadow", "exact-variant grid pricing in "
+                 "shadow_market_pricing, family proof bar "
+                 "odd-even not met"),
+    "which_team_to_score": ("shadow", "score-grid pricing in "
+                            "shadow_market_pricing, family proof "
+                            "bar which-team-to-score not met"),
+    "shots_on_target": ("shadow", "partial count basis, no exact "
+                        "variant pricing arm, family proof bar "
+                        "shots-on-target not met"),
+    "combos": ("shadow", "joint grid or half-tensor pricing in "
+               "shadow_market_pricing where semantics parse, "
+               "family proof bar combos not met"),
     "correct_score": ("record_only", "signal only, never a leg"),
     "ht_ft": ("record_only", "no half-joint proof basis"),
     "player_props": ("record_only", "no player-level model"),
@@ -192,6 +321,14 @@ _FAMILY_STAGE = {
     "bookings": ("record_only", "cut family, no basis"),
     "timing": ("record_only", "no timing model"),
     "specials": ("record_only", "no data basis"),
+    "winning_method": ("record_only",
+                       "no overtime or penalties model; regular-time, "
+                       "overtime and penalty outcomes cannot be priced "
+                       "from the full-time score grid"),
+    "consecutive_goals": ("record_only",
+                          "no goal-sequence model; consecutive-goal "
+                          "runs cannot be priced from the full-time "
+                          "score grid alone"),
     "early_up": ("record_only", "path-dependent, no basis"),
     "unmapped": ("record_only", "unmapped name, counted not priced"),
 }
@@ -218,15 +355,48 @@ SHADOW_FAMILIES = frozenset(
     f for f, (s, _) in _FAMILY_STAGE.items() if s == "shadow")
 
 
+def effective_market_name(market):
+    """Offered market identity name for one raw market row.
+
+    Some offered rows carry a blank name and put the exact market
+    name in desc, for example consecutive-goals markets. Blank name
+    plus Yes or No outcome is not an identity: six different markets
+    collapse into duplicates. Use desc only when name is blank.
+    """
+    if not isinstance(market, dict):
+        return ""
+    for key in ("name", "market_name", "market", "desc"):
+        value = str(market.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _family_for(name, desc=""):
-    n = (name or "").strip()
+    n = (name or "").strip() or (desc or "").strip()
     lname = n.lower()
     ldesc = (desc or "").lower()
     if not n:
-        return "specials" if desc else "unmapped"
+        return "unmapped"
+    if "goals in a row" in lname:
+        return "consecutive_goals"
+    # Team both-halves markets are team markets, not player
+    # props: "Home To Score In Both Halves" carries no word
+    # "team", so the player rule below misfiled it as
+    # record-only while the batch scorer priced it as halves
+    # (16 scored record-only contradictions on 24 Dec 2026).
+    if lname in ("home to score in both halves",
+                 "away to score in both halves"):
+        return "both_halves"
+    # Smart Combo is a pre-canned joint outcome whose text
+    # states its legs (result / total / GG or NG). It is a
+    # shadow combo, priced only when the outcome text parses
+    # to a proven joint predicate, never a player prop.
+    if "smart combo" in lname:
+        return "combos"
     # Player / pre-canned first: outcomes name players, no model.
     if (lname.startswith("player") or lname.startswith("h2h")
-            or "pre-canned" in lname or "smart combo" in lname
+            or "pre-canned" in lname
             or "goalscorer" in lname or "first to score" in lname
             or "team assists" in lname or "to score" in lname
             and "team" not in lname):
@@ -311,6 +481,8 @@ def _family_for(name, desc=""):
         return "result_and_totals"
     if "half" in lname or "1st h res" in lname:
         return "halves"
+    if n == "Winning Method":
+        return "winning_method"
     if n == "To Qualify":
         return "to_qualify"
     if "home no bet" in lname or "away no bet" in lname:

@@ -638,18 +638,15 @@ def _is_gg_no(leg):
 
 
 def _is_under_or_gg_no(leg):
-    # Outcome based, not market name based: an Over leg in an
-    # Over/Under market is allowed. The text classifier in
-    # safety_gates flags the market name itself, so it cannot
-    # judge legs here.
-    outcome = str(leg.get("outcome") or "").strip().lower()
-    market = str(leg.get("market") or "").strip().lower()
-    if outcome.startswith("under"):
-        return True
-    gg_market = "gg" in market or "both teams" in market or \
-        "btts" in market
-    return outcome in ("gg no", "btts no") or \
-        (gg_market and outcome == "no")
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy missed Both Halves Under Yes, Both Halves
+    # Over No and Or Under combos, so a banned leg could read
+    # publishable here while the validator banned it. An Over
+    # leg in an Over/Under market stays allowed, and Both
+    # Halves Under 1.5 - No stays allowed (Peter, 24 Dec 2026).
+    from market_register import is_under_direction as _shared
+    return _shared(leg.get("market"), leg.get("outcome"),
+                   leg.get("market_family") or leg.get("family"))
 
 
 def _lb_ev(leg):

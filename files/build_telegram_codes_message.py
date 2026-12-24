@@ -146,20 +146,13 @@ def is_under_direction(verdict):
     Under 1.5 "Yes". "Over/Under" as a MARKET name is not Under-direction
     — only the selected side is.
     """
-    market = (verdict.get("market") or "").lower()
-    outcome = (verdict.get("outcome") or "").strip().lower()
-    specifier = (verdict.get("specifier") or "").lower()
-    text = " ".join([market, outcome, specifier])
-    if "under" in outcome:
-        return True
-    if outcome == "yes" and "under 1.5" in text and "both halves" in text:
-        return True
-    if outcome in ("no", "n") and ("btts" in text or "both teams to score" in text
-                                    or "gg" in market):
-        return True
-    if outcome == "no" and "to win either half" in market:
-        return True  # Win Either Half No = Under-direction (14 Dec 2026)
-    return False
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy looked for "under 1.5" in the text, so the
+    # template spelling "Both Halves Under X.5" with specifier
+    # total=1.5 and outcome Yes slipped past this filter.
+    from market_register import is_under_direction as _shared
+    return _shared(verdict.get("market"), verdict.get("outcome"),
+                   verdict.get("market_family"))
 
 
 def load_json(path):

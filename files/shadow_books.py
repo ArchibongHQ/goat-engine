@@ -90,24 +90,24 @@ _UNDER_OUTCOME = re.compile(r"(?i)(^|\b)under\s*\d|both halves under")
 
 
 def is_under_direction(cand):
-    """True for Under-direction candidates in either candidate shape:
-    story legs (direction under/no) or engine candidates (outcome text).
-    The explicit direction field wins; outcome text is the fallback."""
+    """True for Under-direction candidates in either candidate
+    shape. One fence, one home:
+    market_register.is_under_direction. The local copy banned
+    any market name matching "both halves under", including
+    the allowed Both Halves Under 1.5 - No (Peter,
+    24 Dec 2026), and any direction stamp of "no" whatever
+    the market. A direction stamp of "under" still bans when
+    the market and outcome pair alone would not, because the
+    selector stamps it only on record-only Under legs."""
     if not isinstance(cand, dict):
         return False
+    from market_register import is_under_direction as _shared
+    market = cand.get("market") or cand.get("market_name")
+    if _shared(market, cand.get("outcome"),
+               cand.get("family") or cand.get("market_family")):
+        return True
     direction = str(cand.get("direction") or "").strip().lower()
-    if direction:
-        return direction in ("under", "no")
-    outcome = str(cand.get("outcome") or "").strip()
-    market = str(cand.get("market") or cand.get("market_name") or "")
-    if _UNDER_OUTCOME.search(outcome) or _UNDER_OUTCOME.search(market):
-        return True
-    if outcome.lower() == "no" and "btts" in market.lower():
-        return True
-    # "Over 2.5 - No" style: the No side of an Over market is Under.
-    return outcome.lower().endswith("- no") and "over" in (
-        outcome + " " + market).lower()
-
+    return direction == "under"
 
 def _num(cand, *keys):
     for key in keys:

@@ -33,6 +33,10 @@ import story_selector as live_ss  # noqa: E402  (live, read-only reference)
 # module). The staging dir goes first on sys.path so the staging copy's
 # ``from corners_model import ...`` resolves to the new Slice C modules.
 sys.path.insert(0, STAGING_DIR)
+# The live selector import above caches the live game_state_priors.
+# Drop that cache entry so the staging selector loads the staging
+# copy beside it, including state_adjusted_half_tensor.
+sys.modules.pop("game_state_priors", None)
 _spec = importlib.util.spec_from_file_location(
     "story_selector_slice_c", STAGING_DIR + "/story_selector.py")
 ss = importlib.util.module_from_spec(_spec)
@@ -292,12 +296,13 @@ class TestSelectFixtureSliceC(unittest.TestCase):
         # Post-landing there is no separate "live" selector to compare
         # against — live_ss IS this module now — so the baseline is the
         # tilt function disabled, not a second copy.
-        _orig_tilt = ss.state_adjusted_half_probs
-        ss.state_adjusted_half_probs = lambda t, g, rc: (None, {"applied": False})
+        _orig_tilt = ss.state_adjusted_half_tensor
+        ss.state_adjusted_half_tensor = lambda t, g, rc: (
+            None, {"applied": False}, t)
         try:
             live = ss.select_fixture(_event(), _fd_row(), _last5(), enr)
         finally:
-            ss.state_adjusted_half_probs = _orig_tilt
+            ss.state_adjusted_half_tensor = _orig_tilt
         self.assertTrue(verdict["halves_state_priors"]["applied"])
         self.assertGreater(
             verdict["halves_state_priors"]["mult_h2_home"], 1.0)

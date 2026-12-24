@@ -48,19 +48,12 @@ def _num(value):
 
 def is_under_or_gg_no(market, outcome, family=None):
     """True when a shipped selection is Under-direction or GG-No."""
-    m = (market or "").lower()
-    o = (outcome or "").strip().lower()
-    f = (family or "").lower()
-    if "under" in o:
-        return True
-    if o == "yes" and "under 1.5" in m and "both halves" in m:
-        return True
-    if o in ("no", "n") and ("btts" in m or "both teams to score" in m
-                             or "gg" in m or f == "btts"):
-        return True
-    if o == "no" and "win either half" in m:
-        return True
-    return False
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy looked for "under 1.5" in the market name,
+    # so the template spelling "Both Halves Under X.5" outcome
+    # Yes was missed and Or Under combos were never checked.
+    from market_register import is_under_direction as _shared
+    return _shared(market, outcome, family)
 
 
 def _is_handicap_landing(landing, family, doctrine):

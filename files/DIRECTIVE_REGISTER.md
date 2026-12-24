@@ -273,3 +273,42 @@ book_slips_api (drop reason `gg_no_banned`).
   first establish whether it is goal-rich, and Peter must
   approve. No code path demotes, watchlists or adds a league
   from measured history.
+## Both Halves label and direction (Peter, 24 Dec 2026 07:08 WAT)
+
+- The market is "Both Halves Under 1.5 - No". The raw Sportradar
+  template name is "Both Halves Under X.5" (market_id 59) with the
+  line in the specifier (total=1.5) and desc "Both Halves Under
+  1.5". The X.5 placeholder never reaches a reader surface:
+  report, Telegram, WhatsApp, checklist, acceptance and support
+  composition print the specifier line through the one shared
+  helper `market_register.display_market_name`, and
+  `selection_display_label` for the full selection label. The
+  same class covers Both Halves Over X.5 and the Home, Draw and
+  Away Team Or Over or Under X.5 combos. No total in the
+  specifier means no substitution: a line is never invented.
+- "Both Halves Under 1.5 - Yes" is banned Under direction.
+  "Both Halves Under 1.5 - No" is not banned and is allowed, in
+  template spelling and display spelling alike. It wins when at
+  least one half has two or more goals. The mirror pair holds:
+  Both Halves Over Yes allowed, Both Halves Over No banned.
+- One shared ban classifier: `market_register.is_under_direction`
+  (with `is_gg_no`). Every gate, builder, verifier, presentation,
+  delivery filter and acceptance check delegates to it or is
+  pinned to it by the parity matrix in
+  `tests/test_both_halves_label_classifier_20261224.py`. A copy
+  that restates the rule is a defect: copies banned the allowed
+  No (market-name word under, generic outcome No) and missed the
+  banned Yes (template spelling) before this entry.
+- Booking identity stays market name, specifier and outcome.
+  Template and display spellings canonicalise to one identity
+  (`canonical_market_identity`, booker `_canonical_market_name`),
+  so a reload naming either spelling verifies. Specifier and
+  outcome still match exactly; a different line or the Yes
+  outcome never verifies against a No booking.
+- Allowed in general is not a Tier 1 leg. Three Odds and 3.0
+  Odds Enhanced take Tier 1 full-time Over 1.5 legs only, with
+  goal-rich league priority inside that clean pool. A Both
+  Halves Under 1.5 - No leg in either slip is a definition
+  defect and comes out on rebuild, unless a Peter-approved
+  bridge exception is proven in this register. No such
+  exception is recorded here.

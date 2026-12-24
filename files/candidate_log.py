@@ -51,8 +51,16 @@ from datetime import date, timedelta
 
 try:
     from market_register import classify_market as _classify_market
+    from market_register import effective_market_name as _market_name
 except Exception:  # pragma: no cover
     _classify_market = None
+    _market_name = lambda market: str(
+        (market or {}).get("name") or "").strip()
+try:
+    from market_manifest import canonical_specifier as _canon_spec
+except Exception:  # pragma: no cover
+    def _canon_spec(specifier):
+        return str(specifier or "").strip()
 
 __all__ = ["enabled", "enumerate_offered", "build_rows", "validate_rows",
            "write_log", "prune_full_log", "load_run", "load_candidates",
@@ -96,16 +104,17 @@ def enumerate_offered(events):
         for m in ((ev.get("odds") or {}).get("markets") or []):
             if m.get("status") not in (0, None):
                 continue
-            _cls = (_classify_market(m.get("name") or "",
-                                     m.get("desc") or "")
+            _name = _market_name(m)
+            _cls = (_classify_market(_name, m.get("desc") or "")
                     if _classify_market else
                     {"family": None, "stage": None, "reason": None})
             for outcome, odds in (m.get("outcomes") or {}).items():
                 mp, method = _market_p(m, outcome, odds)
                 rows.append({
-                    "event_id": eid, "market": m.get("name"),
+                    "event_id": eid, "market": _name,
                     "market_id": str(m.get("id")) if m.get("id") is not None else None,
-                    "specifier": None, "outcome": outcome,
+                    "specifier": str(m.get("specifier") or "").strip(),
+                    "outcome": outcome,
                     "odds": odds, "market_p": mp,
                     "market_p_method": method,
                     "model_p": None, "family": None,
@@ -135,6 +144,10 @@ def _cand_key(eid, market, outcome):
     return (eid, market, outcome)
 
 
+def _exact_key(eid, market, specifier, outcome):
+    return (eid, market, _canon_spec(specifier), outcome)
+
+
 def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
     """Offered rows joined with priced candidates and the selection.
 
@@ -149,10 +162,15 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
     """
     rows = enumerate_offered(events)
     index = {}
+    loose_index = {}
     for r in rows:
-        index.setdefault(_cand_key(r["event_id"], r["market"],
-                                   r["outcome"]), []).append(r)
+        index.setdefault(_exact_key(r["event_id"], r["market"],
+                                    r.get("specifier"),
+                                    r["outcome"]), []).append(r)
+        loose_index.setdefault(_cand_key(r["event_id"], r["market"],
+                                         r["outcome"]), []).append(r)
     unmatched_cands = []
+    ambiguous_cands = []
     for c in candidates or []:
         # Batch shapes differ (13 Dec): batches 1-3 nest score{};
         # batch 4 wraps the full candidate in ref{}; batch 5 carries
@@ -168,11 +186,33 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         key = _cand_key(c.get("eid") or c.get("event_id"),
                         c.get("market_name") or c.get("market"),
                         c.get("outcome"))
+        exact = _exact_key(key[0], key[1], c.get("specifier"), key[2])
         target = None
-        for r in index.get(key, []):
-            if not r["priced"]:
-                target = r
-                break
+        join_reason = None
+        exact_rows = [r for r in index.get(exact, [])
+                      if not r["priced"]]
+        if exact_rows:
+            target = exact_rows[0]
+        else:
+            loose_rows = [r for r in loose_index.get(key, [])
+                          if not r["priced"]]
+            # Missing or empty specifier may join only when the
+            # offered identity is unambiguous. The same applies
+            # when the offered row itself carries no specifier and
+            # the candidate specifier was derived from its line.
+            # Crediting the first of several lines would falsely
+            # price a sibling line.
+            if len(loose_rows) == 1 and (
+                    not str(c.get("specifier") or "").strip()
+                    or not str(loose_rows[0].get("specifier")
+                               or "").strip()):
+                target = loose_rows[0]
+            elif not str(c.get("specifier") or "").strip() \
+                    and len(loose_rows) > 1:
+                join_reason = "ambiguous_missing_specifier"
+                ambiguous_cands.append(c)
+            else:
+                join_reason = "no_offered_exact_identity"
         score = c.get("score") or {}
         breakdown = score.get("breakdown") or c.get("score_breakdown") or {}
         model_p = c.get("not_lose", c.get("raw"))
@@ -182,7 +222,7 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
             model_p = model_p / 100.0
         raw_edge = c.get("raw_edge", c.get("edge"))
         fields = {
-            "specifier": c.get("specifier") or "",
+            "candidate_specifier": c.get("specifier") or "",
             "model_p": (round(float(model_p), 6)
                         if model_p is not None else None),
             "family": c.get("family"),
@@ -204,6 +244,8 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
                     {"family": None, "stage": None, "reason": None})
             rows.append(dict(
                 event_id=key[0], market=key[1], market_id=None,
+                specifier=c.get("specifier") or "",
+                join_reason=join_reason,
                 register_family=_cls["family"],
                 register_stage=_cls["stage"],
                 record_reason=(_cls["reason"]
@@ -219,17 +261,26 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
             target.update(fields)
     selected_keys = set()
     for v in verdicts or []:
-        if v.get("verdict") == "SELECTION":
-            selected_keys.add(_cand_key(v.get("eventId"),
-                                        v.get("market"),
-                                        v.get("outcome")))
+        if isinstance(v, dict) and v.get("verdict") == "SELECTION":
+            selected_keys.add(_exact_key(
+                v.get("eventId"),
+                v.get("market_name") or v.get("market"),
+                v.get("specifier"), v.get("outcome")))
     for r in rows:
         r.setdefault("story_candidate", False)
-        if _cand_key(r["event_id"], r["market"], r["outcome"]) \
-                in selected_keys and r["offered"]:
-            r["selected"] = True
-            selected_keys.discard(
-                _cand_key(r["event_id"], r["market"], r["outcome"]))
+    for key in list(selected_keys):
+        exact_rows = [r for r in rows if r["offered"] and _exact_key(
+            r["event_id"], r["market"], r.get("specifier"),
+            r["outcome"]) == key]
+        if not exact_rows:
+            loose_rows = [r for r in rows if r["offered"]
+                          and _cand_key(r["event_id"], r["market"],
+                                        r["outcome"])
+                          == (key[0], key[1], key[3])]
+            exact_rows = loose_rows if len(loose_rows) == 1 else []
+        if exact_rows:
+            exact_rows[0]["selected"] = True
+            selected_keys.discard(key)
     # Story candidate log complete (15 Dec 2026 audit Phase 1):
     # batch snapshots miss story candidates (the story pick is
     # usually not its family's best line), so the selected row and
@@ -237,12 +288,18 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
     # are the verdict's own fields, never invented; a story pick
     # with no offered row is appended offered=False so validation
     # names it instead of silently dropping it.
-    def _find(key):
-        for r in rows:
-            if _cand_key(r["event_id"], r["market"],
-                         r["outcome"]) == key:
-                return r
-        return None
+    def _find(eid, market, specifier, outcome):
+        exact = [r for r in rows if _exact_key(
+            r["event_id"], r["market"], r.get("specifier"),
+            r["outcome"]) == _exact_key(eid, market, specifier,
+                                        outcome)]
+        if exact:
+            return exact[0]
+        loose = [r for r in rows
+                 if _cand_key(r["event_id"], r["market"],
+                              r["outcome"])
+                 == _cand_key(eid, market, outcome)]
+        return loose[0] if len(loose) == 1 else None
 
     def _prob(v, *keys):
         for k in keys:
@@ -255,8 +312,8 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
             continue
         eid = v.get("eventId")
-        sel_row = _find(_cand_key(eid, v.get("market"),
-                                  v.get("outcome")))
+        sel_row = _find(eid, v.get("market_name") or v.get("market"),
+                        v.get("specifier"), v.get("outcome"))
         if sel_row is None:
             sel_row = dict(
                 event_id=eid, market=v.get("market"), market_id=None,
@@ -280,8 +337,9 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
             sel_row["priced"] = True
         sp = v.get("story_pick") or {}
         if isinstance(sp, dict) and sp.get("market"):
-            story_row = _find(_cand_key(eid, sp.get("market"),
-                                        sp.get("outcome")))
+            story_row = _find(
+                eid, sp.get("market_name") or sp.get("market"),
+                sp.get("specifier"), sp.get("outcome"))
             if story_row is None:
                 story_row = dict(
                     event_id=eid, market=sp.get("market"),
@@ -359,6 +417,7 @@ def build_rows(events, candidates, verdicts, run_date=None, used_at=None):
         learning = {"status": "not_available",
                     "error": type(exc).__name__}
     return rows, {"unmatched_candidates": len(unmatched_cands),
+                  "ambiguous_candidates": len(ambiguous_cands),
                   "unmatched_selections": len(selected_keys),
                   "odds_age": odds_age,
                   "learning_integrity": learning}
@@ -411,15 +470,18 @@ def validate_rows(rows, events, verdicts=None):
 
 
 def _row_banned(r):
-    outcome = str(r.get("outcome") or "").strip().lower()
-    if outcome.startswith("under") or outcome == "no":
-        return True
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy banned every outcome No, including the
+    # allowed Both Halves Under 1.5 - No (Peter, 24 Dec 2026).
     try:
-        from market_register import is_gg_no
-        return is_gg_no(r.get("market"), r.get("outcome"),
-                        r.get("family"))
+        from market_register import is_under_direction as _shared
+        return _shared(r.get("market") or r.get("market_name"),
+                       r.get("outcome"),
+                       r.get("register_family") or r.get("family")
+                       or r.get("market_family"))
     except Exception:
-        return False
+        outcome = str(r.get("outcome") or "").strip().lower()
+        return outcome.startswith("under")
 
 
 def summarise(rows, extra=None):

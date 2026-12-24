@@ -40,10 +40,12 @@ import hashlib
 import json
 
 try:
-    from market_register import classify_market, is_gg_no
+    from market_register import (classify_market, effective_market_name,
+                                 is_under_direction)
 except Exception:  # fail closed, never read as full coverage
     classify_market = None
-    is_gg_no = None
+    effective_market_name = lambda market: ""
+    is_under_direction = None
 
 __all__ = [
     "DISPOSITIONS", "build_manifest", "validate_manifest",
@@ -76,11 +78,35 @@ _LEG_MARKET_ALIASES = {
 
 
 def _banned(name, outcome, family):
-    o = (outcome or "").strip().lower()
-    if o.startswith("under"):
-        return True
-    return bool(is_gg_no is not None
-                and is_gg_no(name, outcome, family))
+    """Shared banned-direction truth.
+
+    Both Halves Under 1.5 outcome Yes is banned. Outcome No is
+    lawful. GG-No and Under outcomes are banned. One classifier
+    owns this rule so manifest, Arbiter and acceptance cannot drift.
+    """
+    return bool(is_under_direction is not None
+                and is_under_direction(name, outcome, family))
+
+
+def canonical_specifier(specifier):
+    """Canonical numeric specifier for exact identity matching.
+
+    total=1.0 and total=1 are the same line. hcp=-1.0 and hcp=-1
+    are the same line. Colon handicap forms stay distinct because
+    they are three-way markets with different settlement.
+    """
+    spec = str(specifier or "").strip()
+    if "=" not in spec:
+        return spec
+    key, value = spec.split("=", 1)
+    try:
+        # float("-0") renders "-0"; the book writes hcp=0 for level
+        # ball, so negative zero must canonicalise to plain zero or
+        # the Away (0) leg never matches its offered identity.
+        return "%s=%g" % (key.strip(), float(value) + 0.0
+                          if float(value) else 0.0)
+    except (TypeError, ValueError):
+        return spec
 
 
 def _leg_keys(legs):
@@ -88,26 +114,24 @@ def _leg_keys(legs):
     for leg in legs or []:
         if not isinstance(leg, dict):
             continue
-        market = (leg.get("market") or "").strip()
-        spec = (leg.get("specifier") or "").strip()
+        market = (leg.get("market_name") or leg.get("market")
+                  or "").strip()
+        spec = canonical_specifier(leg.get("specifier"))
         outcome = (leg.get("outcome") or "").strip()
-        if not outcome:
+        if not market or not outcome:
             continue
         for name in _LEG_MARKET_ALIASES.get(market, (market,)):
             keys.add((name, spec, outcome))
-            # A leg specifier is derived from its line and may not
-            # byte-match the raw specifier; name plus outcome still
-            # identifies the priced offer for disposition purposes.
-            keys.add((name, None, outcome))
     return keys
 
 
-def _row(event, market, cls, outcome, disposition, reason, odds=None):
+def _row(event, market, cls, outcome, disposition, reason, odds=None,
+         banned_direction=False):
     cls = cls or {"family": "unmapped", "stage": "record_only",
                   "reason": "unclassified"}
     return {
         "eventId": (event or {}).get("eventId"),
-        "market": (market.get("name") or "").strip(),
+        "market": effective_market_name(market),
         "desc": market.get("desc") or "",
         "specifier": market.get("specifier") or "",
         "outcome": outcome,
@@ -115,6 +139,7 @@ def _row(event, market, cls, outcome, disposition, reason, odds=None):
         "status": market.get("status"),
         "family": cls["family"],
         "stage": cls["stage"],
+        "banned_direction": bool(banned_direction),
         "disposition": disposition,
         "reason": reason,
     }
@@ -142,7 +167,7 @@ def build_manifest(event, priced_legs=None, evaluated_legs=None):
                              "market_row_not_object"))
             raw_outcomes += 1
             continue
-        name = (m.get("name") or "").strip()
+        name = effective_market_name(m)
         spec = m.get("specifier") or ""
         if isinstance(spec, str):
             spec = spec.strip()
@@ -160,7 +185,7 @@ def build_manifest(event, priced_legs=None, evaluated_legs=None):
         for outcome, odds in outcomes.items():
             raw_outcomes += 1
             outcome = str(outcome).strip()
-            key = (name, spec, outcome)
+            key = (name, canonical_specifier(spec), outcome)
             if key in seen:
                 rows.append(_row(event, m, cls, outcome,
                                  "duplicate_offer",
@@ -169,8 +194,8 @@ def build_manifest(event, priced_legs=None, evaluated_legs=None):
                 continue
             seen[key] = len(rows)
             status = m.get("status")
-            in_priced = key in priced or (name, None, outcome) in priced
-            in_eval = key in evaluated or (name, None, outcome) in evaluated
+            in_priced = key in priced
+            in_eval = key in evaluated
             if status not in (0, None):
                 disp, reason = "invalid_offer", "bad_status_%s" % status
             elif (isinstance(odds, bool)
@@ -179,8 +204,14 @@ def build_manifest(event, priced_legs=None, evaluated_legs=None):
             elif cls["family"] == "unmapped":
                 disp, reason = "market_unmodeled", "new_family_unmapped"
             elif _banned(name, outcome, cls["family"]):
-                disp, reason = ("banned_direction",
-                                "never_under_gg_no")
+                disp = "banned_direction"
+                reason = "never_under_gg_no"
+                if cls["stage"] == "record_only":
+                    reason += "; record-only family %s: %s" % (
+                        cls["family"], cls["reason"])
+                elif cls["stage"] == "shadow":
+                    reason += "; shadow family %s: %s" % (
+                        cls["family"], cls["reason"])
             elif in_priced or in_eval:
                 if cls["stage"] == "record_only":
                     disp, reason = ("record_only",
@@ -199,8 +230,10 @@ def build_manifest(event, priced_legs=None, evaluated_legs=None):
                 disp, reason = ("market_unmodeled",
                                 "no_pricing_arm_for_%s_%s"
                                 % (cls["family"], cls["stage"]))
-            rows.append(_row(event, m, cls, outcome, disp, reason,
-                             odds=odds))
+            rows.append(_row(
+                event, m, cls, outcome, disp, reason, odds=odds,
+                banned_direction=_banned(name, outcome,
+                                         cls["family"])))
     counts = {d: 0 for d in DISPOSITIONS}
     for r in rows:
         counts[r["disposition"]] += 1
@@ -229,10 +262,13 @@ def validate_manifest(manifest):
         if disp != "priced_selectable" and not r.get("reason"):
             problems.append("row %s/%s disposition %s has no reason"
                             % (r.get("market"), r.get("outcome"), disp))
-        if r.get("family") == "unmapped" and disp != "market_unmodeled":
+        if r.get("family") == "unmapped" and disp not in (
+                "market_unmodeled", "invalid_offer",
+                "duplicate_offer"):
             problems.append(
                 "unmapped market %r disposition %s, must be "
-                "market_unmodeled" % (r.get("market"), disp))
+                "market_unmodeled when active and usable"
+                % (r.get("market"), disp))
         if disp == "banned_direction" and not _banned(
                 r.get("market"), r.get("outcome"), r.get("family")):
             problems.append(
@@ -313,7 +349,39 @@ def _grid_sum(grid, pred):
     return total
 
 
-def price_grid_market(grid, family, outcome, line=None):
+def _goal_count_probability(grid, family, outcome, market_name,
+                            h1_share):
+    """Exact-count probability from the shared selector grid helpers.
+
+    Scope comes from the market name: period and side. A half scope
+    with no first-half share supplied returns None, because pricing
+    a half count from the full-time grid would be a wrong price
+    wearing a right label. No market name means the plain full-time
+    total scope the older callers priced.
+    """
+    try:
+        from selector_grid import (goal_count_distribution,
+                                   goal_count_outcome_probability,
+                                   goal_count_scope)
+    except Exception:
+        return None
+    name = market_name or {
+        "exact_goals": "Exact Goals",
+        "goal_bounds": "Goal Bounds",
+        "excluded_number_of_goals": "Excluded Goals",
+        "odd_even": "Odd/Even",
+    }.get(family, "")
+    scope = goal_count_scope(name)
+    if scope is None:
+        return None
+    if scope[0] != "ft" and h1_share is None:
+        return None
+    dist = goal_count_distribution(grid, name, h1_share=h1_share)
+    return goal_count_outcome_probability(dist, family, outcome)
+
+
+def price_grid_market(grid, family, outcome, line=None,
+                      market_name=None, h1_share=None):
     """Price one outcome from one score grid by predicate.
 
     Returns a settlement vector, or None when this family has no grid
@@ -378,37 +446,11 @@ def price_grid_market(grid, family, outcome, line=None):
                         and h + a != line)
         push = _grid_sum(grid, lambda h, a: h + a == line)
         return settlement_vector(win, p_push=push)
-    if family in ("exact_goals", "goal_bounds"):
-        label = o.split()[0] if o.split() else ""
-        try:
-            if "-" in label:
-                lo_s, hi_s = label.split("-", 1)
-                lo, hi = int(lo_s), int(hi_s)
-                return settlement_vector(_grid_sum(
-                    grid, lambda h, a: lo <= h + a <= hi))
-            k = int(label.rstrip("+"))
-        except ValueError:
-            return None
-        if label.endswith("+"):
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: h + a >= k))
-        return settlement_vector(
-            _grid_sum(grid, lambda h, a: h + a == k))
-    if family == "excluded_number_of_goals":
-        try:
-            k = int(o.split()[0].rstrip("+"))
-        except (ValueError, IndexError):
-            return None
-        return settlement_vector(
-            _grid_sum(grid, lambda h, a: h + a != k))
-    if family == "odd_even":
-        if o == "odd":
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: (h + a) % 2 == 1))
-        if o == "even":
-            return settlement_vector(
-                _grid_sum(grid, lambda h, a: (h + a) % 2 == 0))
-        return None
+    if family in ("exact_goals", "goal_bounds",
+                  "excluded_number_of_goals", "odd_even"):
+        p_win = _goal_count_probability(
+            grid, family, outcome, market_name, h1_share)
+        return settlement_vector(p_win) if p_win is not None else None
     if family == "winning_margin":
         try:
             k = int(o.split()[-1].rstrip("+"))
