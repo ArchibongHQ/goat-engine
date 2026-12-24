@@ -227,20 +227,57 @@ class PlumbingTest(unittest.TestCase):
                      "fetch_xg_fallback"):
             self.assertIsNotNone(gam.oracle_tool(name))
 
-    def test_proxy_shape_never_prints_credentials(self):
-        import os
-        old = os.environ.get("GOAT_AIMODE_PROXY")
-        os.environ["GOAT_AIMODE_PROXY"] = \
-            "http://user:secret@proxy.example:3128"
+    def test_askers_are_imported_oracle_classes_verbatim(self):
+        core = gam.oracle_tool("fetch_injuries_aimode")
+        stats = gam.oracle_tool("fetch_stats_aimode")
+        shared = gam.oracle_asker("shared")
+        stats_asker = gam.oracle_asker("stats", timeout_s=45)
+        self.assertIs(type(shared), core.LiveAsker)
+        self.assertIs(type(stats_asker), stats.StatsAsker)
+        self.assertTrue(issubclass(stats.StatsAsker, core.LiveAsker))
+
+    def test_no_mirrored_browser_layer_remains(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  "google_ai_mode.py").read_text()
+        for forbidden in ("class SerialAsker", "proxy_from_env",
+                          "find_chromium", "egress_ca_spki_pin",
+                          "executable_path", "ignore-certificate",
+                          "127.0.0.1:18080", "new_context(",
+                          "chromium.launch("):
+            self.assertNotIn(forbidden, source)
+        for required in ('fetch_injuries_aimode").LiveAsker',
+                         'fetch_stats_aimode").StatsAsker',
+                         "fetch_xg_fallback_table("):
+            self.assertIn(required, source)
+
+    def test_xg_live_invokes_oracle_table_directly_serial(self):
+        xg_tool = gam.oracle_tool("fetch_xg_fallback")
+        calls = []
+
+        async def fake_table(teams, max_workers=None, wait_ms=4000):
+            calls.append((list(teams), max_workers, wait_ms))
+            return {"alpha fc": {"xgf": 1.4, "xga": 1.1, "n": None,
+                                 "div": "", "src": "google_ai",
+                                 "fetched_at": DATE}}
+
+        original = xg_tool.fetch_xg_fallback_table
+        xg_tool.fetch_xg_fallback_table = fake_table
         try:
-            proxy = gam.proxy_from_env()
+            with tempfile.TemporaryDirectory() as tmp:
+                cache = Path(tmp) / "ai_mode_xg.json"
+                structured = {"arsenal": {"xgf": 2.1, "xga": 0.9,
+                                          "src": "fotmob"}}
+                stats = gam.collect_xg(
+                    ["Arsenal", "Alpha FC"], structured, cache, None,
+                    sleep_s=0, live=True)
         finally:
-            if old is None:
-                del os.environ["GOAT_AIMODE_PROXY"]
-            else:
-                os.environ["GOAT_AIMODE_PROXY"] = old
-        self.assertEqual(proxy["server"], "http://proxy.example:3128")
-        self.assertEqual(proxy["username"], "user")
+            xg_tool.fetch_xg_fallback_table = original
+        self.assertEqual(calls, [(["Alpha FC"], 1, 4000)])
+        self.assertEqual(stats["queried"], 1)
+        self.assertEqual(stats["matched"], 1)
+        self.assertEqual(stats["merged"]["arsenal"]["src"], "fotmob")
+        self.assertEqual(stats["merged"]["alpha fc"]["confidence"],
+                         "low")
 
 
 if __name__ == "__main__":

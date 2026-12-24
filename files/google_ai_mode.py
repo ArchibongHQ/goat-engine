@@ -38,11 +38,40 @@ machine differs from the HP machine:
 - Durable caches live under the run folder google_ai_mode tree, not
   the repo .tmp tree, so a run keeps its evidence and a kill keeps
   progress.
-- The browser launches the existing Chromium build on this machine
-  through Playwright from the durable workspace venv, with the VM
-  egress proxy taken from the environment. Serial, one page at a
-  time, always. A captcha or unusual traffic page stops the run and
-  is named plainly. Nothing is bypassed.
+- The browser layer is Oracle code invoked directly, never mirrored:
+  fetch_injuries_aimode.LiveAsker for referee and injuries,
+  fetch_stats_aimode.StatsAsker for stats, and
+  fetch_xg_fallback.fetch_xg_fallback_table for residual xG. Each
+  launches headless Chromium with scrape_google_ai._launch_args(),
+  the copied Windows user agent, viewport, locale, webdriver mask
+  and direct udm=50 navigation. No proxy argument, no executable
+  path, no certificate pin, no persistent profile. Peter ruling
+  24 Dec 2026: wired verbatim as Oracle wired it. If this VM
+  network cannot reach Google that way, the failure is named
+  plainly; environment plumbing is not silently added back.
+
+Deviation table, Oracle line against GOAT line, reason each:
+  Oracle LiveAsker._start launch(headless, _launch_args) |
+  GOAT identical imported call | none, verbatim.
+  Oracle StatsAsker(core.LiveAsker) settle loader |
+  GOAT identical imported class | none, verbatim.
+  Oracle fetch_xg_fallback_table swarm cap concurrency |
+  GOAT max_workers=1 | one browser page at a time budget rule;
+  same Oracle function, serial cap only.
+  Oracle caches under repo .tmp trees |
+  GOAT caches under run folder google_ai_mode tree |
+  durable run evidence, kill keeps progress.
+  Oracle atomic_io present in Oracle repo |
+  GOAT sys.modules shim same function | absent from import.
+  Oracle remerge_sidecar_gaps present |
+  GOAT stats_block_from_cache plumbing | absent from import.
+  Oracle sidecar events input shape |
+  GOAT sidecar_shape adapts GOAT events | input plumbing only.
+  Oracle separate tool budgets |
+  GOAT shared cap shrinks later tiers | one live pass budget.
+  Oracle system Playwright install |
+  GOAT durable workspace venv interpreter | package absent here;
+  Playwright own Chromium discovery, no executable path.
 
 Merge order is a rule, not a preference: structured FotMob,
 Sofascore, Understat and FBref records first, AI Mode residual
@@ -55,7 +84,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
-import glob
 import json
 import os
 import random
@@ -144,187 +172,32 @@ def cache_root(run_dir) -> Path:
 
 # ---------------------------------------------------------------- browser
 
-def find_chromium() -> Optional[str]:
-    """Existing Chromium build: env override, then Playwright cache."""
-    env = os.environ.get("GOAT_CHROMIUM_PATH")
-    if env and Path(env).exists():
-        return env
-    patterns = [
-        str(Path.home() / ".cache" / "ms-playwright" /
-            "chromium-*" / "chrome-linux64" / "chrome"),
-        str(Path.home() / ".cache" / "ms-playwright" /
-            "chromium_headless_shell-*" / "chrome-linux" / "headless_shell"),
-    ]
-    for pattern in patterns:
-        hits = sorted(glob.glob(pattern), reverse=True)
-        if hits:
-            return hits[0]
-    return None
+def oracle_asker(kind: str, timeout_s: float = DEFAULT_TIMEOUT_S):
+    """Return the imported Oracle asker for one tier, unmodified.
 
-
-def egress_ca_spki_pin() -> Optional[str]:
-    """SPKI pin of the VM egress CA, when that CA file exists.
-
-    This VM reaches the web through a TLS inspecting egress proxy.
-    Chromium does not trust its CA, so the tunnel fails before any
-    page loads. Pinning that one CA public key is the narrow fix
-    the local browser helper already uses. It is not a blanket
-    certificate bypass. On a machine without the file, such as the
-    HP installation, this returns None and nothing changes.
+    kind shared: fetch_injuries_aimode.LiveAsker, the referee and
+    injuries browser. kind stats: fetch_stats_aimode.StatsAsker,
+    LiveAsker with the settle-wait loader. The caller starts, asks
+    and closes it. GOAT adds no launch argument, proxy, executable
+    path, certificate pin or profile. Verbatim means verbatim.
     """
-    ca = Path(os.environ.get(
-        "GOAT_EGRESS_CA", "/run/hatch/egress-tls/hatch-egress-ca.pem"))
-    if not ca.exists():
-        return None
+    if kind == "stats":
+        return oracle_tool("fetch_stats_aimode").StatsAsker(timeout_s)
+    if kind == "shared":
+        return oracle_tool("fetch_injuries_aimode").LiveAsker()
+    raise ValueError("unknown asker kind %r" % (kind,))
+
+
+def start_asker(kind: str, timeout_s: float = DEFAULT_TIMEOUT_S):
+    """Start one Oracle asker, naming the venv when Playwright absent."""
+    asker = oracle_asker(kind, timeout_s)
     try:
-        import base64
-        import hashlib
-        import subprocess
-        pub = subprocess.run(
-            ["openssl", "x509", "-in", str(ca), "-pubkey", "-noout"],
-            capture_output=True, timeout=10, check=True).stdout
-        der = subprocess.run(
-            ["openssl", "pkey", "-pubin", "-outform", "der"],
-            input=pub, capture_output=True, timeout=10,
-            check=True).stdout
-        return base64.b64encode(hashlib.sha256(der).digest()).decode()
-    except Exception:
-        return None
-
-
-def proxy_from_env() -> Optional[dict]:
-    """VM egress proxy from the environment, Playwright proxy shape.
-
-    Credentials stay in the environment and in the browser launch
-    call only. They are never printed, logged or written to cache.
-    The local relay on 127.0.0.1:18080 is preferred when it answers,
-    because it holds the upstream proxy credentials itself and
-    Chromium then needs no proxy password. GOAT_AIMODE_PROXY wins
-    over both.
-    """
-    override = os.environ.get("GOAT_AIMODE_PROXY")
-    if override:
-        raw = override
-    else:
-        import socket
-        try:
-            with socket.create_connection(("127.0.0.1", 18080),
-                                          timeout=0.3):
-                return {"server": "http://127.0.0.1:18080"}
-        except OSError:
-            pass
-        raw = (os.environ.get("https_proxy")
-               or os.environ.get("HTTPS_PROXY")
-               or os.environ.get("http_proxy")
-               or os.environ.get("HTTP_PROXY"))
-    if not raw:
-        return None
-    parts = urllib.parse.urlsplit(raw)
-    if not parts.hostname:
-        return None
-    proxy = {"server": "%s://%s:%s" % (parts.scheme or "http",
-                                       parts.hostname, parts.port or 3128)}
-    if parts.username:
-        proxy["username"] = urllib.parse.unquote(parts.username)
-    if parts.password:
-        proxy["password"] = urllib.parse.unquote(parts.password)
-    return proxy
-
-
-class SerialAsker:
-    """One headless Chromium, one context, one page at a time.
-
-    Mirrors Oracle LiveAsker and StatsAsker: same launch args, user
-    agent, viewport, locale, webdriver mask and consent dismiss from
-    the copied scrape_google_ai. GOAT plumbing adds the existing
-    Chromium executable and the environment egress proxy, because
-    this VM reaches the web only through that proxy.
-    """
-
-    def __init__(self, timeout_s: float = DEFAULT_TIMEOUT_S,
-                 wait_ms: int = 4000, settle: bool = True):
-        self.timeout_s = timeout_s
-        self.wait_ms = wait_ms
-        self.settle = settle
-        self._loop = asyncio.new_event_loop()
-        self._pw = self._browser = self._ctx = None
-        self._sgai = None
-        self.queries = 0
-
-    def start(self) -> None:
-        sgai = oracle_tool("scrape_google_ai")
-        try:
-            from playwright.async_api import async_playwright  # noqa: F401
-        except ImportError as exc:
-            raise RuntimeError(
-                "playwright python package missing in this interpreter; "
-                "run with %s" % VENV_PYTHON) from exc
-        self._sgai = sgai
-        self._loop.run_until_complete(self._start())
-
-    async def _start(self) -> None:
-        from playwright.async_api import async_playwright
-        sgai = self._sgai
-        self._pw = await async_playwright().start()
-        launch_args = list(sgai._launch_args())
-        pin = egress_ca_spki_pin()
-        if pin:
-            launch_args.append(
-                "--ignore-certificate-errors-spki-list=" + pin)
-        launch = {"headless": True, "args": launch_args}
-        exe = find_chromium()
-        if exe:
-            launch["executable_path"] = exe
-        proxy = proxy_from_env()
-        if proxy:
-            launch["proxy"] = proxy
-        self._browser = await self._pw.chromium.launch(**launch)
-        self._ctx = await self._browser.new_context(
-            user_agent=sgai._CHROME_UA,
-            viewport={"width": 1280, "height": 900},
-            locale="en-GB",
-            extra_http_headers={"Accept-Language": "en-GB,en;q=0.9"},
-        )
-        await self._ctx.add_init_script(
-            "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})")
-
-    def ask(self, query: str) -> Optional[str]:
-        """One AI Mode query. Returns page text, empty, or None.
-
-        A captcha page text is returned as-is so callers apply the
-        Oracle blocked-page stop. It is never bypassed here.
-        """
-        url = self._sgai._GOOGLE_AI_MODE.format(
-            q=urllib.parse.quote_plus(query))
-        self.queries += 1
-        try:
-            if self.settle:
-                stats = oracle_tool("fetch_stats_aimode")
-                return self._loop.run_until_complete(asyncio.wait_for(
-                    stats._scrape_stable(self._ctx, url, self.timeout_s),
-                    self.timeout_s + 15))
-            res = self._loop.run_until_complete(
-                self._sgai._scrape_url(self._ctx, url, self.wait_ms))
-            return (res or {}).get("text") or ""
-        except Exception as exc:  # one bad page never kills the run
-            print("[google-ai-mode] WARN: query failed: %s: %s"
-                  % (type(exc).__name__, exc), file=sys.stderr)
-            return None
-
-    def close(self) -> None:
-        async def _close():
-            if self._browser:
-                await self._browser.close()
-            if self._pw:
-                await self._pw.stop()
-        try:
-            self._loop.run_until_complete(_close())
-        except Exception:
-            pass
-        try:
-            self._loop.close()
-        except Exception:
-            pass
+        asker.start()
+    except Exception as exc:
+        raise RuntimeError(
+            "%s asker cannot start (%s: %s); run with %s"
+            % (kind, type(exc).__name__, exc, VENV_PYTHON)) from exc
+    return asker
 
 
 # ------------------------------------------------------------------- xG
@@ -362,12 +235,16 @@ def collect_xg(teams, structured_table, cache_path: Path,
                budget_s: float = DEFAULT_BUDGET_S,
                sleep_s: float = DEFAULT_SLEEP_S,
                sleep: Callable[[float], None] = time.sleep,
-               clock: Callable[[], float] = time.monotonic) -> dict:
+               clock: Callable[[], float] = time.monotonic,
+               live: bool = False) -> dict:
     """Residual xG through AI Mode prose, Oracle parser, cache kept.
 
     Prior cache records are preserved: a run that matches nothing is
     a failed run, not a deletion signal. Captcha stops the run.
-    ask=None is offline and returns the preserved cache only.
+    ask=None with live=False is offline, preserved cache only.
+    live=True invokes imported fetch_xg_fallback_table directly,
+    verbatim Oracle browser code, serial cap max_workers=1.
+    An injected ask is a test seam only, never production wiring.
     """
     xg_tool = oracle_tool("fetch_xg_fallback")
     core = oracle_tool("fetch_injuries_aimode")
@@ -387,6 +264,34 @@ def collect_xg(teams, structured_table, cache_path: Path,
              "matched": 0, "over_cap": 0, "blocked": False,
              "deadline": False, "offline": ask is None}
     deadline = clock() + budget_s
+    if live and ask is None and todo:
+        capped = todo[:max(0, max_queries)]
+        stats["over_cap"] += len(todo) - len(capped)
+        stats["offline"] = False
+        if capped and clock() < deadline:
+            stats["queried"] = len(capped)
+            fetched = asyncio.run(xg_tool.fetch_xg_fallback_table(
+                capped, max_workers=1, wait_ms=4000))
+            for key, rec in (fetched or {}).items():
+                if funnel.find_record(table, key) is not None:
+                    continue
+                row = dict(rec)
+                row.setdefault("src", SOURCE_XG)
+                row["confidence"] = CONFIDENCE
+                row["penalty_points"] = XG_PENALTY_POINTS
+                row["label"] = ("google_ai low confidence estimate, "
+                                "not measured xG")
+                table[key] = row
+                stats["matched"] += 1
+            if fetched:
+                write_json_atomic(cache_path, table)
+        elif capped:
+            stats["deadline"] = True
+            stats["over_cap"] += len(capped)
+            stats["queried"] = 0
+        stats["table"] = table
+        stats["merged"] = merge_xg_tables(structured_table, table)
+        return stats
     empty_streak = 0
     for team in todo:
         if ask is None:
@@ -752,89 +657,93 @@ def main(argv=None) -> int:
     structured = (load_json(Path(args.structured_xg), {})
                   if args.structured_xg else {})
 
-    asker = None
-    ask = None
-    browser_error = None
-    if not args.offline:
-        asker = SerialAsker(timeout_s=args.timeout_s)
-        try:
-            asker.start()
-            ask = asker.ask
-        except Exception as exc:
-            browser_error = "%s: %s" % (type(exc).__name__, exc)
-            print("[google-ai-mode] WARN: cannot start browser (%s). "
-                  "Cache only." % browser_error, file=sys.stderr)
-            asker, ask = None, None
-
     summary = {"date": args.date, "source": SOURCE_SHARED,
                "confidence": CONFIDENCE, "generatedAt": utc_now_iso(),
-               "browser_error": browser_error}
+               "browser_error": None,
+               "browser": "oracle verbatim LiveAsker, StatsAsker and "
+                          "fetch_xg_fallback_table, no proxy, no "
+                          "executable path, no certificate pin"}
     blocked = False
-    try:
-        # Shared budget: one live pass, serial, caps honoured across
-        # tiers by shrinking each later tier cap by queries spent.
-        spent = [0]
+    spent = [0]
+    shared = stats_result = xg_stats = None
 
-        def budgeted_ask(query):
+    def counted(ask):
+        def wrapper(query):
             spent[0] += 1
-            return ask(query) if ask else None
+            return ask(query)
+        return wrapper
 
-        live_ask = budgeted_ask if ask else None
-        if args.mode in ("all", "referee-injuries") and events:
+    def tier_ask(kind):
+        """Start the verbatim Oracle asker for one tier, or offline."""
+        if args.offline:
+            return None, None
+        try:
+            asker = start_asker(kind, args.timeout_s)
+            return asker, counted(asker.ask)
+        except Exception as exc:
+            summary["browser_error"] = "%s: %s" % (
+                type(exc).__name__, exc)
+            print("[google-ai-mode] WARN: cannot start %s asker (%s). "
+                  "Cache only." % (kind, summary["browser_error"]),
+                  file=sys.stderr)
+            return None, None
+
+    if args.mode in ("all", "referee-injuries") and events:
+        asker, live_ask = tier_ask("shared")
+        try:
             shared = collect_referee_injuries(
                 events, args.date, run_dir, live_ask,
                 max_queries=args.max_queries, budget_s=args.budget_s,
                 sleep_s=args.sleep_s)
-            summary["referee_injuries"] = {
-                k: shared[k] for k in
-                ("fixtures", "collect", "referee_found",
-                 "referee_merged", "blocked")}
-            blocked = blocked or shared["blocked"]
-        else:
-            shared = None
-        remaining = max(0, args.max_queries - spent[0])
-        if args.mode in ("all", "stats") and events and not blocked:
+        finally:
+            if asker:
+                asker.close()
+        summary["referee_injuries"] = {
+            k: shared[k] for k in
+            ("fixtures", "collect", "referee_found",
+             "referee_merged", "blocked")}
+        blocked = blocked or shared["blocked"]
+    remaining = max(0, args.max_queries - spent[0])
+    if args.mode in ("all", "stats") and events and not blocked:
+        asker, live_ask = tier_ask("stats") if remaining else (None, None)
+        try:
             stats_result = collect_stats(
-                events, args.date, run_dir,
-                live_ask if remaining else None,
+                events, args.date, run_dir, live_ask,
                 max_queries=remaining, budget_s=args.budget_s,
                 timeout_s=args.timeout_s, sleep_s=args.sleep_s)
-            applied = apply_stats_cache(events, args.date, run_dir)
-            events = applied["events"]
-            summary["stats"] = {k: v for k, v in stats_result.items()
-                                if k != "gap_fixtures"}
-            summary["stats"]["gap_fixtures"] = len(
-                stats_result.get("gap_fixtures") or [])
-            summary["stats_applied"] = {
-                k: applied[k] for k in
-                ("filled", "insufficient", "already_covered")}
-            blocked = blocked or bool(stats_result.get("blocked"))
-            write_json_atomic(run_dir / "events_aimode.json", events)
-        else:
-            stats_result = None
-        remaining = max(0, args.max_queries - spent[0])
-        if args.mode in ("all", "xg") and events and not blocked:
-            xg_stats = collect_xg(
-                _teams_from_events(events), structured,
-                cache_root(run_dir) / "xg" / "ai_mode_xg.json",
-                live_ask if remaining else None,
-                max_queries=remaining, budget_s=args.budget_s,
-                sleep_s=args.sleep_s)
-            summary["xg"] = {k: v for k, v in xg_stats.items()
-                             if k not in ("table", "merged")}
-            write_json_atomic(cache_root(run_dir) / "xg" /
-                              "team_xg_table_merged.json",
-                              xg_stats["merged"])
-            blocked = blocked or bool(xg_stats.get("blocked"))
-        else:
-            xg_stats = None
-        summary["queries_spent"] = spent[0]
-        summary["blocked"] = blocked
-        summary["census"] = census_fields(events, xg_stats, shared,
-                                          stats_result)
-    finally:
-        if asker:
-            asker.close()
+        finally:
+            if asker:
+                asker.close()
+        applied = apply_stats_cache(events, args.date, run_dir)
+        events = applied["events"]
+        summary["stats"] = {k: v for k, v in stats_result.items()
+                            if k != "gap_fixtures"}
+        summary["stats"]["gap_fixtures"] = len(
+            stats_result.get("gap_fixtures") or [])
+        summary["stats_applied"] = {
+            k: applied[k] for k in
+            ("filled", "insufficient", "already_covered")}
+        blocked = blocked or bool(stats_result.get("blocked"))
+        write_json_atomic(run_dir / "events_aimode.json", events)
+    remaining = max(0, args.max_queries - spent[0])
+    if args.mode in ("all", "xg") and events and not blocked:
+        xg_stats = collect_xg(
+            _teams_from_events(events), structured,
+            cache_root(run_dir) / "xg" / "ai_mode_xg.json", None,
+            max_queries=remaining, budget_s=args.budget_s,
+            sleep_s=args.sleep_s,
+            live=bool(not args.offline and remaining))
+        spent[0] += xg_stats.get("queried", 0)
+        summary["xg"] = {k: v for k, v in xg_stats.items()
+                         if k not in ("table", "merged")}
+        write_json_atomic(cache_root(run_dir) / "xg" /
+                          "team_xg_table_merged.json",
+                          xg_stats["merged"])
+        blocked = blocked or bool(xg_stats.get("blocked"))
+    summary["queries_spent"] = spent[0]
+    summary["blocked"] = blocked
+    summary["census"] = census_fields(events, xg_stats, shared,
+                                      stats_result)
     write_json_atomic(run_dir / "google_ai_mode.json", summary)
     print("[google-ai-mode] %s mode=%s queries=%d blocked=%s -> %s"
           % (args.date, args.mode, summary.get("queries_spent", 0),
@@ -843,7 +752,7 @@ def main(argv=None) -> int:
         print("[google-ai-mode] BLOCKED by Google captcha or unusual "
               "traffic page. Not bypassed.", file=sys.stderr)
         return 3
-    if browser_error and not args.offline:
+    if summary.get("browser_error") and not args.offline:
         return 2
     return 0
 
