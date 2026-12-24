@@ -33,6 +33,37 @@ Commits and prints a dry run. It never tags or publishes by itself.
   naming the exact leg. No validator, verifier, checklist
   or fence was weakened.
 
+- Promotion stamp carry fix, 24 Dec 2026, branch
+  fix/promotion-stamp-carry-20261224. When the Arbiter chose
+  a different leg, promotion now restamps every claim that
+  leg carries: family inferred from the chosen market with
+  no guessed family for unmapped markets, implied chance
+  guarded against a fair stamp normalised across overlapping
+  outcomes, push split named or suppressed by name, Double
+  Chance priced from the actual triple with its structured
+  split carried from the evaluated cover record, printed and
+  stored expected value and live edge recomputed by the one
+  canonical pricing repair, lower bound proof recomputed by
+  the one lower bound definition, gate labels and story
+  truth stamped by the board gate mechanism, family reason
+  text reconciled to the shipped leg, and eligibility
+  restamped under the C-plus rule with clean pool admission
+  left to the slip builder and board cards. A slips rebuild
+  from promoted finals keeps the promoted flag, promotion
+  time, source and pool name with a true generated time.
+  One existing assertion that pinned gate labels to the
+  regate tag alone was strengthened to the labels the
+  chosen leg proves, with the reason named in the test.
+  The slip builder and board presentation under direction
+  copies now delegate to one validator parity shape set in
+  the market register, so Home To Score In Both Halves No
+  and its neighbouring No shapes can no longer reach a slip
+  or read slip eligible on a card, while lawful GG Yes,
+  mixed half outcomes and Goal Bounds 0-3 stay lawful.
+  That helper is the one place to point at the producer
+  lane fence when the two branches meet. Booking identity
+  failures remain with their own lane. Booking stays held
+  until a fresh full suite passes on the final merged head.
 - Skip register rows fix, 24 Dec 2026, branch
   fix/skip-register-rows-20261224. The skipped test register
   now carries rows for the five scanned skip sites that had

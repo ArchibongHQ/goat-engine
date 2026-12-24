@@ -37,7 +37,7 @@ handicap bucket, 1H corners in halves).
 
 __all__ = ["classify_market", "register_summary", "STAGES",
            "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
-           "is_gg_no"]
+           "is_gg_no", "is_under_direction"]
 
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 
@@ -58,6 +58,58 @@ def is_gg_no(market, outcome, family=None):
     oc = o.replace(" ", "")
     return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
             or oc.endswith(("&no", "&ggno", "&bttsno")))
+
+
+LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+
+
+def is_under_direction(market, outcome, family=None):
+    """Under direction shape set, validator parity in one home.
+
+    Never Under and never GG-No. The shape set mirrors the
+    board validator: Both Halves Under Yes and Both Halves
+    Over No, Or Under combos, GG-No, totals Under, low Goal
+    Bounds, To Score In Both Halves No, and To Win Either
+    Half No. Lawful shapes stay lawful: GG Yes, mixed half
+    GG outcomes Yes/No and No/Yes, and Goal Bounds 0-3.
+    An outcome that starts with Under is banned on any
+    market, the wider slip builder fence that already stood.
+    The slip builder and board presentation copies drifted
+    from this set and let Home To Score In Both Halves No
+    reach a Bold 20 slip on 24 December 2026, so both copies
+    delegate here. When the producer lane fence on its own
+    branch meets this branch, this helper is the one place
+    to point at that fence.
+    """
+    m = (market or "").strip().lower()
+    o = (outcome or "").strip().lower()
+    fam = (family or "").strip().lower()
+    if o.startswith("under"):
+        return True
+    if "both halves under" in m and o == "yes":
+        return True
+    if "both halves over" in m and o == "no":
+        return True
+    if "or under" in m:
+        return True
+    if is_gg_no(market, outcome, family):
+        return True
+    if fam in ("totals", "asian_totals", "team_totals") \
+            and o.startswith("under"):
+        return True
+    if ("total" in m or "over/under" in m or "o/u" in m) \
+            and "under" in o:
+        return True
+    if "goal bounds" in m and o.replace(" ", "") \
+            in LOW_GOAL_BOUNDS:
+        return True
+    if "to score in both halves" in m and o == "no":
+        return True
+    if "to win either half" in m and o == "no":
+        return True
+    if "result" in m and "total goals" in m and "under" in o:
+        return True
+    return False
 
 STAGES = ("selectable", "shadow", "record_only")
 

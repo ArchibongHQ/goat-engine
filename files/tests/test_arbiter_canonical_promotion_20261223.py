@@ -206,8 +206,20 @@ class CanonicalPromotionTest(unittest.TestCase):
             "presentation": None}]}
         applied = producer.apply_to_verdicts(result, [row])
         self.assertEqual(applied[0]["outcome"], "Home")
+        # Test change reason, 24 Dec 2026: the old assertion
+        # pinned gate_labels to the regate tag alone. That
+        # shape shipped twenty unlabelled chosen legs and
+        # failed the validator with seventy four label
+        # findings. Stale board leg labels still drop, and
+        # the labels the chosen leg itself proves are stamped
+        # in their place. This leg is story unaligned against
+        # the Over 1.5 story pick, so that label must stand.
         self.assertEqual(applied[0]["gate_labels"],
-                         ["arbiter_chosen_leg_regate"])
+                         ["arbiter_chosen_leg_regate",
+                          "story_unaligned"])
+        for stale in ("negative_ev", "audit_not_supported",
+                      "data_thin"):
+            self.assertNotIn(stale, applied[0]["gate_labels"])
 
     def test_release_gate_refuses_unpromoted_board(self):
         # The automatic pipeline body never ran the producer, so a
