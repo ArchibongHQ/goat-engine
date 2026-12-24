@@ -29,6 +29,7 @@ from market_manifest import canonical_specifier
 from market_register import (classify_market, effective_market_name,
                              is_under_direction)
 from selector_market_mapping import exact_identity_for_leg
+import shadow_market_pricing
 
 
 def _load(path, default=None):
@@ -133,8 +134,14 @@ def audit_run(run_dir):
     register = {stage: {"market_rows": 0, "outcomes": 0}
                 for stage in ("selectable", "shadow", "record_only")}
     families = defaultdict(lambda: {
-        "stage": None, "market_rows": 0, "outcomes": 0,
-        "banned_outcomes": 0, "candidate_model_outcomes": 0})
+        "stage": None, "reason": None, "market_rows": 0,
+        "outcomes": 0, "banned_outcomes": 0,
+        "candidate_model_outcomes": 0, "market_names": Counter(),
+        "shadow_priceable_outcomes": 0,
+        "shadow_unpriceable_reasons": Counter(),
+        "scored_exact_outcomes": set(),
+        "scored_entries": set(),
+        "evaluated_exact_outcomes": set()})
     offered_exact = {}
     offered_loose = defaultdict(list)
     offered_entries = {}
@@ -172,8 +179,10 @@ def audit_run(run_dir):
             fixture[stage + "_rows"] += 1
             fam = families[cls["family"]]
             fam["stage"] = stage
+            fam["reason"] = cls["reason"]
             fam["market_rows"] += 1
             fam["outcomes"] += len(outcomes)
+            fam["market_names"][name] += 1
             entry_key = (eid, name, canonical_specifier(specifier),
                          tuple(sorted(outcomes)))
             offered_entries[entry_key] = {
@@ -193,6 +202,13 @@ def audit_run(run_dir):
                     exact)
                 if is_under_direction(name, outcome, cls["family"]):
                     fam["banned_outcomes"] += 1
+                if stage == "shadow":
+                    basis, reason = shadow_market_pricing.priceability(
+                        name, str(outcome).strip())
+                    if basis:
+                        fam["shadow_priceable_outcomes"] += 1
+                    else:
+                        fam["shadow_unpriceable_reasons"][reason] += 1
         per_fixture[eid] = fixture
 
     candidates, candidate_files = _batch_candidates(run_dir)
@@ -201,6 +217,24 @@ def audit_run(run_dir):
     candidate_unmatched = 0
     candidate_stage = Counter()
     scored_entries = set()
+    record_only_scored = []
+
+    def _record_scored(exact):
+        candidate_exact.add(exact)
+        offered = offered_exact[exact]
+        candidate_stage[offered["stage"]] += 1
+        scored_entries.add(offered["entry_key"])
+        fam = families[offered["family"]]
+        fam["scored_exact_outcomes"].add(exact)
+        fam["scored_entries"].add(offered["entry_key"])
+        fam["evaluated_exact_outcomes"].add(exact)
+        if offered["stage"] == "record_only":
+            record_only_scored.append({
+                "event_id": exact[0], "market": exact[1],
+                "specifier": exact[2], "outcome": exact[3],
+                "family": offered["family"],
+                "reason": families[offered["family"]]["reason"]})
+
     for cand in candidates:
         eid = cand.get("eid") or cand.get("event_id") \
             or cand.get("eventId")
@@ -209,16 +243,14 @@ def audit_run(run_dir):
         specifier = cand.get("specifier")
         exact = (eid, market, canonical_specifier(specifier), outcome)
         if exact in offered_exact:
-            candidate_exact.add(exact)
-            candidate_stage[offered_exact[exact]["stage"]] += 1
-            scored_entries.add(offered_exact[exact]["entry_key"])
+            if exact not in candidate_exact:
+                _record_scored(exact)
             continue
         loose = offered_loose.get((eid, market, outcome), [])
         if not str(specifier or "").strip() and len(loose) == 1:
             exact = loose[0]
-            candidate_exact.add(exact)
-            candidate_stage[offered_exact[exact]["stage"]] += 1
-            scored_entries.add(offered_exact[exact]["entry_key"])
+            if exact not in candidate_exact:
+                _record_scored(exact)
         elif not str(specifier or "").strip() and len(loose) > 1:
             candidate_ambiguous += 1
         else:
@@ -245,6 +277,7 @@ def audit_run(run_dir):
 
     story_legs = []
     evaluated_legs = []
+    story_legs_by_event = []
     manifest_counts = Counter()
     manifest_unmodeled_by_stage = Counter()
     coverage_totals = Counter()
@@ -252,6 +285,11 @@ def audit_run(run_dir):
         story_legs.extend(verdict.get("legs") or [])
         evaluated_legs.extend(
             verdict.get("evaluated_not_selected") or [])
+        for leg in (verdict.get("legs") or []) + (
+                verdict.get("evaluated_not_selected") or []):
+            if isinstance(leg, dict):
+                story_legs_by_event.append(
+                    (verdict.get("eventId"), leg))
         manifest = verdict.get("market_manifest") or {}
         manifest_counts.update(manifest.get("counts") or {})
         for row in manifest.get("unmodeled") or []:
@@ -263,6 +301,14 @@ def audit_run(run_dir):
             if isinstance(value, (int, float)) \
                     and not isinstance(value, bool):
                 coverage_totals[key] += value
+    for eid, leg in story_legs_by_event:
+        identity = exact_identity_for_leg(leg)
+        exact = (eid, identity.get("market"),
+                 canonical_specifier(identity.get("specifier")),
+                 identity.get("outcome"))
+        if exact in offered_exact:
+            families[offered_exact[exact]["family"]][
+                "evaluated_exact_outcomes"].add(exact)
     story_exact = [exact_identity_for_leg(leg) for leg in story_legs
                    if isinstance(leg, dict)]
     evaluated_exact = [exact_identity_for_leg(leg)
@@ -335,6 +381,51 @@ def audit_run(run_dir):
                  "Record-only and shadow markets remain unselectable "
                  "until their named proof bar passes.")
 
+    family_truth = {}
+    for family, row in sorted(families.items()):
+        evaluated = row["evaluated_exact_outcomes"]
+        family_truth[family] = {
+            "stage": row["stage"],
+            "reason": row["reason"],
+            "market_rows": row["market_rows"],
+            "inventoried_outcomes": row["outcomes"],
+            "banned_outcomes": row["banned_outcomes"],
+            "evaluated_exact_outcomes": len(evaluated),
+            "scored_exact_outcomes": len(
+                row["scored_exact_outcomes"]),
+            "scored_market_entries": len(row["scored_entries"]),
+            "selectable_priced_outcomes": (
+                len(evaluated) if row["stage"] == "selectable"
+                else 0),
+            "candidate_model_outcomes":
+                row["candidate_model_outcomes"],
+            "market_names": dict(row["market_names"].most_common()),
+            "shadow_priceable_outcomes":
+                row["shadow_priceable_outcomes"],
+            "shadow_unpriceable_reasons": dict(
+                row["shadow_unpriceable_reasons"]),
+            "promotion_bar": shadow_market_pricing.FAMILY_BAR_IDS.get(
+                family),
+        }
+    stage_truth = {}
+    for stage in ("selectable", "shadow", "record_only"):
+        rows = [row for row in family_truth.values()
+                if row["stage"] == stage]
+        stage_truth[stage] = {
+            "market_rows": sum(r["market_rows"] for r in rows),
+            "inventoried_outcomes": sum(
+                r["inventoried_outcomes"] for r in rows),
+            "evaluated_exact_outcomes": sum(
+                r["evaluated_exact_outcomes"] for r in rows),
+            "scored_exact_outcomes": sum(
+                r["scored_exact_outcomes"] for r in rows),
+            "scored_market_entries": sum(
+                r["scored_market_entries"] for r in rows),
+            "selectable_priced_outcomes": sum(
+                r["selectable_priced_outcomes"] for r in rows),
+            "banned_outcomes": sum(r["banned_outcomes"] for r in rows),
+        }
+
     return {
         "run_dir": run_dir,
         "raw": {
@@ -348,8 +439,25 @@ def audit_run(run_dir):
             "largest_market_names": market_names.most_common(25),
         },
         "register": register,
-        "families": {name: dict(row) for name, row in
-                     sorted(families.items())},
+        "families": family_truth,
+        "stage_truth": stage_truth,
+        "shadow_record_truth": {
+            "families": {name: row for name, row
+                         in family_truth.items()
+                         if row["stage"] in ("shadow",
+                                             "record_only")},
+            "record_only_scored_contradictions": record_only_scored,
+            "record_only_scored_count": len(record_only_scored),
+            "plain": (
+                "Shadow families price only through "
+                "shadow_market_pricing exact-variant arms and "
+                "accumulate settled proof against their registered "
+                "promotion bars; they are never selectable. "
+                "Record-only families carry the named no-model or "
+                "non-goal reason and must have zero scored exact "
+                "outcomes; any scored record-only outcome is a "
+                "classification contradiction named above."),
+        },
         "per_fixture": per_fixture,
         "story": {
             "fixtures": len(story_verdicts),
