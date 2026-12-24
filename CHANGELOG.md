@@ -8,6 +8,14 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Manifest closure fix, 24 Dec 2026, branch
+  fix/v2-manifest-closure-20261224 in worktree
+  ~/workspace/scratch/v2-manifest-closure-20261224. The gate
+  manifest now carries the staging entrypoint and every file it
+  stages, including v2_blend_live.py, v2_verifier.py and
+  v2_front_desk.py, whose absence from the manifest made Phase A
+  staging fail closed at about 01:02 Nigerian time. A regression
+  test derives the required set from the staging list in code.
 - Arbiter slip set, booking guard and Karpathy audit layer built in
   shadow with seeded tests. No live booking change.
 - Arbiter shadow seam wires bucket, cards, core, presentation,

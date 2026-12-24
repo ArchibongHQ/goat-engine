@@ -73,6 +73,47 @@ class ManifestEntrypoints(unittest.TestCase):
                      "backup_to_dropbox.py"):
             self.assertIn(name, names)
 
+    def test_stage_chain_and_every_staged_file_are_in_manifest(self):
+        # 24 Dec 2026, about 01:02 Nigerian time: Phase A staging
+        # failed closed because v2_blend_live.py, v2_verifier.py
+        # and v2_front_desk.py sat in the repo and in the staging
+        # list, but outside this manifest, so the live sync never
+        # carried them and the staging step had no live copy to
+        # stage. The three files were copied live by hand as a
+        # bridge. The same scan found four more staged files and
+        # the staging entrypoint itself outside the manifest, and
+        # the live staging entrypoint was stale against the repo.
+        # Derive the required set from the staging list in code,
+        # not from imports, because a staged support file may
+        # have no importer at all and still be required in every
+        # run folder. A renamed staged file fails the existence
+        # check, and a duplicate manifest entry fails the count
+        # check, so neither can reopen the omission quietly.
+        with open(os.path.join(FILES, "stage_run_chain.py"),
+                  encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        staged = None
+        for node in tree.body:
+            if (isinstance(node, ast.Assign)
+                    and getattr(node.targets[0], "id", "")
+                    == "STAGE_FILES"):
+                staged = [elt.value for elt in node.value.elts]
+        self.assertIsNotNone(staged)
+        for name in ("v2_blend_live.py", "v2_verifier.py",
+                     "v2_front_desk.py"):
+            self.assertIn(name, staged)
+        self.assertEqual(len(staged), len(set(staged)))
+        for name in staged:
+            self.assertTrue(
+                os.path.isfile(os.path.join(FILES, name)), name)
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        listed = manifest["modules"] + manifest["import_closure"]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(sorted(set(staged) - set(listed)), [])
+        self.assertIn("stage_run_chain.py", manifest["modules"])
+
     def test_closing_sweep_state_standalone_manifest_copy_runs(self):
         # The closing cron executes closing_sweep_state.py from a
         # folder populated by the manifest sync. Listing the
