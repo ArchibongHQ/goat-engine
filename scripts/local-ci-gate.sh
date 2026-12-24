@@ -65,6 +65,16 @@ run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
 # the pull request range; findings print commit, file and rule only.
 run history-secret-scan python3 scripts/history-secret-scan.py \
   --range "$BASE"..HEAD
+# Security Enforcement tree scan on the exact head. Exit 1 is ship
+# with named warnings (baselined fixtures, coverage gaps) and passes;
+# exit 2 is a critical or high finding and fails the gate.
+security_enforcement_scan() {
+  python3 .security/security_enforcement.py scan . \
+    --baseline .security/baseline.json --expect-head "$HEAD_SHA"
+  rc=$?
+  [ "$rc" -le 1 ]
+}
+run security-enforcement-scan security_enforcement_scan
 
 case "$MODE" in
   pr)

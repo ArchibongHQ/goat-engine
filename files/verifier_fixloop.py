@@ -57,6 +57,7 @@ Stdlib only.
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -175,6 +176,40 @@ def _input_hashes(run_dir, names):
     return out
 
 
+_SHELL_META = (";", "|", ">", "<", "`", "$(", "\n", "\r")
+
+
+def _run_fix_command(command, run_dir, date, timeout):
+    """Run one allowlisted fix command without a shell.
+
+    The template is split into argument lists on the && operator, then
+    run_dir and date are substituted inside each argument, so a run
+    folder name can never become shell syntax. Other shell operators
+    are refused outright. Segments stop at the first failure, matching
+    the && meaning the shipped repair command relies on.
+    """
+    segments = []
+    for part in str(command).split("&&"):
+        argv = [token.format(run_dir=run_dir, date=date)
+                for token in shlex.split(part)]
+        if not argv:
+            raise ValueError("empty fix command segment")
+        if any(meta in token for token in argv for meta in _SHELL_META):
+            raise ValueError("shell operator refused in fix command")
+        segments.append(argv)
+    stdout, stderr, returncode = [], [], 0
+    for argv in segments:
+        proc = subprocess.run(argv, shell=False, capture_output=True,
+                              text=True, timeout=timeout)
+        stdout.append(proc.stdout or "")
+        stderr.append(proc.stderr or "")
+        returncode = proc.returncode
+        if returncode != 0:
+            break
+    return subprocess.CompletedProcess(
+        segments[-1], returncode, "".join(stdout), "".join(stderr))
+
+
 def run_fix_loop(verdict, run_dir, date, gate_runner, fix_config,
                  max_attempts=DEFAULT_MAX_ATTEMPTS,
                  attempt_timeout=DEFAULT_ATTEMPT_TIMEOUT,
@@ -252,9 +287,8 @@ def run_fix_loop(verdict, run_dir, date, gate_runner, fix_config,
                    "input_hashes_before": before}
         if command:
             try:
-                resolved = command.format(run_dir=run_dir, date=date)
-                proc = subprocess.run(resolved, shell=True, capture_output=True,
-                                      text=True, timeout=attempt_timeout)
+                proc = _run_fix_command(command, run_dir, date,
+                                        attempt_timeout)
                 attempt["command_exit"] = proc.returncode
                 attempt["command_stdout"] = (proc.stdout or "")[-2000:]
                 attempt["command_stderr"] = (proc.stderr or "")[-2000:]

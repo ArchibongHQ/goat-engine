@@ -63,10 +63,11 @@ RULES = [
                 r"client[_-]?secret)\b\s*[:=]\s*['\"]([^'\"]{12,})['\"]"),
      None, "hardcoded secret-looking literal assigned in code"),
     ("SEC-SHELL-TRUE", "high",
-     re.compile(r"\bshell\s*=\s*True\b|\bos\.system\s*\("),
-     (".py",), "shell command execution sink"),
+     re.compile(r"\bshell\s*=\s*True\b|\bos\.system\s*\(|"
+                r"\bshell\s*:\s*true\b"),
+     (".py", ".js", ".ts", ".mjs"), "shell command execution sink"),
     ("SEC-EVAL-EXEC", "high",
-     re.compile(r"(?<![\w.])(eval|exec)\s*\("),
+     re.compile(r"(?<![\w.])(eval|exec|Function)\s*\("),
      (".py", ".js", ".ts", ".mjs"), "dynamic code execution sink"),
     ("SEC-UNSAFE-DESERIALIZE", "high",
      re.compile(r"\bpickle\.loads?\s*\(|\byaml\.load\s*\((?![^)]*Safe)"),
@@ -81,9 +82,19 @@ RULES = [
      re.compile(r"Access-Control-Allow-Origin['\"]?\s*[:=,]\s*['\"]\*['\"]"
                 r"|cors\([^)]*origin\s*:\s*['\"]\*['\"]"),
      (".py", ".js", ".ts", ".mjs"), "wildcard cross-origin allowance"),
+    # Reserved and local hosts are not plaintext exposure: loopback,
+    # single-label service names, and the example, invalid, test and
+    # local reserved suffixes only ever appear as fixtures or local
+    # wiring. A real dotted host over http still flags.
     ("SEC-PLAINTEXT-HTTP", "low",
-     re.compile(r"http://(?!localhost|127\.0\.0\.1|www\.w3\.org|"
-                r"schemas\.|example\.)[A-Za-z0-9.\-]+"),
+     re.compile(r"http://(?!localhost(?::\d+)?(?:[/'\"\s]|$)|"
+                r"127\.0\.0\.1|0\.0\.0\.0|www\.w3\.org|schemas\.|"
+                r"example\.|[A-Za-z0-9\-]+\.example(?:\.[A-Za-z]{2,})?"
+                r"(?::\d+)?(?:[/'\"\s]|$)|"
+                r"[A-Za-z0-9.\-]+\.(?:invalid|test|local|internal)"
+                r"(?::\d+)?(?:[/'\"\s]|$)|"
+                r"[A-Za-z0-9\-]+(?::\d+)?(?:[/'\"\s]|$))"
+                r"[A-Za-z0-9.\-]+"),
      (".py", ".js", ".ts", ".mjs"), "plaintext http address in code"),
 ]
 
@@ -121,6 +132,7 @@ ALLOW_RE = re.compile(r"security-allow:\s*(SEC-[A-Z\-]+)\s+(\S.*)$")
 TRIGGERS = ("begin", "akia", "ghp_", "gho_", "ghu_", "ghs_", "ghr_",
             "github_pat", "xox", "bearer", "api", "secret", "password",
             "passwd", "token", "shell", "os.system", "eval", "exec",
+            "function(",
             "pickle", "yaml.load", "verify", "rejectunauthorized",
             "debug", "access-control", "cors", "http://")
 
@@ -148,6 +160,20 @@ def credential_like(value):
 def is_placeholder(value):
     low = value.lower()
     return any(word in low for word in PLACEHOLDER_WORDS)
+
+
+_STRING_RE = re.compile(
+    r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:\\.|[^`\\])*`")
+
+
+def code_view(line):
+    """The line with quoted strings blanked, for sink rules only.
+
+    A banned-pattern list that names a sink inside a string is not a
+    sink. Secret-shape rules still read the raw line, because there
+    the string content is exactly what matters.
+    """
+    return _STRING_RE.sub("''", line)
 
 
 def scan_tree(root):
@@ -208,9 +234,20 @@ def scan_tree(root):
                 for rule, severity, pattern, suffixes, message in RULES:
                     if suffixes is not None and suffix not in suffixes:
                         continue
-                    match = pattern.search(line)
+                    haystack = code_view(line) if rule in (
+                        "SEC-EVAL-EXEC", "SEC-SHELL-TRUE") else line
+                    match = pattern.search(haystack)
                     if not match:
                         continue
+                    if rule == "SEC-EVAL-EXEC":
+                        # exec is a Python builtin sink and a plain
+                        # helper name in JavaScript; Function is the
+                        # reverse. Judge each language by its own sink.
+                        sink = match.group(1)
+                        if suffix == ".py" and sink == "Function":
+                            continue
+                        if suffix != ".py" and sink == "exec":
+                            continue
                     if rule == "SEC-HARDCODED-SECRET" and \
                             (is_placeholder(match.group(2))
                              or not credential_like(match.group(2))):

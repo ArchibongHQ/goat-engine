@@ -18,3 +18,11 @@ The scanner is standard library only and offline. It never executes
 what it scans, never opens a file whose name looks like a secret store,
 and never prints a matched value. A clean scan is a floor, not a
 certificate.
+
+The scan is wired into the local merge gate
+(`scripts/local-ci-gate.sh`), the pre-commit hooks and the manual
+Security Scan workflow. Exit 1 passes those gates with the warnings
+printed; exit 2 refuses. The baseline holds reviewed test fixtures
+only, each entry bound to one rule, path and fingerprint with a
+reason, an expiry date and a reviewer. There is no blanket path
+suppression: a new finding in a baselined file still fails.

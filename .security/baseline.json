@@ -1,1 +1,260 @@
-{"entries": []}
+{
+  "entries": [
+    {
+      "rule": "SEC-PLAINTEXT-HTTP",
+      "path": "app/admin-ui/test/paperclip-dispatch.test.mjs",
+      "fingerprint": "cf8157be1fae1d98",
+      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/beta-ops/test/ops-drills.test.mjs",
+      "fingerprint": "46d076b069b0cd5d",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/beta-ops/test/ops-drills.test.mjs",
+      "fingerprint": "f2469469d465a020",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/liveproof-promises/review.test.mjs",
+      "fingerprint": "d12885631135f68c",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/liveproof-q45plus/test/review.test.mjs",
+      "fingerprint": "25627701ec528ecf",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/liveproof-q45plus/test/review.test.mjs",
+      "fingerprint": "585eb389b133b911",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/liveproof-q45plus/test/review.test.mjs",
+      "fingerprint": "8c00502299a25c5c",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/liveproof-q45plus/test/review.test.mjs",
+      "fingerprint": "f3107174c35cd9e4",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/public-app/test/deploy-restore-failclosed.test.mjs",
+      "fingerprint": "19244becf293e05b",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/public-app/test/deploy-restore-failclosed.test.mjs",
+      "fingerprint": "4ac96df039dc7fa3",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/public-app/test/deploy-staging-contract.test.mjs",
+      "fingerprint": "c2e0a0291be14ce5",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-HARDCODED-SECRET",
+      "path": "app/public-app/test/refill2.test.mjs",
+      "fingerprint": "a500f741f153d641",
+      "reason": "Confirmed test fixture credential. The literal is a password or secret for a local test account, a simulated webhook or a leak-check fixture inside this test file only. It is not a live credential and no production path reads it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-PLAINTEXT-HTTP",
+      "path": "app/public-app/test/strategy-dashboard-b21.test.mjs",
+      "fingerprint": "c7e16a861a6470f5",
+      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-PLAINTEXT-HTTP",
+      "path": "app/public-app/test/vendor-proof.test.mjs",
+      "fingerprint": "76f3ad1acb1aef5a",
+      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_acquisition_date_filter_20261221.py",
+      "fingerprint": "f748998af481fb6d",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-PLAINTEXT-HTTP",
+      "path": "files/tests/test_aimode_validation_20261224.py",
+      "fingerprint": "11931c809fcbce80",
+      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-SHELL-TRUE",
+      "path": "files/tests/test_backup_to_r2.py",
+      "fingerprint": "60d76b13ce1aeeb5",
+      "reason": "Confirmed test-only shell use. The test initialises a throwaway git repository inside a TemporaryDirectory it created. The only interpolated value is that temporary path. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_batch5_validation.py",
+      "fingerprint": "adad71c1e82b6536",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_batch_prev_missing_ids.py",
+      "fingerprint": "0387d7dd3d47c9e4",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_d28_gapfill_orchestrator.py",
+      "fingerprint": "7064475b4bc6ea84",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f225_f230_enrichment.py",
+      "fingerprint": "73785d0494733ad1",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f227_classifier.py",
+      "fingerprint": "39d97e29ad69d60e",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f247_confidence_clip.py",
+      "fingerprint": "752c282607822dd4",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f256_early_odds_fallback.py",
+      "fingerprint": "9e8770dc0881cd6e",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f273_coverage_date.py",
+      "fingerprint": "9f1ef1a4ded63aa1",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f273_coverage_date.py",
+      "fingerprint": "d844f1e88982ccbe",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_f335_corners_side_lambda.py",
+      "fingerprint": "7dd78dd954025307",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_fix2_f8.py",
+      "fingerprint": "5a86f9cde402acf8",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_ne13_family_scores.py",
+      "fingerprint": "1606f5fda7f6d39c",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_phase1_market_catalogue.py",
+      "fingerprint": "446a54e3456386d3",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-EVAL-EXEC",
+      "path": "files/tests/test_phase2_d67_fixes.py",
+      "fingerprint": "d04f44b9b99f5c29",
+      "reason": "Confirmed test-only dynamic load. The test compiles a node or slice extracted from a tracked repository source file into an isolated namespace so one function can be tested without importing the whole module. No external, user or model input reaches it. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    },
+    {
+      "rule": "SEC-PLAINTEXT-HTTP",
+      "path": "files/tests/test_xg_reprobe_found_rate.py",
+      "fingerprint": "ad3cd490cd7beb55",
+      "reason": "Confirmed refusal or fixture address. The plaintext address is test input that the code under test must refuse, or a template value asserted as text and never fetched. Reviewed in the lane31 security pass on 24 December 2026.",
+      "expiry": "2027-03-24",
+      "reviewer": "lane31 security review, independent of the lane26 scanner author"
+    }
+  ]
+}

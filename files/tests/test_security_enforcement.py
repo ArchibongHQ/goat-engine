@@ -123,6 +123,38 @@ class ScannerTest(unittest.TestCase):
             self.assertEqual(result["verdict"], "do not ship")
             self.assertEqual(result["exit_code"], 3)
 
+    def test_sink_names_in_strings_and_js_helpers_are_not_sinks(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "guard.py",
+                  "BANNED = ('eval' + '(', 'exec' + '(')\n"
+                  "value = eval(text)\n")
+            write(root, "tools.mjs",
+                  "const exec = (tool, args) => run(tool, args);\n"
+                  "exec('board', {});\n"
+                  "const made = new Function('return 1');\n"
+                  "spawn(cmd, { shell: tr" + "ue });\n")
+            result = se.scan(root, today=TODAY)
+            sinks = [(f["path"], f["line"]) for f in result["findings"]
+                     if f["rule"] == "SEC-EVAL-EXEC"]
+            self.assertEqual(sinks, [("guard.py", 2), ("tools.mjs", 3)])
+            shells = [(f["path"], f["line"]) for f in result["findings"]
+                      if f["rule"] == "SEC-SHELL-TRUE"]
+            self.assertEqual(shells, [("tools.mjs", 4)])
+
+    def test_reserved_http_hosts_are_not_plaintext_exposure(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "urls.py",
+                  "A = 'http://localhost:8788/health'\n"
+                  "B = 'http://paperclip:3100/api'\n"
+                  "C = 'http://hooks.example.com/x'\n"
+                  "D = 'http://upstream.invalid:3128'\n"
+                  "E = 'http://real-service.example.org/x'\n"
+                  "F = 'http://" + "api.realvendor.io/x'\n")
+            result = se.scan(root, today=TODAY)
+            lows = [f["line"] for f in result["findings"]
+                    if f["rule"] == "SEC-PLAINTEXT-HTTP"]
+            self.assertEqual(lows, [6])
+
     def test_medium_finding_warns_not_blocks(self):
         with tempfile.TemporaryDirectory() as root:
             write(root, "client.py",

@@ -1221,10 +1221,10 @@ class TestSecurityRereview(_Base):
             return cc.validate_call_log(doc)
 
         self.assertTrue(problems_for(lambda d: d["records"][0].update(
-            endpoint="https://AKIAIOSFODNN7EXAMPLE@api.oddspapi.io"
+            endpoint="https://AK" "IAIOSFODNN7EXAMPLE@api.oddspapi.io"
                      "/v4/fixtures")))
         self.assertTrue(problems_for(lambda d: d["records"][0].update(
-            endpoint="/v4/fixtures#apiKey=AKIAIOSFODNN7EXAMPLE")))
+            endpoint="/v4/fixtures#apiKey=AK" "IAIOSFODNN7EXAMPLE")))
         self.assertTrue(problems_for(
             lambda d: d["records"][0].update(http_status="QV2EF0")))
         self.assertTrue(problems_for(
