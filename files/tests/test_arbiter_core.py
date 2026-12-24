@@ -272,5 +272,73 @@ class Factcheck(unittest.TestCase):
             arb.arbitrate(bucket(), card(), card("oracle"), NOW, BOOK, config=cfg)
 
 
+class EvidenceAlignment(unittest.TestCase):
+    """24 Dec 2026: Arbiter compared unlike definitions.
+
+    GOAT coverage counted data buckets such as expected goals,
+    weather and news, mostly missing. Oracle coverage counted
+    its own scored and logged markets, all present. Oracle won
+    twenty three of the twenty four fixtures where it had a
+    pick. Honesty was measured on one card only and scored
+    zero on the other. Story was a constant on one card and a
+    measured strength on the other. The deterministic checker
+    also let a No bet card stand over a pick because a No bet
+    has fewer premises to fault, and the record stored the
+    blinded A or B label with no mapping back to an engine.
+    """
+
+    def test_unlike_coverage_and_missing_inputs_are_neutralised(self):
+        goat = card(
+            honesty_prior=0.27, story_alignment=None, coherence=None,
+            coverage={"form": "proxy", "markets": "fresh",
+                      "xg": "missing", "weather": "missing",
+                      "elo": "missing", "news": "missing"})
+        oracle = card(
+            "oracle", leg=LEG_B, honesty_prior=None,
+            story_alignment=0.74, coherence=0.74,
+            interim_probability=0.90, fair_probability=0.58,
+            coverage={"total": "fresh", "n_scored": "fresh",
+                      "n_logged_only": "fresh"})
+        oracle["audit"] = {"status": "SUPPORTED", "leg": LEG_B,
+                           "ts": NOW}
+        r = run(goat, oracle)
+        self.assertEqual(r["chosen_engine"], "goat")
+        for name in ("coverage", "honesty", "story", "coherence"):
+            self.assertEqual(
+                r["scores"]["a"]["components"][name],
+                r["scores"]["b"]["components"][name], name)
+            self.assertIn(name, r["normalized_components"])
+        self.assertEqual(r["judge_verdict_engine"], "goat")
+
+    def test_no_bet_card_never_stands_over_a_pick_in_checker(self):
+        goat = card(interim_probability=0.90, fair_probability=0.58,
+                    coverage={"form": "proxy", "xg": "missing",
+                              "weather": "missing", "news": "missing"})
+        oracle = card("oracle", verdict="no_bet", leg=None,
+                      no_bet_reason="insufficient stats",
+                      coverage={"total": "fresh",
+                                "n_scored": "fresh"})
+        packet, order = arb.build_factcheck_packet(
+            bucket(), goat, oracle, "seed-no-bet")
+        out = arb.deterministic_evidence_checker(packet)
+        self.assertEqual(out["verdict"], "abstain")
+        r = run(goat, oracle)
+        self.assertEqual(r["chosen_engine"], "goat")
+        self.assertNotEqual(r.get("judge_verdict_engine"), "oracle")
+
+    def test_judge_verdict_records_engine_mapping(self):
+        a, b = Factcheck().split()
+
+        def checker(packet, feedback=None, route=None):
+            return {"verdict": "A_stands", "killed_premises": [],
+                    "unsupported_claims": [],
+                    "checker_confidence": 0.8,
+                    "reason": "Candidate A premises stand."}
+        r = run(a, b, checker=checker)
+        self.assertIn(r["packet_order"], (["a", "b"], ["b", "a"]))
+        self.assertEqual(r["judge_verdict_engine"],
+                         r["chosen_engine"])
+
+
 if __name__ == "__main__":
     unittest.main()

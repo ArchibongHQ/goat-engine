@@ -1022,7 +1022,12 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "story")
     story_scores = verdict.get("story_scores") or (
         verdict.get("one_engine") or {}).get("story_scores") or {}
-    story_alignment = 0.5
+    # No story score means unmeasured, never a constant half.
+    # A constant on this card against a measured strength on
+    # the Oracle card separated picks on an invented number
+    # on 24 Dec 2026. The core neutralises a component that
+    # is missing on exactly one card.
+    story_alignment = None
     if isinstance(story_scores, dict) and story in story_scores:
         entry = story_scores[story]
         value = entry.get("score") if isinstance(entry, dict) else entry
@@ -1312,8 +1317,10 @@ def _produce_oracle_card(packet, event_id, now_ts, verified):
         scores = result.get("story_scores") or {}
         strength = scores.get(story) if isinstance(scores, dict) \
             else None
+    # Unmeasured strength stays missing, never a constant
+    # half. See the GOAT producer note above.
     alignment = max(0.0, min(1.0, float(strength))) \
-        if _is_number(strength) else 0.5
+        if _is_number(strength) else None
     rationale_parts = []
     if isinstance(chosen.get("rationale"), str) and chosen[
             "rationale"].strip():
