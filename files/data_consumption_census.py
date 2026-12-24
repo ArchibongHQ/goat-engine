@@ -69,6 +69,26 @@ def _referee(v):
     return r
 
 
+def _corners_value(v):
+    if v.get("corners_mu_source") not in (
+            "corners_lastxextended", "season_average",
+            "corners_gapfill", "corners_gapfill_thin",
+            "corners_gapfill_partial", "corners_gapfill_partial_thin",
+            "mixed_corners", "mixed_corners_partial",
+            "mixed_corners_thin", "mixed_corners_partial_thin",
+            "last5_for_only_unverified", "last5_shrunk_thin",
+            "gapfill", "backfill"):
+        return None
+    sample = v.get("corners_sample")
+    if isinstance(sample, dict):
+        values = [_num(sample.get(side)) for side in ("home", "away")]
+        if not any(value is not None and value >= 1 for value in values):
+            return None
+    return _num(v.get("mu_corners")
+                if v.get("mu_corners") is not None
+                else v.get("corners_mu"))
+
+
 def consumption_census(verdicts, events=None):
     """Census dict field -> {present, constant, absent, of, sources}.
 
@@ -111,12 +131,7 @@ def consumption_census(verdicts, events=None):
             or None,
             lambda v: "gapfill" if v.get("injuries") else None),
         "corners_statistics": _field(
-            rows,
-            lambda v: _num(v.get("corners_mu"))
-            if v.get("corners_mu_source") in (
-                "corners_lastxextended", "season_average",
-                "gapfill", "backfill")
-            else None,
+            rows, _corners_value,
             lambda v: v.get("corners_mu_source")),
         "elo_both_sides": _field(
             rows, lambda v: (round(float(v["elo_home"]), 1),

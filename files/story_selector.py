@@ -1094,12 +1094,14 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     Returns a features dict with provenance per rate and the thin-data
     flags. ``venue_n`` is the smaller of the two sides' venue-match counts.
     """
-    stats = event.get("stats") or {}
-    external = event.get("external") or {}
-    coverage = event.get("statscoverage") or {}
-    fd_row = fd_row or {}
-    last5 = last5 or {}
-    enrichment = enrichment or {}
+    stats = event.get("stats") if isinstance(event.get("stats"), dict) else {}
+    external = (event.get("external")
+                if isinstance(event.get("external"), dict) else {})
+    coverage = (event.get("statscoverage")
+                if isinstance(event.get("statscoverage"), dict) else {})
+    fd_row = fd_row if isinstance(fd_row, dict) else {}
+    last5 = dict(last5) if isinstance(last5, dict) else {}
+    enrichment = enrichment if isinstance(enrichment, dict) else {}
 
     feats = {"eventId": event.get("eventId"), "fallbacks": [],
              "thin_data": False, "thin_reasons": []}
@@ -1395,25 +1397,47 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # when the adapter supplied no side. Existing last5 data wins.
     # This is the consumption wire for stats.recentGoals and form:
     # central form-goals models read goals_for and goals_against.
-    _recent = stats.get("recentGoals") or {}
-    _form_block = stats.get("form") or {}
+    _recent = stats.get("recentGoals")
+    _recent = _recent if isinstance(_recent, dict) else {}
+    _form_block = stats.get("form")
+    _form_block = _form_block if isinstance(_form_block, dict) else {}
+    def _valid_rate(value, ceiling):
+        return (isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and _num(value) is not None
+                and 0.0 <= float(value) <= ceiling)
+    def _valid_sample(value, minimum):
+        return (isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and _num(value) is not None
+                and float(value).is_integer()
+                and minimum <= int(value) <= 100)
     for _side in ("home", "away"):
-        if last5.get(_side):
-            continue
-        _row = _recent.get(_side) or {}
+        _row = _recent.get(_side)
         if not isinstance(_row, dict):
             continue
-        _gf = _num(_row.get("scored_avg"))
-        _ga = _num(_row.get("conceded_avg"))
-        if _gf is None or _ga is None:
+        if not (_valid_rate(_row.get("scored_avg"), 6.0)
+                and _valid_rate(_row.get("conceded_avg"), 6.0)
+                and _valid_sample(_row.get("n"), 3)):
             continue
-        _derived = {"goals_for": _gf, "goals_against": _ga,
-                    "n": int(_num(_row.get("n")) or 0)}
+        _existing = last5.get(_side)
+        _existing = dict(_existing) if isinstance(_existing, dict) else {}
+        _filled = False
+        if _num(_existing.get("goals_for")) is None:
+            _existing["goals_for"] = float(_row["scored_avg"])
+            _filled = True
+        if _num(_existing.get("goals_against")) is None:
+            _existing["goals_against"] = float(_row["conceded_avg"])
+            _filled = True
+        if not _filled:
+            continue
+        if not _valid_sample(_existing.get("n"), 1):
+            _existing["n"] = int(_row["n"])
         _letters = ((_form_block.get(_side) or {}).get("last5")
                     if isinstance(_form_block.get(_side), dict) else None)
-        if _letters:
-            _derived["form"] = _letters
-        last5[_side] = _derived
+        if _letters and not _existing.get("form"):
+            _existing["form"] = _letters
+        last5[_side] = _existing
     l5h = last5.get("home") or {}
     l5a = last5.get("away") or {}
     feats["venue_n_home"] = _venue_n(fd_home, l5h)
@@ -1665,13 +1689,19 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # unmet); this only makes the story mu data-backed.
     feats["corners_rates_verified"] = False
     feats["corners_mu_source"] = None
+    feats["corners_thin"] = False
+    feats["corners_partial"] = False
+    feats["corners_sample"] = {"home": 0, "away": 0}
+    feats["corners_gap"] = None
     _cc = feats["counts"]["corners"]
     if True:
-        _ngr = (enrichment or {}).get("non_goal_rates") or {}
+        _ngr = enrichment.get("non_goal_rates")
+        _ngr = _ngr if isinstance(_ngr, dict) else {}
         _lx = {}
         for _side in ("home", "away"):
-            _blk = ((_ngr.get(_side) or {}).get("corners_lastxextended")
-                    or {})
+            _side_rates = _ngr.get(_side)
+            _side_rates = _side_rates if isinstance(_side_rates, dict) else {}
+            _blk = _side_rates.get("corners_lastxextended") or {}
             _lx[_side] = _blk if isinstance(_blk, dict) else {}
         _lg_c = LEAGUE_DEFAULTS["corners"]
         def _lx_ok(side, opp):
@@ -1694,12 +1724,16 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         elif min(_cc["n_home"], _cc["n_away"]) < 5:
             _season = {}
             for _side in ("home", "away"):
-                _fb = ((_ngr.get(_side) or {}).get(
-                    "season_average_fallback") or {})
+                _side_rates = _ngr.get(_side)
+                _side_rates = (_side_rates if isinstance(_side_rates, dict)
+                               else {})
+                _fb = _side_rates.get("season_average_fallback") or {}
                 _ck = (_fb.get("corner_kicks") or {}) if isinstance(
                     _fb, dict) else {}
                 _season[_side] = _ck
-            if all(_num(_season[s].get("avg")) is not None
+            if all(isinstance(_season[s], dict)
+                   and _valid_rate(_season[s].get("avg"), 20.0)
+                   and _valid_sample(_season[s].get("matches"), 1)
                    for s in ("home", "away")):
                 for _side in ("home", "away"):
                     _raw = _num(_season[_side]["avg"])
@@ -1709,9 +1743,111 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                     _cc["src_" + _side] = "season_average"
                     _cc["raw_" + _side] = round(_raw, 3)
                 feats["corners_mu_source"] = "season_average"
+    # Gap-filled corners for and against. Verified lastx, season
+    # average and structured last-five counts above win. A thin
+    # one-row sample is still data: shrink it toward the league team
+    # mean, carry the sample, and label it thin. It is never given
+    # an acquisition tag or confidence penalty downstream.
+    if feats["corners_mu_source"] is None:
+        _enrichment_gap = {}
+        for _side in ("home", "away"):
+            _side_rates = _ngr.get(_side)
+            _side_rates = _side_rates if isinstance(_side_rates, dict) else {}
+            _blk = _side_rates.get("corners_gapfill")
+            if isinstance(_blk, dict):
+                _enrichment_gap[_side] = _blk
+        def _candidate_blocks():
+            _oracle = event.get("oracle_stats")
+            _oracle = _oracle if isinstance(_oracle, dict) else {}
+            _stats_block = event.get("stats")
+            _stats_block = (_stats_block if isinstance(_stats_block, dict)
+                            else {})
+            for _block in (_oracle.get("recentCorners"),
+                           _stats_block.get("recentCorners"),
+                           event.get("corners"), _enrichment_gap):
+                if isinstance(_block, dict) and _block:
+                    yield _block
+        _blocks = list(_candidate_blocks())
+        def _corner_part(side, kind):
+            _value_keys = (("for_avg", "for") if kind == "for"
+                           else ("against_avg", "against"))
+            _sample_keys = (("for_n", "n") if kind == "for"
+                            else ("against_n", "n"))
+            for _block in _blocks:
+                _row = _block.get(side)
+                if not isinstance(_row, dict):
+                    continue
+                _value = next((_row[key] for key in _value_keys
+                               if key in _row), None)
+                _sample = next((_row[key] for key in _sample_keys
+                                if key in _row), None)
+                if (_valid_rate(_value, 20.0)
+                        and _valid_sample(_sample, 1)):
+                    return float(_value), int(_sample)
+            return None
+        _filled = {}
+        for _side, _opp in (("home", "away"), ("away", "home")):
+            _parts = [part for part in (
+                _corner_part(_side, "for"),
+                _corner_part(_opp, "against")) if part is not None]
+            if not _parts:
+                continue
+            _n = min(part[1] for part in _parts)
+            _existing_n = int(_num(_cc.get("n_" + _side)) or 0)
+            # Structured counts win. The one exception is a stronger
+            # for-and-against sample replacing a shrunk last-five
+            # count below the five-match sample floor.
+            if _existing_n >= 5 or (_existing_n >= 2 and _n < 5):
+                continue
+            _raw = sum(part[0] for part in _parts) / len(_parts)
+            _partial = len(_parts) < 2
+            _cc[_side] = shrunk_rate(_raw, _n, _lg_c, k=5)
+            _cc["n_" + _side] = _n
+            _cc["src_" + _side] = (
+                "corners_gapfill"
+                + ("_partial" if _partial else "")
+                + ("_thin" if _n < 5 else ""))
+            _cc["raw_" + _side] = round(_raw, 3)
+            _filled[_side] = {"n": _n, "partial": _partial}
+        if _filled:
+            _partial = (len(_filled) < 2
+                        or any(v["partial"] for v in _filled.values()))
+            feats["corners_partial"] = _partial
+            _other_sample = min(
+                int(_num(_cc.get("n_" + _side)) or 0)
+                for _side in ("home", "away"))
+            _thin = _other_sample < 5
+            if len(_filled) == 1 and _other_sample >= 1:
+                _source = "mixed_corners"
+            else:
+                _source = "corners_gapfill"
+            feats["corners_mu_source"] = (
+                _source + ("_partial" if _partial else "")
+                + ("_thin" if _thin else ""))
+    feats["corners_sample"] = {
+        "home": int(_num(_cc.get("n_home")) or 0),
+        "away": int(_num(_cc.get("n_away")) or 0)}
     if feats["corners_mu_source"] is None and min(
             _cc["n_home"], _cc["n_away"]) >= 5:
         feats["corners_mu_source"] = "last5_for_only_unverified"
+    elif feats["corners_mu_source"] is None and min(
+            _cc["n_home"], _cc["n_away"]) >= 2:
+        feats["corners_mu_source"] = "last5_shrunk_thin"
+    feats["corners_thin"] = bool(
+        feats["corners_mu_source"]
+        and min(feats["corners_sample"].values()) < 5)
+    _missing_corners = [
+        _side for _side in ("home", "away")
+        if feats["corners_sample"][_side] < 1]
+    if _missing_corners:
+        feats["corners_gap"] = (
+            "corners rates not publicly available for "
+            + " and ".join(_missing_corners) + " team"
+            + ("s" if len(_missing_corners) > 1 else ""))
+    elif feats.get("corners_partial"):
+        feats["corners_gap"] = (
+            "corners for-and-against evidence is partial; "
+            "one side of each rate is not publicly available")
     # Venue split: home +HA/2, away -HA/2 (total unchanged). Applies
     # to every source incl. league-mean prior (5.225/4.275, not
     # 4.75/4.75) -- the measured split is the prior, not symmetry.
@@ -5897,6 +6033,8 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
             fb["score"] = combined_score(fb, build_features(
                 event, fd_row, last5, enrichment))
             _stamp_phase2_corners_exemption(fb)
+            _stamp_corners_verdict(
+                verdict, build_features(event, fd_row, last5, enrichment))
             verdict["market_coverage"] = market_coverage_counts(
                 event, [fb], [])
             verdict.update({"story": fb["story"], "selection": fb,
@@ -5924,6 +6062,19 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                             "central": None, "adjustments": [],
                             "story_scores": {}, "arbitration_order": [],
                             "runner_up": None})
+            try:
+                _stamp_corners_verdict(
+                    verdict,
+                    build_features(event, fd_row, last5, enrichment))
+            except Exception:
+                verdict["corners_sample"] = {"home": 0, "away": 0}
+                verdict["corners_thin"] = False
+                verdict["corners_partial"] = False
+                verdict["corners_gap"] = (
+                    "corners rates not publicly available for "
+                    "home and away teams")
+                verdict["corners_mu_source"] = None
+                verdict["corners_rates_verified"] = False
             attach_priced_legs(verdict, event)
             verdict["odds_check"] = verify_story_odds(event, verdict)
             verdict["story_verdict"] = emit_story_verdict(
@@ -5931,6 +6082,25 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
             if engine_final_pick is not None:
                 flag_story_disagreement(verdict, engine_final_pick)
             return _stamp_preview_status(verdict, enrichment)
+
+
+def _stamp_corners_verdict(verdict, feats):
+    counts = ((feats.get("counts") or {}).get("corners") or {})
+    if counts.get("home") is not None and counts.get("away") is not None:
+        verdict["mu_corners"] = round(
+            float(counts["home"]) + float(counts["away"]), 3)
+        verdict["mu_corners_home"] = round(float(counts["home"]), 3)
+        verdict["mu_corners_away"] = round(float(counts["away"]), 3)
+    verdict["corners_mu_source"] = feats.get("corners_mu_source") or (
+        counts.get("src_home")
+        if counts.get("src_home") != "league-mean" else None)
+    verdict["corners_rates_verified"] = bool(
+        feats.get("corners_rates_verified"))
+    verdict["corners_sample"] = feats.get("corners_sample")
+    verdict["corners_thin"] = bool(feats.get("corners_thin"))
+    verdict["corners_partial"] = bool(feats.get("corners_partial"))
+    verdict["corners_gap"] = feats.get("corners_gap")
+    return verdict
 
 
 def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
@@ -5952,7 +6122,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                         "arbitration_order": [], "runner_up": None,
                         "market_coverage": market_coverage_counts(
                             event, [], [])})
-        return verdict
+        return _stamp_corners_verdict(verdict, feats)
 
     # Step 1: pool pricing + E5 ladder pricing (patch P-E5-B1-3).
     # Ladders are priced ONCE per fixture at inventory level; the leg
@@ -6105,6 +6275,10 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         else None)
     verdict["corners_rates_verified"] = bool(
         feats.get("corners_rates_verified"))
+    verdict["corners_sample"] = feats.get("corners_sample")
+    verdict["corners_thin"] = bool(feats.get("corners_thin"))
+    verdict["corners_partial"] = bool(feats.get("corners_partial"))
+    verdict["corners_gap"] = feats.get("corners_gap")
     verdict["venue_n"] = feats.get("venue_n")
     verdict["venue_n_home"] = feats.get("venue_n_home")
     verdict["venue_n_away"] = feats.get("venue_n_away")
