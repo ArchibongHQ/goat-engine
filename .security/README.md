@@ -1,8 +1,19 @@
 # Security Enforcement scanner
 
-Run the full scan on the exact head before merge and release:
+Run the scan on the exact head before merge and release, tracked
+files only, so ignored test residue and untracked folders in a
+working tree cannot fail an otherwise clean head:
 
-    python3 .security/security_enforcement.py scan . --baseline .security/baseline.json --expect-head "$(git rev-parse HEAD)"
+    python3 .security/security_enforcement.py scan . --tracked-only --baseline .security/baseline.json --expect-head "$(git rev-parse HEAD)"
+
+Tracked-only scope is exactly the files git tracks in the index. A
+secret in a tracked file still fails. A secret sitting only in an
+untracked or ignored file is outside this scope and cannot ship in
+a commit until it is added, at which point it is tracked and the
+scan sees it. Dropping --tracked-only scans the whole tree under
+the path, which suits an ad hoc check of an export folder. A
+tracked-only scan outside a git checkout fails closed with exit 3
+instead of reporting a clean head it never read.
 
 Exit codes: 0 means ship, 1 means ship with named warnings, 2 means do
 not ship, and 3 means a usage error or an exact-head mismatch.
