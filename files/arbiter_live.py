@@ -46,7 +46,7 @@ CORE_FIELDS = (
     "ev_pct", "raw_edge_points", "claim_mismatch_points", "story_code",
     "story_alignment", "coherence", "honesty_prior", "pick_stable",
     "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
-    "probability_source", "oracle_imported_revision", "oracle_status",
+    "probability_source", "p_push", "oracle_imported_revision", "oracle_status",
     "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
     "oracle_stats_src", "oracle_fixture_class",
 )
@@ -96,6 +96,10 @@ def _core_bucket(packet, fixture):
         "bucket_hash": packet["bucket_hash"],
         "legs": legs,
         "evidence_ids": list(fixture.get("evidence_ids") or []),
+        # The full frozen fixture is the one common evidence
+        # source for both cards. Arbiter core reads it and
+        # never mutates it.
+        "fixture": fixture,
     }
 
 
@@ -156,6 +160,10 @@ def _core_card(clean, fixture, core):
         "no_bet_reason": clean.get("no_bet_reason"),
         "pivot_from": clean.get("pivot_from"),
         "pivot_record": core.get("pivot_record"),
+        "rationale": clean.get("rationale"),
+        "probability_source": core.get("probability_source"),
+        "p_push": core.get("p_push"),
+        "market_family": core.get("market_family"),
     }
     for name in ("ev_pct", "raw_edge_points", "claim_mismatch_points"):
         if name in core:
@@ -293,6 +301,10 @@ def _final_pick(clean, core, record, fixture):
             "thin" if core.get("thin_data") else "full"),
         "evidence_source": core.get("evidence_source"),
         "market_family": core.get("market_family"),
+        "support_label": record.get("support_label"),
+        "evidence_confidence": record.get("evidence_confidence"),
+        "slip_eligible": bool(record.get("slip_eligible")),
+        "booking_allowed": bool(record.get("booking_allowed")),
     }
 
 
@@ -500,6 +512,29 @@ def run_live(bundle, checker=None, routes=None):
         "oracle_no_picks": sum(1 for f in fixtures
                                if f["oracle_card"].get(
                                    "decision") == "no_bet"),
+        "checker_decisive": sum(
+            1 for f in fixtures
+            if (f["record"].get("evidence_measurements") or {})
+            .get("checker_decisive")),
+        "checker_abstained": sum(
+            1 for f in fixtures
+            if (f["record"].get("evidence_measurements") or {})
+            .get("checker_abstained")),
+        "support_composition": {
+            label: sum(1 for pick in final_picks
+                       if pick.get("support_label") == label)
+            for label in sorted({
+                pick.get("support_label") for pick in final_picks
+                if pick.get("support_label")})},
+        "slip_support_composition": {
+            label: sum(
+                1 for slip in slips for leg in slip.get("legs") or []
+                if {pick["event_id"]: pick.get("support_label")
+                    for pick in final_picks}.get(
+                        str(leg.get("event_id"))) == label)
+            for label in sorted({
+                pick.get("support_label") for pick in final_picks
+                if pick.get("support_label")})},
         "withheld": board["withheld"],
     }
     result = {

@@ -125,10 +125,19 @@ def _banned(leg):
     return arbiter_card.is_banned_leg(leg)
 
 
+def _excluded_direction(leg):
+    # Banned shapes use the shared classifier. Both Halves
+    # Under outcome No is separate: excluded from slips
+    # pending owner adjudication, not silently reclassified
+    # as banned.
+    return _banned(leg) \
+        or arbiter_card.is_pending_direction_leg(leg)
+
+
 def _eligible(leg, definition, cfg):
     if leg.get("source") != "arbiter_final":
         return False
-    if _banned(leg):
+    if _excluded_direction(leg):
         return False
     if leg.get("booking_identity_fault"):
         # A final whose booking identity could not bind exactly

@@ -228,6 +228,67 @@ def fair_probability(fixture: dict, leg: dict):
     return None
 
 
+def fair_probability_detail(fixture: dict, leg: dict):
+    """Fair chance plus the exact method that produced it.
+
+    The method name matters. A partition de-vig, a Double Chance
+    chance derived from 1X2, and an overlapping-market implied
+    chance proxy are three different strengths of price evidence.
+    Arbiter records must never call the proxy a de-vigged fair
+    price.
+    """
+    probability = fair_probability(fixture, leg)
+    if probability is None or not isinstance(leg, dict):
+        return {"probability": None, "method": "unmeasured"}
+    market_name = str(leg.get("market_name") or leg.get("market")
+                      or "")
+    specifier = str(leg.get("specifier") or "")
+    outcome = str(leg.get("outcome") or "")
+    markets = (fixture or {}).get("raw_markets") or []
+    if "double chance" in market_name.lower():
+        combos = {"1x", "home or draw", "12", "home or away",
+                  "x2", "draw or away"}
+        has_1x2 = any(
+            str(market.get("market_name") or "").strip().lower()
+            in ("1x2", "match winner") for market in markets)
+        if has_1x2 and outcome.strip().lower() in combos:
+            return {"probability": probability,
+                    "method": "double_chance_from_1x2"}
+    for market in markets:
+        if (str(market.get("market_name") or ""),
+                str(market.get("specifier") or "")) != (
+                    market_name, specifier):
+            continue
+        implied = [1.0 / float(row["odds"])
+                   for row in market.get("outcomes") or []
+                   if _is_number(row.get("odds"))
+                   and row.get("odds") > 1]
+        overlapping = any(marker in market_name.lower()
+                          for marker in _OVERLAPPING_MARKET_MARKERS)
+        if overlapping or not 0.9 <= sum(implied) <= 1.35:
+            return {"probability": probability,
+                    "method": "overlapping_implied_proxy"}
+        return {"probability": probability,
+                "method": "partition_devig"}
+    return {"probability": probability, "method": "unmeasured"}
+
+
+def is_pending_direction_leg(leg: dict) -> bool:
+    """Both Halves Under outcome No, pending owner adjudication.
+
+    This shape is not treated as lawful support and it is not
+    silently folded into the banned fence either. Arbiter must
+    choose the other exact pick while the adjudication is open,
+    and the record names the pending shape plainly.
+    """
+    if not isinstance(leg, dict):
+        return False
+    market = str(leg.get("market_name") or leg.get("market")
+                 or "").strip().lower()
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    return "both halves under" in market and outcome == "no"
+
+
 _LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 

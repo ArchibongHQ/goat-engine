@@ -167,6 +167,13 @@ _VERDICT_KEYS = (
     "eventId", "event_id", "selection", "analysis_pick", "pick", "legs",
     "evaluated_not_selected", "market", "outcome", "specifier", "line",
     "odds", "confidence", "probability", "final_p", "story", "story_scores",
+    "story_pick", "story_runner_up", "story_exact_match",
+    "story_aligned_fallthrough", "story_disagrees",
+    "story_data_100", "data_score_published",
+    "evaluated_families", "lambda_home", "lambda_away", "lh", "la",
+    "p_win", "p_draw", "p_lose", "p_push", "odds_retrieved_at",
+    "xg_present", "weather_present", "elo_present",
+    "news_rows_verified", "gate_labels",
     "central", "pivoted", "pivot_record", "pivot_from", "no_bet",
     "no_bet_reason_code", "no_bet_reason", "slip_eligible", "rationale",
     "reason", "evidence", "findings", "coverage", "one_engine",
@@ -186,6 +193,23 @@ def _slim_verdict(verdict):
         out["legs"] = out["legs"][:20]
     if isinstance(out.get("evaluated_not_selected"), list):
         out["evaluated_not_selected"] = out["evaluated_not_selected"][:40]
+    evaluated = out.get("evaluated_families")
+    if isinstance(evaluated, dict):
+        # Keep the family verdict and its best line, not an
+        # unbounded candidate dump. Arbiter needs the common
+        # story and family record, and the manifest needs the
+        # markets GOAT actually priced.
+        slim_evaluated = {}
+        for family, row in list(evaluated.items())[:40]:
+            if not isinstance(row, dict):
+                continue
+            slim_evaluated[str(family)[:80]] = {
+                key: row[key] for key in (
+                    "best_line", "selected", "combined_score",
+                    "status", "reason", "score",
+                    "confidence", "probability")
+                if key in row}
+        out["evaluated_families"] = slim_evaluated
     one = out.get("one_engine")
     if isinstance(one, dict):
         keep = ("version", "central", "story", "story_scores", "coverage",
@@ -657,22 +681,34 @@ def _manifest(fixture, selected_leg, priced_keys, engine_label):
     return rows
 
 
-def _odds_age_s(packet, now_ts, fallback=None):
+def _odds_age_s(packet, now_ts, fallback=None, fixture=None):
     # Freshness is a bucket property. Both engines read the same
-    # frozen packet, so packet age is the common definition and
-    # an engine-side age must not separate the cards. The
-    # verdict age is only a fallback when packet time is bad.
-    created = packet.get("created_at")
-    try:
-        parsed = datetime.fromisoformat(
-            str(created).replace("Z", "+00:00"))
+    # frozen packet, so the oldest frozen evidence time is the
+    # common definition and an engine-side age must not separate
+    # the cards. Packet creation time alone is not odds time: a
+    # packet rebuilt at evaluation time would make old odds look
+    # fresh. Verdict odds retrieval and stats retrieval times in
+    # the frozen fixture therefore count beside packet time.
+    ages = []
+    stamps = [packet.get("created_at")]
+    if isinstance(fixture, dict):
+        verdict = fixture.get("verdict") or {}
+        stamps.extend([
+            verdict.get("odds_retrieved_at"),
+            (fixture.get("stats") or {}).get("retrieved_at"),
+        ])
+    for created in stamps:
+        try:
+            parsed = datetime.fromisoformat(
+                str(created).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
-        return max(0.0, float(now_ts) - parsed.timestamp())
-    except (TypeError, ValueError):
-        if _is_number(fallback):
-            return max(0.0, float(fallback))
-        return None
+        ages.append(max(0.0, float(now_ts) - parsed.timestamp()))
+    if _is_number(fallback):
+        ages.append(max(0.0, float(fallback)))
+    return max(ages) if ages else None
 
 
 def _finish_card(packet, fixture, engine, version, leg, probability,
@@ -1040,8 +1076,16 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
                  "to this offered allowed leg and the pivot is recorded.")
     rationale = " ".join([base] + rationale_parts)[:1500]
     priced_keys = set()
+    evaluated_rows = []
+    evaluated = verdict.get("evaluated_families") or {}
+    if isinstance(evaluated, dict):
+        for family_row in evaluated.values():
+            if isinstance(family_row, dict) and isinstance(
+                    family_row.get("best_line"), dict):
+                evaluated_rows.append(family_row["best_line"])
     for row in (verdict.get("legs") or []) + \
-            (verdict.get("evaluated_not_selected") or []):
+            (verdict.get("evaluated_not_selected") or []) + \
+            evaluated_rows:
         if isinstance(row, dict):
             try:
                 priced = _resolve_goat_leg(fixture, row)
@@ -1060,7 +1104,8 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
     raw_probability = _probability(pick.get("p_stats")) or probability
     core = {
         "odds_age_s": _odds_age_s(packet, now_ts,
-                                  verdict.get("odds_age_s")),
+                                  verdict.get("odds_age_s"),
+                                  fixture=fixture),
         "raw_probability": _clip(raw_probability),
         "story_code": story or "goat_analysis",
         "story_alignment": story_alignment,
@@ -1079,6 +1124,9 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
         "no_bet_reason_code": verdict.get("no_bet_reason_code"),
         "slip_eligible": slip_eligible,
         "probability_source": probability_source,
+        "p_push": verdict.get("p_push")
+        if _is_number(verdict.get("p_push")) else pick.get("p_push")
+        if _is_number(pick.get("p_push")) else None,
         "verdict_odds": pick.get("odds"),
         "central": verdict.get("central") or (
             verdict.get("one_engine") or {}).get("central"),
@@ -1088,6 +1136,17 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
     if _is_number(ev):
         core["ev_pct"] = float(ev) * 100.0 if abs(float(ev)) <= 1.5 \
             else float(ev)
+    else:
+        # The verdict rationale carries the expected value claim
+        # in words. Carry that exact claim into the core block
+        # so Arbiter honesty can recompute it. Leaving it only
+        # in prose made GOAT expected value adapter-unmeasured
+        # while Oracle carried a structured value.
+        match = re.search(
+            r"\bEV\s+([+-]?[0-9]+(?:\.[0-9]+)?)\s+pts\b",
+            rationale)
+        if match:
+            core["ev_pct"] = float(match.group(1))
     return _finish_card(packet, fixture, "goat", GOAT_VERSION, leg,
                         probability, rationale, coverage, manifest,
                         core, now_ts, pivot_from=recorded_pivot,
@@ -1206,7 +1265,7 @@ def _produce_oracle_card(packet, event_id, now_ts, verified):
     evidence_ids = ["ev:%s:markets" % event_key,
                     "ev:%s:stats" % event_key]
     core = {
-        "odds_age_s": _odds_age_s(packet, now_ts),
+        "odds_age_s": _odds_age_s(packet, now_ts, fixture=fixture),
         "evidence_ids": evidence_ids,
         "oracle_imported_revision": "40ddf8a",
         "oracle_status": result.get("status"),
@@ -1321,6 +1380,9 @@ def _produce_oracle_card(packet, event_id, now_ts, verified):
         "lower_bound_ev": chosen.get("ev")
         if _is_number(chosen.get("ev")) else None,
         "probability_source": probability_source,
+        "p_push": chosen.get("p_push")
+        if _is_number(chosen.get("p_push")) else chosen.get("push")
+        if _is_number(chosen.get("push")) else None,
         "oracle_odds": chosen.get("odds"),
         "oracle_chosen_by": chosen.get("chosen_by"),
         "oracle_caveats": chosen.get("caveats") or [],
