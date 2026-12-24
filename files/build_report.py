@@ -4054,6 +4054,23 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     except Exception:
         parts.append("<p>Data consumption census unavailable: "
                      "module failed to load, counts not claimed.</p>")
+    try:
+        import aimode_consumption_census as _acc
+        _aimode_summary = load("google_ai_mode.json", None)
+        _aimode_census = _acc.build_aimode_consumption_census(
+            records=(slips or {}).get("aimode_consumption_records")
+            if isinstance(slips, dict) else None,
+            verdicts=verdicts, events=events, slips=slips,
+            summary=_aimode_summary)
+        parts.append(_acc.render_aimode_consumption_html(
+            _aimode_census))
+        _appendix = _acc.render_provenance_appendix_html(
+            _aimode_census)
+        if _appendix:
+            parts.append(_appendix)
+    except Exception:
+        parts.append("<p>AI Mode backfill census unavailable: "
+                     "module failed to load, counts not claimed.</p>")
     parts.append(
         "<details><summary>Evidence and direction monitor"
         "</summary><p>%s</p></details>" % esc(

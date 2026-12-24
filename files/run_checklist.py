@@ -3252,6 +3252,41 @@ def main():
         set_("slip-funnel-census", "WARN",
              "slips.json carries no funnel_census; conversion "
              "health is unproven for this board")
+    # AI Mode backfill consumption (24 Dec 2026, Peter rule):
+    # accepted values are used as data, no source tag and no
+    # confidence penalty downstream. Answered but consumed zero,
+    # accepted but joined zero, or constant consumed values FAIL
+    # under a funnel id, so a data-gap ship-with-fail reason can
+    # never waive the defect. No backfill record is WARN, never
+    # a claimed pass.
+    _aimode_summary, _aimode_err = safe_load(
+        os.path.join(run, "google_ai_mode.json"))
+    try:
+        sys.path.insert(0, HERE)
+        import aimode_consumption_census as _acc
+        _aimode_census = _acc.build_aimode_consumption_census(
+            records=(sdata or {}).get(
+                "aimode_consumption_records")
+            if isinstance(sdata, dict) else None,
+            verdicts=vs, events=events, slips=sdata,
+            summary=_aimode_summary)
+        _aimode_lines = _acc.format_aimode_consumption_census(
+            _aimode_census)
+        if _aimode_census["alarms"]:
+            set_("funnel-aimode-consumption", "FAIL",
+                 "; ".join(_aimode_lines))
+        elif _aimode_census["fields"]:
+            set_("funnel-aimode-consumption", "PASS",
+                 "; ".join(_aimode_lines))
+        elif slip_legs:
+            set_("funnel-aimode-consumption", "WARN",
+                 "no google_ai_mode.json backfill record in "
+                 "this run; AI Mode consumption is unproven "
+                 "and no count is claimed")
+    except Exception as _aimode_exc:
+        set_("funnel-aimode-consumption", "FAIL",
+             "AI Mode consumption census failed to build: %s"
+             % _aimode_exc)
     if s_err:
         set_("slip-build", "FAIL", f"slips file is corrupt, cannot verify: {s_err}")
     elif slip_legs:

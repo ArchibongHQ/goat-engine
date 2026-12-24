@@ -157,6 +157,14 @@
     },
     {
       "blocking": false,
+      "id": "funnel-aimode-consumption",
+      "rule": "AI Mode backfill consumption, Peter 24 Dec 2026: accepted values used as data, no source tag or confidence penalty downstream; provenance audit appendix only",
+      "stage": "C. Slips & booking",
+      "title": "AI Mode backfill census per field: gap before, queried, answered, parsed, accepted, joined bucket, consumed by verdict or Arbiter, affected selections, still missing with reason",
+      "verify": "google_ai_mode.json plus verdicts, events and slips: denominators are fixtures or teams as named per field; attachment never counts as joined or consumed. FAIL when answered is positive and consumed is zero, accepted is positive and joined is zero, joined is positive and consumed is zero, or every consumed value is constant. Missing backfill record is WARN with no count claimed. A funnel FAIL cannot be waived by a data-gap ship-with-fail reason."
+    },
+    {
+      "blocking": false,
       "id": "paired-feed-recorded",
       "rule": "P0-6 harm monitor paired feed (record-only; WARN never withholds a board)",
       "stage": "C. Slips & booking",
