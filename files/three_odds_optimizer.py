@@ -7,8 +7,12 @@ with the highest joint hit probability inside the target band wins.
 Fewer strong legs beat more weak legs at the same total odds.
 
 Hard guard (Peter, 20 Dec 2026): no thin leg, no padded leg, ever.
-A leg enters only when it is slip-eligible, audit-clean, priced, and
-its claimed probability is coherent with the fair price. When no
+A leg enters only when it is slip-eligible, not NOT_SUPPORTED,
+priced, and its claimed probability is coherent with the fair
+price. Weakly supported, unverifiable, story-weak and M1 labels
+penalty-rank inside the pool and print on the leg; they do not
+fence (narrowed 24 Dec 2026, when the wider fence emptied 3 odds
+although lawful legs existed inside the 2.10 cap). When no
 clean combination reaches the band above the joint floor, the day
 is skipped: no slip, no code, reason named. Nothing is filled.
 
@@ -69,9 +73,10 @@ def _audit_verdict(leg):
 def leg_reject_reason(leg, cfg):
     """Why a pool leg can never enter the optimizer, or None.
 
-    The no-thin no-pad guard: thin data, gate-failed, audit-blocked
-    and price-incoherent legs are rejected by name, never ranked
-    down and quietly taken as filler.
+    The no-thin no-pad guard: thin data, gate-failed,
+    NOT_SUPPORTED and price-incoherent legs are rejected by name,
+    never ranked down and quietly taken as filler. Weak labels
+    rank through _label_penalty instead of rejecting.
     """
     if not isinstance(leg, dict) or not leg.get("eventId"):
         return "no_identity"
@@ -82,8 +87,12 @@ def leg_reject_reason(leg, cfg):
             leg.get("gate_blocked"):
         return "gate_blocked"
     verdict = _audit_verdict(leg)
-    if verdict in ("NOT_SUPPORTED", "UNVERIFIABLE") or \
-            leg.get("audit_blocked"):
+    # NOT_SUPPORTED fences. UNVERIFIABLE and WEAKLY_SUPPORTED are
+    # labels that penalty-rank in _leg_score, never a rejection:
+    # the directive register makes labels rank, and the Tier 1
+    # spec makes story agreement a tie-break, not a gate. An
+    # explicit audit_blocked stamp still rejects, fail closed.
+    if verdict == "NOT_SUPPORTED" or leg.get("audit_blocked"):
         return "audit_blocked"
     odds = _num(leg.get("ft_over15_odds")) or _num(leg.get("odds"))
     if odds is None or odds <= 1.0:
@@ -126,9 +135,29 @@ def _split_form_bonus(leg):
     return min(bonus, 2.0)
 
 
+def _label_penalty(leg):
+    """Ranking penalty points for audit and story labels.
+
+    The pool stamps tier1_penalty_pts (25 per label: M1,
+    story-weak disagreement, weakly supported or unverifiable
+    audit). Legs without the stamp are judged from the fields
+    they carry, same 25 point scale. NOT_SUPPORTED never reaches
+    scoring; leg_reject_reason fences it."""
+    stamped = _num(leg.get("tier1_penalty_pts"))
+    if stamped is not None:
+        return stamped
+    labels = leg.get("tier1_labels") or leg.get(
+        "speculative_labels") or []
+    penalty = 25.0 * len(labels)
+    if not labels and _audit_verdict(leg) in (
+            "WEAKLY_SUPPORTED", "UNVERIFIABLE"):
+        penalty += 25.0
+    return penalty
+
+
 def _leg_score(leg, cfg, agreement_ids, priority_fn, bonus_fn):
     c_hat = _pct(leg, "c_hat", "confidence") or 0.0
-    score = c_hat + _split_form_bonus(leg)
+    score = c_hat + _split_form_bonus(leg) - _label_penalty(leg)
     if bonus_fn is not None:
         try:
             score += float(bonus_fn(leg) or 0.0)
