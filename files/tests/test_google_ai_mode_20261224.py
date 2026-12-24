@@ -12,12 +12,21 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import google_ai_mode as gam  # noqa: E402
 
 DATE = "2026-12-24"
+# Midday Nigerian time on the fixture date, eight hours before the
+# 20:00 kickoff in gap_event. Tests that drive the backfill stage
+# inject this clock instead of reading the wall clock, so the
+# fixture never becomes a started fixture as real time passes.
+# Lane 58 full suite went red on 24 December 2026 evening for
+# exactly that reason: the stage correctly skipped a fixture whose
+# fixed kickoff had passed, and the census expected queries.
+FIXED_NOW = datetime(2026, 12, 24, 11, 0, tzinfo=timezone.utc)
 
 
 def stats_answer(team, rows=6):
@@ -1110,7 +1119,7 @@ class BackfillPolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = gam.run_backfill_stage(
                 events, DATE, tmp, cloud_ask=cloud_ask, live=False,
-                deadline_epoch=4102444800)
+                deadline_epoch=4102444800, now=FIXED_NOW)
             funnel = result["funnel"]
             self.assertEqual(funnel["stats"]["gap"], 1)
             self.assertEqual(funnel["stats"]["queried"], 2)
@@ -1127,10 +1136,47 @@ class BackfillPolicyTest(unittest.TestCase):
             # fields with no cloud queries needed.
             again = gam.run_backfill_stage(
                 events, DATE, tmp, cloud_ask=None, live=False,
-                deadline_epoch=4102444800)
+                deadline_epoch=4102444800, now=FIXED_NOW)
             self.assertEqual(again["funnel"]["xg"]["queried"], 0)
             self.assertEqual(again["summary"]["consumed"]["xg_teams"],
                              2)
+
+    def test_fixed_clock_error_queue_returns(self):
+        # Independent review blocking case: a frozen injected
+        # clock hung the cloud queue forever, because a failed
+        # query sets a retry time seconds ahead and the wake time
+        # never arrived. The stage clock must advance on sleep.
+        def ask(query):
+            raise RuntimeError("boom")
+
+        entries = [{"eventId": "e1", "query": "q1",
+                    "kickoff_utc": "2026-12-24T19:00:00+00:00"}]
+        result = gam.run_query_queue(
+            entries, [("cloud", ask)], now=FIXED_NOW)
+        self.assertEqual(result["answers"], {})
+        self.assertEqual(result["status"]["q1"]["status"], "error")
+        self.assertGreaterEqual(result["queried"], 1)
+
+    def test_started_fixture_is_not_queried(self):
+        # The behaviour the wall clock accidentally triggered in
+        # lane 58, kept as a named case: once kickoff is inside
+        # the buffer, the stage asks nothing for that fixture.
+        events = [gap_event()]
+        asked = []
+
+        def cloud_ask(query):
+            asked.append(query)
+            return stats_answer("Alpha FC")
+
+        after_kickoff = datetime(2026, 12, 24, 20, 30,
+                                 tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.run_backfill_stage(
+                events, DATE, tmp, cloud_ask=cloud_ask, live=False,
+                deadline_epoch=4102444800, now=after_kickoff)
+        self.assertEqual(asked, [])
+        self.assertEqual(result["funnel"]["stats"]["queried"], 0)
+        self.assertEqual(result["funnel"]["xg"]["queried"], 0)
 
 
 if __name__ == "__main__":

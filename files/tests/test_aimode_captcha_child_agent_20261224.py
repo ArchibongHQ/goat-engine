@@ -2,6 +2,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +13,19 @@ import aimode_backfill_schedule as sched
 import google_ai_mode as gam
 
 NOW = datetime(2026, 12, 24, 2, 0, tzinfo=timezone.utc)
+
+
+def future_kickoff_utc(hours=6):
+    """Kickoff safely outside the thirty-minute buffer at run time.
+
+    The worker entrypoint is a child process and reads its own
+    wall clock, so its fixture kickoff must be relative to real
+    time. A fixed calendar kickoff turned these tests red in the
+    lane 58 full suite once real time passed it on 24 December
+    2026 evening, while the code correctly expired the tasks.
+    """
+    return (datetime.now(timezone.utc)
+            + timedelta(hours=hours)).isoformat()
 
 
 def gap(event, hours=6):
@@ -293,11 +308,12 @@ class CaptchaChildAgentTest(unittest.TestCase):
 
 class GoogleWorkerModeTest(unittest.TestCase):
     def test_worker_captcha_closes_asker_and_writes_pending_result(self):
+        kickoff = future_kickoff_utc()
         entries = [
             {"tier": "referee_injuries_shared", "eventId": "e1",
-             "query": "q1", "kickoff_utc": "2026-12-24T20:00:00+00:00"},
+             "query": "q1", "kickoff_utc": kickoff},
             {"tier": "referee_injuries_shared", "eventId": "e2",
-             "query": "q2", "kickoff_utc": "2026-12-24T20:00:00+00:00"},
+             "query": "q2", "kickoff_utc": kickoff},
         ]
         events = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -321,6 +337,33 @@ class GoogleWorkerModeTest(unittest.TestCase):
         self.assertEqual(result["answers"], {"q1": "answer"})
         self.assertEqual(result["pending_queries"], ["q2"])
         self.assertTrue(any(row[0] == "closed" for row in events))
+
+    def test_worker_expired_kickoff_asks_nothing(self):
+        # The behaviour the wall clock accidentally triggered in
+        # lane 58, kept as a named case: a task inside the
+        # thirty-minute kickoff buffer expires in the worker, no
+        # asker is created, and nothing stays pending.
+        entries = [
+            {"tier": "referee_injuries_shared", "eventId": "e1",
+             "query": "q1", "kickoff_utc": future_kickoff_utc(-1)},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / "checkpoint.json"
+            result_path = Path(tmp) / "agent-result.json"
+            gam.write_route_agent_checkpoint(
+                checkpoint, entries, metadata={"date": "2026-12-24"})
+            task_ids = [row["task_id"] for row in
+                        json.loads(checkpoint.read_text())["tasks"]]
+            code = gam.run_route_agent_worker(
+                checkpoint, result_path, "agent-1", "vm:shared",
+                task_ids, nonce="test-nonce",
+                asker_factory=lambda kind: self.fail(
+                    "expired task created an asker"))
+            result = json.loads(result_path.read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual(result["answers"], {})
+        self.assertEqual(result["pending_queries"], [])
+        self.assertEqual(result["expired_task_ids"], task_ids)
 
     def test_live_supervisor_spawns_child_and_merges_exact_answers(self):
         entries = [
@@ -367,6 +410,203 @@ class GoogleWorkerModeTest(unittest.TestCase):
         self.assertTrue(all(row["status"] == "answered"
                             for row in checkpoint["tasks"]))
 
+    def test_fixed_clock_cooling_route_wakes_and_answers(self):
+        # Independent review blocking case, supervisor half: with
+        # a frozen injected clock, a captcha route cooling down
+        # for fifteen minutes slept in real time, woke to the
+        # same frozen time, and slept again without end whenever
+        # the deadline sat beyond the wake time. The stage clock
+        # must advance on sleep so the route wakes and retries.
+        entries = [
+            {"tier": "referee_injuries_shared", "eventId": "e1",
+             "query": "q1", "kickoff_utc": "2026-12-24T20:00:00+00:00"},
+        ]
+        launches = []
+
+        def launcher(command, agent_id, route, task_ids, result_path,
+                     nonce=None):
+            launches.append(agent_id)
+            checkpoint = json.loads(Path(command[
+                command.index("--agent-checkpoint") + 1]).read_text())
+            by_id = {row["task_id"]: row
+                     for row in checkpoint["tasks"]}
+            first = len(launches) == 1
+            answers = {} if first else {"q1": "answer-q1"}
+            gam.write_json_atomic(Path(result_path), {
+                "status": "captcha" if first else "complete",
+                "exit_code": sched.EXIT_CAPTCHA if first else 0,
+                "agent_id": agent_id, "route": route, "pid": 4242,
+                "nonce": nonce,
+                "assigned_task_ids": list(task_ids),
+                "query_hashes": {tid: sched.query_hash(
+                    by_id[tid]["query"]) for tid in task_ids},
+                "kickoffs": {tid: by_id[tid]["kickoff_utc"]
+                             for tid in task_ids},
+                "answer_hashes": {tid: sched.answer_hash(
+                    answers[by_id[tid]["query"]])
+                    for tid in task_ids if not first},
+                "answers": answers,
+                "pending_queries": ["q1"] if first else []})
+            return FakeProcess({}, sched.EXIT_CAPTCHA if first else 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.supervise_live_query_queue(
+                entries, tmp, "2026-12-24", workers=1,
+                process_launcher=launcher, now=NOW,
+                deadline_epoch=NOW.timestamp() + 3600)
+        self.assertEqual(result["answers"], {"q1": "answer-q1"})
+        self.assertEqual(len(launches), 2)
+        self.assertNotEqual(launches[0], launches[1])
+
+    def test_fixed_clock_two_groups_cool_down_independently(self):
+        # Two supervisor groups run in parallel threads. If they
+        # share one injected stage clock, one group sleeping out
+        # its fifteen-minute captcha cooldown advances time for
+        # the other group too, pushing its wake time past the
+        # deadline so it never retries. Each group needs its own
+        # stage clock starting at the same injected time.
+        # Reviewer scenario: the statistics fixture kicks off
+        # fifty minutes after the injected stage time, so its
+        # buffer deadline is twenty minutes after stage time.
+        # Both routes captcha first and cool down fifteen
+        # minutes, so the statistics retry must run at fifteen
+        # minutes, before its buffer deadline. The statistics
+        # child returns a fraction of a real second after the
+        # shared child, which is what exposed the shared clock:
+        # the shared group had already slept the stage clock to
+        # fifteen minutes, so the statistics cooldown was stamped
+        # to thirty minutes and its task expired unretried.
+        entries = [
+            {"tier": "referee_injuries_shared", "eventId": "e1",
+             "query": "q1",
+             "kickoff_utc": (NOW + timedelta(hours=6)).isoformat()},
+            {"tier": "stats_gap_thin", "eventId": "e2", "side": "home",
+             "team": "Alpha", "query": "q2",
+             "kickoff_utc": (NOW + timedelta(minutes=50)).isoformat()},
+        ]
+        launches = {}
+        # Both children launch at the stage time. The barrier
+        # holds each first launch until the other has launched,
+        # so the race under test is return order, not launch
+        # order: the shared child returns at once and its group
+        # sleeps out the cooldown, while the statistics child
+        # returns a fraction of a real second later.
+        both_launched = threading.Barrier(2)
+
+        def launcher(command, agent_id, route, task_ids, result_path,
+                     nonce=None):
+            launches[route] = launches.get(route, 0) + 1
+            first = launches[route] == 1
+            if first:
+                both_launched.wait(timeout=10)
+            if first and route == "vm:stats":
+                time.sleep(0.3)
+            checkpoint = json.loads(Path(command[
+                command.index("--agent-checkpoint") + 1]).read_text())
+            by_id = {row["task_id"]: row
+                     for row in checkpoint["tasks"]}
+            answers = {} if first else {
+                by_id[tid]["query"]: "answer-" + by_id[tid]["query"]
+                for tid in task_ids}
+            gam.write_json_atomic(Path(result_path), {
+                "status": "captcha" if first else "complete",
+                "exit_code": sched.EXIT_CAPTCHA if first else 0,
+                "agent_id": agent_id, "route": route, "pid": 4242,
+                "nonce": nonce,
+                "assigned_task_ids": list(task_ids),
+                "query_hashes": {tid: sched.query_hash(
+                    by_id[tid]["query"]) for tid in task_ids},
+                "kickoffs": {tid: by_id[tid]["kickoff_utc"]
+                             for tid in task_ids},
+                "answer_hashes": {tid: sched.answer_hash(
+                    answers[by_id[tid]["query"]])
+                    for tid in task_ids if not first},
+                "answers": answers,
+                "pending_queries": [by_id[tid]["query"]
+                                    for tid in task_ids] if first
+                else []})
+            return FakeProcess({}, sched.EXIT_CAPTCHA if first else 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.supervise_live_query_queue(
+                entries, tmp, "2026-12-24", workers=2,
+                process_launcher=launcher, now=NOW,
+                deadline_epoch=NOW.timestamp() + 3600)
+        self.assertEqual(result["answers"],
+                         {"q1": "answer-q1", "q2": "answer-q2"})
+        self.assertEqual(sorted(launches.values()), [2, 2])
+
+    def test_fixed_clock_group_cooldown_cannot_stamp_other_group(self):
+        # Round three review probe. Per-group clocks alone are
+        # not enough while route objects stay shared: the shared
+        # group meets a captcha twice, sleeping its virtual
+        # clock to thirty minutes after stage time, and each
+        # captcha stamps every route on the shared egress. The
+        # statistics child returns two real seconds after launch
+        # and meets its first captcha, but its route already
+        # carries a cooldown stamp of thirty minutes from the
+        # other group timeline, past its twenty-minute buffer
+        # deadline, so it expires without a retry. Under an
+        # injected stage clock each group needs its own route
+        # copies. On the production wall clock the shared egress
+        # cooldown stays shared, as intended.
+        entries = [
+            {"tier": "referee_injuries_shared", "eventId": "e1",
+             "query": "q1",
+             "kickoff_utc": (NOW + timedelta(hours=6)).isoformat()},
+            {"tier": "stats_gap_thin", "eventId": "e2", "side": "home",
+             "team": "Alpha", "query": "q2",
+             "kickoff_utc": (NOW + timedelta(minutes=50)).isoformat()},
+        ]
+        launches = {}
+        both_launched = threading.Barrier(2)
+
+        def launcher(command, agent_id, route, task_ids, result_path,
+                     nonce=None):
+            launches[route] = launches.get(route, 0) + 1
+            attempt = launches[route]
+            if attempt == 1:
+                both_launched.wait(timeout=10)
+            if attempt == 1 and route == "vm:stats":
+                time.sleep(2)
+            captcha = attempt <= (2 if route == "vm:shared" else 1)
+            checkpoint = json.loads(Path(command[
+                command.index("--agent-checkpoint") + 1]).read_text())
+            by_id = {row["task_id"]: row
+                     for row in checkpoint["tasks"]}
+            answers = {} if captcha else {
+                by_id[tid]["query"]: "answer-" + by_id[tid]["query"]
+                for tid in task_ids}
+            gam.write_json_atomic(Path(result_path), {
+                "status": "captcha" if captcha else "complete",
+                "exit_code": sched.EXIT_CAPTCHA if captcha else 0,
+                "agent_id": agent_id, "route": route, "pid": 4242,
+                "nonce": nonce,
+                "assigned_task_ids": list(task_ids),
+                "query_hashes": {tid: sched.query_hash(
+                    by_id[tid]["query"]) for tid in task_ids},
+                "kickoffs": {tid: by_id[tid]["kickoff_utc"]
+                             for tid in task_ids},
+                "answer_hashes": {tid: sched.answer_hash(
+                    answers[by_id[tid]["query"]])
+                    for tid in task_ids if not captcha},
+                "answers": answers,
+                "pending_queries": [by_id[tid]["query"]
+                                    for tid in task_ids] if captcha
+                else []})
+            return FakeProcess(
+                {}, sched.EXIT_CAPTCHA if captcha else 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.supervise_live_query_queue(
+                entries, tmp, "2026-12-24", workers=2,
+                process_launcher=launcher, now=NOW,
+                deadline_epoch=NOW.timestamp() + 3600)
+        self.assertEqual(result["answers"],
+                         {"q1": "answer-q1", "q2": "answer-q2"})
+        self.assertEqual(launches, {"vm:shared": 3, "vm:stats": 2})
+        self.assertEqual(result["expired_task_ids"], [])
+
     def test_run_backfill_stage_live_uses_children_not_parent_asker(self):
         event = {"eventId": "sr:match:1", "home": "Alpha FC",
                  "away": "Beta FC", "league": "Test League",
@@ -405,7 +645,7 @@ class GoogleWorkerModeTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 result = gam.run_backfill_stage(
                     [event], "2026-12-24", tmp, live=True,
-                    workers=2, process_launcher=launcher)
+                    workers=2, process_launcher=launcher, now=NOW)
         finally:
             gam.vm_egress_preflight = old_preflight
             gam.start_asker = old_start

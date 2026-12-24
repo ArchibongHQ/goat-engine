@@ -8,6 +8,7 @@ import datetime
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -154,6 +155,79 @@ class ScannerTest(unittest.TestCase):
             lows = [f["line"] for f in result["findings"]
                     if f["rule"] == "SEC-PLAINTEXT-HTTP"]
             self.assertEqual(lows, [6])
+
+    def git(self, root, *args):
+        subprocess.run(
+            ["git", "-C", root, "-c", "user.email=test@example.org",
+             "-c", "user.name=Scanner Test",
+             "-c", "commit.gpgsign=false"] + list(args),
+            check=True, capture_output=True, text=True)
+
+    def test_tracked_only_ignores_residue_but_tracked_secret_blocks(self):
+        # Lane 58 gate defect: ignored scanner-test residue under a
+        # tmp folder and an untracked worktrees folder failed the
+        # local gate on an otherwise clean exact head. Tracked-only
+        # scope is the git index, so residue cannot fail the head,
+        # while a planted secret in a tracked file still blocks.
+        fake = "ghp_" + "A1b2C3d4" * 4
+        with tempfile.TemporaryDirectory() as root:
+            self.git(root, "init", "-q")
+            write(root, "app.py", "VALUE = 1\n")
+            write(root, ".gitignore", "tmp/\n")
+            self.git(root, "add", "app.py", ".gitignore")
+            self.git(root, "commit", "-q", "-m", "clean fixture")
+            write(root, "tmp/planted.py", "TOKEN = '" + fake + "'\n")
+            write(root, "worktrees/nested/planted.py",
+                  "TOKEN = '" + fake + "'\n")
+            write(root, "loose.py", "TOKEN = '" + fake + "'\n")
+            tracked = se.scan(root, today=TODAY, tracked_only=True)
+            self.assertEqual(tracked["findings"], [])
+            self.assertEqual(tracked["scope_mode"], "tracked")
+            self.assertEqual(tracked["scope"]["files_seen"], 2)
+            self.assertFalse(tracked["dirty"])
+            self.assertEqual(tracked["verdict"], "ship")
+            self.assertEqual(tracked["exit_code"], 0)
+            self.assertIn("Scope (tracked files only):",
+                          se.render_text(tracked))
+            whole = se.scan(root, today=TODAY)
+            self.assertEqual(whole["verdict"], "do not ship")
+            write(root, "leak.py", "TOKEN = '" + fake + "'\n")
+            self.git(root, "add", "leak.py")
+            blocked = se.scan(root, today=TODAY, tracked_only=True)
+            self.assertEqual(blocked["verdict"], "do not ship")
+            self.assertEqual(blocked["exit_code"], 2)
+            self.assertGreaterEqual(
+                blocked["by_severity"]["critical"], 1)
+            self.assertEqual(
+                [f["path"] for f in blocked["findings"]
+                 if f["severity"] == "critical"], ["leak.py"])
+            self.assertNotIn(fake, se.render_text(blocked))
+
+    def test_tracked_only_zero_files_warns_not_clean_ship(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.git(root, "init", "-q")
+            write(root, "app.py", "VALUE = 1\n")
+            self.git(root, "add", "app.py")
+            self.git(root, "commit", "-q", "-m", "clean fixture")
+            loose = os.path.join(root, "loose")
+            write(root, "loose/note.py", "VALUE = 2\n")
+            result = se.scan(loose, today=TODAY, tracked_only=True)
+            self.assertEqual(result["scope"]["files_seen"], 0)
+            self.assertEqual(result["verdict"],
+                             "ship with named warnings")
+            self.assertEqual(result["exit_code"], 1)
+            self.assertIn("zero tracked files",
+                          " ".join(result["warnings"]))
+
+    def test_tracked_only_outside_git_checkout_fails_closed(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "app.py", "VALUE = 1\n")
+            result = se.scan(root, today=TODAY, tracked_only=True)
+            self.assertEqual(result["verdict"], "do not ship")
+            self.assertEqual(result["exit_code"], 3)
+            self.assertEqual(result["scope"]["files_scanned"], 0)
+            self.assertIn("tracked-only scan refused",
+                          result["warnings"][0])
 
     def test_medium_finding_warns_not_blocks(self):
         with tempfile.TemporaryDirectory() as root:

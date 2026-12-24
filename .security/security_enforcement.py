@@ -9,6 +9,14 @@ secret stores are reported by name and are never opened.
 Usage:
   security_enforcement.py scan [path] [--baseline FILE]
       [--expect-head SHA] [--format text|json] [--today YYYY-MM-DD]
+      [--tracked-only]
+
+With --tracked-only the scan scope is exactly the files git tracks
+in the index, so ignored test residue and untracked folders in a
+working tree cannot fail an otherwise clean head, and the dirty
+check judges tracked changes only. A secret in a tracked file
+still fails. Without the flag the whole tree under the path is
+scanned, which suits an ad hoc check of an export folder.
   security_enforcement.py profiles
 
 Exit codes: 0 ship, 1 ship with named warnings, 2 do not ship,
@@ -176,89 +184,136 @@ def code_view(line):
     return _STRING_RE.sub("''", line)
 
 
-def scan_tree(root):
-    """Return findings, scope counts and coverage gaps for root."""
+def tracked_files(root):
+    """Relative paths git tracks in the index under root.
+
+    Raises ValueError when root is not a git checkout, so a
+    tracked-only scan fails closed instead of silently scanning
+    nothing and reporting a clean head.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--cached"],
+            capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(
+            "tracked-only scan could not list tracked files: %s" % exc)
+    if out.returncode != 0:
+        raise ValueError(
+            "tracked-only scan needs a git checkout: %s"
+            % out.stderr.decode("utf-8", "replace").strip()[:200])
+    text = out.stdout.decode("utf-8", "surrogateescape")
+    return sorted(rel for rel in text.split("\0") if rel)
+
+
+def _scan_one(root, rel, findings, counts, gaps):
+    """Scan one relative path, appending findings and scope counts."""
+    path = os.path.join(root, rel)
+    name = os.path.basename(rel)
+    counts["files_seen"] += 1
+    if os.path.islink(path):
+        counts["skipped_symlink"] += 1
+        gaps.append("symlink not followed: " + rel)
+        return
+    if SECRET_FILE_NAMES.search(name):
+        counts["secret_files_named_not_opened"] += 1
+        rule = ("SEC-ENV-FILE" if name.startswith(".env")
+                else "SEC-SECRET-FILE")
+        findings.append({
+            "rule": rule, "severity": "critical", "path": rel,
+            "line": 0,
+            "message": "secret store file inside scan scope, "
+                       "reported by name and never opened",
+            "fingerprint": fingerprint(rule, rel, name)})
+        return
+    if os.path.splitext(name)[1].lower() in BINARY_SUFFIXES:
+        counts["skipped_binary"] += 1
+        return
+    try:
+        if os.path.getsize(path) > MAX_FILE_BYTES:
+            counts["skipped_oversized"] += 1
+            gaps.append("oversized file not scanned: " + rel)
+            return
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as exc:
+        gaps.append("unreadable file %s (%s)" % (rel, exc.strerror))
+        return
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        counts["undecodable"] += 1
+        gaps.append("file is not valid utf-8 text: " + rel)
+        return
+    counts["files_scanned"] += 1
+    suffix = os.path.splitext(name)[1].lower()
+    for number, line in enumerate(text.splitlines(), 1):
+        counts["lines_scanned"] += 1
+        lowered = line.lower()
+        if not any(word in lowered for word in TRIGGERS):
+            continue
+        allow = ALLOW_RE.search(line)
+        for rule, severity, pattern, suffixes, message in RULES:
+            if suffixes is not None and suffix not in suffixes:
+                continue
+            haystack = code_view(line) if rule in (
+                "SEC-EVAL-EXEC", "SEC-SHELL-TRUE") else line
+            match = pattern.search(haystack)
+            if not match:
+                continue
+            if rule == "SEC-EVAL-EXEC":
+                # exec is a Python builtin sink and a plain
+                # helper name in JavaScript; Function is the
+                # reverse. Judge each language by its own sink.
+                sink = match.group(1)
+                if suffix == ".py" and sink == "Function":
+                    continue
+                if suffix != ".py" and sink == "exec":
+                    continue
+            if rule == "SEC-HARDCODED-SECRET" and \
+                    (is_placeholder(match.group(2))
+                     or not credential_like(match.group(2))):
+                continue
+            if allow and allow.group(1) == rule:
+                counts["inline_allows"] += 1
+                continue
+            findings.append({
+                "rule": rule, "severity": severity, "path": rel,
+                "line": number, "message": message,
+                "fingerprint": fingerprint(rule, rel, line)})
+
+
+def scan_tree(root, tracked_only=False):
+    """Return findings, scope counts and coverage gaps for root.
+
+    Tracked-only scope is the git index file list. Whole-tree scope
+    walks the folder, skipping dependency and build directories.
+    """
     findings, gaps = [], []
     counts = {"files_seen": 0, "files_scanned": 0, "lines_scanned": 0,
               "skipped_binary": 0, "skipped_oversized": 0,
               "skipped_symlink": 0, "undecodable": 0,
               "secret_files_named_not_opened": 0, "inline_allows": 0}
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            path = os.path.join(dirpath, name)
-            rel = os.path.relpath(path, root)
+    if tracked_only:
+        rel_paths = tracked_files(root)
+    else:
+        rel_paths = []
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames
+                                 if d not in SKIP_DIRS)
+            for name in sorted(filenames):
+                rel_paths.append(os.path.relpath(
+                    os.path.join(dirpath, name), root))
+    for rel in rel_paths:
+        if os.path.isdir(os.path.join(root, rel)) and \
+                not os.path.islink(os.path.join(root, rel)):
+            # A tracked gitlink (submodule) names a directory. Its
+            # content belongs to another repository and is named
+            # as a coverage gap, never silently counted scanned.
             counts["files_seen"] += 1
-            if os.path.islink(path):
-                counts["skipped_symlink"] += 1
-                gaps.append("symlink not followed: " + rel)
-                continue
-            if SECRET_FILE_NAMES.search(name):
-                counts["secret_files_named_not_opened"] += 1
-                rule = ("SEC-ENV-FILE" if name.startswith(".env")
-                        else "SEC-SECRET-FILE")
-                findings.append({
-                    "rule": rule, "severity": "critical", "path": rel,
-                    "line": 0,
-                    "message": "secret store file inside scan scope, "
-                               "reported by name and never opened",
-                    "fingerprint": fingerprint(rule, rel, name)})
-                continue
-            if os.path.splitext(name)[1].lower() in BINARY_SUFFIXES:
-                counts["skipped_binary"] += 1
-                continue
-            try:
-                if os.path.getsize(path) > MAX_FILE_BYTES:
-                    counts["skipped_oversized"] += 1
-                    gaps.append("oversized file not scanned: " + rel)
-                    continue
-                with open(path, "rb") as handle:
-                    raw = handle.read()
-            except OSError as exc:
-                gaps.append("unreadable file %s (%s)" % (rel, exc.strerror))
-                continue
-            try:
-                text = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                counts["undecodable"] += 1
-                gaps.append("file is not valid utf-8 text: " + rel)
-                continue
-            counts["files_scanned"] += 1
-            suffix = os.path.splitext(name)[1].lower()
-            for number, line in enumerate(text.splitlines(), 1):
-                counts["lines_scanned"] += 1
-                lowered = line.lower()
-                if not any(word in lowered for word in TRIGGERS):
-                    continue
-                allow = ALLOW_RE.search(line)
-                for rule, severity, pattern, suffixes, message in RULES:
-                    if suffixes is not None and suffix not in suffixes:
-                        continue
-                    haystack = code_view(line) if rule in (
-                        "SEC-EVAL-EXEC", "SEC-SHELL-TRUE") else line
-                    match = pattern.search(haystack)
-                    if not match:
-                        continue
-                    if rule == "SEC-EVAL-EXEC":
-                        # exec is a Python builtin sink and a plain
-                        # helper name in JavaScript; Function is the
-                        # reverse. Judge each language by its own sink.
-                        sink = match.group(1)
-                        if suffix == ".py" and sink == "Function":
-                            continue
-                        if suffix != ".py" and sink == "exec":
-                            continue
-                    if rule == "SEC-HARDCODED-SECRET" and \
-                            (is_placeholder(match.group(2))
-                             or not credential_like(match.group(2))):
-                        continue
-                    if allow and allow.group(1) == rule:
-                        counts["inline_allows"] += 1
-                        continue
-                    findings.append({
-                        "rule": rule, "severity": severity, "path": rel,
-                        "line": number, "message": message,
-                        "fingerprint": fingerprint(rule, rel, line)})
+            gaps.append("tracked directory not scanned: " + rel)
+            continue
+        _scan_one(root, rel, findings, counts, gaps)
     return findings, counts, gaps
 
 
@@ -299,7 +354,7 @@ def load_baseline(path, today):
     return valid, problems
 
 
-def git_state(root):
+def git_state(root, tracked_only=False):
     def run(*args):
         try:
             out = subprocess.run(["git", "-C", root] + list(args),
@@ -309,21 +364,54 @@ def git_state(root):
         except (OSError, subprocess.TimeoutExpired):
             return ""
     head = run("rev-parse", "HEAD")
-    dirty = bool(run("status", "--porcelain")) if head else False
+    # Tracked-only scope binds to the exact head, so untracked and
+    # ignored residue does not dirty the result. A staged or
+    # unstaged change to a tracked file still does.
+    status_args = ["status", "--porcelain"]
+    if tracked_only:
+        status_args.append("--untracked-files=no")
+    dirty = bool(run(*status_args)) if head else False
     return head, dirty
 
 
-def scan(root, baseline_path=None, expect_head=None, today=None):
+def scan(root, baseline_path=None, expect_head=None, today=None,
+         tracked_only=False):
     today = today or datetime.date.today()
-    findings, counts, gaps = scan_tree(root)
+    try:
+        findings, counts, gaps = scan_tree(
+            root, tracked_only=tracked_only)
+    except ValueError as exc:
+        # Fail closed: a tracked-only scan that cannot list the
+        # tracked files proves nothing about the head.
+        counts = {"files_seen": 0, "files_scanned": 0,
+                  "lines_scanned": 0, "skipped_binary": 0,
+                  "skipped_oversized": 0, "skipped_symlink": 0,
+                  "undecodable": 0,
+                  "secret_files_named_not_opened": 0,
+                  "inline_allows": 0}
+        return {"verdict": "do not ship", "exit_code": 3, "head": "",
+                "dirty": False, "scope": counts,
+                "scope_mode": "tracked" if tracked_only else "tree",
+                "by_severity": {name: 0 for name in SEVERITIES},
+                "findings": [], "baselined": [],
+                "coverage_gaps": [str(exc)],
+                "warnings": ["tracked-only scan refused: %s" % exc],
+                "scanned_at": today.isoformat()}
     valid, problems = load_baseline(baseline_path, today)
     findings.extend(problems)
     active, baselined = [], []
     for finding in findings:
         key = (finding["rule"], finding["path"], finding["fingerprint"])
         (baselined if key in valid else active).append(finding)
-    head, dirty = git_state(root)
+    head, dirty = git_state(root, tracked_only=tracked_only)
     warnings = []
+    if tracked_only and counts["files_seen"] == 0:
+        # Pointed at an untracked folder inside a checkout, the
+        # tracked scope is empty. That must warn, never report a
+        # clean ship bound to the parent head without reading a
+        # single file.
+        warnings.append("tracked-only scan saw zero tracked files "
+                        "under this path, so nothing was read")
     if gaps:
         warnings.append("%d coverage gaps named below" % len(gaps))
     if baselined:
@@ -351,17 +439,23 @@ def scan(root, baseline_path=None, expect_head=None, today=None):
     else:
         verdict, exit_code = "ship", 0
     return {"verdict": verdict, "exit_code": exit_code, "head": head,
-            "dirty": dirty, "scope": counts, "by_severity": by_severity,
+            "dirty": dirty, "scope": counts,
+            "scope_mode": "tracked" if tracked_only else "tree",
+            "by_severity": by_severity,
             "findings": active, "baselined": baselined,
             "coverage_gaps": gaps, "warnings": warnings,
             "scanned_at": today.isoformat()}
 
 
 def render_text(result):
+    scope_label = ("tracked files only"
+                   if result.get("scope_mode") == "tracked"
+                   else "whole tree")
     lines = ["Verdict: " + result["verdict"],
              "Head: " + (result["head"] or "none")
              + (" (dirty tree)" if result["dirty"] else ""),
-             "Scope: %(files_scanned)d of %(files_seen)d files scanned, "
+             "Scope (%s): " % scope_label
+             + "%(files_scanned)d of %(files_seen)d files scanned, "
              "%(lines_scanned)d lines, %(skipped_binary)d binary skipped, "
              "%(skipped_oversized)d oversized skipped, "
              "%(skipped_symlink)d symlinks not followed, "
@@ -399,6 +493,11 @@ def main(argv=None):
                              default="text")
     scan_parser.add_argument("--today",
                              help="override today, YYYY-MM-DD, for tests")
+    scan_parser.add_argument(
+        "--tracked-only", action="store_true",
+        help="scan exactly the files git tracks in the index, so "
+             "ignored residue and untracked folders cannot fail a "
+             "clean head")
     sub.add_parser("profiles")
     args = parser.parse_args(argv)
     if args.command == "profiles":
@@ -412,7 +511,8 @@ def main(argv=None):
     today = (datetime.date.fromisoformat(args.today)
              if args.today else None)
     result = scan(os.path.abspath(args.path), args.baseline,
-                  args.expect_head, today)
+                  args.expect_head, today,
+                  tracked_only=args.tracked_only)
     if args.format == "json":
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
