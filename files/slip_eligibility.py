@@ -33,10 +33,11 @@ slip_builder never imports it, so there is no cycle):
    displaces the lowest-confidence non-data-rich Defensible leg only
    when its recorded confidence is higher). Route-ins require full
    eligibility, non-negative calibrated value edge, and the same
-   clean-slip lb_ev gate the builder applied (leg_parity.clean_lb_ok:
-   the route runs after that filter, so without this check a
-   both-negative or missing-lb_ev leg re-enters a clean slip and
-   displaces a clean leg); accumulator
+   slip admission the builder applied. Below the former clean
+   floor, or lb_ev missing, is a ranking penalty and a printed
+   negative lb_ev label since Peter discarded that fence on
+   24 Dec 2026, so a both-negative or missing-lb_ev leg may seat
+   stamped and labelled; accumulator
    EV multiplies per-leg return factors, so padding a negative-value
    leg multiplies the whole ticket down. One leg per fixture and the
    category cap are respected; a thin pool books short, never pads.
@@ -380,14 +381,30 @@ def _is_data_rich_high_conf(v):
             and (_num(v.get("confidence")) or 0) >= HIGH_CONF_MIN)
 
 
+def _stamp_clean_floor(leg):
+    """Stamp the below-floor label fields from the leg as shipped.
+
+    Peter discarded the clean floor as a fence on 24 Dec 2026.
+    A routed leg below minus 21.8 percent lower-bound EV, or
+    with that value missing, seats with a ranking penalty and a
+    printed negative lb_ev label. A missing value is labelled
+    missing on this surface, never computed away after the
+    builder already ran."""
+    leg["below_clean_floor"] = bool(
+        leg_parity.below_clean_floor(leg))
+    leg["clean_floor_penalty_pts"] = (
+        leg_parity.clean_floor_penalty_pts(leg))
+    return leg
+
+
 def apply_data_rich_route(built, verdicts, cfg, eligible=None):
     """Route data-rich high-confidence legs onto a slip, or record
     why not. Mutates ``built`` (the slip_builder output dict) only
     in the Defensible category; returns the route entries list.
 
     A leg already on any slip is recorded as routed. Otherwise, if
-    it is eligible, senior-routed, non-negative value and clean on
-    lb_ev (leg_parity.clean_lb_ok), it swaps
+    it is eligible, senior-routed, non-negative value and admitted
+    by slip admission, it swaps
     into Defensible displacing the lowest-confidence leg that is not
     itself data-rich/high-confidence and has lower recorded
     confidence (or appends when the slip is short of its cap).
@@ -445,6 +462,10 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
                     ROUTE_CATEGORY, leg)) or "inadmissible",
                    leg.get("lb_ev"), ROUTE_CATEGORY))
             continue
+        _stamp_clean_floor(leg)
+        entry["below_clean_floor"] = leg["below_clean_floor"]
+        entry["clean_floor_penalty_pts"] = (
+            leg["clean_floor_penalty_pts"])
         if not slip_builder.senior_eligible(leg)[0]:
             entry["exclusion_reason"] = (
                 "non-senior routing: belongs on the NONSENIOR slip, "
@@ -501,6 +522,20 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
                 % (len(routed),
                    "; ".join("%s (%s)" % (e["match"], e["route_how"])
                              for e in routed)))
+        # A route-in after the builder's final label refresh can
+        # change the slip face. Restamp every shipped leg and
+        # rebuild the negative lb_ev label from the final legs,
+        # so a below-floor or missing-lb route-in never ships
+        # unlabelled on this surface.
+        for leg in defensible["legs"]:
+            _stamp_clean_floor(leg)
+        notes = defensible.setdefault("notes", [])
+        notes[:] = [n for n in notes
+                    if "below the former clean floor" not in str(n)]
+        label = leg_parity.lottery_label(
+            ROUTE_CATEGORY, defensible["legs"])
+        if label:
+            notes.append(label)
     return entries
 
 

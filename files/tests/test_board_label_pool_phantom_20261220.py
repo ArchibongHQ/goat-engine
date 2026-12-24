@@ -5,8 +5,10 @@ Slip Score tier aliases and derivation, nine qualified legs
 rank. Superseded parts are pinned as superseded: placeholder
 reconciliation is Slice B (probe bindable markets, keep real
 fixtures, named exclusions), a WEAKLY_SUPPORTED corners leg
-stays watchlist (Slice A, slip pool needs SUPPORTED), and a
-lower-bound EV below the clean band stays watchlist (Q11).
+stays watchlist (Slice A, slip pool needs SUPPORTED). A
+lower-bound EV below the former clean floor is slip-eligible,
+penalty-ranked and labelled negative lb_ev on the card since
+Peter discarded that fence on 24 Dec 2026.
 """
 import os
 import sys
@@ -63,13 +65,21 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
         self.assertEqual(bp.pick_label(ok, NOW), "Slip-eligible")
 
     def test_lb_below_clean_band_stays_watchlist(self):
-        # Q11 wins over PR 893: EV ranks, but the clean band
-        # floor still gates a stamped negative pick.
+        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
+        # discarded the clean floor as a fence. The below-floor
+        # pick is slip-eligible and penalty-ranked, and the
+        # card prints the literal words negative lb_ev with
+        # the ranking penalty, so the label reaches this
+        # surface too. It is no longer watchlist for the floor
+        # alone.
         v = verdict(market="Over 1.5 Goals", outcome="Over 1.5",
                     confidence=40.0, odds=2.0, lb_ev=-0.30,
                     evidence_audit_accepted_verdict="SUPPORTED")
-        self.assertEqual(bp.pick_label(v, NOW),
-                         "Analysis pick (watchlist)")
+        self.assertTrue(bp.gate_pass(v, NOW))
+        self.assertEqual(bp.pick_label(v, NOW), "Slip-eligible")
+        card = bp.card_text(v, NOW)
+        self.assertIn("negative lb_ev", card)
+        self.assertIn("ranking penalty of 8.2 points", card)
 
     def test_under_never_slip_eligible(self):
         v = verdict(market="Total Goals", outcome="Under 2.5",

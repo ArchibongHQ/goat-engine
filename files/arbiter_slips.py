@@ -165,8 +165,35 @@ def _clean_floor_penalty(pick, cfg=None):
             floor = float(value)
     ev = pick.get("lower_bound_ev")
     if ev is None:
+        ev = pick.get("lb_ev")
+    if ev is None:
         return 25.0
     return min(50.0, max(0.0, (floor - float(ev)) * 100.0))
+
+
+def _stamp_clean_floor(leg, cfg=None):
+    """Stamp the below-floor label fields on one shipped leg.
+
+    Peter discarded the clean floor as a fence on 24 Dec 2026.
+    A leg below minus 21.8 percent lower-bound EV, or with that
+    value missing, ships with a ranking penalty and a printed
+    label. The stamp is how every surface proves the label
+    travelled with the leg, singles included."""
+    penalty = _clean_floor_penalty(leg, cfg)
+    leg["below_clean_floor"] = penalty > 0
+    leg["clean_floor_penalty_pts"] = round(penalty, 4)
+    return leg
+
+
+def _below_floor_label(key, legs):
+    below = [leg for leg in legs if leg.get("below_clean_floor")]
+    if not below:
+        return None
+    name = "Lottery ticket" if key == "lottery_ticket" else key
+    return ("%s: %d of %d leg(s) below the former clean floor "
+            "(negative lb_ev below -0.218, or lb_ev missing), "
+            "labelled with a ranking penalty, no edge claimed"
+            % (name, len(below), len(legs)))
 
 
 def _ranked(picks, cfg=None):
@@ -196,9 +223,11 @@ def build_slips(final_picks, cfg=None):
     """Build the final set from Arbiter final picks only.
 
     Three Odds allocates first, Lottery second, other core next
-    and optional after core. Optional categories, Lottery and
-    Singles Basket do not spend or obey the three-appearance
-    overlap cap. Thin slips ship short and say so. Nothing is
+    and optional after core. Overlap and exposure counts print
+    in the metrics and remove nothing. A leg below the former
+    clean floor ships stamped, penalty-ranked and labelled with
+    the words negative lb_ev on every category, singles
+    included. Thin slips ship short and say so. Nothing is
     padded.
     """
     cfg = cfg or load_config()
@@ -239,7 +268,7 @@ def build_slips(final_picks, cfg=None):
                 product = math.prod(float(l["odds"]) for l in legs)
                 if product >= float(definition["target"]):
                     break
-            legs.append(pick)
+            legs.append(_stamp_clean_floor(dict(pick), cfg))
             seen_events.add(str(pick["event_id"]))
         for leg in legs:
             exposure[leg_identity(leg)] = exposure.get(
@@ -259,6 +288,8 @@ def build_slips(final_picks, cfg=None):
             "status": definition["status"],
             "bookable": definition["status"] in ("booked", "trial"),
             "legs": legs,
+            "notes": ([label] if (label := _below_floor_label(
+                definition["key"], legs)) else []),
             "ships_short": ships_short,
             "labelled_lottery": definition["key"] == "lottery_ticket",
             "trial": definition["trial"],

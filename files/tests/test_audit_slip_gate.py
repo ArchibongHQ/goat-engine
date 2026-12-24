@@ -117,19 +117,29 @@ class TestGate(unittest.TestCase):
 
 class TestOverlap(unittest.TestCase):
     def test_defensible_subset_violates_and_trims_to_cap(self):
+        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
+        # discarded the overlap cap as a fence. Overlap is
+        # report only and removes nothing, even when one slip
+        # is an exact subset of two others. Exact duplicate
+        # selection identity is still counted exactly.
         defensible = [leg(f"e{i}", market_id=str(i)) for i in range(10)]
         slips = {"value_picks": defensible,
                  "long_100": defensible + [leg("x1")],
                  "lottery_ticket": defensible + [leg("x2")]}
-        violations = slip_gate.validate_overlap(slips)
-        self.assertEqual(len(violations), 2)
+        self.assertEqual(slip_gate.validate_overlap(slips), [])
+        report = slip_gate.overlap_report(slips)
+        self.assertEqual(report["value_picks"]["legs"], 10)
+        self.assertEqual(
+            report["value_picks"]["shared_with"],
+            {"long_100": 10, "lottery_ticket": 10})
+        self.assertEqual(report["value_picks"]["removals"], 0)
+        self.assertFalse(report["value_picks"]["fence"])
+        self.assertEqual(
+            slip_gate.overlap_sharing(defensible, slips["long_100"]),
+            (1.0, 10))
         kept, removed = slip_gate.enforce_overlap(slips)
-        self.assertEqual(len(kept), 7)
-        self.assertEqual(len(removed), 3)
-        # Denominator is the requested Defensible size (10).
-        after = dict(slips, value_picks=[l for l, _ in kept])
-        self.assertEqual(slip_gate.validate_overlap(
-            after, base_size=10), [])
+        self.assertEqual(len(kept), 10)
+        self.assertEqual(removed, [])
 
 
 class TestRefillGate(unittest.TestCase):

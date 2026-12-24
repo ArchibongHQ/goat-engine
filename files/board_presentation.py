@@ -628,10 +628,11 @@ def gate_pass(v, booking_time=None):
     SELECTION, not thin, not Under or GG-No, no audit bar
     (NOT_SUPPORTED, UNVERIFIABLE or stale audit, fresh audit
     required), not speculative-only, and leg_parity admission
-    (push-corrected lower-bound EV at least -21.8 percent,
-    coherence proven) with shippable probability proof.
-    Ranking labels (negative EV, story disagreement, weak audit)
-    rank a leg behind cleaner legs; they do not fence it, and
+    (coherence proven) with shippable probability proof.
+    Ranking labels (negative EV, story disagreement, weak audit,
+    and negative lb_ev below the former clean floor since Peter
+    discarded that fence on 24 Dec 2026) rank a leg behind
+    cleaner legs; they do not fence it, and
     the card wording still never calls it value at or below
     zero headline EV (Q2).
     """
@@ -1679,6 +1680,24 @@ def card_text(v, booking_time=None):
             win, push, lose)
     implied = _num(v.get("implied_prob"))
     lb = _num(v.get("lb_ev"))
+    # Peter discarded the clean floor as a fence on 24 Dec 2026.
+    # The card stays slip-eligible below the floor, and the
+    # printed label carries the literal words negative lb_ev
+    # with the ranking penalty named, on this surface too. The
+    # label judges the printed lb_ev: missing counts as below.
+    try:
+        import leg_parity as _lp
+        below_floor = _lp.below_clean_floor(v)
+        penalty_pts = _lp.clean_floor_penalty_pts(v)
+    except Exception:  # noqa: BLE001 - label from printed value
+        below_floor = lb is None or lb < -0.218
+        penalty_pts = 25.0 if lb is None else max(
+            0.0, (-0.218 - lb) * 100.0)
+    floor_note = (
+        " Below the former clean floor (negative lb_ev below "
+        "-0.218, or lb_ev missing), labelled with a ranking "
+        "penalty of %.1f points, no edge claimed." % penalty_pts
+        if below_floor else "")
     audit_note = ""
     if v.get("evidence_audit_stale"):
         audit_note = (" Evidence audit is stale for the final "
@@ -1707,6 +1726,7 @@ def card_text(v, booking_time=None):
                _fmt_signed(v.get("value_edge")), _fmt_signed(ev),
                value_wording(ev),
                _fmt_signed(lb * 100.0 if lb is not None else None))
+            + floor_note
             + audit_note
             + (" Why it is analysis only: %s."
                % watchlist_reason(v, booking_time)

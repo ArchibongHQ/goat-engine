@@ -143,11 +143,23 @@ class TestPostBackfillCaps(unittest.TestCase):
         self.assertIn("3/5", rec["shortfall"])
 
     def test_overlap_70_still_enforced(self):
+        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
+        # discarded the overlap cap as a fence. A slip sharing
+        # every exact selection with another slip is reported
+        # at 100 percent sharing and trimmed by nothing.
         base = [leg(f"e{i}") for i in range(10)]
         slips = {"value_picks": base, "lottery_ticket": base}  # OVERLAP_SLIP
-        self.assertTrue(slip_gate.validate_overlap(slips))
+        self.assertEqual(slip_gate.validate_overlap(slips), [])
+        report = slip_gate.overlap_report(slips)
+        self.assertEqual(
+            report["value_picks"]["shared_with"],
+            {"lottery_ticket": 10})
+        self.assertEqual(report["value_picks"]["removals"], 0)
+        self.assertFalse(report["value_picks"]["fence"])
+        self.assertEqual(slip_gate.overlap_sharing(base, base),
+                         (1.0, 10))
         kept, removed = slip_gate.enforce_overlap(slips)
-        self.assertEqual((len(kept), len(removed)), (7, 3))
+        self.assertEqual((len(kept), len(removed)), (10, 0))
 
     def test_drop_reasons_allowed_in_checklist(self):
         self.assertTrue(run_checklist.drop_reason_allowed("handicap_cap"))

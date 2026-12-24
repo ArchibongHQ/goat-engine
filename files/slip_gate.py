@@ -27,8 +27,9 @@ the same final legs by the same rules:
 - band rename + shortfall note: an odds-target slip whose final
   combined odds miss its band floor is renamed to the achieved
   odds, and any short ship carries an explicit shortfall note;
-- overlap: Defensible 10 shares at most 70% of its exact selections
-  with any other single slip;
+- overlap: exact-selection sharing with other slips is counted
+  and printed, and removes nothing (Peter discarded the overlap
+  cap as a fence on 24 Dec 2026);
 - sanity fences (Option A, Peter, 17 Dec 2026): the Lottery
   fence (odds 1.10-2.50 at the bound price, confidence at least
   50%, story aligned or aligned fall-through, lb_ev at least
@@ -298,6 +299,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     pairs = _as_pairs(legs)
     category = _norm(category)
     violations = []
+    bound_probes = []
     if requested is not None and len(pairs) > requested:
         violations.append(
             f"overfill: {len(pairs)} legs booked vs {requested} "
@@ -343,13 +345,22 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                 _bound = (leg or {}).get("bound_odds") or \
                     ((leg or {}).get("parity") or {}).get(
                         "bound_odds")
-            # Clean check at the bound price: reprice lb_ev on a
-            # copy first, so a leg shortened past the floor is
-            # flagged here exactly as enforce removes it.
+            # Label check at the bound price: reprice lb_ev on a
+            # copy first, so a leg shortened past the former
+            # clean floor carries the negative lb_ev label here
+            # exactly as enforce stamps it. Peter discarded that
+            # floor as a fence on 24 Dec 2026: below it is a
+            # ranking penalty and a printed label, not a
+            # violation, so clean_lb_ok never fences here.
             _probe = dict(leg or {})
             if _bound:
                 _parity.ensure_lb_fields(
                     _probe, odds=float(_bound))
+            _probe["below_clean_floor"] = bool(
+                _parity.below_clean_floor(_probe))
+            _probe["clean_floor_penalty_pts"] = (
+                _parity.clean_floor_penalty_pts(_probe))
+            bound_probes.append(_probe)
             if not _parity.clean_lb_ok(category, _probe):
                 violations.append(
                     f"negative lb_ev / clean gate: "
@@ -457,7 +468,7 @@ def validate_post_backfill(category, legs, requested, cfg=None):
             "family_shares": shares, "handicap_legs": handicap_n,
             "renamed_name": renamed, "shortfall": shortfall,
             "lottery_label": (_parity.lottery_label(
-                category, [leg for leg, _ in pairs])
+                category, bound_probes)
                 if _parity is not None else None),
             "band": list(band) if band else None}
 
@@ -609,6 +620,17 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
         total = _total_odds(kept)
         if total is not None and total < target / 2.0:
             below_half = (total, target, len(kept))
+    if _parity is not None:
+        # Stamp the final kept legs at their bound-repriced
+        # lb_ev, so a leg shortened past the former clean floor
+        # ships with below_clean_floor, its ranking penalty and
+        # the negative lb_ev label in the gate record.
+        for leg, _sel in kept:
+            if isinstance(leg, dict):
+                leg["below_clean_floor"] = bool(
+                    _parity.below_clean_floor(leg))
+                leg["clean_floor_penalty_pts"] = (
+                    _parity.clean_floor_penalty_pts(leg))
     record = validate_post_backfill(category, kept, requested, cfg)
     if below_half is not None:
         record["below_half"] = {

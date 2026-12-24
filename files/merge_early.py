@@ -557,14 +557,26 @@ def _parity_or_die():
     return _parity
 
 
+def _stamp_clean_floor(leg):
+    parity = _parity_or_die()
+    leg["below_clean_floor"] = bool(parity.below_clean_floor(leg))
+    leg["clean_floor_penalty_pts"] = (
+        parity.clean_floor_penalty_pts(leg))
+    return leg
+
+
 def clean_early_legs(category, legs):
-    """Clean early slips (NONSENIOR) drop legs failing the clean
-    gate (push-corrected lb_ev below -0.218, or lb_ev missing)
-    and ship short; Overnight keeps them
-    under its face label (leg_parity label-only record rule)."""
+    """Early slips keep legs below the former clean floor.
+
+    Peter discarded the clean floor as a fence on 24 Dec 2026,
+    so NONSENIOR and Overnight alike keep a leg with
+    push-corrected lb_ev below -0.218, or lb_ev missing,
+    stamped with its ranking penalty and labelled negative
+    lb_ev on the slip face. Hard admission fences inside
+    apply_clean_lb_filter still drop what they always dropped."""
     kept, _removed, _label = _parity_or_die().apply_clean_lb_filter(
         category, legs)
-    return kept
+    return [_stamp_clean_floor(leg) for leg in kept]
 
 
 def leg(v):
@@ -601,8 +613,11 @@ def leg(v):
     }
     # 16 Dec 2026 early withheld: leg() dropped lb_ev, so the
     # Overnight slip shipped unlabelled and R31 parity failed it.
-    # Stamp the leg's own lb fields (existing lb_ev is kept).
-    return _parity_or_die().ensure_lb_fields(out)
+    # Stamp the leg's own lb fields (existing lb_ev is kept),
+    # then the below-floor stamp and ranking penalty, so the
+    # label travels with the leg on every early surface.
+    return _stamp_clean_floor(
+        _parity_or_die().ensure_lb_fields(out))
 
 def slip_doc(name, display_name, legs, hit_rate_note=None,
              qualified=None, empty_detail=None):
@@ -621,6 +636,8 @@ def slip_doc(name, display_name, legs, hit_rate_note=None,
             hit *= lg["raw_prob"] / 100.0
     category = {"Overnight": "overnight",
                 "NONSENIOR": "nonsenior"}.get(name, name)
+    for lg in legs:
+        _stamp_clean_floor(lg)
     label = _parity_or_die().lottery_label(category, legs)
     # 23 Dec 2026 withheld recurrence: an honest empty early slip
     # carried only a hit-rate note, so the checklist failed it as

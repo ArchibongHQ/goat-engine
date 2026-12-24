@@ -99,6 +99,10 @@ def test_engine_picks_printed_never_built():
 
 
 def test_exposure_cap_and_overlap_printed():
+    # Test-change-reason: Peter 11:22 WAT 24 Dec 2026 discarded
+    # the overlap cap as a fence. Exposure past the old cap of
+    # three core appearances is retained, and the overlap count
+    # prints in every slip metric instead of trimming legs.
     built = slips_mod.build_slips(seeded_picks(60))
     counts = {}
     for slip in built:
@@ -110,8 +114,11 @@ def test_exposure_cap_and_overlap_printed():
         for leg in slip["legs"]:
             ident = slips_mod.leg_identity(leg)
             counts[ident] = counts.get(ident, 0) + 1
-    assert max(counts.values()) <= 3
-    assert all(s["metrics"]["overlap_count"] <= 3 for s in built)
+    assert max(counts.values()) > 3
+    assert all(s["metrics"]["overlap_count"] is not None
+               for s in built)
+    assert max(s["metrics"]["overlap_count"]
+               for s in built) >= max(counts.values())
 
 
 def test_metrics_and_thin_ships_short_never_padded():
@@ -127,12 +134,26 @@ def test_metrics_and_thin_ships_short_never_padded():
 
 
 def test_clean_floor_and_lottery_label():
+    # Test-change-reason: Peter 11:22 WAT 24 Dec 2026 discarded
+    # the clean floor as a fence. Below-floor legs are retained
+    # on clean categories, singles and Lottery alike, stamped
+    # below_clean_floor with a ranking penalty and labelled
+    # with the literal words negative lb_ev. The Lottery label
+    # itself stays.
     poor = [pick(i, lower_bound_ev=-0.30) for i in range(10)]
     built = slips_mod.build_slips(poor)
-    clean = next(s for s in built if s["key"] == "banker_treble")
+    for key in ("banker_treble", "single_pick", "singles_basket",
+                "lottery_ticket"):
+        slip = next(s for s in built if s["key"] == key)
+        assert slip["legs"], key
+        assert all(leg["below_clean_floor"] is True
+                   for leg in slip["legs"]), key
+        assert all(leg["clean_floor_penalty_pts"] > 0
+                   for leg in slip["legs"]), key
+        assert any("negative lb_ev" in note
+                   for note in slip["notes"]), key
     lottery = next(s for s in built if s["key"] == "lottery_ticket")
-    assert clean["legs"] == []
-    assert lottery["legs"] and lottery["labelled_lottery"] is True
+    assert lottery["labelled_lottery"] is True
 
 
 def test_under_and_gg_no_never_built():

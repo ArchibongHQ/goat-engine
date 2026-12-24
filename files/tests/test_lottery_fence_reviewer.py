@@ -189,13 +189,31 @@ class TestRefillPaths(unittest.TestCase):
 
 class TestBoundPriceJudgement(unittest.TestCase):
     def test_validate_flags_clean_leg_shortened_past_floor(self):
-        # Bound 1.60 on analysed 2.00 is 20 percent drift, inside
-        # the drift fence, but the repriced lb_ev breaks the
-        # clean floor. Validate must flag what enforce removes.
+        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
+        # discarded the clean floor as a fence. Bound 1.60 on
+        # analysed 2.00 is 20 percent drift, inside the drift
+        # fence, and the repriced lb_ev breaks the former clean
+        # floor. Validate no longer fails the slip for that:
+        # the leg is retained, the gate record labels it with
+        # the literal words negative lb_ev at the bound price,
+        # and enforce stamps below_clean_floor with its ranking
+        # penalty. The Lottery sanity fence is unchanged and
+        # is judged by the neighbouring tests.
         v = leg(odds=2.00, lb_ev=-0.20)
         record = slip_gate.validate_post_backfill(
             "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
-        self.assertFalse(record["ok"], record)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(record["violations"], [])
+        self.assertIn("negative lb_ev", record["lottery_label"])
+        kept, removed, gate = slip_gate.enforce_post_backfill(
+            "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(removed, [])
+        self.assertTrue(gate["ok"], gate)
+        self.assertIn("negative lb_ev", gate["lottery_label"])
+        shipped = kept[0][0]
+        self.assertTrue(shipped["below_clean_floor"])
+        self.assertGreater(shipped["clean_floor_penalty_pts"], 0)
 
     def test_audit_judges_lottery_at_bound_odds(self):
         # Analysed 1.80 passes the fence; bound 2.60 does not.

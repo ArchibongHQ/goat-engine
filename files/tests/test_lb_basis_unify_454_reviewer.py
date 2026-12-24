@@ -40,10 +40,22 @@ class TestReviewerLbEdges(unittest.TestCase):
                                places=4)
 
     def test_exact_floor_boundary_v2_admitted(self):
+        # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
+        # discarded the clean floor as a fence. At the exact
+        # floor the leg is admitted with no penalty and no
+        # below-floor stamp. One ten-thousandth below it the
+        # leg is still admitted, now stamped below_clean_floor
+        # with a ranking penalty and a negative lb_ev label.
         leg = _leg(lb_ev=lp.CLEAN_LB_FLOOR, lb_basis=lp.LB_BASIS)
         self.assertTrue(lp.clean_lb_ok("top_5", leg))
+        self.assertFalse(lp.below_clean_floor(leg))
+        self.assertEqual(lp.clean_floor_penalty_pts(leg), 0.0)
         leg["lb_ev"] = lp.CLEAN_LB_FLOOR - 0.0001
-        self.assertFalse(lp.clean_lb_ok("top_5", leg))
+        self.assertTrue(lp.clean_lb_ok("top_5", leg))
+        self.assertTrue(lp.below_clean_floor(leg))
+        self.assertGreater(lp.clean_floor_penalty_pts(leg), 0)
+        self.assertIn("negative lb_ev",
+                      lp.lottery_label("top_5", [leg]))
 
 
 if __name__ == "__main__":

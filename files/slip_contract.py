@@ -6,8 +6,10 @@ no network, no booking calls, no stakes. Codes load only, and this
 module never mints one.
 
 Q11. The slip-eligible pool comes from the engine gates only
-(leg_parity admission: clean lower-bound EV floor, coherence
-quarantine, Lottery fence, audit and thin-data blocks). Every slip
+(leg_parity admission: coherence quarantine, Lottery fence,
+audit and thin-data blocks). Below the former clean floor is a
+ranking penalty and a printed negative lb_ev label since Peter
+discarded that fence on 24 Dec 2026, never an exclusion here. Every slip
 prints joint hit probability, 1-in-N, implied probability and EV.
 Long slips carry a Lottery, odds-target or long-shot label, never
 low-variance or safe. No padding with gate-failed legs: a clean
@@ -20,10 +22,11 @@ its label does not ship under that label: it renames to the
 achieved leg count.
 
 Q17. At binding, each leg reprices at the bound odds. EV and joint
-probability recompute from bound odds. A leg drops outside its
-category band (clean to minus 21.8 percent lower-bound EV, Lottery
-below that inside its fence), past the 25 percent bind drift fence,
-or past the 25 point coherence fence. Analysed versus bound odds
+probability recompute from bound odds. A leg below minus 21.8
+percent lower-bound EV at the bound price ships stamped and
+labelled negative lb_ev, on clean categories and Lottery alike.
+A leg drops outside the Lottery sanity fence, past the 25
+percent bind drift fence, or past the 25 point coherence fence. Analysed versus bound odds
 and drop reasons publish in the booking manifest. The manifest
 carries a SHA-256 hash of its canonical form. No secret key is
 used: the hash catches a copy that was edited or corrupted
@@ -594,6 +597,32 @@ def _exclusion(leg, reason, replacement=None):
                 "never padded")}
 
 
+def _stamp_clean_floor(leg):
+    """Stamp below_clean_floor and clean_floor_penalty_pts.
+
+    Peter discarded the clean floor as a fence on 24 Dec 2026.
+    A shipped leg below minus 21.8 percent lower-bound EV, or
+    with that value missing, stays on the slip with a ranking
+    penalty and a printed negative lb_ev label. The stamp is
+    read from the leg as shipped: a missing value is labelled
+    missing here, never computed away on this surface. The
+    reprice path stamps after the bound-price reprice, so the
+    stamp prices the bound odds there."""
+    if _parity is None or not isinstance(leg, dict):
+        return leg
+    leg["below_clean_floor"] = bool(_parity.below_clean_floor(leg))
+    leg["clean_floor_penalty_pts"] = (
+        _parity.clean_floor_penalty_pts(leg))
+    return leg
+
+
+def _below_floor_notes(category, legs):
+    if _parity is None:
+        return []
+    label = _parity.lottery_label(category, legs)
+    return [label] if label else []
+
+
 def enforce_slip_contract(category, legs, pool=None, requested=None,
                           booking_time=None):
     """Shorten a slip to contract-clean legs (Q12).
@@ -635,7 +664,7 @@ def enforce_slip_contract(category, legs, pool=None, requested=None,
         if reason:
             exclusions.append(_exclusion(leg, reason, replacement()))
             continue
-        kept.append(leg)
+        kept.append(_stamp_clean_floor(leg))
         seen.add(eid)
     return kept, exclusions
 
@@ -776,6 +805,7 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(name, kept, metrics, cfg),
             "label_class": label_class(name, kept, cfg),
+            "notes": _below_floor_notes(name, kept),
             "exclusions": all_exclusions,
             "shortfall": note,
             "step_up_only": False,
@@ -788,11 +818,13 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
         assert_slip_contract(name, [leg], requested=1,
                              booking_time=booking_time,
                              display_name=display, cfg=cfg)
+        _stamp_clean_floor(leg)
         metrics = slip_metrics([leg])
         singles.append({
             "category": name, "legs": [leg], "metrics": metrics,
             "metrics_line": metrics_line(name, [leg], metrics, cfg),
-            "label_class": "clean"})
+            "label_class": "clean",
+            "notes": _below_floor_notes(name, [leg])})
     disp, note = honest_display_name(name, display, singles, n)
     built[name] = {
         "category": name, "display_name": disp,
@@ -810,6 +842,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "permanent"
             % (len(singles), len(singles))),
         "label_class": "clean",
+        "notes": _below_floor_notes(
+            name, [s["legs"][0] for s in singles]),
         "exclusions": exclusions, "shortfall": note,
         "step_up_only": False, "default": True,
     }
@@ -843,7 +877,12 @@ def expand_singles_basket(slips):
             one["name"] = ("Singles Basket (separate codes) "
                            "%02d" % i)
             one["display_name"] = one["name"]
+            _stamp_clean_floor(leg)
             one["legs"] = [leg]
+            # The basket label counts every single. Each shipped
+            # 1-leg code carries its own label for its own leg.
+            one["notes"] = _below_floor_notes("singles_basket",
+                                              [leg])
             one.pop("singles", None)
             one["singles_index"] = i
             one["slip_id"] = stable_slip_id("singles_basket", i)
@@ -1187,9 +1226,10 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
     analysed versus bound odds, drift and the reason: missing
     price, Under direction, kickoff buffer, Slice D release gate,
     duplicate fixture, missing fixture id, over the 50 leg cap,
-    or the bound admission fences (clean floor to minus 21.8
-    percent, Lottery fence below it, 25 percent adverse drift,
-    coherence). Metrics recompute from bound odds."""
+    or the bound admission fences (Lottery sanity fence, 25
+    percent adverse drift, coherence). A leg repriced below the
+    former clean floor ships stamped and labelled negative
+    lb_ev. Metrics recompute from bound odds."""
     kept, dropped = [], []
     bound_map_in = _bound_map(bound_odds)
     bound_map = {}
@@ -1247,7 +1287,7 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
         probe["bound_odds"] = bound
         probe["drift_flag"] = _parity.drift_flag(leg, bound)
         _parity.ensure_lb_fields(probe, odds=bound)
-        kept.append(probe)
+        kept.append(_stamp_clean_floor(probe))
         bound_map[str(eid)] = bound
     metrics = slip_metrics(kept, bound_odds=bound_map)
     return {"category": category, "legs": kept, "dropped": dropped,
@@ -1258,6 +1298,7 @@ def reprice_slip(category, legs, bound_odds, booking_time=None):
             "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(category, kept, metrics),
             "label_class": label_class(category, kept),
+            "notes": _below_floor_notes(category, kept),
             "bound_odds": bound_map}
 
 
