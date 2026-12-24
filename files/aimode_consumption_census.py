@@ -119,6 +119,8 @@ _LAWFUL_REASON_WORDS = (
     "no_card_sample", "card_sample_below", "names_no_proven",
     "generic_source", "source_flag", "identity_flag",
     "not_publicly_announced", "truth_gate",
+    "not_matched_to_acquired", "fixture_not_matched",
+    "team_not_matched",
 )
 
 _ABSENT = (None, "", "none", "unknown", "not publicly available")
@@ -428,6 +430,40 @@ def _explicit_consumed(verdict, field):
         if isinstance(evidence, dict) and _present(evidence.get(field)):
             return True
     return False
+
+
+def _xg_reader_consumed(verdict, record, field):
+    """Reader proof for one expected-goals team record.
+
+    The story and Tier 1 readers stamp the side weight they
+    actually used on the verdict: xg_kind real, the backfill
+    source label, and xg_w_home or xg_w_away above zero for the
+    side this record names. That stamp is reader output, not
+    attachment. A side with weight zero was not consumed, and a
+    record whose team matches neither side proves nothing.
+    """
+    if field != "expected_goals" or not isinstance(verdict, dict):
+        return False
+    if str(verdict.get("xg_kind") or "").lower() != "real":
+        return False
+    source = str(verdict.get("xg_src")
+                 or verdict.get("xg_source") or "").lower()
+    if source not in ("backfill_xg", "backfill", "gapfill"):
+        return False
+    team = str(record.get("team") or record.get("unit_id")
+               or "").strip().lower()
+    side = None
+    if team and team == str(verdict.get("home") or "").strip().lower():
+        side = "home"
+    elif team and team == str(
+            verdict.get("away") or "").strip().lower():
+        side = "away"
+    if side is None:
+        return False
+    try:
+        return float(verdict.get("xg_w_" + side) or 0) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def _verdict_value(verdict, field):
@@ -757,7 +793,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                              or record.get("consumed_arbiter"))
         if verdict is not None and not consumed_here:
             verdict_value = _verdict_value(verdict, field)
-            if _explicit_consumed(verdict, field) or (
+            if _xg_reader_consumed(verdict, record, field) or \
+                    _explicit_consumed(verdict, field) or (
                     _present(verdict_value)
                     and _present(record.get("value"))
                     and _same_value(verdict_value,
@@ -771,6 +808,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     rec["availability_consumed"] += 1
                 if _present(verdict_value):
                     rec["_values"].append(verdict_value)
+                elif _present(record.get("value")):
+                    rec["_values"].append(record.get("value"))
         if consumed_here and record.get("affected_selection") is None \
                 and record.get("affected_selections") is None \
                 and event_id in slip_ids:

@@ -5089,12 +5089,30 @@ def collector_consumption_records(shared, stats, xg, applied_events):
 
 
 def _record_stage_totals(records, field):
+    """Stage totals over deduplicated per-unit records.
+
+    Evidence ingestion and the offline collectors both record
+    the same unit, so a raw sum double-counts collector work
+    and the summary claim can never reconcile to the census
+    record stream. One unit counts once, at the furthest stage
+    any of its records reached.
+    """
     rows = [r for r in records or [] if r.get("field") == field]
     totals = {"denominator": max(
         [int(r.get("denominator") or 0) for r in rows] or [0])}
-    for stage in ("gap_before", "queried", "answered", "parsed",
-                  "accepted", "joined_bucket", "consumed"):
-        totals[stage] = sum(int(r.get(stage) or 0) for r in rows)
+    stages = ("gap_before", "queried", "answered", "parsed",
+              "accepted", "joined_bucket", "consumed")
+    units = {}
+    for row in rows:
+        key = (str(row.get("eventId") or ""),
+               str(row.get("unit_id") or row.get("team")
+                   or row.get("unit") or ""))
+        unit = units.setdefault(key, {stage: 0 for stage in stages})
+        for stage in stages:
+            unit[stage] = max(unit[stage],
+                              int(row.get(stage) or 0))
+    for stage in stages:
+        totals[stage] = sum(unit[stage] for unit in units.values())
     return totals
 
 

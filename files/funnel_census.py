@@ -668,7 +668,9 @@ def build_funnel_census(board):
             rec = fields.get(name) or {}
             if rec.get("total", 0) >= 10 and (
                     rec.get("present") == 0
-                    or (rec.get("present", 0) > 0
+                    or (name in ("attack_rating", "combined_xg",
+                                 "corner_lambda")
+                        and rec.get("present", 0) > 0
                         and rec.get("unique") == 1)):
                 alarm(
                     "defect_empty_category",
@@ -692,12 +694,22 @@ def build_funnel_census(board):
     # the lawful path. Silence is the defect.
     field_category = {"xg_kind": "xg_10", "xg_source": "xg_10",
                       "corner_lambda": "corners_10"}
+    # Constant judges numeric signal fields only. Categorical
+    # provenance such as xg_kind real and xg_source backfill_xg
+    # is constant by construction on a healthy slate where every
+    # landed value came through one path, and alarming on it
+    # withholds the board for succeeding. Dead still judges
+    # every field: zero present is a feed failure either way.
+    constant_fields = {"attack_rating", "combined_xg",
+                       "corner_lambda"}
     for name, rec in sorted(fields.items()):
         total = rec["total"] or 0
         if not judged or total < 10:
             continue
         dead = rec["present"] == 0
-        constant = rec["present"] > 0 and rec["unique"] == 1
+        constant = (name in constant_fields
+                    and rec["present"] > 0
+                    and rec["unique"] == 1)
         if not (dead or constant):
             continue
         state = "zero" if dead else "constant"

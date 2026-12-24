@@ -333,30 +333,33 @@ def _audit_stale(v):
     stale here. No import fallback: this check is local and
     deterministic."""
     v = v or {}
-    if v.get("evidence_audit_stale") is True or \
-            v.get("audit_stale") is True or \
-            "evidence_audit_stale" in (v.get("gate_labels") or []):
-        return True
     audits = []
     for block in ("goal_verifier", "engine_selfcheck"):
-        audit = ((v or {}).get(block) or {}).get("evidence_audit")
-        if audit:
-            audits.append(audit)
-    if not audits:
-        return True
+        holder = (v or {}).get(block) or {}
+        for name in ("evidence_audit", "swap_target_audit"):
+            audit = holder.get(name)
+            if isinstance(audit, dict) and audit:
+                audits.append(audit)
+    # One bound audit truth: a fresh audit stamped on the exact
+    # shipped leg judges it, even when an older audit of the
+    # pre-swap leg at old odds also rides on the card. Judging
+    # every audit on the card withheld Qalali on 24 Dec 2026,
+    # where the swap-target audit was fresh and exact and only
+    # the superseded audit was stale. No bound fresh audit
+    # means stale, whatever stamps claim.
     for audit in audits:
         if audit.get("evidence_stale") is True or \
                 audit.get("stale") is True:
-            return True
+            continue
         stamp = (str(audit.get("audited_market") or "").strip(),
                  str(audit.get("audited_specifier") or "").strip(),
                  str(audit.get("audited_outcome") or "").strip())
         if stamp != leg_identity(v)[1:]:
-            return True
+            continue
         audited = _num(audit.get("audited_odds"))
-        if audited is None or audited != _num(v.get("odds")):
-            return True
-    return False
+        if audited is not None and audited == _num(v.get("odds")):
+            return False
+    return True
 
 
 def _is_synthetic_leg(leg):
