@@ -119,6 +119,33 @@ class TestFamilyLegNeverInheritsVerdictEv(unittest.TestCase):
                                                 verdict_e2)]
         self.assertEqual(keys, sorted(keys))
 
+    def test_family_leg_never_inherits_final_story_disagreement(self):
+        # 24 Dec 2026 Goal Rush and Halves 10 shape: the family leg
+        # carries its own weak parity audit and penalty, but no
+        # story_disagrees field. The final selection for the same
+        # fixture disagrees with the story. Inheriting that field
+        # added a story-weak penalty the builder never applied and
+        # made a correctly ordered slip read as unranked.
+        family = leg(
+            "e3", sourced_from="family_best_line:totals",
+            ranking_penalty_pts=25.0, gate_labels=["story_unaligned"],
+            evidence_verdict="WEAKLY_SUPPORTED",
+            goal_verifier={"evidence_audit": {
+                "verdict": "WEAKLY_SUPPORTED"}})
+        family.pop("story_disagrees", None)
+        verdict = leg(
+            "e3", market="1X2 & Over/Under", outcome="Home & Over 4.5",
+            story_disagrees=True, story_exact_match=False,
+            story_data_100=25.0,
+            goal_verifier={"action": "KEEP_LABELLED",
+                           "evidence_audit": {
+                               "verdict": "WEAKLY_SUPPORTED"}})
+        with_verdict = run_checklist.category_rank_key(
+            cat("goal_rush"), family, verdict, phase4=True)
+        leg_only = run_checklist.category_rank_key(
+            cat("goal_rush"), family, None, phase4=True)
+        self.assertEqual(with_verdict, leg_only)
+
 
 class TestRankingFlagStamp(unittest.TestCase):
     def test_slips_document_stamps_phase4_flag(self):
