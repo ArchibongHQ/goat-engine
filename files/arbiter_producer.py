@@ -900,7 +900,18 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     never overwrites this board stamp.
     """
     if row.get("verdict") != "SELECTION":
-        if row.get("slip_eligible") is True:
+        if row.get("no_bet_reason_code") in (
+                "kicked_off", "buffer", "no_markets", "srl",
+                "data_void"):
+            # A hard No bet can never enter a slip, so the stamp
+            # is decided false, never undecided. A kicked-off
+            # fixture restored after the Arbiter pass carries no
+            # final pick, and the board verifier rightly refused
+            # its undecided stamp as unstamped on 24 December
+            # 2026, withholding a board whose only fault was
+            # this stamp.
+            row["slip_eligible"] = False
+        elif row.get("slip_eligible") is True:
             row["slip_eligible"] = False
         elif "slip_eligible" not in row:
             # Stamp the explicit undecided gate state. A

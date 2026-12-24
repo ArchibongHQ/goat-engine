@@ -147,6 +147,20 @@ class Producer(unittest.TestCase):
         self.assertEqual(applied[0]["gate_labels"], ["data_thin"])
         self.assertTrue(applied[0]["arbiter"]["chosen_engine"])
 
+    def test_kicked_off_no_bet_stamp_is_decided_false(self):
+        # Regression, 24 Dec 2026: a kicked-off fixture restored
+        # after the Arbiter pass carries no final pick, and its
+        # undecided eligibility stamp failed the board verifier
+        # as unstamped, withholding the whole board. A hard
+        # No bet reason stamps explicitly not eligible.
+        r = row()
+        r.update({"slip_eligible": None,
+                  "no_bet_reason": "kickoff passed",
+                  "no_bet_reason_code": "kicked_off"})
+        producer._stamp_eligibility(
+            r, datetime.now(WAT))
+        self.assertIs(r["slip_eligible"], False)
+
     def test_oracle_pick_is_exact_offered_not_invented(self):
         # There is no producer oracle_pick ranking GOAT candidates
         # into a copied card. The Oracle card comes from Oracle
