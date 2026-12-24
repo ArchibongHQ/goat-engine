@@ -74,7 +74,7 @@ except Exception:  # pragma: no cover
 import re
 import sys
 
-from market_register import is_gg_no  # noqa: E402
+from market_register import is_gg_no, is_under_direction as _shared_is_under_direction  # noqa: E402
 
 CONFIDENCE_FLOOR = 40.0
 RAW_EDGE_CAP = 25.0  # legacy maths-error cap, kept for callers
@@ -845,11 +845,10 @@ def _prob_truth_violations(v):
 
 
 def _is_under_market(market, outcome):
-    m, o = str(market or ""), str(outcome or "")
-    return (is_gg_no(m, o) or "Or Under" in m or "Or Under" in o
-            or o.strip().lower().startswith("under")
-            or ("Both Halves Under" in m and o == "Yes")
-            or ("Both Halves Over" in m and o == "No"))
+    # One fence, one home: market_register.is_under_direction.
+    # This copy missed low Goal Bounds and the To Score or To
+    # Win Either Half No shapes the validator bans.
+    return _shared_is_under_direction(market, outcome)
 
 
 def _swap_to(v, c, violations, reason=None):
@@ -1428,6 +1427,7 @@ def _runner_gate_labels(v, ru):
         "raw_edge": _num(ru.get("raw_edge")),
         "raw_prob": _num(ru.get("raw_prob")) or conf,
         "story_pick": {"market": ru.get("market"),
+                       "specifier": ru.get("specifier"),
                        "outcome": ru.get("outcome"),
                        "family": ru.get("family"),
                        "story": ru.get("story")},

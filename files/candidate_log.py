@@ -470,13 +470,18 @@ def validate_rows(rows, events, verdicts=None):
 
 
 def _row_banned(r):
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy banned every outcome No, including the
+    # allowed Both Halves Under 1.5 - No (Peter, 24 Dec 2026).
     try:
-        from market_register import is_under_direction
-        return is_under_direction(r.get("market"), r.get("outcome"),
-                                  r.get("register_family")
-                                  or r.get("family"))
+        from market_register import is_under_direction as _shared
+        return _shared(r.get("market") or r.get("market_name"),
+                       r.get("outcome"),
+                       r.get("register_family") or r.get("family")
+                       or r.get("market_family"))
     except Exception:
-        return False
+        outcome = str(r.get("outcome") or "").strip().lower()
+        return outcome.startswith("under")
 
 
 def summarise(rows, extra=None):

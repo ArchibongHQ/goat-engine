@@ -36,10 +36,13 @@ handicap bucket, 1H corners in halves).
 """
 
 import re
+import re as _re
 
 __all__ = ["classify_market", "register_summary", "STAGES",
            "SELECTABLE_FAMILIES", "SHADOW_FAMILIES", "NON_GOALS",
-           "is_gg_no", "is_under_direction", "is_simulated_fixture"]
+           "is_gg_no", "is_under_direction", "is_simulated_fixture",
+           "display_market_name", "selection_display_label",
+           "canonical_market_identity", "effective_market_name"]
 
 
 def is_simulated_fixture(row):
@@ -70,6 +73,66 @@ def is_simulated_fixture(row):
         if text.endswith(" srl") or "simulated" in text:
             return True
     return False
+
+
+_TOTAL_SPEC_RE = _re.compile(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)")
+
+
+def display_market_name(market, specifier=""):
+    """Reader-facing market name with the X.5 template resolved.
+
+    Sportradar template names carry a placeholder line: the raw
+    name is "Both Halves Under X.5" and the line lives in the
+    specifier (total=1.5). Peter, 24 Dec 2026: the market is
+    "Both Halves Under 1.5 - No", so every reader surface prints
+    the specifier line in place of X.5. The same class covers
+    Both Halves Over X.5 and the Home, Draw and Away Team Or
+    Over or Under X.5 combos. With no total in the specifier the
+    name stands unchanged: a line is never invented. Booking
+    identity is untouched; canonical_market_identity below is
+    the equality form and specifier and outcome still match
+    exactly.
+    """
+    name = " ".join(str(market or "").split())
+    if "X.5" not in name:
+        return name
+    match = _TOTAL_SPEC_RE.search(str(specifier or ""))
+    if match:
+        return name.replace("X.5", match.group(1))
+    # Story legs carry a bare line instead of a specifier
+    # string; a plain number is that line, nothing else is.
+    bare = str(specifier or "").strip()
+    if _re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", bare):
+        return name.replace("X.5", bare)
+    return name
+
+
+def selection_display_label(market, specifier="", outcome=""):
+    """One reader label for a selection, Peter's wording.
+
+    Yes and No outcomes read "Both Halves Under 1.5 - No". Any
+    other outcome follows the display name plainly, as in
+    "Over/Under Over 1.5".
+    """
+    name = display_market_name(market, specifier)
+    out = str(outcome or "").strip()
+    if not out:
+        return name
+    if out.lower() in ("yes", "no"):
+        return "%s - %s" % (name, out)
+    return "%s %s" % (name, out)
+
+
+def canonical_market_identity(market, specifier=""):
+    """Equality form of a market name plus specifier.
+
+    The template spelling and the display spelling are one
+    identity: "Both Halves Under X.5" at total=1.5 equals
+    "Both Halves Under 1.5" at total=1.5. The specifier stays
+    in the identity, so a different line never matches.
+    """
+    spec = str(specifier or "").strip().lower()
+    return (display_market_name(market, specifier).lower(), spec)
 
 _GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
 
@@ -104,7 +167,13 @@ def is_under_direction(market, outcome, family=None):
     Bounds, To Score In Both Halves No, and To Win Either
     Half No. Lawful shapes stay lawful: GG Yes, mixed half
     GG outcomes Yes/No and No/Yes, Goal Bounds 0-3, and the
-    Over side of a totals market named Over or Under.
+    Over side of a totals market named Over or Under. Peter,
+    24 Dec 2026 07:08 WAT, stated the Both Halves pair
+    plainly: "Both Halves Under 1.5 - Yes" is banned and
+    "Both Halves Under 1.5 - No" is not banned and allowed,
+    in template spelling (X.5) and display spelling alike.
+    Allowed in general is not a Tier 1 Over 1.5 leg: the
+    3 odds and Enhanced definition gate still refuses it.
     An outcome that starts with Under is banned on any
     market, the wider slip builder fence that already stood.
     The slip builder and board presentation copies drifted
@@ -117,7 +186,13 @@ def is_under_direction(market, outcome, family=None):
     m = (market or "").strip().lower()
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
-    if o.startswith("under"):
+    if o.startswith("under") or o == "u":
+        return True
+    # The outcome naming GG-No itself is banned whatever label
+    # the market carries, the arbiter_card fence shape.
+    if o.replace(" ", "").replace("-", "") in ("ggno", "bttsno"):
+        return True
+    if m in ("gg", "btts") and o in ("no", "ng"):
         return True
     # Compound outcomes carry the banned leg as a token, for
     # example Smart Combo "Home / Over 1.5 / NG" and
@@ -155,6 +230,8 @@ def is_under_direction(market, outcome, family=None):
     # of an Or GG market wins only when the result part fails and
     # GG-No holds. Both are banned direction, not lawful No sides.
     if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+        return True
+    if "or under" in o:
         return True
     if is_gg_no(market, outcome, family):
         return True
@@ -201,7 +278,9 @@ _FAMILY_STAGE = {
     "asian_totals": ("selectable", "score grid, push-adjusted"),
     "team_totals": ("selectable", "score grid team margin"),
     "btts": ("selectable", "score grid, Yes side only; GG-No banned"),
-    "both_halves": ("selectable", "measured rate only (D-18)"),
+    "both_halves": ("selectable", "half tensor shapes selectable; "
+                    "Both Halves Under No measured rate only (D-18), "
+                    "Both Halves Over Yes evaluated only"),
     "halves": ("selectable", "half tensor / measured rates"),
     "second_half_goals": ("selectable", "half tensor"),
     "result_and_totals": ("selectable", "score grid joint"),

@@ -1503,7 +1503,15 @@ def bound_triple_matches(bl, sl_leg):
     want_spec = sl_leg.get("specifier", book_as.get("specifier"))
     want_out = sl_leg.get("outcome") or book_as.get("selection_desc")
     bo, wo = str(bl.get("bound_outcome") or ""), str(want_out or "")
-    return (str(bl.get("bound_market") or "") == str(want_name or "")
+    # Template and display spellings are one identity: a slip
+    # leg recorded as "Both Halves Under X.5" at total=1.5 is
+    # the bound "Both Halves Under 1.5" at total=1.5 (Peter,
+    # 24 Dec 2026). Specifier and outcome still match exactly.
+    from market_register import display_market_name
+    bound_name = display_market_name(bl.get("bound_market"),
+                                     bl.get("bound_specifier"))
+    want_display = display_market_name(want_name, want_spec)
+    return (bound_name == want_display
             and _specifier_equivalent(bl.get("bound_specifier"), want_spec)
             and (bo == wo or bo.startswith(wo + " ")
                  or bo.startswith(wo + " (")))

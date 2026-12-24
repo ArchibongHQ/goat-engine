@@ -64,6 +64,7 @@ except Exception:  # noqa: BLE001 - contract must fail closed below
 
 try:
     from market_register import is_gg_no as _is_gg_no
+    from market_register import is_under_direction as _shared_is_under
 except Exception:  # noqa: BLE001
     _is_gg_no = None
 
@@ -244,28 +245,26 @@ def _parse_time(value):
 def is_under_direction(leg):
     """Under outcome or GG-No. The market name alone never bans:
     Over/Under with an Over outcome stays eligible (P6)."""
-    market = str((leg or {}).get("market")
-                 or (leg or {}).get("bound_market") or "").lower()
-    outcome = str((leg or {}).get("outcome")
-                  or (leg or {}).get("bound_outcome") or "").strip()
-    low = outcome.lower()
-    if low.startswith("under"):
-        return True
-    if "or under" in market and not (
-            "over or under" in market
-            and low.startswith("over")):
-        return True
-    if "both halves under" in market and low == "yes":
-        return True
-    if "both halves over" in market and low == "no":
-        return True
-    if _is_gg_no is not None:
-        return bool(_is_gg_no(
-            (leg or {}).get("market")
-            or (leg or {}).get("bound_market"),
-            outcome, (leg or {}).get("market_family")))
-    return ("gg/ng" in market or "both teams" in market) \
-        and low == "no"
+    market = (leg or {}).get("market") or (leg or {}).get("bound_market")
+    outcome = (leg or {}).get("outcome") \
+        or (leg or {}).get("bound_outcome")
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy missed low Goal Bounds and the To Score or
+    # To Win Either Half No shapes.
+    try:
+        return bool(_shared_is_under(
+            market, outcome, (leg or {}).get("market_family")))
+    except Exception:
+        low = str(outcome or "").strip().lower()
+        name = str(market or "").lower()
+        if low.startswith("under"):
+            return True
+        if "both halves under" in name and low == "yes":
+            return True
+        if "both halves over" in name and low == "no":
+            return True
+        return ("gg/ng" in name or "both teams" in name) \
+            and low == "no"
 
 
 def leg_probability(leg):

@@ -1985,8 +1985,14 @@ def _decide_pick_story_binds(cands, story_verdict):
                 fallthrough.append(dict(entry, matched=False,
                     reason="opposite-side fall-through (story-unaligned)"))
                 continue
+            # Carry the matched candidate specifier: template
+            # names ("Both Halves Under X.5", Or Over X.5) print
+            # their line from it, and a record without it can
+            # only show the placeholder (Peter, 24 Dec 2026).
             rec=dict(entry, matched=True, edge=round(_edge(hit),1),
-                     chosen=False)
+                     chosen=False,
+                     specifier=(hit.get("specifier")
+                                or entry.get("specifier")))
             fallthrough.append(rec)
             hits.append((idx, entry, hit, rec))
     if not non_under:
@@ -2020,6 +2026,7 @@ def _decide_pick_story_binds(cands, story_verdict):
             pick=max(aligned, key=lambda c: (_edge(c), _raw(c)))
             story_market_used={"story": story_verdict.get("story"),
                 "market": pick.get("market") or pick.get("market_name"),
+                "specifier": pick.get("specifier"),
                 "outcome": pick.get("outcome")}
             fallthrough.append(dict(story_market_used, matched=True,
                 edge=round(_edge(pick),1), chosen=True,

@@ -82,38 +82,16 @@ def _dotted(data, path):
 
 
 def _under_leg(leg):
-    # Slice G (16 Dec 2026): Under_2.5 and under-1.5 are Under too;
-    # a word boundary after "under" missed both forms.
-    # Adversarial review (16 Dec 2026): outcome alone missed the
-    # market-carried forms R17 catches, so a Both Halves Under Yes
-    # or GG/NG No leg passed this gate while failing the board.
-    market = str(leg.get("market") or leg.get("market_name")
-                 or "").strip().lower()
-    outcome = str(leg.get("outcome")
-                  or leg.get("selection_desc") or "").strip().lower()
-    if re.match(r"under(?![a-z])", outcome):
-        return True
-    if "or under" in market and not (
-            "over or under" in market
-            and outcome.startswith("over")):
-        return True
-    if "both halves under" in market and outcome == "yes":
-        return True
-    if "both halves over" in market and outcome == "no":
-        return True
-    if any(m in market for m in ("gg/ng", "btts", "both teams")):
-        compact = outcome.replace(" ", "")
-        if compact == "no" or compact.endswith("&no"):
-            return True
-    if "to score in both halves" in market and outcome == "no":
-        return True
-    if "to win either half" in market and outcome == "no":
-        return True
-    if "under" in outcome and any(
-            m in market for m in ("total", "over/under", "o/u")):
-        return True
-    return False
-
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy missed low Goal Bounds; template spelling
+    # "Both Halves Under X.5" outcome Yes bans and outcome No
+    # stays allowed under the shared semantics (Peter,
+    # 24 Dec 2026).
+    from market_register import is_under_direction as _shared
+    return _shared(
+        leg.get("market") or leg.get("market_name"),
+        leg.get("outcome") or leg.get("selection_desc"),
+        leg.get("market_family") or leg.get("family"))
 
 def _run_check(check, artefacts):
     """(ok, message) for one artefact check."""

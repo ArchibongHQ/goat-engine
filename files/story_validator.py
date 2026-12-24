@@ -56,30 +56,34 @@ PIVOT_MIN_EDGE_PTS = 3.0
 
 
 def _is_under_leg(leg):
-    """Under-direction in any family, including count-family Unders and
-    Both Halves Under 1.5 - Yes.
+    """Under-direction in any family, including count-family
+    Unders and Both Halves Under 1.5 - Yes.
 
-    The ``direction`` field is authoritative whenever present (every leg
-    the selector builds carries one). The market-name fallback must NOT
-    match the family name "Over/Under" itself -- that substring flagged
-    every Over totals leg as Under (fixed 1 Dec 2026). It only fires for
-    legs with NO direction field, where an "Under ..." outcome string is
-    the only signal."""
+    One fence, one home: market_register.is_under_direction,
+    plus the selector direction stamp. An "under" stamp bans.
+    A "no" stamp bans the record-only No sides, except Both
+    Halves Under 1.5 - No, which Peter ruled allowed on
+    24 Dec 2026. The old copy banned every "no" stamp and
+    only recognised the exact display string for Both
+    Halves, missing the template spelling with outcome Yes.
+    """
     if not isinstance(leg, dict):
         return False
     direction = leg.get("direction")
     if direction == "over":
         return False
-    if direction in ("under", "no"):
-        return True
     market = str(leg.get("market") or "")
-    if market.strip() == "Both Halves Under 1.5 - Yes":
-        return True
     outcome = str(leg.get("outcome") or "")
-    if outcome.strip().lower().startswith("under"):
+    from market_register import is_under_direction as _shared
+    if _shared(market, outcome,
+               leg.get("family") or leg.get("market_family")):
         return True
+    if direction == "under":
+        return True
+    if direction == "no":
+        return not ("both halves under" in market.strip().lower()
+                    and outcome.strip().lower() == "no")
     return False
-
 
 def _is_nonsenior_slip(name):
     """True when the slip is the non-senior slip, by any spelling of

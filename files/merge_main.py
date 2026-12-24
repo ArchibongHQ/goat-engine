@@ -88,7 +88,7 @@ RUN = os.environ.get("GOAT_RUN_DIR",
 # F-332: single source of truth in no_bet_codes.py (the literal copy
 # here missed board_gate's "coherence_gate", F-326).
 from no_bet_codes import NO_BET_CODES as PERMITTED_NB_CODES  # noqa: E402
-from market_register import is_gg_no  # noqa: E402
+from market_register import is_gg_no, is_under_direction as _shared_is_under_direction  # noqa: E402
 REQUIRED = ["eventId", "home", "away", "league", "kickoff_wat", "verdict",
             "market", "specifier", "outcome", "odds", "confidence",
             "implied_prob", "value_edge", "edge_basis", "rationale",
@@ -103,23 +103,14 @@ def is_under_direction(v):
     mkt = v.get('market') or ''
     if fam in ('corners', 'cards_shots_fouls_offsides'):
         return False
-    # F-250 (10 Dec 2026): an "Or Under" combo ("Home Team Or Under
-    # X.5" / Yes) wins on the Under leg alone, so it is Under-direction
-    # even though the outcome is just "Yes". Any market whose name
-    # contains "Or Under" counts, whatever the family.
-    if 'Or Under' in mkt:
-        return True
-    if fam in ('totals', 'asian_totals', 'team_totals', 'halves'):
-        return out.startswith('Under')
-    if is_gg_no(mkt, out, fam):
-        return True
-    if fam == 'both_halves':
-        return out == 'Yes'
-    if fam == 'result_and_totals':
-        return 'Under' in out
-    if fam == 'goal_bounds':
-        return bool(re.match(r'^\s*0\s*[-–]', out))
-    return False
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy read family both_halves plus outcome Yes as
+    # banned, which banned the allowed Both Halves Over Yes and
+    # missed the banned Both Halves Over No; its Goal Bounds arm
+    # also caught the lawful 0-3 range. Corners and cards count
+    # markets keep their exemption above: the ban is goals
+    # Under and GG-No.
+    return _shared_is_under_direction(mkt, out, fam)
 
 def run_live_measurement_sidecars(run_dir, date):
     """Run live measurement records that used to have no caller.

@@ -60,7 +60,7 @@ sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, _HERE)
 import slip_builder  # noqa: E402
-from market_register import is_gg_no  # noqa: E402
+from market_register import is_gg_no, is_under_direction as _shared_is_under_direction  # noqa: E402
 
 try:
     import goat_scoring as _gs  # noqa: E402  Phase 7: the flag read
@@ -156,14 +156,11 @@ def _is_under_direction(v):
     Over-direction bet, and it is in the low-variance family set).
     The market NAME is never used: 'Over/Under' carries both sides.
     """
-    outcome = (v.get("outcome") or "").strip().lower()
-    market = (v.get("market") or "").strip().lower()
-    if outcome.startswith("under"):
-        return True
-    if is_gg_no(v.get("market"), v.get("outcome"),
-                v.get("market_family")):
-        return True
-    return False
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy missed Both Halves Under Yes and Or Under
+    # combos. Both Halves Under 1.5 - No stays allowed.
+    return _shared_is_under_direction(
+        v.get("market"), v.get("outcome"), v.get("market_family"))
 
 
 def _is_srl(v):
