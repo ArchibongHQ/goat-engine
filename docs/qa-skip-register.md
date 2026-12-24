@@ -1,7 +1,8 @@
 # Skipped test register (QA-015)
 
 Scanned on 23 December 2026, Nigerian time, at branch head 3bbe312f
-plus the QA-015 change in this commit. The scan found 67 static skip
+plus the QA-015 change in this commit, and scanned again on
+24 December 2026, Nigerian time. The scan found 70 static skip
 sites in Python test files under `files/tests` and JavaScript test
 files under `app`. A static site is a place in code that can skip.
 It is not the runtime skipped count: the nightly record quoted 36
@@ -79,6 +80,8 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_rank_key_fix.py:137 | evidence absent under {base} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:157 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:170 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_rating_rules.py:185 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
+| files/tests/test_rating_rules.py:198 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
 | files/tests/test_story_selector.py:267 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:416 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:464 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -93,4 +96,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_story_selector.py:1173 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1295 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1316 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_suite_gate_red_log_20261224.py:151 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:246 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:260 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
 | files/tests/test_validate_board.py:577 | 1 Dec corrected board not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
