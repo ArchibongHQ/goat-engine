@@ -104,17 +104,29 @@ test('referral: give 3 get 3, self and repeat claims refused, page sells benefit
   const claim = await call('/api/referral/claim', { method: 'POST', token: b,
     body: { code: mine.body.code } });
   assert.equal(claim.status, 200);
-  assert.equal(claim.body.friend.tier, 'jjc');
+  assert.equal(claim.body.status, 'pending_first_paid_pass');
+  assert.equal(claim.body.giveDays, 0);
+  assert.equal(claim.body.getDays, 0);
+  const beforePay = await call('/api/payments/entitlement', { token: b });
+  assert.equal(beforePay.body.entitlement, null);
+  await pay(b);
   const entB = await call('/api/payments/entitlement', { token: b });
-  assert.equal(entB.body.entitlement.source, 'referral');
+  assert.equal(entB.body.entitlement.tier, 'odogwu');
+  assert.equal(entB.body.entitlement.expiresAt - entB.body.entitlement.grantedAt,
+    33 * 24 * 3600e3);
+  const entA = await call('/api/payments/entitlement', { token: a });
+  assert.equal(entA.body.entitlement.source, 'referral');
+  assert.equal(entA.body.entitlement.tier, 'jjc');
   const repeat = await call('/api/referral/claim', { method: 'POST', token: b,
     body: { code: mine.body.code } });
   assert.equal(repeat.body.reason, 'referral_already_claimed');
   const after1 = await call('/api/referral', { token: a });
   assert.equal(after1.body.joined, 1);
+  assert.equal(after1.body.pending, 0);
   assert.equal(after1.body.daysEarned, 3);
   const page = await (await fetch(base + '/referral')).text();
-  assert.match(page, /Give 3, get 3/);
+  assert.match(page, /Give 3 days, get 3 days/);
+  assert.match(page, /first paid pass/);
   assert.ok(!page.includes('\u2014'));
 });
 

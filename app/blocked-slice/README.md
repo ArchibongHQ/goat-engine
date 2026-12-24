@@ -16,8 +16,9 @@ What is here:
 - Receipt builder: sequential number, VAT at 7.5 percent shown as a
   breakdown, test receipts labelled as test. VAT treatment, the tax ID
   line and e-invoicing wait for accountant and counsel sign-off.
-- Referral grant: give 3 days, get 3 days, never cash, only after the
-  referee has a paid pass.
+- Referral grant: give 3 days, get 3 days, access time only and never cash,
+  only after the invited friend starts a first paid pass. A claim alone is
+  pending for 30 days and grants nothing.
 - Founding badge and price lock for the first cohort of 50, locked while
   the member stays subscribed.
 - Intercom preparation: cost checked 17 Dec 2026, no free plan, 14-day
