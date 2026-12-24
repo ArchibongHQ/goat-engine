@@ -15,7 +15,11 @@ the same final legs by the same rules:
   corners slip; never an Under-direction leg);
 - leg count: booked legs never exceed the requested count (backfill
   replaces dropped legs, it never grows the slip past what was
-  built -- a band shortfall renames the slip, it does not add legs);
+  built -- a band shortfall renames the slip, it does not add legs).
+  One narrow exception: a built four-leg Tier 1 band slip may book
+  five exact Over 1.5 legs inside [3.00, 4.00) when bound prices
+  drifted below the floor and the fifth probability and joint
+  floors pass. That is the category cap, not padding;
 - family cap: no market family may exceed 35% of a general slip
   (config ``global.family_cap`` / category ``build.family_cap`` may
   tighten it; definition slips whose product IS one family are
@@ -74,9 +78,19 @@ def _rollover_build(category, cfg):
     build = (_cat_cfg(category, cfg).get("build") or {})
     if cfg is not None and build and not build.get("rollover_guard"):
         return None
+    fifth_min = build.get("fifth_min")
+    joint_floor = build.get("joint_floor")
     return {"target": float(build.get("target") or 3.0),
             "ceiling": float(build.get("ceiling") or 4.0),
-            "cap": int(build.get("cap") or 5)}
+            "cap": int(build.get("cap") or 5),
+            "fifth_min": (float(fifth_min)
+                          if isinstance(fifth_min, (int, float))
+                          and not isinstance(fifth_min, bool)
+                          else 70.0),
+            "joint_floor": (float(joint_floor)
+                            if isinstance(joint_floor, (int, float))
+                            and not isinstance(joint_floor, bool)
+                            else 0.25)}
 
 
 def _norm(category):
@@ -287,6 +301,67 @@ def _as_pairs(legs):
     return pairs
 
 
+def _tier1_probability_pct(leg):
+    for key in ("p_model_pct", "raw_prob"):
+        value = (leg or {}).get(key)
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool) \
+                and 0.0 < float(value) <= 100.0:
+            return float(value)
+    return None
+
+
+def _lawful_tier1_fifth(category, pairs, requested, cfg=None):
+    """True only for the lawful five-leg repair of a built four.
+
+    The final composition must be five exact full-time Over 1.5
+    legs, inside the band at bound odds, with every leg at or
+    above the fifth probability minimum and the joint model
+    probability at or above its floor. Missing probability fails
+    closed. This mirrors refill_slip and the optimizer five-leg
+    rule, so the gate never removes a fifth refill lawfully added
+    and never keeps an unlawful one.
+    """
+    guard = _rollover_build(category, cfg)
+    if guard is None or requested != 4 or len(pairs) != 5 \
+            or guard["cap"] < 5:
+        return False
+    total = 1.0
+    for leg, sel in pairs:
+        odds = None
+        if isinstance(sel, dict):
+            odds = sel.get("odds", sel.get("bound_odds"))
+        if odds is None and isinstance(leg, dict):
+            odds = leg.get("odds", leg.get("bound_odds"))
+        if not isinstance(odds, (int, float)) \
+                or isinstance(odds, bool) or float(odds) <= 1.0:
+            return False
+        total *= float(odds)
+    if not (guard["target"] <= total < guard["ceiling"]):
+        return False
+    probabilities = []
+    for leg, _sel in pairs:
+        leg = leg or {}
+        book_as = leg.get("bookAs") or {}
+        specifier = str(leg.get("specifier")
+                        or book_as.get("specifier") or "").strip()
+        market_id = str(leg.get("market_id")
+                        or book_as.get("market_id") or "").strip()
+        if _leg_market(leg) != "Over/Under" \
+                or _leg_outcome(leg).strip() != "Over 1.5" \
+                or specifier != "total=1.5" \
+                or market_id not in ("", "18"):
+            return False
+        probability = _tier1_probability_pct(leg)
+        if probability is None or probability < guard["fifth_min"]:
+            return False
+        probabilities.append(probability / 100.0)
+    joint = 1.0
+    for probability in probabilities:
+        joint *= probability
+    return joint >= guard["joint_floor"]
+
+
 def validate_post_backfill(category, legs, requested, cfg=None):
     """Judge one slip's FINAL (post-backfill) composition.
 
@@ -300,7 +375,10 @@ def validate_post_backfill(category, legs, requested, cfg=None):
     category = _norm(category)
     violations = []
     bound_probes = []
-    if requested is not None and len(pairs) > requested:
+    lawful_fifth = _lawful_tier1_fifth(
+        category, pairs, requested, cfg)
+    if requested is not None and len(pairs) > requested \
+            and not lawful_fifth:
         violations.append(
             f"overfill: {len(pairs)} legs booked vs {requested} "
             f"requested")
@@ -464,7 +542,8 @@ def validate_post_backfill(category, legs, requested, cfg=None):
         shortfall = "shortfall: " + "; ".join(notes)
     return {"category": category, "ok": not violations,
             "violations": violations, "legs": len(pairs),
-            "requested": requested, "total_odds": total,
+            "requested": requested, "lawful_fifth": lawful_fifth,
+            "total_odds": total,
             "family_shares": shares, "handicap_legs": handicap_n,
             "renamed_name": renamed, "shortfall": shortfall,
             "lottery_label": (_parity.lottery_label(
@@ -589,7 +668,11 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                     break
                 removed.append((kept.pop()[0], "band_ceiling"))
         if requested is not None:
-            while len(kept) > requested:
+            effective_requested = (
+                5 if _lawful_tier1_fifth(
+                    category, kept, requested, cfg)
+                else requested)
+            while len(kept) > effective_requested:
                 removed.append((kept.pop()[0], "overfill_cap"))
         if len(kept) == before:
             break

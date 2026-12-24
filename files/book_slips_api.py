@@ -1125,6 +1125,130 @@ def _leg_kickoff_dt(leg):
         tzinfo=timezone(timedelta(hours=1)))
 
 
+_TIER1_BAND_CATEGORIES = frozenset(
+    ("three_odds", "three_odds_enhanced"))
+
+
+def _num_or_none(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _tier1_probability_pct(leg):
+    """Model probability for the exact Over 1.5 leg, in percent.
+
+    p_model_pct is the Tier 1 field. Callers first prove the leg
+    is exact Over 1.5, so raw_prob then describes that same leg.
+    A missing probability returns None and fails closed.
+    """
+    for key in ("p_model_pct", "raw_prob"):
+        value = _num_or_none((leg or {}).get(key))
+        if value is not None and 0.0 < value <= 100.0:
+            return value
+    return None
+
+
+def _is_exact_tier1_over15(leg):
+    leg = leg or {}
+    book_as = leg.get("bookAs") or {}
+    market = str(leg.get("market") or
+                 book_as.get("market_name") or "").strip()
+    specifier = str(leg.get("specifier") or
+                    book_as.get("specifier") or "").strip()
+    outcome = str(leg.get("outcome") or
+                  book_as.get("selection_desc") or "").strip()
+    market_id = str(leg.get("market_id") or
+                    book_as.get("market_id") or "").strip()
+    return (market == "Over/Under" and specifier == "total=1.5"
+            and outcome == "Over 1.5"
+            and market_id in ("", "18"))
+
+
+def _tier1_fifth_rules(category, cfg, want_legs, max_legs,
+                       floor, ceiling):
+    """Rules for the one lawful growth past builder count.
+
+    A built four-leg Tier 1 band slip may take a fifth leg at
+    booking when bound prices drift below the floor. The category
+    cap is five. Every other slip keeps the builder-count cap.
+    """
+    if want_legs != 4 or not max_legs or max_legs < 5:
+        return None
+    if _parity_mod is not None:
+        norm = _parity_mod.normalize_category(category)
+    else:
+        norm = str(category or "").strip().lower().replace(" ", "_")
+    if norm not in _TIER1_BAND_CATEGORIES:
+        return None
+    build = {}
+    for cat in (cfg or {}).get("categories") or []:
+        if not isinstance(cat, dict):
+            continue
+        name = cat.get("name")
+        if _parity_mod is not None:
+            name = _parity_mod.normalize_category(name)
+        if name == norm:
+            build = cat.get("build") or {}
+            break
+    rule_floor = _num_or_none(build.get("product_floor"))
+    if rule_floor is None:
+        rule_floor = _num_or_none(build.get("target"))
+    rule_ceiling = _num_or_none(build.get("ceiling"))
+    if rule_floor is None:
+        rule_floor = 3.0
+    if rule_ceiling is None:
+        rule_ceiling = 4.0
+    if _num_or_none(floor) != rule_floor or \
+            _num_or_none(ceiling) != rule_ceiling:
+        return None
+    fifth_min = _num_or_none(build.get("fifth_min"))
+    joint_floor = _num_or_none(build.get("joint_floor"))
+    return {
+        "category": norm,
+        "floor": rule_floor,
+        "ceiling": rule_ceiling,
+        "fifth_min": 70.0 if fifth_min is None else fifth_min,
+        "joint_floor": 0.25 if joint_floor is None else joint_floor,
+    }
+
+
+def _tier1_fifth_rejection(rules, current_legs, cand, total_before,
+                           candidate_odds):
+    """Named reason a prospective fifth leg is unlawful, or None."""
+    if rules is None or len(current_legs) != 4:
+        return None
+    if total_before >= rules["floor"]:
+        return "fifth_not_needed"
+    if not _is_exact_tier1_over15(cand) or any(
+            not _is_exact_tier1_over15(leg)
+            for leg, _sel in current_legs):
+        return "fifth_definition"
+    probabilities = [_tier1_probability_pct(leg)
+                     for leg, _sel in current_legs]
+    candidate_p = _tier1_probability_pct(cand)
+    if candidate_p is None or candidate_p < rules["fifth_min"]:
+        return "fifth_probability_floor"
+    if any(p is None or p < rules["fifth_min"]
+           for p in probabilities):
+        # The optimizer's five-leg rule judges the weakest leg,
+        # not only the added one. Binding a fifth the gate must
+        # remove would waste the one lawful repair.
+        return "fifth_probability_floor"
+    joint = candidate_p / 100.0
+    for p in probabilities:
+        joint *= p / 100.0
+    if joint < rules["joint_floor"]:
+        return "fifth_joint_floor"
+    odds = _num_or_none(candidate_odds)
+    if odds is None or odds <= 1.0:
+        return "fifth_band_miss"
+    combined = total_before * odds
+    if combined < rules["floor"] or combined >= rules["ceiling"]:
+        return "fifth_band_miss"
+    return None
+
+
 def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 floor=None, ceiling=None, halves_exempt=False,
                 rank_mode="cplus", now=None, exclude_event_ids=None,
@@ -1141,7 +1265,13 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     the pool exhausts. Backfill replaces dropped legs only: the
     final count never exceeds want_legs (the requested count), so a
     band shortfall renames the slip instead of growing it past what
-    was built (14 Dec 2026: three slips booked requested+1).
+    was built (14 Dec 2026: three slips booked requested+1). One
+    narrow exception: a built four-leg Tier 1 band slip whose bound
+    prices drift below the 3.00 floor may add the category's lawful
+    fifth exact Over 1.5 leg, subject to the fifth probability,
+    joint floor, band ceiling, definition and kickoff buffer. On
+    24 Dec 2026 four legs drifted from 3.026 to 2.96 and the old
+    builder-count cap made that lawful fifth impossible.
     leg_ok, when given, is the slip-definition predicate -- a
     candidate outside the definition is never backfilled in.
     Respects the kickoff buffer, band ceiling
@@ -1159,8 +1289,10 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
     counts candidate drops only and none of them is counted in
     requested or in added (F-362)."""
     legs = list(current or [])
+    fifth_rules = _tier1_fifth_rules(
+        category, cfg, want_legs, max_legs, floor, ceiling)
     if want_legs:
-        max_legs = min(max_legs, want_legs)
+        max_legs = 5 if fifth_rules else min(max_legs, want_legs)
     added, drops = [], []
     cap_blocked_candidates = 0
     _dropped_current_ids = set()
@@ -1331,6 +1463,28 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                     cap_blocked_candidates += 1
                     continue
         est_odds = cand.get("odds")
+        if fifth_rules is not None and len(legs) == 4:
+            rejection = _tier1_fifth_rejection(
+                fifth_rules, legs, cand, total(), est_odds)
+            # Analysed odds below the floor may still bind higher.
+            # Probability, joint and definition failures are final;
+            # a band miss is judged again at bound odds below.
+            est = _num_or_none(est_odds)
+            if rejection and not (
+                    rejection == "fifth_band_miss" and est is not None
+                    and total() * est < fifth_rules["floor"]):
+                drops.append({
+                    "eventId": eid,
+                    "match": f"{cand.get('home')} v {cand.get('away')}",
+                    "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": rejection, "stage": "backfill",
+                    "analysed_odds": cand.get("odds"),
+                    "p_model_pct": _tier1_probability_pct(cand)})
+                seen_events.add(eid)
+                continue
         if ceiling is not None and isinstance(est_odds, (int, float)) \
                 and legs and total() * float(est_odds) >= ceiling:
             continue  # band ceiling: try a later leg that fits
@@ -1418,6 +1572,22 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
                 "live_odds": sel["odds"]})
             seen_events.add(eid)
             continue
+        if fifth_rules is not None and len(legs) == 4:
+            rejection = _tier1_fifth_rejection(
+                fifth_rules, legs, cand, total(), sel["odds"])
+            if rejection:
+                drops.append({
+                    "eventId": eid,
+                    "match": f"{cand.get('home')} v {cand.get('away')}",
+                    "market": cand.get("market"),
+                    "outcome": cand.get("outcome"),
+                    "market_id": cand.get("market_id"),
+                    "specifier": cand.get("specifier"),
+                    "reason": rejection, "stage": "backfill",
+                    "live_odds": sel["odds"],
+                    "p_model_pct": _tier1_probability_pct(cand)})
+                seen_events.add(eid)
+                continue
         ok, mint_reason = kickoff_recheck(sel, now=now)
         if not ok:
             drops.append({
@@ -1469,9 +1639,9 @@ def refill_slip(current, pool, binder, *, want_legs, max_legs,
         shortfall = (
             f"shortfall: combined odds {total():.2f} below the "
             f"{floor:g} floor after backfill ({len(legs)} leg(s), "
-            f"requested cap {max_legs}) — pool exhausted, band "
-            f"ceiling, or the requested leg count binds; renamed "
-            f"to achieved odds, never over-filled")
+            f"leg cap {max_legs}): pool exhausted, band ceiling, "
+            f"or no lawful backfill leg; renamed to achieved odds, "
+            f"never padded")
     elif floor is None and len(legs) < want_legs:
         shortfall = (
             f"shortfall: {len(legs)} of {want_legs} legs after "
@@ -1808,6 +1978,11 @@ def _tier1_backfill_pool(verdicts, category="three_odds", cfg=None):
                                        (int, float)) else None),
             "implied_prob": line.get("implied_prob"),
             "raw_prob": line.get("raw_prob"),
+            # The verdict probability describes the verdict pick,
+            # which may be Over 0.5 or another market. The fifth
+            # leg and joint tests judge this Over 1.5 line, so its
+            # model probability is the best line raw probability.
+            "p_model_pct": line.get("raw_prob"),
             "market": line["market"], "market_family": "totals",
             "market_id": str(line["market_id"]),
             "specifier": line["specifier"], "outcome": line["outcome"],
@@ -1815,6 +1990,17 @@ def _tier1_backfill_pool(verdicts, category="three_odds", cfg=None):
             "value_edge": line.get("value_edge"),
             "raw_edge": line.get("raw_edge"),
             "sourced_from": "tier1_calibrated_pool",
+            "evaluated_not_selected": True,
+            "confidence_basis": "calibrated_p_over15",
+            "evidence_verdict": (line.get("evidence_verdict")
+                                 or v.get("evidence_verdict")),
+            "evidence_audit_stale": False,
+            # Never borrow the verdict pick audit. An exact-leg
+            # audit is stamped below only when parity passes.
+            "goal_verifier": None,
+            "odds_age_hours": (line.get("odds_age_hours")
+                               if line.get("odds_age_hours") is not None
+                               else v.get("odds_age_hours")),
             "bookAs": {"market_id": str(line["market_id"]),
                        "market_name": line["market"],
                        "specifier": line["specifier"],
@@ -1830,6 +2016,27 @@ def _tier1_backfill_pool(verdicts, category="three_odds", cfg=None):
                 continue
         if _parity_mod is not None:
             _parity_mod.stamp_parity(leg, v)
+            _parity_mod.ensure_lb_fields(leg)
+            if (leg.get("parity") or {}).get("ok"):
+                # Same exact-leg audit producer as the builder
+                # Tier 1 synthetic leg: deterministic parity judged
+                # on this Over 1.5 leg, bound to its identity and
+                # analysed odds. Without it reprice correctly
+                # rejects the candidate as a synthetic leg with a
+                # borrowed or missing audit.
+                leg["goal_verifier"] = {"evidence_audit": {
+                    "verdict": leg.get("evidence_verdict"),
+                    "audited_market": leg["market"],
+                    "audited_specifier": leg["specifier"],
+                    "audited_outcome": leg["outcome"],
+                    "audited_odds": leg["odds"],
+                    "basis": "parity_exact_leg",
+                    "evidence": (
+                        "Parity exact-leg audit: direction agrees, "
+                        "evidence %s, c_hat %s, lb_ev %s"
+                        % (leg.get("evidence_verdict"),
+                           leg.get("c_hat"), leg.get("lb_ev"))),
+                }}
         pool.append(leg)
     return pool
 
