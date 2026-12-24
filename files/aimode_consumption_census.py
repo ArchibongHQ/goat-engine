@@ -866,7 +866,17 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 claimed_value = claim.get(stage)
                 if claimed_value is None:
                     continue
-                if _count(claimed_value) != rec[stage]:
+                # Joined and consumed proof is added by this
+                # census from bucket values and verdict reader
+                # stamps after the producer summary was written,
+                # so records may lawfully exceed the claim there.
+                # A claim above the record stream still alarms:
+                # that is collector work the records cannot show.
+                if stage in ("joined_bucket", "consumed"):
+                    mismatch = _count(claimed_value) > rec[stage]
+                else:
+                    mismatch = _count(claimed_value) != rec[stage]
+                if mismatch:
                     mismatches.append(
                         "%s summary %d against records %d"
                         % (stage, _count(claimed_value), rec[stage]))

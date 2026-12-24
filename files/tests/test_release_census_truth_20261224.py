@@ -53,6 +53,29 @@ class XgReaderStampTest(unittest.TestCase):
         self.assertEqual(field["consumed"], 1)
         self.assertEqual(field["consumed_verdict"], 1)
 
+    def test_summary_consumed_below_reader_proof_reconciles(self):
+        records = [{
+            "field": "expected_goals", "eventId": "e1",
+            "unit_id": "Home FC", "team": "Home FC",
+            "denominator": 2, "gap_before": 1, "queried": 1,
+            "answered": 1, "parsed": 1, "accepted": 1,
+            "joined_bucket": 1, "consumed": 0, "value": 1.74,
+        }]
+        verdicts = [{
+            "eventId": "e1", "home": "Home FC", "away": "Away FC",
+            "verdict": "SELECTION", "xg_kind": "real",
+            "xg_src": "backfill_xg", "xg_w_home": 1.0,
+            "xg_w_away": 0.0,
+        }]
+        summary = {"xg": {"census_counts": {
+            "denominator": 2, "gap_before": 1, "queried": 1,
+            "answered": 1, "parsed": 1, "accepted": 1,
+            "joined_bucket": 1, "consumed": 0}}}
+        out = census.build_aimode_consumption_census(
+            records=records, verdicts=verdicts, events=[],
+            slips=[], summary=summary)
+        self.assertEqual(out["alarms"], [])
+
     def test_unmatched_fixture_referee_is_lawful(self):
         records = [{
             "field": "referee", "eventId": "gone",
