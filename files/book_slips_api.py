@@ -125,7 +125,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from market_register import is_gg_no  # noqa: E402
+from market_register import display_market_name, is_gg_no  # noqa: E402
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -2551,11 +2551,12 @@ def _canonical_market_name(market, specifier="", home="", away=""):
     for side, team in (("Home", home), ("Away", away)):
         if team and name == "%s Over/Under" % str(team).strip():
             return "%s Over/Under" % side
-    if "X.5" in name:
-        total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
-        if total:
-            name = name.replace("X.5", total.group(1))
-    return name
+    # X.5 template and display spelling are one identity, the
+    # shared market_register rule: "Both Halves Under X.5" at
+    # total=1.5 canonicalises to "Both Halves Under 1.5", so a
+    # reload naming either spelling verifies, while specifier
+    # and outcome must still match exactly.
+    return display_market_name(name, spec)
 
 
 def verify_code(code, want_legs, want_total, want_selections=None,

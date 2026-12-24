@@ -1062,14 +1062,13 @@ def _is_under_direction(verdict):
     so pass 2 can flag a restricted leg even if pass 1 missed it.
     """
     family = (verdict.get("market_family") or "").strip().lower()
-    outcome = str(verdict.get("outcome") or "").strip().lower()
-    if family in ("totals", "asian_totals") and outcome.startswith("under"):
-        return True
-    if _is_gg_no(verdict.get("market"), verdict.get("outcome"), family):
-        return True
-    if family == "both_halves" and outcome == "yes":
-        return True
-    return False
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy read family both_halves plus outcome Yes
+    # as banned, banning allowed Both Halves Over Yes and
+    # missing banned Both Halves Over No and Or Under combos.
+    from market_register import is_under_direction as _shared
+    return _shared(verdict.get("market"), verdict.get("outcome"),
+                   family)
 
 
 def safety_failures(verdict):

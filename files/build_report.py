@@ -41,6 +41,11 @@ try:
 except ImportError:
     board_honesty = None
 import board_presentation  # DS19: labels/EV/age/reasons/coverage
+try:
+    from market_register import display_market_name as _display_market_name
+except Exception:  # noqa: BLE001 - label fallback keeps raw name
+    def _display_market_name(market, specifier=""):
+        return str(market or "")
 import empty_majority_gate  # shared feasible-core gate record
 # No silent fallback: a missing presentation module withholds the
 # board by failing the build, never renders pre-DS19 Selection
@@ -373,7 +378,7 @@ def render_story_line(sv):
     if not sel:
         return ""
     parts = [f"Story: <b>{esc(sv.get('story') or '?')}</b>",
-             f"{esc(sel.get('market') or '')}"
+             f"{esc(_display_market_name(sel.get('market'), sel.get('specifier')))}"
              + (f" {sel.get('line')}" if sel.get("line") is not None else "")
              + f" @ <b>{fmt_odds(sel.get('odds'))}</b>",
              f"final_p {sel.get('final_p'):.0%}" if isinstance(sel.get("final_p"), (int, float)) else "",
@@ -408,7 +413,7 @@ def render_two_picks(v):
             return "%s: none" % label
         return ("%s: <b>%s %s</b> @ <b>%s</b> · confidence <b>%s%%</b>"
                 " · EV <b>%s pts</b>"
-                % (label, esc(pick.get("market") or "?"),
+                % (label, esc(_display_market_name(pick.get("market"), pick.get("specifier")) or "?"),
                    esc(pick.get("outcome") or ""),
                    fmt_odds(pick.get("odds")),
                    ("%.1f" % pick["confidence"]
@@ -1034,7 +1039,7 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             # report's display strings.
             "legs": [_leg_object(v) for v in legs],
             "leg_summaries": [
-                f"{v['home']} v {v['away']} — {v['market']} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
+                f"{v['home']} v {v['away']} — {_display_market_name(v['market'], v.get('specifier'))} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
                 + (" (ladder)" if mark_ladder
                    and (v.get("specifier") or "") in ("total=1.5", "total=2.5")
                    and str(v.get("outcome", "")).startswith("Over") else "")
@@ -2489,7 +2494,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
                         v.get("market"), v.get("outcome"),
                         v.get("specifier")):
                     suffix = (
-                        f" Board pick: {v.get('market')} "
+                        f" Board pick: {_display_market_name(v.get('market'), v.get('specifier'))} "
                         f"{v.get('outcome')}"
                         + (f" ({v.get('specifier')})"
                            if v.get("specifier") else "")
@@ -2833,7 +2838,7 @@ def headline_picks(verdicts, now=None):
 def _pick_row(i, v):
     ev, lb = _ev_pts(v), _lb_ev_pts(v)
     return (f"<tr><td>{i}. {esc(v.get('home'))} v {esc(v.get('away'))}</td>"
-            f"<td>{esc(v.get('market'))} {esc(v.get('outcome'))}</td>"
+            f"<td>{esc(_display_market_name(v.get('market'), v.get('specifier')))} {esc(v.get('outcome'))}</td>"
             f"<td class='num'>{fmt_odds(v.get('odds'))}</td>"
             f"<td class='num'>{v.get('confidence')}%</td>"
             f"<td class='num'>{fmt_edge(v.get('value_edge'))}</td>"
@@ -2871,7 +2876,7 @@ def dashboard_honesty_html(verdicts, now=None):
             "estimated chance %s%%. Value margin %s points per 100 "
             "staked. Cautious value margin %s.</p>"
             % (esc(bv.get("home")), esc(bv.get("away")),
-               esc(bv.get("market")), esc(bv.get("outcome")),
+               esc(_display_market_name(bv.get("market"), bv.get("specifier"))), esc(bv.get("outcome")),
                fmt_odds(bv.get("odds")), esc(bv.get("confidence")),
                fmt_edge(_ev_pts(bv)), fmt_edge(_lb_ev_pts(bv))))
     else:
@@ -3158,12 +3163,12 @@ def _membership_html(v, membership):
                                           v.get("outcome"),
                                           v.get("specifier")):
             parts.append(
-                f"<p class='meta'>Board pick: {esc(v.get('market'))} "
+                f"<p class='meta'>Board pick: {esc(_display_market_name(v.get('market'), v.get('specifier')))} "
                 f"{esc(v.get('outcome'))}"
                 + (f" ({esc(v.get('specifier'))})"
                    if v.get("specifier") else "")
                 + f" @ {fmt_odds(v.get('odds'))}. Slip leg in "
-                f"{esc(leg['slip'])}: {esc(leg.get('market'))} "
+                f"{esc(leg['slip'])}: {esc(_display_market_name(leg.get('market'), leg.get('specifier')))} "
                 f"{esc(leg.get('outcome'))}"
                 + (f" ({esc(leg.get('specifier'))})"
                    if leg.get("specifier") else "")
@@ -3451,7 +3456,7 @@ def _load_gated_slips():
             "note": s.get("note") or "",
             "legs": legs,
             "leg_summaries": [
-                f"{v['home']} v {v['away']} — {v['market']} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
+                f"{v['home']} v {v['away']} — {_display_market_name(v['market'], v.get('specifier'))} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
                 for v in legs
             ],
             "combined_odds": s.get("combined_odds"),

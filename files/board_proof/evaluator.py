@@ -31,15 +31,20 @@ def _categories(board):
 
 
 def _is_forbidden(row):
-    market = str(row.get("market") or "").lower()
-    outcome = str(row.get("outcome") or "").lower()
-    if market.startswith("under") or outcome == "under":
-        return True
-    if "both teams to score" in market and outcome == "no":
-        return True
-    if market in ("gg", "btts") and outcome == "no":
-        return True
-    return False
+    # One fence, one home: market_register.is_under_direction,
+    # the same classifier acceptance must use. The local copy
+    # missed Both Halves Under Yes, Both Halves Over No and
+    # Or Under combos. Both Halves Under 1.5 - No is allowed
+    # (Peter, 24 Dec 2026).
+    import os as _os
+    import sys as _sys
+    _files = _os.path.dirname(_os.path.dirname(
+        _os.path.abspath(__file__)))
+    if _files not in _sys.path:
+        _sys.path.insert(0, _files)
+    from market_register import is_under_direction as _shared
+    return _shared(row.get("market"), row.get("outcome"),
+                   row.get("market_family") or row.get("family"))
 
 
 def evaluate_board(board):

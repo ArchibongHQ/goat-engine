@@ -18,6 +18,12 @@ import re
 from datetime import datetime, timedelta, timezone
 
 try:
+    from market_register import display_market_name as _display_market_name
+except Exception:  # noqa: BLE001 - label fallback keeps raw name
+    def _display_market_name(market, specifier=""):
+        return str(market or "")
+
+try:
     from zoneinfo import ZoneInfo
     WAT = ZoneInfo("Africa/Lagos")
 except Exception:  # pragma: no cover
@@ -776,15 +782,11 @@ def headline_pass(v, booking_time=None):
     if "story_unaligned" in labels and not v.get("pivot_exception"):
         return False
     # Standing direction rule, same as the slip pool: never
-    # Under or GG-No on a card labelled slip-eligible.
-    outcome = str(v.get("outcome") or "").strip().lower()
-    market = str(v.get("market") or "").lower()
-    if outcome.startswith("under") or (
-            "or under" in market and not (
-                "over or under" in market
-                and outcome.startswith("over"))) or (
-            ("gg" in market or "btts" in market
-             or "both teams" in market) and outcome == "no"):
+    # Under or GG-No on a card labelled slip-eligible. One
+    # fence, one home through _under_direction above; the
+    # inline copy missed Both Halves Under Yes. Both Halves
+    # Under 1.5 - No stays allowed (Peter, 24 Dec 2026).
+    if _under_direction(v):
         return False
     ev = headline_ev(v)
     lb = _num(v.get("lb_ev"))
@@ -1620,7 +1622,9 @@ def story_conflict_line(v):
             and (sp.get("slip_eligible") is True
                  or sp.get("gate_pass") is True):
         parts.append("Story pick (passes slip gates): %s %s."
-                     % (sp.get("market"), sp.get("outcome") or ""))
+                     % (_display_market_name(sp.get("market"),
+                                             sp.get("specifier")),
+                        sp.get("outcome") or ""))
     return " ".join(parts)
 
 
@@ -1688,8 +1692,12 @@ def card_text(v, booking_time=None):
             "Fair chance from the price %s. Price margin %s. "
             "Value margin %s points per 100 staked (%s). "
             "Cautious value margin %s."
-            % (label, v.get("market"),
-               " (%s)" % v["specifier"] if v.get("specifier") else "",
+            % (label, _display_market_name(v.get("market"),
+                                           v.get("specifier")),
+               " (%s)" % v["specifier"] if v.get("specifier")
+               and not ("X.5" in str(v.get("market") or "")
+                        and "total=" in str(v.get("specifier")))
+               else "",
                v.get("outcome") or "",
                ("%.2f" % v["odds"]) if _num(v.get("odds"))
                else "Not publicly available",
@@ -1714,8 +1722,12 @@ def card_headline(v, booking_time=None):
     odds = _num(v.get("odds"))
     chance = _num(v.get("confidence"))
     return ("%s%s: %s at %s odds. Estimated chance %s."
-            % (v.get("market") or "Pick",
-               " (%s)" % v["specifier"] if v.get("specifier") else "",
+            % (_display_market_name(v.get("market"),
+                                    v.get("specifier")) or "Pick",
+               " (%s)" % v["specifier"] if v.get("specifier")
+               and not ("X.5" in str(v.get("market") or "")
+                        and "total=" in str(v.get("specifier")))
+               else "",
                v.get("outcome") or "",
                ("%.2f" % odds) if odds else "Not publicly available",
                ("%.1f%%" % chance) if chance is not None

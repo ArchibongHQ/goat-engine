@@ -2853,18 +2853,32 @@ def _leg_banned(leg):
     """Under / GG-No / No-direction legs never count selectable and
     never win fall-through, whatever eligible flag they carry."""
     leg = leg or {}
-    if leg.get("direction") in ("under", "no"):
-        return True
-    outcome = str(leg.get("outcome") or "").strip().lower()
-    if outcome.startswith("under") or outcome == "no":
-        return True
+    # One fence, one home: market_register.is_under_direction.
+    # The local copy banned every outcome No and every "no"
+    # direction stamp, including the allowed Both Halves
+    # Under 1.5 - No (Peter, 24 Dec 2026). Direction stamps
+    # still ban the record-only No sides the selector stamps
+    # (BTTS No, Clean Sheet No, Win To Nil No, Draw or BTTS
+    # No) when the market pair alone would not, and an
+    # "under" stamp always bans.
     try:
-        from market_register import is_gg_no
-        if is_gg_no(leg.get("market"), leg.get("outcome"),
-                    leg.get("family")):
+        from market_register import is_under_direction as _shared
+        if _shared(leg.get("market"), leg.get("outcome"),
+                   leg.get("family") or leg.get("market_family")):
             return True
     except Exception:
-        pass
+        outcome = str(leg.get("outcome") or "").strip().lower()
+        if outcome.startswith("under"):
+            return True
+    if leg.get("direction") == "under":
+        return True
+    if leg.get("direction") == "no":
+        market = str(leg.get("market") or "").strip().lower()
+        outcome = str(leg.get("outcome") or "").strip().lower()
+        # Both Halves Under No is the allowed goals side; a
+        # stale "no" stamp must not fence it.
+        return not ("both halves under" in market
+                    and outcome == "no")
     return False
 
 
@@ -3040,6 +3054,7 @@ def stamp_story_flags(verdict):
             verdict.pop("story_pick", None)
         verdict.setdefault("story_pick", {
             "market": engine_market_for_leg(sel),
+            "specifier": sel.get("specifier"),
             "outcome": outcome_for_leg(sel),
             "story": sel.get("story"),
             "family": family_of_market(sel.get("market"),

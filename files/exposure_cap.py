@@ -114,34 +114,14 @@ MAX_PROJECTED_CHECKS = 200000
 # ---------------------------------------------------------------------------
 
 def is_under_direction(family, market, outcome):
-    """Under-direction per plan rule 17: totals-family Under outcomes, Both
-    Halves Under 1.5 Yes, Both Halves Over No, BTTS/GG No, low Goal Bounds
-    ranges, Result & Total Goals Under side."""
-    m, o = (market or ""), str(outcome or "")
-    fam = (family or "").strip().lower()
-    if "Both Halves Under" in m and o == "Yes":
-        return True
-    if "Both Halves Over" in m and o == "No":
-        return True
-    if any(marker in m for marker in ("GG/NG", "BTTS", "Both Teams")):
-        oc = o.replace(" ", "").lower()
-        if oc == "no" or oc.endswith("&no"):
-            return True
-    if fam in ("totals", "asian_totals", "team_totals") and o.startswith("Under"):
-        return True
-    if ("Total" in m or "Over/Under" in m or "O/U" in m) and "Under" in o:
-        return True
-    # The "Over N.N Goals" / "Under N.N Goals" market-name form carries
-    # neither "Total" nor "Over/Under": an Under outcome on it is
-    # Under-direction. Mirrors the live C1 fix (2 Dec 2026).
-    if re.match(r"^(Over|Under)\s+\d", m) and o.startswith("Under"):
-        return True
-    if m == "Goal Bounds" and o.replace(" ", "") in ("0-1", "0-2", "0", "1-2"):
-        return True
-    if "Result" in m and "Total Goals" in m and "Under" in o:
-        return True
-    return False
-
+    """Under-direction per plan rule 17, one home:
+    market_register.is_under_direction. The vendored copy missed
+    Or Under combos and the To Score or To Win Either Half No
+    shapes, so a banned leg could survive exposure rebalancing.
+    market_register is stdlib-only, so this module stays
+    standalone in every way that matters."""
+    from market_register import is_under_direction as _shared
+    return _shared(market, outcome, family)
 
 def infer_family(market, outcome=""):
     """Canonical family from a market name (used when a verdict carries no
