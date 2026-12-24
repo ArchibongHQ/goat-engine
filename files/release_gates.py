@@ -844,8 +844,13 @@ def release_gate(board, cfg=None):
             # 45 of 52 signed finals with fallthrough markets.
             # Every shipped selection must be the exact market,
             # specifier and outcome Arbiter signed. A selection
-            # with no signed final, or a no bet carrying one, is
-            # downstream meddling and withholds by name.
+            # with no signed final is downstream meddling and
+            # withholds by name. A no bet with empty market
+            # fields may carry the final for the record and for
+            # scoring only, which is the shape the producer
+            # writes for an excluded fixture. A no bet that
+            # still carries market fields beside the final is
+            # a stripped pick and withholds by name.
             for card in cards:
                 arbiter = card.get("arbiter")
                 if not isinstance(arbiter, dict) \
@@ -877,10 +882,12 @@ def release_gate(board, cfg=None):
                            final.get("specifier"),
                            final.get("outcome")))
                 elif not is_selection and isinstance(final, dict) \
-                        and final.get("market"):
+                        and final.get("market") and (
+                        card.get("market") or card.get("outcome")):
                     checks["arbiter_promotion"].append(
-                        "%s is no bet but carries a signed Arbiter "
-                        "final; a downstream stage stripped the pick"
+                        "%s is no bet but carries market fields "
+                        "beside a signed Arbiter final; a "
+                        "downstream stage stripped the pick"
                         % card.get("eventId"))
     # Board completeness (21 Dec 2026): twenty nine fixtures were
     # still to kick off and only four unique fixtures reached the
