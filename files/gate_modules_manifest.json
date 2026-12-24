@@ -37,6 +37,7 @@
     "board_gate.py",
     "story_gate.py",
     "coherence_gate.py",
+    "closeout_log_check.py",
     "data_honesty.py",
     "data_consumption_census.py",
     "gate_shadow.py",
