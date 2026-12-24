@@ -1193,6 +1193,7 @@
  ],
  "top_scorers_season": [],
  "total": [
+  "arbiter_card.py",
   "arbiter_core.py",
   "board_presentation.py",
   "build_early_analysis.py",
