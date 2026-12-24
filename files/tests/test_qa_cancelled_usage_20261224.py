@@ -217,6 +217,27 @@ class CancelledUsageQaTest(unittest.TestCase):
         self.assertTrue(any("load link" in x
                             for x in result["failures"]))
 
+        # Renderer: a booked entry still holding the cancelled
+        # code never renders it; the cleaned map reissue shows.
+        slip = {"name": "3 odds", "category": "three_odds",
+                "hit_rate": 0.5, "legs": [{}],
+                "leg_summaries": ["A v B"],
+                "combined_odds": 3.0}
+        html = build_report.slip_table(
+            [slip], {"three_odds": "NEW999"}, display={},
+            booked_entries=[{"category": "three_odds",
+                             "code": "OLD123"}],
+            cancelled_codes={"OLD123"})
+        self.assertIn("shareCode=NEW999", html)
+        self.assertNotIn("shareCode=OLD123", html)
+        self.assertNotIn('data-copy="OLD123"', html)
+        # Bare list shape names its cancelled entry do not use.
+        line = build_report._cancelled_codes_line(
+            [{"category": "3 odds", "code": "OLD123",
+              "status": "cancelled"}])
+        self.assertIn("OLD123", line)
+        self.assertIn("do not use", line)
+
         # Identical reissue: same booked legs, new verified code. The
         # old code stays cancelled and do-not-use, and the new code is
         # named separately as the reissue, never as the old code back

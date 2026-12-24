@@ -247,6 +247,20 @@ def _cancelled_entries(codes_doc):
             for item in value:
                 walk(name, item, depth + 1)
 
+    if isinstance(codes_doc, list):
+        for entry in codes_doc:
+            if not isinstance(entry, dict):
+                continue
+            name = (entry.get("display_name")
+                    or entry.get("category") or "Cancelled slip")
+            walk(name, entry.get("cancelled_codes"))
+            walk(name, entry.get("superseded"))
+            walk(name, entry.get("superseded_entry"))
+            if entry.get("cancelled") or str(
+                    entry.get("status") or "").strip().lower() in (
+                    "cancelled", "canceled", "superseded"):
+                add(name, entry.get("code"),
+                    entry.get("legs") or entry.get("booked_legs"))
     if isinstance(codes_doc, dict):
         walk("Cancelled slip", codes_doc.get("cancelled_codes"))
         walk("Superseded slip", codes_doc.get("superseded_codes"))
@@ -2716,7 +2730,8 @@ def _joint_pct(value):
 
 
 def slip_table(slips, codes, display=None, booked_names=None,
-               verdicts=None, booked_entries=None):
+               verdicts=None, booked_entries=None,
+               cancelled_codes=None):
     # D-21: when the caller does not pass the config display map
     # (e.g. a direct call), load it here so the achieved-name ->
     # config-display -> internal resolution still works. Fail open:
@@ -2730,10 +2745,28 @@ def slip_table(slips, codes, display=None, booked_names=None,
     codes_missing = codes is None
     byid = {v.get("eventId"): v for v in verdicts or []
             if isinstance(v, dict)}
+    cancelled_upper = {str(code).strip().upper()
+                       for code in cancelled_codes or [] if code}
+    for entry in booked_entries or []:
+        if isinstance(entry, dict) and (
+                entry.get("cancelled") or str(
+                    entry.get("status") or "").strip().lower() in (
+                    "cancelled", "canceled", "superseded")):
+            for part in str(entry.get("code") or "").split(","):
+                if part.strip():
+                    cancelled_upper.add(part.strip().upper())
+
+    def live_code(value):
+        parts = [part.strip() for part in str(value or "").split(",")
+                 if part.strip()
+                 and part.strip().upper() not in cancelled_upper]
+        return ", ".join(parts)
+
     booked_by_category = {
         entry.get("category"): entry for entry in booked_entries or []
         if isinstance(entry, dict) and entry.get("category")
-        and entry.get("code") and not entry.get("cancelled")
+        and live_code(entry.get("code"))
+        and not entry.get("cancelled")
         and str(entry.get("status") or "").strip().lower() not in (
             "cancelled", "canceled", "superseded")}
     for i, s in enumerate(slips, 1):
@@ -2743,9 +2776,11 @@ def slip_table(slips, codes, display=None, booked_names=None,
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
             _booked_entry = booked_by_category.get(s.get("category")) or {}
-            code = (_booked_entry.get("code")
+            code = (live_code(_booked_entry.get("code"))
                     if s.get("category") != "singles_basket" else "")
-            code = code or _slip_code(codes, s, display) or codes.get(str(i)) or ""
+            code = code or live_code(
+                _slip_code(codes, s, display)) or live_code(
+                codes.get(str(i))) or ""
             if s.get("category") == "singles_basket":
                 _numbered = []
                 for _k in sorted(codes):
@@ -2759,7 +2794,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
                         if codes[_k] not in _numbered:
                             _numbered.append(codes[_k])
                 if _numbered:
-                    code = ", ".join(_numbered)
+                    code = live_code(", ".join(_numbered))
         hit = fmt_hitrate(s["hit_rate"])
         below = s["hit_rate"] is not None and s["hit_rate"] < 0.01 and len(s["legs"]) > 1
         # NE27: the code cell must never show a "not booked yet"
@@ -5575,6 +5610,8 @@ def main(argv=None):
             print("[build_report] evidence re-audit: %s"
                   % _reaudit_stats, file=sys.stderr)
     codes_raw = load("codes.json", None)
+    cancelled_upper = {code.upper() for _n, code, _l
+                       in _cancelled_entries(codes_raw)}
     codes = None
     booked_names = {}
     if isinstance(codes_raw, dict):
@@ -5601,8 +5638,6 @@ def main(argv=None):
         if isinstance(codes, dict):
             # A cancelled code is never rendered as a current slip
             # code, whatever map shape carried it.
-            cancelled_upper = {code.upper() for _n, code, _l
-                               in _cancelled_entries(codes_raw)}
             if cancelled_upper:
                 cleaned = {}
                 for key, value in codes.items():
@@ -5623,8 +5658,14 @@ def main(argv=None):
         # D-21: a bare-list codes.json keys by the booked display
         # name (achieved name when renamed); "category" is the
         # internal name — fall back to it for pre-D-21 files.
-        codes = {(c.get("display_name") or c.get("category")): c.get("code")
-                 for c in codes_raw if isinstance(c, dict)}
+        codes = {(c.get("display_name") or c.get("category")):
+                 c.get("code")
+                 for c in codes_raw if isinstance(c, dict)
+                 and not c.get("cancelled")
+                 and str(c.get("status") or "").strip().lower()
+                 not in ("cancelled", "canceled", "superseded")
+                 and str(c.get("code") or "").strip().upper()
+                 not in cancelled_upper}
     # D-21: the config display map, so the slip table can resolve a
     # slip's code across the three codes-map keyings (achieved name,
     # config display name, internal name) — see _slip_code(). Fail
@@ -5651,9 +5692,17 @@ def main(argv=None):
     # codes dict, and to a code-less note if neither has it.
     overnight_code = None
     early_codes = load("early_codes.json", None)
+    early_cancelled = cancelled_upper | {
+        code.upper() for _n, code, _l
+        in _cancelled_entries(early_codes)}
     if isinstance(early_codes, dict):
         for s in (early_codes.get("slips") or []):
-            if isinstance(s, dict) and s.get("category") == "Overnight":
+            if isinstance(s, dict) and s.get("category") == "Overnight" \
+                    and not s.get("cancelled") and str(
+                        s.get("status") or "").strip().lower() not in (
+                        "cancelled", "canceled", "superseded") \
+                    and str(s.get("code") or "").strip().upper() \
+                    not in early_cancelled:
                 overnight_code = s.get("code")
                 break
     if not overnight_code and isinstance(codes, dict):
@@ -5680,7 +5729,13 @@ def main(argv=None):
         ns_code = None
         if isinstance(early_codes, dict):
             for s in (early_codes.get("slips") or []):
-                if isinstance(s, dict) and s.get("category") == "NONSENIOR":
+                if isinstance(s, dict) and s.get("category") == "NONSENIOR" \
+                        and not s.get("cancelled") and str(
+                            s.get("status") or "").strip().lower() \
+                        not in ("cancelled", "canceled",
+                                "superseded") \
+                        and str(s.get("code") or "").strip().upper() \
+                        not in early_cancelled:
                     ns_code = s.get("code")
                     break
         if not ns_code and isinstance(codes, dict):
@@ -6115,7 +6170,7 @@ load link. Empty and short slips keep their plain reason on the card.</p>
 <p class="lede">{esc(_support_composition_line(slips))}</p>
 <p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
 {("<p class=\"lede\"><b>" + esc(_cancelled_codes_line(codes_raw)) + "</b></p>") if _cancelled_codes_line(codes_raw) else ""}
-{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else None))}
+{slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
 </section>
 
 <section id="fixtures"><h2>Fixtures, {len(verdicts_sorted)} in kickoff order</h2>
