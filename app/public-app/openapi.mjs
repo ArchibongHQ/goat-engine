@@ -127,7 +127,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['GET', '/api/trial', 'user', 'Free Trial status'],
   ['POST', '/api/trial/start', 'user', 'Start the Free Trial: Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.'],
   ['GET', '/api/referral', 'user', 'Own referral state'],
-  ['POST', '/api/referral/claim', 'user', 'Claim a referral code'],
+  ['POST', '/api/referral/claim', 'user', 'Record a pending referral claim before a first paid pass; claim alone grants no days'],
   ['GET', '/api/founding', 'user', 'Founding member state'],
   ['POST', '/api/billing/cancel', 'user', 'Cancel request opens a support thread with structured reason, no self-serve cancel (C-20)'],
   ['POST', '/api/billing/credit-claim', 'user', 'Credit claim thread by receipt reference and reason, deduped, entitlement untouched (C-20)'],

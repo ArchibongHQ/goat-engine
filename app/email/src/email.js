@@ -54,7 +54,7 @@ export const TEMPLATES = Object.freeze({
   }),
   referral_credit: ({ days } = {}) => ({
     subject: 'Referral days added to your Defter account',
-    text: `${days || 3} referral days were added to your account. Give 3 days, get 3 days, available for up to 10 friends per account. Referral credit is access time only, never cash.${FOOT}`,
+    text: `${days || 3} referral days were added to your account because a first paid pass started. Give 3 days, get 3 days: a claim stays pending for 30 days and grants nothing by itself, then both sides receive 3 days when the invited friend starts a first paid pass within 30 days. Referral credit is available for up to 10 friends per account. It is access time only, never cash. If that first paid pass is refunded or disputed, the referral days from it are removed.${FOOT}`,
   }),
   self_exclusion_confirmed: ({ until } = {}) => ({
     subject: 'Your Defter self-exclusion is set',

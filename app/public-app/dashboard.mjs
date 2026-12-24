@@ -133,7 +133,20 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
           strategyBuilds: (db.data.researchLedger || []).filter((r) => r.userId === userId),
           usage: (db.data.usage || []).filter((x) => x.userId === userId),
         researchLedger: (db.data.researchLedger || []).filter((x) => x.userId === userId),
-          audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
+          audit: db.data.audit
+            .filter((a) => a.detail && (a.detail.userId === userId
+              || a.detail.referrerId === userId))
+            .map((a) => {
+              const detail = { ...a.detail };
+              for (const key of ['userId', 'refereeId', 'referrerId']) {
+                if (detail[key] && detail[key] !== userId) delete detail[key];
+              }
+              delete detail.idempotencyKey;
+              if (a.detail.referrerId === userId && a.detail.userId !== userId) {
+                delete detail.paidReference;
+              }
+              return { ...a, detail };
+            }),
         },
         telegram,
         chatHistory: (db.data.chatJobs || []).filter((j) => j.userId === userId).slice(-20).map((j) => ({ jobId: j.id, channel: j.channel, message: j.message, status: j.status, reply: j.reply, at: new Date(j.enqueuedAt).toISOString() })),
@@ -264,13 +277,31 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
         trials: (db.data.trials || []).filter((x) => x.userId === userId),
         founding: (db.data.founding || []).filter((x) => x.userId === userId),
         referrals: (db.data.referrals || []).filter((x) => x.userId === userId)
-          .map(({ claimedBy, ...rest }) => ({ ...rest, joined: (claimedBy || []).length })),
+          .map(({ claimedBy, pendingBy, claimLog, claimedReferrerId,
+            rewardedReferrerId, rewardedPaidReference, rewardedIdempotencyKey,
+            ...rest }) => ({
+            ...rest, joined: (claimedBy || []).length,
+            pending: (pendingBy || []).length,
+          })),
         loyaltyEntries: stores.loyalty ? stores.loyalty.entries().filter((e) => e.userId === userId) : [],
         challengeEntries: (db.data.challengeEntries || []).filter((x) => x.userId === userId),
         apiKeys: stores.apiKeys ? stores.apiKeys.list(userId) : [],
         pushSubscriptions: stores.pushStore ? stores.pushStore.list(userId) : [],
         dsrRequests: (db.data.dsrRequests || []).filter((x) => x.userId === userId),
-        audit: db.data.audit.filter((a) => a.detail && a.detail.userId === userId),
+        audit: db.data.audit
+          .filter((a) => a.detail && (a.detail.userId === userId
+            || a.detail.referrerId === userId))
+          .map((a) => {
+            const detail = { ...a.detail };
+            for (const key of ['userId', 'refereeId', 'referrerId']) {
+              if (detail[key] && detail[key] !== userId) delete detail[key];
+            }
+            delete detail.idempotencyKey;
+            if (a.detail.referrerId === userId && a.detail.userId !== userId) {
+              delete detail.paidReference;
+            }
+            return { ...a, detail };
+          }),
       };
     },
     // Q51 settings surface: conversation export and delete, separate
@@ -311,8 +342,21 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       // fixes the delete crash for excluded Clerk-shaped accounts.
       const trialUsed = (db.data.trials || []).some((x) => x.userId === userId)
         || Boolean(user.trialUsedBeforeDeletion);
+      const ownReferral = (db.data.referrals || []).find((row) => row.userId === userId);
+      const referralClaimUsed = ownReferral?.claimStatus === 'rewarded'
+        || Boolean(ownReferral?.claimedCode && !ownReferral?.claimStatus)
+        || Boolean(user.referralClaimUsedBeforeDeletion);
+      const referralRewardedCount = (ownReferral?.claimedBy || []).length
+        + (user.referralRewardedBeforeDeletion || 0);
+      const referralRewardedAt = [...new Set([
+        ...(user.referralRewardedAtBeforeDeletion || []),
+        ...(ownReferral?.claimLog || []).map((entry) => entry.at),
+      ])].sort((a, b) => a - b).slice(-3);
+      const ownFounding = (db.data.founding || []).find((row) => row.userId === userId);
+      const foundingSeq = ownFounding?.seq || user.foundingSeqBeforeDeletion || null;
       const at = new Date(t).toISOString();
-      const flags = { trialUsed, excluded: Boolean(user.excluded) };
+      const flags = { trialUsed, excluded: Boolean(user.excluded),
+        referralClaimUsed, referralRewardedCount, referralRewardedAt, foundingSeq };
       recordTombstone(db, 'email', user.email, flags, at);
       recordTombstone(db, 'clerk', user.clerkId, flags, at);
       recordTombstone(db, 'telegram', user.telegramId, flags, at);
@@ -326,7 +370,9 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.users = db.data.users.filter((u) => u.id !== userId);
       db.data.sessions = db.data.sessions.filter((x) => x.userId !== userId);
       db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
-      db.data.checkouts = db.data.checkouts.filter((c) => c.userId !== userId);
+      const checkoutAnonymisedId = `deleted-${createHash('sha256').update(userId).digest('hex').slice(0, 16)}`;
+      db.data.checkouts = db.data.checkouts.map((c) => c.userId !== userId ? c
+        : { ...c, userId: checkoutAnonymisedId });
       db.data.usage = (db.data.usage || []).filter((x) => x.userId !== userId);
       db.data.historyEvents = (db.data.historyEvents || []).filter((x) => x.userId !== userId);
       db.data.researchLedger = (db.data.researchLedger || []).filter((x) => x.userId !== userId);
@@ -335,10 +381,68 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.bankrollEntries = (db.data.bankrollEntries || []).filter((e) => e.userId !== userId);
       db.data.trackingWatches = (db.data.trackingWatches || []).filter((x) => x.userId !== userId);
       db.data.trials = (db.data.trials || []).filter((x) => x.userId !== userId);
-      db.data.founding = (db.data.founding || []).filter((x) => x.userId !== userId);
-      db.data.referrals = (db.data.referrals || []).filter((x) => x.userId !== userId);
-      for (const row of db.data.referrals)
-        row.claimedBy = (row.claimedBy || []).filter((id) => id !== userId);
+      const anonymisedId = `deleted-${createHash('sha256').update(userId).digest('hex').slice(0, 16)}`;
+      for (const row of db.data.founding || []) {
+        if (row.userId === userId) row.userId = anonymisedId;
+      }
+      for (const row of db.data.referrals || []) {
+        if (row.userId === userId) {
+          row.userId = anonymisedId;
+          row.code = `DELETED-${createHash('sha256').update(row.code || userId).digest('hex').slice(0, 10).toUpperCase()}`;
+          // Living friend identity stays in this retained accounting
+          // row only, so a later refund can remove that friend's
+          // referral days and a deferred earned reward can still land.
+          // The deleted referrer cannot read this row through export.
+          row.claimLog = (row.claimLog || []).map((entry) => ({
+            ...entry,
+            idempotencyKey: entry.idempotencyKey
+              ? createHash('sha256').update(entry.idempotencyKey).digest('hex')
+              : entry.idempotencyKey,
+          }));
+          row.claimedCode = null;
+          row.claimedReferrerId = null;
+          row.claimedAt = null;
+          row.claimExpiresAt = null;
+          row.claimStatus = null;
+          row.rewardedReferrerId = null;
+          row.rewardedPaidReference = null;
+          if (row.rewardedIdempotencyKey) {
+            row.rewardedIdempotencyKey = createHash('sha256')
+              .update(row.rewardedIdempotencyKey).digest('hex');
+          }
+          continue;
+        }
+        row.claimedBy = (row.claimedBy || [])
+          .map((id) => (id === userId ? anonymisedId : id));
+        row.pendingBy = (row.pendingBy || []).filter((entry) => entry.userId !== userId);
+        row.claimLog = (row.claimLog || []).map((entry) => entry.userId !== userId
+          ? entry
+          : { ...entry, userId: anonymisedId,
+              idempotencyKey: entry.idempotencyKey
+                ? createHash('sha256').update(entry.idempotencyKey).digest('hex')
+                : entry.idempotencyKey });
+        if (row.claimedReferrerId === userId) row.claimedReferrerId = null;
+        if (row.rewardedReferrerId === userId) row.rewardedReferrerId = null;
+      }
+      for (const row of db.data.referrals || []) {
+        row.pendingBy = (row.pendingBy || []).map((entry) => (
+          entry.idempotencyKey && String(entry.idempotencyKey).includes(userId)
+            ? { ...entry, idempotencyKey: createHash('sha256')
+                .update(entry.idempotencyKey).digest('hex') }
+            : entry));
+        row.claimLog = (row.claimLog || []).map((entry) => (
+          entry.idempotencyKey && String(entry.idempotencyKey).includes(userId)
+            ? { ...entry, idempotencyKey: createHash('sha256')
+                .update(entry.idempotencyKey).digest('hex') }
+            : entry));
+        if (row.rewardedIdempotencyKey
+          && String(row.rewardedIdempotencyKey).includes(userId)) {
+          row.rewardedIdempotencyKey = createHash('sha256')
+            .update(row.rewardedIdempotencyKey).digest('hex');
+        }
+        if (row.claimedReferrerId === userId) row.claimedReferrerId = null;
+        if (row.rewardedReferrerId === userId) row.rewardedReferrerId = null;
+      }
       // Code Hub: own entries go, own reports come off other rows
       // with counts kept honest. Purge remembers ids so the disk
       // merge cannot resurrect them (B46).
@@ -374,7 +478,16 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
       db.data.telegramLinkAttempts = (db.data.telegramLinkAttempts || [])
         .filter((a) => a.telegramUserId !== String(user.telegramId));
       // Audit survives anonymised: action and time stay, identity goes.
-      for (const row of db.data.audit) if (row.detail?.userId === userId) row.detail = {};
+      for (const row of db.data.audit) {
+        if (!row.detail) continue;
+        if (row.detail.userId === userId) { row.detail = {}; continue; }
+        for (const [key, value] of Object.entries(row.detail)) {
+          if (value === userId) delete row.detail[key];
+          else if (key === 'idempotencyKey' && String(value).includes(userId)) {
+            row.detail[key] = `deleted-${createHash('sha256').update(String(value)).digest('hex').slice(0, 24)}`;
+          }
+        }
+      }
       db.audit('dashboard.account_deleted', {}, t);
       db.save();
       // Deletion receipt: what went, what is retained and why, and
@@ -393,6 +506,8 @@ export function createDashboard({ db, payments, now = () => Date.now(), boardFor
             reason: 'Money records for reconciliation and dispute handling. Final retention period sits in the legal record.' },
           { recordClass: 'anonymised audit actions',
             reason: 'Action and time stay for integrity; identity is removed.' },
+          { recordClass: 'anonymised referral accounting and founding cohort count',
+            reason: 'Reward counts, reward times and paid references stay without plain identity so deletion cannot reset referral caps, founding cohort size or refund clawback.' },
         ],
         billing: billingErase,
         providerSteps: [

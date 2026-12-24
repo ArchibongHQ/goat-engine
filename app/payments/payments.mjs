@@ -382,7 +382,7 @@ export function createPayments({
     return { status: 'success', amountMinor: checkout?.amountMinor, currency: 'NGN', mode: 'mock' };
   }
 
-  function settleSuccess(checkout, { amountMinor, currency, source }) {
+  function settleSuccess(checkout, { amountMinor, currency, source, paidAtMs = null }) {
     if (checkout.status === 'paid') return { ok: true, deduped: true, entitlementGranted: false };
     if (checkout.status === 'refunded' || checkout.status === 'disputed') {
       // A refunded or disputed checkout is terminal. A later success
@@ -413,7 +413,8 @@ export function createPayments({
     }
     checkout.status = 'paid';
     checkout.paidMinor = totalMinor;
-    checkout.paidAtMs = now();
+    checkout.paidAtMs = Number.isFinite(paidAtMs) && paidAtMs <= now() + 5 * 60e3
+      ? paidAtMs : now();
     const entitlement = grantPass({
       userId: checkout.userId, tier: checkout.tier, days: checkout.days,
       reference: checkout.reference, source, amountMinor: checkout.amountMinor,
@@ -473,7 +474,8 @@ export function createPayments({
       break;
     }
     audit(checkout.userId, action, { reference, quotaReversed: revoked, clawedBackMs });
-    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed' };
+    return { ok: true, revoked, clawedBackMs, frozen: action === 'payment.disputed',
+      reference, userId: checkout.userId, action };
   }
 
   const api = {
@@ -628,7 +630,8 @@ export function createPayments({
         audit(checkout.userId, 'payment.amount_mismatch', { reference });
         return { ok: false, reason: 'amount_or_currency_mismatch', entitlementGranted: false };
       }
-      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook' });
+      return settleSuccess(checkout, { amountMinor, currency: data.currency || 'NGN', source: 'webhook',
+        paidAtMs: Date.parse(data.paid_at || data.transaction_date || data.created_at || '') || null });
     },
 
     // Q23: pending checkouts older than 10 minutes are verified with
@@ -651,7 +654,7 @@ export function createPayments({
           const r = commitSync(() => {
             const fresh = checkouts.get(reference);
             return fresh
-              ? settleSuccess(fresh, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller' })
+              ? settleSuccess(fresh, { amountMinor: v.amountMinor, currency: v.currency || 'NGN', source: 'poller', paidAtMs: v.paidAtMs || v.paidAt || null })
               : { entitlementGranted: false };
           });
           if (r.entitlementGranted) granted += 1; else mismatched += 1;
@@ -699,6 +702,70 @@ export function createPayments({
       used[kind] += 1;
       usage.set(key, used);
       return { ok: true, snapshot: snapshot(userId) };
+    },
+
+    // Referral settlement extends the billed pass in place. The
+    // reference is the contribution key, so a replayed settlement
+    // cannot add the same access days twice. No active billed pass
+    // returns a plain refusal and the caller may use its local pass.
+    extendPassDays({ userId, days, reference, source = 'referral' } = {}) {
+      if (!userId || !Number.isInteger(days) || days < 1 || days > 31 || !reference) {
+        return { ok: false, reason: 'extension_days_1_to_31_and_reference_required' };
+      }
+      const entitlement = activeEntitlement(userId);
+      if (!entitlement) return { ok: false, reason: 'no_active_billed_pass' };
+      entitlement.contributions = entitlement.contributions
+        || [{ reference: entitlement.reference, ms: entitlement.expiresAtMs - entitlement.startsAtMs }];
+      if (entitlement.contributions.some((entry) => entry.reference === reference)) {
+        return { ok: true, tier: entitlement.tier, expiresAt: entitlement.expiresAtMs,
+          extended: true, deduped: true };
+      }
+      entitlement.expiresAtMs += days * DAY_MS;
+      entitlement.contributions.push({ reference, ms: days * DAY_MS });
+      if (entitlement.queued) shiftChain(entitlement.queued, days * DAY_MS);
+      audit(userId, 'entitlement.extended', { days, reference, source });
+      return { ok: true, tier: entitlement.tier, expiresAt: entitlement.expiresAtMs,
+        extended: true, deduped: false };
+    },
+
+    revokeExtension({ userId, reference } = {}) {
+      if (!userId || !reference) return { ok: false, reason: 'user_and_reference_required' };
+      let pass = entitlements.get(userId);
+      let parent = null;
+      while (pass) {
+        const slice = (pass.contributions || []).find((entry) => entry.reference === reference);
+        if (slice) {
+          pass.contributions = pass.contributions.filter((entry) => entry.reference !== reference);
+          pass.expiresAtMs -= slice.ms;
+          if (pass.queued) shiftChain(pass.queued, -slice.ms);
+          if (!parent && pass.expiresAtMs <= now()) {
+            pass.revoked = true;
+            promoteQueued(userId, pass, now());
+          }
+          audit(userId, 'entitlement.extension_revoked', { reference, ms: slice.ms });
+          return { ok: true, revoked: true, clawedBackMs: slice.ms,
+            expiresAt: pass.expiresAtMs };
+        }
+        parent = pass;
+        pass = pass.queued;
+      }
+      return { ok: true, revoked: false, deduped: true, clawedBackMs: 0 };
+    },
+
+    hasPaidPassHistory(userId) {
+      return [...checkouts.values()].some((checkout) => checkout.userId === userId
+        && ['paid', 'refunded', 'disputed'].includes(checkout.status));
+    },
+
+    paidPassEvidence(userId) {
+      const rows = [...checkouts.values()]
+        .filter((checkout) => checkout.userId === userId
+          && ['paid', 'refunded', 'disputed'].includes(checkout.status))
+        .map((checkout) => ({ reference: checkout.reference,
+          status: checkout.status, paidAt: checkout.paidAtMs || checkout.createdAtMs,
+          tier: checkout.tier, days: checkout.days }))
+        .sort((a, b) => a.paidAt - b.paidAt);
+      return rows[0] || null;
     },
 
     // Q15: a missed board credits every active pass one day, once
@@ -908,10 +975,11 @@ export function createPayments({
         return fn(...args);
       };
     };
-    for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'issueConfirmCard',
-      'redeemConfirmCard', 'adminGrant', 'adminRefund', 'eraseUser']) wrapSync(n, true);
+    for (const n of ['handleWebhook', 'consume', 'creditMissedBoard', 'extendPassDays', 'revokeExtension',
+      'issueConfirmCard', 'redeemConfirmCard', 'adminGrant', 'adminRefund',
+      'eraseUser']) wrapSync(n, true);
     for (const n of ['snapshot', 'subscriptionScreen']) wrapSync(n, false, true);
-    for (const n of ['mismatchQueue', 'reconciliationReport',
+    for (const n of ['mismatchQueue', 'reconciliationReport', 'hasPaidPassHistory', 'paidPassEvidence',
       'pendingPaymentScreen', 'billingAudit', 'exportFor']) wrapSync(n, false);
     wrapAsync('startCheckout');
     wrapAsync('pollPending');

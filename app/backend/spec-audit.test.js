@@ -13,8 +13,10 @@ test('PRD: JJC gets 1 conversion taste, quotas published', () => {
   assert.equal(getTierPolicy('free-trial').quotas.queriesPerDay, 0);
 });
 test('Loyalty plan: earn actions and redeem catalogue match spec', () => {
-  for (const a of ['daily_checkin','read_board','read_rationale','challenge_submission','code_hub_share','chat_analyse','chat_convert','chat_book','referral','on_time_renewal','set_responsible_limits'])
+  for (const a of ['daily_checkin','read_board','read_rationale','challenge_submission','code_hub_share','chat_analyse','chat_convert','chat_book','on_time_renewal','set_responsible_limits'])
     assert.ok(EARN_RULES[a], a);
+  assert.equal(EARN_RULES.referral, undefined,
+    'referral reward is access days after a first paid pass, never self-reported points');
   assert.equal(EARN_RULES.complete_lesson, undefined);
   const ids = REDEEM_CATALOGUE.map(x=>x.id);
   for (const id of ['jjc_day','obong_owo_day','odogwu_day','renewal_discount','chat_priority_pass','extra_challenge_entry','merch','founder_meeting_draw'])
