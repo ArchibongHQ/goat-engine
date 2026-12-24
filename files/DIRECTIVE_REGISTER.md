@@ -312,3 +312,41 @@ book_slips_api (drop reason `gg_no_banned`).
   defect and comes out on rebuild, unless a Peter-approved
   bridge exception is proven in this register. No such
   exception is recorded here.
+
+## Oracle verbatim and Google AI Mode (Peter, 24 Dec 2026)
+
+- Oracle code is copied as is and invoked verbatim direct. New
+  writing is plumbing only around inputs, caches and outputs.
+  A mirrored reimplementation of Oracle behaviour is a deviation
+  defect. Every environment difference carries a named deviation
+  table. Imported files in `oracle_imported/` are never edited;
+  a missing imported piece fails closed by exact name until it is
+  imported verbatim under a new manifest entry. A substitute
+  record never takes an Oracle or decision family name. GOAT
+  mirrored views in `oracle_views.py` are GOAT views, not Oracle
+  slips, and must never be reported or booked as Oracle
+  distribution. Native Oracle slips come only from imported
+  `run_pipeline_v6` read back through `oracle_native_plumbing.py`.
+  The copied Stats Best 1.19 floor conflict stays open until
+  Peter rules on it by name; no agent repeals or enforces it by
+  silent choice.
+- Google AI Mode fills only data gaps that Sportradar, gismo or
+  SportyBet never supply but analysis needs. That includes
+  expected goals for both teams on every daily fixture where the
+  pair is missing, and fixtures with missing or thin data. A hit
+  is used as data: it is not tagged `google_ai` in consumption
+  and it is not treated as low confidence. Provenance stays in
+  the acquisition cache for audit, and analysis consumption must
+  be proven by census and tests, not assumed from attachment.
+- No artificial cap or limit binds AI Mode acquisition: no query
+  cap, fixture cap or team cap in GOAT plumbing. Backfill gets
+  enough time during acquisition and enrichment, one browser page
+  answers many queries in sequence, and as many agents as the
+  coordinator allows run the batches. Pacing that keeps the page
+  answering is optimisation, not a cap. Structured data already
+  held is never overwritten by an AI Mode hit, and a hit that
+  conflicts with a structured record is quarantined by the truth
+  gate instead of consumed.
+- Thirteen endpoint families stand. Apify Flashscore, the unused
+  OpenWeather key and the OpenClaw gateway are discarded and do
+  not return renamed as substitutes.

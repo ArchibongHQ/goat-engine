@@ -526,13 +526,32 @@ def derive_oracle_xg(event):
     away = _d(fotmob.get("xg_away"))
     pair = {}
     for side, row in (("home", home), ("away", away)):
+        # Per game shape first: xgf, xga, n, src, the native pair
+        # Oracle reads. Acquisition shape second: season totals
+        # xg and xg_conceded over played matches, converted to per
+        # game rates here. The old join looked only for the per
+        # game keys, so every acquired FotMob pair read as missing
+        # and season totals would have entered as per game rates
+        # if they had matched. Sample count and source travel with
+        # the pair either way, and no pair is manufactured.
         xgf = _f(row.get("xgf") or row.get("xg_for")
                  or row.get("expected_goals_for"))
         xga = _f(row.get("xga") or row.get("xg_against")
                  or row.get("expected_goals_against"))
+        sample = _f(row.get("n") or row.get("played")
+                    or row.get("matches"))
+        if xgf is None or xga is None:
+            total_for = _f(row.get("xg"))
+            total_against = _f(row.get("xg_conceded"))
+            if (total_for is not None and total_against is not None
+                    and sample and sample > 0):
+                xgf = total_for / sample
+                xga = total_against / sample
         if xgf is not None and xga is not None:
-            pair[side] = {"xgf": xgf, "xga": xga, "src": "fotmob",
-                          "n": int(_f(row.get("n")) or 0)}
+            pair[side] = {
+                "xgf": xgf, "xga": xga,
+                "src": row.get("src") or row.get("source") or "fotmob",
+                "n": int(sample or 0)}
     if len(pair) == 2:
         return pair, []
     return None, ["Oracle expected goals pair is missing because "

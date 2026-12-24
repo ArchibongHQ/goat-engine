@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 import arbiter_card
 import oracle_adapter
 import oracle_bucket_stats
+import oracle_native_plumbing
 from market_manifest import canonical_specifier
 from market_register import (classify_market, display_market_name,
                              effective_market_name)
@@ -435,24 +436,21 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
              ("oracle_stats", oracle_stats),
              ("verdict", verdict)],
             supplied)
-        oracle_native = event.get("oracle_event")
-        if not isinstance(oracle_native, dict):
-            odds_block = event.get("odds")
-            if isinstance(odds_block, dict) and odds_block.get(
-                    "allMarkets"):
-                oracle_native = {
-                    "eventId": event_id, "home": home, "away": away,
-                    "league": str(event.get("league")
-                                  or event.get("competition") or ""),
-                    "kickoff_utc": event.get("kickoff_utc") or kickoff,
-                    "odds": {"allMarkets": odds_block["allMarkets"]},
-                    "stats": oracle_stats,
-                    "statscoverage": event.get("statscoverage") or {},
-                }
-                if oracle_xg:
-                    oracle_native["xg"] = oracle_xg
-            else:
-                oracle_native = None
+        # Native event carried unchanged through plumbing: weather,
+        # referee, liveInjuries, expected goals, football-data row
+        # and allMarkets with no truncation. The old path required
+        # odds.allMarkets, dropped every other native block, and
+        # then cut lists at 200 and strings at 1000, so Oracle read
+        # a starved event and the board called it Oracle disagreeing.
+        oracle_native, oracle_native_proof = \
+            oracle_native_plumbing.carry_native_event(
+                event, oracle_stats=oracle_stats,
+                oracle_xg=oracle_xg)
+        if not (oracle_native.get("odds") or {}).get("allMarkets"):
+            oracle_missing.append(
+                "Oracle allMarkets are missing because the acquired "
+                "event carries no odds.allMarkets or odds.markets "
+                "list for this fixture.")
         # Odds provenance travels with the frozen fixture so the
         # Arbiter final can name where its odds came from. The
         # event odds block is acquisition truth. The verdict row
@@ -481,16 +479,20 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             "league": str(event.get("league")
                           or event.get("competition") or "")[:160],
             "raw_markets": markets, "invalid_markets": invalid,
-            "oracle_native_event": _strip_secrets(oracle_native)
+            "oracle_native_event": oracle_native
             if oracle_native else None,
-            "oracle_stats": _strip_secrets(oracle_stats)
-            if oracle_stats else None,
+            "oracle_native_proof": oracle_native_proof,
+            "oracle_stats": oracle_native_plumbing.strip_secret_keys(
+                oracle_stats) if oracle_stats else None,
             "oracle_stats_sources": oracle_sources,
             "oracle_missing_features": oracle_missing,
-            "oracle_fd_row": _strip_secrets(event.get("oracle_fd_row"))
-            if isinstance(event.get("oracle_fd_row"), dict) else None,
-            "oracle_xg": _strip_secrets(oracle_xg)
-            if oracle_xg else None,
+            "oracle_fd_row":
+                oracle_native_plumbing.strip_secret_keys(
+                    event.get("oracle_fd_row"))
+                if isinstance(event.get("oracle_fd_row"), dict)
+                else None,
+            "oracle_xg": oracle_native_plumbing.strip_secret_keys(
+                oracle_xg) if oracle_xg else None,
             "stats": stats, "statscoverage": statscoverage,
             "restored_endpoint_context": _strip_secrets(
                 event.get("restored_endpoint_context"))
@@ -511,6 +513,8 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
     packet["producer_meta"] = {
         "fixtures": len(fixtures), "skipped_event_ids": skipped,
         "must_pick_one": True, "reject_both_allowed": False,
+        "oracle_native_block_census":
+            oracle_native_plumbing.native_block_census(fixtures),
     }
     return packet
 
