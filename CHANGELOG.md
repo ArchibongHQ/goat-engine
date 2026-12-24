@@ -39,6 +39,26 @@ Commits and prints a dry run. It never tags or publishes by itself.
   same shapes the same way. No banned shape became lawful
   and no selection or slip rule changed.
 
+- Consumption ledger freshness fix, 24 Dec 2026, branch
+  fix/ledger-fresh-20261224. The committed ledger in
+  files/consumption_ledger.json no longer matched the ledger
+  built from the current files, so the freshness test failed.
+  The cause was the Arbiter banned direction merge, which
+  added a check for the word total in files/arbiter_card.py.
+  The ledger counts that word as a reader of the enrichment
+  key named total. The ledger was regenerated with the
+  existing generator, write_broad_ledger in
+  files/consumption_ledger.py, with no hand written values.
+  One line changed: arbiter_card.py joined the reader list
+  for total, taking that list from eleven readers to twelve.
+  No key was added or removed, and the counts stayed at
+  298 keys, with 103 decision, 185 display only and
+  10 shadow candidate keys and no dead keys. Running the
+  generator a second time changed nothing. The freshness
+  test must be checked again after the other two fix
+  branches merge, because their code changes may move the
+  ledger again, and it should be regenerated last if so.
+
 - Arbiter banned direction and booking identity fix, 24 Dec
   2026, branch fix/arbiter-banned-identity-20261224. The
   24 Dec main board withheld because Dodoma FC v Young
