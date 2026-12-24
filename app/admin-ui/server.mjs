@@ -27,11 +27,12 @@ import { dirname, join } from 'node:path';
 import { createHmac, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  createMemoryAuditStore, createFileAuditStore, AuditStoreCorruptError,
+  createMemoryAuditStore, createFileAuditStore, createSnapshotAuditStore,
+  AuditStoreCorruptError,
 } from './audit-store.mjs';
 import { buildCatalogue } from '../beta-ops/src/catalogue.mjs';
 import { defaultDailyRunsDir, loadBoardRunHistory } from './board-runs.mjs';
-import { loadAccountRecords } from './account-records.mjs';
+import { loadAccountRecords, loadAccountRecordsFromState } from './account-records.mjs';
 import { loadControlsFile, saveControlsFile } from './controls-store.mjs';
 import { CHAT_ROUTES, TOKEN_PASS_TIERS, createTrinityDashboard } from './trinity-dashboard.mjs';
 import {
@@ -479,7 +480,7 @@ const QUEUE_LISTS = ['challengeQueue', 'prizes', 'codeHubQueue', 'supportQueue',
 // happened and a silent revert would contradict that record.
 const LOCAL_ACCOUNT_LISTS = ['users', 'entitlements', 'payments'];
 
-export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null } = {}) {
+export function createApp({ now = () => new Date(), seed = {}, env = process.env, auditStore, boardRunsLoader = null, adminStorage = null } = {}) {
   const state = createState(seed);
   // Deployed mode (W0-05): staging or production in any mode slot.
   // Placeholder accounts, the shared local password and the first
@@ -489,14 +490,86 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const deployed = ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT']
     .some((slot) => ['production', 'prod', 'staging', 'stage', 'preview']
       .includes(String(env[slot] ?? '').trim().toLowerCase()));
+  // Neon storage holds real subscriber data, so Neon mode alone
+  // triggers the protected credential, setup, second factor and
+  // split path rules even if an operator misses every deployed flag.
+  const protectedMode = deployed || adminStorage?.mode === 'neon';
+  // Administrator storage seam. Staging and production require the
+  // Neon snapshot loaded by the composition root. Local development
+  // storage is allowed only outside deployed mode and keeps its local
+  // label in health. Named local paths beside injected storage would
+  // split audit, controls, records or joins away from the snapshot,
+  // so they refuse instead of silently winning.
+  if (deployed && adminStorage?.mode !== 'neon') {
+    throw new Error('admin_storage_neon_required_in_deployed_mode: staging and production administrator audit and joins must load through Neon subscriber storage');
+  }
+  if (adminStorage) {
+    if (!['neon', 'local-development-file', 'local-development-memory'].includes(adminStorage.mode)
+      || typeof adminStorage.commit !== 'function'
+      || !Number.isInteger(adminStorage.version) || adminStorage.version < 0
+      || !adminStorage.state || typeof adminStorage.state !== 'object') {
+      throw new Error('admin_storage_invalid: injected administrator storage needs mode, version, state and commit');
+    }
+    const splitPath = ['GOAT_LOCAL_DB', 'GOAT_PAYMENTS_STORE_PATH',
+      'ADMIN_AUDIT_LOG_PATH', 'ADMIN_CONTROLS_PATH', 'ADMIN_RECORDS_PATH',
+      ...(adminStorage.mode === 'neon' ? [
+        'GOAT_ADMIN_STATE_DIR', 'ADMIN_ACCESS_PATH',
+        'ADMIN_AGENT_REPAIR_PATH', 'ADMIN_INCIDENT_QUEUE_PATH',
+        'ADMIN_AUTONOMOUS_OPS_PATH', 'ADMIN_PAPERCLIP_MAPPINGS_PATH',
+        'ADMIN_UI_LOCAL_PASSWORD_HASH_FILE',
+      ] : [])]
+      .find((name) => env[name]);
+    if (splitPath) {
+      throw new Error(`admin_storage_local_path_forbidden_with_snapshot: remove ${splitPath} when administrator snapshot storage is selected`);
+    }
+    if (auditStore) {
+      throw new Error('admin_storage_audit_store_conflict: audit must come from the injected snapshot');
+    }
+  }
+  let storageVersion = adminStorage?.version ?? null;
+  let storageDirty = false;
+  let storageError = null;
+  let storageCommitPromise = null;
+  const joinedLocalDb = adminStorage
+    ? structuredClone(adminStorage.state.localDb || {}) : null;
+  let joinedPaymentsState = adminStorage
+    ? structuredClone(adminStorage.state.paymentsState || null) : null;
+  const initialAdminState = adminStorage
+    ? structuredClone(adminStorage.state.adminState || {
+      adminAudit: [], adminRecords: null, adminControls: null,
+    }) : null;
+  const markStorageDirty = () => { if (adminStorage) storageDirty = true; };
+  const initialCutoverCounts = adminStorage ? Object.freeze({
+    adminAudit: Array.isArray(initialAdminState.adminAudit)
+      ? initialAdminState.adminAudit.length : null,
+    supportThreads: Array.isArray(joinedLocalDb.supportThreads)
+      ? joinedLocalDb.supportThreads.length : 0,
+    challengeEntries: Array.isArray(joinedLocalDb.challengeEntries)
+      ? joinedLocalDb.challengeEntries.length : 0,
+    codeHubEntries: Array.isArray(joinedLocalDb.codeHubEntries)
+      ? joinedLocalDb.codeHubEntries.length : 0,
+    users: Array.isArray(joinedLocalDb.users) ? joinedLocalDb.users.length : 0,
+    paymentsCheckouts: Array.isArray(joinedPaymentsState?.checkouts)
+      ? joinedPaymentsState.checkouts.length : 0,
+    paymentsEntitlements: Array.isArray(joinedPaymentsState?.entitlements)
+      ? joinedPaymentsState.entitlements.length : 0,
+  }) : null;
+  const storageCutoverCounts = () => initialCutoverCounts
+    ? { ...initialCutoverCounts } : null;
   // Durable admin controls. When ADMIN_CONTROLS_PATH is set, the saved
   // kill switches, feature flags, cost feed, abuse rules, and harm
   // controls load at boot and every change is written back atomically
   // before its audit entry. A corrupt or wrong-shaped file blocks
   // control changes and is named in health, because silently resetting
   // an engaged kill switch to its default would hide a safety decision.
-  const controlsPath = env.ADMIN_CONTROLS_PATH || null;
-  const loadedControls = loadControlsFile(controlsPath);
+  const controlsPath = adminStorage ? null : env.ADMIN_CONTROLS_PATH || null;
+  const loadedControls = adminStorage
+    ? {
+      status: initialAdminState.adminControls ? adminStorage.mode : 'empty',
+      data: initialAdminState.adminControls
+        ? structuredClone(initialAdminState.adminControls) : null,
+    }
+    : loadControlsFile(controlsPath);
   let controlsStatus = loadedControls.status;
   // The subscriber chat route rides in the same durable controls file.
   // Older controls files have no route field, so an absent field means
@@ -569,10 +642,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       savedClarityProjectId = data.clarityProjectId ?? null;
     }
   }
-  const persistControls = () => {
-    if (!controlsPath) return;
-    if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
-    saveControlsFile(controlsPath, {
+  const controlsSnapshot = () => ({
       version: 1,
       updatedAt: now().toISOString(),
       killSwitches: Object.fromEntries(state.killSwitches),
@@ -583,7 +653,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       trinityChatRoute: savedTrinityChatRoute ?? 'gemini',
       trinityTokenPassTier: savedTrinityTokenPassTier ?? 'twenty-dollar-plus',
       clarityProjectId: savedClarityProjectId,
-    });
+  });
+  const persistControls = () => {
+    if (controlsStatus === 'corrupt') throw new Error('controls store is corrupt');
+    if (adminStorage) { markStorageDirty(); return; }
+    if (!controlsPath) return;
+    saveControlsFile(controlsPath, controlsSnapshot());
   };
   // Returns false after answering with the unavailable response and
   // rolling the in-memory change back, so a failed write never leaves
@@ -608,8 +683,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // would undo a safety decision the user asked for.
   const loginFailures = new Map(); // ip -> { count, windowStartedAt, lockedUntil }
   const stepUpFailures = new Map(); // account id -> { count, windowStartedAt, lockedUntil }
-  const recordsPath = env.ADMIN_RECORDS_PATH || null;
-  const loadedRecords = loadRecordsFile(recordsPath);
+  const recordsPath = adminStorage ? null : env.ADMIN_RECORDS_PATH || null;
+  const loadedRecords = adminStorage
+    ? {
+      status: initialAdminState.adminRecords ? adminStorage.mode : 'empty',
+      data: initialAdminState.adminRecords
+        ? structuredClone(initialAdminState.adminRecords) : null,
+    }
+    : loadRecordsFile(recordsPath);
   let recordsStatus = loadedRecords.status;
   if (loadedRecords.data) {
     const data = loadedRecords.data;
@@ -701,10 +782,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       state.seq = Math.max(state.seq, data.seq);
     }
   }
-  const persistRecords = () => {
-    if (!recordsPath) return;
-    if (recordsStatus === 'corrupt') throw new Error('records store is corrupt');
-    saveRecordsFile(recordsPath, {
+  const recordsSnapshot = () => ({
       version: 1,
       updatedAt: now().toISOString(),
       seq: state.seq,
@@ -718,7 +796,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         login: [...loginFailures.entries()],
         stepUp: [...stepUpFailures.entries()],
       },
-    });
+  });
+  const persistRecords = () => {
+    if (recordsStatus === 'corrupt') throw new Error('records store is corrupt');
+    if (adminStorage) { markStorageDirty(); return; }
+    if (!recordsPath) return;
+    saveRecordsFile(recordsPath, recordsSnapshot());
   };
   // Returns false after answering with the unavailable response and
   // rolling the in-memory change back, so a failed write never leaves
@@ -761,10 +844,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // Default is the old in-memory log, unchanged. Set ADMIN_AUDIT_LOG_PATH
   // (or inject a store) for a durable file-backed chain that survives
   // restart. A corrupt file refuses to open: the app fails closed at boot.
-  const auditPath = env.ADMIN_AUDIT_LOG_PATH
+  const auditPath = adminStorage ? null : env.ADMIN_AUDIT_LOG_PATH
     || (env.GOAT_ADMIN_STATE_DIR ? join(env.GOAT_ADMIN_STATE_DIR, 'audit.jsonl') : null);
   const auditLog = auditStore
-    ?? (auditPath ? createFileAuditStore(auditPath) : createMemoryAuditStore());
+    ?? (adminStorage
+      ? createSnapshotAuditStore(initialAdminState.adminAudit || [], {
+        kind: adminStorage.mode,
+        onAppend: markStorageDirty,
+      })
+      : auditPath ? createFileAuditStore(auditPath) : createMemoryAuditStore());
   // Audit retention is append only. Entries are retained at least
   // this long, deletion is disabled in this surface, and any later
   // archive step must export and verify the chain before a file is
@@ -774,7 +862,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ? Number(env.ADMIN_AUDIT_RETENTION_DAYS) : 365,
     deletion: 'disabled',
     store: auditLog.kind,
-    durable: auditLog.kind !== 'memory',
+    durable: auditLog.kind === 'file' || auditLog.kind === 'neon' || auditLog.kind === 'local-development-file',
     archiveRule: 'export_and_verify_chain_before_rotation',
   });
   // Read-only view for existing consumers of state.audit. The store stays
@@ -1062,7 +1150,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     || join(homedir(), '.local', 'state', 'goat-admin');
   const hashFile = env.ADMIN_UI_LOCAL_PASSWORD_HASH_FILE
     || join(stateDir, 'admin-password-hash');
-  if (!password && !passwordHash && existsSync(hashFile)) {
+  if (!password && !passwordHash && !protectedMode && existsSync(hashFile)) {
     passwordHash = parsePasswordHash(readFileSync(hashFile, 'utf8').trim());
     if (!passwordHash) {
       throw new Error('admin password hash file is malformed: boot refused, fix or remove the hash file and restart');
@@ -1097,11 +1185,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     .map(([username, secret]) => [username.trim().toLowerCase(), String(secret)]));
   let setupRequired = !password && !passwordHash
     && !Object.keys(accountPasswordHashes).length;
-  if (deployed && password) {
+  if (protectedMode && password) {
     throw new Error('deployed admin refuses the shared placeholder password: '
       + 'use per account credential hashes and second factor enrolment');
   }
-  if (deployed && setupRequired) {
+  if (protectedMode && setupRequired) {
     throw new Error('deployed admin has no credential configured: '
       + 'the placeholder first run setup panel is unreachable deployed');
   }
@@ -1205,7 +1293,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     const secret = accountTotpSecrets[account.username];
     // Deployed, an unenrolled account cannot sign in at all. The
     // owner password hash alone never opens a deployed admin.
-    if (deployed && !secret) return false;
+    if (protectedMode && !secret) return false;
     return !secret || verifyTotp(secret, totp);
   };
   // Append-only and hash chained. There is no update or delete path, and
@@ -1740,9 +1828,17 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // an empty queue claim. Each write re-reads the file first and
   // writes it back whole, so other collections are not clobbered;
   // the database adapter replaces this file seam at deploy.
-  const supportStorePath = env.GOAT_LOCAL_DB || null;
+  const supportStorePath = adminStorage ? null : env.GOAT_LOCAL_DB || null;
   class SupportStoreCorrupt extends Error {}
   const readSupportStore = () => {
+    if (adminStorage) {
+      const data = joinedLocalDb;
+      if (!data || typeof data !== 'object' || Array.isArray(data)
+        || (data.supportThreads !== undefined && !Array.isArray(data.supportThreads)))
+        throw new SupportStoreCorrupt('support store shape is wrong');
+      data.supportThreads = data.supportThreads || [];
+      return { data, threads: data.supportThreads };
+    }
     if (!existsSync(supportStorePath)) return { data: {}, threads: [] };
     let data;
     try { data = JSON.parse(readFileSync(supportStorePath, 'utf8')); }
@@ -1754,6 +1850,14 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     return { data, threads: data.supportThreads };
   };
   const writeSupportStore = (data) => {
+    if (adminStorage) {
+      if (data !== joinedLocalDb) {
+        for (const key of Object.keys(joinedLocalDb)) delete joinedLocalDb[key];
+        Object.assign(joinedLocalDb, structuredClone(data));
+      }
+      markStorageDirty();
+      return;
+    }
     mkdirSync(dirname(supportStorePath), { recursive: true });
     const tmp = `${supportStorePath}.admin-${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(data, null, 2));
@@ -1778,7 +1882,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     userId: t.userId, messages: t.messages || [],
     createdAt: t.createdAt, updatedAt: t.updatedAt,
   });
-  const realSupportItems = () => (supportStorePath
+  const realSupportItems = () => (adminStorage || supportStorePath
     ? readSupportStore().threads.filter(isQueueThread).map(threadItem).reverse()
     : []);
   // B24 join: real Code Hub entries from the same shared store, with
@@ -1800,7 +1904,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     },
   });
   const readCodeHubEntries = () => {
-    if (!supportStorePath) return { data: null, entries: [] };
+    if (!adminStorage && !supportStorePath) return { data: null, entries: [] };
     const { data } = readSupportStore();
     if (data.codeHubEntries !== undefined && !Array.isArray(data.codeHubEntries))
       throw new SupportStoreCorrupt('code hub store shape is wrong');
@@ -1829,7 +1933,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     },
   });
   const readChallengeEntries = () => {
-    if (!supportStorePath) return { data: null, entries: [] };
+    if (!adminStorage && !supportStorePath) return { data: null, entries: [] };
     const { data } = readSupportStore();
     if (data.challengeEntries !== undefined && !Array.isArray(data.challengeEntries))
       throw new SupportStoreCorrupt('challenge store shape is wrong');
@@ -1844,7 +1948,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const resolveSupportItem = (res, id) => {
     const placeholder = find('supportQueue', id);
     if (placeholder) return { item: placeholder, thread: null, persist: () => {} };
-    if (!supportStorePath) { fail(res, 404, 'item_not_found'); return null; }
+    if (!adminStorage && !supportStorePath) { fail(res, 404, 'item_not_found'); return null; }
     let store;
     try { store = readSupportStore(); }
     catch { fail(res, 503, 'support_store_corrupt'); return null; }
@@ -1887,11 +1991,26 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // public app save. Placeholder records stay labelled and mutable
   // for rehearsal. A corrupt account store fails the account routes
   // closed and makes health counts unknown, never zero.
-  const accountRecords = () => loadAccountRecords({
-    localDbPath: supportStorePath,
-    paymentsStorePath: env.GOAT_PAYMENTS_STORE_PATH || null,
-    nowMs: now().getTime(),
-  });
+  const accountRecords = () => adminStorage
+    ? loadAccountRecordsFromState({
+      localDb: joinedLocalDb,
+      paymentsState: joinedPaymentsState,
+      nowMs: now().getTime(),
+      localSource: adminStorage.mode === 'neon'
+        ? 'neon_subscriber_storage' : 'local_development_snapshot',
+      paymentsSource: adminStorage.mode === 'neon'
+        ? 'neon_subscriber_storage' : 'local_development_snapshot',
+      joined: true,
+      billingJoined: joinedPaymentsState !== null,
+      noteOverride: adminStorage.mode === 'neon'
+        ? 'Real account records joined from Neon subscriber storage. Administrator moderation and support writes commit through the same snapshot seam.'
+        : 'Local development snapshot only. These account records are not Neon production records.',
+    })
+    : loadAccountRecords({
+      localDbPath: supportStorePath,
+      paymentsStorePath: env.GOAT_PAYMENTS_STORE_PATH || null,
+      nowMs: now().getTime(),
+    });
   const safeAccountRecords = () => {
     try { return accountRecords(); } catch { return null; }
   };
@@ -2142,9 +2261,175 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const emptyNote = 'Local placeholder state. Empty until real records exist. Nothing here is invented.';
 
+  const flushAdminStorage = async () => {
+    if (!adminStorage) return;
+    if (storageError) throw storageError;
+    if (storageCommitPromise) {
+      await storageCommitPromise;
+      return flushAdminStorage();
+    }
+    if (!storageDirty) return;
+    storageCommitPromise = (async () => {
+      while (storageDirty) {
+        storageDirty = false;
+        const result = await adminStorage.commit({
+          localDb: structuredClone(joinedLocalDb),
+          paymentsState: joinedPaymentsState
+            ? structuredClone(joinedPaymentsState) : null,
+          adminState: {
+            adminAudit: structuredClone(auditLog.entries()),
+            adminRecords: structuredClone(recordsSnapshot()),
+            adminControls: structuredClone(controlsSnapshot()),
+          },
+          expectedVersion: storageVersion,
+        });
+        if (!Number.isInteger(result?.version)) {
+          throw new Error('admin_storage_bad_commit_result');
+        }
+        storageVersion = result.version;
+      }
+    })().catch((error) => {
+      storageError = error;
+      throw error;
+    }).finally(() => { storageCommitPromise = null; });
+    return storageCommitPromise;
+  };
+  const adminStorageStatus = () => {
+    if (!adminStorage) {
+      return {
+        mode: 'local-development-legacy',
+        label: 'Local development memory or file only',
+        healthy: !deployed,
+        singleWriter: true,
+        limit: 'Local development only. Staging and production require Neon administrator storage.',
+        cutoverCounts: null,
+      };
+    }
+    let auditOk = true;
+    try { auditOk = auditLog.verify().ok; } catch { auditOk = false; }
+    const remainingLocalOrMemoryStores = [
+      { name: 'access', status: accessStatus },
+      { name: 'agentRepair', status: agentRepairStore.status },
+      { name: 'incidentQueue', status: incidentDispatcher.storeStatus() },
+      { name: 'autonomousOperations', status: autonomousStore.status },
+      {
+        name: 'paperclipMappings',
+        status: paperclipMappingStore.corrupt ? 'corrupt' : 'memory',
+      },
+      {
+        name: 'administratorSessions',
+        status: 'memory',
+        exception: 'Restart ends administrator sessions. That is a safe failure, so sessions are the one named memory exception.',
+      },
+    ];
+    const healthy = !storageError && !storageDirty && !storageCommitPromise && auditOk
+      && controlsStatus !== 'corrupt' && recordsStatus !== 'corrupt'
+      && remainingLocalOrMemoryStores.every((store) => store.status !== 'corrupt');
+    return {
+      mode: adminStorage.mode,
+      label: adminStorage.label || (adminStorage.mode === 'neon'
+        ? 'Neon subscriber storage' : 'Local development only'),
+      version: storageVersion,
+      dirty: storageDirty,
+      healthy,
+      error: storageError ? String(storageError.code || storageError.message || storageError) : null,
+      singleWriter: true,
+      limit: 'One active writer only across the public and administrator processes until per-record updates land. A second writer fails closed on version conflict and must restart to reload stored state.',
+      cutoverCounts: storageCutoverCounts(),
+      currentCounts: {
+        adminAudit: auditLog.entries().length,
+        supportThreads: Array.isArray(joinedLocalDb.supportThreads)
+          ? joinedLocalDb.supportThreads.length : 0,
+        challengeEntries: Array.isArray(joinedLocalDb.challengeEntries)
+          ? joinedLocalDb.challengeEntries.length : 0,
+        codeHubEntries: Array.isArray(joinedLocalDb.codeHubEntries)
+          ? joinedLocalDb.codeHubEntries.length : 0,
+        users: Array.isArray(joinedLocalDb.users) ? joinedLocalDb.users.length : 0,
+        paymentsCheckouts: Array.isArray(joinedPaymentsState?.checkouts)
+          ? joinedPaymentsState.checkouts.length : 0,
+        paymentsEntitlements: Array.isArray(joinedPaymentsState?.entitlements)
+          ? joinedPaymentsState.entitlements.length : 0,
+      },
+      joined: ['supportThreads', 'challengeEntries', 'codeHubEntries', 'accountRecords'],
+      remainingLocalOrMemoryStores,
+    };
+  };
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    if (adminStorage) {
+      const originalEnd = res.end.bind(res);
+      const originalWrite = res.write.bind(res);
+      const originalWriteHead = res.writeHead.bind(res);
+      let ending = false;
+      let pendingHead = null;
+      const pendingWrites = [];
+      const releaseHead = () => {
+        if (pendingHead && !res.headersSent) originalWriteHead(...pendingHead);
+        pendingHead = null;
+      };
+      res.writeHead = (statusCode, statusMessage, headers) => {
+        pendingHead = [statusCode, statusMessage, headers];
+        res.statusCode = statusCode;
+        return res;
+      };
+      res.write = (...args) => {
+        if (!storageDirty && !storageError && !storageCommitPromise) {
+          releaseHead();
+          return originalWrite(...args);
+        }
+        pendingWrites.push(args);
+        flushAdminStorage()
+          .then(() => {
+            releaseHead();
+            for (const writeArgs of pendingWrites.splice(0)) originalWrite(...writeArgs);
+          })
+          .catch(() => {
+            pendingWrites.length = 0;
+            if (!ending) {
+              ending = true;
+              if (res.headersSent) {
+                originalEnd();
+              } else {
+                originalWriteHead(503, { 'content-type': 'application/json' });
+                originalEnd(JSON.stringify({
+                  ok: false, error: 'admin_storage_unavailable',
+                }));
+              }
+            }
+          });
+        return true;
+      };
+      res.end = (chunk, encoding, callback) => {
+        if (ending) return originalEnd(chunk, encoding, callback);
+        ending = true;
+        flushAdminStorage()
+          .then(() => {
+            releaseHead();
+            for (const writeArgs of pendingWrites.splice(0)) originalWrite(...writeArgs);
+            originalEnd(chunk, encoding, callback);
+          })
+          .catch(() => {
+            if (path === '/health' && pendingHead && pendingHead[0] >= 400) {
+              releaseHead();
+              originalEnd(chunk, encoding, callback);
+              return;
+            }
+            if (res.headersSent) {
+              originalEnd(callback);
+            } else {
+              originalWriteHead(503, { 'content-type': 'application/json' });
+              originalEnd(JSON.stringify({
+                ok: false,
+                error: 'admin_storage_unavailable',
+                note: 'The administrator write was not confirmed by subscriber storage. Restart to reload stored state before retrying.',
+              }), callback);
+            }
+          });
+        return res;
+      };
+    }
     try {
       if (path === '/' && req.method === 'GET') {
         res.writeHead(200, {
@@ -2155,11 +2440,23 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         return res.end(setupRequired ? setupPage : page);
       }
       if (path === '/health') {
+        while (adminStorage && !storageError
+          && (storageDirty || storageCommitPromise)) {
+          await flushAdminStorage().catch(() => {});
+        }
         // Setup mode reports nothing beyond "waiting for first run".
         if (setupRequired) return json(res, 200, { ok: true, app: 'admin-ui', setupRequired: true, buildId });
         const records = safeAccountRecords();
-        return json(res, 200, {
-          ok: true, app: 'admin-ui', mode: 'local-beta-admin', money: false,
+        const storage = adminStorageStatus();
+        const accountCorrupt = Boolean(adminStorage && !records);
+        const healthy = storage.healthy && !accountCorrupt;
+        return json(res, healthy ? 200 : 503, {
+          ok: healthy, app: 'admin-ui',
+          mode: adminStorage?.mode === 'neon' ? 'neon-admin' : 'local-beta-admin',
+          money: false,
+          storage: accountCorrupt
+            ? { ...storage, healthy: false, error: 'account_records_corrupt' }
+            : storage,
           subscriberData: Boolean(records && (records.joined || records.billingJoined)),
           accountStore: records ? 'joined' : 'corrupt', controlsStore: controlsStatus,
           recordsStore: recordsStatus, accessStore: accessStatus,
@@ -2408,6 +2705,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         // The heartbeat never refreshes the idle clock, because
         // its automatic tick is not a person using the admin.
         const session = gate(req, res, { touch: false }); if (!session) return;
+        // A stream writes before it ends, so the response end gate is
+        // too late for this route. Commit any dirty snapshot before
+        // the first heartbeat byte can claim the administrator is up.
+        try { await flushAdminStorage(); }
+        catch { return fail(res, 503, 'admin_storage_unavailable'); }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
         const token = bearer(req);
         const tick = () => {
@@ -3561,9 +3863,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         try { real = realChallengeItems(); }
         catch { return fail(res, 503, 'challenge_store_corrupt'); }
         return json(res, 200, {
-          ok: true, joined: Boolean(supportStorePath),
-          note: supportStorePath
-            ? 'Real Challenge entries from the public app store, with legs and decision history, plus any local placeholder items.'
+          ok: true, joined: Boolean(adminStorage || supportStorePath),
+          note: adminStorage || supportStorePath
+            ? 'Real Challenge entries from the joined subscriber store, with legs and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real Challenge entries are not in this queue.',
           queue: maskIdentity([...real, ...state.challengeQueue], session), prizes: maskIdentity(state.prizes, session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
         });
@@ -3574,9 +3876,9 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         try { real = realCodeHubItems(); }
         catch { return fail(res, 503, 'code_hub_store_corrupt'); }
         return json(res, 200, {
-          ok: true, joined: Boolean(supportStorePath),
-          note: supportStorePath
-            ? 'Real shared codes from the public app store, with report and decision history, plus any local placeholder items.'
+          ok: true, joined: Boolean(adminStorage || supportStorePath),
+          note: adminStorage || supportStorePath
+            ? 'Real shared codes from the joined subscriber store, with report and decision history, plus any local placeholder items.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real shared codes are not in this queue.',
           queue: maskIdentity([...real, ...state.codeHubQueue], session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
         });
@@ -3587,12 +3889,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         try { real = realSupportItems(); }
         catch { return fail(res, 503, 'support_store_corrupt'); }
         return json(res, 200, {
-          ok: true, joined: Boolean(supportStorePath),
-          note: supportStorePath
-            ? 'Real user threads from the shared local store, plus any local placeholder items.'
+          ok: true, joined: Boolean(adminStorage || supportStorePath),
+          note: adminStorage || supportStorePath
+            ? 'Real user threads from the joined subscriber store, plus any local placeholder items.'
             : emptyNote,
           queue: maskIdentity([...real, ...state.supportQueue], session), recordsStore: recordsStatus, identityHidden: !isOwner(session.account.role),
-          rule: supportStorePath
+          rule: adminStorage || supportStorePath
             ? 'Operators prepare drafts. Only the Owner approves. Send delivers the reply into the user thread under its reference. Placeholder items stay queued-not-sent.'
             : 'Not joined: GOAT_LOCAL_DB is not set for admin, so real user threads are not in this queue. Operators prepare drafts, only the Owner approves, and sending stays queued-not-sent.',
           articles: SUPPORT_ARTICLES, macros: SUPPORT_MACROS, tags: SUPPORT_TAGS,
@@ -4180,7 +4482,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           if (seg[1] === area && seg[2] === verb && seg[3]) {
             const session = gate(req, res, { minRole: 'operator', mutation: true, reason }); if (!session) return;
             if (!['approve', 'reject'].includes(body.decision)) return fail(res, 422, 'decision_must_be_approve_or_reject');
-            if (!find(listName, seg[3]) && supportStorePath) {
+            if (!find(listName, seg[3]) && (adminStorage || supportStorePath)) {
               // Real entries (Code Hub B24, Challenge B39) live in
               // the shared store. One decision only: a second is
               // 409, and the first stays in history and audit.
@@ -4494,6 +4796,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
   });
   server.adminState = state;
+  server.flushAdminStorage = flushAdminStorage;
+  server.adminStorageStatus = adminStorageStatus;
   server.trinityDashboard = trinityDashboard;
   server.auditStore = auditLog;
   server.incidentDispatcher = incidentDispatcher;
@@ -4502,6 +4806,12 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const deployedDirect = ['NODE_ENV', 'GOAT_ENV', 'APP_ENV', 'ENVIRONMENT']
+    .some((slot) => ['production', 'prod', 'staging', 'stage', 'preview']
+      .includes(String(process.env[slot] ?? '').trim().toLowerCase()));
+  if (deployedDirect || String(process.env.GOAT_STORAGE_MODE || '').toLowerCase() === 'neon') {
+    throw new Error('admin_storage_async_required: start deployed administrator through app/admin-main.mjs so Neon storage loads before boot');
+  }
   const port = Number(process.env.PORT || 8789);
   createApp().listen(port, '127.0.0.1', () => {
     console.log(`GOAT AI admin UI (local placeholder) at http://127.0.0.1:${port}`);

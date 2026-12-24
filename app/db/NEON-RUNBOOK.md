@@ -135,3 +135,67 @@ stop the writer, run
 `app/db/migrations/compensating/0004_subscriber_records.down.sql`,
 then prove the restored branch or export can reload registration,
 entitlement, support and audit records before traffic returns.
+
+## Administrator snapshot and identity map
+
+Start the deployed administrator through `app/admin-main.mjs`, not
+`app/admin-ui/server.mjs` directly. The composition root loads the same
+subscriber snapshot as the public application before boot. Administrator
+audit, controls and records, plus the named support, Challenge, Code
+Hub and account joins, read from that snapshot. Support replies and
+moderation decisions commit with the audit entry through the response
+gate. Staging and production refuse local or memory administrator
+storage. Local development storage must keep its local development label
+in health. Remove `GOAT_LOCAL_DB`, `GOAT_PAYMENTS_STORE_PATH`,
+`ADMIN_AUDIT_LOG_PATH`, `ADMIN_CONTROLS_PATH` and
+`ADMIN_RECORDS_PATH` beside snapshot storage, because each one would
+split truth away from the snapshot.
+
+Health reports the storage mode, label, version, healthy state, cutover
+counts for administrator audit, support threads, Challenge entries,
+Code Hub entries, users, payments checkouts and payments entitlements,
+and the single-writer limit. One active writer only is allowed across
+the public and administrator processes until per-record updates land.
+A second writer fails closed on version conflict, changes nothing in
+Neon, poisons its process and must restart to reload stored state.
+Rolling deployment with two active writers and horizontal scale-out
+therefore stay closed until the per-record design is built and proven.
+
+Migration `0005_identity_map.sql` binds external sign-in subject,
+application owner identifier and Neon universally unique identifier
+exactly once, with forced row security. Apply it on a branch first.
+Backfill only from verified authentication and application owner
+records. Before direct user-role reads open, cutover counts must prove
+every application owner mapped exactly once, with zero unmapped owners,
+zero unknown mapped owners and zero duplicate external subjects,
+application owners or Neon identifiers. Until that proof exists,
+service and administrator snapshot contexts remain the write path and
+direct user-role reads stay closed. Rollback exports and recounts
+`identity_map` before the compensating script drops it.
+
+Deployed Neon administrator boot also refuses the administrator state
+directory and the access, agent repair, incident queue, autonomous
+operations and Paperclip mappings local paths. Those stores are not yet
+wired through the snapshot, so a local path would split truth and a
+memory store can reset on restart. Health names each remaining local
+or memory store and fails closed when one is corrupt. Administrator
+sessions are the one named memory exception, because restart ending
+sessions is a safe failure. Access grants, God Mode restrictions,
+agent repair, incident queue, autonomous operations and Paperclip
+mappings still need their own durable wiring before a full deployed
+administrator durability claim.
+
+Two snapshot limits stay plain. Each dirty response rewrites the named
+collections, and a failed sign-in appends audit, so repeated failed
+sign-ins can force repeated full snapshot commits until rate limiting
+or per-record audit append lands. The administrator does not refresh
+its snapshot while running. If another writer advances Neon, joined
+data can be stale until an administrator write fails on version
+conflict and the process restarts to reload. Deployment must keep one
+active writer across public and administrator processes.
+
+Neon administrator storage alone triggers protected mode. Even when an
+operator misses every staging or production environment flag, local
+credential files, split local paths, the shared placeholder password,
+first run setup and password only sign in stay refused, because the
+snapshot holds real subscriber data.
