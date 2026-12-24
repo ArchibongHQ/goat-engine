@@ -312,6 +312,28 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             tr["xg_against"] if tr else None,
             tr["goals_against"] if tr else None,
             n, avg_xg, league_mean_total)
+        # AI Mode expected-goals gap-fill (Peter, 24 Dec 2026):
+        # per-match xgf/xga from event["xg"] rate attack and
+        # defence before any goals fallback, full weight, sample
+        # shrinkage by the matches the rates cover.
+        _ai = (event.get("xg") or {}).get(side) or {}
+        _ai_n = _f(_ai.get("n")) or ENRICHMENT_ASSUMED_N
+        if a_src == "league_mean" and _f(_ai.get("xgf")) is not None \
+                and league_mean_total:
+            attack, a_q = shrink_rating(
+                _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
+            a_src = "xg_ai_mode"
+            fb.append("attack: ai_mode xgf %.2f over %s matches"
+                      % (_f(_ai.get("xgf")), _ai.get("n")))
+        if d_src == "league_mean" and _f(_ai.get("xga")) is not None \
+                and league_mean_total:
+            defence, d_q = shrink_rating(
+                _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
+            d_src = "xg_ai_mode"
+            fb.append("defence: ai_mode xga %.2f over %s matches"
+                      % (_f(_ai.get("xga")), _ai.get("n")))
+        if n is None and "xg_ai_mode" in (a_src, d_src):
+            n = int(_ai_n)
         if d_src == "league_mean":
             # Defence-only fallback: enrichment goals_conceded_per_match
             # (season overall, NOT venue-split — recorded as such).
@@ -361,6 +383,21 @@ def expected_goals_split(event, enrichment):
         return {"home": round(h_xg, 2), "away": round(a_xg, 2),
                 "total": round(h_xg + a_xg, 2), "kind": "xg",
                 "source": "fd_xg_season", "reason": None}
+    # AI Mode expected-goals pair (Peter, 24 Dec 2026): gap-fill
+    # for both teams where structured xG is absent, used as data
+    # at full weight. Oracle central formula on per-match rates:
+    # mu_home = (home xgf + away xga) / 2.
+    pair = event.get("xg") or {}
+    ph, pa = pair.get("home") or {}, pair.get("away") or {}
+    vals = [_f(ph.get("xgf")), _f(ph.get("xga")),
+            _f(pa.get("xgf")), _f(pa.get("xga"))]
+    if None not in vals:
+        mu_h = (vals[0] + vals[3]) / 2.0
+        mu_a = (vals[2] + vals[1]) / 2.0
+        return {"home": round(mu_h, 2), "away": round(mu_a, 2),
+                "total": round(mu_h + mu_a, 2), "kind": "xg",
+                "source": "ai_mode_xg", "reason": None,
+                "sample_home": ph.get("n"), "sample_away": pa.get("n")}
     teams = fd.get("teams") or {}
     h = _fd_team_rates(teams.get("home"), "home", "home")
     a = _fd_team_rates(teams.get("away"), "away", "away")
@@ -387,6 +424,16 @@ def expected_goals_split(event, enrichment):
     missing = [name for name, v in (("home goals scored", h_gs),
                                     ("away goals scored", a_gs))
                if v is None]
+    partial = [side for side in ("home", "away")
+               if _f((pair.get(side) or {}).get("xgf")) is not None]
+    if partial:
+        other = "away" if partial == ["home"] else "home"
+        return {"home": None, "away": None, "total": None,
+                "kind": "none", "source": "none",
+                "reason": ("expected goals held for %s only; %s "
+                           "expected goals not publicly available "
+                           "yet, split needs both teams"
+                           % (partial[0], other))}
     return {"home": None, "away": None, "total": None, "kind": "none",
             "source": "none",
             "reason": ("no expected-goals split: football-data xg and "

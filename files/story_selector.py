@@ -1196,6 +1196,42 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 _fh is not None and _fa is not None)
             feats["xg_source"] = "football-data"
             feats["xg_present"] = True
+    # AI Mode expected-goals gap-fill (Peter, 24 Dec 2026): both
+    # teams of every fixture where structured xG is absent, thin
+    # data included. aimode_xg.apply_to_events writes event["xg"]
+    # per missing side only and never overwrites a measured side.
+    # The data is used at full weight with no low-confidence
+    # penalty and no downstream acquisition tag; provenance stays
+    # in the cache envelope. Per-side fill: a measured home side
+    # and a filled away side blend independently.
+    _pair = event.get("xg") or {}
+    for _side in ("home", "away"):
+        _row = _pair.get(_side) or {}
+        _xgf = _num(_row.get("xgf"))
+        _xga = _num(_row.get("xga"))
+        if _xgf is None or _xga is None:
+            continue
+        if feats.get("xg_%s_pg" % _side) is not None:
+            continue
+        feats["xg_%s_pg" % _side] = _xgf
+        feats["xg_%s_conc_pg" % _side] = _xga
+        # Sample behind the rates drives shrinkage in
+        # stats_lambdas; without it n=0 quarantines the rate to
+        # the league mean and the data changes nothing.
+        if _side == "home":
+            played_h = played_h or _num(_row.get("n"))
+        else:
+            played_a = played_a or _num(_row.get("n"))
+        feats["xg_w_%s" % _side] = 1.0
+        feats["xg_%s_kind" % _side] = "real"
+        feats["xg_present"] = True
+        if feats.get("xg_source") in (None, "none"):
+            feats["xg_source"] = "ai_mode"
+            feats["xg_kind"] = "real"
+            feats["xg_w_used"] = 1.0
+    if (feats.get("xg_home_pg") is not None
+            and feats.get("xg_away_pg") is not None):
+        feats["xg_pair_complete"] = True
     feats["xg_src"] = feats["xg_source"]
     feats["xg_share"] = (1.0 if feats.get("xg_pair_complete") else
                          0.5 if feats["xg_source"] != "none" else 0.0)
