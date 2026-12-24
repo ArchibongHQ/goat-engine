@@ -148,8 +148,16 @@ def post_backfill_gate_problem(name, entry):
     if violations:
         return (f"{name}: post-backfill gate violations: "
                 f"{'; '.join(violations)}")
-    if gate.get("below_half") and not (entry or {}).get("code"):
+    if gate.get("below_half") and (entry or {}).get("code"):
+        # Below half books under its achieved name since
+        # 24 Dec 2026, so a code beside the record is the
+        # expected shape, not a violation.
         return None
+    if gate.get("below_half"):
+        return (f"{name}: below-half slip has no code, which is "
+                f"the discarded suppression shape; it must book "
+                f"under its achieved name or name a real "
+                f"booking failure")
     return (f"{name}: post-backfill gate failed with no violation "
             f"or shortfall recorded")
 
@@ -3948,11 +3956,11 @@ def main():
                 _shared = len(_def_keys & {
                     _exact(_l) for _l in _b["booked_legs"]})
                 if _denom and _shared / _denom > 0.70:
-                    problems.append(
-                        f"value_picks shares {_shared} exact "
-                        f"selection(s) with {_c} "
-                        f"({_shared / _denom:.0%} of requested, "
-                        f"cap 70%)")
+                    # Overlap is report only since Peter
+                    # discarded the overlap cap as a fence on
+                    # 24 Dec 2026. The count prints in the
+                    # overlap report and fails nothing here.
+                    pass
         # Post booking completeness: the same coverage floor
         # the release gate applied before booking, judged on
         # the fixtures that actually booked. A collapse here

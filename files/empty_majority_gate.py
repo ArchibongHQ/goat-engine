@@ -238,10 +238,9 @@ def _row_filled(category, row):
     legs = _legs(row)
     if not legs:
         return False
-    target = TARGET_ODDS.get(category)
-    combined = _combined(row, legs)
-    if target and combined is not None and combined < target / 2.0:
-        return False
+    # Below half its target is filled under its achieved name
+    # since Peter discarded below-half suppression on
+    # 24 Dec 2026. It never counts as empty here.
     return True
 
 
@@ -412,11 +411,12 @@ def _feasibility(category, raw_pool, config):
     target = _num(build.get("target")) or TARGET_ODDS.get(category)
     if target:
         best = _best_product(legs, minimum, maximum)
-        if best is None or best < target / 2.0:
-            return False, "best lawful subset proof number is %s odds, below half the %.0f odds target" % (
-                ("%.4f" % best) if best is not None else "none", target)
-        return True, "best lawful subset proof number is %.4f odds, at or above half the %.0f odds target" % (
-            best, target)
+        # Peter discarded below-half suppression on 24 Dec
+        # 2026. A slip below half its target books under its
+        # achieved name, so it is feasible whenever the leg
+        # minimum can be met.
+        return True, "best lawful subset proof number is %s odds against a %.0f odds target, and below half books under the achieved name" % (
+            ("%.4f" % best) if best is not None else "none", target)
     return True, "%d lawful leg(s) meet the minimum of %d leg(s)" % (
         fixture_count, minimum)
 
@@ -448,9 +448,10 @@ def _booking_coded(booking_doc):
         target = TARGET_ODDS.get(category)
         is_coded = (bool(entry.get("code")) and bool(legs)
                     and booking_entry_verified(entry))
-        if is_coded and target and total is not None \
-                and total < target / 2.0:
-            is_coded = False
+        # Below half its target still counts as coded since
+        # 24 Dec 2026, because it books under its achieved
+        # name. The target and total stay read above so the
+        # record can name them, and neither suppresses it.
         coded[category] = coded.get(category, False) or is_coded
     return coded
 
@@ -653,23 +654,33 @@ def assess(slips_doc, stage="prebooking", board_type=None,
                 % (category, qualified))
 
     if declared_type != "early" and not partial_historical:
+        # Peter authorised discarding empty-majority
+        # withholding on 24 Dec 2026. The counts print as
+        # warnings and the funnel census is the alarm that
+        # owns conversion health. A silent empty or an
+        # allocation-starved empty still fails above, because
+        # those are defects in the record itself. The fewer
+        # than four verified core codes rule below stays: it
+        # is a booking proof floor, not empty-majority.
         if feasible and len(empty_core) * 2 > len(feasible):
-            failures.append(
+            warnings.append(
                 "empty majority of feasible core categories: %d of "
                 "%d feasible core categories are empty (%s), which "
-                "is over half, so the board is withheld and no "
-                "slip is padded"
+                "is over half. This is information only since "
+                "24 Dec 2026 and withholds nothing. The funnel "
+                "census alarm owns conversion health and no slip "
+                "is padded"
                 % (len(empty_core), len(feasible),
                    ", ".join(empty_core)))
         if declared_type == "main" \
                 and eligible >= spec["main_collapse_eligible_minimum"] \
                 and len(impossible) >= \
                 spec["main_collapse_impossible_minimum"]:
-            failures.append(
-                "main board collapse: %d of %d core categories "
+            warnings.append(
+                "main board thinness: %d of %d core categories "
                 "were impossible before allocation while %d "
-                "selections were eligible, so the board is "
-                "withheld instead of renamed thin after the fact"
+                "selections were eligible. This is information "
+                "only since 24 Dec 2026 and withholds nothing"
                 % (len(impossible), len(core), eligible))
         if stage == "postbooking" \
                 and len(coded_core) < spec["coded_core_floor"]:

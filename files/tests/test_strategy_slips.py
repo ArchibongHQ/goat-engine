@@ -231,14 +231,10 @@ class TestStrategyBuild(unittest.TestCase):
                     self.assertLess(slip["combined_odds"],
                                     b["ceiling"], name)
 
-    def test_overlap_cap_three_clean_slips(self):
-        # Test-change-reason: Peter exempted the eight optional
-        # categories from the overlap cap only on 23 Dec 2026
-        # at 18:22 WAT. Halves 10, Value Picks and Clean Sheet
-        # in this strategy set are optional, so the cap of
-        # three binds the core strategy slips. Any leg above
-        # three across the whole set must owe the excess to
-        # those named optional slips alone.
+    def test_overlap_report_only_clean_slips(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Overlap above three is counted and
+        # printed, never a reason to remove a leg.
         optional = {"halves_10", "value_picks", "clean_sheet"}
         core_counts = Counter()
         all_counts = Counter()
@@ -255,11 +251,11 @@ class TestStrategyBuild(unittest.TestCase):
                 else:
                     core_counts[key] += 1
         self.assertTrue(core_counts)
-        self.assertLessEqual(max(core_counts.values()), 3)
-        for key, total in all_counts.items():
-            if total > 3:
-                self.assertLessEqual(
-                    total - optional_counts[key], 3, key)
+        self.assertGreater(max(core_counts.values()), 3)
+        for name in STRATEGY_12:
+            report = self.built[name].get("overlap_report") or {}
+            self.assertEqual(report.get("removals"), 0, name)
+            self.assertFalse(report.get("fence"), name)
 
     def test_no_under_or_gg_no_anywhere(self):
         for name, slip in self.built.items():
@@ -270,11 +266,10 @@ class TestStrategyBuild(unittest.TestCase):
                                   leg.get("outcome")))
 
     def test_banker_is_highest_confidence(self):
-        # Coverage first overlap priority (21 Dec 2026) puts
-        # Banker Treble near the end, so the highest confidence
-        # legs may already sit on three clean slips. The banker
-        # must still take the highest confidence legs that stay
-        # under the overlap cap of three.
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. With the overlap fence gone, Banker
+        # Treble takes the highest confidence legs outright,
+        # however many other slips already carry them.
         legs = self.built["banker_treble"]["legs"]
         self.assertEqual(len(legs), 3)
         counts = Counter()
@@ -303,7 +298,7 @@ class TestStrategyBuild(unittest.TestCase):
         want = []
         for i in range(60):
             eid = "sr:match:930000%02d" % i
-            if eid in universe and counts[eid] < 3:
+            if eid in universe:
                 want.append(eid)
             if len(want) == 3:
                 break
@@ -312,7 +307,7 @@ class TestStrategyBuild(unittest.TestCase):
         # confidence legs are exactly the Three Odds set, Banker
         # Treble cannot mint a second code for the same set. It
         # keeps the first two and takes the next highest
-        # confidence core candidate under the cap instead.
+        # confidence core candidate instead.
         three = {l["eventId"]
                  for l in self.built["three_odds"]["legs"]}
         if set(want) == three:
@@ -320,7 +315,7 @@ class TestStrategyBuild(unittest.TestCase):
             for i in range(60):
                 eid = "sr:match:930000%02d" % i
                 if eid in universe and eid not in want \
-                        and eid not in three and counts[eid] < 3:
+                        and eid not in three:
                     want.append(eid)
                     break
         self.assertEqual([l["eventId"] for l in legs], want)
@@ -354,26 +349,27 @@ class TestGuardrails(unittest.TestCase):
             ids = {l["eventId"] for l in built[name]["legs"]}
             self.assertFalse(ids & thin_ids, name)
 
-    def test_below_floor_excluded_from_clean(self):
+    def test_below_floor_labelled_in_clean(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below-floor legs may ship on clean
+        # slips, penalty ranked and labelled on the slip.
         vs = board(20)
         for v in vs[:5]:
             v["lb_ev"] = -0.30
         built = build(vs)
         bad = {v["eventId"] for v in vs[:5]}
+        carried = 0
         for name in STRATEGY_12:
-            # Every shipped clean leg passes the floor on its own
-            # numbers. A family best-line leg is a different market
-            # on the fixture and is judged on its own lb_ev, so the
-            # fixture may still appear there.
-            for leg in built[name]["legs"]:
-                self.assertTrue(
-                    leg_parity.clean_lb_ok(name, leg),
-                    "%s %s lb_ev=%s" % (name, leg["eventId"],
-                                        leg.get("lb_ev")))
-            verdict_legs = {l["eventId"]
-                            for l in built[name]["legs"]
-                            if not l.get("sourced_from")}
-            self.assertFalse(verdict_legs & bad, name)
+            below = [l for l in built[name]["legs"]
+                     if leg_parity.below_clean_floor(l)]
+            if below:
+                carried += len(below)
+                notes = " ".join(built[name].get("notes") or [])
+                self.assertIn("negative lb_ev", notes, name)
+                for leg in below:
+                    self.assertTrue(
+                        leg.get("below_clean_floor"), (name, leg))
+        self.assertGreater(carried, 0)
 
     def test_ship_short_renamed_to_achieved(self):
         built = build(board(4))

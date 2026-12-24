@@ -288,7 +288,9 @@ class TestRankingAndAllocation(unittest.TestCase):
             legs[0]["odds"] * legs[1]["odds"], 2.1025, places=4)
         self.assertIsNone(shortfall)
 
-    def test_goal_rush_reserves_full_eight_under_overlap_cap(self):
+    def test_goal_rush_keeps_full_eight_overlap_report_only(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation.
         def legs(ids):
             out = []
             for eid in ids:
@@ -313,7 +315,9 @@ class TestRankingAndAllocation(unittest.TestCase):
             for leg in info["legs"]:
                 appearances[leg["eventId"]] = (
                     appearances.get(leg["eventId"], 0) + 1)
-        self.assertTrue(all(count <= 3 for count in appearances.values()))
+        self.assertTrue(any(count > 3 for count in appearances.values()))
+        self.assertEqual(
+            built["goal_rush"]["overlap_report"]["removals"], 0)
 
     def test_achieved_shape_renaming(self):
         cases = [

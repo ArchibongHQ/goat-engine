@@ -688,13 +688,13 @@ def _band_violations(category, leg, t, lb=None, odds=None):
     lb = _lb_ev(leg) if lb is None else lb
     odds = _num(leg.get("odds")) if odds is None else odds
     if str(category or "").lower() not in LOTTERY_CATEGORIES:
-        return [] if lb is not None and \
-            lb >= t["clean_lb_ev_floor"] else \
-            ["below_clean_lb_ev_floor"]
+        # Peter discarded the clean floor as a fence on
+        # 24 Dec 2026. Below minus 21.8 percent is a ranking
+        # penalty and a printed label, never a release
+        # violation on a clean category.
+        return []
     if not t["lottery_below_clean_floor"]:
-        return [] if lb is not None and \
-            lb >= t["clean_lb_ev_floor"] else \
-            ["below_clean_lb_ev_floor"]
+        return []
     out = []
     if lb is None or lb < t["lottery_lb_ev_floor"]:
         out.append("below_lottery_lb_ev_floor")

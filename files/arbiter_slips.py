@@ -63,8 +63,10 @@ PRESENTATION = ("no_bet_list", "top_20_board_list", "dashboard_pools")
 USER_BUILDER = {
     "pool": "arbiter_final_only",
     "max_legs": 50,
-    "clean_floor_applies": True,
-    "exposure_cap_applies": True,
+    "clean_floor_applies": False,
+    "clean_floor_label_and_penalty": True,
+    "exposure_cap_applies": False,
+    "overlap_report_only": True,
     "prints": ["joint_probability", "one_in_n", "implied_probability",
                "ev", "overlap_count"],
     "never": ["engine_pick_legs", "under", "gg_no", "padding"],
@@ -147,17 +149,33 @@ def _eligible(leg, definition, cfg):
     tag = definition["pool_tag"]
     if tag and tag not in (leg.get("tags") or []):
         return False
-    if definition["key"] != "lottery_ticket":
-        ev = leg.get("lower_bound_ev")
-        if ev is None or ev < cfg["clean_floor_lower_bound_ev"]:
-            return False
+    # Peter discarded the clean floor as a fence on 24 Dec
+    # 2026. Below the floor ranks lower through _ranked and
+    # prints as a label. It never excludes a leg here. The
+    # Lottery sanity fence lives in the slip builder and
+    # booking gate, not in this pool definition.
     return True
 
 
-def _ranked(picks):
-    return sorted(picks, key=lambda p: (-float(p.get("slip_score") or 0),
-                                        str(p["event_id"]),
-                                        leg_identity(p)))
+def _clean_floor_penalty(pick, cfg=None):
+    floor = -0.218
+    if isinstance(cfg, dict):
+        value = cfg.get("clean_floor_lower_bound_ev")
+        if isinstance(value, (int, float)):
+            floor = float(value)
+    ev = pick.get("lower_bound_ev")
+    if ev is None:
+        return 25.0
+    return min(50.0, max(0.0, (floor - float(ev)) * 100.0))
+
+
+def _ranked(picks, cfg=None):
+    return sorted(
+        picks,
+        key=lambda p: (
+            -(float(p.get("slip_score") or 0)
+              - _clean_floor_penalty(p, cfg)),
+            str(p["event_id"]), leg_identity(p)))
 
 
 def slip_metrics(legs, exposure):
@@ -184,9 +202,11 @@ def build_slips(final_picks, cfg=None):
     padded.
     """
     cfg = cfg or load_config()
-    cap = int(cfg["exposure_cap_codes_per_leg"])
+    # Overlap and exposure counts are report only since Peter
+    # discarded the overlap cap as a fence on 24 Dec 2026. The
+    # old exposure cap value in config fences nothing.
     ranked = _ranked([p for p in final_picks
-                      if p.get("source") == "arbiter_final"])
+                      if p.get("source") == "arbiter_final"], cfg)
     exposure = {}
     slips = []
     def allocation_rank(definition):
@@ -212,9 +232,6 @@ def build_slips(final_picks, cfg=None):
                 continue
             if not _eligible(pick, definition, cfg):
                 continue
-            if definition["key"] not in overlap_exempt and \
-                    exposure.get(leg_identity(pick), 0) >= cap:
-                continue
             if definition["key"] in (
                     "three_odds", "three_odds_enhanced", "steady_5",
                     "bold_10", "bold_20", "long_50", "long_100") \
@@ -224,10 +241,9 @@ def build_slips(final_picks, cfg=None):
                     break
             legs.append(pick)
             seen_events.add(str(pick["event_id"]))
-        if definition["key"] not in overlap_exempt:
-            for leg in legs:
-                exposure[leg_identity(leg)] = exposure.get(
-                    leg_identity(leg), 0) + 1
+        for leg in legs:
+            exposure[leg_identity(leg)] = exposure.get(
+                leg_identity(leg), 0) + 1
         if definition["key"] in (
                 "three_odds", "three_odds_enhanced", "steady_5",
                 "bold_10", "bold_20", "long_50", "long_100"):

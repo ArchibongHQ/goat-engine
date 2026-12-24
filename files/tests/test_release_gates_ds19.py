@@ -353,9 +353,15 @@ class TestGatesReviewFixes(unittest.TestCase):
             rg.slip_leg_violations("lottery_ticket", ok), [])
         cfg = self.cfg()
         cfg["thresholds"]["lottery_below_clean_floor"] = False
-        self.assertIn("below_clean_lb_ev_floor",
-                      rg.slip_leg_violations(
-                          "lottery_ticket", ok, cfg=cfg))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. The clean floor fences nothing on
+        # any category. The Lottery sanity fence above still
+        # binds on its own floor, confidence and odds band.
+        self.assertNotIn("below_clean_lb_ev_floor",
+                         rg.slip_leg_violations(
+                             "lottery_ticket", ok, cfg=cfg))
+        self.assertEqual(
+            rg.slip_leg_violations("steady_5", ok, cfg=cfg), [])
         under = card(outcome="Under 2.5")
         under["goal_verifier"]["evidence_audit"][
             "audited_outcome"] = "Under 2.5"

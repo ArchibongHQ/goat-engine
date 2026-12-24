@@ -34,8 +34,13 @@ class CoverageFirstTest(unittest.TestCase):
         self.assertEqual(cfg["global"]["overlap_cap"]["priority"],
                          list(slip_builder.OVERLAP_PRIORITY))
         self.assertEqual(cfg["global"]["overlap_cap"]["cap"], 3)
-        self.assertIn("coverage first",
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. The overlap note now states report
+        # only, and the priority list is reporting reference.
+        self.assertIn("report",
                       cfg["global"]["overlap_cap"]["note"].lower())
+        self.assertTrue(cfg["global"]["overlap_cap"]["report_only"])
+        self.assertFalse(cfg["global"]["overlap_cap"]["fence"])
 
     def test_board_coverage_counts_and_collapse(self):
         built = {"bold_10": {"legs": [leg(1), leg(2)]},
@@ -77,8 +82,13 @@ class CoverageFirstTest(unittest.TestCase):
         for info in built.values():
             for item in info["legs"]:
                 counts[item["eventId"]] = counts.get(item["eventId"], 0) + 1
-        self.assertLessEqual(max(counts.values()), 3)
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Nothing is removed for overlap, so
+        # small categories keep every leg and appearances
+        # above three are reported, not trimmed.
+        self.assertGreater(max(counts.values()), 3)
         self.assertGreaterEqual(len(counts), 16)
+        self.assertEqual(len(built["single_pick"]["legs"]), 1)
 
     def test_exempt_slips_do_not_mask_clean_collapse(self):
         built = {"bold_20": {"legs": [leg(i) for i in range(1, 14)]},

@@ -596,16 +596,11 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                       else "rollover_guard")
             removed.extend((leg, reason) for leg, _sel in kept)
             kept = []
-    # Below-half named slip suppression binds at booking too,
-    # not only at build. Booking drops shrank Bold 10 from
-    # 10.57 odds at build to a coded 4.25 odds on 24 Dec 2026,
-    # below half its named target. A named slip at less than
-    # half its target mints no code and ships empty with the
-    # achieved odds named, never padded back up. Scope is the
-    # current named target categories only. Historical
-    # standing-target slips such as hundred odds shipped short
-    # under achieved names by their own approved rule and
-    # stay readable and rebookable in replay.
+    # Below-half named slips book under their achieved name.
+    # Peter discarded below-half suppression on 24 Dec 2026.
+    # The legs stay, the record names the achieved odds, and
+    # the booker mints under the achieved name. Nothing is
+    # padded and no empty code is published silently.
     named_targets = {"bold_10": 10.0, "bold_20": 20.0,
                      "long_50": 50.0, "long_100": 100.0}
     target = named_targets.get(_norm(category))
@@ -613,13 +608,6 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     if kept and target is not None:
         total = _total_odds(kept)
         if total is not None and total < target / 2.0:
-            # Non-destructive: removing every leg here destroyed
-            # the refill base on 24 Dec 2026, so Bold 10 and
-            # Bold 20 could never refill past half target after
-            # family-cap removals and shipped no code although a
-            # lawful refill existed. The legs stay for refill;
-            # the record carries below_half and the booker mint
-            # step refuses a code while it stands.
             below_half = (total, target, len(kept))
     record = validate_post_backfill(category, kept, requested, cfg)
     if below_half is not None:
@@ -627,13 +615,14 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
             "achieved_odds": round(below_half[0], 4),
             "target_odds": below_half[1],
             "legs": below_half[2]}
-        record["ok"] = False
+        record["renamed_name"] = "%.2f odds" % below_half[0]
         record["shortfall"] = (
-            "shortfall: no code today, short: achieved %.2f odds "
-            "with %d leg(s) after booking drops, below half its "
-            "%.0f odds target; suppressed rather than mint a "
-            "misleading code, never padded"
-            % (below_half[0], below_half[2], below_half[1]))
+            "shortfall: achieved %.2f odds with %d leg(s) after "
+            "booking drops, below half its %.0f odds target; "
+            "books under the achieved name %.2f odds, never "
+            "padded and never suppressed"
+            % (below_half[0], below_half[2], below_half[1],
+               below_half[0]))
     if guard is not None and not kept and removed:
         record["ok"] = False
         record["shortfall"] = (
@@ -662,60 +651,44 @@ def overlap_sharing(legs_a, legs_b):
     return shared / len(a), shared
 
 
-def validate_overlap(slips_by_category, cap=OVERLAP_CAP,
-                     slip=OVERLAP_SLIP, base_size=None):
-    """Defensible-vs-others overlap violations (exact selections)."""
-    violations = []
+def overlap_report(slips_by_category, slip=OVERLAP_SLIP):
+    """Shared exact selections between one slip and the others.
+
+    Information only since Peter discarded the overlap cap as
+    a fence on 24 Dec 2026. Counts print, nothing is removed
+    and no board fails for overlap alone."""
     base = (slips_by_category or {}).get(slip) or []
-    if not base:
-        return violations
+    base_keys = {exact_key(leg) for leg, _sel in _as_pairs(base)}
+    shared_with = {}
     for other, legs in sorted((slips_by_category or {}).items()):
         if other == slip or not legs:
             continue
-        sharing, shared = overlap_sharing(base, legs)
-        if base_size:
-            sharing = shared / base_size
-        if sharing > cap:
-            violations.append(
-                f"overlap: {slip} shares {shared} exact selection(s) "
-                f"with {other} ({sharing:.0%} of {slip}, "
-                f"cap {cap:.0%})")
-    return violations
+        keys = {exact_key(leg) for leg, _sel in _as_pairs(legs)}
+        shared_with[other] = len(base_keys & keys)
+    return {slip: {"legs": len(base_keys),
+                   "shared_with": shared_with,
+                   "removals": 0, "fence": False}}
+
+
+def validate_overlap(slips_by_category, cap=OVERLAP_CAP,
+                     slip=OVERLAP_SLIP, base_size=None):
+    """No overlap violations exist since 24 Dec 2026.
+
+    The overlap cap is report only. Use overlap_report for the
+    counts. This function stays so older callers keep working
+    and keep receiving the honest answer, which is that
+    overlap alone violates nothing."""
+    return []
 
 
 def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
                     slip=OVERLAP_SLIP, base_size=None):
-    """Trim the overlap slip until it shares <= cap with every other.
+    """Return the overlap slip unchanged with no removals.
 
-    Shared legs are removed lowest-ranked first (end of slip). The
-    denominator is the ORIGINAL Defensible size, so trimming can
-    only reduce sharing. Returns (kept_pairs, removed) for `slip`;
-    other slips are untouched.
-    """
-    base = _as_pairs((slips_by_category or {}).get(slip) or [])
-    if not base:
-        return base, []
-    others = {name: {exact_key(l) for l, _ in _as_pairs(legs)}
-              for name, legs in (slips_by_category or {}).items()
-              if name != slip and legs}
-    removed = []
-    kept = list(base)
-    while kept:
-        worst = None
-        for name, keys in others.items():
-            shared = [p for p in kept if exact_key(p[0]) in keys]
-            denom = base_size or len(base)
-            if denom and len(shared) / denom > cap:
-                worst = shared
-                break
-        if not worst:
-            break
-        victim = worst[-1]
-        kept.remove(victim)
-        removed.append((victim[0], "overlap_cap"))
-    return kept, removed
-
-
+    Peter discarded the overlap cap as a fence on 24 Dec 2026,
+    so this pass removes nothing. The name stays for the
+    booker call sites, which now record zero removals."""
+    return _as_pairs((slips_by_category or {}).get(slip) or []), []
 def validate_slip_blocking(category, legs, verdicts_by_id=None, cfg=None):
     """Post-backfill hard-rule fence: no NOT_SUPPORTED, thin,
     banned-direction or simulated leg on any slip. M1,

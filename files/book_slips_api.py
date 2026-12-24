@@ -1994,7 +1994,7 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
                     category, kept2, requested, cfg)
             drops.extend(_gate_drop(leg, reason, name)
                          for leg, reason in removed3)
-    if not record.get("ok") and not record.get("below_half"):
+    if not record.get("ok"):
         drops.extend(_gate_drop(leg, "mint_gate_not_ok", name) for leg,_ in kept); kept=[]
     # A below-half record alone keeps its legs: the mint step
     # refuses the code by name. Dropping every leg here as
@@ -4623,35 +4623,17 @@ def main():
                 return
             if isinstance(_mint_gate_record, dict) and \
                     _mint_gate_record.get("below_half"):
+                # Peter discarded below-half suppression on
+                # 24 Dec 2026. The slip mints under its
+                # achieved name, which the gate record carries
+                # as renamed_name. It is never an empty code
+                # published silently.
                 _bh = _mint_gate_record["below_half"]
-                _bh_drops = [{
-                    "eventId": _leg.get("eventId"),
-                    "match": f"{_leg.get('home')} v {_leg.get('away')}",
-                    "market": _leg.get("market"),
-                    "outcome": _leg.get("outcome"),
-                    "market_id": _leg.get("market_id"),
-                    "specifier": _leg.get("specifier"),
-                    "reason": "below_half_target",
-                    "stage": "post_backfill_gate", "slip": name}
-                    for _leg, _sel in pairs]
-                log["slips"][name] = {
-                    "code": None, "requested": _requested,
-                    "booked": 0, "totalOdds": None,
-                    "booked_legs": [],
-                    "unmatched": unmatched + _bh_drops,
-                    "backfill_added": [
-                        backfill_leg_record(l)
-                        for l in _backfill_added],
-                    "backfill_candidates_dropped":
-                        _candidates_dropped,
-                    "shortfall": _mint_gate_record.get("shortfall"),
-                    "error": None,
-                    "note": "below half its named target after "
-                            "booking drops; no code minted"}
-                print(f"{name}: NO CODE (below half target: "
+                print(f"{name}: below half target at "
                       f"{_bh.get('achieved_odds')} odds against "
-                      f"{_bh.get('target_odds')} target)")
-                return
+                      f"{_bh.get('target_odds')} target; minting "
+                      f"under the achieved name "
+                      f"{_mint_gate_record.get('renamed_name')!r}")
             def mint_failure_drops(chunk):
                 drops = [
                     {"eventId": s["eventId"], "match": s["_match"],

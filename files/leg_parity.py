@@ -521,22 +521,40 @@ def push_corrected_lb_ev(leg):
     return round(lb_ev + push, 4) if push is not None else lb_ev
 
 
-def clean_lb_ok(category, leg):
-    """True when a leg may sit on this slip under the clean rule.
-
-    Peter, 16 Dec 2026 09:15 WAT (superseding option 2): clean
-    eligibility is push-corrected lb_ev >= -0.218, exact boundary
-    admitted. No point-EV requirement: ev_value stays ranking and
-    label only, the slip builder fills from engine selections
-    and does not re-gate them beyond this floor and the hard
-    rules elsewhere. Missing lb_ev is excluded. Only the
-    label-only exceptions (Lottery, already-booked Overnight
-    record) may carry a leg below the floor. Every other
-    category, known or not, is clean."""
-    if _cat(category) in LABEL_ONLY_CATEGORIES:
-        return True
+def below_clean_floor(leg):
+    """True when push-corrected lb_ev is below minus 21.8 percent
+    or missing. Information for ranking and labelling only."""
     lb_pc = push_corrected_lb_ev(leg)
-    return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
+    return lb_pc is None or lb_pc < CLEAN_LB_FLOOR
+
+
+def clean_floor_penalty_pts(leg):
+    """Ranking penalty points for a leg below the former floor.
+
+    Peter authorised discarding the clean floor as a fence on
+    24 Dec 2026. The penalty is one point for each percentage
+    point of lower-bound expected value below minus 21.8
+    percent, capped at fifty points. A missing lower-bound
+    value carries a fixed twenty five points, because the leg
+    is unproven on this measure but proof fences elsewhere
+    still judge whether it may ship at all."""
+    lb_pc = push_corrected_lb_ev(leg)
+    if lb_pc is None:
+        return 25.0
+    if lb_pc >= CLEAN_LB_FLOOR:
+        return 0.0
+    return round(min(50.0, (CLEAN_LB_FLOOR - lb_pc) * 100.0), 4)
+
+
+def clean_lb_ok(category, leg):
+    """Always True since Peter discarded the clean floor as a
+    fence on 24 Dec 2026. Below minus 21.8 percent is a ranking
+    penalty and a printed label through below_clean_floor and
+    clean_floor_penalty_pts. The Lottery sanity fence, the
+    NOT_SUPPORTED bar, thin data, coherence and the direction
+    bans are separate fences and still bind in
+    slip_admission_ok."""
+    return True
 
 
 LOTTERY_ODDS_MIN = 1.10
@@ -685,12 +703,10 @@ def slip_admission_ok(category, leg, odds=None):
         return False
     if _cat(category) in LOTTERY_CATEGORIES:
         return lottery_fence(leg, odds=odds)[0]
-    if _cat(category) == "overnight":
-        # Fresh Overnight leg: no label-only exception, so the
-        # clean floor judges it like any other slip.
-        lb_pc = push_corrected_lb_ev(leg)
-        return lb_pc is not None and lb_pc >= CLEAN_LB_FLOOR
-    return clean_lb_ok(category, leg)
+    # Peter, 24 Dec 2026: the clean floor is ranking penalty
+    # and label information, never an admission fence, on fresh
+    # Overnight and every other category alike.
+    return True
 
 
 def admission_reasons(category, leg, odds=None):
@@ -706,12 +722,8 @@ def admission_reasons(category, leg, odds=None):
         reasons.append("coherence_quarantine")
     if _cat(category) in LOTTERY_CATEGORIES:
         reasons.extend(lottery_fence(leg, odds=odds)[1])
-    elif _cat(category) == "overnight":
-        lb_pc = push_corrected_lb_ev(leg)
-        if lb_pc is None or lb_pc < CLEAN_LB_FLOOR:
-            reasons.append("negative_lb_ev")
-    elif not clean_lb_ok(category, leg):
-        reasons.append("negative_lb_ev")
+    # Below the former clean floor is labelled and penalty
+    # ranked, never an admission reason (Peter, 24 Dec 2026).
     return reasons
 
 
@@ -789,7 +801,7 @@ def bound_admission_reason(category, leg, bound_odds):
         return None
     if _cat(category) in LOTTERY_CATEGORIES:
         return "lottery_fence"
-    return "negative_lb_ev_bound"
+    return "slip_admission_bound"
 
 
 def lottery_label(category, legs):
@@ -798,15 +810,14 @@ def lottery_label(category, legs):
     -0.218 floor is clean-eligible and is not counted as
     negative lb_ev. The literal 'negative lb_ev' text stays:
     the shipped audit (R31) checks the label carries it."""
-    negative = [l for l in legs or []
-                if not clean_lb_ok("top_5", l)]
+    negative = [l for l in legs or [] if below_clean_floor(l)]
     if not negative:
         return None
     name = "Lottery ticket" if _cat(category) in LOTTERY_CATEGORIES \
         else str(category)
-    return ("%s: %d of %d leg(s) failing the clean gate "
+    return ("%s: %d of %d leg(s) below the former clean floor "
             "(negative lb_ev below -0.218, or lb_ev missing), "
-            "labelled, no edge claimed"
+            "labelled with a ranking penalty, no edge claimed"
             % (name, len(negative), len(legs or [])))
 
 
@@ -822,8 +833,7 @@ def apply_clean_lb_filter(category, legs):
     kept = [l for l in legs if slip_admission_ok(category, l)]
     removed = [l for l in legs
                if not slip_admission_ok(category, l)]
-    label = lottery_label(category, kept) \
-        if _cat(category) in LOTTERY_CATEGORIES else None
+    label = lottery_label(category, kept)
     return kept, removed, label
 
 
@@ -919,11 +929,10 @@ def audit_shipped_legs(slips, verdicts):
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
-        if label and _cat(category) in LABEL_ONLY_CATEGORIES and \
-                "negative lb_ev" not in notes:
+        if label and "negative lb_ev" not in notes:
             violations.append(
-                "%s: negative lb_ev legs shipped without the Lottery "
-                "label" % name)
+                "%s: negative lb_ev legs shipped without the "
+                "below clean floor label" % name)
         for leg in legs:
             if not isinstance(leg, dict):
                 continue
@@ -957,13 +966,9 @@ def audit_shipped_legs(slips, verdicts):
             _probe = dict(leg)
             if _bound is not None:
                 ensure_lb_fields(_probe, odds=_bound)
-            if not clean_lb_ok(category, _probe):
-                violations.append(
-                    "%s: clean slip ships leg failing the clean "
-                    "gate (negative lb_ev below -0.218, or lb_ev "
-                    "missing) %s (lb_ev=%s, ev_value=%s)"
-                    % (name, match, _probe.get("lb_ev"),
-                       _probe.get("ev_value")))
+            # Below the former clean floor ships labelled with
+            # a ranking penalty since 24 Dec 2026. The label
+            # check above is the remaining requirement.
             if _cat(category) != "overnight" and \
                     _coherence_blocks(leg):
                 violations.append(

@@ -75,21 +75,32 @@ def write_run(tmp, eligible=80, unique=22, empty_core=7):
 
 
 class TestQaGatesAgent8(unittest.TestCase):
-    def test_today_shape_empty_majority_fails_checklist(self):
+    def test_today_shape_empty_majority_is_informational(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Empty majority no longer withholds.
+        # The counts print as information and the funnel
+        # census alarm is the replacement warning. Defect
+        # empty and the fewer than four coded core floor
+        # still block, and this shape has six coded core.
         with tempfile.TemporaryDirectory() as tmp:
             slips = write_run(tmp)
             status, evidence = run_checklist.empty_slip_check(
                 {"slips": slips})
-            self.assertEqual(status, "FAIL", evidence)
-            self.assertIn("7 of 13 feasible core", evidence)
+            self.assertEqual(status, "PASS", evidence)
+            self.assertIn("The empty core count is 7", evidence)
 
-    def test_today_shape_fails_completeness(self):
+    def test_today_shape_completeness_reports_counts(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation, as above. Completeness records the
+        # empty counts without turning empty majority into a
+        # problem. Booked collapse still fails, below.
         with tempfile.TemporaryDirectory() as tmp:
             write_run(tmp)
             record = completeness_coverage.check_completeness(tmp)
-            self.assertTrue(record["problems"], record)
+            self.assertEqual(record["problems"], [], record)
+            self.assertEqual(record["empty_core_category_count"], 7)
             self.assertEqual(
-                completeness_coverage.main([tmp]), 1)
+                completeness_coverage.main([tmp]), 0)
 
     def test_booked_collapse_after_booking_fails(self):
         # Pre-booking slips cover the floor, booking drops leave

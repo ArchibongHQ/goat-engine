@@ -150,18 +150,19 @@ def test_overlap_counts_alt_and_appearances():
                 for name, m in [("banker_treble", "A"),
                                 ("steady_2", "B"),
                                 (third, "C"), ("steady_5", "D")]}
-    # Test-change-reason: Value Picks is optional and exempt
-    # only from the overlap cap (Peter, 23 Dec 2026 18:22 WAT).
-    # With Value Picks third, core appearances are exactly
-    # three and nothing is removed. With core Bold 10 third,
-    # the fourth core appearance is removed, proving
-    # alternative markets on one fixture count together.
+    # Test-change-reason: Peter 24 Dec 2026 discard
+    # authorisation. Overlap is report only in every shape.
+    # Alternative markets on one fixture still count together
+    # in the appearance report, and nothing is removed.
     exempt = board("value_picks")
     removals = sb.apply_overlap_cap(copy.deepcopy(exempt), CFG)
     assert sum(removals.values()) == 0
     built = board("bold_10")
-    removals = sb.apply_overlap_cap(copy.deepcopy(built), CFG)
-    assert sum(removals.values()) == 1  # 4th core appearance over cap 3
+    copy_built = copy.deepcopy(built)
+    removals = sb.apply_overlap_cap(copy_built, CFG)
+    assert sum(removals.values()) == 0
+    assert copy_built["bold_10"]["overlap_report"][
+        "max_appearances"] == 4
     apps = ec.fixture_appearances(built)
     assert apps["7"] == ["banker_treble", "steady_2", "bold_10", "steady_5"]
 

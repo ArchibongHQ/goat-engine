@@ -644,13 +644,8 @@ def load_config(path=None):
                         f"{path}: category {name!r} "
                         "tier1_calibrated_pool product_floor must be "
                         "a number in (1, 10)")
-                if not (isinstance(build.get("band_cap"),
-                                   (int, float)) and
-                        build["band_cap"] > 1.70):
-                    raise SlipConfigError(
-                        f"{path}: category {name!r} "
-                        "tier1_calibrated_pool band_cap must be a "
-                        "number above 1.70")
+                # No band_cap requirement since Peter discarded
+                # the Tier 1 cap of 2.10 on 24 Dec 2026.
                 if "admit_band_c" in build and not isinstance(
                         build["admit_band_c"], bool):
                     raise SlipConfigError(
@@ -1449,6 +1444,11 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
         out.append("audit_missing")
     if isinstance(leg, dict) and leg.get("in_set") is False:
         out.append("not_in_set")
+    if _parity is not None and isinstance(leg, dict):
+        _probe = dict(leg)
+        _parity.ensure_lb_fields(_probe)
+        if _parity.below_clean_floor(_probe):
+            out.append("below_clean_floor")
     if is_corners_leg(leg) and _corners_lambda(v, leg) is None:
         out.append("corners_lambda_unsourced")
     return out
@@ -1834,7 +1834,15 @@ def penalty_pts(v):
                  if label not in gate and label != "no_goal_verifier"]
     extra_pts = (STORY_WEAK_EXTRA_PENALTY_PTS
                  if story_weak_disagreement(v) else 0.0)
-    return base + 25.0 * len(extra) + extra_pts
+    clean_pts = 0.0
+    if _parity is not None:
+        # Peter, 24 Dec 2026: below the former clean floor is a
+        # proportional ranking penalty, never a fence. The
+        # label alone adds no flat twenty five points on top.
+        _probe = dict(v)
+        _parity.ensure_lb_fields(_probe)
+        clean_pts = _parity.clean_floor_penalty_pts(_probe)
+    return base + 25.0 * len(extra) + extra_pts + clean_pts
 
 
 _PLAIN_MARKET_WORDS = (
@@ -3178,6 +3186,12 @@ def _clean_pool(cat_name, legs, verdicts=None):
         _parity.ensure_lb_fields(leg)
         if _parity.slip_admission_ok(cat_name, leg) and \
                 _parity.shippable_proof_ok(leg):
+            # Peter, 24 Dec 2026: a leg below the former clean
+            # floor stays in the pool, stamped so the slip face
+            # and the ranking penalty both name it.
+            leg["below_clean_floor"] = _parity.below_clean_floor(leg)
+            leg["clean_floor_penalty_pts"] = (
+                _parity.clean_floor_penalty_pts(leg))
             out.append(leg)
     excluded = len(legs) - len(out)
     if excluded:
@@ -3610,7 +3624,13 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
     _labels = list(leg.get("gate_labels") or [])
     _added = 0
     for _label in slip_ranking_labels(leg, None, None, verdict=v):
-        if _label == "story_weak_disagreement":
+        if _label in ("story_weak_disagreement",
+                      "below_clean_floor"):
+            # Both already carry their own penalty in
+            # penalty_pts. A flat charge here would count the
+            # same weakness twice.
+            if _label not in _labels:
+                _labels.append(_label)
             continue
         if _label not in _labels:
             _labels.append(_label)
@@ -5315,8 +5335,13 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         return False, "thin_data"
     if early:
         return False, "early_pass"
-    band_cap = build.get("band_cap", 2.10)
     admit_c = build.get("admit_band_c", True)
+    # Peter authorised discarding the Tier 1 cap of 2.10 on
+    # 24 Dec 2026. A band C fixture at any Over 2.5 price is
+    # admitted and ranked. The Over 1.5 pool definition, the
+    # three to below four combined band and the five leg cap
+    # are unchanged. A stale band_cap key in an old config is
+    # read by nobody and fences nothing.
     if r.get("over25_odds") is None:
         # No Over 2.5 price in the odds packet and none in the
         # labelled reason-text fallback. That is unpriced, never
@@ -5324,11 +5349,8 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         # defaulted to band C and excluded lawful legs whose real
         # packet prices sat inside the cap.
         return False, "over25_unpriced"
-    if r["market_band"] == "C":
-        if not admit_c:
-            return False, "market_band_C"
-        if r["over25_odds"] > band_cap:
-            return False, "band_C_above_2.10"
+    if r["market_band"] == "C" and not admit_c:
+        return False, "market_band_C"
     if r["xg_band"] == "reject":
         return False, "xg_reject"
     if r["league_status"] == "excluded_below_floor":
@@ -7256,8 +7278,13 @@ def funnel_census(verdicts, eligible, built, cfg=None):
         if _parity is None:
             return not leg.get("thin_data")
         _parity.ensure_lb_fields(leg)
+        # Clean qualified here means at or above the former
+        # clean floor. Since 24 Dec 2026 below the floor still
+        # ships labelled, and this count is the funnel alarm
+        # that shows how much of the pool needed the label.
         return bool(_parity.slip_admission_ok("banker_treble", leg)
-                    and _parity.shippable_proof_ok(leg))
+                    and _parity.shippable_proof_ok(leg)
+                    and not _parity.below_clean_floor(leg))
 
     # Clean survival is measured on the senior main-run
     # universe the clean categories draw from. Counting
@@ -7455,472 +7482,62 @@ OVERLAP_EXEMPT = _empty_gate.OVERLAP_EXEMPT_CATEGORIES
 
 
 def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
-    """Same exact leg in at most 3 clean slips (config
-    global.overlap_cap.cap, default 3). Lottery and the carried
-    Overnight record are exempt and do not count. Smallest slips
-    keep their legs first; a later slip that loses a leg refills
-    from its own category pool (clean, thin-excluded, ranked) with
-    legs still under the cap, and ships short with the reason when
-    the pool cannot refill. The refill also tops up slips the
-    parity gate left below their leg range or band floor.
-    Mutates built in place; returns {category: removed}."""
-    cap = 3
-    spec = ((cfg or {}).get("global") or {}).get("overlap_cap") or {}
-    if isinstance(spec.get("cap"), int) and spec["cap"] > 0:
-        cap = spec["cap"]
-    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
-    by_id = {str(v.get("eventId")): v for v in verdicts or []
-             if isinstance(v, dict)}
-    priority = spec.get("priority") or OVERLAP_PRIORITY
-    order = [n for n in priority if n in built]
-    order += [n for n in built
-              if n not in order and n not in OVERLAP_EXEMPT]
+    """Report fixture appearances across slips. Remove nothing.
+
+    Peter authorised discarding the overlap cap as a fence on
+    24 Dec 2026. Overlapping slips are views of one ranked
+    pool, so a fixture may appear on more than three slips.
+    This pass counts appearances, stamps an overlap report on
+    every slip, prints the count in the notes, sorts each slip
+    into category rank order, and returns an empty removal
+    record for every category. Refilling short slips belongs
+    to the Oracle distribution bridge later in the build,
+    under every remaining fence. Exact duplicate slips are
+    still named by the duplicate pass, which is a product
+    identity rule and not an overlap cap."""
     counts = {}
-
-    def key(leg):
-        # Per-fixture appearance: a family alternative leg counts
-        # toward the same fixture cap as the board pick (B5).
-        return str(leg.get("eventId") or "")
-
-    _pool_cache = {}
-
-    def pool_for(name):
-        if name in _pool_cache:
-            return _pool_cache[name]
-        cat = cats.get(name)
-        if cat is None or eligible is None:
-            _pool_cache[name] = []
-            return []
-        try:
-            if _family_sources(cat):
-                pool, _counts = _family_candidates(
-                    cat, eligible, verdicts, cfg)
-                return pool
-            pool = _filtered_pool(cat, eligible, cfg)
-        except Exception:  # noqa: BLE001 - refill never crashes build
-            _pool_cache[name] = []
-            return []
-        result = _one_leg_per_fixture(
-            RANKERS[_effective_rank_key(cat)](pool))
-        _pool_cache[name] = result
-        return result
-
-    # Reserve every category minimum before any category spends
-    # cap slots beyond its minimum. Smallest minimums allocate
-    # first: largest-first allocation on 23 Dec 2026 spent cap
-    # three on Long/Bold slips built from the same admitted pool
-    # and left Steady/Top/Single empty although pool legs existed.
-    # Extras still allocate in coverage-first priority order in
-    # the main loop below. The cap stays three, reserved legs are
-    # chosen in category rank order so a category definition such
-    # as Banker Treble highest confidence is never overridden by
-    # appearance spreading, and no slip is padded: a minimum ships
-    # short when cap capacity or the admitted pool cannot fill it.
-    def _minimum_want(name):
-        build = (cats.get(name) or {}).get("build") or {}
-        if build.get("rollover_guard"):
-            # Reserve every chosen leg, not the optimizer minimum:
-            # reserving two of four legs let the cap strip a third
-            # fixture on 23 Dec 2026, dropping 3.03 to 2.23 and
-            # emptying the priority slip.
-            return len(built[name].get("legs") or [])
-        return (build.get("exact_legs") or build.get("n")
-                or build.get("min_legs")
-                or (build.get("optimizer") or {}).get("min_legs")
-                or 0)
-
-    reserved = {}
-    reserved_refills = {}
-    # Category minimums can sum past cap capacity (unique pool
-    # fixtures times cap). Scale every minimum by the same share
-    # then, with a floor of one leg where a candidate exists, so
-    # neither large nor small categories starve to empty while
-    # another category fills in full. Extras below restore the
-    # large slips first from any remaining cap capacity.
-    _candidates = {}
-    _all_ids = set()
-    for _name in order:
-        _built = list(built[_name].get("legs") or [])
-        # Pool candidates count toward capacity even when the
-        # built slip already meets its minimum: counting built
-        # legs only understates the fixtures the cap can spread
-        # across and scales every reserve down for no reason.
-        _pool = pool_for(_name) if eligible is not None else []
-        _ids = {key(leg) for leg in _built + _pool if key(leg)}
-        _candidates[_name] = _ids
-        _all_ids.update(_ids)
-    _effective = {}
-    for n in order:
-        _want = _minimum_want(n)
-        if not _want:
-            continue
-        # Full minimum for small slips, half minimum floor for
-        # large slips, and a three leg floor for every other
-        # category. The floor is the permanent fix for the
-        # fresh board of 23 Dec 2026: medium and specialised
-        # categories (Halves, Value, Clean Sheet, Short 5,
-        # Top 8, EV+ Six) had no reserve at all, so generic
-        # extras and small slip reserves spent all three
-        # appearances of their qualified fixtures first and
-        # the overlap cap emptied them. A category with
-        # qualified legs now keeps a floor before any category
-        # spends cap slots on extras. The cap stays three and
-        # no slip is padded: the floor is capped by the
-        # candidate count and ships short when capacity binds.
-        if _want <= 3 or n in ("steady_5", "goal_rush", "corners_10") or \
-                ((cats.get(n) or {}).get("build") or {}).get(
-                    "rollover_guard"):
-            # Goal Rush and Corners Rush are core family views.
-            # Reserving only three legs let generic core slips
-            # spend the three appearances of their fixtures first
-            # and Goal Rush shipped six of eight on 24 December
-            # 2026 although its pool held thirteen candidates.
-            # They reserve their full named size before extras.
-            # The overlap cap value stays three.
-            _target = _want
-        elif n in ("bold_10", "bold_20", "long_50", "long_100"):
-            _target = (_want + 1) // 2
-        else:
-            _target = min(3, _want)
-        _effective[n] = min(_target, len(_candidates[n]))
-    def _is_rollover(n):
-        return bool(((cats.get(n) or {}).get("build") or {}).get(
-            "rollover_guard"))
-
-    _capacity = len(_all_ids) * cap
-    _total_want = sum(_effective.values())
-    if _total_want and _capacity and _total_want > _capacity:
-        # Rollover slips keep every chosen leg; larger slips
-        # absorb the cap instead of scaling the priority slip
-        # below its band.
-        _protected = ("goal_rush", "corners_10")
-        _targets = {n: (w if _is_rollover(n) or n in _protected else
-                        max(1, round(w * _capacity / _total_want))
-                        if w else 0)
-                    for n, w in _effective.items()}
-        while sum(_targets.values()) > _capacity:
-            _trim = max((n for n in _targets
-                         if _targets[n] > 1 and not _is_rollover(n)
-                         and n not in _protected),
-                        key=lambda n: (_targets[n], -order.index(n)),
-                        default=None)
-            if _trim is None:
-                # Capacity cannot honour every reserve even after
-                # generic slips reach one leg. Trim the protected
-                # family reserves last, largest first, rather
-                # than silently exceeding the cap.
-                _trim = max((n for n in _targets
-                             if _targets[n] > 1
-                             and not _is_rollover(n)),
-                            key=lambda n: (_targets[n],
-                                           -order.index(n)),
-                            default=None)
-            if _trim is None:
-                break
-            _targets[_trim] -= 1
-    else:
-        _targets = dict(_effective)
-    # three_odds reserves explicitly first (Peter, 23 Dec 2026):
-    # the rollover is sorted before Enhanced and every other
-    # clean slip, never by slip size. After the rollovers,
-    # scarce pools reserve first: a category whose qualified
-    # legs are a small subset of the shared pool loses every
-    # fixture if generic categories reserve first, which is
-    # how Clean Sheet and EV+ Six emptied on one qualified
-    # leg each while larger pools still had alternatives.
-    # Headline categories reserve before provisional duplicates.
-    # On a six-fixture clean pool cap capacity cannot give every
-    # one of eighteen categories a leg, and scarce-first alone
-    # let Top 5, Top 8 and Short 5 duplicates spend the last
-    # appearances while Banker Treble emptied (23 Dec 2026
-    # revised board). Provisional duplicates ship short or empty
-    # with their reason before a headline slip starves.
-    # Goal Rush reserves its full eight after the small exact
-    # slips and before the large generic floors and extras.
-    # Reserving only three, as before, starved Goal Rush
-    # itself. Its reserve legs are chosen least contested
-    # first below, so the full reserve does not spend the top
-    # generic fixtures Bold and Long need. Reserving its
-    # top-ranked eight ahead of the generic floors starved
-    # Bold 10 to empty on the 24 Dec 2026 replay.
-    _headline = ("steady_2", "banker_treble", "single_pick",
-                 "steady_5", "goal_rush", "bold_10", "bold_20",
-                 "long_50", "long_100", "corners_10")
-    reserve_order = sorted(
-        (n for n in order if _targets.get(n)),
-        key=lambda n: (0 if n == "three_odds"
-                       else 1 if _is_rollover(n)
-                       else 2 if n in ("goal_rush", "corners_10")
-                       else 3,
-                       # Provisional duplicates reserve last.
-                       1 if n not in _headline else 0,
-                       # Scarce specialised pools reserve before
-                       # generic headline slips: Verified Three had
-                       # one qualified fixture and emptied while
-                       # generic slips with six alternatives spent
-                       # its last appearance.
-                       0 if len(_candidates[n]) <= 2 else 1,
-                       # Exact small headline slips reserve before
-                       # large generic floors: Banker Treble is by
-                       # definition the three highest confidence
-                       # legs under the cap, and candidate-count
-                       # order let large floors spend its fixtures
-                       # first although they had alternatives.
-                       _headline.index(n) if n in _headline else 99,
-                       len(_candidates[n]),
-                       _targets[n], order.index(n)))
-    # Generic demand per fixture: how many built generic slips
-    # already want the fixture. Goal Rush reserve choice reads
-    # it so a full Goal Rush reserve spends appearances on the
-    # fixtures generic slips need least.
-    _generic_demand = {}
-    for _gname in ("steady_5", "bold_10", "bold_20", "long_50",
-                   "long_100"):
-        for _leg in (built.get(_gname) or {}).get("legs") or []:
-            _generic_demand[key(_leg)] = _generic_demand.get(
-                key(_leg), 0) + 1
-    for name in reserve_order:
-        want = _targets[name]
-        build = (cats.get(name) or {}).get("build") or {}
-        built_legs = list(built[name].get("legs") or [])
-        candidates = [(i, leg) for i, leg in enumerate(built_legs)]
-        # Pool alternatives always ride along, even when the built
-        # slip already meets its reserve target: on a six-fixture
-        # clean pool every built leg can be cap-full by reserve
-        # time, and without pool alternatives the category reserves
-        # nothing and empties although qualified legs under the
-        # cap exist (23 Dec 2026 revised board, steady_2).
-        seen_ids = {key(leg) for leg in built_legs}
-        for i, leg in enumerate(pool_for(name)):
-            if key(leg) not in seen_ids:
-                candidates.append((len(built_legs) + i, leg))
-        # Category rank first. Appearance count only breaks a
-        # rank tie, which cannot happen for distinct candidates,
-        # and the overlap cap below still refuses a fixture at
-        # three appearances. Lowest-count-first reserve sorting
-        # shipped lower confidence Banker Treble legs although
-        # the three highest confidence fixtures were under cap.
-        # Goal Rush is the exception (24 Dec 2026): it reserves
-        # its full eight from a wider family pool, choosing
-        # the least contested fixtures first, rank breaking
-        # ties, so its reserve leaves the top generic fixtures
-        # for Bold and Long. Every other category keeps rank
-        # first, Banker Treble included.
-        if name == "goal_rush":
-            candidates.sort(key=lambda item: (
-                _generic_demand.get(key(item[1]), 0),
-                counts.get(key(item[1]), 0), item[0]))
-        else:
-            candidates.sort(key=lambda item: (
-                item[0], counts.get(key(item[1]), 0)))
-        legs, on_ids = [], set()
-        for _rank, leg in candidates:
-            if len(legs) >= want:
-                break
-            if key(leg) in on_ids or counts.get(key(leg), 0) >= cap:
-                continue
-            if id(leg) not in {id(x) for x in built_legs}:
-                # A pool reserve must pass the same basic fences as
-                # a refill; built legs already passed their build.
-                if _gate_false(leg) or _gate_false(
-                        by_id.get(key(leg))):
-                    continue
-                if is_under_direction(leg):
-                    continue
-                if build.get("exclude_thin_data") and \
-                        leg.get("thin_data") and \
-                        not _arbiter_final(leg):
-                    continue
-                if rollover_guard_build(name, cfg) is not None and (
-                        leg.get("market") != "Over/Under"
-                        or leg.get("outcome") != "Over 1.5"
-                        or leg.get("thin_data")):
-                    continue
-                if (_num(leg.get("odds")) or 0.0) <= 1.0:
-                    continue
-                if _parity is not None:
-                    verdict = by_id.get(key(leg))
-                    if verdict is None:
-                        continue
-                    _parity.ensure_lb_fields(leg)
-                    if not _parity.slip_admission_ok(name, leg) or \
-                            not _parity.shippable_proof_ok(leg) or \
-                            not _parity.verdict_r25_ok(verdict):
-                        continue
-            legs.append(leg)
-            on_ids.add(key(leg))
-            # Three Odds Enhanced is the same rollover legs as
-            # Three Odds by design. Counting the duplicate pair
-            # twice eats cap capacity and starves small slips on
-            # a thin pool, so the enhanced copy does not spend a
-            # second appearance for a fixture already reserved
-            # on Three Odds.
-            if not (name == "three_odds_enhanced" and key(leg) in {
-                    key(x) for x in reserved.get("three_odds") or []}):
-                counts[key(leg)] = counts.get(key(leg), 0) + 1
-        reserved[name] = legs
-        reserved_refills[name] = sum(
-            1 for leg in legs
-            if id(leg) not in {id(x) for x in built_legs})
-    removals = {}
-    for name in order:
-        info = built[name]
-        cat = cats.get(name) or {}
-        build = cat.get("build") or {}
-        kept = list(reserved.get(name) or [])
-        kept_ids = {key(leg) for leg in kept}
-        removed = 0
-        # Refill target: top_n fills to n; a band fills to its leg
-        # minimum and its odds floor, inside its ceiling and cap.
-        want = (build.get("exact_legs") or build.get("n")
-                or build.get("min_legs") or len(kept))
-        ceiling = build.get("ceiling")
-        target = build.get("target")
-        max_legs = build.get("cap") or cat.get("max_legs") or want
-        # Reserve legs can be pool alternatives chosen while built
-        # legs were cap-full at reserve time. Re-adding every built
-        # leg on top inflated Banker Treble from three legs to six
-        # and Long 100 from eighteen legs to twenty-seven. Extras
-        # restore the built take or the category minimum, whichever
-        # is larger, and never pass the category maximum. Refill
-        # below can still top a short slip toward its odds target
-        # inside that same maximum.
-        intended = min(max_legs,
-                       max(len(info.get("legs") or []), want))
-        for leg in info.get("legs") or []:
-            if id(leg) in {id(x) for x in kept} or key(leg) in kept_ids:
-                continue
-            if len(kept) >= intended:
-                continue
-            if counts.get(key(leg), 0) >= cap:
-                removed += 1
-                continue
-            counts[key(leg)] = counts.get(key(leg), 0) + 1
-            kept.append(leg)
-        refilled = reserved_refills.get(name, 0)
-        if eligible is not None and (
-                len(kept) < want or (target and kept and
-                                     combined_odds(kept) < target
-                                     and len(kept) < max_legs)):
-            on_ids = {str(l.get("eventId") or "") for l in kept}
-            refill_pool = pool_for(name)
-            if target:
-                # A target slip refills toward its named target.
-                # Rank-order refill took the shortest clean legs
-                # and left Bold 10 at 2.83 odds, under half its
-                # target and suppressed, on the 24 Dec 2026
-                # replay. Highest odds first, category rank
-                # breaking ties, ceiling and cap still binding,
-                # never past the leg maximum.
-                refill_pool = [cand for _i, cand in sorted(
-                    enumerate(refill_pool),
-                    key=lambda item: (
-                        -(_num(item[1].get("odds")) or 0.0),
-                        item[0]))]
-            for cand in refill_pool:
-                prod = combined_odds(kept) if kept else 1.0
-                if len(kept) >= want and (
-                        not target or prod >= target):
-                    break
-                if len(kept) >= max_legs:
-                    break
-                if str(cand.get("eventId") or "") in on_ids:
-                    continue
-                if _gate_false(cand) or _gate_false(
-                        by_id.get(str(cand.get("eventId") or ""))):
-                    continue
-                if counts.get(key(cand), 0) >= cap:
-                    continue
-                if is_under_direction(cand):
-                    continue
-                if build.get("exclude_thin_data") and \
-                        cand.get("thin_data") and \
-                        not _arbiter_final(cand):
-                    continue
-                if rollover_guard_build(name, cfg) is not None and (
-                        cand.get("market") != "Over/Under"
-                        or cand.get("outcome") != "Over 1.5"
-                        or cand.get("thin_data")):
-                    # Rollover refill takes Tier 1 Over 1.5 legs
-                    # only; a selected leg of another market is
-                    # padded filler on this slip, never a refill.
-                    continue
-                if _parity is not None:
-                    verdict = by_id.get(str(cand.get("eventId") or ""))
-                    if verdict is None:
-                        continue
-                    _parity.ensure_lb_fields(cand)
-                    if not _parity.slip_admission_ok(name, cand) or \
-                            not _parity.shippable_proof_ok(cand) or \
-                            not _parity.verdict_r25_ok(verdict):
-                        continue
-                odds = _num(cand.get("odds")) or 0.0
-                if odds <= 1.0:
-                    continue
-                if ceiling is not None and prod * odds >= ceiling:
-                    continue
-                trial = kept + [cand]
-                # A non-halves refill that lowers an already
-                # over-cap halves share must not be blocked by
-                # the share it is fixing: 5 halves in 13 legs
-                # blocked every refill at 5/14, although 5/15
-                # is inside the cap (23 Dec 2026).
-                if name not in HALVES_GUARD_EXEMPT and \
-                        halves_share(trial) > 0.35 and \
-                        halves_share(trial) >= halves_share(kept):
-                    continue
-                if _doctrine is not None and _doctrine.ah_cap_on() \
-                        and sum(1 for l in trial
-                                if _doctrine.is_handicap(l)) > \
-                        _doctrine.max_handicap_legs(len(trial)):
-                    continue
-                kept.append(cand)
-                on_ids.add(str(cand.get("eventId") or ""))
-                counts[key(cand)] = counts.get(key(cand), 0) + 1
-                refilled += 1
-        if removed or refilled:
-            if removed:
-                removals[name] = removed
-            info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
-            info["combined_odds"] = combined_odds(kept) if kept else None
-            notes = []
-            if removed:
-                notes.append(
-                    "overlap cap %d: %d leg(s) from fixture(s) "
-                    "already on %d clean slips removed (alternative "
-                    "legs count)" % (cap, removed, cap))
-            if refilled:
-                notes.append(
-                    "refilled %d leg(s) from the category pool "
-                    "(clean, thin-excluded, under the overlap cap)"
-                    % refilled)
-            if len(kept) < want:
-                notes.append(
-                    "ships short: %d of %d legs, pool cannot refill "
-                    "under the guardrails, never padded"
-                    % (len(kept), want))
-                if not info.get("shortfall"):
-                    info["shortfall"] = notes[-1]
-            info.setdefault("notes", []).extend(notes)
-            if not kept:
-                info["empty_reason"] = (
-                    "overlap cap %d removed every leg; pool cannot "
-                    "refill under the guardrails" % cap)
-            disp, renamed, rnote = achieved_display_name(
-                name, info["combined_odds"], cfg, n_legs=len(kept))
-            info["display_name"] = disp
-            info["renamed"] = renamed
-            if rnote:
-                info["notes"].append(rnote)
-        else:
-            # Reserve allocation can choose pool alternatives after
-            # built legs, so reserve order is not always category
-            # rank order. Sort on every exit so the shipped slip
-            # always reads in its category rank order.
-
-            info["legs"] = sort_slip_legs(name, kept, cfg) if kept else []
-    return removals
-
+    for info in (built or {}).values():
+        for leg in (info or {}).get("legs") or []:
+            event_id = str((leg or {}).get("eventId") or "")
+            if event_id:
+                counts[event_id] = counts.get(event_id, 0) + 1
+    over_three = {event_id: count for event_id, count
+                  in sorted(counts.items()) if count > 3}
+    for name, info in (built or {}).items():
+        legs = list((info or {}).get("legs") or [])
+        if legs:
+            try:
+                info["legs"] = sort_slip_legs(name, legs, cfg)
+            except Exception:  # noqa: BLE001 - report never breaks build
+                info["legs"] = legs
+        report = {
+            "fence": False,
+            "removals": 0,
+            "max_appearances": max(counts.values()) if counts else 0,
+            "fixtures_over_three": over_three,
+            "appearances": {
+                str(leg.get("eventId") or ""): counts.get(
+                    str(leg.get("eventId") or ""), 0)
+                for leg in legs if leg.get("eventId")},
+        }
+        info["overlap_report"] = report
+        note = (
+            "overlap report: the most repeated fixture appears "
+            "on %d slip(s), %d fixture(s) appear on more than "
+            "three slips, and no leg was removed for overlap"
+            % (report["max_appearances"], len(over_three)))
+        notes = info.setdefault("notes", [])
+        # This pass runs more than once in a build. Replace the
+        # earlier overlap line so the printed count always
+        # describes the composition at the latest pass and the
+        # note never duplicates with a stale count.
+        notes[:] = [n for n in notes
+                    if not str(n).startswith("overlap report:")]
+        notes.append(note)
+    # The old removal record shape stands: a category appears
+    # only when legs were removed, with the count. Nothing is
+    # ever removed now, so the record is empty.
+    return {}
 def restamp_final_honesty(built, cfg=None, consensus=None):
     """Honesty describes the final shipped composition.
 
@@ -8433,9 +8050,9 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
             return False
         if eid(cand) in {eid(leg) for leg in legs}:
             return False
-        if name not in OVERLAP_EXEMPT \
-                and clean_counts().get(eid(cand), 0) >= overlap_cap:
-            return False
+        # Overlap is report only since 24 Dec 2026. Appearance
+        # counts print in the overlap report and remove and
+        # refuse nothing here.
         return trial_ok(name, legs + [cand], cand, before=legs)
 
     def stamp(name, note):
@@ -8513,10 +8130,8 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
             for cand in pool_for(name):
                 if eid(cand) in {eid(leg) for leg in legs}:
                     continue
-                if name not in OVERLAP_EXEMPT \
-                        and clean_counts().get(eid(cand), 0) \
-                        >= overlap_cap:
-                    continue
+                # Overlap counts are report only, never a
+                # reason to skip a lawful refill leg.
                 for victim in sorted(
                         legs, key=lambda leg: _num(leg.get("odds")) or 0):
                     if coverage.get(eid(victim), 0) <= 1:
@@ -8589,9 +8204,8 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
             if len(legs) < room(name):
                 continue
             coverage = coverage_counts()
-            if name not in OVERLAP_EXEMPT \
-                    and clean_counts().get(fixture_id, 0) >= overlap_cap:
-                continue
+            # Overlap counts are report only, never a reason
+            # to skip a coverage rescue.
             for victim in reversed(legs):
                 if coverage.get(eid(victim), 0) <= 1:
                     continue
@@ -9715,12 +9329,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
-    # Below-half named long slips publish no code. A Bold 10 at
-    # 1.89 odds or a Long 50 at 1.10 odds is not the named slip,
-    # and minting a code for it misleads even with an achieved
-    # rename (Peter, 23 Dec 2026 revised remaining-fixtures
-    # board). The category ships empty today with the achieved
-    # odds named, never padded to reach half its target.
+    # Below-half named slips book under their achieved name.
+    # Peter discarded below-half suppression on 24 Dec 2026:
+    # achieved renaming only, no suppression, and never an
+    # empty code silently. The legs stay, the display name
+    # states the achieved odds, and the shortfall names the
+    # target it fell short of. Nothing is padded.
     for _name, _info in out.items():
         _build = (cats.get(_name) or {}).get("build") or {}
         _target = _num(_build.get("target"))
@@ -9729,19 +9343,24 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             continue
         _achieved = combined_odds(_legs)
         if _achieved < _target / 2.0:
-            _info["suppressed_below_half"] = {
+            _info["below_half"] = {
                 "target_odds": _target,
                 "achieved_odds": round(_achieved, 4),
                 "legs": len(_legs)}
-            _info["legs"] = []
-            _info["combined_odds"] = None
-            _info["empty_reason"] = (
-                "no code today, short: achieved %.2f odds with "
-                "%d leg(s), below half its %.0f odds target on "
-                "the thin remaining pool; suppressed rather than "
-                "mint a misleading code, never padded"
-                % (_achieved, len(_legs), _target))
-            _info["shortfall"] = _info["empty_reason"]
+            _disp, _renamed, _rnote = achieved_display_name(
+                _name, _achieved, cfg, n_legs=len(_legs))
+            _info["display_name"] = _disp
+            _info["renamed"] = True
+            _note = (
+                "below half its %.0f odds target at %.2f odds "
+                "with %d leg(s); books under the achieved name "
+                "%s, never padded and never suppressed"
+                % (_target, _achieved, len(_legs), _disp))
+            _info.setdefault("notes", []).append(_note)
+            if _rnote and _rnote not in _info["notes"]:
+                _info["notes"].append(_rnote)
+            _info["shortfall"] = _note
+            _info["empty_reason"] = None
     _complete_fixture_coverage(out, verdicts, eligible,
                                ineligible, cfg,
                                regen_time=regen_time)
@@ -9781,6 +9400,39 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
         if isinstance(_info.get("pool_counts"), dict):
             _info["pool_counts"]["legs"] = len(
                 _info.get("legs") or [])
+    # Final below-floor label refresh. Bridge, contract and
+    # coverage passes can add or remove legs after the first
+    # label was stamped, so the printed label and the leg
+    # stamps are rebuilt from the final composition here.
+    # Peter discarded the clean floor as a fence on 24 Dec
+    # 2026: below-floor legs ship labelled with a ranking
+    # penalty on every category, Lottery included.
+    if _parity is not None:
+        for _name, _info in out.items():
+            _legs = _info.get("legs") or []
+            for _leg in _legs:
+                _parity.ensure_lb_fields(_leg)
+                _leg["below_clean_floor"] = bool(
+                    _parity.below_clean_floor(_leg))
+                _leg["clean_floor_penalty_pts"] = (
+                    _parity.clean_floor_penalty_pts(_leg))
+            _notes = _info.setdefault("notes", [])
+            _notes[:] = [
+                n for n in _notes
+                if "below the former clean floor" not in str(n)]
+            _label = _parity.lottery_label(_name, _legs)
+            if _label:
+                _notes.append(_label)
+    # An empty slip sells nothing, so it carries its plain
+    # category name. A fence pass can empty a slip after an
+    # achieved name was stamped from legs that no longer ship,
+    # and that stale achieved name must not survive.
+    for _name, _info in out.items():
+        if not (_info.get("legs") or []):
+            _info["display_name"] = (
+                (cats.get(_name) or {}).get("display") or _name)
+            _info["renamed"] = False
+            _info["combined_odds"] = None
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg)
     for _info in out.values():

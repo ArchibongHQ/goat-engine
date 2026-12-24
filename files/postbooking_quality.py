@@ -228,6 +228,7 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
         "prebook_unique": len(prebook_unique),
     }
     failures.extend(gate_result["failures"])
+    warnings.extend(gate_result.get("warnings") or [])
     # A retired or unknown booking entry on a board carrying
     # the current frozen record is a record defect. Historical
     # booking files remain readable and are not counted.
@@ -343,12 +344,27 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
                     % (category, match.group(1), float(total)))
         target = TARGET_ODDS.get(category)
         if target and float(total) < target * TARGET_FLOOR_SHARE:
-            failures.append(
-                "%s category name integrity failed: coded at "
-                "%.2f odds with %d leg(s), below half its %.0f "
-                "odds target; rebuild it from clean legs or "
-                "withhold it, never pad it"
-                % (category, float(total), len(_legs(entry)), target))
+            # Peter discarded below-half suppression on
+            # 24 Dec 2026. Below half books under its achieved
+            # name. The only failure left is a display name
+            # that still promises the target with no achieved
+            # odds beside it, because that name misleads.
+            display = str(entry.get("display_name") or "")
+            achieved_named = bool(re.search(
+                r"achieved\s+[0-9]+(?:\.[0-9]+)?\s+odds",
+                display, re.I)) or bool(re.match(
+                r"^\s*[0-9]+(?:\.[0-9]+)?\s+odds\s*$",
+                display, re.I))
+            if not achieved_named:
+                failures.append(
+                    "%s category name integrity failed: coded at "
+                    "%.2f odds with %d leg(s), below half its %.0f "
+                    "odds target, under a name that does not "
+                    "state the achieved odds; rename it to the "
+                    "achieved odds, never pad it and never "
+                    "suppress it"
+                    % (category, float(total), len(_legs(entry)),
+                       target))
 
     # Stale achieved headings in the rendered report. The
     # booking display name was correct on 23 Dec 2026 while

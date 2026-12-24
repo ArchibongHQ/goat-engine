@@ -180,7 +180,12 @@ class ArbiterFinalRecord(unittest.TestCase):
                              "chosen_engine": "oracle"},
                     slip_eligible=True)
         below_floor = dict(base, lb_ev=-0.30)
-        self.assertFalse(bp.gate_pass(below_floor, NOW))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below the former clean floor is a
+        # ranking penalty and a label, never a fence. The
+        # hard blocks below still fence.
+        self.assertTrue(bp.gate_pass(below_floor, NOW))
+        self.assertTrue(leg_parity.below_clean_floor(below_floor))
         not_supported = json.loads(json.dumps(base))
         not_supported["goal_verifier"]["evidence_audit"][
             "verdict"] = "NOT_SUPPORTED"

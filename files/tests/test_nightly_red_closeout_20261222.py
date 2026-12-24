@@ -71,12 +71,18 @@ class OverlapReserveTest(unittest.TestCase):
         # third leg dropped a 3.03 slip below its band and
         # emptied the priority slip. The cap still binds below.
         self.assertEqual(len(built["three_odds"]["legs"]), 3)
-        # The cap of three still binds every fixture board wide.
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Overlap is report only. Small slips
+        # keep their exact legs because nothing is removed,
+        # and appearances above three are counted in the
+        # report.
         counts = {}
         for info in built.values():
             for one in info["legs"]:
                 counts[one["eventId"]] = counts.get(one["eventId"], 0) + 1
-        self.assertLessEqual(max(counts.values()), 3)
+        self.assertGreater(max(counts.values()), 3)
+        self.assertEqual(
+            built["steady_2"]["overlap_report"]["removals"], 0)
 
 
 class LadderBoundTest(unittest.TestCase):

@@ -79,7 +79,14 @@ class AllocationStarvationTest(unittest.TestCase):
             for item in info["legs"]:
                 counts[item["eventId"]] = \
                     counts.get(item["eventId"], 0) + 1
-        self.assertLessEqual(max(counts.values()), 3)
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Overlap is report only, so appearances
+        # above three are counted and printed, never removed.
+        # No specialised category starves because nothing is
+        # taken away from any slip.
+        self.assertGreater(max(counts.values()), 3)
+        self.assertEqual(
+            built["steady_5"]["overlap_report"]["removals"], 0)
 
     def test_overlap_emptied_qualified_category_fails_checklist(self):
         slips = [{"category": "halves_10", "legs": [],

@@ -26,7 +26,6 @@
   {
    "build": {
     "admit_band_c": true,
-    "band_cap": 2.1,
     "cap": 5,
     "ceiling": 4.0,
     "exclude_thin_data": true,
@@ -68,7 +67,6 @@
   {
    "build": {
     "admit_band_c": true,
-    "band_cap": 2.1,
     "cap": 5,
     "ceiling": 4.0,
     "exclude_thin_data": true,
@@ -957,7 +955,9 @@
   },
   "overlap_cap": {
    "cap": 3,
-   "note": "Peter decision 23 Dec 2026 18:22 WAT: coverage first inside core, and the same fixture in at most three core slips. Eight optional categories, Lottery and Singles Basket are exempt from this three-appearance cap only and do not spend core appearances. Every other fence still binds. Core reserves before optional allocation.",
+   "fence": false,
+   "report_only": true,
+   "note": "Peter authorised discarding the overlap cap as a fence on 24 Dec 2026. Appearances are counted and printed in the overlap report, and no leg is removed or refused for overlap. The cap number and priority list stay as reporting reference only. Every other fence still binds.",
    "priority": [
     "long_100",
     "long_50",
@@ -1125,7 +1125,6 @@
   {
    "build": {
     "admit_band_c": true,
-    "band_cap": 2.1,
     "cap": 5,
     "ceiling": 4.0,
     "exclude_thin_data": true,

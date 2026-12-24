@@ -81,7 +81,9 @@ class MintGateOverlap(unittest.TestCase):
                          ["sr:match:100", "sr:match:101", "sr:match:102"])
         self.assertEqual(drops, [])
 
-    def test_defensible_mint_still_overlap_trimmed(self):
+    def test_defensible_mint_overlap_report_only(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Overlap removes nothing at mint.
         fams = ["double_chance", "btts", "totals", "halves",
                 "draw_no_bet", "result_and_totals", "both_halves",
                 "clean_sheet"]
@@ -92,9 +94,9 @@ class MintGateOverlap(unittest.TestCase):
         kept, drops, _rec = bk.gate_mint_pairs(
             "Value Picks", "value_picks", list(shared), 10, None,
             {"lottery_ticket": list(shared)})
-        self.assertLessEqual(len(kept), 7)
-        self.assertTrue(all(d["reason"] == "overlap_cap"
-                            for d in drops))
+        self.assertEqual(len(kept), 8)
+        self.assertFalse(any(d["reason"] == "overlap_cap"
+                             for d in drops))
 
 
 class RenamedAccounting(unittest.TestCase):
@@ -243,8 +245,14 @@ class BackfillPushRecord(unittest.TestCase):
         self.assertTrue(lp.clean_lb_ok("hundred_odds", rec))
         below = leg("sr:match:6", outcome="Over 2", lb_ev=-0.60,
                     p_push=0.10)
-        self.assertFalse(lp.clean_lb_ok(
-            "hundred_odds", bk.backfill_leg_record(below)))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below the former clean floor is a
+        # penalty and a label, never an exclusion. The push
+        # record still proves which side of the floor it is on.
+        record = bk.backfill_leg_record(below)
+        self.assertTrue(lp.clean_lb_ok("hundred_odds", record))
+        self.assertTrue(lp.below_clean_floor(record))
+        self.assertGreater(lp.clean_floor_penalty_pts(record), 0)
 
 
 class WithheldStrip(unittest.TestCase):

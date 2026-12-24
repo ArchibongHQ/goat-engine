@@ -169,16 +169,19 @@ class BuildSlipsStandingCodeCase(unittest.TestCase):
         self.assertIsNone(row["hit_rate"])
         self.assertIn("Standing code", row["note"])
         # The legged slips are untouched by the standing logic.
-        # Test-change-reason: Peter, 23 Dec 2026, a named slip
-        # below half its odds target publishes no code, so on
-        # this six-identical-leg board Bold 20 ships empty with
-        # the below-half reason and the legged witness is the
-        # three-leg Three Odds slip. Key by category, because
-        # achieved-odds renaming changes display names.
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below-half suppression is gone, so
+        # Bold 20 is no longer emptied for falling below half
+        # its target. On this six-identical-leg board its leg
+        # set is identical to the Lottery ticket, and exact
+        # duplicate identity still empties it with that reason
+        # named. The legged witness is the three-leg Three
+        # Odds slip. Key by category, because achieved-odds
+        # renaming changes display names.
         by_cat = {s["category"]: s for s in slips}
         self.assertEqual(len(by_cat["three_odds"]["legs"]), 3)
         self.assertEqual(by_cat["bold_20"]["legs"], [])
-        self.assertIn("below half",
+        self.assertIn("identical leg set",
                       by_cat["bold_20"]["empty_reason"])
 
     def test_empty_pool_without_code_produces_no_row(self):

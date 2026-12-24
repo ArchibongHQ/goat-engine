@@ -202,14 +202,17 @@ def test_goal_rush_reserves_before_generic_slips_consume_cap():
     sb.apply_overlap_cap(built, CFG, eligible=eligible,
                          verdicts=vs)
     assert len(built["goal_rush"]["legs"]) == 8
-    # The cap value is unchanged: no fixture sits on more
-    # than three of these clean slips.
+    # Test-change-reason: Peter 24 Dec 2026 discard
+    # authorisation. Overlap is report only, so Goal Rush
+    # keeps all eight legs and appearances above three are
+    # counted in the report, never removed.
     counts = {}
     for info in built.values():
         for leg in info["legs"]:
             counts[leg["eventId"]] = counts.get(
                 leg["eventId"], 0) + 1
-    assert max(counts.values()) <= 3
+    assert max(counts.values()) > 3
+    assert built["goal_rush"]["overlap_report"]["removals"] == 0
 
 
 def test_funnel_census_alarms_on_today_shape():

@@ -3136,7 +3136,8 @@ def value_fallthrough_shadow(legs, arbitration_order, selection):
     p_push = best.get("p_push") or 0.0
     # Push-corrected floor, same basis as leg_parity: lb_ev + p_push.
     routing = ("unknown_no_lb_ev" if lb_ev is None else
-               "clean" if lb_ev + p_push >= -0.218 else "lottery_only")
+               "clean" if lb_ev + p_push >= -0.218
+               else "below_clean_floor_labelled")
     sel = selection or {}
     return {"mode": "shadow", "story": leading,
             "market": best.get("market"), "line": best.get("line"),
@@ -5570,6 +5571,167 @@ def _stamp_preview_status(verdict, enrichment):
     return verdict
 
 
+PRICED_LEGS_PER_FAMILY_CAP = 12
+PRICED_LEGS_TOTAL_CAP = 160
+
+
+def _priced_leg_market_id(leg, market, outcome, specifier, event):
+    """Exact offered market id for one priced leg, or None.
+
+    The leg record wins when it carries an id. Otherwise the
+    event inventory is matched on market name and outcome,
+    with the specifier required to agree when the inventory
+    records one. Nothing is guessed from prose and a sibling
+    line never supplies the identity."""
+    for key in ("market_id", "source_market_id"):
+        if leg.get(key) is not None and str(leg[key]).strip():
+            return str(leg[key])
+    book = leg.get("bookAs") if isinstance(leg.get("bookAs"), dict) \
+        else {}
+    if book.get("market_id") is not None and \
+            str(book["market_id"]).strip():
+        return str(book["market_id"])
+    markets = ((event or {}).get("odds") or {}).get("markets") or \
+        (event or {}).get("markets") or []
+    for record in markets:
+        if not isinstance(record, dict):
+            continue
+        if record.get("status") not in (0, None):
+            continue
+        name = record.get("name") or record.get("desc")
+        if str(name or "").strip() != str(market or "").strip():
+            continue
+        outcomes = record.get("outcomes") or {}
+        if outcome not in outcomes:
+            continue
+        offered_specifier = record.get("specifier")
+        if offered_specifier is not None and \
+                str(offered_specifier).strip() != \
+                str(specifier or "").strip():
+            continue
+        if record.get("id") is not None:
+            return str(record["id"])
+    return None
+
+
+def priced_legs_from_legs(legs, event=None):
+    """Structured priced legs per evaluated family.
+
+    Every priced leg the story producer evaluated, in the exact
+    identity shape the slip pools read: family, market,
+    outcome, specifier, market_id, odds, raw_prob, value_edge
+    and in_set where known. Pools stop depending on best_line
+    only, and no price is ever parsed from prose. Banned
+    directions are recorded nowhere here, because a priced
+    record that can only fence a pool is noise. The list is
+    capped at twelve legs per family, best value edge first,
+    and one hundred and sixty legs in total, so one fixture
+    record stays a record and never becomes a second board."""
+    by_family = {}
+    seen = set()
+    for leg in legs or []:
+        if not isinstance(leg, dict):
+            continue
+        odds = _num(leg.get("odds"))
+        if odds is None or odds <= 1.0:
+            continue
+        stamp_exact_identity(leg)
+        market = leg.get("market_name") or engine_market_for_leg(leg)
+        outcome = leg.get("outcome") or outcome_for_leg(leg)
+        if not market or not outcome:
+            continue
+        if _leg_banned(dict(leg, market=market, outcome=outcome)):
+            continue
+        specifier = leg.get("specifier")
+        specifier = "" if specifier is None else str(specifier)
+        family = leg.get("market_family") or leg.get("family") or \
+            family_of_market(leg.get("market"), leg.get("story"))
+        if not family:
+            continue
+        market_id = _priced_leg_market_id(
+            leg, market, outcome, specifier, event)
+        key = (str(family), str(market_id or ""), str(market),
+               specifier, str(outcome))
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_prob = _num(leg.get("raw_prob"))
+        if raw_prob is None:
+            chance = _num(leg.get("p_stats"))
+            if chance is None:
+                chance = _num(leg.get("final_p"))
+            raw_prob = round(chance * 100.0, 4) \
+                if chance is not None else None
+        elif raw_prob <= 1.0:
+            raw_prob = round(raw_prob * 100.0, 4)
+        value_edge = _num(leg.get("value_edge"))
+        if value_edge is None:
+            delta = _num(leg.get("delta_p"))
+            value_edge = round(delta * 100.0, 4) \
+                if delta is not None else None
+        implied = _num(leg.get("implied_prob"))
+        if implied is None:
+            fair = _num(leg.get("p_fair"))
+            implied = round(fair * 100.0, 4) \
+                if fair is not None else round(100.0 / odds, 4)
+        row = {
+            "family": str(family),
+            "market": str(market),
+            "outcome": str(outcome),
+            "specifier": specifier,
+            "market_id": market_id,
+            "odds": odds,
+            "raw_prob": raw_prob,
+            "value_edge": value_edge,
+            "in_set": leg.get("in_set")
+            if isinstance(leg.get("in_set"), bool) else None,
+            "implied_prob": implied,
+            "confidence": raw_prob,
+            "ev_value": round(_num(leg.get("ev")) * 100.0, 4)
+            if _num(leg.get("ev")) is not None else None,
+            "story": leg.get("story"),
+        }
+        by_family.setdefault(str(family), []).append(row)
+    rows = []
+    for family in sorted(by_family):
+        ranked = sorted(
+            by_family[family],
+            key=lambda row: (-(row["value_edge"]
+                               if row["value_edge"] is not None
+                               else -1e9),
+                             -(row["raw_prob"] or 0.0),
+                             row["market"], row["specifier"],
+                             row["outcome"]))
+        rows.extend(ranked[:PRICED_LEGS_PER_FAMILY_CAP])
+    return rows[:PRICED_LEGS_TOTAL_CAP]
+
+
+def attach_priced_legs(verdict, event=None):
+    """Stamp priced_legs on one story verdict and return it.
+
+    The verdict level list carries its family on every row,
+    which is the shape slip_builder reads. When the verdict
+    already carries evaluated_families, each family record
+    also receives its own priced_legs list beside best_line,
+    so family pools read every priced line and not only the
+    best line."""
+    if not isinstance(verdict, dict):
+        return verdict
+    legs = list(verdict.get("legs") or [])
+    legs.extend(
+        row for row in verdict.get("evaluated_not_selected") or []
+        if isinstance(row, dict) and _num(row.get("odds")))
+    rows = priced_legs_from_legs(legs, event)
+    verdict["priced_legs"] = rows
+    families = verdict.get("evaluated_families")
+    if isinstance(families, dict):
+        for family, record in families.items():
+            if isinstance(record, dict):
+                record["priced_legs"] = [
+                    row for row in rows if row["family"] == family]
+    return verdict
+
+
 def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                    devig_hook=None, devig_method=None, fallback_fn=None,
                    m2=None, mode=None, config=None, config_path=None,
@@ -5606,6 +5768,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
             devig_hook, devig_method, m2)
         # §2(g) odds verification + A1 handoff, on every verdict
         # (live, shadow and no-bet alike).
+        attach_priced_legs(result, event)
         result["odds_check"] = verify_story_odds(event, result)
         result["story_verdict"] = emit_story_verdict(
             result, engine_candidates, engine_final_pick)
@@ -5638,6 +5801,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                             "central": None, "adjustments": [],
                             "story_scores": {}, "arbitration_order": [],
                             "runner_up": None})
+            attach_priced_legs(verdict, event)
             verdict["odds_check"] = verify_story_odds(event, verdict)
             verdict["story_verdict"] = emit_story_verdict(
                 verdict, engine_candidates, engine_final_pick)
@@ -5657,6 +5821,7 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
                             "central": None, "adjustments": [],
                             "story_scores": {}, "arbitration_order": [],
                             "runner_up": None})
+            attach_priced_legs(verdict, event)
             verdict["odds_check"] = verify_story_odds(event, verdict)
             verdict["story_verdict"] = emit_story_verdict(
                 verdict, engine_candidates, engine_final_pick)

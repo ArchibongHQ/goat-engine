@@ -120,12 +120,18 @@ class TestCleanLbEv(unittest.TestCase):
                 dict(base, eventId="c",
                      ev_value=5.0)]  # missing lb: not clean
 
-    def test_clean_excludes_negative_and_missing(self):
+    def test_clean_keeps_negative_and_missing_labelled(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below the former clean floor and
+        # missing lower-bound value are penalty and label
+        # information, never exclusions from a clean slip.
         kept, removed, label = lp.apply_clean_lb_filter(
             "top_5", self._legs())
-        self.assertEqual([l["eventId"] for l in kept], ["a"])
-        self.assertEqual(len(removed), 2)
-        self.assertIsNone(label)
+        self.assertEqual([l["eventId"] for l in kept],
+                         ["a", "b", "c"])
+        self.assertEqual(removed, [])
+        self.assertIn("2 of 3", label)
+        self.assertIn("negative lb_ev", label)
 
     def test_lottery_keeps_labelled(self):
         # Option A fence: below-clean-floor leg b stays labelled;
@@ -148,22 +154,28 @@ class TestCleanLbEv(unittest.TestCase):
                          "goal_rush", "nonsenior")
 
     def test_former_label_only_categories_are_clean(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Every category keeps below-floor legs
+        # labelled with a proportional ranking penalty.
         for category in self.FORMER_LABEL_ONLY:
             with self.subTest(category=category):
                 kept, removed, label = lp.apply_clean_lb_filter(
                     category, self._legs())
-                self.assertEqual([l["eventId"] for l in kept], ["a"])
-                self.assertEqual(len(removed), 2)
-                self.assertIsNone(label)
-                self.assertFalse(lp.clean_lb_ok(
-                    category, {"lb_ev": -0.476}))
-                self.assertFalse(lp.clean_lb_ok(category, {}))
-                # 16 Dec floor: -0.218 admitted exactly, below
-                # excluded, point EV does not gate.
+                self.assertEqual([l["eventId"] for l in kept],
+                                 ["a", "b", "c"])
+                self.assertEqual(removed, [])
+                self.assertIn("negative lb_ev", label)
                 self.assertTrue(lp.clean_lb_ok(
-                    category, {"lb_ev": -0.218}))
-                self.assertFalse(lp.clean_lb_ok(
-                    category, {"lb_ev": -0.219, "ev_value": 9.0}))
+                    category, {"lb_ev": -0.476}))
+                self.assertTrue(lp.below_clean_floor(
+                    {"lb_ev": -0.476}))
+                self.assertGreater(lp.clean_floor_penalty_pts(
+                    {"lb_ev": -0.476}), 25.0)
+                self.assertTrue(lp.below_clean_floor({}))
+                self.assertFalse(lp.below_clean_floor(
+                    {"lb_ev": -0.218}))
+                self.assertTrue(lp.below_clean_floor(
+                    {"lb_ev": -0.219, "ev_value": 9.0}))
 
     def test_overnight_record_keeps_labelled(self):
         kept, removed, label = lp.apply_clean_lb_filter(
@@ -173,11 +185,14 @@ class TestCleanLbEv(unittest.TestCase):
         self.assertIn("negative lb_ev", label)
 
     def test_unknown_category_is_clean_not_label_only(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation, as above for every category.
         kept, removed, label = lp.apply_clean_lb_filter(
             "some_future_slip", self._legs())
-        self.assertEqual([l["eventId"] for l in kept], ["a"])
-        self.assertEqual(len(removed), 2)
-        self.assertIsNone(label)
+        self.assertEqual([l["eventId"] for l in kept],
+                         ["a", "b", "c"])
+        self.assertEqual(removed, [])
+        self.assertIn("negative lb_ev", label)
 
     def test_category_sets_partition_the_approved_slips(self):
         import json
@@ -231,17 +246,41 @@ class TestCleanLbEv(unittest.TestCase):
                 kept, removed, rec = \
                     slip_gate.enforce_post_backfill(
                         category, legs, 3, {})
-                self.assertEqual(
-                    [l["eventId"] for l, _s in kept], want)
-                self.assertTrue(any(r == "negative_lb_ev"
-                                    for _l, r in removed))
+                # Test-change-reason: Peter 24 Dec 2026
+                # discard authorisation. No leg drops for
+                # negative lower-bound value. Three odds still
+                # drops legs over its combined band ceiling,
+                # which is its definition and was not
+                # discarded.
+                if category == "three_odds":
+                    # The whole four leg set sits outside the
+                    # three to below four band, so the rollover
+                    # definition empties it. That band was not
+                    # discarded.
+                    self.assertEqual(kept, [])
+                    self.assertTrue(any(
+                        r == "rollover_guard"
+                        for _l, r in removed))
+                else:
+                    self.assertEqual(
+                        [l["eventId"] for l, _s in kept],
+                        ["a", "b", "c"])
+                self.assertFalse(any(r == "negative_lb_ev"
+                                     for _l, r in removed))
 
-    def test_slip_gate_enforces_clean_and_labels_lottery(self):
+    def test_slip_gate_keeps_below_floor_and_labels_lottery(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. The clean slip keeps every leg and
+        # the label names the below-floor count. The Lottery
+        # sanity fence still removes the missing-value leg.
         kept, removed, rec = slip_gate.enforce_post_backfill(
             "top_5", self._legs(), 3, {})
-        self.assertEqual([l["eventId"] for l, _s in kept], ["a"])
-        self.assertTrue(any(r == "negative_lb_ev"
-                            for _l, r in removed))
+        self.assertEqual([l["eventId"] for l, _s in kept],
+                         ["a", "b", "c"])
+        self.assertFalse(any(r == "negative_lb_ev"
+                             for _l, r in removed))
+        self.assertIn("negative lb_ev",
+                      rec.get("lottery_label") or "")
         kept, removed, rec = slip_gate.enforce_post_backfill(
             "lottery_ticket", self._legs(), 3, {})
         self.assertEqual(len(kept), 2)
@@ -279,11 +318,10 @@ class TestShippedAudit(unittest.TestCase):
                           "labelled, no edge claimed"]}]
         self.assertEqual(lp.audit_shipped_legs(lot, [v]), [])
 
-    def test_shipped_negative_lb_fails_even_labelled_off_lottery(self):
-        # A face label does not make a clean slip clean: the
-        # final-1710 hundred/thousand slips carried the label and
-        # the negative leg. Only Lottery and the already-booked
-        # Overnight record may ship it, and only labelled.
+    def test_shipped_negative_lb_labelled_off_lottery_passes(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. A labelled below-floor leg ships on
+        # any category. An unlabelled one still fails, below.
         v = verdict()
         l = dict(v, lb_ev=-0.476, lb_chance=0.4721)
         note = ["%s: 1 of 1 leg(s) negative lb_ev (or lb_ev "
@@ -296,9 +334,7 @@ class TestShippedAudit(unittest.TestCase):
                           "legs": [l],
                           "notes": [note[0] % category]}]
                 violations = lp.audit_shipped_legs(slips, [v])
-                self.assertTrue(
-                    any("clean slip" in x for x in violations),
-                    violations)
+                self.assertEqual(violations, [])
         overnight = [{"name": "Overnight", "category": "overnight",
                       "legs": [l],
                       "notes": [note[0] % "overnight"]}]
@@ -308,7 +344,12 @@ class TestShippedAudit(unittest.TestCase):
 
 
 class TestBackfillRefill(unittest.TestCase):
-    def test_refill_excludes_negative_lb_clean_allows_lottery(self):
+    def test_refill_admits_negative_lb_labelled_everywhere(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Booking refill admits a below-floor
+        # leg to a clean slip as penalty and label
+        # information, and the Lottery fence still admits it
+        # inside its own sanity band.
         import book_slips_api as book
         cand = {"eventId": "x", "home": "A", "away": "B",
                 "market": "1X2", "market_id": "1", "specifier": "",
@@ -335,7 +376,7 @@ class TestBackfillRefill(unittest.TestCase):
         binder = lambda c: ({"odds": 2.0}, None, {})  # noqa: E731
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="top_5")
-        self.assertEqual(out["legs"], [])
+        self.assertEqual(len(out["legs"]), 1)
         out = book.refill_slip([], [dict(cand)], binder, want_legs=1,
                                max_legs=40, category="lottery_ticket")
         self.assertEqual(len(out["legs"]), 1)
@@ -412,11 +453,17 @@ class TestCleanLbFloor(unittest.TestCase):
         self.assertTrue(lp.clean_lb_ok(
             "top_5", {"ev_value": 5.0, "lb_ev": 0.02}))
 
-    def test_below_floor_excluded(self):
-        self.assertFalse(lp.clean_lb_ok(
+    def test_below_floor_labelled_not_excluded(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation.
+        self.assertTrue(lp.clean_lb_ok(
             "top_5", {"ev_value": 5.0, "lb_ev": -0.219}))
-        self.assertFalse(lp.clean_lb_ok(
-            "top_5", {"ev_value": 529.0, "lb_ev": -1.0}))
+        self.assertTrue(lp.below_clean_floor(
+            {"ev_value": 5.0, "lb_ev": -0.219}))
+        self.assertAlmostEqual(lp.clean_floor_penalty_pts(
+            {"lb_ev": -0.219}), 0.1, places=6)
+        self.assertEqual(lp.clean_floor_penalty_pts(
+            {"lb_ev": -1.0}), 50.0)
 
     def test_point_ev_does_not_gate_clean(self):
         # Slip builder is a filler, not a second engine: a
@@ -428,9 +475,13 @@ class TestCleanLbFloor(unittest.TestCase):
             "top_5", {"ev_value": 0.0, "lb_ev": -0.218}))
         self.assertTrue(lp.clean_lb_ok("top_5", {"lb_ev": -0.05}))
 
-    def test_missing_lb_excluded(self):
-        self.assertFalse(lp.clean_lb_ok("top_5", {"ev_value": 5.0}))
-        self.assertFalse(lp.clean_lb_ok("top_5", {}))
+    def test_missing_lb_labelled_not_excluded(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Missing value carries the fixed
+        # twenty five point penalty and the label.
+        self.assertTrue(lp.clean_lb_ok("top_5", {"ev_value": 5.0}))
+        self.assertTrue(lp.below_clean_floor({"ev_value": 5.0}))
+        self.assertEqual(lp.clean_floor_penalty_pts({}), 25.0)
 
     def test_push_correction_admits_refund_leg(self):
         # Stamped lb_ev + p_push: -0.40 + 0.20 = -0.20, inside
@@ -438,18 +489,18 @@ class TestCleanLbFloor(unittest.TestCase):
         leg_push = {"market": "Handicap", "odds": 1.8,
                     "lb_ev": -0.40, "p_push": 0.20,
                     "p_push_pct": 20.0, "ev_value": -2.0}
-        self.assertTrue(lp.clean_lb_ok("top_5", leg_push))
+        self.assertFalse(lp.below_clean_floor(leg_push))
         # Same leg without a recorded push chance: stamped lb_ev
         # stands and the leg is below the floor.
         no_push = {k: v for k, v in leg_push.items()
                    if k not in ("p_push", "p_push_pct")}
-        self.assertFalse(lp.clean_lb_ok("top_5", no_push))
+        self.assertTrue(lp.below_clean_floor(no_push))
         # p_push_pct alone (percent units) also corrects.
         pct_only = dict(no_push, p_push_pct=20.0)
-        self.assertTrue(lp.clean_lb_ok("top_5", pct_only))
+        self.assertFalse(lp.below_clean_floor(pct_only))
         # Exact corrected boundary: -0.418 + 0.20 = -0.218.
         edge = dict(leg_push, lb_ev=-0.418)
-        self.assertTrue(lp.clean_lb_ok("top_5", edge))
+        self.assertFalse(lp.below_clean_floor(edge))
 
     def test_bound_odds_reprice_stamps(self):
         leg_bound = {"market": "1X2", "outcome": "Home",
@@ -462,7 +513,11 @@ class TestCleanLbFloor(unittest.TestCase):
         # and lb_ev reprices with it below the floor.
         self.assertLess(leg_bound["ev_value"], 0)
         self.assertLess(leg_bound["lb_ev"], -0.218)
-        self.assertFalse(lp.clean_lb_ok("top_5", leg_bound))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Repriced below the former floor is
+        # labelled and penalty ranked, never excluded.
+        self.assertTrue(lp.below_clean_floor(leg_bound))
+        self.assertTrue(lp.clean_lb_ok("top_5", leg_bound))
 
     def test_lottery_and_overnight_exemptions_unchanged(self):
         below_floor = {"ev_value": -5.0, "lb_ev": -0.40}

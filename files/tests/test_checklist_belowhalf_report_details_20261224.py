@@ -24,7 +24,11 @@ import run_checklist
 
 
 class TestBelowHalfGateProblem(unittest.TestCase):
-    def test_below_half_no_code_is_explained_not_a_violation(self):
+    def test_below_half_no_code_is_suppression_defect(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Below half books under its achieved
+        # name, so no code beside the record is the discarded
+        # suppression shape and must be named.
         entry = {
             "code": None, "booked": 0,
             "post_backfill_gate": {
@@ -34,8 +38,9 @@ class TestBelowHalfGateProblem(unittest.TestCase):
                 "shortfall": "below half its 20 odds target",
             },
         }
-        self.assertIsNone(
-            run_checklist.post_backfill_gate_problem("Bold 20", entry))
+        problem = run_checklist.post_backfill_gate_problem(
+            "Bold 20", entry)
+        self.assertIn("achieved name", problem)
 
     def test_real_violations_still_fail(self):
         entry = {
@@ -57,7 +62,10 @@ class TestBelowHalfGateProblem(unittest.TestCase):
             "Bold 20", entry)
         self.assertIn("no violation or shortfall recorded", problem)
 
-    def test_below_half_with_a_code_still_fails(self):
+    def test_below_half_with_a_code_passes(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. A code under the achieved name is
+        # the expected shape.
         entry = {
             "code": "ABC123",
             "post_backfill_gate": {
@@ -66,7 +74,7 @@ class TestBelowHalfGateProblem(unittest.TestCase):
                                "target_odds": 20.0, "legs": 6},
             },
         }
-        self.assertIsNotNone(
+        self.assertIsNone(
             run_checklist.post_backfill_gate_problem("Bold 20", entry))
 
     def test_passing_gate_is_no_problem(self):

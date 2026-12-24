@@ -89,7 +89,12 @@ class TestPostbookingQuality(unittest.TestCase):
         joined = "\n".join(result["failures"])
         self.assertIn("9 unique booked fixture", joined)
         self.assertIn("47 eligible", joined)
-        self.assertIn("long_50", joined)
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Long 50 coded below half under an
+        # achieved name is lawful now and names no failure.
+        # A target name with no achieved odds still fails.
+        self.assertIn("bold_10 category name integrity", joined)
+        self.assertNotIn("long_50 category name integrity", joined)
         self.assertIn("stale achieved odds", joined)
         self.assertIn("visible report text", joined)
         # Test-change-reason: Peter retired six categories on
@@ -97,10 +102,17 @@ class TestPostbookingQuality(unittest.TestCase):
         # categories. Seven feasible core and eight optional
         # categories are empty after booking in this shape.
         self.assertEqual(result["metrics"]["categories"], 21)
-        self.assertEqual(result["metrics"]["empty_categories"], 15)
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Five core slips coded below half
+        # their target now count as filled under achieved
+        # names, so ten categories are empty, not fifteen,
+        # and two feasible core categories are empty. The
+        # board still fails on coverage collapse, stale
+        # achieved odds, name integrity and report text.
+        self.assertEqual(result["metrics"]["empty_categories"], 10)
         self.assertEqual(
             result["metrics"]["feasible_core_categories"], 13)
-        self.assertEqual(result["metrics"]["empty_core_categories"], 7)
+        self.assertEqual(result["metrics"]["empty_core_categories"], 2)
         self.assertEqual(
             result["metrics"]["historical_retired_rows"],
             ["non_under_three", "plus_line_away_five",
@@ -109,6 +121,9 @@ class TestPostbookingQuality(unittest.TestCase):
         self.assertEqual(result["metrics"]["unique_booked"], 9)
 
     def test_empty_majority_counts_categories_not_singles_entries(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Empty majority prints as a warning
+        # with counts and withholds nothing by itself.
         slips, booking, verdicts, _report = _fresh_shape()
         # Empty one more core category: eight of thirteen
         # feasible core categories is a majority even though
@@ -117,7 +132,12 @@ class TestPostbookingQuality(unittest.TestCase):
             "category": "goal_rush", "code": None, "totalOdds": None,
             "booked_legs": []}
         result = assess_postbooking(slips, booking, verdicts, "")
-        self.assertIn("empty majority", "\n".join(result["failures"]))
+        self.assertNotIn("empty majority",
+                         "\n".join(result["failures"]))
+        # The count still names categories, never expanded
+        # Singles Basket entries, in the gate record.
+        self.assertEqual(
+            result["metrics"]["empty_core_categories"], 3)
 
     def test_long_internal_note_renders_closed_not_scattered(self):
         note = ("Clean legs only. " + "Strategy slips Option C "

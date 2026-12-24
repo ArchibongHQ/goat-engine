@@ -91,7 +91,12 @@ class TestStampAndReprice(unittest.TestCase):
         l = leg(c_hat=None, confidence=None)
         lp.ensure_lb_fields(l, odds=1.5)
         self.assertIsNone(l.get("lb_ev"))
-        self.assertFalse(lp.clean_lb_ok("top_5", l))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. A missing lower-bound value is
+        # labelled with the fixed penalty, never excluded by
+        # the former clean floor. Proof fences judge the leg.
+        self.assertTrue(lp.below_clean_floor(l))
+        self.assertEqual(lp.clean_floor_penalty_pts(l), 25.0)
 
 
 class TestValidatorUnknownCategory(unittest.TestCase):

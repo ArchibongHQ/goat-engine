@@ -76,13 +76,15 @@ class TestOver25PacketPrice(unittest.TestCase):
         ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
         self.assertTrue(ok, why)
 
-    def test_packet_price_above_cap_still_excludes(self):
+    def test_packet_price_above_former_cap_admitted(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. The Tier 1 cap of 2.10 is gone. A
+        # band C fixture at 2.45 is admitted and ranked.
         r = tr.rate_fixture(event(over25=2.45), verdict(), None, None)
         self.assertEqual(r["over25_odds"], 2.45)
         self.assertEqual(r["market_band"], "C")
         ok, why = sb._tier1_gates(r, BUILD, False, False, None, None)
-        self.assertFalse(ok)
-        self.assertEqual(why, "band_C_above_2.10")
+        self.assertTrue(ok, why)
 
     def test_missing_packet_price_is_unpriced_not_above_cap(self):
         r = tr.rate_fixture(event(over25=None), verdict(), None, None)

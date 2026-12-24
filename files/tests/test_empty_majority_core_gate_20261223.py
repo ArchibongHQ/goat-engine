@@ -123,14 +123,17 @@ class GateRuleTest(unittest.TestCase):
         self.assertEqual(result["empty_core"], ["goal_rush"])
         self.assertEqual(len(result["optional_empty"]), 8)
 
-    def test_optional_full_cannot_rescue_collapsed_core(self):
+    def test_optional_full_and_collapsed_core_is_information(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Empty majority withholds nothing and
+        # prints as a warning with counts.
         filled = list(gate.CORE_CATEGORIES[:6]) + \
             list(gate.OPTIONAL_CATEGORIES)
         result = gate.assess(
             doc(filled, pool=feasible_pool()), stage="prebooking")
-        self.assertFalse(result["passed"])
-        self.assertTrue(any("empty majority" in f
-                            for f in result["failures"]))
+        self.assertTrue(result["passed"], result["failures"])
+        self.assertTrue(any("empty majority" in w
+                            for w in result["warnings"]))
 
     def test_adding_optional_categories_changes_nothing(self):
         filled = list(gate.CORE_CATEGORIES)
@@ -222,9 +225,12 @@ class GateRuleTest(unittest.TestCase):
                   if n not in impossible]
         main = gate.assess(doc(filled, eligible=20, pool=pool),
                            stage="prebooking")
-        self.assertFalse(main["passed"])
-        self.assertTrue(any("main board collapse" in f
-                            for f in main["failures"]))
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Main board thinness is information
+        # only and withholds nothing.
+        self.assertTrue(main["passed"], main["failures"])
+        self.assertTrue(any("main board thinness" in w
+                            for w in main["warnings"]))
         remaining = gate.assess(
             doc(filled, board_type="remaining-fixtures",
                 eligible=20, pool=pool), stage="prebooking")
@@ -271,8 +277,16 @@ class GateRuleTest(unittest.TestCase):
         result = gate.assess(board, stage="postbooking",
                              booking_doc=booking)
         self.assertEqual(len(result["feasible_core"]), 13)
-        self.assertEqual(len(result["empty_core"]), 8)
-        self.assertFalse(result["passed"])
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. Steady 5 coded below half its target
+        # counts as filled under its achieved name, so seven
+        # core categories are empty, the empty majority prints
+        # as a warning, and six coded core categories clear
+        # the booking proof floor of four.
+        self.assertEqual(len(result["empty_core"]), 7)
+        self.assertTrue(result["passed"], result["failures"])
+        self.assertTrue(any("empty majority" in w
+                            for w in result["warnings"]))
 
     def test_silent_empty_core_and_optional_fail(self):
         filled = [n for n in gate.CORE_CATEGORIES
@@ -296,7 +310,9 @@ class GateRuleTest(unittest.TestCase):
 
 
 class OverlapExemptionTest(unittest.TestCase):
-    def test_optional_exempt_and_core_cap_still_binds(self):
+    def test_optional_exempt_and_overlap_report_only(self):
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation. The core overlap cap binds nothing.
         cfg = {"global": {"overlap_cap": {"cap": 3}},
                "categories": [
                    {"name": name,
@@ -316,7 +332,9 @@ class OverlapExemptionTest(unittest.TestCase):
                      "ev_plus_six"):
             self.assertEqual(len(built[name]["legs"]), 3, name)
         counts = exposure_cap.appearance_counts(built)
-        self.assertLessEqual(max(counts.values()), 3)
+        self.assertGreater(max(counts.values()), 3)
+        self.assertEqual(
+            built["steady_5"]["overlap_report"]["removals"], 0)
         self.assertEqual(
             exposure_cap.OVERLAP_EXEMPT,
             frozenset(gate.OPTIONAL_CATEGORIES) |
