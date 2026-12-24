@@ -549,11 +549,17 @@ def _source_envelope(run_dir, early=False):
     with open(os.path.join(run_dir, names["verdicts"]),
               encoding="utf-8") as fh:
         canonical = json.load(fh)
-    rows = _rows(canonical, "verdicts")
+    # The envelope flag is the promotion marker this producer sets
+    # and the release gate checks. Row stamps alone do not prove
+    # this board was promoted: the main merge appends early pass
+    # verdicts that already carry Arbiter stamps from the early
+    # producer, and on 24 Dec 2026 those two stamped early rows
+    # made the main producer refuse its first run as a rerun with
+    # no kept source. A promoted envelope without its kept source
+    # still fails closed below.
     promoted = bool(
         isinstance(canonical, dict)
-        and canonical.get("arbiter_promoted")) or any(
-            isinstance(row.get("arbiter"), dict) for row in rows)
+        and canonical.get("arbiter_promoted"))
     if not promoted:
         return canonical, False
     pre_path = os.path.join(run_dir, names["pre"])

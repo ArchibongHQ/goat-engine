@@ -151,5 +151,31 @@ class CanonicalPromotionTest(unittest.TestCase):
         self.assertTrue(gate["checks"]["arbiter_promotion"]["passed"])
 
 
+    def test_early_stamped_rows_do_not_block_main_producer(self):
+        # 24 Dec 2026: the main merge appends early verdicts that
+        # carry Arbiter stamps from the early producer. Those row
+        # stamps must not make the main producer treat its first
+        # run as a rerun of a promoted board with no kept source.
+        early = selection_row()
+        early["eventId"] = "sr:early"
+        early["arbiter"] = {"mode": "live", "chosen_engine": "goat"}
+        main = selection_row()
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump({"date": "2026-12-24",
+                           "verdicts": [early, main]}, fh)
+            envelope, kept = producer._source_envelope(tmp)
+            self.assertFalse(kept)
+            self.assertEqual(len(envelope["verdicts"]), 2)
+            # A promoted envelope with no kept source still
+            # fails closed by name.
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump({"arbiter_promoted": True,
+                           "verdicts": [early, main]}, fh)
+            with self.assertRaises(ValueError):
+                producer._source_envelope(tmp)
+
+
+
 if __name__ == "__main__":
     unittest.main()
