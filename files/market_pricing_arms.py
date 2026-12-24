@@ -239,6 +239,32 @@ def _predicate(market, outcome, specifier="", desc=""):
             return "win" if wanted == actual else "loss"
         return settle_team_highest
 
+    if low_name in ("1st h res or match res",
+                    "1st half result or match result"):
+        # Sportradar Unified Odds Feed market 1179. The raw
+        # SportyBet payload marketGuide states: "Predict the
+        # winning outcome of the 1st Half or Full Time. Only one
+        # prediction has to occur for the bet to be a winner."
+        # Outcome X therefore wins when the half-time result is
+        # X or the full-time result is X. The offered identity
+        # carries no specifier and voidProbability zero, so a
+        # specifier or a cover label is an unproved variant.
+        # Outcomes overlap: half-time draw and full-time home
+        # pays both Draw and Home. There is no push case.
+        if _clean(specifier):
+            return None
+        cover = _cover(label)
+        if cover is None or len(cover) != 1:
+            return None
+        wanted = next(iter(cover))
+
+        def settle_ht_or_ft(cell, wanted=wanted):
+            h1, a1, h2, a2 = cell
+            won = (_result(h1, a1) == wanted
+                   or _result(h1 + h2, a1 + a2) == wanted)
+            return "win" if won else "loss"
+        return settle_ht_or_ft
+
     match = re.fullmatch(r"(home|away) to win either half", low_name)
     if match:
         if low_label not in ("yes", "no"):

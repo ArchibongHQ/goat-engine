@@ -147,7 +147,12 @@ class SettlementPredicateTest(unittest.TestCase):
                   "Home/Draw & Yes")["p_win"], 0.30)
 
     def test_uncertain_or_mismatched_identity_returns_none(self):
-        self.assertIsNone(price("1st H Res Or Match Res", "Home"))
+        # 1st H Res Or Match Res is proved by the payload
+        # marketGuide for Sportradar market 1179 and priced in
+        # test_1st_h_res_or_match_res_20261224. A specifier on
+        # that identity stays unproved.
+        self.assertIsNone(price("1st H Res Or Match Res", "Home",
+                                "total=1.5"))
         self.assertIsNone(price(
             "1X2 & Over/Under", "Home & Over 2.5", "total=3.5"))
         self.assertIsNone(price(
@@ -275,8 +280,10 @@ class BuildLegsIntegrationTest(unittest.TestCase):
                    row.get("outcome")) for row in ens}
         self.assertIn(("Home Team Or GG/NG", "", "No"), banned)
         self.assertIn(("1X2 & GG/NG", "", "Home & No"), banned)
-        self.assertNotIn(("1st H Res Or Match Res", "", "Home"),
-                         by_identity)
+        self.assertIn(("1st H Res Or Match Res", "", "Home"),
+                      by_identity)
+        self.assertTrue(by_identity[
+            ("1st H Res Or Match Res", "", "Home")]["eligible"])
 
         manifest = mm.build_manifest(_event(), legs, ens)
         states = {(row.get("market"), row.get("specifier"),
@@ -292,7 +299,7 @@ class BuildLegsIntegrationTest(unittest.TestCase):
             "priced_selectable")
         self.assertEqual(
             states[("1st H Res Or Match Res", "", "Home")],
-            "market_unmodeled")
+            "priced_selectable")
 
 
 if __name__ == "__main__":
