@@ -231,7 +231,16 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
   const dir = mkdtempSync(join(tmpdir(), 'god-mode-access-'));
   const env = { ADMIN_ACCESS_PATH: join(dir, 'access.json'),
     ADMIN_AUDIT_LOG_PATH: join(dir, 'audit.jsonl') };
-  const first = await start({ env });
+  // Relative clock injection: the export expiry is derived from the
+  // injected server clock, never a fixed calendar date, so this
+  // fixture cannot go stale as real time passes. The earlier fixed
+  // midday 24 December 2026 expiry failed that same evening because
+  // the server correctly refused an already expired export.
+  const clockMs = Date.parse('2026-12-24T10:00:00.000Z');
+  const now = () => new Date(clockMs);
+  const exportExpiresAt = new Date(clockMs + 2 * 60 * 60 * 1000)
+    .toISOString();
+  const first = await start({ env, now });
   try {
     const owner = await first.stepped('owner');
     const grant = await first.call('/api/access/assignments', {
@@ -249,15 +258,29 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
       assert.equal(toggle.status, 200, JSON.stringify(toggle.body));
     }
     const admin = await first.stepped('admin');
+    // Negative proof: an expiry at the injected clock is already
+    // expired and the server must still refuse it by name. Without
+    // this attempt, removing the past expiry refusal would pass.
+    const expired = await first.call('/api/operations/export', {
+      method: 'POST', token: admin,
+      body: { purpose: 'support_case', caseReference: 'case-9',
+        secondApprover: 'local-owner', recipient: 'finance desk',
+        expiresAt: new Date(clockMs).toISOString(),
+        retention: 'delete after case',
+        reason: 'expired export refusal proof' },
+    });
+    assert.equal(expired.status, 422, JSON.stringify(expired.body));
+    assert.equal(expired.body.error, 'export_expiry_required');
     const exported = await first.call('/api/operations/export', {
       method: 'POST', token: admin,
       body: { purpose: 'support_case', caseReference: 'case-9',
         secondApprover: 'local-owner', recipient: 'finance desk',
-        expiresAt: '2026-12-24T12:00:00Z', retention: 'delete after case',
+        expiresAt: exportExpiresAt, retention: 'delete after case',
         reason: 'persist export proof' },
     });
     assert.equal(exported.status, 200, JSON.stringify(exported.body));
     assert.ok(exported.body.exportRecord.id);
+    assert.equal(exported.body.exportRecord.expiresAt, exportExpiresAt);
     const viewer = await first.login('viewer');
     assert.equal((await first.call('/api/payments', { token: viewer })).status, 403);
     const routed = await first.call('/api/notifications/route', {
@@ -272,7 +295,7 @@ test('grants, restrictions, denied attempts, exports and router state persist', 
     assert.equal(JSON.stringify(routed.body).includes('ABC123'), false);
     assert.equal(JSON.stringify(routed.body).includes('attacker'), false);
   } finally { first.close(); }
-  const second = await start({ env });
+  const second = await start({ env, now });
   try {
     const owner = await second.login('owner');
     const access = await second.call('/api/access', { token: owner });
