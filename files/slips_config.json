@@ -523,28 +523,19 @@
    "build": {
     "exclude_thin_data": true,
     "filters": {
-     "audit_in": [
-      "SUPPORTED",
-      "WEAKLY_SUPPORTED"
-     ],
-     "exclude_gate_labels": [
-      "audit_not_supported",
-      "below_confidence_floor",
-      "m1_hard_trigger",
-      "raw_edge_quarantine"
-     ],
      "min_ev_exclusive": 0
     },
     "kind": "top_n",
     "n": 6,
     "pool": "eligible",
+    "priced_legs_pool": true,
     "rename_short": true,
     "shortfall_when_short": true
    },
    "display": "EV+ Six",
    "max_legs": 6,
    "name": "ev_plus_six",
-   "note": "Audit section 5, 18 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Six highest ev_value legs with ev_value strictly above 0. Gate labels raw_edge_quarantine, below_confidence_floor and m1_hard_trigger excluded, and the shipped leg audit must not be NOT_SUPPORTED or UNVERIFIABLE and must not be stale, so a quarantined longshot cannot top the slip on a raw EV outlier. EV printed per leg.",
+   "note": "Audit section 5, 18 Dec 2026. Clean floor: push-corrected lb_ev at or above -21.8 percent, cleanest first; below floor Lottery only. Never Under, never GG-No. Thin data excluded. Ships short and renames to achieved, never padded. Same leg in at most 3 clean slips. Max 50 legs. Six highest ev_value legs with ev_value strictly above 0. Verifier, audit, M1 and story labels print and penalty-rank; only NOT_SUPPORTED and the other hard rules fence. The pool draws priced evaluated legs as well as final selections, choosing one admitted leg per fixture. EV printed per leg.",
    "rank_key": "ev",
    "source": "top_n",
    "tier": 5,
@@ -566,6 +557,8 @@
     "kind": "top_n",
     "n": 40,
     "pool": "eligible",
+    "priced_legs_pool": true,
+    "rename_short": true,
     "shortfall_when_short": true
    },
    "display": "Lottery ticket",
@@ -592,12 +585,14 @@
     "kind": "top_n",
     "n": 10,
     "pool": "eligible",
-    "require_xg": true
+    "rename_short": true,
+    "require_xg": true,
+    "shortfall_when_short": true
    },
    "display": "xG 10",
    "max_legs": 10,
    "name": "xg_10",
-   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data from a live source (PREV_XG, Football Charts). APWin is not an xG source for this pool: board_presentation.py excludes APWin, and APWin stays provenance only until Peter and counsel decide paid reliance. Supported only, cap 10. Books short, never pads. Peter-ordered 5 Dec 2026, issue #12. Live and booked; the shadow flag and draft trial were stale labels, fixed 20 Dec 2026 under Peter no-shadow order. Verdict after 7 scored days at the weekly review; retire if its legs duplicate other slips or it keeps failing to book.",
+   "note": "Top 10 by calibrated edge (Phase 4; combined score while the Phase 4 flag is OFF) among legs whose fixture carries xG data from a live source (PREV_XG, Football Charts). APWin is not an xG source for this pool: board_presentation.py excludes APWin, and APWin stays provenance only until Peter and counsel decide paid reliance. Audit labels print and penalty-rank; NOT_SUPPORTED fences. Cap 10. Books short, never pads. Peter-ordered 5 Dec 2026, issue #12. Live and booked; the shadow flag and draft trial were stale labels, fixed 20 Dec 2026 under Peter no-shadow order. Verdict after 7 scored days at the weekly review; retire if its legs duplicate other slips or it keeps failing to book.",
    "rank_key": "edge",
    "rank_key_legacy": "combined_score",
    "shadow": false,

@@ -142,6 +142,8 @@ def test_fresh_exact_audit_restores_agreement():
     ok, reasons = sb.slip_admission(v, {}, None)
     assert ok is True, reasons
     assert "corners_audit_weakly_supported" in v["gate_labels"]
+    assert ok is True and reasons == []
+    assert "audit_weakly_supported" in sb.slip_ranking_labels(v, {}, None)
     assert "WEAKLY_SUPPORTED" in bp.watchlist_reason(v, NOW)
 
 

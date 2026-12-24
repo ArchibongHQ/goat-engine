@@ -717,10 +717,12 @@ def enforce_overlap(slips_by_category, cap=OVERLAP_CAP,
 
 
 def validate_slip_blocking(category, legs, verdicts_by_id=None, cfg=None):
-    """Audit B2-B5/C5 post-backfill fence: no NOT_SUPPORTED or thin
-    leg on any slip; no M1 or story-weak leg on a clean slip
-    (Lottery legs must carry the speculative label); corners legs
-    need SUPPORTED audit plus sourced lambda; clean-sheet
+    """Post-backfill hard-rule fence: no NOT_SUPPORTED, thin,
+    banned-direction or simulated leg on any slip. M1,
+    story-weak, weak or unverifiable audit, not-in-set and
+    missing corners lambda labels print and penalty-rank; they
+    do not fence clean slips. Lottery legs with speculative
+    labels must carry the speculative label, and clean-sheet
     alternative legs need the printed disclosure fields. Judged by
     slip_builder.slip_admission, the same function that built the
     slip. Returns violation strings; empty means pass. Carried

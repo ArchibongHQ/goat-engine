@@ -411,17 +411,41 @@ def stamp_parity(leg, verdict, bound_odds=None):
     analysed_odds = _num(leg.get("odds"))
     price = _num(bound_odds) if bound_odds is not None else analysed_odds
     if c_hat is not None and price:
-        _ev=_num(leg.get("ev_value")); _want=(c_hat*100 if c_hat<=1 else c_hat)*price+_push_pct(leg)-100
-        if _ev is None or abs(_ev-_want)>0.2: reasons.append("ev_basis_mismatch")
+        _ev=_num(leg.get("ev_value"))
+        _conf_pct=c_hat*100 if c_hat<=1 else c_hat
+        _wants=[_conf_pct*price+_push_pct(leg)-100]
+        if analysed_odds and analysed_odds != price:
+            # A bound reprice starts from the analysed ev_value.
+            # Judging that stamp only at bound odds would fail
+            # every shortened leg before ensure_lb_fields reprices
+            # it below. Accept either exact basis, then reprice.
+            _wants.append(_conf_pct*analysed_odds+_push_pct(leg)-100)
+        if _ev is None or all(abs(_ev-_want)>0.2 for _want in _wants):
+            reasons.append("ev_basis_mismatch")
     ensure_lb_fields(leg, odds=price)
     if _num(leg.get("lb_ev")) is None:
         reasons.append("lb_ev_missing")
     agree, detail = direction_agrees(leg, verdict)
-    reasons.extend(detail["reasons"])
+    # Direction against the fixture verdict or story is a printed
+    # ranking label for a family alternative leg, not a parity
+    # fence. Overlapping slips are views of one ranked pool; a
+    # clean-sheet away leg can sit beside a home-win board pick
+    # when its own price, calibration and lower-bound value pass.
+    # Proof failures below still fence: missing calibration,
+    # missing lower-bound value, value basis mismatch, absent
+    # verdict, zero calibrated chance and NOT_SUPPORTED evidence.
+    labels = list(detail["reasons"])
     evidence = evidence_verdict_of(leg, verdict)
     leg["evidence_verdict"] = evidence
-    if evidence not in EVIDENCE_FLOOR:
+    if evidence == "NOT_SUPPORTED":
         reasons.append("evidence_floor")
+    elif evidence == "UNVERIFIABLE":
+        labels.append("audit_unverifiable")
+    elif evidence == "WEAKLY_SUPPORTED":
+        labels.append("audit_weakly_supported")
+    elif evidence is None:
+        labels.append("audit_missing")
+    leg["evidence_labels"] = labels
     record = {
         "ok": not reasons,
         "reasons": reasons,
@@ -436,6 +460,7 @@ def stamp_parity(leg, verdict, bound_odds=None):
         "c_hat": c_hat,
         "lb_ev": _num(leg.get("lb_ev")),
         "evidence_verdict": evidence,
+        "labels": labels,
         "analysed_odds": analysed_odds,
         "bound_odds": price,
         "repriced": bool(bound_odds is not None and analysed_odds
@@ -624,34 +649,19 @@ def _coherence_blocks(leg):
 
 
 def audit_block_reasons(leg, category=None):
-    """Audit bars on every slip, Lottery included (19 Dec 2026
-    coordinator ruling): UNVERIFIABLE, NOT_SUPPORTED and a stale
-    audit (judged a different pick) never slip."""
+    """Audit bars on every slip, Lottery included.
+
+    Only NOT_SUPPORTED fences. WEAKLY_SUPPORTED, UNVERIFIABLE,
+    missing and stale audit labels print and penalty-rank through
+    gate and verifier labels; they are not supported-only fences.
+    A suppressed edge claim still fences because the leg has no
+    usable priced claim to rank or book.
+    """
     reasons = []
     if (leg or {}).get("edge_suppressed"):
-        # A suppressed edge claim never slips, Lottery included.
-        # The selection stays eligible under C-plus, so this bar
-        # is what keeps the unpriced leg off every slip.
         reasons.append("edge_suppressed")
-    verdict = evidence_verdict_of(leg)
-    if verdict == "NOT_SUPPORTED":
+    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
         reasons.append("audit_not_supported")
-    elif verdict == "UNVERIFIABLE" and \
-            _cat(category) not in LOTTERY_CATEGORIES:
-        reasons.append("audit_unverifiable")
-    leg = leg or {}
-    stale = leg.get("evidence_audit_stale") is True or \
-        leg.get("audit_stale") is True or \
-        "evidence_audit_stale" in (leg.get("gate_labels") or [])
-    if not stale:
-        for block in ("engine_selfcheck", "goal_verifier"):
-            audit = ((leg.get(block) or {}).get("evidence_audit")
-                     or {})
-            if audit.get("evidence_stale") is True or \
-                    audit.get("stale") is True:
-                stale = True
-    if stale:
-        reasons.append("evidence_audit_stale")
     return reasons
 
 

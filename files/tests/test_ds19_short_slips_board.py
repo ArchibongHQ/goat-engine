@@ -55,9 +55,14 @@ class TestShortSlipsBoard(unittest.TestCase):
                          ["singles_basket"])
         for cat in cfg["categories"]:
             self.assertLessEqual(cat["max_legs"], 50)
-        self.assertNotIn(
-            "UNVERIFIABLE",
-            cats["ev_plus_six"]["build"]["filters"]["audit_in"])
+        # Peter probe ruling, 24 Dec 2026: EV+ Six keeps its
+        # positive-value definition and draws priced evaluated
+        # legs. Audit and M1 labels penalty-rank, never fence.
+        self.assertEqual(
+            cats["ev_plus_six"]["build"]["filters"],
+            {"min_ev_exclusive": 0})
+        self.assertTrue(
+            cats["ev_plus_six"]["build"]["priced_legs_pool"])
 
     def test_active_short_shapes_and_every_slip_metrics(self):
         built = build(pool(60))

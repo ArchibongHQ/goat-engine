@@ -280,10 +280,10 @@ class TestXgSlipSynthetic(unittest.TestCase):
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
     def test_labelled_xg_legs_blocked_and_duplicate_empties(self):
-        # Test-change-reason: audit policy 18 Dec 2026. A
-        # NOT_SUPPORTED leg blocks every slip and an M1 leg blocks
-        # clean slips (xg_10 is clean), so both stay out. The
-        # negative-edge leg still ranks on score.
+        # Test-change-reason: Peter probe ruling, 24 Dec 2026.
+        # A NOT_SUPPORTED leg blocks every slip. An M1 leg labels
+        # and penalty-ranks on clean slips, so it stays in the
+        # lawful xG set. The negative-edge leg still ranks.
         vs = [make_verdict(i, combined=90.0 - i, xg=xg())
               for i in range(3)]
         vs.append(make_verdict(10, combined=99.0, xg=xg(),
@@ -296,26 +296,23 @@ class TestXgSlipSynthetic(unittest.TestCase):
         vs.append(make_verdict(12, combined=97.0, xg=xg(), edge=-10.0))
         out = slip_builder.build_slips(vs, None, self.cfg)
         slip = out["xg_10"]
-        # Test-change-reason: Expected Goals 10 is optional and
-        # exempt only from the overlap cap (Peter, 23 Dec 2026
-        # 18:22 WAT). Its four lawful legs are exactly the
-        # Steady 5 set on this thin board, so exact-duplicate
-        # dedup empties it with a named reason instead of
-        # minting a second identical code. The lawful set is
-        # preserved as duplicate_legs for audit. Blocked legs
-        # are absent from that set, and the NOT_SUPPORTED leg
-        # is absent from every slip.
+        # Expected Goals 10 is optional and exempt only from
+        # the overlap cap. Its five lawful legs, including the
+        # labelled M1 leg, are exactly the Lottery set on this
+        # thin board, so exact-duplicate dedup empties it with
+        # a named reason instead of minting a second identical
+        # code. The lawful set is preserved as duplicate_legs
+        # for audit. The NOT_SUPPORTED leg is absent from that
+        # set and from every slip.
         self.assertEqual(slip["legs"], [])
-        self.assertEqual(slip["duplicate_of"], "steady_5")
-        self.assertIn("identical leg set to steady_5",
+        self.assertEqual(slip["duplicate_of"], "lottery_ticket")
+        self.assertIn("identical leg set to lottery_ticket",
                       slip["empty_reason"])
         self.assertEqual(
             {v["eventId"] for v in slip["duplicate_legs"]},
             {"sr:match:91000000", "sr:match:91000001",
-             "sr:match:91000002", "sr:match:91000012"})
-        self.assertNotIn(
-            "sr:match:91000011",
-            {v["eventId"] for v in slip["duplicate_legs"]})
+             "sr:match:91000002", "sr:match:91000011",
+             "sr:match:91000012"})
         for name, info in out.items():
             self.assertNotIn(
                 "sr:match:91000010",

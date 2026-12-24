@@ -33,13 +33,18 @@ def test_swap_target_not_supported_blocks():
                           "swap_target_audit": {"verdict": "NOT_SUPPORTED"}}
     assert sb.eligibility(v, CFG)[0] is False
 
-def test_m1_blocks_clean_lottery_speculative():
+def test_m1_labels_and_penalty_ranks_clean_and_lottery():
+    # Peter probe ruling, 24 Dec 2026: M1 prints and
+    # penalty-ranks. It is not a clean-slip fence.
     v = verdict(trigger="M1")
     ok, reasons = sb.slip_admission(v, CFG, "banker_treble")
-    assert not ok and "m1_hard_trigger" in reasons
+    assert ok and reasons == []
     ok, reasons = sb.slip_admission(v, CFG, "lottery_ticket")
     assert ok and reasons == []
     assert sb.speculative_labels(v, CFG) == ["m1_hard_trigger"]
+    assert "m1_hard_trigger" in sb.slip_ranking_labels(
+        v, CFG, "banker_treble")
+    assert sb.penalty_pts(v) > sb.penalty_pts(verdict())
 
 def test_thin_blocks_all_slips():
     v = verdict(thin=True)
@@ -47,10 +52,13 @@ def test_thin_blocks_all_slips():
     for cat in ("banker_treble", "lottery_ticket", "xg_10", "nonsenior", "overnight"):
         assert not sb.slip_admission(v, CFG, cat)[0], cat
 
-def test_story_weak_unverifiable_excluded_clean_penalty_up():
+def test_story_weak_unverifiable_labels_clean_penalty_up():
     weak = verdict(audit="UNVERIFIABLE", story_disagrees=True, story_data=30)
     ok, reasons = sb.slip_admission(weak, CFG, "banker_treble")
-    assert not ok and "story_weak_disagreement" in reasons
+    assert ok and reasons == []
+    labels = sb.slip_ranking_labels(weak, CFG, "banker_treble")
+    assert "story_weak_disagreement" in labels
+    assert "audit_unverifiable" in labels
     assert sb.slip_admission(weak, CFG, "lottery_ticket")[0]
     plain = verdict(audit="UNVERIFIABLE", story_disagrees=False)
     assert sb.penalty_pts(weak) >= sb.penalty_pts(plain) + 25
@@ -89,6 +97,23 @@ def test_corners_audit_and_lambda_label_not_fence():
         corners_verdict(audit="NOT_SUPPORTED"), CFG, "corners_10")
     assert not ok and "audit_not_supported" in r
 
+def test_corners_weak_audit_and_missing_lambda_label_not_fence():
+    assert sb.slip_admission(corners_verdict(), CFG, "corners_10")[0]
+    weak = corners_verdict(audit="WEAKLY_SUPPORTED")
+    ok, r = sb.slip_admission(weak, CFG, "corners_10")
+    assert ok and r == []
+    assert "audit_weakly_supported" in sb.slip_ranking_labels(
+        weak, CFG, "corners_10")
+    no_lambda = corners_verdict(with_lambda=False)
+    ok, r = sb.slip_admission(no_lambda, CFG, "corners_10")
+    assert ok and r == []
+    assert "corners_lambda_unsourced" in sb.slip_ranking_labels(
+        no_lambda, CFG, "corners_10")
+    unverifiable = corners_verdict(audit="UNVERIFIABLE")
+    assert sb.slip_admission(unverifiable, CFG, "banker_treble")[0]
+    assert "audit_unverifiable" in sb.slip_ranking_labels(
+        unverifiable, CFG, "banker_treble")
+
 def test_family_alt_fields_and_clean_sheet():
     v = verdict(audit="SUPPORTED")
     v["evaluated_families"] = {"clean_sheet": {"best_line": {
@@ -112,6 +137,9 @@ def test_family_alt_fields_and_clean_sheet():
     bad = verdict(audit="NOT_SUPPORTED")
     ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=bad)
     assert not ok and "audit_not_supported" in r
+    assert ok and r == []
+    assert "audit_weakly_supported" in sb.slip_ranking_labels(
+        leg, CFG, "clean_sheet", verdict=weak)
 
 def test_overlap_counts_alt_and_appearances():
     def board(third):
@@ -142,10 +170,12 @@ def test_eligibility_table_same_function_and_disagreement_fails():
     vs = [verdict(eid=i) for i in range(1, 8)] + [verdict(eid=99, audit="NOT_SUPPORTED"),
                                                   verdict(eid=98, trigger="M1")]
     report = se.eligibility_report(vs, CFG)
-    assert report["categories"]["banker_treble"]["eligible"] == 7
+    # Seven clean legs plus the M1 leg, which now labels and
+    # penalty-ranks. Only NOT_SUPPORTED is excluded.
+    assert report["categories"]["banker_treble"]["eligible"] == 8
     built = {"banker_treble": {"legs": [vs[0]]}}
     se.assert_eligibility_agreement(built, vs, CFG)  # no raise
-    bad = {"banker_treble": {"legs": [vs[-1]]}}  # M1 leg on clean slip
+    bad = {"banker_treble": {"legs": [vs[-2]]}}  # NOT_SUPPORTED leg
     try:
         se.assert_eligibility_agreement(bad, vs, CFG)
         raise AssertionError("disagreement not raised")
@@ -161,7 +191,9 @@ def test_concentration_visible():
 def test_gate_validate_slip_blocking():
     import slip_gate as sg
     v = verdict(eid=5, trigger="M1")
-    assert sg.validate_slip_blocking("banker_treble", [v], {"5": v}, CFG)
+    # M1 labels and penalty-ranks on clean slips. On Lottery it
+    # must still carry the printed speculative label.
+    assert sg.validate_slip_blocking("banker_treble", [v], {"5": v}, CFG) == []
     assert sg.validate_slip_blocking("lottery_ticket", [v], {"5": v}, CFG)
     leg = dict(v); leg["speculative"] = True
     assert sg.validate_slip_blocking("lottery_ticket", [leg], {"5": v}, CFG) == []
