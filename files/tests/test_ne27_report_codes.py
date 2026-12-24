@@ -251,8 +251,18 @@ class MainEndToEndCase(unittest.TestCase):
         # envelope flag and live card stamp the producer writes.
         # The archived morning codes are unchanged.
         for v in verdicts:
-            v["arbiter"] = {"mode": "live",
-                            "chosen_engine": "goat"}
+            # Test-change-reason: 24 Dec 2026 release identity
+            # invariant compares each selection with its signed
+            # Arbiter final, so the fake stamp must carry the
+            # final_pick shape the producer writes.
+            v["arbiter"] = {
+                "mode": "live", "chosen_engine": "goat",
+                "final_pick": (
+                    {"market": v.get("market"),
+                     "specifier": v.get("specifier") or "",
+                     "outcome": v.get("outcome")}
+                    if v.get("verdict") == "SELECTION"
+                    and v.get("market") else None)}
         with open(os.path.join(self.dir, "verdicts.json"), "w") as f:
             json.dump({"verdicts": verdicts, "date": "2026-12-02",
                        "arbiter_promoted": True}, f)

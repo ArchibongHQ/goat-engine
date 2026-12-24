@@ -80,6 +80,48 @@ class TestConfidenceFloor(unittest.TestCase):
         self.assertEqual(v["verdict"], "SELECTION")
 
 
+class TestArbiterFinalLock(unittest.TestCase):
+    def test_gate_labels_arbiter_final_never_swaps_it(self):
+        # 24 Dec 2026 shape: Arbiter chose Oracle Over 0.5 while
+        # the story pick was the GOAT Both Halves leg. The board
+        # gate treated the final as story-unaligned, fell through
+        # to the story candidate, and shipped a pick Arbiter never
+        # chose on 45 of 52 selections.
+        v = verdict(
+            market="Over/Under", market_family="totals",
+            specifier="total=0.5", outcome="Over 0.5", odds=1.03,
+            confidence=91.2, value_edge=-1.0, raw_edge=-1.0,
+            implied_prob=92.2, story_disagrees=True,
+            story_pick={"market": "Both Halves Under X.5",
+                        "outcome": "No"},
+            arbiter={"mode": "live", "chosen_engine": "oracle",
+                     "final_pick": {"market": "Over/Under",
+                                    "specifier": "total=0.5",
+                                    "outcome": "Over 0.5"}})
+        cands = {"sr:match:1": {"cands": [
+            cand("Both Halves Under X.5", "No", 72.1, 1.6,
+                 family="both_halves", odds=1.35)]}}
+        rep = bg.apply_board_gate([v], cands)
+        self.assertEqual((v["market"], v["specifier"], v["outcome"]),
+                         ("Over/Under", "total=0.5", "Over 0.5"))
+        self.assertEqual(rep["counts"]["fallthroughs"], 0)
+        self.assertTrue(v["gate_labels"])
+
+    def test_gate_never_assigns_pick_over_arbiter_no_bet(self):
+        v = verdict(verdict="NO_BET", market=None, outcome=None,
+                    confidence=None, odds=None, market_family=None,
+                    no_bet_reason_code="no_value",
+                    arbiter={"mode": "live", "chosen_engine": None,
+                             "goat_decision": "no_bet",
+                             "oracle_decision": "no_bet",
+                             "final_pick": None})
+        cands = {"sr:match:1": {"cands": [
+            cand("Over/Under", "Over 1.5", 62.0, 4.0)]}}
+        bg.apply_board_gate([v], cands)
+        self.assertEqual(v["verdict"], "NO_BET")
+        self.assertIsNone(v["market"])
+
+
 class TestEdgeGates(unittest.TestCase):
     def test_negative_value_edge_never_ships(self):
         v = verdict(home="CS Drobeta", outcome="Away", odds=13.5,

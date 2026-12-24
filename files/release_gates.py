@@ -838,6 +838,50 @@ def release_gate(board, cfg=None):
                 "verdicts envelope claims Arbiter promotion but "
                 "no card carries an Arbiter stamp; rerun "
                 "arbiter_producer.py from the pre-Arbiter source")
+        elif board.get("arbiter_promoted"):
+            # Identity invariant (24 Dec 2026): flag and stamps
+            # were present while a downstream board gate replaced
+            # 45 of 52 signed finals with fallthrough markets.
+            # Every shipped selection must be the exact market,
+            # specifier and outcome Arbiter signed. A selection
+            # with no signed final, or a no bet carrying one, is
+            # downstream meddling and withholds by name.
+            for card in cards:
+                arbiter = card.get("arbiter")
+                if not isinstance(arbiter, dict) \
+                        or arbiter.get("mode") != "live":
+                    continue
+                final = arbiter.get("final_pick")
+                is_selection = _is_selection_card(card)
+                if is_selection and not (
+                        isinstance(final, dict)
+                        and final.get("market")):
+                    checks["arbiter_promotion"].append(
+                        "%s selection has no signed Arbiter final; "
+                        "a downstream stage assigned or replaced "
+                        "the pick" % card.get("eventId"))
+                elif is_selection and (
+                        card.get("market"),
+                        str(card.get("specifier") or ""),
+                        card.get("outcome")) != (
+                        final.get("market"),
+                        str(final.get("specifier") or ""),
+                        final.get("outcome")):
+                    checks["arbiter_promotion"].append(
+                        "%s shipped %s %s %s differs from Arbiter "
+                        "final %s %s %s; downstream gates may label "
+                        "the signed pick, never replace it"
+                        % (card.get("eventId"), card.get("market"),
+                           card.get("specifier"), card.get("outcome"),
+                           final.get("market"),
+                           final.get("specifier"),
+                           final.get("outcome")))
+                elif not is_selection and isinstance(final, dict) \
+                        and final.get("market"):
+                    checks["arbiter_promotion"].append(
+                        "%s is no bet but carries a signed Arbiter "
+                        "final; a downstream stage stripped the pick"
+                        % card.get("eventId"))
     # Board completeness (21 Dec 2026): twenty nine fixtures were
     # still to kick off and only four unique fixtures reached the
     # slips, while every other check passed. Eligible selections

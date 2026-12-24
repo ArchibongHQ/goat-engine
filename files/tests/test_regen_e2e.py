@@ -560,8 +560,18 @@ class TestStrongestFiveFallbackLabel(unittest.TestCase):
         data["arbiter_promoted"] = True
         for row in data.get("verdicts") or []:
             if isinstance(row, dict):
-                row["arbiter"] = {"mode": "live",
-                                  "chosen_engine": "goat"}
+                # Test-change-reason: 24 Dec 2026 release identity
+                # invariant compares each selection with its signed
+                # Arbiter final, so the fake stamp must carry the
+                # final_pick shape the producer writes.
+                row["arbiter"] = {
+                    "mode": "live", "chosen_engine": "goat",
+                    "final_pick": (
+                        {"market": row.get("market"),
+                         "specifier": row.get("specifier") or "",
+                         "outcome": row.get("outcome")}
+                        if row.get("verdict") == "SELECTION"
+                        and row.get("market") else None)}
         with open(os.path.join(run_dir, "verdicts.json"), "w",
                   encoding="utf-8") as fh:
             json.dump(data, fh)

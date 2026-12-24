@@ -148,6 +148,46 @@ class TestLottery40Second(unittest.TestCase):
         self.assertTrue(ok, detail)
         self.assertEqual(detail["reload_legs"], 40)
 
+    def test_reload_identity_canonicalises_sportybet_aliases(self):
+        # Exact alias pairs from the 24 Dec 2026 booking log. Leg
+        # count, specifier and outcome were identical; only the
+        # market display name differed, yet reload read trimmed
+        # and the booker minted a duplicate code for each slip.
+        pairs = [
+            ("Handicap", "hcp=-0.5", "Away (+0.5)",
+             "Asian Handicap -0.5"),
+            ("2nd Half - Total", "total=0.5", "Over 0.5",
+             "2nd Half - Over/Under"),
+            ("Excluded Goals", "", "1", "Excluded Number of Goals"),
+            ("Away O/U", "total=0.5", "Over 0.5",
+             "Baladiyyat AL Mehalla Over/Under"),
+            ("Both Halves Under X.5", "total=1.5", "No",
+             "Both Halves Under 1.5"),
+        ]
+        want = [{"eventId": f"e{i}", "home": "Home FC",
+                 "away": "Baladiyyat AL Mehalla",
+                 "market": market, "specifier": spec,
+                 "outcome": outcome}
+                for i, (market, spec, outcome, _alias)
+                in enumerate(pairs)]
+        resp = {"bizCode": 10000, "data": {
+            "ticket": {"selections": [
+                {"eventId": f"e{i}", "marketId": "new",
+                 "specifier": spec, "outcomeId": "new"}
+                for i, (_m, spec, _o, _a) in enumerate(pairs)]},
+            "outcomes": [
+                {"eventId": f"e{i}", "markets": [{
+                    "id": "new", "name": alias, "specifier": spec,
+                    "outcomes": [{"id": "new", "desc": outcome,
+                                  "odds": 1.50}]}]}
+                for i, (_m, spec, outcome, alias)
+                in enumerate(pairs)]}}
+        with mock.patch.object(booker, "_share_read", return_value=resp):
+            ok, detail = booker.verify_code(
+                "ALIAS1", len(pairs), 1.50 ** len(pairs),
+                want_selections=want)
+        self.assertTrue(ok, detail)
+
 
 if __name__ == "__main__":
     unittest.main()

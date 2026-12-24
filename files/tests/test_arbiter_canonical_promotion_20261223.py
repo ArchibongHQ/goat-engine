@@ -236,10 +236,25 @@ class CanonicalPromotionTest(unittest.TestCase):
         self.assertIn(
             "arbiter_producer",
             gate["checks"]["arbiter_promotion"]["failures"][0])
-        card["arbiter"] = {"mode": "live", "chosen_engine": "goat"}
+        card["arbiter"] = {
+            "mode": "live", "chosen_engine": "goat",
+            "final_pick": {"market": "Over/Under",
+                           "specifier": "total=1.5",
+                           "outcome": "Over 1.5"}}
         board["arbiter_promoted"] = True
         gate = release_gates.release_gate(board)
         self.assertTrue(gate["checks"]["arbiter_promotion"]["passed"])
+        # 24 Dec 2026: promotion flag and stamp were present while
+        # a downstream board gate had replaced 45 of 52 finals.
+        # Identity, not the flag alone, is the invariant.
+        card["market"] = "Both Halves Under X.5"
+        card["specifier"] = "total=1.5"
+        card["outcome"] = "No"
+        gate = release_gates.release_gate(board)
+        self.assertFalse(gate["checks"]["arbiter_promotion"]["passed"])
+        self.assertIn(
+            "differs from Arbiter final",
+            gate["checks"]["arbiter_promotion"]["failures"][0])
 
 
 if __name__ == "__main__":

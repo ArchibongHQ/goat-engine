@@ -2507,6 +2507,41 @@ def _share_legs_and_total(resp):
     return legs, total, eids
 
 
+def _canonical_market_name(market, specifier="", home="", away=""):
+    """One identity for proven SportyBet market display aliases.
+
+    Booking identity remains market name, specifier and outcome.
+    SportyBet reload names the same market differently from the
+    listing name for a small proven set. Canonicalising only
+    those aliases prevents a true reload reading as trimmed and
+    minting a duplicate code, while specifier and outcome must
+    still match exactly. Pairs proven in the 24 Dec 2026 booking
+    log: Handicap and Asian Handicap with its line suffix, half
+    Total and half Over/Under, Excluded Goals and Excluded Number
+    of Goals, Home or Away O/U and the named team Over/Under, and
+    an X.5 placeholder market and its specifier line.
+    """
+    name = " ".join(str(market or "").split())
+    spec = str(specifier or "")
+    if name == "Excluded Goals":
+        return "Excluded Number of Goals"
+    if name == "Handicap" or re.fullmatch(
+            r"Asian Handicap [+-]?\d+(?:\.\d+)?", name):
+        return "Asian Handicap"
+    name = re.sub(r"^(1st|2nd) Half - Total$",
+                  r"\1 Half - Over/Under", name)
+    if name in ("Home O/U", "Away O/U"):
+        return name.replace("O/U", "Over/Under")
+    for side, team in (("Home", home), ("Away", away)):
+        if team and name == "%s Over/Under" % str(team).strip():
+            return "%s Over/Under" % side
+    if "X.5" in name:
+        total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
+        if total:
+            name = name.replace("X.5", total.group(1))
+    return name
+
+
 def verify_code(code, want_legs, want_total, want_selections=None,
                 check_total=True):
     """Reload-verify one code. Returns (ok, detail) where detail has
@@ -2551,12 +2586,29 @@ def verify_code(code, want_legs, want_total, want_selections=None,
         # market and outcome identifiers, so identifiers alone
         # must not fail a true reload or pass a substitution.
         # Fall back to identifiers only when a name is absent.
+        _teams = {}
+        for _want in want_selections:
+            if isinstance(_want, dict):
+                _match = str(_want.get("_match") or "")
+                _home = _want.get("home") or (
+                    _match.split(" v ")[0] if " v " in _match else "")
+                _away = _want.get("away") or (
+                    _match.split(" v ", 1)[1]
+                    if " v " in _match else "")
+                _teams[str(_want.get("eventId"))] = (_home, _away)
+
         def _identity(sel, market_keys, outcome_keys):
             market = next((str(sel.get(k)).strip() for k in
                            market_keys if sel.get(k)), "")
             outcome = next((str(sel.get(k)).strip() for k in
                             outcome_keys if sel.get(k)), "")
             if market and outcome:
+                _home, _away = _teams.get(
+                    str(sel.get("eventId")), ("", ""))
+                market = _canonical_market_name(
+                    market, sel.get("specifier"),
+                    home=sel.get("home") or _home,
+                    away=sel.get("away") or _away)
                 return (str(sel.get("eventId")), market,
                         str(sel.get("specifier") or ""), outcome)
             return (str(sel.get("eventId")),
