@@ -22,15 +22,19 @@ def test_classify_statuses():
     assert iw.classify_fixture(ev("sr:match:1", 63, []))["status"] == "missing_detail"
     assert iw.classify_fixture(
         ev("sr:match:2", 515, [mk("1X2")] * 226))["status"] == "thin_detail"
+    # Test-change-reason (24 Dec 2026 corners funnel fix): no
+    # listing threshold proves absence. A large catalogue with no
+    # Corners group is unconfirmed until the probe re-fetch.
     assert iw.classify_fixture(
-        ev("sr:match:3", 515, [mk("1X2")] * 300))["status"] == "large_no_corners"
+        ev("sr:match:3", 515, [mk("1X2")] * 300)
+    )["status"] == "no_corners_unconfirmed"
     assert iw.classify_fixture(
         ev("sr:match:4", 900, [mk("Corners Over/Under", "Corners")]
            + [mk("1X2")] * 600)
     )["status"] == "full_with_corners"
     assert iw.classify_fixture(
         ev("sr:match:5", 84, [mk("1X2")] * 75)
-    )["status"] == "thin_catalogue_not_offered"
+    )["status"] == "no_corners_unconfirmed"
 
 
 def test_plan_priority_and_budget():
@@ -40,7 +44,15 @@ def test_plan_priority_and_budget():
               ev("sr:match:4", 84, [mk("1X2")] * 75)]
     plan, deferred = iw.widening_plan(events, budget=2)
     assert [p["eventId"] for p in plan] == ["sr:match:1", "sr:match:2"]
-    assert deferred == 1
+    # Test-change-reason (24 Dec 2026 corners funnel fix): both
+    # no-corners fixtures are probe candidates now, largest first,
+    # so two probes sit behind the missing and thin refetches.
+    assert deferred == 2
+    plan, deferred = iw.widening_plan(events, budget=80)
+    assert [p["eventId"] for p in plan] == [
+        "sr:match:1", "sr:match:2", "sr:match:3", "sr:match:4"]
+    assert [p["status"] for p in plan[2:]] == ["corners_probe"] * 2
+    assert deferred == 0
 
 
 def test_merge_union_fetched_wins():

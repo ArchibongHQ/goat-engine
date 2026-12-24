@@ -16,14 +16,23 @@ must guarantee, and what was missing:
    size is re-fetched once, paced and budget-capped, and the union of
    markets is kept -- a truncated/rate-limited first read must not
    silently narrow the priced pool.
-3. A large-catalogue fixture with no Corners group is re-fetched once;
-   if corners still do not appear they are recorded
-   ``not_offered_confirmed`` (book choice, e.g. Ligue 2 11 Dec:
-   listing ~515, detail 226, no corners) -- never as an engine gap,
-   and never priced from invented lines.
+3. The largest-catalogue fixtures with no Corners group get one
+   capped, paced re-fetch probe, whatever their listing size. The
+   old rule only probed listings of 250 markets or more, so on
+   24 Dec 2026 (largest listing 229, corners on one of fifty-six
+   fixtures) nothing was probed and thin catalogue was recorded as
+   a finding. Catalogue size alone does not prove the book offered
+   no corners: on 23 Dec corners appeared on fixtures listing 203
+   to 209 markets. A fixture is ``no_corners_unconfirmed`` until a
+   probe re-fetch still shows no Corners group; only then is it
+   ``not_offered_confirmed``. Unprobed fixtures stay unconfirmed,
+   named as such, never priced from invented lines.
 4. Coverage is accounted per fixture and per board: detail vs listing
-   counts, groups present, corners offered or not, so "only 23/189"
-   is explained on the board face instead of discovered by audit.
+   counts, groups present, corners market offered or not, and
+   corner statistics present or not, printed side by side. Corner
+   statistics without a corner market cannot become a bookable
+   leg, and the board face must show that distinction instead of
+   leaving it to be discovered by audit.
 
 Rate budget: Stage 1 already spends one event call per fixture.
 Widening adds at most ``GOAT_INVENTORY_WIDEN_BUDGET`` extra calls
@@ -53,11 +62,14 @@ SB_BIZCODE_OK = 10000
 SB_BIZCODE_RATE_LIMIT = 19411
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 
-# A listing at/above this size normally carries the Corners group
-# (11 Dec: 21/23 corners fixtures listed >=250; the 5 exceptions at
-# ~515 were Ligue 2, confirmed not offered). Below it, no corners is
-# the book's thin catalogue, not an acquisition gap.
-LARGE_LISTING = 250
+# How many of the largest-catalogue no-corners fixtures get one
+# probe re-fetch per widening pass (env
+# GOAT_INVENTORY_CORNERS_PROBE_BUDGET overrides). There is no
+# listing-size threshold any more: the 250-market gate probed
+# nothing on 24 Dec 2026 and recorded an assumption as a finding.
+# The probe set is capped and paced like the rest of widening, and
+# fixtures outside it stay no_corners_unconfirmed.
+CORNERS_PROBE_TOP_N = 5
 THIN_RATIO = 0.5
 THIN_MIN_LISTING = 40
 
@@ -84,6 +96,46 @@ def _has_corners(markets):
                or (m.get("group") or "") == "Corners" for m in markets)
 
 
+_CORNER_STAT_KEYS = ("corner_kicks", "corners_for", "corners_against",
+                     "corner_lambda", "corners_lambda",
+                     "avg_corners", "corners_per_match")
+
+
+def _corner_stats_in(obj, depth=0):
+    """Bounded search for actual corner statistic values. The odds
+    subtree and the match_info coverage flags are not statistics:
+    a cornersonly coverage flag with no corner counts behind it
+    must not count as corner data present."""
+    if depth > 7 or obj is None:
+        return False
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key = str(k).lower()
+            if key in ("odds", "match_info"):
+                continue
+            if any(tok in key for tok in _CORNER_STAT_KEYS) and \
+                    isinstance(v, (int, float, dict, list)) and v:
+                return True
+            if key == "non_goal_rates" and isinstance(v, dict):
+                for side in v.values():
+                    if isinstance(side, dict) and side.get("corners"):
+                        return True
+            if _corner_stats_in(v, depth + 1):
+                return True
+        return False
+    if isinstance(obj, list):
+        return any(_corner_stats_in(x, depth + 1) for x in obj[:50])
+    return False
+
+
+def _has_corner_stats(ev):
+    for key in ("stats", "enrichment", "non_goal_rates",
+                "corners_lambda", "corner_stats", "external"):
+        if _corner_stats_in(ev.get(key)):
+            return True
+    return False
+
+
 def classify_fixture(ev):
     """Inventory status for one fixture record (events.json shape or
     acquire.py Stage-1 shape). Pure; no fetching."""
@@ -96,32 +148,49 @@ def classify_fixture(ev):
         status = "missing_detail"          # refetch candidate, first
     elif listing >= THIN_MIN_LISTING and detail < THIN_RATIO * listing:
         status = "thin_detail"             # refetch candidate
-    elif listing >= LARGE_LISTING and not corners:
-        status = "large_no_corners"        # refetch once, then confirm
     elif corners:
         status = "full_with_corners"
     else:
-        status = "thin_catalogue_not_offered"
+        # No Corners group in the acquired inventory. That is an
+        # observation about this payload, not proof the book
+        # offered none: only a probe re-fetch confirms absence.
+        status = "no_corners_unconfirmed"
     return {"eventId": ev.get("eventId"), "home": ev.get("home"),
             "away": ev.get("away"), "league": ev.get("league"),
             "detail_markets": detail, "listing_markets": listing,
-            "corners_offered": corners, "groups": groups,
+            "corners_offered": corners,
+            "corners_stats_present": _has_corner_stats(ev),
+            "groups": groups,
             "status": status}
 
 
-_PRIORITY = {"missing_detail": 0, "thin_detail": 1, "large_no_corners": 2}
+_PRIORITY = {"missing_detail": 0, "thin_detail": 1, "corners_probe": 2}
 
 
-def widening_plan(events, budget=None):
+def widening_plan(events, budget=None, probe_budget=None):
     """Ordered refetch candidates, capped at budget (default env/80).
-    Returns (plan, deferred_count); deferred are named, never dropped
-    silently."""
+    Missing and thin detail come first. Then one capped probe set:
+    the largest-catalogue no-corners fixtures, whatever their
+    listing size, so absence is tested instead of assumed. The
+    rest stay no_corners_unconfirmed. Returns (plan,
+    deferred_count); deferred are counted, never dropped silently."""
     if budget is None:
         budget = int(os.environ.get("GOAT_INVENTORY_WIDEN_BUDGET", "80"))
-    cands = [c for c in (classify_fixture(e) for e in events)
-             if c["status"] in _PRIORITY]
+    if probe_budget is None:
+        probe_budget = int(os.environ.get(
+            "GOAT_INVENTORY_CORNERS_PROBE_BUDGET",
+            str(CORNERS_PROBE_TOP_N)))
+    rows = [classify_fixture(e) for e in events]
+    cands = [c for c in rows if c["status"] in _PRIORITY]
     cands.sort(key=lambda c: (_PRIORITY[c["status"]],
                               -c["listing_markets"]))
+    probes = [c for c in rows
+              if c["status"] == "no_corners_unconfirmed"]
+    probes.sort(key=lambda c: (-c["listing_markets"],
+                               -c["detail_markets"]))
+    for rank, cand in enumerate(probes[:max(0, probe_budget)], 1):
+        probe = dict(cand, status="corners_probe", probe_rank=rank)
+        cands.append(probe)
     return cands[:budget], max(0, len(cands) - budget)
 
 
@@ -176,13 +245,17 @@ def _fetch_event(event_id, timeout=30):
 
 
 def widen_events(events, budget=None, pace_s=None, fetcher=None,
-                 sleep=time.sleep):
+                 sleep=time.sleep, probe_budget=None):
     """Refetch widening candidates and merge markets in place.
     Fail-open per fixture. Returns the widening report dict."""
     if pace_s is None:
         pace_s = float(os.environ.get("GOAT_INVENTORY_WIDEN_PACE_S", "1.0"))
     fetcher = fetcher or _fetch_event
-    plan, deferred = widening_plan(events, budget=budget)
+    no_corners_before = sum(
+        1 for e in events
+        if classify_fixture(e)["status"] == "no_corners_unconfirmed")
+    plan, deferred = widening_plan(
+        events, budget=budget, probe_budget=probe_budget)
     by_id = {e.get("eventId"): e for e in events}
     results = []
     for i, cand in enumerate(plan):
@@ -194,7 +267,10 @@ def widen_events(events, budget=None, pace_s=None, fetcher=None,
         fetched, note = fetcher(cand["eventId"])
         rec = {"eventId": cand["eventId"], "status_before": cand["status"],
                "detail_before": cand["detail_markets"],
-               "listing_markets": cand["listing_markets"], "note": note}
+               "listing_markets": cand["listing_markets"],
+               "corners_stats_present": cand.get(
+                   "corners_stats_present", False),
+               "note": note}
         if fetched is None:
             rec["outcome"] = "refetch_failed_kept_stage1"
         else:
@@ -207,21 +283,49 @@ def widen_events(events, budget=None, pace_s=None, fetcher=None,
             rec["detail_after"] = len(merged)
             rec["markets_added"] = added
             rec["corners_after"] = _has_corners(merged)
-            if cand["status"] == "large_no_corners" and not rec["corners_after"]:
+            if cand["status"] in ("corners_probe",
+                                  "large_no_corners") \
+                    and not rec["corners_after"]:
+                # Confirmed only now, after the probe re-fetch.
+                # Unprobed fixtures keep no such stamp.
+                odds["corners_not_offered_confirmed"] = True
                 rec["outcome"] = "not_offered_confirmed"
+            elif rec["corners_after"]:
+                odds.pop("corners_not_offered_confirmed", None)
+                rec["outcome"] = "widened" if added else \
+                    "refetched_corners_present"
             elif added:
                 rec["outcome"] = "widened"
             else:
                 rec["outcome"] = "refetched_no_new_markets"
         results.append(rec)
+    probes = [r for r in results
+              if r["status_before"] == "corners_probe"]
     return {"candidates": len(plan) + deferred, "attempted": len(results),
             "deferred_over_budget": deferred, "pace_s": pace_s,
+            "corners_probe": {
+                "no_corners_unconfirmed_before": no_corners_before,
+                "probe_attempted": len(probes),
+                "confirmed_not_offered": sum(
+                    1 for r in probes
+                    if r["outcome"] == "not_offered_confirmed"),
+                "corners_found_on_probe": sum(
+                    1 for r in probes if r.get("corners_after")),
+                "probe_failed": sum(
+                    1 for r in probes
+                    if r["outcome"] == "refetch_failed_kept_stage1"),
+                "unprobed_no_corners": max(
+                    0, no_corners_before - len(probes)),
+            },
             "results": results}
 
 
 def coverage_report(events):
     """Board-level inventory accounting: counts, medians, groups,
-    corners offered, and the status split that explains thin days."""
+    corners market coverage beside corner statistics coverage, and
+    the status split that explains thin days. The two corners
+    counts answer different questions: a fixture can carry corner
+    statistics and still offer no corner market to book."""
     rows = [classify_fixture(e) for e in events]
     n = len(rows)
     statuses, groups = {}, {}
@@ -229,9 +333,16 @@ def coverage_report(events):
         statuses[r["status"]] = statuses.get(r["status"], 0) + 1
         for g in r["groups"]:
             groups[g] = groups.get(g, 0) + 1
+    corners_market = sum(1 for r in rows if r["corners_offered"])
+    corners_stats = sum(1 for r in rows if r["corners_stats_present"])
     return {
         "fixtures": n,
-        "corners_offered_fixtures": sum(1 for r in rows if r["corners_offered"]),
+        "corners_offered_fixtures": corners_market,
+        "corners_market_fixtures": corners_market,
+        "corners_stats_fixtures": corners_stats,
+        "corners_stats_without_market_fixtures": sum(
+            1 for r in rows if r["corners_stats_present"]
+            and not r["corners_offered"]),
         "median_detail_markets": (statistics.median(
             [r["detail_markets"] for r in rows]) if n else 0),
         "median_listing_markets": (statistics.median(
@@ -254,10 +365,14 @@ def main(argv=None):
         events = json.load(f)
     before = coverage_report(events)
     plan, deferred = widening_plan(events)
-    print(f"fixtures={before['fixtures']} corners_offered="
-          f"{before['corners_offered_fixtures']} median_detail="
-          f"{before['median_detail_markets']} median_listing="
-          f"{before['median_listing_markets']} statuses={before['statuses']}")
+    print(f"fixtures={before['fixtures']} corners_market="
+          f"{before['corners_market_fixtures']}/{before['fixtures']} "
+          f"corners_stats={before['corners_stats_fixtures']}/"
+          f"{before['fixtures']} corners_stats_without_market="
+          f"{before['corners_stats_without_market_fixtures']} "
+          f"median_detail={before['median_detail_markets']} "
+          f"median_listing={before['median_listing_markets']} "
+          f"statuses={before['statuses']}")
     print(f"widening candidates={len(plan) + deferred} "
           f"attempting={0 if dry else len(plan)} deferred={deferred}")
     if dry:
@@ -277,7 +392,12 @@ def main(argv=None):
     with open(os.path.join(run_dir, "inventory_coverage.json"), "w",
               encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
-    print(f"after: corners_offered={after['corners_offered_fixtures']} "
+    print(f"after: corners_market={after['corners_market_fixtures']}/"
+          f"{after['fixtures']} corners_stats="
+          f"{after['corners_stats_fixtures']}/{after['fixtures']} "
+          f"corners_stats_without_market="
+          f"{after['corners_stats_without_market_fixtures']} "
+          f"probe={report['corners_probe']} "
           f"median_detail={after['median_detail_markets']} "
           f"statuses={after['statuses']}")
     return 0
