@@ -36,6 +36,28 @@ def xg_record(team, xgf=1.6, xga=1.0, source=None, **extra):
     return row
 
 
+class EventsFileLoadTest(unittest.TestCase):
+    def test_slim_wrapper_and_list_load_empty_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = Path(tmp) / "events_backfill_input.json"
+            wrapper.write_text(json.dumps(
+                {"date": None, "events": [event()]}))
+            self.assertEqual(
+                [e["eventId"] for e in gam.load_events_file(wrapper)],
+                ["sr:match:1"])
+            plain = Path(tmp) / "events.json"
+            plain.write_text(json.dumps([event()]))
+            self.assertEqual(len(gam.load_events_file(plain)), 1)
+            empty = Path(tmp) / "events_backfilled.json"
+            empty.write_text("[]")
+            with self.assertRaises(ValueError):
+                gam.load_events_file(empty)
+            corrupt = Path(tmp) / "corrupt.json"
+            corrupt.write_text("{")
+            with self.assertRaises(ValueError):
+                gam.load_events_file(corrupt)
+
+
 class EvidenceGateTest(unittest.TestCase):
     def ingest(self, payload, events=None):
         events = events or [event()]

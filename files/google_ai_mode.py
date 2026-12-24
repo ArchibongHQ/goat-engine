@@ -127,6 +127,35 @@ def load_json(path: Path, default):
     return data if isinstance(data, type(default)) else default
 
 
+def load_events_file(path) -> list:
+    """Load an events list or the slim {date, events} wrapper.
+
+    The slim projection writes a wrapper object. Reading it with a
+    list default silently produced zero fixtures and a backfill
+    that consumed nothing while exiting zero on 24 Dec 2026.
+    A named events file that cannot be read, or holds no fixture
+    list, fails closed by raising ValueError.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "events file %s cannot be read: %s" % (path, exc)) from exc
+    if isinstance(data, list):
+        events = data
+    elif isinstance(data, dict):
+        events = data.get("events")
+        if events is None:
+            events = data.get("fixtures")
+    else:
+        events = None
+    if not isinstance(events, list) or not events or not all(
+            isinstance(e, dict) for e in events):
+        raise ValueError(
+            "events file %s holds no fixture list" % path)
+    return events
+
+
 def write_json_atomic(path: Path, payload) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4309,9 +4338,11 @@ def main(argv=None) -> int:
 
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
-    events = load_json(Path(args.events), []) if args.events else []
-    if isinstance(events, dict):
-        events = events.get("events") or []
+    try:
+        events = load_events_file(args.events) if args.events else []
+    except ValueError as exc:
+        print("[google-ai-mode] %s" % exc)
+        return 2
     structured = (load_json(Path(args.structured_xg), {})
                   if args.structured_xg else {})
     deadline = args.deadline_epoch
