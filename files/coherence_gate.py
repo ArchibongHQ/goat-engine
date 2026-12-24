@@ -777,13 +777,18 @@ def probability_truth_violations(v):
     1 point; ev_value must equal c_hat*odds + P(push) - 100 (the
     push split normalise stamped); a c_hat of 0 never ships."""
     out = []
-    fields = [x for x in (_pct(v.get("confidence")), _pct(v.get("c_hat")),
-                          _pct(v.get("confidence_calibrated")))
+    # Confidence fields are recorded in percent on every board
+    # row. A true 0.7 percent confidence is not a 70 percent
+    # fraction: reading it through _pct invented an EV mismatch
+    # on Besiktas v Eskisehirspor, 24 Dec 2026.
+    fields = [x for x in (_num(v.get("confidence")),
+                          _num(v.get("c_hat")),
+                          _num(v.get("confidence_calibrated")))
               if x is not None]
     if len(fields) > 1 and max(fields) - min(fields) \
             > CONFIDENCE_FIELD_TOLERANCE_PTS:
         out.append("confidence_field_mismatch")
-    c_hat = _pct(v.get("c_hat"))
+    c_hat = _num(v.get("c_hat"))
     if c_hat is not None and c_hat <= 0:
         out.append("c_hat_zero_shipped")
     ev = _num(v.get("ev_value"))

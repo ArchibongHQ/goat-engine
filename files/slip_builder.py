@@ -3002,6 +3002,19 @@ def has_xg(v):
         if not isinstance(xg, dict):
             continue
         home, away = xg.get("home"), xg.get("away")
+        # Backfill event shape: each side is a measured block
+        # {xgf, xga, n, src}. Both sides must carry numbers.
+        if isinstance(home, dict) and isinstance(away, dict):
+            if all(isinstance(side.get("xgf"), (int, float))
+                   and not isinstance(side.get("xgf"), bool)
+                   and isinstance(side.get("xga"), (int, float))
+                   and not isinstance(side.get("xga"), bool)
+                   for side in (home, away)):
+                source = (xg.get("source") or xg.get("src")
+                          or home.get("src") or away.get("src"))
+                if isinstance(source, str) and source.strip():
+                    return True
+            continue
         if isinstance(home, bool) or isinstance(away, bool):
             continue
         if not isinstance(home, (int, float)):
@@ -3010,6 +3023,16 @@ def has_xg(v):
             continue
         source = xg.get("source")
         if isinstance(source, str) and source.strip():
+            return True
+    # Verdict stamp shape: analysis consumed a measured pair and
+    # stamped pair-complete, kind and source on the verdict even
+    # when the raw xg block does not ride on the verdict row.
+    # On 24 Dec 2026 seven fixtures carried that stamp from
+    # backfill expected goals while this gate read zero.
+    if v.get("xg_pair_complete") and v.get("xg_kind") == "real":
+        source = v.get("xg_src") or v.get("xg_source")
+        if isinstance(source, str) and source.strip() and \
+                source not in ("none", "league_prior"):
             return True
     return False
 
@@ -5305,6 +5328,22 @@ def _tier1_parity_admitted(ranked, verdict_by_id, cat_name):
         if not _parity.slip_admission_ok(cat_name, leg):
             reasons.extend(_parity.admission_reasons(cat_name, leg)
                            or ["slip_admission"])
+        # The slip contract judges the same synthetic leg after
+        # selection. On 24 Dec 2026 it excluded the Karbalaa leg
+        # for audit_unverifiable after the optimizer chose it,
+        # dropping 3 odds from 3.03 to 2.09 and emptying the
+        # slip while admitted legs remained. Judge contract
+        # here too, so selection only searches shippable legs.
+        if _contract is not None:
+            contract_reason = _contract.leg_contract_reason(
+                cat_name, leg)
+            # Audit fences are the contract reasons selection
+            # cannot see in the pool labels alone. Kickoff, thin
+            # and direction already gate the pool, and stamp
+            # completeness is judged at record time.
+            if contract_reason and contract_reason.startswith(
+                    "release_gate:audit_"):
+                reasons.append("slip_contract:%s" % contract_reason)
         if reasons:
             excluded[eid] = sorted(set(reasons))
         else:

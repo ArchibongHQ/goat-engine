@@ -115,6 +115,17 @@ class TestGateFailsBoard(unittest.TestCase):
                  if sev == "FAIL"]
         self.assertTrue(any("c_hat_zero_shipped" in m for m in fails), fails)
 
+    def test_sub_one_percent_confidence_is_percent_not_fraction(self):
+        # Besiktas v Eskisehirspor, 24 Dec 2026: confidence 0.7
+        # means 0.7 percent. Reading it as a 70 percent fraction
+        # invented an ev_basis_mismatch board failure.
+        v = {"confidence": 0.7, "c_hat": 0.7,
+             "confidence_calibrated": 0.7, "odds": 24.0,
+             "ev_value": -83.2, "raw_prob": 5.7,
+             "push_split_known": True, "p_push_pct": 0.0}
+        self.assertEqual(
+            coherence_gate.probability_truth_violations(v), [])
+
     def test_one_point_tolerance(self):
         v = copy.deepcopy(ALVECHURCH)
         v["confidence_calibrated"] = 76.7  # exactly 1.0 over c_hat

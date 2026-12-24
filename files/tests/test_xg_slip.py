@@ -405,5 +405,29 @@ class TestXgSlipProof(unittest.TestCase):
         self.assertEqual(len(self.built), 21)
 
 
+class TestHasXgBackfillShapes(unittest.TestCase):
+    def test_backfill_block_and_verdict_stamp_count(self):
+        # 24 Dec 2026: backfill expected goals landed as side
+        # blocks on events and pair-complete stamps on verdicts,
+        # while has_xg read only the old float shape and the
+        # xG slip reported zero of twenty-nine fixtures.
+        block = {"xg": {
+            "home": {"xgf": 1.6, "xga": 1.0, "n": 12,
+                     "src": "backfill_xg"},
+            "away": {"xgf": 1.2, "xga": 1.4, "n": 12,
+                     "src": "backfill_xg"}}}
+        self.assertTrue(slip_builder.has_xg(block))
+        stamp = {"xg": None, "xg_pair_complete": True,
+                 "xg_kind": "real", "xg_src": "backfill_xg"}
+        self.assertTrue(slip_builder.has_xg(stamp))
+        one_side = {"xg": {"home": {"xgf": 1.6, "xga": 1.0,
+                                    "src": "backfill_xg"},
+                           "away": None}}
+        self.assertFalse(slip_builder.has_xg(one_side))
+        prior = {"xg_pair_complete": True, "xg_kind": "real",
+                 "xg_src": "league_prior"}
+        self.assertFalse(slip_builder.has_xg(prior))
+
+
 if __name__ == "__main__":
     unittest.main()
