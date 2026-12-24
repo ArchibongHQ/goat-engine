@@ -177,7 +177,7 @@
       "stage": "C. Slips & booking",
       "class": "SOFT",
       "blocking": false,
-      "ship_rule": "WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded; funnel census alarm, 24 Dec 2026, is print only and an alarm never withholds by itself, existing gates keep their verdicts",
+      "ship_rule": "WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded; funnel census alarm, 24 Dec 2026, is print only and an alarm never withholds by itself, existing gates keep their verdicts; macro floors on main boards (core fill at least 70 percent, core empty at most 30 percent, distinct fixtures per coded category at least 0.80, 3 odds empty zero, markets scored at least 95 percent) breach as WARN with a named fix item and never withhold or change a pick by themselves",
       "owner": "booking owner",
       "dated": "2026-12-24",
       "review_by": "2026-12-31"

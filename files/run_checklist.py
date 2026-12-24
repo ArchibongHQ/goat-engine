@@ -880,6 +880,178 @@ def scored_share_status(census, board_fixtures=None):
             "(D-20 flag, not a gate)")
 
 
+def macro_floor_evidence(census):
+    """Checklist lines for macro floor breaches, soft surface.
+
+    A breach opens a fix item and prints here as an alarm. It
+    never withholds by itself and never changes a pick; the
+    slip-funnel-census item stays WARN, never FAIL, on macro
+    evidence alone.
+    """
+    macro = (census or {}).get("macro_floors") or {}
+    if not macro.get("judged"):
+        return []
+    lines = []
+    for breach in macro.get("breaches") or []:
+        lines.append(
+            "MACRO FLOOR ALARM %s: %s; %s; never withholds "
+            "by itself"
+            % (breach.get("code"), breach.get("message"),
+               breach.get("fix_item")))
+    if "markets_scored" in (macro.get("unproven") or []):
+        lines.append(
+            "MACRO FLOOR UNPROVEN markets_scored: no "
+            "consistent scored-share census reached the macro "
+            "record; fix item: compute the census fresh for "
+            "this board and stamp it into the slips census; "
+            "never withholds by itself")
+    return lines
+
+
+_LOG_ENTRY_RE = re.compile(
+    r"^#{1,6}\s+Update at (\d{1,2}):(\d{2})"
+    r"(?::(\d{2}))?\s*(am|pm)?\s+"
+    r"(?:West Africa Time|WAT|Nigerian time|Africa/Lagos) on "
+    r"(\d{1,2})(?:st|nd|rd|th)? ([A-Za-z]+) (\d{4})\b",
+    re.MULTILINE | re.IGNORECASE)
+_LOG_MONTHS = {}
+for _index, _name in enumerate((
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November",
+        "December")):
+    _LOG_MONTHS[_name.lower()] = _index + 1
+    _LOG_MONTHS[_name[:3].lower()] = _index + 1
+_WAT = timezone(timedelta(hours=1))
+
+
+def _parse_head_time(value):
+    """Head time with an explicit zone, or None.
+
+    A naive time is unproven, never silently assumed Nigerian
+    time, because the caller binds this to a git commit time
+    and git always carries the zone.
+    """
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value or "").strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(_WAT)
+
+
+def _log_entries(log_text):
+    """Dated entry times in document order, fenced text ignored.
+
+    The last entry in the document is the log position. A
+    later-dated heading quoted inside a code fence, or an
+    out-of-order example, must not make a stale log read fresh.
+    """
+    entries = []
+    in_fence = False
+    for line in (log_text or "").splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = _LOG_ENTRY_RE.match(line)
+        if not match:
+            continue
+        hour, minute, second, meridiem, day, month, year = \
+            match.groups()
+        month_number = _LOG_MONTHS.get(month.lower())
+        if not month_number:
+            continue
+        hour = int(hour)
+        if meridiem:
+            if meridiem.lower() == "pm" and hour < 12:
+                hour += 12
+            elif meridiem.lower() == "am" and hour == 12:
+                hour = 0
+        try:
+            entries.append(datetime(
+                int(year), month_number, int(day), hour,
+                int(minute), int(second or 0), tzinfo=_WAT))
+        except ValueError:
+            continue
+    return entries
+
+
+def closeout_log_freshness(log_text, final_head_time):
+    """Closeout log freshness against the final merge head time.
+
+    The implementation log last dated entry, in document
+    order, must sit at or after the final head time. An older
+    entry is named stale with both times in Nigerian time,
+    because a closeout claim resting on a log that stopped
+    before the merge proves nothing about that merge. A log
+    with no dated entry, or a head time without a zone, is
+    unproven and stale. Timestamp freshness alone does not
+    prove the entry covers the merge; the closeout reader
+    still checks the entry names the head.
+    """
+    head = _parse_head_time(final_head_time)
+    entries = _log_entries(log_text)
+    last = entries[-1] if entries else None
+    result = {
+        "fresh": False, "stale": True,
+        "log_last_entry_wat": (
+            last.strftime("%Y-%m-%d %H:%M WAT") if last else None),
+        "final_head_wat": (
+            head.strftime("%Y-%m-%d %H:%M WAT") if head else None),
+    }
+    if head is None:
+        result["evidence"] = (
+            "closeout log freshness unproven and stale: final "
+            "head time %r does not parse with a timezone"
+            % (final_head_time,))
+        return result
+    if last is None:
+        result["evidence"] = (
+            "closeout log stale: no dated entry found in the "
+            "implementation log, final head %s"
+            % result["final_head_wat"])
+        return result
+    if last >= head:
+        result["fresh"] = True
+        result["stale"] = False
+        result["evidence"] = (
+            "closeout log fresh: last entry %s is at or after "
+            "final head %s"
+            % (result["log_last_entry_wat"],
+               result["final_head_wat"]))
+        return result
+    result["evidence"] = (
+        "closeout log stale: last entry %s predates final "
+        "head %s; catch the log up through the merge before "
+        "claiming closeout"
+        % (result["log_last_entry_wat"],
+           result["final_head_wat"]))
+    return result
+
+
+def closeout_log_file_freshness(log_path, final_head_time):
+    """Freshness for a log file on disk; missing file is stale."""
+    try:
+        with open(log_path, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        return {"fresh": False, "stale": True,
+                "log_last_entry_wat": None,
+                "final_head_wat": None,
+                "evidence": (
+                    "closeout log stale: cannot read %s (%s)"
+                    % (log_path, exc))}
+    return closeout_log_freshness(text, final_head_time)
+
+
 def rebuild_stale_all_fixtures(run, fx_date, board_fixtures,
                                builder_path=None):
     """Rebuild a stale all-fixtures file; return (rebuilt, note).
@@ -3242,9 +3414,59 @@ def main():
                _census.get("eligible"),
                _census.get("clean_qualified"),
                _census.get("fixtures_covered")))
-        if _alarms:
+        # Post-booking, recompute macro floors from the booking
+        # document so distinct judges verified coded categories
+        # on the real path, not the pre-booking filled proxy.
+        # The scored census stamped by the release gate rides
+        # in the slips census macro record and is carried over.
+        if isinstance(booking, dict) and booking.get("slips"):
+            try:
+                sys.path.insert(0, HERE)
+                import funnel_census as _fc_macro
+                _prior_macro = _census.get("macro_floors") or {}
+                _recomputed = _fc_macro.macro_floors({
+                    "board_type": (sdata or {}).get("board_type"),
+                    "slips": (sdata or {}).get("slips"),
+                    "booking": booking,
+                    "scored_share": {
+                        "markets_scored": None,
+                        "markets_offered": None},
+                })
+                if _prior_macro.get(
+                        "markets_scored_share") is not None:
+                    _recomputed["markets_scored_share"] = \
+                        _prior_macro["markets_scored_share"]
+                    _recomputed["unproven"] = [
+                        u for u in _recomputed["unproven"]
+                        if u != "markets_scored"]
+                    _recomputed["breaches"] = [
+                        b for b in _recomputed["breaches"]
+                        if b.get("code")
+                        != "macro_floor_markets_scored"] + [
+                        b for b in _prior_macro.get("breaches")
+                        or []
+                        if b.get("code")
+                        == "macro_floor_markets_scored"]
+                _census = dict(_census)
+                _census["macro_floors"] = _recomputed
+            except Exception as _macro_exc:  # noqa: BLE001
+                _alarms.append(
+                    "macro floor recompute failed: %s"
+                    % _macro_exc)
+        _macro_lines = macro_floor_evidence(_census)
+        if _macro_lines:
+            # Slip-builder alarm strings carry the same macro
+            # breaches; print each breach once, from the macro
+            # record with its fix item.
+            _alarms = [a for a in _alarms
+                       if not a.startswith("MACRO FLOOR")]
+        if _alarms or _macro_lines:
+            # Macro breaches join the WARN evidence with their
+            # fix items. WARN is the ceiling here: a macro
+            # breach never withholds by itself.
             set_("slip-funnel-census", "WARN",
-                 _evidence + "; " + "; ".join(_alarms))
+                 _evidence + "; "
+                 + "; ".join(_alarms + _macro_lines))
         else:
             set_("slip-funnel-census", "PASS",
                  _evidence + "; no funnel alarm")
