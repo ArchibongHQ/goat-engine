@@ -991,6 +991,9 @@ def apply_to_verdicts(result, rows, now=None):
                 "record_slip_eligible": bool(
                     record.get("slip_eligible")),
                 "gate_failures": record.get("gate_failures"),
+                "odds_retrieved_at": final.get("odds_retrieved_at"),
+                "odds_snapshot_id": final.get("odds_snapshot_id"),
+                "odds_source": final.get("odds_source"),
                 "final_pick": final,
             }
             new["arbiter_agreement"] = bool(final.get("agreement"))
