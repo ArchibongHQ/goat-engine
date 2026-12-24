@@ -257,10 +257,11 @@ class TestXgSlipSynthetic(unittest.TestCase):
         # as a named duplicate and mints no second code. Every
         # duplicate leg still carries expected-goals data, which
         # preserves the original leg quality proof. Steady 5
-        # refills four legs in rank order; the fifth ranked leg
-        # would recreate the Three Odds set and the sixth would
-        # recreate the Enhanced set, so it ships short of its
-        # leg minimum and odds target, never padded.
+        # refills five legs in rank order. Test-change-reason:
+        # 24 Dec 2026 Tier 1 only Three Odds and Enhanced ship
+        # empty on this no-events board, so no fifth leg can
+        # recreate a Three Odds set and Steady 5 fills its
+        # five legs, never padded beyond them.
         slip = out["xg_10"]
         self.assertEqual(slip["legs"], [])
         self.assertEqual(slip["duplicate_of"], "lottery_ticket")
@@ -274,7 +275,7 @@ class TestXgSlipSynthetic(unittest.TestCase):
         for v in slip["duplicate_legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
         kept = out["steady_5"]
-        self.assertEqual(len(kept["legs"]), 4)
+        self.assertEqual(len(kept["legs"]), 5)
         for v in kept["legs"]:
             self.assertTrue(slip_builder.has_xg(v), v["eventId"])
 
