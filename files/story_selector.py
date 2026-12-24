@@ -3214,6 +3214,7 @@ _VARIANT_MARKET_NAMES = frozenset((
     "2nd Half Home to Win to Nil Y/N",
     "2nd Half Away to Win to Nil Y/N",
     "Home To Win Both Halves", "Away To Win Both Halves",
+    "Home To Score In Both Halves", "Away To Score In Both Halves",
     "GG in Both Halves Yes/No",
 ))
 
@@ -4192,7 +4193,26 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
             fav_p, fav_o = (ph, home_o) if fav == "home" else (pa, away_o)
             legs.append(_mk_leg("RESULT_HANDICAP", "1X2", None, fav_o,
                                 fav_p, 0.0, fair[0] if fav == "home" else fair[2],
-                                {"team": fav, "p_win": fav_p, "p_draw": pd_}))
+                                {"team": fav, "p_win": fav_p, "p_draw": pd_,
+                                 "outcome": "Home" if fav == "home"
+                                 else "Away",
+                                 "market_name": "1X2", "specifier": ""}))
+            # Every offered 1X2 outcome is priced from the same grid.
+            # The story ships the favourite side as a leg; the other
+            # two outcomes are evaluated records with exact identity,
+            # never unmodeled and never silently dropped.
+            for _label, _p in (("Home", ph), ("Draw", pd_),
+                               ("Away", pa)):
+                if _label == ("Home" if fav == "home" else "Away"):
+                    continue
+                ens.append({
+                    "story": "RESULT_HANDICAP", "market": "1X2",
+                    "market_name": "1X2", "line": None,
+                    "direction": "over", "eligible": False,
+                    "reason": "priced from score grid, story ships "
+                              "favourite side only",
+                    "outcome": _label, "specifier": "",
+                    "p_stats": round(_p, 4)})
     if idx.get("dnb"):
         d = idx["dnb"]
         for label, o in d.items():
@@ -5198,6 +5218,19 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                       extra={"team": _side})
                 _vens("HALVES", _mk, "No", 1 - _p_yes,
                       "No-direction - evaluated, never selected")
+            elif _name in ("Home To Score In Both Halves",
+                           "Away To Score In Both Halves"):
+                _side = "home" if _name.startswith("Home") else "away"
+                if _side == "home":
+                    _p_yes = _tensor_p(
+                        lambda h1, a1, h2, a2: h1 >= 1 and h2 >= 1)
+                else:
+                    _p_yes = _tensor_p(
+                        lambda h1, a1, h2, a2: a1 >= 1 and a2 >= 1)
+                _vleg("HALVES", _mk, "Yes", _p_yes,
+                      family="both_halves", extra={"team": _side})
+                _vens("HALVES", _mk, "No", 1 - _p_yes,
+                      "Under-direction - banned by rule 17")
             elif _name == "GG in Both Halves Yes/No":
                 _p_yes = _tensor_p(
                     lambda h1, a1, h2, a2: h1 >= 1 and a1 >= 1

@@ -22,7 +22,7 @@ __all__ = ["price_exact_outcome", "settlement_outcome",
            "PRICING_ARM_FAMILIES"]
 
 PRICING_ARM_FAMILIES = frozenset(
-    ("halves", "result_and_totals", "combos"))
+    ("halves", "result_and_totals", "combos", "second_half_goals"))
 
 _SETTLEMENTS = ("p_win", "p_half_win", "p_push", "p_half_loss",
                 "p_loss")
