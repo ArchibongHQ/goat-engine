@@ -206,6 +206,11 @@ class DeadLegConversionTest(unittest.TestCase):
         self.assertEqual(verdicts[1]["no_bet_reason_code"], "buffer")
         self.assertEqual(verdicts[1]["no_bet_bucket"], "kicked_off")
         self.assertIsNone(verdicts[0]["market"])
+        # Regression, 24 Dec 2026: conversion left the selection
+        # eligibility stamp true on the No bet row, and the
+        # board verifier failed it as stamped eligible.
+        self.assertIs(verdicts[0]["slip_eligible"], False)
+        self.assertIs(verdicts[1]["slip_eligible"], False)
         self.assertEqual(
             verdicts[0]["gated_original_pick"]["market"], "Over/Under")
         self.assertEqual(verdicts[2]["verdict"], "SELECTION")

@@ -341,6 +341,12 @@ def convert_dead_to_no_bet(verdicts, now=None,
                 "bookAs": verdict.get("bookAs"),
             }
         verdict["verdict"] = "NO_BET"
+        # A hard No bet is never slip eligible. Leaving the
+        # selection stamp true failed the board verifier as a
+        # No bet stamped eligible on 24 December 2026.
+        verdict["slip_eligible"] = False
+        if isinstance(verdict.get("arbiter"), dict):
+            verdict["arbiter"]["slip_eligible"] = False
         for key in _GONE_NULL_FIELDS:
             verdict[key] = None
         verdict["specifier"] = ""
