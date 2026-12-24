@@ -3761,6 +3761,80 @@ def evidence_direction_monitor_line(verdicts):
            share(plus, n), fam_text))
 
 
+def arbiter_disclosure_line(verdicts, slips):
+    """Plain Arbiter fact-check and exact-leg support disclosure.
+
+    Counts come only from Arbiter stamps on verdict rows and
+    from exact slip leg support composition. A missing stamp
+    is named unavailable. It is never read as a model check.
+    Deterministic fallback means code checked the evidence
+    and chose between the two engine picks. No model fact
+    check ran on those fixtures.
+    """
+    stamps = []
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict) and isinstance(
+                verdict.get("arbiter"), dict):
+            stamps.append(verdict["arbiter"])
+    if not stamps:
+        return ("Arbiter fact-check disclosure unavailable: "
+                "no Arbiter stamp on these verdict rows, so "
+                "no model fact check is claimed.")
+    total = len(stamps)
+    model_ran = sum(1 for stamp in stamps
+                    if stamp.get("model_fact_check_ran"))
+    fallback = sum(1 for stamp in stamps
+                   if stamp.get("judge_route")
+                   == "deterministic_fallback")
+    fast = sum(1 for stamp in stamps
+               if stamp.get("judge_route")
+               == "deterministic_fast_path")
+    causes = Counter(
+        str(stamp.get("judge_fallback_cause"))
+        for stamp in stamps
+        if stamp.get("judge_fallback_cause"))
+    cause_text = ", ".join(
+        "%s %d" % (cause, count)
+        for cause, count in sorted(causes.items())) or "none named"
+    totals = {"legs": 0, "supported": 0, "weakly_supported": 0,
+              "unverifiable": 0, "not_supported": 0,
+              "missing_verdict": 0, "leg_mismatch": 0}
+    try:
+        import engine_selfcheck
+        composition = engine_selfcheck.support_composition(
+            slips, verdicts)
+        for counts in composition.values():
+            for key in totals:
+                totals[key] += int(counts.get(key) or 0)
+    except Exception:
+        return (
+            "Arbiter fact check: model fact check ran on %d of "
+            "%d stamped fixtures; deterministic fallback decided "
+            "%d of %d; deterministic fast path decided %d of %d; "
+            "fallback causes: %s. Exact slip leg support "
+            "composition unavailable, so no support share is "
+            "claimed." % (model_ran, total, fallback, total,
+                          fast, total, cause_text))
+    return (
+        "Arbiter fact check: model fact check ran on %d of %d "
+        "stamped fixtures; deterministic fallback decided %d "
+        "of %d, so no model fact check ran on those fixtures; "
+        "deterministic fast path decided %d of %d; fallback "
+        "causes: %s. Verifier exact slip legs %d: supported "
+        "%d, weakly supported %d, unverifiable %d, not "
+        "supported %d, missing verdict %d, leg mismatch %d. "
+        "An alternative market leg does not inherit the final "
+        "pick audit. Weak support is a printed label and "
+        "ranking penalty under C-plus. It does not by itself "
+        "remove a leg, and this board is not called verifier "
+        "supported from these counts alone."
+        % (model_ran, total, fallback, total, fast, total,
+           cause_text, totals["legs"], totals["supported"],
+           totals["weakly_supported"], totals["unverifiable"],
+           totals["not_supported"], totals["missing_verdict"],
+           totals["leg_mismatch"]))
+
+
 def ad_wiring_section(verdicts, slips, events, coverage=None,
                       enrichment=None):
     """Batches B/C/D board sections: slip eligibility summary_lines,
@@ -3772,6 +3846,8 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     # stays short and the complete line sits in a closed
     # details element, so the rendered board never carries
     # one scattered internal text block.
+    parts.append("<p>%s</p>" % esc(
+        arbiter_disclosure_line(verdicts, slips)))
     parts.append(
         "<details><summary>Evidence and direction monitor"
         "</summary><p>%s</p></details>" % esc(

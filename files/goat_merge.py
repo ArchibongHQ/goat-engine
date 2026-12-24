@@ -1885,6 +1885,59 @@ def propagate_preview_record(verdicts, story_by_eid):
     return counts
 
 
+DATA_CONSUMPTION_FIELDS = (
+    "weather", "xg_kind", "xg_source", "xg_src", "xg_w_used",
+    "xg_w_home", "xg_w_away", "xg_pair_complete", "xg_share",
+    "elo_home", "elo_away", "elo_rd_home", "elo_rd_away",
+    "elo_w", "elo_w_basis", "elo_missing_reason", "livescore",
+    "livescore_form_present", "data_citations", "data_100",
+    "data_score_components", "market_coverage",
+)
+
+
+def propagate_data_consumption_record(verdicts, story_by_eid):
+    """Copy fixture-level data proof from story verdicts to finals.
+
+    Batch verdicts settle the pick, while the story verdict is the
+    record that consumed weather, expected goals, Elo, Livescore
+    and preview-adjacent evidence. On 24 Dec 2026 weather was
+    present on 19 story verdicts and absent from every merged
+    verdict, so the board could not prove consumption. These
+    fields describe the fixture and its evidence, not the chosen
+    market, so every verdict kind carries the story record when
+    one exists. Missing story data stays missing and is counted.
+    """
+    counts = {"propagated": 0, "fields": 0, "no_story": 0,
+              "no_record": 0}
+    for verdict in verdicts or []:
+        if not isinstance(verdict, dict):
+            continue
+        story = (story_by_eid or {}).get(verdict.get("eventId")) or {}
+        if not story:
+            counts["no_story"] += 1
+            continue
+        copied = 0
+        for field in DATA_CONSUMPTION_FIELDS:
+            if field not in story:
+                continue
+            story_value = story[field]
+            final_value = verdict.get(field)
+            # A missing story value must not erase proof already on
+            # the final verdict. Explicit scalar states such as
+            # xg_source="none" still replace stale final claims.
+            if story_value in (None, [], {}) and final_value not in (
+                    None, [], {}):
+                continue
+            verdict[field] = story_value
+            copied += 1
+        if copied:
+            counts["propagated"] += 1
+            counts["fields"] += copied
+        else:
+            counts["no_record"] += 1
+    return counts
+
+
 def load_story_verdicts(path):
     """story_verdicts.json -> ({eventId: story_verdict dict}, status).
 
@@ -3501,6 +3554,8 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
             verdicts, story_by_eid)
         counts["preview_record"] = propagate_preview_record(
             verdicts, story_by_eid)
+        counts["data_consumption_record"] = \
+            propagate_data_consumption_record(verdicts, story_by_eid)
         return report
     if not story_by_eid:
         report["status"] = "no_story_verdicts"
@@ -3508,6 +3563,8 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
             verdicts, story_by_eid)
         counts["preview_record"] = propagate_preview_record(
             verdicts, story_by_eid)
+        counts["data_consumption_record"] = \
+            propagate_data_consumption_record(verdicts, story_by_eid)
         return report
     events_by_id = events_by_id or {}
     cand_by_eid = {}
@@ -3549,5 +3606,7 @@ def apply_story_at_merge(verdicts, story_by_eid, candidates_by_batch,
     # NO_BET and early verdicts carry the same fixture record.
     counts["preview_record"] = propagate_preview_record(
         verdicts, story_by_eid)
+    counts["data_consumption_record"] = \
+        propagate_data_consumption_record(verdicts, story_by_eid)
     return report
 

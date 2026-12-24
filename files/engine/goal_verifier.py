@@ -1158,6 +1158,85 @@ def _independence_suffix(independence):
     return "; " + (", ".join(bits) if bits else "independence hold")
 
 
+def arbiter_final_locked(verdict):
+    """True when this row carries the exact signed Arbiter final.
+
+    Arbiter chooses one engine pick. The verifier may label that
+    pick, rank it by penalty under C-plus, and record a proposed
+    swap for scoring. It must never apply the swap. Before this
+    lock the verifier had no Arbiter check of its own, so a swap
+    target that passed its audit could replace the signed final
+    and only the later release gate would catch the meddling.
+    """
+    if not isinstance(verdict, dict):
+        return False
+    arbiter = verdict.get("arbiter")
+    if not isinstance(arbiter, dict) or arbiter.get("mode") != "live":
+        return False
+    final = arbiter.get("final_pick")
+    if not isinstance(final, dict) or not final.get("market"):
+        return False
+    return ((verdict.get("market"),
+             str(verdict.get("specifier") or ""),
+             verdict.get("outcome"))
+            == (final.get("market"),
+                str(final.get("specifier") or ""),
+                final.get("outcome")))
+
+
+def apply_arbiter_final_lock(action, target, trigger, reason, verdict):
+    """Convert a verifier swap on a signed final to a proposal.
+
+    Returns action, target, trigger, reason and proposal. The
+    proposal keeps the verifier view for scoring and review. The
+    shipped pick stays the Arbiter final, labelled and penalty
+    ranked under C-plus. Supported-only is not approved, so weak
+    support alone never removes or replaces the final here.
+    """
+    if action != "SWAP" or not arbiter_final_locked(verdict):
+        return action, target, trigger, reason, None
+    proposal = dict(target or {})
+    return (
+        "KEEP_LABELLED", None, trigger,
+        ("Arbiter final lock: verifier proposed %s %s %s, "
+         "recorded as a proposal only. The signed Arbiter final "
+         "stands, labelled and penalty ranked. Original reason: %s"
+         % (proposal.get("market"),
+            proposal.get("specifier") or "",
+            proposal.get("outcome"), reason)),
+        proposal)
+
+
+def verifier_count_definitions():
+    """What the summary counts mean, in plain words.
+
+    Two partitions describe the same reviewed rows, so counts
+    from different partitions overlap and must never be added
+    together as if they were one partition.
+    """
+    return {
+        "rederivation_partition": (
+            "agree, mismatch, unverifiable and skipped partition "
+            "the reviewed rows by re-derivation outcome. No bet "
+            "rows are counted separately in the leg records."),
+        "action_partition": (
+            "keep, labels and proposed swaps partition the "
+            "selection rows by verifier action. Proposed swaps "
+            "split again into shipped and reverted."),
+        "overlap": (
+            "The partitions overlap by design. One row can be "
+            "mismatch in the re-derivation partition and keep, "
+            "labelled or proposed swap in the action partition. "
+            "Never add counts across partitions."),
+        "support_labels": (
+            "SUPPORTED, WEAKLY_SUPPORTED, UNVERIFIABLE and "
+            "NOT_SUPPORTED are evidence audit labels. Under "
+            "C-plus they label and penalty rank. They do not "
+            "by themselves remove a leg or replace an Arbiter "
+            "final. Supported-only is not approved."),
+    }
+
+
 def decide_goal_action(verdict, audit, story_pick, candidates,
                        event=None, ctx=None, params=None, s6_evaluation=None,
                        independence=None, m1_fired=False, m1_detail="",
@@ -2298,6 +2377,15 @@ def run_goal_verifier(args, params, timestamp):
                 s6_evaluation=s6_evaluation, independence=independence,
                 m1_fired=m1_fired, m1_detail=m1_detail,
                 b3_shadow_sink=b3_leg_records)
+            # Arbiter final lock: label and propose, never swap.
+            # This runs before target audit, pool gate and repair
+            # building, so no downstream verifier path can apply
+            # the proposed replacement to a signed final.
+            (action, target, trigger, reason,
+             arbiter_swap_proposal) = apply_arbiter_final_lock(
+                 action, target, trigger, reason, verdict)
+            if arbiter_swap_proposal is not None:
+                p2["arbiter_swap_proposal"] = arbiter_swap_proposal
             # Join the run list now (same dicts): finalize below
             # mutates them in place, and a crash before finalize
             # still leaves the rows, provisionally stamped.
@@ -2447,6 +2535,7 @@ def run_goal_verifier(args, params, timestamp):
                 pass
             block = {"agreement": agreement, "evidence_audit": audit,
                      "action": action, "swap": swap_block,
+                     "arbiter_swap_proposal": arbiter_swap_proposal,
                      "swap_target_audit": swap_target_audit,
                      "reason": reason, "independence": independence,
                      # m7 (review, 2 Dec 2026): the trigger is stored
@@ -2857,7 +2946,8 @@ def run_goal_verifier(args, params, timestamp):
                     "corrections": n_corrections,
                     "labels": n_labels, "keep": n_keep,
                     "disagreement_share": disagree_share,
-                    "cannot_derive_share": cannot_share},
+                    "cannot_derive_share": cannot_share,
+                    "count_definitions": verifier_count_definitions()},
         "engine_mismatch": engine_mismatch,
         "label": label,
         "engine_selfcheck": ({

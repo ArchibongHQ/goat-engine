@@ -1033,6 +1033,71 @@ def xg_fresh_status(xj, xj_err, xg_date, board_fixtures=None):
 
 
 
+def football_data_proof_status(proof, proof_err=None):
+    """Return checklist status and evidence for football-data proof.
+
+    Uses 1 to 6 are required. Use 7 is the pi-ratings proof and is
+    included whenever the producer wrote it. UNAVAILABLE means the
+    source was checked and every fixture fell outside its lawful
+    coverage universe, or its historical corpus was incomplete.
+    That is a named warning, not a pass and not a producer failure.
+    A failed, missing required, corrupt or unknown use still fails.
+    """
+    if proof_err:
+        return ("FAIL", "football_data_proof.json corrupt, cannot "
+                        "verify: %s" % proof_err)
+    if not isinstance(proof, dict) or not isinstance(
+            proof.get("uses"), dict):
+        return ("WARN", "football_data_proof.json missing; Stage 5 "
+                        "proof did not run")
+    uses = proof["uses"]
+    names = ["use%d" % n for n in range(1, 7)]
+    if "use7" in uses:
+        names.append("use7")
+    statuses = {}
+    for name in names:
+        row = uses.get(name)
+        statuses[name] = row.get("status") if isinstance(row, dict) else None
+    failed = [name for name, status in statuses.items()
+              if status == "FAIL"]
+    invalid = [name for name, status in statuses.items()
+               if status not in ("PASS", "FAIL", "TIME_GATED",
+                                 "UNAVAILABLE")]
+    unavailable = [name for name, status in statuses.items()
+                   if status == "UNAVAILABLE"]
+    gated = [name for name, status in statuses.items()
+             if status == "TIME_GATED"]
+    run_date = proof.get("run_date")
+    if failed or invalid:
+        parts = []
+        if failed:
+            parts.append("failed: " + ", ".join(failed))
+        if invalid:
+            parts.append("missing or unknown: " + ", ".join(invalid))
+        return ("FAIL", "football-data proof " + "; ".join(parts) +
+                " (proof run_date %s)" % run_date)
+    if unavailable:
+        detail = "; ".join(
+            "%s: %s" % (name, (uses.get(name) or {}).get("detail") or
+                        "named unavailable")
+            for name in unavailable)
+        gated_note = ("; time-gated: " + ", ".join(gated)) if gated else ""
+        return ("WARN",
+                "football-data proof checked %d uses; unavailable "
+                "with a named reason, not proved live: %s%s "
+                "(proof run_date %s)"
+                % (len(names), detail, gated_note, run_date))
+    if gated:
+        return ("PASS",
+                "football-data proof checked %d uses; the rest proved "
+                "live and %s are time-gated with a named go-live date "
+                "(proof run_date %s)"
+                % (len(names), ", ".join(gated), run_date))
+    return ("PASS", "all %d football-data uses proved live "
+                    "(proof run_date %s)" % (len(names), run_date))
+
+
+
 def _parseable_time(value):
     """True only for a real recorded timestamp: ISO text or epoch ms.
     Placeholder strings ("None", "null", garbage) are not evidence."""
@@ -2640,36 +2705,17 @@ def main():
                                    board_fixtures=len(vs) or None)
         set_("acq-xg-fresh", _st, _ev)
 
-    # --- A5. Football-data six uses (E1 proof; non-blocking on first runs) ---
+    # --- A5. Football-data uses (E1 proof; non-blocking on first runs) ---
     # Reads football_data_proof.json written by verify_football_data_uses.py
-    # (Stage 5 emits it). A missing proof file is WARN, not FAIL: Stage 5
-    # itself never fails the run, and the proof must not become a back-door
-    # blocker on the first live runs. Revisit blocking after the 2 Dec run.
+    # (Stage 5 emits it). Use 7, the pi-ratings proof, is judged when
+    # present. UNAVAILABLE is a named warning: the source was checked,
+    # but no fixture was eligible or its historical corpus was short.
+    # It must never be reported as proved live. A failed use still
+    # fails this item. A missing proof file is WARN, not FAIL.
     _proof, _proof_err = safe_load(os.path.join(run, "football_data_proof.json"))
-    if isinstance(_proof, dict) and isinstance(_proof.get("uses"), dict):
-        _uses = _proof["uses"]
-        _failed = [f"use{n}" for n in range(1, 7)
-                   if (_uses.get(f"use{n}") or {}).get("status") == "FAIL"]
-        _gated = [f"use{n}" for n in range(1, 7)
-                  if (_uses.get(f"use{n}") or {}).get("status") == "TIME_GATED"]
-        if _failed:
-            set_("acq-fd-proof", "FAIL",
-                 "football-data uses failed: " + ", ".join(_failed) +
-                 f" (proof run_date {_proof.get('run_date')})")
-        elif _gated:
-            set_("acq-fd-proof", "PASS",
-                 "uses 1-4, 5a, 6 proved live; " + ", ".join(_gated) +
-                 " time-gated with a named go-live date (see proof)")
-        else:
-            set_("acq-fd-proof", "PASS",
-                 "all six football-data uses proved live "
-                 f"(proof run_date {_proof.get('run_date')})")
-    elif _proof_err:
-        set_("acq-fd-proof", "FAIL",
-             f"football_data_proof.json corrupt, cannot verify: {_proof_err}")
-    else:
-        set_("acq-fd-proof", "WARN",
-             "football_data_proof.json missing — Stage 5 proof did not run")
+    _fd_status, _fd_evidence = football_data_proof_status(
+        _proof, _proof_err)
+    set_("acq-fd-proof", _fd_status, _fd_evidence)
 
     # --- B. Analysis correctness ---
     if v_err:

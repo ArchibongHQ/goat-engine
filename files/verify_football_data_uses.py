@@ -114,6 +114,51 @@ def _file_age_days(path):
         return None
 
 
+FD_INELIGIBLE_PREFIXES = (
+    "league not in the", "no country field", "cup fixture",
+    "women", "youth", "international fixture",
+)
+
+
+def _fd_eligibility(fd_doc):
+    blocks = [b for b in ((fd_doc or {}).get("blocks") or {}).values()
+              if isinstance(b, dict)]
+    covered = [b for b in blocks if b.get("covered")]
+    named_ineligible = sum(
+        1 for b in blocks if not b.get("covered")
+        and str(b.get("reason") or "").strip().lower().startswith(
+            FD_INELIGIBLE_PREFIXES))
+    unnamed = sum(1 for b in blocks
+                  if not b.get("covered") and not b.get("reason"))
+    eligible_failed = len(blocks) - len(covered) - named_ineligible
+    return {"blocks": len(blocks), "covered": len(covered),
+            "eligible": len(covered) + eligible_failed,
+            "eligible_failed": eligible_failed,
+            "named_ineligible": named_ineligible,
+            "unnamed": unnamed}
+
+
+def _zero_covered_result(fd_doc, detail):
+    """Unavailable is not a producer failure when no fixture is
+    inside the source's lawful coverage universe. An eligible
+    fixture with no covered block, or an unnamed gap, still fails."""
+    eligibility = _fd_eligibility(fd_doc)
+    detail.update(eligibility)
+    if eligibility["eligible"] == 0 and eligibility["blocks"]:
+        return ("UNAVAILABLE",
+                "0 covered blocks because 0 of %d fixtures are in "
+                "the 21 football-data divisions; %d gaps are named "
+                "ineligible and no value was invented"
+                % (eligibility["blocks"],
+                   eligibility["named_ineligible"]), detail)
+    return ("FAIL",
+            "0 covered blocks with %d eligible fixtures (%d eligible "
+            "failures, %d unnamed gaps)"
+            % (eligibility["eligible"],
+               eligibility["eligible_failed"],
+               eligibility["unnamed"]), detail)
+
+
 def check_use1(run_dir, fd_dir, run_date, fd_doc, events):
     """Real base rates for calibration."""
     detail = {}
@@ -128,9 +173,6 @@ def check_use1(run_dir, fd_dir, run_date, fd_doc, events):
                if isinstance(b, dict) and b.get("covered")]
     detail["blocks"] = len(blocks)
     detail["covered"] = len(covered)
-    if not covered:
-        return ("FAIL", "football_data.json ok but 0 covered blocks - "
-                "no base rates in the run", detail)
     core_ok = sum(1 for b in covered
                   if (b.get("base_rates") or {})
                   and all((b["base_rates"] or {}).get(k) is not None
@@ -175,6 +217,10 @@ def check_use1(run_dir, fd_dir, run_date, fd_doc, events):
         return ("FAIL", "events.json carries %d covered blocks but "
                 "football_data.json has %d" % (len(attached_covered),
                                               len(covered)), detail)
+    if not covered:
+        # Freshness and packet attachment are proven above. Only
+        # then may zero coverage read as named unavailable.
+        return _zero_covered_result(fd_doc, detail)
     if core_ok != len(covered):
         return ("FAIL", "%d/%d covered blocks lack a core base-rate key "
                 "(%s)" % (len(covered) - core_ok, len(covered),
@@ -197,7 +243,7 @@ def check_use2(fd_doc):
     covered = [b for b in (fd_doc.get("blocks") or {}).values()
                if isinstance(b, dict) and b.get("covered")]
     if not covered:
-        return ("FAIL", "0 covered blocks", detail)
+        return _zero_covered_result(fd_doc, detail)
     league_ok = 0
     per_team_ok = 0
     for b in covered:
@@ -233,7 +279,7 @@ def check_use3(fd_doc):
     covered = [b for b in (fd_doc.get("blocks") or {}).values()
                if isinstance(b, dict) and b.get("covered")]
     if not covered:
-        return ("FAIL", "0 covered blocks", detail)
+        return _zero_covered_result(fd_doc, detail)
     complete = sum(1 for b in covered
                    if (b.get("shrinkage_targets") or {})
                    and all((b["shrinkage_targets"] or {}).get(k) is not None
@@ -263,7 +309,7 @@ def check_use4(fd_doc):
     covered = [b for b in (fd_doc.get("blocks") or {}).values()
                if isinstance(b, dict) and b.get("covered")]
     if not covered:
-        return ("FAIL", "0 covered blocks", detail)
+        return _zero_covered_result(fd_doc, detail)
     populated = sum(1 for b in covered
                     if (b.get("xg") or {}).get("xg_populated"))
     gap_filled = sum(1 for b in covered
@@ -293,7 +339,7 @@ def check_use5(run_dir, fd_dir, run_date, fd_doc):
     covered = [b for b in (fd_doc.get("blocks") or {}).values()
                if isinstance(b, dict) and b.get("covered")]
     if not covered:
-        return ("FAIL", "0 covered blocks", detail)
+        return _zero_covered_result(fd_doc, detail)
     avail = sum(1 for b in covered
                 if (b.get("closing_consensus") or {}).get("available"))
     detail["closing_consensus_available"] = avail
@@ -460,26 +506,35 @@ def check_use7(run_dir, run_date, events):
     doc, err = _load(path)
     if doc is None:
         return ("FAIL", "pi_ratings.json %s" % err, detail)
-    detail["as_of"] = doc.get("as_of")
-    detail["teams_rated"] = doc.get("teams_rated")
-    detail["matches_replayed"] = doc.get("matches_replayed")
-    detail["seasons"] = doc.get("seasons")
-    if str(doc.get("as_of")) != run_date:
-        return ("FAIL", "pi_ratings.json as_of=%s != run date %s"
-                % (doc.get("as_of"), run_date), detail)
-    teams = doc.get("teams_rated")
-    if not isinstance(teams, (int, float)) or teams < 100:
-        return ("FAIL", "pi_ratings.json teams_rated=%s (need >= 100)"
-                % teams, detail)
-    replayed = doc.get("matches_replayed")
-    if not isinstance(replayed, (int, float)) or replayed < 10000:
-        return ("FAIL", "pi_ratings.json matches_replayed=%s (need "
-                ">= 10,000)" % replayed, detail)
     cov, cov_err = _load(os.path.join(run_dir, "pi_ratings_coverage.json"))
     if cov is None:
         return ("FAIL", "pi_ratings_coverage.json %s - the coverage "
                 "report is part of the proof" % cov_err, detail)
-    fixtures = (cov.get("coverage") or {}).get("fixtures") or {}
+    coverage = cov.get("coverage") or {}
+    ratings = doc.get("ratings") or {}
+    teams = doc.get("teams_rated")
+    if not isinstance(teams, (int, float)):
+        teams = coverage.get("teams_rated")
+    if not isinstance(teams, (int, float)) and isinstance(ratings, dict):
+        teams = sum(len(v) for v in ratings.values()
+                    if isinstance(v, dict))
+    detail["as_of"] = doc.get("as_of")
+    detail["teams_rated"] = teams
+    detail["matches_replayed"] = doc.get("matches_replayed")
+    detail["seasons"] = doc.get("seasons")
+    detail["load_stats"] = doc.get("load_stats")
+    if str(doc.get("as_of")) != run_date:
+        return ("FAIL", "pi_ratings.json as_of=%s != run date %s"
+                % (doc.get("as_of"), run_date), detail)
+    if not isinstance(teams, (int, float)) or teams < 100:
+        return ("FAIL", "pi_ratings teams_rated=%s (need >= 100; "
+                "read from payload, coverage, or nested ratings)"
+                % teams, detail)
+    replayed = doc.get("matches_replayed")
+    if not isinstance(replayed, (int, float)):
+        return ("FAIL", "pi_ratings.json matches_replayed=%s is not "
+                "a number" % replayed, detail)
+    fixtures = coverage.get("fixtures") or {}
     detail["fixtures_covered"] = fixtures.get("covered")
     detail["fixtures_total"] = fixtures.get("total")
     detail["fixtures_one_thin"] = fixtures.get("covered_one_thin")
@@ -502,6 +557,20 @@ def check_use7(run_dir, run_date, events):
         return ("FAIL", "events.json carries %d pi-covered blocks but the "
                 "coverage report says %d"
                 % (len(attached_covered), fixtures.get("covered")), detail)
+    missing_files = ((doc.get("load_stats") or {})
+                     .get("files_missing") or [])
+    detail["missing_corpus_files"] = len(missing_files)
+    if missing_files or replayed < 10000:
+        return ("UNAVAILABLE",
+                "pi-ratings attached into %d/%d events and covered "
+                "%d/%d fixtures, with %d teams rated, but the "
+                "historical corpus incomplete: %d requested files "
+                "missing and %d matches replayed (proof bar 10,000); "
+                "ratings stay thin or unavailable and are not "
+                "promoted on this proof"
+                % (len(attached), len(events), fixtures.get("covered"),
+                   fixtures.get("total"), teams, len(missing_files),
+                   replayed), detail)
     return ("PASS", "pi-ratings as of %s: %d teams rated over %d replayed "
             "matches (%s); %d/%d fixtures covered (%d one-thin), attached "
             "into %d/%d events"
@@ -513,7 +582,7 @@ def check_use7(run_dir, run_date, events):
 
 
 def verify(run_dir, run_date, fd_dir=None):
-    """Run all six checks. Returns (results, overall_status)."""
+    """Run all available checks. Returns (results, overall_status)."""
     fd_dir = fd_dir or os.path.join(run_dir, "football_data")
     fd_doc, _ = _load(os.path.join(run_dir, "football_data.json"))
     events, ev_err = _load(os.path.join(run_dir, "events.json"))
@@ -536,15 +605,18 @@ def verify(run_dir, run_date, fd_dir=None):
         if status == "FAIL":
             overall = "FAIL"
             break
-    if overall == "PASS" and any(s == "TIME_GATED"
+    if overall == "PASS" and any(s == "UNAVAILABLE"
                                  for s, _m, _d in results.values()):
+        overall = "PASS_WITH_UNAVAILABLE"
+    elif overall == "PASS" and any(s == "TIME_GATED"
+                                   for s, _m, _d in results.values()):
         overall = "PASS_WITH_TIME_GATED"
     return results, overall
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Verify the six football-data uses (E1) for one run folder.")
+        description="Verify the football-data uses (E1) for one run folder.")
     ap.add_argument("run_dir")
     ap.add_argument("--date", default=None,
                     help="run date YYYY-MM-DD (default: run folder basename)")
@@ -555,7 +627,7 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true",
                     help="print the summary as JSON instead of log lines")
     ap.add_argument("--strict", action="store_true",
-                    help="treat TIME_GATED as a failure (for CI)")
+                    help="treat TIME_GATED or UNAVAILABLE as a failure (for CI)")
     args = ap.parse_args(argv)
     run_dir = os.path.abspath(args.run_dir)
     run_date = args.date or os.path.basename(os.path.normpath(run_dir))
@@ -618,7 +690,8 @@ def main(argv=None):
         print("\n".join(lines))
     if overall == "FAIL":
         return 1
-    if args.strict and overall == "PASS_WITH_TIME_GATED":
+    if args.strict and overall in ("PASS_WITH_TIME_GATED",
+                                   "PASS_WITH_UNAVAILABLE"):
         return 1
     return 0
 

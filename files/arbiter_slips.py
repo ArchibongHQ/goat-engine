@@ -125,10 +125,19 @@ def _banned(leg):
     return arbiter_card.is_banned_leg(leg)
 
 
+def _excluded_direction(leg):
+    # Banned shapes use the shared classifier. Both Halves
+    # Under 1.5 Yes is banned there. Both Halves Under 1.5 No
+    # is allowed in general slips by owner ruling on
+    # 24 Dec 2026, subject to the normal gates. It is never
+    # a Tier 1 Over 1.5 leg for 3 odds.
+    return _banned(leg)
+
+
 def _eligible(leg, definition, cfg):
     if leg.get("source") != "arbiter_final":
         return False
-    if _banned(leg):
+    if _excluded_direction(leg):
         return False
     if leg.get("booking_identity_fault"):
         # A final whose booking identity could not bind exactly

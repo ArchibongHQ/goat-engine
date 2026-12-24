@@ -46,7 +46,7 @@ CORE_FIELDS = (
     "ev_pct", "raw_edge_points", "claim_mismatch_points", "story_code",
     "story_alignment", "coherence", "honesty_prior", "pick_stable",
     "evidence_ids", "pivot_record", "lower_bound_ev", "slip_score", "tags",
-    "probability_source", "oracle_imported_revision", "oracle_status",
+    "probability_source", "p_push", "oracle_imported_revision", "oracle_status",
     "oracle_no_bet_reason", "oracle_missing_features", "oracle_warnings",
     "oracle_stats_src", "oracle_fixture_class",
 )
@@ -96,23 +96,19 @@ def _core_bucket(packet, fixture):
         "bucket_hash": packet["bucket_hash"],
         "legs": legs,
         "evidence_ids": list(fixture.get("evidence_ids") or []),
+        # The full frozen fixture is the one common evidence
+        # source for both cards. Arbiter core reads it and
+        # never mutates it.
+        "fixture": fixture,
     }
 
 
 def _fair_probability(fixture, leg):
-    if not leg:
-        return None
-    for market in fixture["raw_markets"]:
-        if (market["market_name"], market["specifier"]) != (
-                leg["market_name"], leg["specifier"]):
-            continue
-        implied = {o["outcome"]: 1.0 / float(o["odds"])
-                   for o in market["outcomes"]}
-        total = sum(implied.values())
-        if leg["outcome"] in implied and total > 0:
-            return implied[leg["outcome"]] / total
-    return None
+    """One fair-price definition, in arbiter_card.
 
+    Overlapping outcomes are never normalised as a partition.
+    """
+    return arbiter_card.fair_probability(fixture, leg)
 
 def _coverage_for_core(coverage):
     out = {}
@@ -164,6 +160,10 @@ def _core_card(clean, fixture, core):
         "no_bet_reason": clean.get("no_bet_reason"),
         "pivot_from": clean.get("pivot_from"),
         "pivot_record": core.get("pivot_record"),
+        "rationale": clean.get("rationale"),
+        "probability_source": core.get("probability_source"),
+        "p_push": core.get("p_push"),
+        "market_family": core.get("market_family"),
     }
     for name in ("ev_pct", "raw_edge_points", "claim_mismatch_points"):
         if name in core:
@@ -318,6 +318,10 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None):
             "thin" if core.get("thin_data") else "full"),
         "evidence_source": core.get("evidence_source"),
         "market_family": core.get("market_family"),
+        "support_label": record.get("support_label"),
+        "evidence_confidence": record.get("evidence_confidence"),
+        "slip_eligible": bool(record.get("slip_eligible")),
+        "booking_allowed": bool(record.get("booking_allowed")),
     }, **provenance)
 
 
@@ -358,6 +362,58 @@ def _reason(record):
                 "no model fact check is claimed.")
     return "Producer fault, no exact pick to choose: %s." % (
         record.get("reason") or "producer_contract_fault")
+
+
+def slip_support_composition(slips, final_picks):
+    """Exact-leg support counts for slip leg instances.
+
+    A leg inherits the Arbiter support label only when event,
+    market, specifier and outcome all match the final pick.
+    An alternative market for the same fixture is a leg
+    mismatch and reads unverifiable. It never inherits support
+    from a different leg. Missing final pick is named too.
+    """
+    picks = {}
+    for pick in final_picks or []:
+        if isinstance(pick, dict):
+            event = pick.get("event_id") or pick.get("eventId")
+            if event:
+                picks[str(event)] = pick
+    counts = {"legs": 0, "supported": 0, "weakly_supported": 0,
+              "unverifiable": 0, "not_supported": 0,
+              "missing_verdict": 0, "leg_mismatch": 0}
+    if isinstance(slips, dict):
+        slip_rows = slips.get("slips") or []
+    else:
+        slip_rows = slips or []
+    for slip in slip_rows:
+        if not isinstance(slip, dict):
+            continue
+        for leg in slip.get("legs") or []:
+            if not isinstance(leg, dict):
+                continue
+            counts["legs"] += 1
+            event = leg.get("event_id") or leg.get("eventId")
+            pick = picks.get(str(event)) if event else None
+            if pick is None:
+                counts["missing_verdict"] += 1
+                continue
+            leg_key = (leg.get("market") or leg.get("market_name"),
+                       str(leg.get("specifier") or ""),
+                       leg.get("outcome"))
+            pick_key = (pick.get("market") or pick.get("market_name"),
+                        str(pick.get("specifier") or ""),
+                        pick.get("outcome"))
+            if leg_key != pick_key:
+                counts["leg_mismatch"] += 1
+                counts["unverifiable"] += 1
+                continue
+            label = pick.get("support_label")
+            if label in counts and label != "legs":
+                counts[label] += 1
+            else:
+                counts["unverifiable"] += 1
+    return counts
 
 
 def run_live(bundle, checker=None, routes=None):
@@ -527,6 +583,22 @@ def run_live(bundle, checker=None, routes=None):
         "oracle_no_picks": sum(1 for f in fixtures
                                if f["oracle_card"].get(
                                    "decision") == "no_bet"),
+        "checker_decisive": sum(
+            1 for f in fixtures
+            if (f["record"].get("evidence_measurements") or {})
+            .get("checker_decisive")),
+        "checker_abstained": sum(
+            1 for f in fixtures
+            if (f["record"].get("evidence_measurements") or {})
+            .get("checker_abstained")),
+        "support_composition": {
+            label: sum(1 for pick in final_picks
+                       if pick.get("support_label") == label)
+            for label in sorted({
+                pick.get("support_label") for pick in final_picks
+                if pick.get("support_label")})},
+        "slip_support_composition": slip_support_composition(
+            slips, final_picks),
         "withheld": board["withheld"],
     }
     result = {

@@ -275,6 +275,86 @@ def accepted_audit_label(verdict):
     return stored or "UNVERIFIABLE"
 
 
+def support_composition(slips, verdicts):
+    """Exact evidence support counts for the final slips.
+
+    Each slip leg counts once, judged on the verdict row for its
+    fixture. The accepted audit label is bound to the exact leg
+    first, so stale SUPPORTED evidence reads UNVERIFIABLE.
+    audit_not_supported_label counts the printed gate label
+    separately, because a NOT_SUPPORTED audit and the gate label
+    are related but not identical records. Under C-plus these
+    counts label and penalty rank legs. They never remove a leg
+    by themselves, and supported-only is not approved.
+    """
+    by_event = {}
+    for verdict in verdicts or []:
+        if isinstance(verdict, dict) and verdict.get("eventId"):
+            by_event[str(verdict["eventId"])] = verdict
+    if isinstance(slips, dict):
+        slip_rows = slips.get("slips") or []
+    else:
+        slip_rows = slips or []
+    out = {}
+    for slip in slip_rows:
+        if not isinstance(slip, dict):
+            continue
+        name = str(slip.get("name") or slip.get("display")
+                   or slip.get("key") or "unnamed slip")
+        counts = {"legs": 0, "supported": 0,
+                  "weakly_supported": 0, "unverifiable": 0,
+                  "not_supported": 0,
+                  "audit_not_supported_label": 0,
+                  "missing_verdict": 0, "leg_mismatch": 0}
+        for leg in slip.get("legs") or []:
+            counts["legs"] += 1
+            event_id = None
+            if isinstance(leg, dict):
+                event_id = leg.get("eventId") or leg.get("event_id")
+            verdict = by_event.get(str(event_id)) if event_id else None
+            if verdict is None:
+                counts["missing_verdict"] += 1
+                continue
+            # A slip leg can be an alternative market for the
+            # fixture. It must not inherit the final pick audit.
+            # Use the leg own verifier audit when it binds to
+            # this exact leg, else the verdict audit only when
+            # the leg is the verdict pick, else unverifiable.
+            leg_market = leg.get("market") or leg.get("market_name")
+            leg_key = (leg_market,
+                       str(leg.get("specifier") or ""),
+                       leg.get("outcome"))
+            label = None
+            leg_audit = ((leg.get("goal_verifier") or {})
+                         .get("evidence_audit") or {})
+            if leg_audit and (
+                    leg_audit.get("audited_market"),
+                    str(leg_audit.get("audited_specifier") or ""),
+                    leg_audit.get("audited_outcome")) == leg_key:
+                label = (leg_audit.get("accepted_verdict")
+                         or leg_audit.get("verdict"))
+            elif not leg_market or leg_key == (
+                    verdict.get("market"),
+                    str(verdict.get("specifier") or ""),
+                    verdict.get("outcome")):
+                label = accepted_audit_label(verdict)
+            else:
+                counts["leg_mismatch"] += 1
+                label = "UNVERIFIABLE"
+            key = {"SUPPORTED": "supported",
+                   "WEAKLY_SUPPORTED": "weakly_supported",
+                   "UNVERIFIABLE": "unverifiable",
+                   "NOT_SUPPORTED": "not_supported"}.get(
+                       label, "unverifiable")
+            counts[key] += 1
+            gate_labels = (leg.get("gate_labels")
+                           or verdict.get("gate_labels") or [])
+            if "audit_not_supported" in gate_labels:
+                counts["audit_not_supported_label"] += 1
+        out[name] = counts
+    return out
+
+
 def corners_slip_eligibility_data(verdict):
     """Corners slip eligibility data, exposed for the slip builder.
 

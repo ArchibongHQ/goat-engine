@@ -29,6 +29,7 @@ no points alone.
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 
 try:
     from latest_model import LatestModelResolver
@@ -118,6 +119,1097 @@ def is_banned_direction(leg):
     if not leg:
         return False
     return arbiter_card.is_banned_leg(leg)
+
+
+COMMON_EVIDENCE_SCHEMA = "arbiter-common-evidence-v1"
+COMMON_DENOMINATORS = {"coverage": 8, "honesty": 8, "story": 1,
+                       "coherence": 1, "price": 1, "freshness": 1}
+_STORY_FAMILIES = {
+    "RESULT_HANDICAP": {"1x2", "double_chance", "handicap",
+                        "draw_no_bet", "result_totals",
+                        "result_btts", "to_qualify"},
+    "GOALS": {"totals", "team_totals", "btts", "goal_bounds",
+              "excluded_goals", "multi_goals", "halves",
+              "both_halves"},
+    "GOAL_BOUNDS": {"goal_bounds", "excluded_goals", "totals",
+                    "team_totals", "multi_goals"},
+    "TEAM_GOALS": {"team_totals", "totals", "btts", "clean_sheet",
+                   "halves"},
+    "BTTS": {"btts", "totals", "team_totals", "result_btts"},
+    "CLEAN_SHEET": {"clean_sheet", "team_totals", "goal_bounds",
+                    "excluded_goals"},
+    "HALVES": {"halves", "both_halves", "team_totals", "totals"},
+    "DOUBLE_CHANCE": {"double_chance", "1x2", "draw_no_bet",
+                      "handicap"},
+    "RESULT_TOTALS": {"result_totals", "1x2", "double_chance",
+                      "totals"},
+    "TO_QUALIFY": {"to_qualify", "1x2", "double_chance"},
+    "CORNERS": {"corners"},
+    "CARDS": {"cards"},
+}
+_RELATED_MARKETS = {
+    "1x2": ("double chance", "draw no bet", "handicap", "1x2"),
+    "double_chance": ("1x2", "draw no bet", "double chance",
+                      "handicap"),
+    "draw_no_bet": ("1x2", "double chance", "draw no bet"),
+    "handicap": ("1x2", "double chance", "handicap"),
+    "totals": ("over/under", "both teams", "goal bounds",
+               "home o/u", "away o/u"),
+    "team_totals": ("home o/u", "away o/u", "both teams",
+                    "over/under", "clean sheet"),
+    "btts": ("both teams", "home o/u", "away o/u", "over/under"),
+    "clean_sheet": ("clean sheet", "home o/u", "away o/u",
+                    "goal bounds"),
+    "goal_bounds": ("goal bounds", "over/under", "excluded",
+                    "both teams"),
+    "excluded_goals": ("excluded", "goal bounds", "over/under"),
+    "halves": ("half", "over/under", "home o/u", "away o/u"),
+    "both_halves": ("both halves", "half", "over/under"),
+    "corners": ("corner", "over/under"),
+    "cards": ("card", "booking"),
+}
+
+
+def _num(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") \
+        else None
+
+
+def _leg_parts(leg):
+    if not isinstance(leg, dict):
+        return "", "", ""
+    return (str(leg.get("market_name") or leg.get("market") or ""),
+            str(leg.get("specifier") or ""),
+            str(leg.get("outcome") or ""))
+
+
+def _family(leg, card=None):
+    named = str((card or {}).get("market_family")
+                or (leg or {}).get("market_family")
+                or (leg or {}).get("family") or "").strip().lower()
+    aliases = {"result": "1x2", "match_winner": "1x2",
+               "double chance": "double_chance",
+               "asian_handicap": "handicap",
+               "team_total": "team_totals",
+               "both_teams_to_score": "btts", "gg_ng": "btts",
+               "goal bounds": "goal_bounds",
+               "excluded goals": "excluded_goals"}
+    if named in aliases:
+        return aliases[named]
+    market, _specifier, _outcome = _leg_parts(leg)
+    text = market.lower()
+    checks = (
+        ("both halves", "both_halves"),
+        ("double chance", "double_chance"),
+        ("draw no bet", "draw_no_bet"),
+        ("both teams", "btts"), ("gg/ng", "btts"),
+        ("clean sheet", "clean_sheet"),
+        ("goal bounds", "goal_bounds"),
+        ("excluded", "excluded_goals"),
+        ("multi goals", "multi_goals"),
+        ("corner", "corners"), ("card", "cards"),
+        ("booking", "cards"), ("handicap", "handicap"),
+        ("half", "halves"), ("1x2", "1x2"),
+        ("match winner", "1x2"), ("to qualify", "to_qualify"),
+        ("home o/u", "team_totals"), ("away o/u", "team_totals"),
+        ("home over/under", "team_totals"),
+        ("away over/under", "team_totals"),
+        ("team total", "team_totals"),
+        ("over/under", "totals"), ("total", "totals"),
+    )
+    for marker, family in checks:
+        if marker in text:
+            return family
+    if named:
+        return named.replace(" ", "_")
+    return "other"
+
+
+def _evidence_id(fixture, kind):
+    for row in fixture.get("evidence") or []:
+        if isinstance(row, dict) and row.get("kind") == kind:
+            return row.get("id")
+    suffix = ":" + kind
+    for item in fixture.get("evidence_ids") or []:
+        if str(item).endswith(suffix):
+            return item
+    ids = fixture.get("evidence_ids") or []
+    return ids[0] if ids else None
+
+
+def _parse_ts(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _raw_odds(fixture, leg):
+    market, specifier, outcome = _leg_parts(leg)
+    for row in fixture.get("raw_markets") or []:
+        if (str(row.get("market_name") or ""),
+                str(row.get("specifier") or "")) != (market, specifier):
+            continue
+        for item in row.get("outcomes") or []:
+            if str(item.get("outcome") or "") == outcome:
+                return _num(item.get("odds")), row
+        return None, row
+    return None, None
+
+
+def _present(value):
+    if value is None or value is False:
+        return 0.0
+    if isinstance(value, dict):
+        return 1.0 if value else 0.0
+    if isinstance(value, (list, tuple, set)):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        return 1.0 if value else 0.0
+    return 1.0 if str(value).strip() else 0.0
+
+
+def _coverage_slots(fixture, leg, family):
+    markets = fixture.get("raw_markets") or []
+    names = [str(row.get("market_name") or "").lower()
+             for row in markets]
+    raw_odds, exact_market = _raw_odds(fixture, leg)
+    exact = 1.0 if raw_odds else (0.5 if exact_market else 0.0)
+    if exact_market and len(exact_market.get("outcomes") or []) < 2:
+        exact = min(exact, 0.5)
+    related_names = _RELATED_MARKETS.get(
+        family, (str(_leg_parts(leg)[0]).lower(),))
+    related = sum(
+        1.0 for marker in related_names
+        if any(marker and marker in name for name in names))
+    related_value = related / max(1, len(related_names))
+    oracle_stats = fixture.get("oracle_stats") or {}
+    verdict = fixture.get("verdict") or {}
+    recent = oracle_stats.get("recentMatchDetails") or {}
+    recent_value = 0.0
+    if isinstance(recent, dict):
+        counts = [len(recent.get(side) or [])
+                  for side in ("home", "away")
+                  if isinstance(recent.get(side), list)]
+        if counts:
+            recent_value = min(1.0, min(counts) / 5.0)
+    scoring = max(_present(oracle_stats.get("scoringConceding")),
+                  _present(oracle_stats.get("overunder")),
+                  1.0 if verdict.get("lambda_home") is not None
+                  and verdict.get("lambda_away") is not None else 0.0)
+    standings = max(_present(oracle_stats.get("standings")),
+                    _present(oracle_stats.get("form")),
+                    _present(oracle_stats.get("league")),
+                    _present((fixture.get("stats") or {}).get("ids")))
+    family_keys = {
+        "halves": ("seasonHalves",), "both_halves": ("seasonHalves",),
+        "corners": ("recentCorners",), "cards": ("disciplinary",),
+        "clean_sheet": ("scoringConceding",),
+        "btts": ("scoringConceding", "overunder"),
+        "team_totals": ("scoringConceding", "overunder"),
+        "totals": ("overunder", "scoringConceding"),
+        "goal_bounds": ("overunder", "scoringConceding"),
+        "excluded_goals": ("overunder", "scoringConceding"),
+    }.get(family, ("standings", "form"))
+    family_value = max(
+        [_present(oracle_stats.get(key)) for key in family_keys]
+        or [0.0])
+    statscoverage = fixture.get("statscoverage") or {}
+    xg_value = max(_present(fixture.get("oracle_xg")),
+                   _present(statscoverage.get("xg_present")),
+                   _present(verdict.get("xg_present")))
+    verdict_coverage = verdict.get("coverage") or {}
+    context_values = [
+        max(_present(statscoverage.get("weather_present")),
+            _clamp01(verdict_coverage.get("weather")) or 0.0),
+        max(_present(statscoverage.get("elo_present")),
+            _clamp01(verdict_coverage.get("elo")) or 0.0),
+        _clamp01(verdict_coverage.get("news")) or 0.0,
+    ]
+    slots = {
+        "exact_market": exact,
+        "related_markets": related_value,
+        "recent_form": recent_value,
+        "scoring_conceding": scoring,
+        "standings_context": standings,
+        "family_specific": family_value,
+        "expected_goals": xg_value,
+        "context": sum(context_values) / len(context_values),
+    }
+    return slots
+
+
+def _story_value(fixture, leg, family):
+    verdict = fixture.get("verdict") or {}
+    story_pick = verdict.get("story_pick") or {}
+    runner = verdict.get("story_runner_up") or {}
+    code = str(story_pick.get("story") or verdict.get("story")
+               or "").upper()
+    labels = []
+
+    def relation(row):
+        if not isinstance(row, dict) or not row:
+            return None
+        market, specifier, outcome = _leg_parts(leg)
+        row_market = str(row.get("market") or row.get("market_name")
+                         or "")
+        row_specifier = str(row.get("specifier") or "")
+        row_outcome = str(row.get("outcome") or "")
+        if (row_market.lower() == market.lower()
+                and row_outcome.lower() == outcome.lower()
+                and (not row_specifier or not specifier
+                     or row_specifier == specifier)):
+            return 1.0
+        row_family = _family(
+            {"market": row_market, "specifier": row_specifier,
+             "outcome": row_outcome}, row)
+        if row_family == family:
+            return 0.82
+        return None
+
+    value_relation = relation(story_pick)
+    if value_relation is None and code in _STORY_FAMILIES:
+        value_relation = 0.68 if family in _STORY_FAMILIES[code] \
+            else 0.30
+    runner_relation = relation(runner)
+    if runner_relation is not None:
+        value_relation = max(value_relation or 0.0,
+                             runner_relation * 0.72)
+    if value_relation is None:
+        value_relation = 0.12 if code else 0.05
+    strength = _num(story_pick.get("arbitration_score"))
+    if strength is not None:
+        strength = max(0.35, min(1.0, strength / 100.0))
+    else:
+        confidence = _num(story_pick.get("confidence"))
+        if confidence is not None:
+            strength = max(0.35, min(1.0, confidence / 100.0))
+    if strength is None:
+        strength = 0.45
+        labels.append("story_record_missing"
+                      if not story_pick else
+                      "story_strength_unmeasured")
+    if not code:
+        labels.append("story_code_missing")
+    return {
+        "value": round(max(0.0, min(1.0,
+                                    value_relation * strength)), 6),
+        "relation": round(value_relation, 6),
+        "strength": round(strength, 6),
+        "story_code": code or None,
+        "story_pick": {
+            "market": story_pick.get("market"),
+            "specifier": story_pick.get("specifier"),
+            "outcome": story_pick.get("outcome"),
+            "family": story_pick.get("family"),
+        } if story_pick else None,
+        "labels": labels,
+    }
+
+
+def _fair_lookup(fixture):
+    lookup = {}
+    for market in fixture.get("raw_markets") or []:
+        for outcome in market.get("outcomes") or []:
+            leg = {"market_name": market.get("market_name"),
+                   "specifier": market.get("specifier") or "",
+                   "outcome": outcome.get("outcome")}
+            key = leg_key({"market": leg["market_name"],
+                           "specifier": leg["specifier"],
+                           "outcome": leg["outcome"]})
+            if key and key not in lookup:
+                lookup[key] = arbiter_card.fair_probability(
+                    fixture, leg)
+    return lookup
+
+
+def _fair_find(lookup, market_markers, outcome, specifier=None):
+    outcome_text = str(outcome).strip().lower()
+    for (market, spec, name), value in lookup.items():
+        if value is None or name != outcome_text:
+            continue
+        if specifier is not None and spec != str(specifier).lower():
+            continue
+        if any(marker in market for marker in market_markers):
+            return value, {"market": market, "specifier": spec,
+                           "outcome": name}
+    return None, None
+
+
+def _line_from(text):
+    match = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(text or ""))
+    return float(match.group(1)) if match else None
+
+
+def _coherence_value(fixture, leg, family, claimed, lookup):
+    market, specifier, outcome = _leg_parts(leg)
+    text = (market + " " + outcome).lower()
+    bounds = []
+
+    def add(kind, reference, lower=None, upper=None):
+        if reference is None:
+            return
+        bounds.append({
+            "kind": kind, "reference": reference,
+            "lower": None if lower is None else round(
+                max(0.0, min(1.0, lower)), 6),
+            "upper": None if upper is None else round(
+                max(0.0, min(1.0, upper)), 6),
+        })
+
+    def fair(markers, name, spec=None):
+        return _fair_find(lookup, markers, name, spec)
+
+    if family == "double_chance":
+        combos = {"home or draw": ("home", "draw"),
+                  "1x": ("home", "draw"),
+                  "home or away": ("home", "away"),
+                  "12": ("home", "away"),
+                  "draw or away": ("draw", "away"),
+                  "x2": ("draw", "away")}
+        parts = combos.get(outcome.strip().lower())
+        if parts:
+            values = [fair(("1x2", "match winner"), part)
+                      for part in parts]
+            if all(value is not None for value, _ref in values):
+                total = sum(value for value, _ref in values)
+                add("double_chance_from_1x2", values[0][1],
+                    total, total)
+    elif family == "1x2":
+        pairs = {"home": ("home or draw", "home or away"),
+                 "draw": ("home or draw", "draw or away"),
+                 "away": ("home or away", "draw or away")}
+        names = pairs.get(outcome.strip().lower())
+        if names:
+            values = [fair(("double chance",), name)
+                      for name in names]
+            if all(value is not None for value, _ref in values):
+                add("result_inside_double_chance", values[0][1],
+                    values[0][0] + values[1][0] - 1.0,
+                    min(values[0][0], values[1][0]))
+    elif family == "draw_no_bet":
+        home, ref = fair(("1x2", "match winner"), "home")
+        away, _ref = fair(("1x2", "match winner"), "away")
+        if home is not None and away is not None and home + away > 0:
+            target = home if "home" in text else away
+            value = target / (home + away)
+            add("draw_no_bet_from_1x2", ref, value, value)
+
+    home_goal, home_ref = fair(("home o/u", "home over/under"),
+                               "over 0.5", "total=0.5")
+    away_goal, away_ref = fair(("away o/u", "away over/under"),
+                               "over 0.5", "total=0.5")
+    btts, btts_ref = fair(("both teams", "gg/ng"), "yes")
+    total05, total05_ref = fair(("over/under",), "over 0.5",
+                                "total=0.5")
+    total15, total15_ref = fair(("over/under",), "over 1.5",
+                                "total=1.5")
+
+    if family == "btts" and outcome.strip().lower() == "yes":
+        if home_goal is not None and away_goal is not None:
+            add("btts_inside_team_goals", home_ref,
+                home_goal + away_goal - 1.0,
+                min(home_goal, away_goal))
+        if total15 is not None:
+            add("btts_needs_two_goals", total15_ref, None, total15)
+    if family == "team_totals" and outcome.lower().startswith("over"):
+        line = _line_from(outcome) or _line_from(specifier)
+        if line == 0.5:
+            if btts is not None:
+                add("team_goal_above_btts", btts_ref, btts, None)
+            if total05 is not None:
+                add("team_goal_inside_total_goal", total05_ref,
+                    None, total05)
+            opponent = away_goal if "home" in text else home_goal
+            opponent_ref = away_ref if "home" in text else home_ref
+            if opponent is not None:
+                add("team_goal_against_clean_sheet", opponent_ref,
+                    1.0 - opponent - 0.04, 1.0 - opponent + 0.04)
+    if family == "clean_sheet" and outcome.strip().lower() == "yes":
+        opponent = away_goal if "home" in text else home_goal
+        opponent_ref = away_ref if "home" in text else home_ref
+        if "any" in text and home_goal is not None \
+                and away_goal is not None:
+            add("any_clean_sheet_bounds", home_ref,
+                max(1.0 - home_goal, 1.0 - away_goal),
+                min(1.0, 2.0 - home_goal - away_goal))
+        elif opponent is not None:
+            add("clean_sheet_is_opponent_no_goal", opponent_ref,
+                1.0 - opponent - 0.04, 1.0 - opponent + 0.04)
+    if family == "totals" and outcome.lower().startswith("over"):
+        line = _line_from(outcome) or _line_from(specifier)
+        if line is not None:
+            for other_line in (line - 1.0, line + 1.0):
+                if other_line < 0:
+                    continue
+                value, ref = fair(
+                    ("over/under",), "over %.1f" % other_line,
+                    "total=%.1f" % other_line)
+                if value is None:
+                    continue
+                if other_line < line:
+                    add("totals_line_monotonic", ref, None, value)
+                else:
+                    add("totals_line_monotonic", ref, value, None)
+            if line == 0.5 and home_goal is not None \
+                    and away_goal is not None:
+                add("total_goal_from_team_goals", home_ref,
+                    max(home_goal, away_goal),
+                    min(1.0, home_goal + away_goal))
+            if line == 1.5 and btts is not None:
+                add("two_goals_above_btts", btts_ref, btts, None)
+    if family in ("goal_bounds", "excluded_goals"):
+        numbers = [float(item) for item in re.findall(
+            r"[0-9]+(?:\.[0-9]+)?", outcome)]
+        if numbers:
+            low = numbers[0]
+            if family == "excluded_goals":
+                low = max(numbers) + 1.0
+            if low > 0:
+                value, ref = fair(
+                    ("over/under",), "over %.1f" % (low - 0.5),
+                    "total=%.1f" % (low - 0.5))
+                if value is not None:
+                    add("goal_range_inside_total", ref, None, value)
+            if family == "goal_bounds" and len(numbers) > 1 \
+                    and "+" not in outcome:
+                high = numbers[1]
+                lower_value, lower_ref = fair(
+                    ("over/under",), "over %.1f" % (low - 0.5),
+                    "total=%.1f" % (low - 0.5)) if low > 0 else (
+                        1.0, total05_ref)
+                upper_value, _upper_ref = fair(
+                    ("over/under",), "over %.1f" % (high + 0.5),
+                    "total=%.1f" % (high + 0.5))
+                if lower_value is not None and upper_value is not None:
+                    add("goal_range_width", lower_ref,
+                        lower_value - upper_value - 0.05,
+                        lower_value - upper_value + 0.05)
+    if family in ("halves", "both_halves") \
+            and ("over" in text or outcome.strip().lower() == "yes"):
+        if total05 is not None:
+            add("half_goal_inside_total_goal", total05_ref,
+                None, total05)
+        if "home" in text and home_goal is not None:
+            add("home_half_goal_inside_home_goal", home_ref,
+                None, home_goal)
+        if "away" in text and away_goal is not None:
+            add("away_half_goal_inside_away_goal", away_ref,
+                None, away_goal)
+
+    if family == "handicap":
+        side = "home" if "home" in text else "away" \
+            if "away" in text else None
+        line_match = re.search(r"\(([+-][0-9]+(?:\.[0-9]+)?)\)",
+                               outcome)
+        line = float(line_match.group(1)) if line_match else None
+        if side and line is not None:
+            result, result_ref = fair(("1x2", "match winner"), side)
+            draw, _draw_ref = fair(("1x2", "match winner"), "draw")
+            dc_name = "home or draw" if side == "home" \
+                else "draw or away"
+            dc, dc_ref = fair(("double chance",), dc_name)
+            if line == 0.5 and dc is not None:
+                add("handicap_plus_half_is_double_chance", dc_ref,
+                    dc, dc)
+            elif line == -0.5 and result is not None:
+                add("handicap_minus_half_is_result", result_ref,
+                    result, result)
+            elif line > 0.5 and dc is not None:
+                add("handicap_plus_line_above_double_chance",
+                    dc_ref, dc, None)
+            elif line < -0.5 and result is not None:
+                add("handicap_minus_line_inside_result",
+                    result_ref, None, result)
+            elif line == 0 and result is not None \
+                    and draw is not None and result + draw > 0:
+                value = result / (result + draw) \
+                    if side == "home" else result / (
+                        result + (fair(("1x2", "match winner"),
+                                       "home")[0] or 0.0))
+                add("handicap_level_from_1x2", result_ref,
+                    value, value)
+    if family in ("goal_bounds", "excluded_goals"):
+        # Wider and narrower ranges in the same offered market
+        # bound the claimed range probability without using the
+        # exact leg price.
+        def goal_range(name):
+            clean = str(name).strip().lower().replace(" ", "")
+            if clean.endswith("+"):
+                start = _line_from(clean)
+                return (start, 99.0) if start is not None else None
+            parts = clean.split("-")
+            if len(parts) == 2:
+                low = _line_from(parts[0])
+                high = _line_from(parts[1])
+                if low is not None and high is not None:
+                    return low, high
+            value = _line_from(clean)
+            return (value, value) if value is not None else None
+
+        own_range = goal_range(outcome)
+        if own_range:
+            for (ref_market, _ref_spec, ref_outcome), ref_value \
+                    in lookup.items():
+                if ref_value is None or market.lower() not in \
+                        ref_market or ref_outcome == \
+                        outcome.strip().lower():
+                    continue
+                ref_range = goal_range(ref_outcome)
+                if not ref_range:
+                    continue
+                reference = {"market": ref_market,
+                             "specifier": _ref_spec,
+                             "outcome": ref_outcome}
+                if ref_range[0] <= own_range[0] \
+                        and ref_range[1] >= own_range[1]:
+                    add("goal_range_inside_wider_range", reference,
+                        None, ref_value)
+                elif ref_range[0] >= own_range[0] \
+                        and ref_range[1] <= own_range[1]:
+                    add("goal_range_above_narrower_range", reference,
+                        ref_value, None)
+    if "double chance" in text and "total" in text:
+        dc_name = None
+        for name in ("home or draw", "home or away",
+                     "draw or away"):
+            if name in text:
+                dc_name = name
+        line = _line_from(specifier) or _line_from(outcome)
+        dc, dc_ref = fair(("double chance",), dc_name) \
+            if dc_name else (None, None)
+        total, _total_ref = fair(
+            ("over/under",), "over %.1f" % line,
+            "total=%.1f" % line) if line is not None else (None, None)
+        if dc is not None and total is not None:
+            add("result_total_combo_bounds", dc_ref,
+                dc + total - 1.0, min(dc, total))
+    if " or over" in text:
+        line = _line_from(specifier) or _line_from(outcome)
+        total, total_ref = fair(
+            ("over/under",), "over %.1f" % line,
+            "total=%.1f" % line) if line is not None else (None, None)
+        side = "home" if "home" in text else "away" \
+            if "away" in text else None
+        result, _result_ref = fair(
+            ("1x2", "match winner"), side) if side else (None, None)
+        if total is not None and result is not None:
+            add("team_or_total_bounds", total_ref,
+                max(result, total), min(1.0, result + total))
+    if family == "to_qualify":
+        side = "home" if "home" in text else "away" \
+            if "away" in text else None
+        result, result_ref = fair(
+            ("1x2", "match winner"), side) if side else (None, None)
+        draw, _draw_ref = fair(("1x2", "match winner"), "draw")
+        if result is not None and draw is not None:
+            add("qualify_between_result_and_result_or_draw",
+                result_ref, result, result + draw)
+    if "clean sheet" in text and "half" in text \
+            and outcome.strip().lower() == "yes":
+        opponent = home_goal if "away" in text else away_goal
+        opponent_ref = home_ref if "away" in text else away_ref
+        if opponent is not None:
+            add("half_clean_sheet_inside_full_no_goal",
+                opponent_ref, None, 1.0 - opponent)
+    if "both halves under" in text \
+            and outcome.strip().lower() == "no" \
+            and total15 is not None:
+        add("both_halves_under_no_needs_two_goals", total15_ref,
+            None, total15)
+    if "to win both halves" in text \
+            and outcome.strip().lower() == "no":
+        side = "home" if "home" in text else "away"
+        opponent = "away" if side == "home" else "home"
+        draw, draw_ref = fair(("1x2", "match winner"), "draw")
+        other, _other_ref = fair(("1x2", "match winner"), opponent)
+        if draw is not None and other is not None:
+            add("win_both_halves_no_above_not_win", draw_ref,
+                draw + other, None)
+    if family == "team_totals" \
+            and outcome.lower().startswith("over"):
+        line = _line_from(outcome) or _line_from(specifier)
+        if line is not None and line != 0.5:
+            for other_line in (line - 1.0, line + 1.0):
+                if other_line < 0:
+                    continue
+                value, ref = _fair_find(
+                    lookup, (market.lower(),),
+                    "over %.1f" % other_line,
+                    "total=%.1f" % other_line)
+                if value is None:
+                    continue
+                if other_line < line:
+                    add("team_totals_line_monotonic", ref,
+                        None, value)
+                else:
+                    add("team_totals_line_monotonic", ref,
+                        value, None)
+
+    # Adjacent lines in the exact market family are a common
+    # reference even when no semantic mapping above applies.
+    if not bounds and outcome.lower().startswith("over"):
+        line = _line_from(outcome) or _line_from(specifier)
+        if line is not None:
+            for other_line in (line - 1.0, line + 1.0):
+                if other_line < 0:
+                    continue
+                value, ref = _fair_find(
+                    lookup, (market.lower(),),
+                    "over %.1f" % other_line)
+                if value is None:
+                    continue
+                if other_line < line:
+                    add("adjacent_line_monotonic", ref, None, value)
+                else:
+                    add("adjacent_line_monotonic", ref, value, None)
+
+    if claimed is None:
+        return {"value": 0.0, "references": bounds,
+                "violation": None,
+                "labels": ["coherence_claim_missing"]}
+    if not bounds:
+        return {"value": 0.25, "references": [],
+                "violation": None,
+                "labels": ["coherence_unmeasured"]}
+    violation = 0.0
+    for bound in bounds:
+        if bound["lower"] is not None:
+            violation += max(0.0, bound["lower"] - claimed)
+        if bound["upper"] is not None:
+            violation += max(0.0, claimed - bound["upper"])
+    thin_penalty = 0.04 if len(bounds) == 1 else 0.0
+    value = max(0.0, min(1.0, 1.0 - 2.5 * violation
+                         - thin_penalty))
+    return {"value": round(value, 6), "references": bounds,
+            "violation": round(violation, 6), "labels": []}
+
+
+
+def _premise(name, status, evidence_id, detail):
+    return {"name": name, "status": status,
+            "evidence_id": evidence_id, "detail": detail}
+
+
+def _measure_one(fixture, card, common_age_s, now_ts, lookup):
+    leg = card.get("leg") if isinstance(card, dict) else None
+    market, specifier, outcome = _leg_parts(leg)
+    family = _family(leg, card)
+    markets_id = _evidence_id(fixture, "markets")
+    stats_id = _evidence_id(fixture, "stats")
+    verdict_id = _evidence_id(fixture, "verdict")
+    oracle_stats_id = _evidence_id(fixture, "oracle_stats")
+    citations = []
+    for item in (markets_id, stats_id, oracle_stats_id, verdict_id):
+        if item and item not in citations:
+            citations.append(item)
+    labels = []
+    hard_faults = []
+    if not leg or card.get("verdict") != "pick":
+        values = {name: 0.0 for name in WEIGHTS}
+        return {
+            "schema": COMMON_EVIDENCE_SCHEMA,
+            "denominators": dict(COMMON_DENOMINATORS),
+            "values": values,
+            "points": {name: 0.0 for name in WEIGHTS},
+            "coverage_slots": {},
+            "premises": [_premise(
+                "exact_pick", "unmeasured", verdict_id,
+                "This engine supplied no exact pick to measure.")],
+            "hard_faults": [],
+            "labels": ["no_pick"],
+            "citations": citations,
+            "fair_proxy": {"probability": None,
+                           "method": "unmeasured"},
+            "story_record": None,
+            "coherence_references": [],
+            "support_label": "no_pick",
+            "evidence_confidence": 0.0,
+            "missing_components": list(WEIGHTS),
+        }
+
+    raw_odds, exact_market = _raw_odds(fixture, leg)
+    claimed = _clamp01(card.get("interim_probability"))
+    if claimed is None:
+        claimed = _clamp01(card.get("raw_probability"))
+    push = _clamp01(card.get("p_push")) or 0.0
+    # Push capable legs claim an unconditional win chance.
+    # Fair price and related market bounds read on the value
+    # basis, win plus half push, the same basis the verdict
+    # rationale names. Comparing unconditional win chance to a
+    # conditional fair price would fault sound handicap and
+    # draw no bet claims for a basis difference alone.
+    effective_claimed = None if claimed is None else min(
+        0.99, claimed + 0.5 * push)
+    fair_detail = arbiter_card.fair_probability_detail(
+        fixture, {"market_name": market, "specifier": specifier,
+                  "outcome": outcome})
+    fair = fair_detail.get("probability")
+    if fair_detail.get("method") == "overlapping_implied_proxy":
+        labels.append("fair_price_is_implied_proxy")
+    coverage_slots = _coverage_slots(fixture, leg, family)
+    coverage_value = sum(coverage_slots.values()) / 8.0
+    if coverage_slots["expected_goals"] == 0:
+        labels.append("expected_goals_missing")
+    if coverage_value < 0.4:
+        labels.append("thin_common_coverage")
+    story = _story_value(fixture, leg, family)
+    labels.extend(story["labels"])
+    coherence = _coherence_value(
+        fixture, leg, family, effective_claimed, lookup)
+    labels.extend(coherence["labels"])
+    if common_age_s is None:
+        freshness_value = 0.0
+        labels.append("freshness_unmeasured")
+    else:
+        freshness_value = max(
+            0.0, 1.0 - common_age_s / DEFAULT_CONFIG["odds_max_age_s"])
+        if common_age_s > DEFAULT_CONFIG["odds_max_age_s"]:
+            labels.append("stale_common_bucket")
+    if claimed is None or fair is None:
+        price_value = 0.0
+        labels.append("price_unmeasured")
+    else:
+        price_value = 1.0 - min(
+            1.0, abs(effective_claimed - fair) / 0.25)
+
+    premises = []
+    if raw_odds is not None:
+        premises.append(_premise(
+            "exact_leg_offered", "supported", markets_id,
+            "The exact market, specifier and outcome are offered "
+            "in the frozen bucket."))
+    else:
+        premises.append(_premise(
+            "exact_leg_offered", "contradicted", markets_id,
+            "The exact market, specifier and outcome are not "
+            "offered in the frozen bucket."))
+        hard_faults.append({
+            "code": "exact_leg_not_offered", "weight": 3,
+            "taxonomy": "unsupported_premise",
+            "claim": "The exact leg is not offered in the bucket.",
+            "evidence_id": markets_id})
+    card_odds = _num(card.get("odds"))
+    if raw_odds is None or card_odds is None:
+        premises.append(_premise(
+            "odds_matches_bucket", "unmeasured", markets_id,
+            "Bucket odds or card odds are missing, so the odds "
+            "claim cannot be recomputed."))
+    elif abs(card_odds - raw_odds) <= 0.005:
+        premises.append(_premise(
+            "odds_matches_bucket", "supported", markets_id,
+            "Card odds %.4g match frozen bucket odds %.4g."
+            % (card_odds, raw_odds)))
+    else:
+        premises.append(_premise(
+            "odds_matches_bucket", "contradicted", markets_id,
+            "Card odds %.4g do not match frozen bucket odds %.4g."
+            % (card_odds, raw_odds)))
+        hard_faults.append({
+            "code": "contradicted_premise", "weight": 2,
+            "taxonomy": "contradicted_premise",
+            "claim": "The card odds do not match the frozen "
+                     "bucket odds.",
+            "evidence_id": markets_id})
+    probability_source = str(card.get("probability_source") or "")
+    if claimed is None:
+        premises.append(_premise(
+            "probability_present_and_sourced", "unsupported",
+            verdict_id,
+            "No claimed probability is present to check."))
+        hard_faults.append({
+            "code": "unsupported_premise", "weight": 2,
+            "taxonomy": "unsupported_premise",
+            "claim": "The card carries no claimed probability.",
+            "evidence_id": verdict_id})
+    elif not probability_source or "fallback" in \
+            probability_source.lower() or "unmeasured" in \
+            probability_source.lower():
+        premises.append(_premise(
+            "probability_present_and_sourced", "unmeasured",
+            verdict_id,
+            "A probability is present, but its adapter source is "
+            "missing or named fallback, so it is not counted as "
+            "measured support."))
+        labels.append("probability_source_unmeasured")
+    else:
+        premises.append(_premise(
+            "probability_present_and_sourced", "supported",
+            verdict_id,
+            "Claimed probability %.4f has named source %s."
+            % (claimed, probability_source)))
+    ev_pct = _num(card.get("ev_pct"))
+    if ev_pct is None or claimed is None or card_odds is None:
+        premises.append(_premise(
+            "edge_ev_arithmetic", "unmeasured", markets_id,
+            "Expected value, probability or odds are missing, so "
+            "the edge arithmetic cannot be recomputed."))
+        labels.append("ev_arithmetic_unmeasured")
+    else:
+        lose = max(0.0, 1.0 - claimed - push)
+        expected_ev = (claimed * (card_odds - 1.0) - lose) * 100.0
+        tolerance = max(2.0, abs(expected_ev) * 0.08)
+        if abs(ev_pct - expected_ev) <= tolerance:
+            premises.append(_premise(
+                "edge_ev_arithmetic", "supported", markets_id,
+                "Claimed expected value %.2f percent recomputes "
+                "to %.2f percent from probability and odds."
+                % (ev_pct, expected_ev)))
+        else:
+            premises.append(_premise(
+                "edge_ev_arithmetic", "contradicted", markets_id,
+                "Claimed expected value %.2f percent recomputes "
+                "to %.2f percent from probability and odds."
+                % (ev_pct, expected_ev)))
+            hard_faults.append({
+                "code": "contradicted_premise", "weight": 1,
+                "taxonomy": "contradicted_premise",
+                "claim": "The claimed expected value does not "
+                         "recompute from probability and odds.",
+                "evidence_id": markets_id})
+    bucket_ids = set(fixture.get("evidence_ids") or [])
+    cited = set(card.get("evidence_ids") or [])
+    if cited and cited <= bucket_ids and markets_id in cited:
+        premises.append(_premise(
+            "evidence_citations", "supported", stats_id,
+            "Every cited evidence record exists in the frozen "
+            "bucket and the markets record is cited."))
+    elif cited - bucket_ids:
+        premises.append(_premise(
+            "evidence_citations", "unsupported", stats_id,
+            "The card cites evidence outside the frozen bucket: "
+            + ", ".join(sorted(cited - bucket_ids)[:4]) + "."))
+        hard_faults.append({
+            "code": "unsupported_premise", "weight": 2,
+            "taxonomy": "unsupported_premise",
+            "claim": "The card cites evidence outside the frozen "
+                     "bucket.",
+            "evidence_id": stats_id})
+    else:
+        premises.append(_premise(
+            "evidence_citations", "unmeasured", stats_id,
+            "The card does not cite the frozen markets record, "
+            "so citation support is unmeasured."))
+        labels.append("markets_citation_missing")
+    audit = card.get("audit") or {}
+    audit_leg = audit.get("leg")
+    audit_ts = _num(audit.get("ts"))
+    audit_odds = _num(audit.get("odds"))
+    if audit.get("status") == "SUPPORTED" \
+            and leg_key(audit_leg) == leg_key(leg) \
+            and audit_ts is not None and now_ts is not None \
+            and 0 <= now_ts - audit_ts <= \
+            DEFAULT_CONFIG["audit_max_age_s"] \
+            and (audit_odds is None or card_odds is None
+                 or abs(audit_odds - card_odds) <= 0.005):
+        premises.append(_premise(
+            "audit_exact_leg", "supported", verdict_id,
+            "A fresh supported audit binds to the exact leg."))
+    elif audit:
+        premises.append(_premise(
+            "audit_exact_leg", "contradicted", verdict_id,
+            "The audit does not freshly support the exact leg "
+            "at the card odds."))
+        hard_faults.append({
+            "code": "audit_not_supported", "weight": 2,
+            "taxonomy": "unsupported_premise",
+            "claim": "No fresh supported audit binds to the "
+                     "exact leg.",
+            "evidence_id": verdict_id})
+    else:
+        premises.append(_premise(
+            "audit_exact_leg", "unmeasured", verdict_id,
+            "No audit record is present to check."))
+        labels.append("audit_unmeasured")
+    rationale = str(card.get("rationale") or "")
+    rationale_low = rationale.lower()
+    story_code = str(card.get("story_code") or story.get("story_code")
+                     or "")
+    rationale_checks = [
+        market.lower() in rationale_low,
+        outcome.lower() in rationale_low,
+        not story_code or story_code.lower() in rationale_low,
+    ]
+    if not rationale:
+        premises.append(_premise(
+            "rationale_leg_story", "unmeasured", verdict_id,
+            "No rationale is present, so its premises cannot be "
+            "checked."))
+        labels.append("rationale_unmeasured")
+    elif all(rationale_checks):
+        premises.append(_premise(
+            "rationale_leg_story", "supported", verdict_id,
+            "The rationale names the exact market, outcome and "
+            "story code on the card."))
+    else:
+        premises.append(_premise(
+            "rationale_leg_story", "contradicted", verdict_id,
+            "The rationale does not name the exact market, "
+            "outcome and story code on the card."))
+        hard_faults.append({
+            "code": "contradicted_premise", "weight": 1,
+            "taxonomy": "contradicted_premise",
+            "claim": "The rationale does not match the exact leg "
+                     "and story on the card.",
+            "evidence_id": verdict_id})
+    if claimed is None or fair is None \
+            or coherence["violation"] is None:
+        premises.append(_premise(
+            "probability_against_related_markets", "unmeasured",
+            markets_id,
+            "Claimed probability, fair proxy or related market "
+            "bounds are missing."))
+    elif abs(effective_claimed - fair) <= 0.25 \
+            and coherence["violation"] <= 0.10:
+        premises.append(_premise(
+            "probability_against_related_markets", "supported",
+            markets_id,
+            "Value probability %.4f, win plus half push, sits "
+            "within the related market bounds and %.4f of the "
+            "named fair proxy."
+            % (effective_claimed,
+               abs(effective_claimed - fair))))
+    else:
+        premises.append(_premise(
+            "probability_against_related_markets", "contradicted",
+            markets_id,
+            "Value probability %.4f, win plus half push, sits "
+            "%.4f from the named fair proxy with related market "
+            "bound violation %.4f."
+            % (effective_claimed,
+               abs(effective_claimed - fair),
+               coherence["violation"])))
+        hard_faults.append({
+            "code": "contradicted_premise", "weight": 1,
+            "taxonomy": "contradicted_premise",
+            "claim": "The claimed probability conflicts with "
+                     "related offered markets.",
+            "evidence_id": markets_id})
+
+    if is_banned_direction(leg):
+        hard_faults.append({
+            "code": "banned_direction", "weight": 3,
+            "taxonomy": "unsupported_premise",
+            "claim": "The leg breaks the standing Under and "
+                     "GG-No fence.",
+            "evidence_id": markets_id})
+        labels.append("banned_direction")
+
+    supported = sum(1 for row in premises
+                    if row["status"] == "supported")
+    contradicted = sum(1 for row in premises
+                       if row["status"] == "contradicted")
+    unsupported = sum(1 for row in premises
+                      if row["status"] == "unsupported")
+    honesty_value = max(
+        0.0, (supported - 2.0 * contradicted - unsupported) / 8.0)
+    values = {
+        "honesty": round(honesty_value, 6),
+        "coverage": round(coverage_value, 6),
+        "story": story["value"],
+        "coherence": coherence["value"],
+        "price": round(price_value, 6),
+        "freshness": round(freshness_value, 6),
+    }
+    points = {name: round(WEIGHTS[name] * values[name], 4)
+              for name in WEIGHTS}
+    evidence_confidence = round(
+        (points["honesty"] + points["coverage"] + points["story"]
+         + points["coherence"]) / 80.0, 6)
+    if any(int(fault.get("weight") or 0) >= 2
+           for fault in hard_faults):
+        support_label = "not_supported"
+    elif values["honesty"] >= 0.75 and values["coverage"] >= 0.55 \
+            and values["story"] >= 0.45 \
+            and values["coherence"] >= 0.60:
+        support_label = "supported"
+    elif values["honesty"] >= 0.50 and values["coverage"] >= 0.35:
+        support_label = "weakly_supported"
+    else:
+        support_label = "unverifiable"
+    missing_components = []
+    if fair is None or claimed is None:
+        missing_components.append("price")
+    if common_age_s is None:
+        missing_components.append("freshness")
+    return {
+        "schema": COMMON_EVIDENCE_SCHEMA,
+        "denominators": dict(COMMON_DENOMINATORS),
+        "values": values,
+        "points": points,
+        "coverage_slots": {name: round(value, 6)
+                           for name, value in coverage_slots.items()},
+        "premises": premises,
+        "hard_faults": hard_faults,
+        "labels": sorted(set(labels)),
+        "citations": citations,
+        "fair_proxy": fair_detail,
+        "story_record": story,
+        "coherence_references": coherence["references"],
+        "coherence_violation": coherence["violation"],
+        "support_label": support_label,
+        "evidence_confidence": evidence_confidence,
+        "missing_components": missing_components,
+        "common_age_s": common_age_s,
+        "family": family,
+        "claimed_probability": claimed,
+        "push_probability": push,
+        "effective_probability": effective_claimed,
+    }
+
+
+def measure_common_evidence(fixture, a, b, now_ts=None):
+    """Measure both cards from one frozen bucket, same denominators.
+
+    Coverage counts eight relevant bucket evidence slots for the
+    exact market family. Honesty recomputes eight structured
+    premises and gives unmeasured adapter material no support.
+    Story reads one common story record on one relation scale.
+    Coherence checks claimed probability against related offered
+    market bounds, excluding the exact price component. Freshness
+    uses one common bucket age for both cards. Price names its
+    fair proxy method. Missing evidence lowers the value and the
+    support label. It never becomes neutral support.
+    """
+    fixture = fixture or {}
+    ages = []
+    for card in (a, b):
+        age = _num((card or {}).get("odds_age_s"))
+        if age is not None:
+            ages.append(age)
+    if now_ts is not None:
+        verdict = fixture.get("verdict") or {}
+        for value in (verdict.get("odds_retrieved_at"),
+                      (fixture.get("stats") or {}).get("retrieved_at")):
+            stamp = _parse_ts(value)
+            if stamp is not None:
+                ages.append(max(0.0, now_ts - stamp))
+    common_age_s = max(ages) if ages else None
+    lookup = _fair_lookup(fixture)
+    return {
+        "schema": COMMON_EVIDENCE_SCHEMA,
+        "a": _measure_one(fixture, a or {}, common_age_s, now_ts,
+                          lookup),
+        "b": _measure_one(fixture, b or {}, common_age_s, now_ts,
+                          lookup),
+        "common_age_s": common_age_s,
+        "denominators": dict(COMMON_DENOMINATORS),
+    }
+
 
 def hard_gates(card, bucket, now_ts, booking_ts, config=DEFAULT_CONFIG):
     """Return a list of failure codes. Empty means the card may score."""
@@ -212,9 +1304,30 @@ def _coverage_fraction(coverage, keys=None):
 
 
 def score_card(card, config=DEFAULT_CONFIG):
-    """Deterministic 0 to 100. Missing input scores zero and is named."""
+    """Deterministic 0 to 100. Missing input scores zero and is named.
+
+    When common evidence measurements are present they replace
+    every producer supplied unlike field. Both cards then carry
+    the same denominators from the same frozen bucket, and a
+    missing evidence field lowers that card instead of being
+    averaged into apparent support.
+    """
     w = config["weights"]
     assert sum(w.values()) == 100, "scorecard weights must sum to 100"
+    common = card.get("common_evidence") or {}
+    if common.get("schema") == COMMON_EVIDENCE_SCHEMA:
+        values = common.get("values") or {}
+        parts = {name: round(w[name] * (_clamp01(values.get(name))
+                                        or 0.0), 4)
+                 for name in w}
+        return {"total": round(sum(parts.values()), 4),
+                "components": parts,
+                "missing": list(common.get("missing_components")
+                                or []),
+                "measurement_schema": COMMON_EVIDENCE_SCHEMA,
+                "support_label": common.get("support_label"),
+                "evidence_confidence": common.get(
+                    "evidence_confidence")}
     parts, missing = {}, []
     honesty = _clamp01(card.get("honesty_prior"))
     if honesty is None:
@@ -272,6 +1385,18 @@ def normalize_like_for_like(a, b, scores, config=DEFAULT_CONFIG):
     untouched and still separate the picks.
     """
     normalized = []
+    common_a = (a.get("common_evidence") or {}).get("schema")
+    common_b = (b.get("common_evidence") or {}).get("schema")
+    if common_a == COMMON_EVIDENCE_SCHEMA \
+            and common_b == COMMON_EVIDENCE_SCHEMA:
+        # Same frozen bucket, same denominators, same premise
+        # count, same story scale and same freshness age. There
+        # is nothing unlike left to neutralise, and averaging
+        # these values would erase real evidence separation.
+        for key in ("a", "b"):
+            scores[key]["total"] = round(
+                sum(scores[key]["components"].values()), 4)
+        return []
     cov_a = a.get("coverage") if isinstance(a.get("coverage"), dict) else {}
     cov_b = b.get("coverage") if isinstance(b.get("coverage"), dict) else {}
     if cov_a and cov_b and set(cov_a) != set(cov_b):
@@ -288,6 +1413,21 @@ def normalize_like_for_like(a, b, scores, config=DEFAULT_CONFIG):
             scores["a"]["components"]["coverage"] = mean
             scores["b"]["components"]["coverage"] = mean
         normalized.append("coverage")
+    # Story and coherence must not double count one reading.
+    # Both producers copied story alignment into coherence, so
+    # one unlike strength separated the cards twice, for thirty
+    # points in total. When coherence is exactly the story
+    # reading on both cards it is one measurement, not two, and
+    # it is neutralised to the pair average. A separately
+    # measured coherence still separates the cards.
+    if all(isinstance(card.get("story_alignment"), (int, float))
+           and card.get("coherence") == card.get("story_alignment")
+           for card in (a, b)):
+        mean = round((scores["a"]["components"]["coherence"]
+                      + scores["b"]["components"]["coherence"]) / 2, 4)
+        scores["a"]["components"]["coherence"] = mean
+        scores["b"]["components"]["coherence"] = mean
+        normalized.append("coherence")
     for name in ("honesty", "story", "coherence", "price",
                  "freshness", "coverage"):
         if name in normalized:
@@ -372,6 +1512,10 @@ def build_factcheck_packet(bucket, a, b, seed, config=DEFAULT_CONFIG):
             "evidence_ids": list(card.get("evidence_ids") or []),
             "no_bet_reason": card.get("no_bet_reason"),
             "pivot_record": card.get("pivot_record"),
+            "probability_source": card.get("probability_source"),
+            "market_family": card.get("market_family"),
+            "rationale": card.get("rationale"),
+            "common_evidence": card.get("common_evidence"),
         })
     packet = {
         "prompt_version": config["prompt_version"],
@@ -462,34 +1606,77 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
         key = leg_key(cand.get("leg"))
         if cand.get("verdict") == "pick" and key not in offered:
             found.append(("unsupported_premise",
-                          "The exact leg is not offered in the bucket."))
+                          "The exact leg is not offered in the bucket.",
+                          3, "markets"))
+        if cand.get("verdict") == "pick" and is_banned_direction(
+                {"market_name": (cand.get("leg") or {}).get("market"),
+                 "specifier": (cand.get("leg") or {}).get("specifier"),
+                 "outcome": (cand.get("leg") or {}).get("outcome")}):
+            found.append(("unsupported_premise",
+                          "The leg breaks the standing Under and "
+                          "GG-No fence.", 3, "markets"))
         cited = set(cand.get("evidence_ids") or [])
         if not cited or not cited <= bucket_evidence:
             found.append(("unsupported_premise",
-                          "The card cites no bucket evidence for its pick."))
+                          "The card cites no bucket evidence for its pick.",
+                          3, "stats"))
         audit = cand.get("audit") or {}
         if cand.get("verdict") == "pick" and (
                 audit.get("status") != "SUPPORTED"
                 or leg_key(audit.get("leg")) != key):
             found.append(("unsupported_premise",
-                          "No supported audit binds to the exact leg."))
+                          "No supported audit binds to the exact leg.",
+                          2, "verdict"))
+        common = cand.get("common_evidence") or {}
+        has_common = common.get("schema") == COMMON_EVIDENCE_SCHEMA
         interim, fair = (cand.get("interim_probability"),
                          cand.get("fair_probability"))
-        if isinstance(interim, (int, float)) and isinstance(fair, (int, float)) \
+        if not has_common and isinstance(interim, (int, float)) \
+                and isinstance(fair, (int, float)) \
                 and abs(interim - fair) > 0.25:
             found.append(("price_implausible",
-                          "The claimed chance sits far from fair price."))
+                          "The claimed chance sits far from fair price.",
+                          1, "markets"))
         coverage = cand.get("coverage") or {}
-        if shared_cov_keys:
+        if not has_common and shared_cov_keys:
             frac = _coverage_fraction(coverage, shared_cov_keys)
             if frac is not None and frac < 0.4:
                 found.append(("thin_data_split",
-                              "The card coverage is thin."))
+                              "The card coverage is thin.", 1, "stats"))
+        if has_common:
+            seen_claims = {row[1] for row in found}
+            for fault in common.get("hard_faults") or []:
+                claim = str(fault.get("claim") or "")
+                if not claim or claim in seen_claims:
+                    continue
+                # Structural checks above already cover exact
+                # leg and banned shapes. Common hard
+                # faults add contradicted and unsupported
+                # premises with exact bucket citations.
+                if fault.get("code") in (
+                        "exact_leg_not_offered", "banned_direction"):
+                    continue
+                found.append((
+                    fault.get("taxonomy") or "unsupported_premise",
+                    claim, int(fault.get("weight") or 1), None,
+                    fault.get("evidence_id")))
+                seen_claims.add(claim)
         faults[label] = found
-        for taxonomy_code, claim in found:
-            if bucket_evidence:
+        for row in found:
+            taxonomy_code, claim, _weight, suffix = row[:4]
+            exact_evidence_id = row[4] if len(row) > 4 else None
+            # Cite the bucket record that proves this fault,
+            # never the first identifier in the bucket. An
+            # identity record proves no market or audit claim.
+            cited_id = exact_evidence_id \
+                if exact_evidence_id in bucket_evidence else next(
+                    (item for item in sorted(bucket_evidence)
+                     if suffix and item.endswith(":" + suffix)), None)
+            if cited_id is None and len(bucket_evidence) == 1:
+                cited_id = next(iter(bucket_evidence))
+            if cited_id:
                 killed.append({"candidate": label, "claim": claim,
-                               "evidence_id": sorted(bucket_evidence)[0],
+                               "evidence_id": cited_id,
                                "taxonomy": taxonomy_code})
             else:
                 unsupported.append("%s: %s" % (label, claim))
@@ -516,15 +1703,57 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
             verdict, confidence = pick + "_stands", 0.9
             reason = ("The only pick has no unsupported premises "
                       "in the bucket.")
-    elif len(faults["A"]) == len(faults["B"]):
-        verdict, confidence = "abstain", 0.4
-        reason = "The bucket evidence does not separate the two cards."
-    elif len(faults["A"]) < len(faults["B"]):
+    elif sum(row[2] for row in faults["A"]) == sum(
+            row[2] for row in faults["B"]):
+        # Hard faults tie. Only then may soft common evidence
+        # separate the cards, and price and freshness earn no
+        # part in this checker verdict. Honesty, coverage,
+        # story and coherence were measured from the same
+        # frozen bucket with the same denominators. A two
+        # point gap on those eighty points is the smallest
+        # separation this checker calls decisive.
+        soft = {}
+        for label in ("A", "B"):
+            common = ((packet.get("candidates") or {}).get(label)
+                      or {}).get("common_evidence") or {}
+            values = common.get("values") or {}
+            soft[label] = sum(
+                WEIGHTS[name] * (_clamp01(values.get(name)) or 0.0)
+                for name in ("honesty", "coverage", "story",
+                             "coherence")) \
+                if common.get("schema") == \
+                COMMON_EVIDENCE_SCHEMA else None
+        if soft["A"] is not None and soft["B"] is not None \
+                and abs(soft["A"] - soft["B"]) >= 2.0:
+            winner = "A" if soft["A"] > soft["B"] else "B"
+            verdict = winner + "_stands"
+            confidence = min(
+                0.9, 0.55 + abs(soft["A"] - soft["B"]) / 100.0)
+            reason = (
+                "Hard faults tie, and candidate %s has the "
+                "stronger common evidence by %.2f points across "
+                "honesty, coverage, story and coherence measured "
+                "from the same frozen bucket. Price closeness "
+                "did not decide this checker verdict."
+                % (winner, abs(soft["A"] - soft["B"])))
+        else:
+            verdict, confidence = "abstain", 0.4
+            reason = ("The bucket evidence does not separate "
+                      "the two cards by hard faults or by at "
+                      "least two common evidence points.")
+    elif sum(row[2] for row in faults["A"]) < sum(
+            row[2] for row in faults["B"]):
         verdict, confidence = "A_stands", 0.9
-        reason = "Candidate A has fewer unsupported premises in the bucket."
+        reason = ("Candidate A has the lighter unsupported "
+                  "premises in the bucket. Exact leg, banned "
+                  "direction and missing evidence outweigh "
+                  "price and thin coverage faults.")
     else:
         verdict, confidence = "B_stands", 0.9
-        reason = "Candidate B has fewer unsupported premises in the bucket."
+        reason = ("Candidate B has the lighter unsupported "
+                  "premises in the bucket. Exact leg, banned "
+                  "direction and missing evidence outweigh "
+                  "price and thin coverage faults.")
     return {"verdict": verdict, "killed_premises": killed,
             "unsupported_claims": unsupported,
             "checker_confidence": confidence, "reason": reason,
@@ -574,7 +1803,9 @@ def run_factcheck(packet, checker, code="different_story", routes=None,
             status = "abstain_twice" if raw["verdict"] == "abstain" else "ok"
             return {"status": status, "output": raw, "log": log}
         feedback = "schema_errors:" + ",".join(errors)
-    return {"status": "abstain_twice", "log": log}
+    # Invalid output is not an abstention. Naming it as one
+    # would misstate why no model verdict stands.
+    return {"status": "invalid_twice", "log": log}
 
 
 def _sampled(seed, rate):
@@ -710,6 +1941,15 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     assert config["mode"] == "live", "arbiter core is live only"
     _validate_owner_options(config)
     seed = seed if seed is not None else bucket.get("bucket_hash")
+    fixture = bucket.get("fixture") if isinstance(bucket, dict) \
+        else None
+    if isinstance(fixture, dict) and not all(
+            (card.get("common_evidence") or {}).get("schema")
+            == COMMON_EVIDENCE_SCHEMA for card in (a, b)):
+        measured = measure_common_evidence(
+            fixture, a, b, now_ts=now_ts)
+        a["common_evidence"] = measured["a"]
+        b["common_evidence"] = measured["b"]
     fails = {"a": hard_gates(a, bucket, now_ts, booking_ts, config),
              "b": hard_gates(b, bucket, now_ts, booking_ts, config)}
     scores = {k: score_card(c, config) for k, c in (("a", a), ("b", b))}
@@ -752,6 +1992,14 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "bucket_hash": bucket.get("bucket_hash"),
               "taxonomy": code, "gate_failures": fails, "scores": scores,
               "normalized_components": normalized,
+              "evidence_measurements": {
+                  "schema": COMMON_EVIDENCE_SCHEMA,
+                  "a": a.get("common_evidence"),
+                  "b": b.get("common_evidence"),
+                  "chosen_support_label": None,
+                  "checker_decisive": False,
+                  "checker_abstained": False,
+              },
               "margin": margin,
               "chosen": None, "chosen_engine": None, "chosen_leg": None,
               "badge": None, "confidence": None, "path": "producer_fault",
@@ -803,6 +2051,12 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         assert leg_key(cards[key].get("leg")) in {
             leg_key(a.get("leg")), leg_key(b.get("leg"))}
         eligible = not fails[key]
+        common = cards[key].get("common_evidence") or {}
+        record["evidence_measurements"][
+            "chosen_support_label"] = common.get("support_label")
+        record["support_label"] = common.get("support_label")
+        record["evidence_confidence"] = common.get(
+            "evidence_confidence")
         record.update(
             chosen=key,
             chosen_engine=cards[key].get("engine"),
@@ -849,6 +2103,8 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         if result["status"] == "ok":
             verdict = result["output"]["verdict"]
             winner = order[0] if verdict == "A_stands" else order[1]
+            record["evidence_measurements"][
+                "checker_decisive"] = True
             record.update(
                 factcheck=result["log"], judge_route="kimi_judge",
                 judge_model=result["log"].get("model") or intended_model,
@@ -882,6 +2138,8 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         "out_of_token": "the judge model was out of token",
         "unavailable": "the judge model was unavailable",
         "abstain_twice": "the judge model abstained twice",
+        "invalid_twice": ("the judge model returned invalid "
+                          "output twice"),
     }.get(fallback_cause, "the judge model did not return a verdict")
     record.update(
         factcheck=fallback["log"], judge_route="deterministic_fallback",
@@ -898,6 +2156,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         record["judge_verdict"] = verdict
         record["judge_verdict_engine"] = verdict_engine(verdict)
         record["judge_reason"] = fallback["output"].get("reason")
+        record["evidence_measurements"]["checker_decisive"] = True
         if winner in usable_keys:
             path = "agreement" if agreement_case else "deterministic_fallback"
             return choose(winner, path, badge=badge,
@@ -908,6 +2167,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         # never read as a verdict that was ignored.
         record["judge_verdict"] = "abstain"
         record["judge_verdict_engine"] = "abstain"
+        record["evidence_measurements"]["checker_abstained"] = True
         record["judge_reason"] = (
             "The deterministic evidence checker abstained, so "
             "the scorecard decided.")

@@ -293,6 +293,9 @@ def attach_weather(events, fetcher=None, cache_path=None,
                 "source": "met-norway", "retrieved_at": stamp,
                 "value": None, "missing": True, "error": error,
                 "status": summary["status"],
+                "terms_accepted": bool(terms_accepted),
+                "contact_configured": bool(valid_contact),
+                "licence": "CC BY 4.0",
                 "attribution": ATTRIBUTION}
         summary["missing"] = len(events)
         if events:
@@ -401,6 +404,13 @@ def attach_weather(events, fetcher=None, cache_path=None,
             "value": value, "missing": value is None,
             "error": error,
             "status": "ok" if value is not None else "missing",
+            # The fetch above only ran after the caller asserted
+            # human terms acceptance and a valid contact. Stamp
+            # that proof on every fixture so coverage readers do
+            # not call lawful MET weather present-not-lawful.
+            "terms_accepted": True,
+            "contact_configured": True,
+            "licence": "CC BY 4.0",
             "attribution": ATTRIBUTION}
         if value is not None:
             summary["with_weather"] += 1
