@@ -75,6 +75,18 @@ class FakeProcess:
         return self._result
 
 
+def bind(row, agent_id, route, nonce, tasks, task_ids):
+    assigned = [t for t in tasks if t.task_id in task_ids]
+    row.update(agent_id=agent_id, route=route, nonce=nonce,
+               assigned_task_ids=list(task_ids),
+               query_hashes={t.task_id: sched.query_hash(t.query)
+                             for t in assigned},
+               answer_hashes={tid: sched.answer_hash(answer)
+                              for tid, answer
+                              in (row.get("answers") or {}).items()})
+    return row
+
+
 class CaptchaChildAgentTest(unittest.TestCase):
     def test_captcha_closes_old_agent_and_new_process_resumes_pending(self):
         tasks = sched.build_queue([gap("e1"), gap("e2"), gap("e3")])
@@ -87,7 +99,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
         def merge(task, answer):
             buckets.setdefault(task.event_id, {})["xg"] = {"home": answer}
 
-        def launcher(route_name, task_ids, agent_id):
+        def launcher(route_name, task_ids, agent_id, nonce=None):
             launches.append((route_name, list(task_ids), agent_id))
             assigned = [t for t in tasks if t.task_id in task_ids]
             if route_name.startswith("vm"):
@@ -109,6 +121,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
                     task.task_id)}},
                 clock=FakeClock())
             result["answers"] = answers
+            bind(result, agent_id, route_name, nonce, tasks, task_ids)
             return FakeProcess(result, result["exit_code"])
 
         result = sched.supervise_route_agents(
@@ -116,7 +129,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
             lambda t: buckets.get(t.event_id, {}),
             load1=7.5, clock=FakeClock(), sleep=lambda s: None)
 
-        self.assertEqual(result["census"]["consumed"], 3)
+        self.assertEqual(result["census"]["merged"], 3)
         self.assertEqual([row[0] for row in launches],
                          ["vm:shared", "cloud:shared"])
         self.assertNotEqual(launches[0][2], launches[1][2])
@@ -154,21 +167,21 @@ class CaptchaChildAgentTest(unittest.TestCase):
         routes = [sched.Route("vm:shared", pages=1)]
         launches = []
 
-        def launcher(route_name, task_ids, agent_id):
+        def launcher(route_name, task_ids, agent_id, nonce=None):
             launches.append((route_name, list(task_ids), agent_id))
             if len(launches) == 1:
                 first = tasks[0]
-                return FakeProcess({
+                return FakeProcess(bind({
                     "status": "crash", "exit_code": sched.EXIT_CHILD_CRASH,
-                    "agent_id": agent_id, "route": route_name,
                     "answers": {first.task_id: 1.4},
                     "pending_task_ids": [tasks[1].task_id],
-                    "error": "segfault"}, sched.EXIT_CHILD_CRASH)
-            return FakeProcess({
+                    "error": "segfault"}, agent_id, route_name, nonce,
+                    tasks, task_ids), sched.EXIT_CHILD_CRASH)
+            return FakeProcess(bind({
                 "status": "complete", "exit_code": 0,
-                "agent_id": agent_id, "route": route_name,
                 "answers": {tasks[1].task_id: 1.5},
-                "pending_task_ids": []}, 0)
+                "pending_task_ids": []}, agent_id, route_name, nonce,
+                tasks, task_ids), 0)
 
         buckets = {}
 
@@ -179,7 +192,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
             tasks, routes, launcher, merge,
             lambda t: buckets.get(t.event_id, {}),
             clock=FakeClock(), sleep=lambda s: None)
-        self.assertEqual(result["census"]["consumed"], 2)
+        self.assertEqual(result["census"]["merged"], 2)
         self.assertEqual(len(launches), 2)
         self.assertNotEqual(launches[0][2], launches[1][2])
         self.assertEqual(launches[1][1], [tasks[1].task_id])
@@ -188,6 +201,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
         tasks = sched.build_queue([gap("e1"), gap("e2")])
         tasks[0].status = "answered"
         tasks[0].answer = "cached"
+        tasks[0].fetched_at = NOW.isoformat()
         routes = [sched.Route("vm:shared", cooldown_until=123)]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "checkpoint.json"
@@ -208,19 +222,20 @@ class CaptchaChildAgentTest(unittest.TestCase):
         clock = FakeClock()
         launches = []
 
-        def launcher(route_name, task_ids, agent_id):
+        def launcher(route_name, task_ids, agent_id, nonce=None):
             launches.append(agent_id)
             if len(launches) == 1:
-                return FakeProcess({
+                return FakeProcess(bind({
                     "status": "captcha", "exit_code": sched.EXIT_CAPTCHA,
-                    "agent_id": agent_id, "route": route_name,
                     "answers": {}, "pending_task_ids": task_ids,
-                    "cooldown_until": clock() + 900}, sched.EXIT_CAPTCHA)
-            return FakeProcess({
+                    "cooldown_until": clock() + 900}, agent_id,
+                    route_name, nonce, tasks, task_ids),
+                    sched.EXIT_CAPTCHA)
+            return FakeProcess(bind({
                 "status": "complete", "exit_code": 0,
-                "agent_id": agent_id, "route": route_name,
                 "answers": {tasks[0].task_id: 1.2},
-                "pending_task_ids": []}, 0)
+                "pending_task_ids": []}, agent_id, route_name, nonce,
+                tasks, task_ids), 0)
 
         buckets = {}
         result = sched.supervise_route_agents(
@@ -248,16 +263,18 @@ class CaptchaChildAgentTest(unittest.TestCase):
                     raise subprocess.TimeoutExpired("child", timeout)
                 return -15
 
-        def launcher(route_name, task_ids, agent_id):
+        def launcher(route_name, task_ids, agent_id, nonce=None):
             launches.append(agent_id)
             if len(launches) == 1:
-                return HungProcess({
+                return HungProcess(bind({
                     "status": "crash", "exit_code": sched.EXIT_CHILD_CRASH,
-                    "answers": {}, "pending_task_ids": task_ids}, -15)
-            return FakeProcess({
+                    "answers": {}, "pending_task_ids": task_ids},
+                    agent_id, route_name, nonce, tasks, task_ids), -15)
+            return FakeProcess(bind({
                 "status": "complete", "exit_code": 0,
                 "answers": {tasks[0].task_id: 1.3},
-                "pending_task_ids": []}, 0)
+                "pending_task_ids": []}, agent_id, route_name, nonce,
+                tasks, task_ids), 0)
 
         buckets = {}
         result = sched.supervise_route_agents(
@@ -267,7 +284,7 @@ class CaptchaChildAgentTest(unittest.TestCase):
             lambda task: buckets.get(task.event_id, {}),
             clock=FakeClock(), sleep=lambda s: None,
             child_timeout_s=0.01)
-        self.assertEqual(result["census"]["consumed"], 1)
+        self.assertEqual(result["census"]["merged"], 1)
         self.assertEqual(len(launches), 2)
         self.assertNotEqual(launches[0], launches[1])
         self.assertTrue(result["agents"][0]["timeout"])
@@ -291,6 +308,7 @@ class GoogleWorkerModeTest(unittest.TestCase):
             code = gam.run_route_agent_worker(
                 checkpoint, result_path, "agent-1", "vm:shared",
                 task_ids,
+                nonce="test-nonce",
                 asker_factory=lambda kind: FakeAsker(
                     "agent-1", "vm:shared",
                     lambda q: "answer" if q == "q1" else
@@ -322,6 +340,12 @@ class GoogleWorkerModeTest(unittest.TestCase):
             gam.write_json_atomic(Path(result_path), {
                 "status": "complete", "exit_code": 0,
                 "agent_id": agent_id, "route": route, "pid": 4242,
+                "nonce": command[command.index("--agent-nonce") + 1],
+                "assigned_task_ids": list(task_ids),
+                "query_hashes": {tid: sched.query_hash(
+                    by_id[tid]["query"]) for tid in task_ids},
+                "answer_hashes": {tid: sched.answer_hash(
+                    answers[by_id[tid]["query"]]) for tid in task_ids},
                 "answers": answers, "pending_queries": []})
             return FakeProcess({}, 0)
 
@@ -363,7 +387,14 @@ class GoogleWorkerModeTest(unittest.TestCase):
                 gam.write_json_atomic(Path(result_path), {
                     "status": "complete", "exit_code": 0,
                     "agent_id": agent_id, "route": route, "pid": 99,
-                    "answers": answers, "pending_queries": []})
+                    "nonce": command[
+                        command.index("--agent-nonce") + 1],
+                    "assigned_task_ids": list(task_ids),
+                    "query_hashes": {tid: sched.query_hash(
+                        by_id[tid]["query"]) for tid in task_ids},
+                    "answer_hashes": {tid: sched.answer_hash(
+                    answers[by_id[tid]["query"]]) for tid in task_ids},
+                "answers": answers, "pending_queries": []})
                 return FakeProcess({}, 0)
 
             with tempfile.TemporaryDirectory() as tmp:

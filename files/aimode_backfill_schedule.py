@@ -35,7 +35,10 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fcntl
 import inspect
+import re
+import secrets
 import subprocess
 import threading
 import hashlib
@@ -58,10 +61,17 @@ EXIT_OK = 0
 EXIT_CHILD_CRASH = 70       # child died; parent resumes pending work
 EXIT_CAPTCHA = 75           # route blocked; close agent, cool route, replace
 BLOCKED_MARKERS = ("unusual traffic", "detected unusual",
-                   "i'm not a robot", "i’m not a robot", "recaptcha",
-                   "captcha")
+                   "i'm not a robot", "i’m not a robot",
+                   "are you a robot", "verify you are human",
+                   "complete the captcha", "solve the captcha")
+_ROUTE_LOCK = threading.RLock()
 DONE_STATUSES = ("answered", "merged", "consumed", "unavailable",
                  "quarantined", "late_unmerged")
+TASK_STATUSES = ("pending", "in_progress") + DONE_STATUSES
+MAX_ANSWER_BYTES = 262144
+CHECKPOINT_SCHEMA = 1
+_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 STAGE_PLAN = (
     {"stage": "acquire_fixtures", "when": "pipeline start",
@@ -100,6 +110,27 @@ def _iso(value):
     return value.astimezone(timezone.utc).isoformat() if value else None
 
 
+def _canonical_hash(value):
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                     separators=(",", ":"), default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def query_hash(query):
+    return hashlib.sha256(str(query).encode("utf-8")).hexdigest()
+
+
+def answer_hash(answer):
+    return None if answer is None else _canonical_hash(answer)
+
+
+def answer_size(answer):
+    if answer is None:
+        return 0
+    return len(json.dumps(answer, ensure_ascii=False,
+                          default=str).encode("utf-8"))
+
+
 @dataclass
 class GapTask:
     event_id: str
@@ -117,6 +148,10 @@ class GapTask:
     answer: object = None
     agent_id: str = None
     last_error: str = None
+    fetched_at: str = None
+    consumed_by: str = None
+    consumed_before_hash: str = None
+    consumed_after_hash: str = None
 
     @property
     def task_id(self):
@@ -225,59 +260,255 @@ def shard_queue(tasks, routes, load1, now):
     return [s for s in shards if s["tasks"]]
 
 
-class Checkpoint:
-    """Resumable queue state on disk, written atomically.
+_TASK_KEYS = {
+    "event_id", "field", "query", "kickoff_utc", "market_count",
+    "severity", "status", "attempts", "routes_tried", "empty_routes",
+    "next_retry_at", "answer_ref", "answer", "agent_id", "last_error",
+    "fetched_at", "consumed_by", "consumed_before_hash",
+    "consumed_after_hash", "task_id", "query_hash", "answer_hash"}
+_ROUTE_KEYS = {"name", "healthy", "pages", "cooldown_until",
+               "captcha_count", "answered_count", "egress"}
+_checkpoint_locks = {}
+_checkpoint_locks_guard = threading.Lock()
 
-    A crashed or restarted backfill reloads the checkpoint, keeps every
-    answered, merged and consumed task done, returns in-progress tasks
-    to pending with their attempt counts intact, and continues. Nothing
-    already answered is asked again.
+
+def _checkpoint_lock(path):
+    key = str(Path(path).resolve())
+    with _checkpoint_locks_guard:
+        return _checkpoint_locks.setdefault(key, threading.RLock())
+
+
+def _bad(message):
+    raise ValueError("checkpoint refused: %s" % message)
+
+
+def _check_str(value, name, limit=20000, allow_none=False):
+    if value is None and allow_none:
+        return
+    if not isinstance(value, str) or len(value) > limit:
+        _bad("%s must be a bounded string" % name)
+
+
+def _check_int(value, name, low, high):
+    if isinstance(value, bool) or not isinstance(value, int) \
+            or not low <= value <= high:
+        _bad("%s out of bounds" % name)
+
+
+def _check_number(value, name, low=0.0, high=4102444800.0):
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)) \
+            or not math.isfinite(float(value)) \
+            or not low <= float(value) <= high:
+        _bad("%s out of bounds" % name)
+
+
+def _validate_task_row(row):
+    if not isinstance(row, dict) or set(row) != _TASK_KEYS:
+        _bad("task row keys do not match schema")
+    _check_str(row["event_id"], "event_id", 500)
+    _check_str(row["field"], "field", 500)
+    _check_str(row["query"], "query")
+    if row["kickoff_utc"] is not None:
+        _check_str(row["kickoff_utc"], "kickoff_utc", 100)
+        try:
+            _parse_time(row["kickoff_utc"])
+        except Exception:
+            _bad("kickoff_utc is not a time")
+    _check_int(row["market_count"], "market_count", 0, 100000)
+    _check_int(row["severity"], "severity", 0, 1000)
+    if row["status"] not in TASK_STATUSES:
+        _bad("unknown task status %r" % (row["status"],))
+    _check_int(row["attempts"], "attempts", 0, 10000)
+    for key in ("routes_tried", "empty_routes"):
+        if not isinstance(row[key], list) or len(row[key]) > 100:
+            _bad("%s must be a bounded list" % key)
+        for item in row[key]:
+            _check_str(item, key, 200)
+    _check_number(row["next_retry_at"], "next_retry_at")
+    for key in ("answer_ref", "agent_id", "last_error", "fetched_at",
+                "consumed_by"):
+        _check_str(row[key], key, 2000, allow_none=True)
+    if answer_size(row["answer"]) > MAX_ANSWER_BYTES:
+        _bad("answer exceeds %d bytes" % MAX_ANSWER_BYTES)
+    task = GapTask(**{k: row[k] for k in _TASK_KEYS
+                      if k not in ("task_id", "query_hash",
+                                   "answer_hash")})
+    if row["task_id"] != task.task_id:
+        _bad("task_id does not bind event, field and query")
+    if row["query_hash"] != query_hash(row["query"]):
+        _bad("query_hash mismatch for %s" % row["task_id"])
+    if row["answer_hash"] != answer_hash(row["answer"]):
+        _bad("answer_hash mismatch for %s" % row["task_id"])
+    if row["answer"] is not None and not row["fetched_at"]:
+        _bad("answered task %s has no fetched_at" % row["task_id"])
+    if row["status"] == "consumed":
+        if not row["consumed_by"] \
+                or not _HASH_RE.match(row["consumed_before_hash"] or "") \
+                or not _HASH_RE.match(row["consumed_after_hash"] or ""):
+            _bad("consumed task %s has no reader proof"
+                 % row["task_id"])
+    return task
+
+
+def _validate_route_row(row):
+    if not isinstance(row, dict) or set(row) != _ROUTE_KEYS:
+        _bad("route row keys do not match schema")
+    _check_str(row["name"], "route name", 200)
+    if not isinstance(row["healthy"], bool):
+        _bad("route healthy must be boolean")
+    _check_int(row["pages"], "route pages", 0, 1024)
+    _check_number(row["cooldown_until"], "route cooldown_until")
+    _check_int(row["captcha_count"], "captcha_count", 0, 100000)
+    _check_int(row["answered_count"], "answered_count", 0, 1000000)
+    _check_str(row["egress"], "egress", 200, allow_none=True)
+    return Route(**row)
+
+
+def stamp_consumed_by_reader(task, reader, before, after):
+    """Stamp consumed only from a real reader readback.
+
+    The scheduler wrapping its own answer in a bucket is attachment,
+    not consumption. A reader such as story selection, Tier 1,
+    ratings, Arbiter or report must name itself and show the value
+    it read changed from before to after. Returns True when stamped.
+    """
+    if task.status not in ("answered", "merged"):
+        return False
+    if not isinstance(reader, str) or not reader.strip():
+        return False
+    if after is None or _canonical_hash(before) == _canonical_hash(after):
+        return False
+    task.status = "consumed"
+    task.consumed_by = reader.strip()
+    task.consumed_before_hash = _canonical_hash(before)
+    task.consumed_after_hash = _canonical_hash(after)
+    return True
+
+
+class Checkpoint:
+    """Resumable queue state on disk, written atomically under lock.
+
+    Strict schema on load: exact keys, types, status enum, bounded
+    attempts and answer size, task, query and answer hashes, run
+    date binding and reader proof for consumed rows. A tampered,
+    stale or legacy checkpoint is refused by name, never trusted.
     """
 
     def __init__(self, path):
         self.path = Path(path)
+        self.lock = _checkpoint_lock(self.path)
 
     def save(self, tasks, routes, metadata=None):
-        payload = {"tasks": [dict(asdict(t), task_id=t.task_id)
-                             for t in tasks],
-                   "routes": [asdict(r) for r in routes],
-                   "metadata": metadata or {},
-                   "saved_at": _iso(datetime.now(timezone.utc))}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(
-            "%s.tmp-%d-%s" % (self.path.name, os.getpid(),
-                              uuid.uuid4().hex))
-        try:
-            with tmp.open("w", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, indent=1))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self.path)
-        finally:
-            try:
-                tmp.unlink()
-            except FileNotFoundError:
-                pass
+        metadata = dict(metadata or {})
+        if "date" in metadata and metadata["date"] is not None \
+                and not _DATE_RE.match(str(metadata["date"])):
+            _bad("metadata date must be YYYY-MM-DD")
+        rows = []
+        for task in tasks:
+            if answer_size(task.answer) > MAX_ANSWER_BYTES:
+                _bad("answer exceeds %d bytes" % MAX_ANSWER_BYTES)
+            if task.status == "consumed" and not task.consumed_by:
+                _bad("consumed task %s has no reader proof"
+                     % task.task_id)
+            rows.append(dict(
+                asdict(task), task_id=task.task_id,
+                query_hash=query_hash(task.query),
+                answer_hash=answer_hash(task.answer)))
+        with _ROUTE_LOCK:
+            route_rows = [asdict(route) for route in routes]
+        payload = {
+            "schema": CHECKPOINT_SCHEMA, "tasks": rows,
+            "routes": route_rows,
+            "metadata": metadata,
+            "event_set_hash": _canonical_hash(sorted(
+                {task.event_id for task in tasks})),
+            "saved_at": _iso(datetime.now(timezone.utc))}
+        # Validate our own payload before it reaches disk.
+        for row in rows:
+            _validate_task_row(row)
+        for row in payload["routes"]:
+            _validate_route_row(row)
+        with self.lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            with open(lock_path, "a+") as lock_handle:
+                fcntl.flock(lock_handle, fcntl.LOCK_EX)
+                tmp = self.path.with_name(
+                    "%s.tmp-%d-%s" % (self.path.name, os.getpid(),
+                                      uuid.uuid4().hex))
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT
+                                 | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(json.dumps(payload, indent=1))
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp, self.path)
+                    os.chmod(self.path, 0o600)
+                    dir_fd = os.open(self.path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                finally:
+                    try:
+                        tmp.unlink()
+                    except FileNotFoundError:
+                        pass
         return payload
 
-    def load_state(self):
+    def load_state(self, expected_date=None):
         if not self.path.exists():
             return {"tasks": [], "routes": [], "metadata": {}}
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        if self.path.is_symlink():
+            _bad("checkpoint path is a symlink")
+        if self.path.stat().st_size > 64 * 1024 * 1024:
+            _bad("checkpoint file too large")
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            _bad("checkpoint is not valid JSON (%s)" % exc)
+        if not isinstance(payload, dict) or set(payload) != {
+                "schema", "tasks", "routes", "metadata",
+                "event_set_hash", "saved_at"}:
+            _bad("top-level keys do not match schema")
+        if payload["schema"] != CHECKPOINT_SCHEMA:
+            _bad("unsupported checkpoint schema %r"
+                 % (payload["schema"],))
+        if not isinstance(payload["tasks"], list) \
+                or not isinstance(payload["routes"], list) \
+                or not isinstance(payload["metadata"], dict):
+            _bad("tasks, routes and metadata have wrong types")
+        metadata = payload["metadata"]
+        date = metadata.get("date")
+        if date is not None and not _DATE_RE.match(str(date)):
+            _bad("metadata date must be YYYY-MM-DD")
+        if expected_date is not None and date != expected_date:
+            _bad("stale checkpoint date %r, expected %r"
+                 % (date, expected_date))
+        tasks = [_validate_task_row(row) for row in payload["tasks"]]
+        if len({task.task_id for task in tasks}) != len(tasks):
+            _bad("duplicate task_id rows")
+        for row in payload["routes"]:
+            _validate_route_row(row)
+        want = _canonical_hash(sorted({task.event_id
+                                       for task in tasks}))
+        if payload["event_set_hash"] != want:
+            _bad("event_set_hash mismatch")
+        return payload
 
-    def load(self):
-        payload = self.load_state()
-        tasks = []
-        for row in payload.get("tasks", []):
-            row = {k: v for k, v in row.items() if k != "task_id"}
-            tasks.append(GapTask(**row))
+    def load(self, expected_date=None):
+        payload = self.load_state(expected_date=expected_date)
+        tasks = [_validate_task_row(row)
+                 for row in payload.get("tasks", [])]
         for task in tasks:
             if task.status == "in_progress":
                 task.status = "pending"
                 task.agent_id = None
-        routes = [Route(**row) for row in payload.get("routes", [])]
+        routes = [_validate_route_row(row)
+                  for row in payload.get("routes", [])]
         return tasks, routes
-
 
 def backoff_seconds(attempts, task_id):
     """Exponential backoff with deterministic jitter, pacing floor kept."""
@@ -349,12 +580,31 @@ def census(tasks):
 
 
 def is_blocked_answer(value):
-    """True when an asker result is a captcha or blocked page."""
+    """True when an asker result is a captcha or blocked page.
+
+    A bare captcha word inside lawful structured JSON is data, not
+    a block. Strong challenge phrases block. Bare captcha or
+    recaptcha blocks only a short non-JSON page, never an answer
+    that parses as JSON or long prose mentioning the word.
+    """
     if isinstance(value, dict):
         return value.get("status") in ("captcha", "blocked",
                                        "route_blocked")
-    text = str(value or "").lower()
-    return any(marker in text for marker in BLOCKED_MARKERS)
+    raw = str(value or "").strip()
+    if raw[:1] in ("{", "["):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            return False
+    text = raw.lower()
+    if any(marker in text for marker in BLOCKED_MARKERS):
+        return True
+    if ("captcha" in text or "recaptcha" in text) \
+            and len(raw) <= 300:
+        return True
+    return False
 
 
 def close_asker(asker):
@@ -366,7 +616,8 @@ def close_asker(asker):
     touched. A blocked asker is discarded by the caller after this.
     """
     if asker is None:
-        return {"closed": False, "errors": []}
+        return {"closed": False, "close_failed": True,
+                "errors": ["no asker to close"]}
     errors = []
     seen = set()
     targets = []
@@ -377,10 +628,12 @@ def close_asker(asker):
             seen.add(id(target))
     if id(asker) not in seen:
         targets.append(asker)
+    attempted = 0
     for target in targets:
         close = getattr(target, "close", None)
         if not callable(close):
             continue
+        attempted += 1
         try:
             result = close()
             if inspect.isawaitable(result):
@@ -388,7 +641,12 @@ def close_asker(asker):
                 asyncio.run(result)
         except Exception as exc:  # close failure never reuses agent
             errors.append("%s: %s" % (type(exc).__name__, exc))
-    return {"closed": True, "errors": errors}
+    if attempted == 0:
+        errors.append("no close method on asker, page, context "
+                      "or browser")
+    closed = attempted > 0 and not errors
+    return {"closed": closed, "close_failed": not closed,
+            "errors": errors}
 
 
 def _expire_tasks(tasks, now_dt):
@@ -482,15 +740,24 @@ def run_route_agent_attempt(tasks, route_name, agent_id, asker_factory,
                     answer_ref = None
                     raw_error = None
                 if raw_status == "answered" and answer is not None \
+                        and str(answer).strip() != "" \
+                        and answer_size(answer) > MAX_ANSWER_BYTES:
+                    task.status = "quarantined"
+                    task.agent_id = None
+                    task.last_error = (
+                        "answer_too_large: %d bytes over %d bound"
+                        % (answer_size(answer), MAX_ANSWER_BYTES))
+                elif raw_status == "answered" and answer is not None \
                         and str(answer).strip() != "":
                     answers[task.task_id] = answer
                     task.answer = answer
                     task.answer_ref = answer_ref
+                    task.fetched_at = _iso(datetime.fromtimestamp(
+                        clock(), tz=timezone.utc))
                     merge(task, answer)
+                    # Merged only. Consumed needs a real reader
+                    # readback through stamp_consumed_by_reader.
                     task.status = "merged"
-                    if _read_dotted(bucket_for(task), task.field) \
-                            is not None:
-                        task.status = "consumed"
                     task.agent_id = None
                     task.last_error = None
                     answered_ids.append(task.task_id)
@@ -537,6 +804,7 @@ def run_route_agent_attempt(tasks, route_name, agent_id, asker_factory,
     return {"status": status, "exit_code": exit_code,
             "agent_id": agent_id, "route": route_name,
             "pid": os.getpid(), "closed": close_record["closed"],
+            "close_failed": close_record.get("close_failed", False),
             "close_errors": close_record["errors"],
             "answers": answers, "answered_task_ids": answered_ids,
             "empty_task_ids": empty_ids,
@@ -556,13 +824,17 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                            deadline_epoch=None):
     """Parent supervisor for separate Python route-agent children.
 
-    child_launcher(route_name, task_ids, agent_id) starts one child
-    process and returns a process handle with wait(), terminate(),
-    kill() and optionally result(). Parallel shards launch before
-    any wait. Captcha exit cools the whole egress and the next round
-    spawns a different agent on a healthy route. Crash exit resumes
-    exact pending tasks with a different agent. Answered tasks are
-    merged from the child result and never assigned again.
+    child_launcher(route_name, task_ids, agent_id, nonce=nonce)
+    starts one child process and returns a process handle with
+    wait(), terminate(), kill() and optionally result(). The result
+    is accepted only when agent, route, process nonce and process
+    identifier match the launch record, and only for assigned task
+    identifiers. Extra or unbound answers are rejected by name.
+    Exit code outranks child status text. Parent clock owns
+    cooldown and expiry. Captcha exit cools the whole egress and
+    the next round spawns a different agent on a healthy route.
+    Crash exit resumes exact pending tasks with a different agent.
+    Merged is not consumed: consumed needs a real reader readback.
     """
     route_by_name = {r.name: r for r in routes}
     agents = []
@@ -570,21 +842,33 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
     def save_checkpoint(status=None):
         if checkpoint is None:
             return
+        # One lock around snapshot and save: kind supervisors share
+        # one checkpoint and must not snapshot mixed task state.
+        with checkpoint.lock:
+            _save_checkpoint_locked(status)
+
+    def _save_checkpoint_locked(status=None):
+        # Nonce never reaches disk: a child reads the checkpoint,
+        # so a stored nonce would let it forge a bound result.
+        safe_agents = [{key: value for key, value in record.items()
+                        if key != "nonce"} for record in agents]
         if checkpoint_state is not None:
             state_tasks, state_routes, state_metadata = checkpoint_state()
             metadata = dict(state_metadata or {})
-            metadata.setdefault("agents", agents)
+            metadata.setdefault("agents", safe_agents)
             if status:
                 metadata["status"] = status
             checkpoint.save(state_tasks, state_routes, metadata=metadata)
         else:
-            metadata = {"agents": agents}
+            metadata = {"agents": safe_agents}
             if status:
                 metadata["status"] = status
             checkpoint.save(tasks, routes, metadata=metadata)
 
     expired_ids = []
+    rejected_ids = []
     crash_streak = {}
+    launch_failures = {}
     rounds = 0
     final_status = "complete"
     while True:
@@ -600,7 +884,12 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
             final_status = "deadline"
             break
         active_routes = shard_routes or routes
-        shards = shard_queue(tasks, active_routes, load1, now)
+        if active_routes and all(not route.healthy
+                                 for route in active_routes):
+            final_status = "all_routes_unhealthy"
+            break
+        with _ROUTE_LOCK:
+            shards = shard_queue(tasks, active_routes, load1, now)
         if not shards:
             cooling = [r for r in active_routes
                        if not r.healthy or r.cooldown_until > now]
@@ -613,32 +902,59 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                     and wake <= wait_until_epoch:
                 sleep(max(0.0, wake - now))
                 continue
-            final_status = ("all_routes_cooldown" if cooling
+            final_status = ("all_routes_unhealthy" if active_routes
+                            and all(not route.healthy
+                                    for route in active_routes)
+                            else "all_routes_cooldown" if cooling
                             else "waiting_retry")
             break
         handles = []
         for shard in shards:
-            agent_id = "agent-%d-%s" % (len(agents) + 1,
-                                        uuid.uuid4().hex[:8])
+            agent_id = "agent-%s" % uuid.uuid4().hex
+            nonce = secrets.token_hex(32)
             task_ids = [t.task_id for t in shard["tasks"]]
             for task in shard["tasks"]:
                 task.status = "in_progress"
                 task.agent_id = agent_id
             record = {"agent_id": agent_id, "route": shard["route"],
-                      "task_ids": task_ids, "status": "running"}
+                      "task_ids": task_ids, "status": "running",
+                      "nonce": nonce, "started_at": clock(),
+                      "rejected_task_ids": []}
             agents.append(record)
             save_checkpoint()
             try:
-                handle = child_launcher(shard["route"], task_ids, agent_id)
+                params = inspect.signature(child_launcher).parameters
+                if "nonce" in params or any(
+                        param.kind == inspect.Parameter.VAR_KEYWORD
+                        for param in params.values()):
+                    handle = child_launcher(shard["route"], task_ids,
+                                            agent_id, nonce=nonce)
+                else:
+                    handle = child_launcher(shard["route"], task_ids,
+                                            agent_id)
             except Exception as exc:
                 handle = None
                 record.update(status="crash", exit_code=EXIT_CHILD_CRASH,
                               error="%s: %s" % (type(exc).__name__, exc))
+                # Repeated launch failure is a broken route, not a
+                # reason to spin forever spawning dead children.
+                streak = launch_failures.get(shard["route"], 0) + 1
+                launch_failures[shard["route"]] = streak
+                route = route_by_name.get(shard["route"])
+                with _ROUTE_LOCK:
+                    if route is not None and streak >= 2:
+                        route.healthy = False
+                        record["route_unhealthy"] = True
+                    # First failure retries at once with a different
+                    # agent. Second consecutive failure marks the
+                    # route unhealthy above and the loop stops.
                 for task in shard["tasks"]:
                     task.status = "pending"
                     task.agent_id = None
                     task.last_error = "child launch crash: %s" % record["error"]
                     task.next_retry_at = clock()
+            if handle is not None:
+                launch_failures[shard["route"]] = 0
             handles.append((shard, record, handle))
         for shard, record, handle in handles:
             if handle is None:
@@ -672,6 +988,10 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                         exit_code = EXIT_CHILD_CRASH
                 if exit_code == 0:
                     exit_code = EXIT_CHILD_CRASH
+                poll = getattr(handle, "poll", None)
+                if callable(poll) and poll() is None:
+                    record["surviving_pid"] = getattr(handle, "pid",
+                                                      None)
             except Exception as exc:
                 exit_code = EXIT_CHILD_CRASH
                 record["error"] = "%s: %s" % (type(exc).__name__, exc)
@@ -683,60 +1003,149 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                 except Exception as exc:
                     result = {"error": "%s: %s" %
                               (type(exc).__name__, exc)}
+            if not isinstance(result, dict):
+                result = {"error": "child result is not an object"}
             if exit_code is None:
-                exit_code = result.get("exit_code", EXIT_CHILD_CRASH)
-            status = result.get("status")
-            if status is None:
-                status = ("captcha" if exit_code == EXIT_CAPTCHA else
-                          "complete" if exit_code == 0 else "crash")
-            record.update(status=status, exit_code=exit_code,
-                          pid=result.get("pid") or getattr(handle, "pid", None),
-                          closed=result.get("closed"),
-                          pending_task_ids=result.get("pending_task_ids"),
-                          error=result.get("error") or record.get("error"))
+                exit_code = EXIT_CHILD_CRASH
+            # Exit code from the operating system outranks any
+            # status text the child wrote about itself.
+            status = ("captcha" if exit_code == EXIT_CAPTCHA else
+                      "complete" if exit_code == 0 else "crash")
+            binding_errors = []
+            if result.get("agent_id") != record["agent_id"]:
+                binding_errors.append("agent_id mismatch")
+            if result.get("route") != shard["route"]:
+                binding_errors.append("route mismatch")
+            if result.get("nonce") != record["nonce"]:
+                binding_errors.append("nonce mismatch")
+            handle_pid = getattr(handle, "pid", None)
+            if handle_pid is not None and result.get("pid") is not None \
+                    and result.get("pid") != handle_pid:
+                binding_errors.append("pid mismatch")
+            if result.get("binding_error"):
+                binding_errors.append(str(result["binding_error"]))
+            assigned_claim = result.get("assigned_task_ids")
+            if not isinstance(assigned_claim, list) \
+                    or len(assigned_claim) != len(record["task_ids"]) \
+                    or set(assigned_claim) != set(record["task_ids"]):
+                binding_errors.append("assigned_task_ids mismatch")
+            answers_claim = result.get("answers") \
+                if isinstance(result.get("answers"), dict) else {}
+            query_hashes = result.get("query_hashes")
+            if not isinstance(query_hashes, dict):
+                binding_errors.append("query_hashes missing")
+                query_hashes = {}
+            else:
+                by_task = {task.task_id: task
+                           for task in shard["tasks"]}
+                for task_id, answer in (result.get("answers")
+                                        or {}).items() \
+                        if isinstance(result.get("answers"), dict) \
+                        else []:
+                    task = by_task.get(task_id)
+                    if task is not None and query_hashes.get(
+                            task_id) != query_hash(task.query):
+                        binding_errors.append(
+                            "query_hash mismatch for %s" % task_id)
+                answer_hashes = result.get("answer_hashes")
+                if answers_claim and not isinstance(answer_hashes, dict):
+                    binding_errors.append("answer_hashes missing")
+                elif isinstance(answer_hashes, dict):
+                    for task_id, answer in answers_claim.items():
+                        if task_id in by_task and answer_hashes.get(
+                                task_id) != answer_hash(answer):
+                            binding_errors.append(
+                                "answer_hash mismatch for %s" % task_id)
             answers = result.get("answers") or {}
-            by_id = {t.task_id: t for t in tasks}
+            if not isinstance(answers, dict):
+                binding_errors.append("answers is not an object")
+                answers = {}
+            assigned_ids = set(record["task_ids"])
+            rejected = [str(task_id) for task_id in answers
+                        if task_id not in assigned_ids]
+            rejected += [str(task_id) for task_id in
+                         (result.get("rejected_task_ids") or [])]
+            if binding_errors:
+                rejected += [str(task_id) for task_id in answers
+                             if task_id in assigned_ids]
+                answers = {}
+                if status == "complete":
+                    status = "crash"
+            record.update(
+                status=status, exit_code=exit_code,
+                pid=handle_pid if handle_pid is not None
+                else result.get("pid"),
+                closed=result.get("closed"),
+                close_failed=result.get("close_failed"),
+                close_errors=result.get("close_errors"),
+                pending_task_ids=[task_id for task_id in
+                                  (result.get("pending_task_ids") or [])
+                                  if task_id in assigned_ids],
+                rejected_task_ids=sorted(set(rejected)),
+                binding_error="; ".join(binding_errors) or None,
+                error=result.get("error") or record.get("error"))
+            rejected_ids.extend(record["rejected_task_ids"])
+            by_id = {t.task_id: t for t in shard["tasks"]}
             answered_now = 0
             for task_id, answer in answers.items():
                 task = by_id.get(task_id)
                 if task is None or task.status in DONE_STATUSES:
                     continue
+                if answer_size(answer) > MAX_ANSWER_BYTES:
+                    task.status = "quarantined"
+                    task.agent_id = None
+                    task.last_error = "answer_too_large"
+                    record["rejected_task_ids"] = sorted(set(
+                        record["rejected_task_ids"] + [task_id]))
+                    rejected_ids.append(task_id)
+                    continue
                 task.answer = answer
+                # Parent clock owns fetched time. Child time text
+                # is not trusted for freshness.
+                task.fetched_at = _iso(datetime.fromtimestamp(
+                    clock(), tz=timezone.utc))
                 merge(task, answer)
+                # Merged only. Bucket readback by the scheduler
+                # itself is attachment, never consumption proof.
                 task.status = "merged"
-                if _read_dotted(bucket_for(task), task.field) is not None:
-                    task.status = "consumed"
                 task.agent_id = None
                 task.last_error = None
                 answered_now += 1
             route = route_by_name.get(shard["route"])
-            if status == "captcha" or exit_code == EXIT_CAPTCHA:
-                cooldown_until = result.get("cooldown_until") or \
-                    clock() + ROUTE_COOLDOWN_S
+            if status == "captcha":
+                # Parent clock owns cooldown. Child cooldown text
+                # can neither stall the queue nor defeat cooling.
+                cooldown_until = clock() + ROUTE_COOLDOWN_S
                 egress = route.egress_name if route else \
                     shard["route"].split(":", 1)[0]
-                for candidate in routes:
-                    if candidate.egress_name == egress:
-                        candidate.captcha_count += 1
-                        candidate.cooldown_until = max(
-                            candidate.cooldown_until, cooldown_until)
+                with _ROUTE_LOCK:
+                    for candidate in routes:
+                        if candidate.egress_name == egress:
+                            candidate.captcha_count += 1
+                            candidate.cooldown_until = max(
+                                candidate.cooldown_until, cooldown_until)
                 record["cooldown_until"] = cooldown_until
                 record["discarded"] = True
-            elif status == "crash" or exit_code != 0:
+            elif status == "crash":
                 streak = crash_streak.get(shard["route"], 0) + 1
                 if answered_now:
                     streak = 0
                 crash_streak[shard["route"]] = streak
                 record["discarded"] = True
                 if streak >= 2 and route is not None:
-                    route.cooldown_until = max(
-                        route.cooldown_until,
-                        clock() + min(BACKOFF_CAP_S,
-                                      BACKOFF_BASE_S * (2 ** streak)))
+                    with _ROUTE_LOCK:
+                        route.cooldown_until = max(
+                            route.cooldown_until,
+                            clock() + min(BACKOFF_CAP_S,
+                                          BACKOFF_BASE_S
+                                          * (2 ** streak)))
                     record["cooldown_until"] = route.cooldown_until
             else:
                 crash_streak[shard["route"]] = 0
-            empty_ids = set(result.get("empty_task_ids") or [])
+            empty_ids = {task_id for task_id in
+                         (result.get("empty_task_ids") or [])
+                         if task_id in assigned_ids} \
+                if not binding_errors else set()
             for task in shard["tasks"]:
                 if task.status in DONE_STATUSES:
                     continue
@@ -753,11 +1162,22 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                         task.last_error = "empty on every route"
                     else:
                         task.next_retry_at = clock()
-                elif status in ("captcha", "crash") or exit_code != 0:
+                elif status in ("captcha", "crash"):
                     task.next_retry_at = clock()
                     if not task.last_error:
                         task.last_error = record.get("error") or status
-            expired_ids.extend(result.get("expired_task_ids") or [])
+            # Expiry is parent-owned: assigned tasks only, and
+            # only when the kickoff deadline has really passed.
+            now_dt = datetime.fromtimestamp(clock(), tz=timezone.utc)
+            for task in shard["tasks"]:
+                if task.status in ("pending", "in_progress") \
+                        and task.deadline is not None \
+                        and task.deadline <= now_dt:
+                    task.status = "late_unmerged"
+                    task.agent_id = None
+                    task.last_error = (
+                        "expired inside thirty-minute kickoff buffer")
+                    expired_ids.append(task.task_id)
             save_checkpoint()
         rounds += 1
         if max_rounds is not None and rounds >= max_rounds:
@@ -771,11 +1191,14 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
     pending = [t for t in tasks if t.status in ("pending", "in_progress")]
     save_checkpoint(final_status)
     return {"status": final_status, "census": census(tasks),
-            "agents": agents, "cooldown_routes": cooling,
+            "agents": [{key: value for key, value in record.items()
+                        if key != "nonce"} for record in agents],
+            "cooldown_routes": cooling,
             "cooldown_until": {r.name: r.cooldown_until for r in routes
                                if r.cooldown_until > now},
             "pending_task_ids": [t.task_id for t in pending],
             "pending_queries": [t.query for t in pending],
+            "rejected_task_ids": sorted(set(rejected_ids)),
             "expired_task_ids": sorted(set(expired_ids))}
 
 
@@ -789,9 +1212,9 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
     ask(route_name, task) returns {"status": "answered", "answer": ...}
     or {"status": "captcha"|"error"|"empty", "error": "..."}.
     merge(task, answer) writes the parsed value into the bucket.
-    bucket_for(task) returns the fixture bucket dict so consumption can
-    be read back. A task counts consumed only when its dotted field is
-    present and non-null in the bucket after merge.
+    bucket_for is kept for caller compatibility. It no longer proves
+    consumption: merged tasks count consumed only after a real reader
+    stamps them through stamp_consumed_by_reader.
 
     Captcha cools that route down and the task switches route. Error
     and empty retry with backoff. No query cap and no time budget: the
@@ -855,11 +1278,12 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                     task.answer_ref = result.get("answer_ref")
                     if late_merge_allowed(task, now_dt, stage):
                         with merge_lock:
+                            task.answer = result.get("answer")
+                            task.fetched_at = _iso(now_dt)
                             merge(task, result.get("answer"))
+                            # Merged only until a real reader stamps
+                            # consumption with its own readback.
                             task.status = "merged"
-                            if _read_dotted(bucket_for(task),
-                                            task.field) is not None:
-                                task.status = "consumed"
                     else:
                         task.status = "late_unmerged"
                     task.last_error = None

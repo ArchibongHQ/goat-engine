@@ -56,10 +56,12 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import time
 import types
+import uuid
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,12 +134,30 @@ def load_json(path: Path, default):
 
 
 def write_json_atomic(path: Path, payload) -> None:
+    """Unique staging, private mode, file and directory sync."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1,
-                              sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name("%s.tmp-%d-%s" % (
+        path.name, os.getpid(), uuid.uuid4().hex))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False,
+                                    indent=1, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def cache_root(run_dir) -> Path:
@@ -350,7 +370,7 @@ def run_query_queue(entries, ask_routes, workers=None):
         except Exception as exc:
             return {"status": "error",
                     "error": "%s: %s" % (type(exc).__name__, exc)}
-        if text is not None and core.is_blocked_page(text):
+        if text is not None and schedule.is_blocked_answer(text):
             return {"status": "captcha", "error": "route blocked"}
         if isinstance(text, str) and text.strip():
             return {"status": "answered", "answer": text,
@@ -605,14 +625,18 @@ def write_route_agent_checkpoint(path, entries, routes=None,
                                  metadata=None):
     """Write or resume the exact-query checkpoint atomically.
 
-    Existing answered, merged, consumed, quarantined and expired
-    tasks keep their state and answer. In-progress work returns to
-    pending because its old child agent is gone. Route cooldowns
-    survive restart. New gap entries join without a cap.
+    Checkpoint date must match the run date or the stale file is
+    refused. Existing state is inherited only when event, field,
+    exact query and kickoff all match. Changed kickoff starts
+    pending with the reason named. Tasks no longer in the entry
+    list are named dropped in metadata, never silently deleted.
+    Consumed state survives only with reader proof in the row.
     """
     path = Path(path)
+    metadata = dict(metadata or {})
     checkpoint = schedule.Checkpoint(path)
-    old_tasks, old_routes = checkpoint.load()
+    old_tasks, old_routes = checkpoint.load(
+        expected_date=metadata.get("date"))
     old_by_id = {task.task_id: task for task in old_tasks}
     tasks = []
     seen = set()
@@ -623,15 +647,33 @@ def write_route_agent_checkpoint(path, entries, routes=None,
         seen.add(task.task_id)
         old = old_by_id.get(task.task_id)
         if old is not None:
-            task.status = old.status
-            task.attempts = old.attempts
-            task.routes_tried = list(old.routes_tried)
-            task.empty_routes = list(old.empty_routes)
-            task.next_retry_at = old.next_retry_at
-            task.answer_ref = old.answer_ref
-            task.answer = old.answer
-            task.last_error = old.last_error
+            same = (old.event_id == task.event_id
+                    and old.field == task.field
+                    and old.query == task.query
+                    and old.kickoff_utc == task.kickoff_utc)
+            if same:
+                task.status = old.status
+                task.attempts = old.attempts
+                task.routes_tried = list(old.routes_tried)
+                task.empty_routes = list(old.empty_routes)
+                task.next_retry_at = old.next_retry_at
+                task.answer_ref = old.answer_ref
+                task.answer = old.answer
+                task.last_error = old.last_error
+                task.fetched_at = old.fetched_at
+                task.consumed_by = old.consumed_by
+                task.consumed_before_hash = old.consumed_before_hash
+                task.consumed_after_hash = old.consumed_after_hash
+                if task.status == "consumed" and not task.consumed_by:
+                    task.status = "merged"
+            else:
+                task.last_error = (
+                    "checkpoint identity changed (kickoff, exact "
+                    "query, event or field); old answer not inherited")
         tasks.append(task)
+    dropped = sorted(set(old_by_id) - seen)
+    if dropped:
+        metadata["dropped_task_ids"] = dropped
     route_rows = list(routes or [])
     if old_routes:
         old_by_name = {route.name: route for route in old_routes}
@@ -645,9 +687,8 @@ def write_route_agent_checkpoint(path, entries, routes=None,
                 route.answered_count = old.answered_count
             merged_routes.append(route)
         route_rows = merged_routes or old_routes
-    checkpoint.save(tasks, route_rows, metadata=metadata or {})
+    checkpoint.save(tasks, route_rows, metadata=metadata)
     return tasks, route_rows
-
 
 def _nested_bucket(field, answer):
     node = root = {}
@@ -660,7 +701,7 @@ def _nested_bucket(field, answer):
 
 def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
                            task_ids, asker_factory=None,
-                           timeout_s=DEFAULT_TIMEOUT_S):
+                           timeout_s=DEFAULT_TIMEOUT_S, nonce=None):
     """Child-process entrypoint for one route attempt.
 
     Creates one fresh Oracle asker for the route kind, asks assigned
@@ -671,6 +712,7 @@ def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
     """
     checkpoint = schedule.Checkpoint(checkpoint_path)
     tasks, routes = checkpoint.load()
+    nonce = nonce or os.environ.get("AIMODE_AGENT_NONCE")
     by_id = {task.task_id: task for task in tasks}
     assigned = [by_id[task_id] for task_id in task_ids
                 if task_id in by_id]
@@ -685,6 +727,14 @@ def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
         payload = {
             "status": status, "exit_code": exit_code,
             "agent_id": agent_id, "route": route, "kind": kind,
+            "nonce": nonce,
+            "assigned_task_ids": [task.task_id for task in assigned],
+            "query_hashes": {task.task_id: schedule.query_hash(
+                task.query) for task in assigned},
+            "answer_hashes": {task_id: schedule.answer_hash(answer)
+                              for task_id, answer
+                              in answers_by_id.items()},
+            "fetched_at": utc_now_iso(),
             "pid": os.getpid(), "closed": closed,
             "profile_dir": os.environ.get("AIMODE_AGENT_PROFILE_DIR"),
             "answers": dict(answers_by_query),
@@ -715,11 +765,34 @@ def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
             task.field, answers_by_id.get(task.task_id)))
     pending = [by_id[task_id] for task_id in result["pending_task_ids"]
                if task_id in by_id]
-    write_result(result["status"], result["exit_code"], pending,
-                 error=result.get("error"), closed=result.get("closed"),
-                 empty_ids=result.get("empty_task_ids"),
-                 expired_ids=result.get("expired_task_ids"))
+    payload = write_result(
+        result["status"], result["exit_code"], pending,
+        error=result.get("error"), closed=result.get("closed"),
+        empty_ids=result.get("empty_task_ids"),
+        expired_ids=result.get("expired_task_ids"))
+    payload["close_failed"] = result.get("close_failed")
+    payload["close_errors"] = result.get("close_errors")
+    write_json_atomic(Path(result_path), payload)
     return result["exit_code"]
+
+
+def _signal_process_group(process, sig):
+    """Signal the child process group, browser grandchildren too."""
+    pid = getattr(process, "pid", None)
+    if pid:
+        try:
+            os.killpg(os.getpgid(pid), sig)
+            return True
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        if sig == signal.SIGKILL:
+            process.kill()
+        else:
+            process.terminate()
+        return True
+    except Exception:
+        return False
 
 
 class _ChildProcess:
@@ -744,22 +817,73 @@ class _ChildProcess:
         return self._process.poll()
 
     def terminate(self):
-        return self._process.terminate()
+        return _signal_process_group(self._process, signal.SIGTERM)
 
     def kill(self):
-        return self._process.kill()
+        return _signal_process_group(self._process, signal.SIGKILL)
 
     def result(self):
         return load_json(self._result_path, {})
 
 
-class _ResultProcess:
-    """Adapt a launched handle result to scheduler task-id answers."""
+def _prepare_agent_result_path(result_path):
+    """Clear a stale or preplanted result before launch.
 
-    def __init__(self, handle, result_path, assigned):
+    A result file that already exists can never be this child
+    output. Symlinks are refused, never followed. Parent folders
+    are private.
+    """
+    result_path = Path(result_path)
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(result_path.parent, 0o700)
+    except OSError:
+        pass
+    if result_path.is_symlink():
+        raise ValueError("agent result path is a symlink: %s"
+                         % result_path)
+    try:
+        result_path.unlink()
+    except FileNotFoundError:
+        pass
+    return result_path
+
+
+_CHILD_ENV_KEYS = (
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
+    "TZ", "TMPDIR", "DISPLAY", "XDG_RUNTIME_DIR", "SSL_CERT_FILE",
+    "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "no_proxy", "NO_PROXY")
+
+
+def _child_env(agent_id, profile_dir, nonce, base_env=None):
+    """Minimal child environment. No parent secrets cross over."""
+    base = os.environ if base_env is None else base_env
+    env = {key: base[key] for key in _CHILD_ENV_KEYS if key in base}
+    for key in PROXY_ENV_KEYS:
+        if key in base:
+            env[key] = base[key]
+    env["AIMODE_AGENT_ID"] = agent_id
+    env["AIMODE_AGENT_PROFILE_DIR"] = str(profile_dir)
+    env["AIMODE_AGENT_NONCE"] = nonce
+    return env
+
+
+class _ResultProcess:
+    """Bind a launched handle result to its assignment.
+
+    Answers survive only for assigned task identifiers, and only
+    when agent, route and process nonce match the launch. Anything
+    else is rejected by name with the binding error recorded.
+    """
+
+    def __init__(self, handle, result_path, assigned, agent_id=None,
+                 route=None, nonce=None):
         self._handle = handle
         self._result_path = Path(result_path)
         self._assigned = list(assigned)
+        self._agent_id = agent_id
+        self._route = route
+        self._nonce = nonce
         self.pid = getattr(handle, "pid", None)
 
     def wait(self, timeout=None):
@@ -781,14 +905,69 @@ class _ResultProcess:
         if not result:
             result = load_json(self._result_path, {})
         result = dict(result or {})
+        assigned_ids = {task.task_id for task in self._assigned}
+        errors = []
+        if self._agent_id is not None \
+                and result.get("agent_id") != self._agent_id:
+            errors.append("agent_id mismatch")
+        if self._route is not None \
+                and result.get("route") != self._route:
+            errors.append("route mismatch")
+        if self._nonce is not None \
+                and result.get("nonce") != self._nonce:
+            errors.append("nonce mismatch")
+        if set(result.get("assigned_task_ids") or []) != {
+                task.task_id for task in self._assigned}:
+            errors.append("assigned_task_ids mismatch")
+        query_hashes = result.get("query_hashes") or {}
+        if not isinstance(query_hashes, dict):
+            errors.append("query_hashes missing")
+        else:
+            for task in self._assigned:
+                if query_hashes.get(task.task_id) != \
+                        schedule.query_hash(task.query):
+                    errors.append("query_hash mismatch for %s"
+                                  % task.task_id)
         answers = dict(result.get("answers_by_task_id") or {})
         exact = result.get("answers") or {}
-        for task in self._assigned:
-            if task.task_id not in answers and task.query in exact:
-                answers[task.task_id] = exact[task.query]
+        if isinstance(exact, dict):
+            for task in self._assigned:
+                if task.task_id not in answers and task.query in exact:
+                    answers[task.task_id] = exact[task.query]
+                elif task.task_id not in answers \
+                        and task.task_id in exact:
+                    answers[task.task_id] = exact[task.task_id]
+            assigned_queries = {task.query for task in self._assigned}
+            for key in exact:
+                if key not in assigned_ids \
+                        and key not in assigned_queries:
+                    answers.setdefault(str(key), exact[key])
+        rejected = sorted(str(task_id) for task_id in answers
+                          if task_id not in assigned_ids)
+        answers = {task_id: answer for task_id, answer
+                   in answers.items() if task_id in assigned_ids}
+        hashes = result.get("answer_hashes") or {}
+        if isinstance(hashes, dict):
+            for task_id in list(answers):
+                want = hashes.get(task_id)
+                if want is not None and want != schedule.answer_hash(
+                        answers[task_id]):
+                    rejected.append(task_id)
+                    del answers[task_id]
+                    errors.append("answer_hash mismatch for %s"
+                                  % task_id)
+        if errors:
+            rejected += sorted(answers)
+            answers = {}
+            result["binding_error"] = "; ".join(errors)
         result["answers"] = answers
+        result["rejected_task_ids"] = sorted(set(
+            rejected + [str(task_id) for task_id in
+                        (result.get("rejected_task_ids") or [])]))
+        # Preserve launch identity for the scheduler binding check
+        # only when the child actually proved it. On mismatch the
+        # scheduler must see the failure, so keep child values.
         return result
-
 
 def supervise_live_query_queue(entries, run_dir, date, workers=None,
                                deadline_epoch=None,
@@ -835,10 +1014,15 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
                 "pending_queries": [], "cooldown_routes": [],
                 "expired_task_ids": []}
 
-    def launch(route, task_ids, agent_id):
-        result_path = root / "agent_results" / ("%s.json" % agent_id)
+    def launch(route, task_ids, agent_id, nonce=None):
+        result_path = _prepare_agent_result_path(
+            root / "agent_results" / ("%s.json" % agent_id))
         profile_dir = root / "agent_profiles" / agent_id
         profile_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(profile_dir, 0o700)
+        except OSError:
+            pass
         python = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
         command = [python, str(HERE / "google_ai_mode.py"),
                    "--worker-mode", "route-agent",
@@ -846,6 +1030,7 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
                    "--agent-checkpoint", str(checkpoint_path),
                    "--agent-result", str(result_path),
                    "--agent-id", agent_id, "--agent-route", route,
+                   "--agent-nonce", nonce or "",
                    "--agent-task-ids", ",".join(task_ids),
                    "--timeout-s", str(timeout_s)]
         assigned = [task_by_id[task_id] for task_id in task_ids]
@@ -855,15 +1040,22 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
         else:
             log_path = root / "agent_logs" / ("%s.log" % agent_id)
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_handle = log_path.open("ab")
-            env = dict(os.environ)
-            env["AIMODE_AGENT_ID"] = agent_id
-            env["AIMODE_AGENT_PROFILE_DIR"] = str(profile_dir)
+            try:
+                os.chmod(log_path.parent, 0o700)
+            except OSError:
+                pass
+            log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT
+                             | os.O_APPEND, 0o600)
+            log_handle = os.fdopen(log_fd, "ab")
+            env = _child_env(agent_id, profile_dir, nonce or "")
             process = subprocess.Popen(
                 command, cwd=str(profile_dir), env=env,
-                stdout=log_handle, stderr=subprocess.STDOUT)
+                stdout=log_handle, stderr=subprocess.STDOUT,
+                start_new_session=True)
             handle = _ChildProcess(process, result_path, log_handle)
-        return _ResultProcess(handle, result_path, assigned)
+        return _ResultProcess(handle, result_path, assigned,
+                              agent_id=agent_id, route=route,
+                              nonce=nonce)
 
     def merge(task, answer):
         task.answer = answer
@@ -895,11 +1087,12 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
     if deadline_epoch is not None:
         child_timeout = max(1.0, deadline_epoch - time.time())
     results = {}
+    shared_checkpoint = schedule.Checkpoint(checkpoint_path)
 
     def run_group(kind, group_tasks, group_routes):
         results[kind] = schedule.supervise_route_agents(
             group_tasks, routes, launch, merge, bucket_for,
-            load1=load1, checkpoint=schedule.Checkpoint(checkpoint_path),
+            load1=load1, checkpoint=shared_checkpoint,
             checkpoint_state=lambda: (
                 tasks, routes,
                 {"date": date, "supervisor_pid": os.getpid()}),
@@ -915,10 +1108,9 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
         with ThreadPoolExecutor(max_workers=len(groups)) as pool:
             list(pool.map(lambda group: run_group(*group), groups))
     for task in tasks:
-        if task.answer is not None and task.status in ("merged",
-                                                        "consumed"):
+        if task.answer is not None and task.status == "merged":
             task.status = "answered"
-    schedule.Checkpoint(checkpoint_path).save(
+    shared_checkpoint.save(
         tasks, routes,
         metadata={"date": date, "supervisor_pid": os.getpid(),
                   "agents": [agent for result in results.values()
@@ -937,6 +1129,9 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
                                                    "in_progress")],
             "cooldown_routes": [route.name for route in routes
                                 if route.cooldown_until > time.time()],
+            "rejected_task_ids": sorted({
+                task_id for result in results.values()
+                for task_id in result.get("rejected_task_ids", [])}),
             "expired_task_ids": sorted({
                 task_id for result in results.values()
                 for task_id in result.get("expired_task_ids", [])})}
@@ -1152,7 +1347,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 sleep(max(0.0, sleep_s))
             text = route_ask(query)
             stats["queried"] += 1
-            if text is not None and core.is_blocked_page(text):
+            if text is not None and schedule.is_blocked_answer(text):
                 blocked_routes.add(route_name)
                 stats["route_blocked"] = True
                 continue
@@ -1816,7 +2011,7 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
                          "selection for %s" % (event_id, date))
     if not isinstance(answer_text, str) or not answer_text.strip():
         raise ValueError("cloud answer text is empty")
-    if core.is_blocked_page(answer_text):
+    if schedule.is_blocked_answer(answer_text):
         raise ValueError("cloud answer text is a blocked page, "
                          "not data")
     query = core.build_query(fixture, date)
@@ -3310,6 +3505,8 @@ def run_backfill_stage(events, date: str, run_dir,
             "pending_queries": live_queue.get("pending_queries", []),
             "cooldown_routes": live_queue.get("cooldown_routes", []),
             "expired_task_ids": live_queue.get("expired_task_ids", []),
+            "rejected_task_ids": live_queue.get(
+                "rejected_task_ids", []),
             "agents": live_queue.get("agents", []),
             "checkpoint": live_queue.get("checkpoint"),
             "census": live_queue.get("census", {})},
@@ -3414,6 +3611,7 @@ def main(argv=None) -> int:
     ap.add_argument("--agent-result")
     ap.add_argument("--agent-id")
     ap.add_argument("--agent-route")
+    ap.add_argument("--agent-nonce")
     ap.add_argument("--agent-task-ids", default="")
     args = ap.parse_args(argv)
 
@@ -3421,14 +3619,15 @@ def main(argv=None) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     if args.worker_mode == "route-agent":
         if not (args.agent_checkpoint and args.agent_result and
-                args.agent_id and args.agent_route):
+                args.agent_id and args.agent_route
+                and args.agent_nonce):
             ap.error("route-agent worker requires checkpoint, result, "
-                     "agent id and route")
+                     "agent id, route and nonce")
         return run_route_agent_worker(
             Path(args.agent_checkpoint), Path(args.agent_result),
             args.agent_id, args.agent_route,
             [value for value in args.agent_task_ids.split(",") if value],
-            timeout_s=args.timeout_s)
+            timeout_s=args.timeout_s, nonce=args.agent_nonce)
     events = load_json(Path(args.events), []) if args.events else []
     if isinstance(events, dict):
         events = events.get("events") or []
@@ -3560,7 +3759,8 @@ def main(argv=None) -> int:
             summary["live_child_agents"] = {
                 key: live_queue.get(key) for key in
                 ("status", "pending_queries", "cooldown_routes",
-                 "expired_task_ids", "agents", "checkpoint", "census")}
+                 "expired_task_ids", "rejected_task_ids", "agents",
+                 "checkpoint", "census")}
         routes.append(("vm-child",
                        lambda query: live_answers.get(query)))
     try:
