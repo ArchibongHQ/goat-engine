@@ -12,6 +12,8 @@ import json
 import math
 import os
 
+import arbiter_card
+
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "arbiter_config.json")
 
@@ -116,17 +118,22 @@ def leg_identity(leg):
 
 
 def _banned(leg):
-    outcome = str(leg["outcome"]).strip().lower()
-    market = str(leg["market"]).strip().lower()
-    return (outcome == "under" or outcome.startswith("under ")
-            or outcome in ("gg no", "gg-no")
-            or (market in ("gg", "btts") and outcome == "no"))
+    # One fence, one home: arbiter_card.is_banned_leg, the same
+    # classifier the card contract and producers enforce. A second
+    # copy here missed Home To Score In Both Halves No on
+    # 24 Dec 2026, so a banned final reached the slip pool.
+    return arbiter_card.is_banned_leg(leg)
 
 
 def _eligible(leg, definition, cfg):
     if leg.get("source") != "arbiter_final":
         return False
     if _banned(leg):
+        return False
+    if leg.get("booking_identity_fault"):
+        # A final whose booking identity could not bind exactly
+        # fails closed by name at the producer and never reaches
+        # a slip as a bookable leg.
         return False
     tag = definition["pool_tag"]
     if tag and tag not in (leg.get("tags") or []):

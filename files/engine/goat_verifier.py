@@ -941,6 +941,67 @@ def _rebuild_swap_rationale(verdict, record, swapped, target_audit):
         header + " [Original pick rationale: " + original_rationale + "]")
 
 
+def _final_block(record, verdict, disposition):
+    """Final shipped or reverted leg for the swap record.
+
+    The booking identity carries the market identifier through
+    only from a record block that names this exact leg, market,
+    specifier and outcome together, with an identity naming the
+    same leg. The verdict top level identifier alone never fills
+    the booking identity: on 24 Dec 2026 five reverted finals
+    carried a stale board identifier beside an empty booking
+    identity, and copying the stale value across would have
+    booked the wrong market while passing the schema check. When
+    no exact block carries the identifier, the identity stays
+    empty and the swap log schema check withholds by name.
+    """
+    import copy
+    book_as = copy.deepcopy(verdict.get("bookAs"))
+    if isinstance(book_as, dict) and not str(
+            book_as.get("market_id") or ""):
+        for name in ("original", "swapped", "corrected"):
+            block = record.get(name)
+            if not isinstance(block, dict):
+                continue
+            if (str(block.get("market") or "")
+                    != str(verdict.get("market") or "")
+                    or str(block.get("specifier") or "")
+                    != str(verdict.get("specifier") or "")
+                    or str(block.get("outcome") or "")
+                    != str(verdict.get("outcome") or "")):
+                continue
+            identity = block.get("book_as") or block.get("bookAs") or {}
+            market_id = str(identity.get("market_id") or "")
+            if not market_id:
+                continue
+            if (str(identity.get("market_name") or "")
+                    != str(verdict.get("market") or "")
+                    or str(identity.get("specifier") or "")
+                    != str(verdict.get("specifier") or "")
+                    or str(identity.get("selection_desc")
+                           or identity.get("outcome") or "")
+                    != str(verdict.get("outcome") or "")):
+                continue
+            book_as["market_id"] = market_id
+            if isinstance(verdict.get("bookAs"), dict):
+                verdict["bookAs"]["market_id"] = market_id
+            if not str(verdict.get("market_id") or ""):
+                verdict["market_id"] = market_id
+            break
+    return {
+        "disposition": disposition,
+        "market": verdict.get("market"),
+        "market_id": verdict.get("market_id"),
+        "specifier": verdict.get("specifier"),
+        "outcome": verdict.get("outcome"),
+        "odds": verdict.get("odds"),
+        "family": verdict.get("market_family"),
+        "bookAs": book_as,
+        "decision_reason": verdict.get("decision_reason"),
+        "reason": record.get("reason"),
+    }
+
+
 def _apply_repairs(verdicts, slips_raw, results, swap_records):
     """Build the swapped board in memory: swaps replace the market on the
     verdict (and the leg, where the leg carries market fields); corrections
@@ -1134,18 +1195,7 @@ def _apply_repairs(verdicts, slips_raw, results, swap_records):
             # Owner H: the record states the final shipped leg as
             # written, so original -> target -> final can be checked
             # without reconstructing the writer's behaviour.
-            record["final"] = {
-                "disposition": "shipped",
-                "market": verdict.get("market"),
-                "market_id": verdict.get("market_id"),
-                "specifier": verdict.get("specifier"),
-                "outcome": verdict.get("outcome"),
-                "odds": verdict.get("odds"),
-                "family": verdict.get("market_family"),
-                "bookAs": copy.deepcopy(verdict.get("bookAs")),
-                "decision_reason": verdict.get("decision_reason"),
-                "reason": record.get("reason"),
-            }
+            record["final"] = _final_block(record, verdict, "shipped")
             _update_slip_leg(slips_out, event_id, swapped)
         elif kind == "correction":
             corrected = record["corrected"]
@@ -1250,18 +1300,7 @@ def _revert_swaps(verdicts, slips_raw, swapped_verdicts, swapped_slips,
                 verdict.pop(key, None)
         verdict["verifier_label"] = "VERIFIER_FLAG"
         if record:
-            record["final"] = {
-                "disposition": "reverted",
-                "market": verdict.get("market"),
-                "market_id": verdict.get("market_id"),
-                "specifier": verdict.get("specifier"),
-                "outcome": verdict.get("outcome"),
-                "odds": verdict.get("odds"),
-                "family": verdict.get("market_family"),
-                "bookAs": copy.deepcopy(verdict.get("bookAs")),
-                "decision_reason": verdict.get("decision_reason"),
-                "reason": record.get("reason"),
-            }
+            record["final"] = _final_block(record, verdict, "reverted")
         _restore_slip_leg(slips_out, slips_raw, event_id)
     return verdicts_out, slips_out
 

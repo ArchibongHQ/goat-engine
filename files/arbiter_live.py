@@ -225,10 +225,58 @@ def _tags(clean, core, record):
     return sorted(tags)
 
 
+def _bound_market_id(fixture, leg):
+    """Exact market identifier for one offered leg, or None.
+
+    Booking identity is market name, specifier and outcome. The
+    identifier that books that identity lives on the frozen bucket
+    market row. It is carried through only when exactly one
+    identifier binds the exact market, specifier and outcome. No
+    identifier, or two different identifiers for the same exact
+    leg, binds nothing: the caller names the fault and the leg
+    fails closed instead of booking a guessed market. On
+    24 Dec 2026 the identifier was dropped here, the promotion
+    writer nulled the booking identity, and Baku SC v Cabrayil
+    shipped Double Chance with no market identifier at all.
+    """
+    ids = set()
+    source_carries_ids = any(
+        str(market.get("id") or market.get("market_id") or "").strip()
+        for market in fixture.get("raw_markets") or [])
+    for market in fixture.get("raw_markets") or []:
+        if (market.get("market_name"), market.get("specifier")) != (
+                leg.get("market_name"), leg.get("specifier")):
+            continue
+        if leg.get("outcome") not in {
+                row.get("outcome")
+                for row in market.get("outcomes") or []}:
+            continue
+        market_id = str(market.get("id")
+                        or market.get("market_id") or "").strip()
+        if market_id:
+            ids.add(market_id)
+    if len(ids) == 1:
+        return ids.pop(), None
+    if not source_carries_ids:
+        # A slim source that carries no identifiers at all has
+        # absent data, not a broken binding. The identifier stays
+        # empty and the board validator still fences any board
+        # that ships it. A source that carries identifiers, where
+        # this exact leg binds none or binds two, is the broken
+        # identity that fails closed by name.
+        return None, None
+    return None, (
+        "booking_identity_unbindable: no exact market "
+        "identifier in the frozen bucket for %s %s %s"
+        % (leg.get("market_name"), leg.get("specifier"),
+           leg.get("outcome")))
+
+
 def _final_pick(clean, core, record, fixture):
     if not record.get("chosen") or clean.get("decision") != "pick":
         return None
     leg = clean["leg"]
+    market_id, identity_fault = _bound_market_id(fixture, leg)
     score = core.get("slip_score")
     if not isinstance(score, (int, float)):
         chosen = record["chosen"]
@@ -238,6 +286,8 @@ def _final_pick(clean, core, record, fixture):
         "event_id": clean["event_id"],
         "market": leg["market_name"], "specifier": leg["specifier"],
         "outcome": leg["outcome"], "odds": clean["odds"],
+        "market_id": market_id,
+        "booking_identity_fault": identity_fault,
         "probability": clean["probability"],
         "lower_bound_ev": core.get("lower_bound_ev"),
         "slip_score": score,

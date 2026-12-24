@@ -152,15 +152,73 @@ def _leg_key(leg: dict) -> tuple:
     return (leg.get("market_name"), leg.get("specifier"), leg.get("outcome"))
 
 
+_LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+_GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
+
+
 def is_banned_leg(leg: dict) -> bool:
-    """Standing fence: never Under, never GG-No. Pivot instead, recorded."""
-    text = " ".join(str(leg.get(k) or "") for k in ("market_name", "outcome")).lower()
-    # The market name alone cannot ban: Over/Under with outcome Over is
-    # the allowed side. The chosen outcome carries the direction.
-    if re.search(r"\bunder\b", str(leg.get("outcome") or "").lower()):
+    """Standing fence: never Under, never GG-No. Pivot instead, recorded.
+
+    This is the one Arbiter copy of the fence and it must match the
+    board validator under direction rule (validate_board.is_under
+    plus market_register.is_gg_no) shape for shape, or Arbiter can
+    choose a leg the board can never book. It missed that bar twice:
+    Both Halves Over X.5 No and Goal Bounds Away 0-2 shipped on
+    23 Dec 2026, and Home To Score In Both Halves No shipped on
+    24 Dec 2026 and hard failed validation. The market name alone
+    cannot ban: Over/Under with outcome Over is the allowed side,
+    and GG/NG with outcome Yes is the allowed side. The chosen
+    outcome carries the direction. Half GG/NG mixed outcomes
+    (Yes/No, No/Yes) are not banned, the same call the validator
+    makes, because one half is GG.
+    """
+    if not isinstance(leg, dict):
+        return False
+    market = str(leg.get("market_name") or leg.get("market")
+                 or "").strip().lower()
+    outcome = str(leg.get("outcome") or "").strip().lower()
+    family = str(leg.get("market_family") or leg.get("family")
+                 or "").strip().lower()
+    if outcome.startswith("under") or outcome == "u":
         return True
-    gg = ("gg" in text or "both teams to score" in text or "btts" in text)
-    return bool(gg and re.search(r"\b(no|ng)\b", text))
+    if "or under" in market or "or under" in outcome:
+        return True
+    if "both halves under" in market and outcome == "yes":
+        return True
+    if "both halves over" in market and outcome == "no":
+        return True
+    # To Score In Both Halves No: the team fails to score in at
+    # least one half, a low goals outcome. This is the Dodoma
+    # shape of 24 Dec 2026.
+    if "to score in both halves" in market and outcome == "no":
+        return True
+    if "to win either half" in market and outcome == "no":
+        return True
+    if "goal bounds" in market and outcome.replace(
+            " ", "").replace("\u2013", "-") in _LOW_GOAL_BOUNDS:
+        return True
+    if family in ("totals", "asian_totals", "team_totals") \
+            and outcome.startswith("under"):
+        return True
+    if ("total" in market or "over/under" in market
+            or "o/u" in market) and "under" in outcome:
+        return True
+    if family in ("btts", "gg_ng", "both_teams_to_score") \
+            and outcome in ("no", "n"):
+        return True
+    # The outcome naming GG-No itself is banned whatever label
+    # the market carries, including a bare GG market name the
+    # validator name markers do not see.
+    if outcome.replace(" ", "").replace("-", "") in (
+            "ggno", "bttsno") or (
+            market in ("gg", "btts") and outcome in ("no", "ng")):
+        return True
+    if not any(marker in market for marker in _GG_MARKERS):
+        return False
+    compact = outcome.replace(" ", "")
+    return (compact in ("no", "n", "ng", "ggno", "bttsno")
+            or compact.startswith("no(")
+            or compact.endswith(("&no", "&ggno", "&bttsno")))
 
 
 def validate_card(card: dict, packet: dict, engine: str,

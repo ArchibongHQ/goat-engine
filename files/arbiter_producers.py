@@ -267,7 +267,8 @@ def _normalise_markets(event):
             continue
         key = (name, specifier)
         if key not in merged:
-            merged[key] = {"id": str(market.get("id") or ""),
+            merged[key] = {"id": str(market.get("id")
+                                     or market.get("market_id") or ""),
                            "market_name": name, "specifier": specifier,
                            "desc": str(market.get("desc") or "")[:160],
                            "status": market.get("status"),
@@ -276,6 +277,16 @@ def _normalise_markets(event):
             order.append(key)
         else:
             merged[key]["duplicate_rows"] += 1
+            # Carry the exact market identifier through a duplicate
+            # row. Two different identifiers for one exact market
+            # bind nothing, so the identity fails closed by name
+            # downstream instead of booking a guessed market.
+            incoming_id = str(market.get("id")
+                              or market.get("market_id") or "")
+            if incoming_id and not merged[key]["id"]:
+                merged[key]["id"] = incoming_id
+            elif incoming_id and incoming_id != merged[key]["id"]:
+                merged[key]["id"] = ""
         seen = {o["outcome"] for o in merged[key]["outcomes"]}
         for outcome in outcomes:
             if outcome["outcome"] not in seen:
@@ -971,6 +982,21 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
     if is_banned(leg):
         pivot_from = leg
         leg = _pivot_leg(fixture, _dominant_side(fixture, verdict))
+    # A banned read already pivoted upstream, inside the GOAT
+    # producer, arrives as a lawful leg with the pivot named on
+    # the pick record. Carry that record onto the card so the
+    # pivot is recorded in one place either way. The chosen leg
+    # keeps its own probability: only a pivot made here, from a
+    # banned leg whose chance must not transfer, resets it below.
+    recorded_pivot = pivot_from
+    upstream = pick.get("pivot_from")
+    if recorded_pivot is None and isinstance(upstream, dict) and \
+            upstream.get("market_name") and upstream.get("outcome") \
+            and is_banned(upstream):
+        recorded_pivot = {
+            "market_name": str(upstream["market_name"]),
+            "specifier": str(upstream.get("specifier") or ""),
+            "outcome": str(upstream["outcome"])}
     probability = None
     for source in (pick.get("final_p"), pick.get("probability"),
                    verdict.get("final_p"), verdict.get("probability"),
@@ -1030,7 +1056,7 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
     if label_bits:
         base += (" Arbiter still takes the analysis pick even though "
                  + " and ".join(label_bits) + ".")
-    if pivot_from is not None:
+    if recorded_pivot is not None:
         base += (" The first read was a banned direction, so it pivoted "
                  "to this offered allowed leg and the pivot is recorded.")
     rationale = " ".join([base] + rationale_parts)[:1500]
@@ -1085,7 +1111,7 @@ def _produce_goat_card(packet, event_id, now_ts, verified):
             else float(ev)
     return _finish_card(packet, fixture, "goat", GOAT_VERSION, leg,
                         probability, rationale, coverage, manifest,
-                        core, now_ts, pivot_from=pivot_from,
+                        core, now_ts, pivot_from=recorded_pivot,
                         verified=verified)
 
 
