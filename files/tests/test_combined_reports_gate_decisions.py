@@ -36,12 +36,12 @@ def test_every_gate_decision_has_a_registered_bar():
 
 def test_registry_is_a_new_dated_version_with_matching_hash():
     registry = promotion_bars.load()
-    # Test-change-reason: the registry moved to version eight dated
-    # 21 December 2026 when the archive partial items closed. The
-    # pin follows the shipped registry, and the hash and bar checks
-    # below stay at the same strength.
-    assert registry["version"] == 8
-    assert registry["dated"] == "2026-12-21"
+    # Test-change-reason: the registry moved to version nine dated
+    # 24 December 2026 when the all-markets shadow bars were
+    # pre-registered. The pin follows the shipped registry, and
+    # the hash and bar checks below stay at the same strength.
+    assert registry["version"] == 9
+    assert registry["dated"] == "2026-12-24"
     assert registry["registry_hash"] == \
         promotion_bars.registry_hash(registry)
     gate_bars = [b for b in registry["bars"]

@@ -1062,13 +1062,70 @@ def _is_under_direction(verdict):
     so pass 2 can flag a restricted leg even if pass 1 missed it.
     """
     family = (verdict.get("market_family") or "").strip().lower()
-    # One fence, one home: market_register.is_under_direction.
-    # The local copy read family both_halves plus outcome Yes
-    # as banned, banning allowed Both Halves Over Yes and
-    # missing banned Both Halves Over No and Or Under combos.
-    from market_register import is_under_direction as _shared
-    return _shared(verdict.get("market"), verdict.get("outcome"),
-                   family)
+    # Local mirror of market_register.is_under_direction: this
+    # verifier is stdlib only with zero shared imports by design,
+    # so it cannot import the shared classifier. Keep the two in
+    # step; the ban parity tests pin both. Shape set: outcome
+    # Under, GG-No, compound Under or NG tokens, exact zero
+    # goals, Both Halves Under Yes, Both Halves Over No, Or
+    # Under combos, Or Over or Or GG No complements, low Goal
+    # Bounds and exact low ranges, excluded open tail, To Score
+    # In Both Halves No, To Win Either Half No. Both Halves
+    # Under 1.5 No is allowed (Peter, 24 Dec 2026).
+    m = (verdict.get("market") or "").strip().lower()
+    o = (verdict.get("outcome") or "").strip().lower()
+    if o.startswith("under") or o == "u":
+        return True
+    if o.replace(" ", "").replace("-", "") in ("ggno", "bttsno"):
+        return True
+    if m in ("gg", "btts") and o in ("no", "ng"):
+        return True
+    tokens = [t.strip("()/&-") for t in o.replace("/", " ").split()]
+    if "under" in tokens and not o.startswith("over"):
+        return True
+    if "ng" in tokens:
+        return True
+    if ("exact goals" in m or "multigoals" in m) \
+            and o in ("0", "no goal"):
+        return True
+    if "which team to score" in m and o == "none":
+        return True
+    if "both halves under" in m and o == "yes":
+        return True
+    if "both halves over" in m and o == "no":
+        return True
+    if "or under" in m and not (
+            "over or under" in m and o.startswith("over")):
+        return True
+    if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+        return True
+    if "or under" in o:
+        return True
+    if _is_gg_no(verdict.get("market"), verdict.get("outcome"),
+                 family):
+        return True
+    if family in ("totals", "asian_totals", "team_totals") \
+            and o.startswith("under"):
+        return True
+    if ("total" in m or "over/under" in m or "o/u" in m) \
+            and "under" in o:
+        return True
+    low_bounds = ("0-1", "0-2", "0", "1-2")
+    if "goal bounds" in m and o.replace(" ", "") in low_bounds:
+        return True
+    if ("exact goals" in m or "multigoals" in m
+            or "goal range" in m) and (
+            o == "no goal" or o.replace(" ", "") in low_bounds):
+        return True
+    if "excluded" in m and o.replace(" ", "").endswith("+"):
+        return True
+    if "to score in both halves" in m and o == "no":
+        return True
+    if "to win either half" in m and o == "no":
+        return True
+    if "result" in m and "total goals" in m and "under" in o:
+        return True
+    return False
 
 
 def safety_failures(verdict):

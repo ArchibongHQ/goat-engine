@@ -292,11 +292,23 @@ def _raw_markets(event, cands):
                     if isinstance(o, dict) and isinstance(o.get("odds"), (int, float))
                     and o["odds"] > 1]
         if market.get("name") and rows:
+            specifier = str(market.get("specifier") or "")
+            if "X.5" in str(market["name"]) and not specifier:
+                # Template market with no specifier in the payload:
+                # the description carries the line, for example
+                # name "Both Halves Under X.5" with description
+                # "Both Halves Under 1.5" is total=1.5. Without
+                # this the exact leg identity can never resolve.
+                _line = re.search(
+                    r"(\d+(?:\.\d+)?)\s*$",
+                    str(market.get("desc") or ""))
+                if _line:
+                    specifier = "total=%s" % _line.group(1)
             markets.append({"id": str(market.get("id")
                                       or market.get("market_id")
                                       or ""),
                             "market_name": str(market["name"]),
-                            "specifier": str(market.get("specifier") or ""),
+                            "specifier": specifier,
                             "outcomes": rows})
     if markets:
         return markets

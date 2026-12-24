@@ -219,6 +219,10 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
         "total_outcome_lines": 0,
         "ambiguous_scored_lines": 0,
         "unmatched_scored_lines": 0,
+        # Same counts under the candidate-line names the data
+        # coverage census reads (24 Dec 2026 integration union).
+        "ambiguous_candidate_lines": 0,
+        "unmatched_candidate_lines": 0,
         "by_stage": {},
         "residue": [],
     }
@@ -290,6 +294,8 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
                 unmatched += 1
         census["ambiguous_scored_lines"] = ambiguous
         census["unmatched_scored_lines"] = unmatched
+        census["ambiguous_candidate_lines"] = ambiguous
+        census["unmatched_candidate_lines"] = unmatched
         census["scored_outcome_lines"] = len(exact_scored)
         scored_entries = 0
         logged_only_by_name = {}
@@ -326,10 +332,14 @@ def compute_scored_share(run_dir, events=None, verdicts=None,
         residue = []
         for name in sorted(logged_only_by_name,
                            key=lambda n: (-logged_only_by_name[n], n)):
+            classification = classify_market(name)
             residue.append({
                 "market": name,
                 "offered": offered_by_name.get(name, 0),
                 "logged_only": logged_only_by_name[name],
+                "family": classification.get("family"),
+                "stage": classification.get("stage"),
+                "reason": classification.get("reason"),
             })
         census["residue"] = residue
     except (OSError, ValueError, FileNotFoundError) as exc:
