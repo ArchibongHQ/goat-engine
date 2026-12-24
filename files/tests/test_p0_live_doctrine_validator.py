@@ -190,7 +190,7 @@ class TestClassification(unittest.TestCase):
         hard = [i for i in c["items"] if i["class"] == "HARD"]
         # 22 since postbook-quality joined on 23 Dec 2026 as the
         # approved hard gate on the booked board before delivery.
-        self.assertEqual(len(hard), 22)
+        self.assertEqual(len(hard), 23)
         self.assertEqual(by["postbook-quality"]["class"], "HARD")
         self.assertTrue(by["postbook-quality"]["blocking"])
         for i in c["items"]:

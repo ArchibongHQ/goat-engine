@@ -186,7 +186,7 @@
       "id": "funnel-aimode-consumption",
       "stage": "C. Slips & booking",
       "class": "HARD",
-      "blocking": false,
+      "blocking": true,
       "ship_rule": "FAIL stops a final shipment and cannot be waived by a data-gap ship-with-fail reason; answered backfill that analysis never consumed is a wiring defect, Peter 24 Dec 2026",
       "owner": "booking owner",
       "dated": "2026-12-24",

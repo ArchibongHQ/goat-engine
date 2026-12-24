@@ -64,6 +64,12 @@ PRICING_FILES = {
     # bar already registered for pricing readers covers it, and
     # registering the bar does not promote the field.
     "funnel_census.py",
+    # AI Mode backfill writes referee, injuries and expected-goals
+    # fields analysis reads, and its census feeds the release gate.
+    # Decision reads, covered by the slice5-referee bar; registering
+    # the bar does not promote the field.
+    "google_ai_mode.py", "aimode_gapfill.py",
+    "aimode_consumption_census.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {
@@ -88,6 +94,9 @@ DISPLAY_FILES = {
     # absent values for one printed board line in build_report.
     # It moves no price, rank, pick or gate verdict.
     "data_consumption_census.py",
+    # Acquisition carry and slim projection only record or copy the
+    # referee field; neither moves a price, rank or pick.
+    "oracle_native_plumbing.py", "slim_events.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")

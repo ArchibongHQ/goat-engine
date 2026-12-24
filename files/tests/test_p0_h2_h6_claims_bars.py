@@ -23,7 +23,7 @@ class TestH2(unittest.TestCase):
         items = cc.load()["items"]
         # 22 HARD: postbook-quality joined on 23 Dec 2026 as the
         # approved hard gate on the booked board before delivery.
-        self.assertEqual(sum(i["class"] == "HARD" for i in items), 22)
+        self.assertEqual(sum(i["class"] == "HARD" for i in items), 23)
         by_id = {i["id"]: i for i in items}
         self.assertEqual(by_id["postbook-quality"]["class"], "HARD")
         self.assertTrue(by_id["postbook-quality"]["blocking"])

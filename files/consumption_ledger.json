@@ -187,7 +187,6 @@
   "win_pct_away",
   "win_pct_home",
   "winrate",
-  "xga",
   "xi_age",
   "xi_avg_age",
   "yellow_cards"
@@ -283,8 +282,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 105,
-  "display_only": 183,
+  "decision": 106,
+  "display_only": 182,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -855,6 +854,7 @@
   "story_selector.py"
  ],
  "name": [
+  "arbiter_core.py",
   "board_honesty.py",
   "build_batch5.py",
   "build_early_analysis.py",
@@ -1015,6 +1015,7 @@
   "story_selector.py"
  ],
  "referee": [
+  "arbiter_core.py",
   "build_fixtures_file.py",
   "build_report.py",
   "story_selector.py"
@@ -1291,7 +1292,9 @@
   "slip_builder.py",
   "story_selector.py"
  ],
- "xga": [],
+ "xga": [
+  "story_selector.py"
+ ],
  "xi_age": [],
  "xi_avg_age": [
   "build_report.py"

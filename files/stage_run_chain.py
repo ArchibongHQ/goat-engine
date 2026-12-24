@@ -145,6 +145,16 @@ STAGE_FILES = (
     # late merge before Arbiter and slips. Unstaged, the run folder
     # cannot schedule backfill and gaps wait for nobody.
     "aimode_backfill_schedule.py",
+    # 24 Dec 2026: one AI Mode apply path. google_ai_mode is the
+    # executed backfill entrypoint; validation, gap/truth, xG queue
+    # and consumption census are its libraries and the release gate
+    # import. Unstaged, build_report dies on import in the run
+    # folder and backfill cannot run there at all.
+    "google_ai_mode.py",
+    "aimode_validation.py",
+    "aimode_gapfill.py",
+    "aimode_xg.py",
+    "aimode_consumption_census.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
     "early_story_shadow.py",

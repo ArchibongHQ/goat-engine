@@ -156,7 +156,7 @@
       "verify": "slips.json funnel_census: survival counts at each seam. WARN naming every alarm when clean survival is under half of eligible, a defining field (expected goals, attack rating, combined expected goals, corner markets) is zero or constant across the slate, or a category shipped empty while positive priced family legs exist. A missing census is WARN. PASS only when the census is present with no alarms."
     },
     {
-      "blocking": false,
+      "blocking": true,
       "id": "funnel-aimode-consumption",
       "rule": "AI Mode backfill consumption, Peter 24 Dec 2026: accepted values used as data, no source tag or confidence penalty downstream; provenance audit appendix only",
       "stage": "C. Slips & booking",
