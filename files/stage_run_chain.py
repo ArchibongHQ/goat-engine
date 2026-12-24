@@ -216,6 +216,11 @@ STAGE_FILES = (
     # gate can judge the board, or prints the census unavailable.
     "funnel_census.py",
     "data_consumption_census.py",
+    # 24 Dec 2026: closeout log freshness caller. It imports
+    # run_checklist beside itself, so it stages with the chain
+    # and a closeout check from a run folder never dies on
+    # import or reads a stale log as fresh.
+    "closeout_log_check.py",
 )
 
 

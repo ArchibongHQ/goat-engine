@@ -5106,7 +5106,8 @@ def _slips_envelope_flags(verdicts_data, now=None):
     return flags
 
 
-def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
+def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
+                      board_type="main", use_existing_slips=False):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
     Runs on the full render path only, before slips.json is
@@ -5125,8 +5126,50 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
         if isinstance(_card, dict):
             _card["card_label"] = board_presentation.pick_label(
                 _card, _booking_time)
+    # Board type authority: on the existing-slips path the
+    # gated document carries its own type and frozen gate
+    # record. The command line flag must agree with it, or a
+    # remaining-fixtures board draws false macro alarms and a
+    # main board evades judgement. Mismatch withholds by name.
+    if use_existing_slips:
+        try:
+            with open(os.path.join(BASE, "slips.json"),
+                      encoding="utf-8") as _fh:
+                _doc = json.load(_fh)
+        except (OSError, ValueError):
+            _doc = {}
+        _doc_type = _doc.get("board_type") or (
+            _doc.get("empty_majority_gate") or {}).get("board_type")
+        if _doc_type and _doc_type != board_type:
+            with open(os.path.join(BASE,
+                                   "withheld_release_gate.txt"),
+                      "w", encoding="utf-8") as _fh:
+                _fh.write(
+                    "WITHHELD\nboard type mismatch: gated "
+                    "slips document is %r but the render flag "
+                    "says %r; rerun with the document board "
+                    "type\n" % (_doc_type, board_type))
+            raise SystemExit(
+                "release gate failed, board withheld: board "
+                "type mismatch, document %r against flag %r"
+                % (_doc_type, board_type))
+        if _doc_type:
+            board_type = _doc_type
     _board = {"cards": verdicts_sorted, "slips": slips,
-              "booking_time": _booking_time}
+              "booking_time": _booking_time,
+              "board_type": board_type}
+    # Macro floors judge markets scored from a census computed
+    # fresh here from this board verdicts, never from a prior
+    # pass file bound only by fixture count. A census that
+    # cannot compute reads unproven by name in the macro
+    # record, never a guessed share.
+    try:
+        import scored_share as _scored_share
+        _board["scored_share"] = \
+            _scored_share.compute_scored_share(
+                BASE, verdicts=verdicts_sorted)
+    except Exception:  # noqa: BLE001 -- macro reads unproven
+        pass
     if arbiter_promoted is not None:
         # The envelope flag from verdicts.json. Absent means the
         # producer stage never promoted this board, and the gate
@@ -5149,6 +5192,17 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
     _stale = os.path.join(BASE, "withheld_release_gate.txt")
     if os.path.exists(_stale):
         os.remove(_stale)
+    # Stamp the gate macro record, markets floor included,
+    # into the slips census the checklist reads. Without this
+    # the checklist macro surface could print PASS with the
+    # markets floor unproven, because the slip-builder census
+    # runs before the scored-share census exists.
+    global LAST_FUNNEL_CENSUS
+    _macro = ((_gate.get("diagnostics") or {})
+              .get("funnel_census") or {}).get("macro_floors")
+    if isinstance(LAST_FUNNEL_CENSUS, dict) and _macro:
+        LAST_FUNNEL_CENSUS = dict(LAST_FUNNEL_CENSUS)
+        LAST_FUNNEL_CENSUS["macro_floors"] = _macro
     return _gate
 
 
@@ -5389,7 +5443,9 @@ def main(argv=None):
         _run_release_gate(
             verdicts_sorted, slips,
             arbiter_promoted=verdicts_data.get(
-                "arbiter_promoted", False))
+                "arbiter_promoted", False),
+            board_type=args.board_type,
+            use_existing_slips=args.use_existing_slips)
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read

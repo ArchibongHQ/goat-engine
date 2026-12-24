@@ -7262,7 +7262,8 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 
 
-def funnel_census(verdicts, eligible, built, cfg=None):
+def funnel_census(verdicts, eligible, built, cfg=None,
+                  board_type="main"):
     """Survival census across every seam, with named alarms.
 
     Fixtures, selections, eligible, clean qualified, then per
@@ -7410,6 +7411,29 @@ def funnel_census(verdicts, eligible, built, cfg=None):
                 "evaluated families. Empty reason: %s"
                 % (name, positive,
                    rec["empty_reason"] or "none recorded"))
+    # Macro floors (Peter, 23 Dec 2026): main-board fill,
+    # empty, distinct, 3 odds and markets-scored floors ride
+    # in this census so slips.json and the soft checklist item
+    # print every breach with its fix item. Markets scored is
+    # unproven here because the scored-share census is built
+    # at report time; the release census judges it from that
+    # record. A breach never withholds by itself.
+    import funnel_census as _macro_census
+    macro = _macro_census.macro_floors({
+        "board_type": board_type,
+        "slips": [{"category": name,
+                   "legs": (info or {}).get("legs") or [],
+                   "singles": (info or {}).get("singles") or [],
+                   "code": (info or {}).get("code"),
+                   "code_verified": (info or {}).get(
+                       "code_verified")}
+                  for name, info in built.items()]})
+    for breach in macro["breaches"]:
+        alarms.append(
+            "MACRO FLOOR ALARM %s: %s; %s; never withholds "
+            "by itself"
+            % (breach["code"], breach["message"],
+               breach["fix_item"]))
     return {
         "fixtures": len(rows),
         "selections": len(selections),
@@ -7422,6 +7446,7 @@ def funnel_census(verdicts, eligible, built, cfg=None):
         "fixtures_covered": len(covered),
         "per_category": per_category,
         "defining_fields": defining,
+        "macro_floors": macro,
         "alarms": alarms,
         "withholds": False,
     }
@@ -9534,7 +9559,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["renamed"] = False
             _info["combined_odds"] = None
     _coverage = board_coverage(out, len(ranked_eligible or []))
-    _census = funnel_census(verdicts, eligible, out, cfg)
+    _census = funnel_census(verdicts, eligible, out, cfg,
+                            board_type=board_type)
     for _info in out.values():
         _info["coverage"] = _coverage
         _info["funnel_census"] = _census

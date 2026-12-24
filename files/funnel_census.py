@@ -76,6 +76,307 @@ CONSUMED_CARD_FIELDS = (
     ("referee", (None, "")),
 )
 
+# Macro floors (Peter, 23 Dec 2026, wired 24 Dec 2026). Main
+# boards only. Fill and empty judge the thirteen core
+# categories as an absolute denominator, named as such; the
+# feasible-core gate removes proven-impossible categories for
+# its own withholding verdict, and this alarm does not borrow
+# that denominator. Distinct judges every coded category,
+# core and optional, because repetition collapse hides in
+# optional codes too. A breach opens a named fix item and
+# prints as an alarm on soft surfaces. It never changes a pick
+# and never withholds a board by itself, so breaches ride in
+# census warnings, never in census alarms, because the release
+# gate turns alarms into withholding failures. Existing hard
+# gates keep their own verdicts.
+MACRO_FLOORS = {
+    "core_fill_share": 0.70,
+    "core_empty_share": 0.30,
+    "distinct_fixtures_per_coded_category": 0.80,
+    "three_odds_empty": 0,
+    "markets_scored_share": 0.95,
+}
+
+
+def _macro_gate():
+    import empty_majority_gate
+    return empty_majority_gate
+
+
+def _macro_category(row):
+    gate = _macro_gate()
+    return gate.canonical_category(
+        (row or {}).get("category") or (row or {}).get("name"),
+        row)
+
+
+def _macro_legs(row):
+    legs = [leg for leg in (row.get("legs") or [])
+            if isinstance(leg, dict)]
+    for single in row.get("singles") or []:
+        if isinstance(single, dict):
+            nested = single.get("legs")
+            if isinstance(nested, list):
+                legs.extend(leg for leg in nested
+                            if isinstance(leg, dict))
+            elif single.get("eventId") or single.get("event_id"):
+                legs.append(single)
+    return legs
+
+
+def _macro_row_coded(row):
+    # Explicit verification only. A code with no verification
+    # stamp is an unverified code, never a verified one.
+    code = row.get("code") or row.get("booking_code")
+    return bool(code) and row.get("code_verified") is True
+
+
+def _macro_booking_coded(board):
+    """Verified coded categories from booking entries, or None.
+
+    Post-booking surfaces pass booking_entries (list) or a
+    booking document with a slips dict. Verification follows
+    the shared booking_entry_verified semantics: explicit
+    verified false, reload mismatch, unproven alias or trimmed
+    reload never counts. No booking record means None, and the
+    caller names the pre-booking proxy basis instead.
+    """
+    entries = board.get("booking_entries")
+    if entries is None and isinstance(board.get("booking"), dict):
+        slips = board["booking"].get("slips")
+        if isinstance(slips, dict):
+            entries = [dict(entry or {}, category=name)
+                       for name, entry in slips.items()
+                       if isinstance(entry, dict)]
+        elif isinstance(slips, list):
+            entries = slips
+    if not isinstance(entries, list):
+        return None
+    gate = _macro_gate()
+    coded = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        code = entry.get("code") or entry.get("booking_code")
+        if not code or not gate.booking_entry_verified(entry):
+            continue
+        if entry.get("verified") is not True and \
+                entry.get("code_verified") is not True:
+            # Historical entries without a verified field stay
+            # readable in the shared gate; for this floor a
+            # code counts only with explicit verification.
+            continue
+        name = _macro_category(entry)
+        legs = _macro_legs(entry)
+        coded.setdefault(name, []).extend(legs)
+    return coded
+
+
+def macro_floors(board, core_categories=None):
+    """Macro floor census for one board, breaches as fix items.
+
+    Distinct ratio means distinct fixture identifiers across
+    coded categories divided by the number of coded categories,
+    core and optional together, so a board repeating a handful
+    of fixtures across many codes collapses below 0.80 however
+    full each slip looks. The 23 Dec 2026 revised board
+    repeated nine games across fourteen codes, a ratio of
+    0.64. Before booking no codes exist, so filled active
+    categories are the named proxy basis; once a booking
+    record or explicit verified codes ride on the board, only
+    verified coded categories count and the basis says so.
+    Markets scored is judged only from a consistent
+    scored-share census carried on the board; absent,
+    unavailable or inconsistent counts are named unproven,
+    never invented and never a breach. Comparisons use
+    unrounded shares; rounding is display only.
+    """
+    board = board or {}
+    gate = _macro_gate()
+    core = tuple(core_categories or gate.CORE_CATEGORIES)
+    active = tuple(dict.fromkeys(
+        core + tuple(gate.OPTIONAL_CATEGORIES)))
+    board_type = board.get("board_type")
+    result = {
+        "judged": board_type == "main",
+        "board_type": board_type,
+        "floors": dict(MACRO_FLOORS),
+        "core_total": len(core),
+        "core_filled": 0,
+        "core_empty": [],
+        "fill_share": None,
+        "empty_share": None,
+        "distinct_ratio": None,
+        "distinct_fixtures": 0,
+        "coded_legs": 0,
+        "coded_categories": 0,
+        "distinct_basis": None,
+        "three_odds_legs": 0,
+        "markets_scored_share": None,
+        "unproven": [],
+        "breaches": [],
+        "withholds": False,
+    }
+    if not result["judged"]:
+        result["reason"] = (
+            "macro floors judge main boards only; this board "
+            "type is %r" % (board_type,))
+        return result
+    rows = {}
+    for row in _slip_rows(board):
+        name = _macro_category(row)
+        if name in active:
+            rows.setdefault(name, []).append(row)
+    filled = {}
+    for name in active:
+        legs = [leg for row in rows.get(name, [])
+                for leg in _macro_legs(row)]
+        if legs:
+            filled[name] = legs
+    core_filled = [name for name in core if name in filled]
+    result["core_empty"] = [name for name in core
+                            if name not in filled]
+    result["core_filled"] = len(core_filled)
+    fill_share = len(core_filled) / len(core) if core else None
+    empty_share = (len(result["core_empty"]) / len(core)
+                   if core else None)
+    if fill_share is not None:
+        result["fill_share"] = round(fill_share, 4)
+        result["empty_share"] = round(empty_share, 4)
+    result["three_odds_legs"] = len(filled.get("three_odds") or [])
+
+    booking_coded = _macro_booking_coded(board)
+    row_coded = {}
+    for name, group in rows.items():
+        legs = [leg for row in group if _macro_row_coded(row)
+                for leg in _macro_legs(row)]
+        if legs or any(_macro_row_coded(row) for row in group):
+            row_coded[name] = legs
+    if booking_coded is not None:
+        result["distinct_basis"] = "verified_booking_code"
+        coded = {}
+        for name, legs in booking_coded.items():
+            # Booking legs win; a coded category whose booking
+            # entry carries no legs falls back to its slip legs
+            # for fixture identity, never to uncoded rows of a
+            # different category.
+            coded[name] = legs or filled.get(name) or []
+    elif row_coded:
+        result["distinct_basis"] = "verified_code"
+        coded = row_coded
+    else:
+        result["distinct_basis"] = "filled_active_prebooking"
+        coded = filled
+    coded_legs = [leg for legs in coded.values() for leg in legs]
+    distinct = {str(leg.get("eventId") or leg.get("event_id"))
+                for leg in coded_legs
+                if leg.get("eventId") or leg.get("event_id")}
+    result["coded_categories"] = len(coded)
+    result["coded_legs"] = len(coded_legs)
+    result["distinct_fixtures"] = len(distinct)
+    distinct_ratio = (len(distinct) / len(coded)) if coded else None
+    if distinct_ratio is not None:
+        result["distinct_ratio"] = round(distinct_ratio, 4)
+    else:
+        result["unproven"].append("distinct_fixtures")
+
+    census = board.get("scored_share")
+    if not isinstance(census, dict):
+        census = {"markets_scored": board.get("markets_scored"),
+                  "markets_offered": board.get("markets_offered")}
+    scored = census.get("markets_scored")
+    offered = census.get("markets_offered")
+    logged = census.get("markets_logged_only")
+    markets_share = None
+    if (not census.get("unavailable")
+            and isinstance(scored, (int, float))
+            and not isinstance(scored, bool)
+            and isinstance(offered, (int, float))
+            and not isinstance(offered, bool)
+            and offered > 0 and 0 <= scored <= offered
+            and (logged is None or logged == offered - scored)):
+        markets_share = scored / offered
+        result["markets_scored_share"] = round(markets_share, 4)
+    else:
+        result["unproven"].append("markets_scored")
+
+    def breach(code, message, fix_item, value, floor):
+        result["breaches"].append({
+            "code": code, "message": message,
+            "fix_item": fix_item, "value": value, "floor": floor,
+            "withholds": False})
+
+    if fill_share is not None and \
+            fill_share < MACRO_FLOORS["core_fill_share"]:
+        breach(
+            "macro_floor_core_fill",
+            "core fill is %d of %d categories (%.1f%%, "
+            "absolute core denominator), below the 70%% "
+            "main-board floor; empty core: %s"
+            % (len(core_filled), len(core), 100.0 * fill_share,
+               ", ".join(result["core_empty"]) or "none"),
+            "fix item: name why each empty core category failed "
+            "to fill and repair the funnel seam, never pad a slip",
+            result["fill_share"], MACRO_FLOORS["core_fill_share"])
+    if empty_share is not None and \
+            empty_share > MACRO_FLOORS["core_empty_share"]:
+        breach(
+            "macro_floor_core_empty",
+            "core empty is %d of %d categories (%.1f%%, "
+            "absolute core denominator), above the 30%% "
+            "main-board ceiling; empty core: %s"
+            % (len(result["core_empty"]), len(core),
+               100.0 * empty_share,
+               ", ".join(result["core_empty"]) or "none"),
+            "fix item: trace each empty core category to its "
+            "pool, fence or data seam and fix that seam",
+            result["empty_share"],
+            MACRO_FLOORS["core_empty_share"])
+    if not result["three_odds_legs"]:
+        breach(
+            "macro_floor_three_odds_empty",
+            "3 odds ships empty on a main board; the floor is "
+            "zero empty 3 odds slips",
+            "fix item: probe the Tier 1 Over 1.5 funnel fixture "
+            "by fixture and fix the seam that emptied it",
+            0, MACRO_FLOORS["three_odds_empty"])
+    elif result["distinct_basis"] != "filled_active_prebooking" \
+            and "three_odds" not in coded:
+        breach(
+            "macro_floor_three_odds_uncoded",
+            "3 odds has legs but no verified code on a coded "
+            "main board; the free trial code is missing",
+            "fix item: fix the booking seam that left 3 odds "
+            "uncoded, then rebook once through the journal",
+            0, MACRO_FLOORS["three_odds_empty"])
+    if distinct_ratio is not None and distinct_ratio < MACRO_FLOORS[
+            "distinct_fixtures_per_coded_category"]:
+        breach(
+            "macro_floor_distinct_fixtures",
+            "distinct fixtures are %d across %d coded "
+            "categories (%.2f per coded category, basis %s), "
+            "below the 0.80 floor; the board repeats too few "
+            "fixtures"
+            % (len(distinct), len(coded), distinct_ratio,
+               result["distinct_basis"]),
+            "fix item: widen the lawful pool or allocation so "
+            "coded categories cover more distinct fixtures, "
+            "never force a pick to raise the ratio",
+            result["distinct_ratio"],
+            MACRO_FLOORS[
+                "distinct_fixtures_per_coded_category"])
+    if markets_share is not None and markets_share < MACRO_FLOORS[
+            "markets_scored_share"]:
+        breach(
+            "macro_floor_markets_scored",
+            "markets scored share is %.2f%% (%s of %s), below "
+            "the 95%% floor"
+            % (100.0 * markets_share, scored, offered),
+            "fix item: price or honestly classify the unscored "
+            "market families until the census reaches 95%%",
+            result["markets_scored_share"],
+            MACRO_FLOORS["markets_scored_share"])
+    return result
 
 def _is_selection(card):
     return str(card.get("verdict") or "").upper() == "SELECTION" \
@@ -414,12 +715,27 @@ def build_funnel_census(board):
         else:
             alarm("defining_field_" + state, message, field=name)
 
+    # Macro floors: breaches are warnings with fix items, never
+    # alarms, because the release gate withholds on alarms and
+    # Peter rule is breach opens a fix item, never withholds
+    # alone and never changes a pick.
+    macro = macro_floors(board)
+    for breach in macro["breaches"]:
+        warnings.append({
+            "code": "macro_floor_breach",
+            "message": breach["message"] + "; "
+                       + breach["fix_item"]
+                       + "; never withholds by itself",
+            "macro_code": breach["code"],
+            "fix_item": breach["fix_item"]})
+
     return {
         "seams": seams,
         "categories": categories,
         "consumed_fields": fields,
         "oracle_families": oracle_families,
         "oracle_source": oracle_source,
+        "macro_floors": macro,
         "alarms": alarms,
         "warnings": warnings,
         "passed": not alarms,
@@ -443,8 +759,33 @@ def format_funnel_census(census):
         lines.append("FUNNEL ALARM " + entry["code"] + ": "
                      + entry["message"])
     for entry in census.get("warnings") or []:
+        if entry.get("code") == "macro_floor_breach":
+            continue  # printed once in the macro section below
         lines.append("Funnel warning " + entry["code"] + ": "
                      + entry["message"])
-    if not census.get("alarms"):
+    macro = census.get("macro_floors") or {}
+    if macro.get("judged"):
+        lines.append(
+            "Macro floors (main board, core denominator %d): "
+            "fill %s, empty %s, distinct %s per coded category "
+            "(basis %s), 3 odds legs %s, markets scored %s; "
+            "unproven %s."
+            % (macro.get("core_total"), macro.get("fill_share"),
+               macro.get("empty_share"),
+               macro.get("distinct_ratio"),
+               macro.get("distinct_basis"),
+               macro.get("three_odds_legs"),
+               macro.get("markets_scored_share"),
+               ", ".join(macro.get("unproven") or []) or "none"))
+        for breach in macro.get("breaches") or []:
+            lines.append(
+                "MACRO FLOOR ALARM " + breach["code"] + ": "
+                + breach["message"] + "; " + breach["fix_item"]
+                + "; never withholds by itself.")
+    if not census.get("alarms") and not macro.get("breaches"):
         lines.append("Funnel census: no alarm.")
+    elif not census.get("alarms"):
+        lines.append(
+            "Funnel census: no withholding alarm; macro "
+            "breaches above are fix items only.")
     return lines
