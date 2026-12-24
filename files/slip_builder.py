@@ -9658,6 +9658,13 @@ def leg_object(v):
         # ranking_edge above already has the haircut inside; stamp
         # the record so no consumer subtracts it a second time.
         out["family_haircut"] = {"pts": haircut_pts(v)}
+    if _parity is not None:
+        _probe = dict(v)
+        _parity.ensure_lb_fields(_probe)
+        out["below_clean_floor"] = bool(
+            _parity.below_clean_floor(_probe))
+        out["clean_floor_penalty_pts"] = (
+            _parity.clean_floor_penalty_pts(_probe))
     if out.get("ranking_penalty_pts") is None:
         out["ranking_penalty_pts"] = penalty_pts(v)
     if out.get("combined_score_labelled") is None:

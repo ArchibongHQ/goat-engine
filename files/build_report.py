@@ -993,6 +993,21 @@ def _leg_object(v):
                 "pts": slip_builder.haircut_pts(v)}
         except Exception:
             out["family_haircut"] = {"pts": 0.0}
+    # Below-floor stamps ride on every shipped leg so the label
+    # is auditable from slips.json alone (24 Dec 2026: the
+    # Singles Basket shipped below-floor legs with no stamp and
+    # no face label, and the validator failed the board).
+    try:
+        import leg_parity as _lp
+        _probe = dict(v)
+        _lp.ensure_lb_fields(_probe)
+        out["below_clean_floor"] = bool(_lp.below_clean_floor(_probe))
+        out["clean_floor_penalty_pts"] = _lp.clean_floor_penalty_pts(
+            _probe)
+    except Exception:
+        out["below_clean_floor"] = bool(v.get("below_clean_floor"))
+        out["clean_floor_penalty_pts"] = v.get(
+            "clean_floor_penalty_pts")
     # F-351: always populate the penalty fields (computed when the
     # leg does not carry them), mirroring slip_builder.leg_object.
     if out.get("ranking_penalty_pts") is None:
@@ -1275,10 +1290,19 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         # D1/D4: approved name wins over any stale display name.
         disp = board_presentation.slip_display_name(
             name, info.get("display_name") or display[name])
+        # Builder notes ride on every branch. The singles and
+        # filter branches used to drop them, so a below-floor
+        # label stamped by the builder never reached slips.json
+        # and the validator failed the Singles Basket on
+        # 24 Dec 2026 although the legs were labelled upstream.
+        extra = "; ".join([s for s in (info.get("notes") or [])
+                           + ([info["shortfall"]]
+                              if info.get("shortfall") else []) if s])
         if cat["source"] == "filter":
-            fam(disp, info, note, category=name)
+            fam(disp, info, (note + " " + extra).strip(),
+                category=name)
         elif cat.get("singles"):
-            add(disp, legs, note,
+            add(disp, legs, (note + " " + extra).strip(),
                 combined_override=None, hit_override=None, category=name,
                 empty_reason=info.get("empty_reason"),
                 pool_counts=info.get("pool_counts"), info_extra=info,
@@ -1286,9 +1310,6 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         else:
             # Shortfall/notes ride in the note so a short slip shows
             # its reason on the board, not just its legs.
-            extra = "; ".join([s for s in (info.get("notes") or [])
-                               + ([info["shortfall"]]
-                                  if info.get("shortfall") else []) if s])
             add(disp, legs, (note + " " + extra).strip(), category=name,
                 empty_reason=info.get("empty_reason"),
                 pool_counts=info.get("pool_counts"), info_extra=info,

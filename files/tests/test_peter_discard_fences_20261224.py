@@ -271,5 +271,24 @@ class ProducerPricedLegs(unittest.TestCase):
             rows)
 
 
+class TestBelowFloorLabelSurfaces(unittest.TestCase):
+    def test_leg_object_stamps_below_floor(self):
+        # Regression 24 Dec 2026: Singles Basket legs below the
+        # former clean floor shipped with no stamp and no face
+        # label because build_report dropped builder notes on
+        # the singles branch and leg_object dropped the stamp.
+        import build_report
+        leg = {"eventId": "e1", "lb_ev": -0.23, "odds": 1.42,
+               "confidence": 65.8, "combined_score": 49.39}
+        out = build_report._leg_object(dict(leg))
+        self.assertTrue(out["below_clean_floor"])
+        self.assertGreater(out["clean_floor_penalty_pts"], 0)
+        out2 = slip_builder.leg_object(dict(leg))
+        self.assertTrue(out2["below_clean_floor"])
+        clean = dict(leg, lb_ev=-0.10)
+        self.assertFalse(
+            build_report._leg_object(clean)["below_clean_floor"])
+
+
 if __name__ == "__main__":
     unittest.main()
