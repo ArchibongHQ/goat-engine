@@ -63,13 +63,63 @@ FIELD_LABELS = {
 }
 
 # Summary census keys written by the acquisition lane, mapped to
-# the field and denominator this census prints.
+# the field and denominator this census prints. The denominator
+# type names the unit. The denominator count itself must be in
+# the summary record. It is never invented from verdicts, events
+# or unique team names.
 _SUMMARY_FIELDS = {
     "aimode_xg_teams": ("expected_goals", "teams"),
+    "backfill_xg_teams": ("expected_goals", "teams"),
+    "expected_goals": ("expected_goals", "teams"),
     "aimode_referee": ("referee", "fixtures"),
+    "backfill_referee": ("referee", "fixtures"),
+    "referee": ("referee", "fixtures"),
     "aimode_injuries": ("injuries", "fixtures"),
+    "backfill_injuries": ("injuries", "fixtures"),
+    "injuries": ("injuries", "fixtures"),
     "aimode_stats": ("recent_results", "fixtures"),
+    "backfill_stats": ("recent_results", "fixtures"),
+    "recent_results": ("recent_results", "fixtures"),
+    "aimode_corners": ("corners", "teams"),
+    "backfill_corners": ("corners", "teams"),
+    "corners": ("corners", "teams"),
+    "aimode_halves": ("halves", "sides"),
+    "backfill_halves": ("halves", "sides"),
+    "halves": ("halves", "sides"),
+    "aimode_clean_sheet": ("clean_sheet", "sides"),
+    "backfill_clean_sheet": ("clean_sheet", "sides"),
+    "clean_sheet": ("clean_sheet", "sides"),
+    "aimode_btts": ("btts", "fixtures"),
+    "backfill_btts": ("btts", "fixtures"),
+    "btts": ("btts", "fixtures"),
+    "aimode_home_away_splits": ("home_away_splits", "sides"),
+    "backfill_home_away_splits": ("home_away_splits", "sides"),
+    "home_away_splits": ("home_away_splits", "sides"),
+    "aimode_splits": ("home_away_splits", "sides"),
+    "aimode_rest_congestion": ("rest_congestion", "sides"),
+    "backfill_rest_congestion": ("rest_congestion", "sides"),
+    "rest_congestion": ("rest_congestion", "sides"),
+    "aimode_rest": ("rest_congestion", "sides"),
+    "aimode_lineups_availability": (
+        "lineups_availability", "fixtures"),
+    "backfill_lineups_availability": (
+        "lineups_availability", "fixtures"),
+    "lineups_availability": ("lineups_availability", "fixtures"),
+    "aimode_lineups": ("lineups_availability", "fixtures"),
 }
+
+# Reasons that lawfully stop an answered or accepted unit before
+# the next stage. Anything else is a defect count, not silence.
+_LAWFUL_REASON_WORDS = (
+    "truth_quarantine", "identity_quarantine", "quarantine",
+    "kickoff", "expired", "supplied", "already_present",
+    "not_publicly_available", "not publicly available",
+    "none_reported", "evidence_only", "reader_not_applicable",
+    "captcha", "route_blocked", "unknown_not_none",
+    "no_card_sample", "card_sample_below", "names_no_proven",
+    "generic_source", "source_flag", "identity_flag",
+    "not_publicly_announced", "truth_gate",
+)
 
 _ABSENT = (None, "", "none", "unknown", "not publicly available")
 
@@ -108,6 +158,20 @@ def _field_name(raw):
         "aimode_stats": "recent_results",
         "recent_form": "recent_results",
         "form": "recent_results",
+        "aimode_corners": "corners",
+        "aimode_halves": "halves",
+        "aimode_clean_sheet": "clean_sheet",
+        "aimode_btts": "btts",
+        "both_teams_to_score": "btts",
+        "aimode_home_away_splits": "home_away_splits",
+        "aimode_splits": "home_away_splits",
+        "splits": "home_away_splits",
+        "aimode_rest_congestion": "rest_congestion",
+        "aimode_rest": "rest_congestion",
+        "rest": "rest_congestion",
+        "aimode_lineups_availability": "lineups_availability",
+        "aimode_lineups": "lineups_availability",
+        "lineups": "lineups_availability",
     }
     return aliases.get(name, name or "unnamed_field")
 
@@ -155,96 +219,160 @@ def _records_from_input(records):
     return [r for r in (records or []) if isinstance(r, dict)]
 
 
-def _summary_records(summary):
-    """Stage records from a google_ai_mode.json summary.
+def _aggregate_row(field, denominator_type, rec):
+    """One summary count row. Counts the summary does not record
+    stay None. The denominator count is explicit or absent."""
+    if not isinstance(rec, dict):
+        return None
+    denominator = rec.get("denominator")
+    if denominator is None:
+        denominator = rec.get("of")
+    if denominator is None:
+        denominator = rec.get("denominator_count")
+    gap = rec.get("gap_before")
+    if gap is None:
+        gap = rec.get("gap")
+    if gap is None:
+        gap = rec.get("residual")
+    accepted = rec.get("accepted")
+    if accepted is None:
+        accepted = rec.get("ok")
+    if accepted is None and "present" in rec and (
+            "answered" in rec or "queried" in rec):
+        accepted = rec.get("present")
+    joined = rec.get("joined_bucket")
+    if joined is None:
+        joined = rec.get("joined")
+    if joined is None and "present" in rec and (
+            "consumed" in rec or "consumed_fixtures" in rec):
+        # Producer census shape: present is coverage, consumed
+        # there meant landed on the event. That is joined here.
+        # Reader-proven consumption stays unrecorded.
+        joined = rec.get("consumed", rec.get("consumed_fixtures"))
+    consumed = rec.get("consumed")
+    if "present" in rec and "answered" not in rec and \
+            "queried" not in rec:
+        consumed = rec.get("reader_consumed")
+    return {
+        "field": field,
+        "denominator_type": rec.get("denominator_type")
+        or denominator_type,
+        "denominator": _count(denominator)
+        if denominator is not None else None,
+        "gap_before": _count(gap) if gap is not None else None,
+        "queried": rec.get("queried"),
+        "answered": rec.get("answered"),
+        "parsed": rec.get("parsed"),
+        "accepted": accepted,
+        "joined_bucket": joined,
+        "consumed": consumed,
+        "still_missing": rec.get("still_missing", rec.get("absent")),
+        "still_missing_reason": rec.get("still_missing_reason"),
+        "lawful_not_joined_count": rec.get(
+            "lawful_not_joined_count"),
+        "lawful_not_joined_reason": rec.get(
+            "lawful_not_joined_reason"),
+        "lawful_not_consumed_count": rec.get(
+            "lawful_not_consumed_count"),
+        "lawful_not_consumed_reason": rec.get(
+            "lawful_not_consumed_reason"),
+        "lawful_quarantined_count": rec.get(
+            "lawful_quarantined_count"),
+        "provenance": rec.get("provenance"),
+        "_summary_count": True,
+    }
 
-    Only counts the summary actually records are carried. A count
-    the summary does not record stays unrecorded, never invented
-    as zero proof of consumption.
+
+def _summary_parts(summary):
+    """Split a summary into per-unit records and count claims.
+
+    Explicit records are one stream. Summary counts beside them
+    are claims to reconcile against that stream, never a second
+    stream to add and never a subset that can hide collector
+    work. A field with no per-unit records is judged from its
+    aggregate count row.
     """
     if not isinstance(summary, dict):
-        return []
-    rows = []
-    explicit = summary.get("consumption_records") \
-        or summary.get("records")
-    rows.extend(_records_from_input(explicit))
-    if rows:
-        # Explicit per-unit records are the census. Summary counts
-        # beside them would double-count every stage.
-        return rows
-    census = summary.get("census") or {}
-    detailed = set()
-    if isinstance(summary.get("xg"), dict) and summary["xg"]:
-        detailed.add("aimode_xg_teams")
-    if isinstance(summary.get("stats"), dict) and summary["stats"]:
-        detailed.add("aimode_stats")
-    if isinstance(census, dict):
-        for key, rec in census.items():
-            if key not in _SUMMARY_FIELDS or key in detailed \
-                    or not isinstance(rec, dict):
-                continue
-            field, denominator = _SUMMARY_FIELDS[key]
-            present = _count(rec.get("present"))
-            rows.append({
-                "field": field,
-                "denominator_type": denominator,
-                "denominator": _count(rec.get("of")),
-                "gap_before": _count(rec.get("gap_before")
-                                     or rec.get("residual")
-                                     or rec.get("of")),
-                "queried": rec.get("queried"),
-                "answered": rec.get("answered"),
-                "parsed": rec.get("parsed"),
-                "accepted": rec.get("accepted", present),
-                "joined_bucket": rec.get("joined_bucket",
-                                         rec.get("joined")),
-                "consumed": rec.get("consumed"),
-                "still_missing": _count(rec.get("absent")),
-                "still_missing_reason": rec.get(
-                    "still_missing_reason"),
-                "provenance": rec.get("provenance"),
-                "_summary_count": True,
-            })
+        return [], []
+    explicit = _records_from_input(
+        summary.get("consumption_records")
+        or summary.get("records"))
+    claims = []
+    detailed = {}
     stats = summary.get("stats") or {}
     if isinstance(stats, dict) and stats:
-        rows.append({
-            "field": "recent_results",
-            "denominator_type": "fixtures",
-            "denominator": _count(stats.get("gap_fixtures")),
-            "gap_before": _count(stats.get("gap_fixtures")),
+        if isinstance(stats.get("census_counts"), dict):
+            stats = dict(stats, **stats["census_counts"])
+        row = _aggregate_row("recent_results", "fixtures", {
+            "denominator": stats.get("denominator",
+                                     stats.get("gap")),
+            "gap_before": stats.get("gap_before", stats.get("gap")),
             "queried": stats.get("queried"),
             "answered": stats.get("answered"),
             "parsed": stats.get("parsed"),
-            "accepted": stats.get("ok"),
-            "joined_bucket": (summary.get("stats_applied")
-                              or {}).get("filled"),
+            "accepted": stats.get("accepted", stats.get("ok")),
+            "joined_bucket": stats.get("joined_bucket", (summary.get("stats_applied") or {}).get("filled")),
             "consumed": stats.get("consumed"),
             "still_missing_reason": (
                 "answer blocked by captcha on this egress"
                 if stats.get("blocked") else None),
-            "_summary_count": True,
         })
+        if row:
+            detailed["recent_results"] = row
     xg = summary.get("xg") or {}
     if isinstance(xg, dict) and xg:
-        rows.append({
-            "field": "expected_goals",
-            "denominator_type": "teams",
-            "denominator": _count(xg.get("teams")),
-            "gap_before": _count(xg.get("residual")
-                                 or xg.get("teams")),
+        if isinstance(xg.get("census_counts"), dict):
+            xg = dict(xg, **xg["census_counts"])
+        row = _aggregate_row("expected_goals", "teams", {
+            "denominator": xg.get("denominator", xg.get("teams")),
+            "gap_before": xg.get("gap_before", xg.get("gap", xg.get("residual"))),
             "queried": xg.get("queried"),
             "answered": xg.get("answered"),
             "parsed": xg.get("parsed"),
-            "accepted": xg.get("accepted", xg.get("filled")),
+            "accepted": xg.get("accepted", xg.get("matched")),
             "joined_bucket": xg.get("joined_bucket",
-                                  xg.get("joined")),
+                                    xg.get("joined")),
             "consumed": xg.get("consumed"),
             "still_missing_reason": (
                 "answer blocked by captcha on this egress"
                 if xg.get("blocked") else None),
-            "_summary_count": True,
         })
-    return rows
+        if row:
+            detailed["expected_goals"] = row
+    census = summary.get("census") or {}
+    if isinstance(census, dict):
+        for key, rec in census.items():
+            mapped = _SUMMARY_FIELDS.get(key)
+            if not mapped or not isinstance(rec, dict):
+                continue
+            field, denominator_type = mapped
+            if field in detailed:
+                continue
+            row = _aggregate_row(field, denominator_type, rec)
+            if row:
+                detailed[field] = row
+    # Top-level field summaries carry the same contract.
+    for key, rec in summary.items():
+        mapped = _SUMMARY_FIELDS.get(key)
+        if not mapped or not isinstance(rec, dict):
+            continue
+        field, denominator_type = mapped
+        if field in detailed:
+            continue
+        if not any(k in rec for k in (
+                "denominator", "of", "gap_before", "gap",
+                "answered", "accepted", "joined", "consumed")):
+            continue
+        row = _aggregate_row(field, denominator_type, rec)
+        if row:
+            detailed[field] = row
+    claims = list(detailed.values())
+    return explicit, claims
+
+
+def _summary_records(summary):
+    explicit, claims = _summary_parts(summary)
+    return explicit + claims
 
 
 def _verdict_rows(verdicts):
@@ -310,13 +438,28 @@ def _verdict_value(verdict, field):
             return split.get("total")
         return verdict.get("xg_total") or verdict.get("combined_xg")
     if field == "referee":
-        referee = verdict.get("referee")
-        if isinstance(referee, dict):
-            return referee.get("name") or referee.get(
-                "cards_per_match")
-        return referee
+        # Identity present is not card-rate consumption. Only a
+        # cards lambda built from a stated sample proves a reader.
+        sample = verdict.get("referee_cards_sample")
+        if sample is None:
+            referee = verdict.get("referee") or {}
+            if isinstance(referee, dict):
+                sample = referee.get("cards_sample")
+        try:
+            sample = int(sample)
+        except (TypeError, ValueError):
+            sample = 0
+        if sample >= 10:
+            return verdict.get("referee_cards_lambda") or \
+                verdict.get("cards_lambda")
+        return None
     if field == "injuries":
-        for key in ("injuries", "live_injuries", "availability"):
+        # Names and none-reported status are evidence. Only a
+        # proven availability factor or missing-starter count
+        # proves model consumption.
+        for key in ("availability_factor",
+                    "missing_usual_starters",
+                    "injuries_availability_factor"):
             if _present(verdict.get(key)):
                 return verdict.get(key)
         return None
@@ -392,6 +535,17 @@ def _new_field(field, denominator):
         "affected_selections": 0,
         "still_missing": 0,
         "still_missing_reasons": {},
+        "lawful_missing": 0,
+        "defect_missing": 0,
+        "lawful_not_joined": 0,
+        "lawful_not_consumed": 0,
+        "lawful_quarantined": 0,
+        "identity_present": 0,
+        "card_rate_consumed": 0,
+        "availability_consumed": 0,
+        "evidence_only": 0,
+        "denominator_missing": False,
+        "_summary_claim": None,
         "unique_consumed_values": None,
         "constant": False,
         "_units": set(),
@@ -400,18 +554,72 @@ def _new_field(field, denominator):
     }
 
 
+def _lawful_reason(reason):
+    text = str(reason or "").strip().lower()
+    return bool(text) and any(word in text
+                              for word in _LAWFUL_REASON_WORDS)
+
+
+def _reason_count(record, *keys):
+    for key in keys:
+        if record.get(key) is not None:
+            return _count(record[key])
+    return None
+
+
 def build_aimode_consumption_census(records=None, verdicts=None,
                                     events=None, slips=None,
                                     summary=None):
     """Build the per-field consumption census.
 
-    Denominators come from the records when they carry them, else
-    from the verdict and event rows: fixtures for fixture fields,
-    teams for team fields. A stage count is never raised to match
-    a later stage. If answered is positive and consumed is zero,
-    that is a funnel alarm, not a data gap.
+    One per-unit record stream is the census. Summary counts are
+    claims reconciled to that stream when records exist for the
+    field, and aggregate evidence only when they do not.
+    Denominators are explicit in records or summary, or the count
+    of per-unit records. They are never invented from verdicts,
+    events or unique team names. Joined means landed in the
+    analysis bucket. Consumed means a reader stamp or a matching
+    reader value proved use. Every accepted unit that does not
+    join, and every joined unit that does not consume, needs a
+    named lawful reason or it is a defect count and an alarm.
     """
-    rows = _records_from_input(records) + _summary_records(summary)
+    explicit_summary, claims = _summary_parts(summary)
+    unit_rows = _records_from_input(records) + explicit_summary
+    # Deduplicate the one stream by field, event and unit. The
+    # same record passed through slips and summary counts once.
+    deduped = {}
+    anonymous = []
+    for record in unit_rows:
+        field = _field_name(record.get("field")
+                            or record.get("name"))
+        unit = _unit_id(record, field)
+        event_id = _event_id(record)
+        if unit or event_id:
+            key = (field, event_id, unit)
+            old = deduped.get(key)
+            if old is None:
+                deduped[key] = record
+            else:
+                merged = dict(old)
+                for name, value in record.items():
+                    if merged.get(name) is None and value is not None:
+                        merged[name] = value
+                deduped[key] = merged
+        else:
+            anonymous.append(record)
+    unit_rows = list(deduped.values()) + anonymous
+    fields_with_units = {
+        _field_name(r.get("field") or r.get("name"))
+        for r in unit_rows}
+    rows = list(unit_rows)
+    claim_by_field = {}
+    for claim in claims:
+        field = _field_name(claim.get("field"))
+        if field in fields_with_units:
+            claim_by_field[field] = claim
+        else:
+            rows.append(claim)
+
     verdict_rows = _verdict_rows(verdicts)
     event_rows = _event_rows(events)
     verdict_by_id = {_event_id(v): v for v in verdict_rows
@@ -420,13 +628,6 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                    if _event_id(e)}
     slip_ids = _slip_event_ids(slips)
     fixture_total = len(verdict_rows) or len(event_rows)
-    team_total = 0
-    teams = set()
-    for row in verdict_rows + event_rows:
-        for side in ("home", "away"):
-            if row.get(side):
-                teams.add(str(row[side]))
-    team_total = len(teams) or (fixture_total * 2)
 
     fields = {}
     for record in rows:
@@ -435,9 +636,11 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         denominator = _denominator(record, field)
         key = (field, denominator)
         rec = fields.setdefault(key, _new_field(field, denominator))
+        if field in claim_by_field:
+            rec["_summary_claim"] = claim_by_field[field]
         unit = _unit_id(record, field)
-        if unit:
-            rec["_units"].add(unit)
+        if unit and not record.get("_summary_count"):
+            rec["_units"].add((str(_event_id(record) or ""), unit))
         if record.get("denominator") is not None:
             rec["denominator"] = max(rec["denominator"],
                                      _count(record["denominator"]))
@@ -460,15 +663,67 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             record.get("consumed_verdict"))
         rec["consumed_arbiter"] += _count(
             record.get("consumed_arbiter"))
+        for name in ("identity_present", "card_rate_consumed",
+                     "availability_consumed", "evidence_only"):
+            rec[name] += _count(record.get(name))
         if record.get("still_missing") is not None:
             rec["still_missing"] += _count(record["still_missing"])
+        # Lawful reasons, counted once per stopped unit.
+        not_joined_reason = (
+            record.get("lawful_not_joined_reason")
+            or record.get("not_joined_reason"))
+        not_joined_count = _reason_count(
+            record, "lawful_not_joined_count",
+            "not_joined_count")
+        if not_joined_reason and _lawful_reason(not_joined_reason):
+            count = not_joined_count
+            if count is None:
+                count = max(0, _count(record.get("accepted"))
+                            - _count(record.get("joined_bucket")))
+            rec["lawful_not_joined"] += count
+            rec["still_missing_reasons"][str(not_joined_reason)] = \
+                rec["still_missing_reasons"].get(
+                    str(not_joined_reason), 0) + count
+        not_consumed_reason = (
+            record.get("lawful_not_consumed_reason")
+            or record.get("not_consumed_reason")
+            or record.get("evidence_only_reason"))
+        not_consumed_count = _reason_count(
+            record, "lawful_not_consumed_count",
+            "not_consumed_count", "evidence_only_count")
+        if not_consumed_reason and _lawful_reason(
+                not_consumed_reason):
+            count = not_consumed_count
+            if count is None:
+                count = max(0, _count(record.get("joined_bucket"))
+                            - _count(record.get("consumed")))
+            rec["lawful_not_consumed"] += count
+            if "evidence_only" in str(not_consumed_reason):
+                rec["evidence_only"] += count
+            rec["still_missing_reasons"][str(not_consumed_reason)] = \
+                rec["still_missing_reasons"].get(
+                    str(not_consumed_reason), 0) + count
+        quarantine_count = _reason_count(
+            record, "lawful_quarantined_count",
+            "quarantined_count")
         reason = record.get("still_missing_reason") \
             or record.get("missing_reason")
-        if reason:
+        if quarantine_count is not None:
+            rec["lawful_quarantined"] += quarantine_count
+        elif reason and _lawful_reason(reason) and \
+                _count(record.get("answered")) > \
+                _count(record.get("accepted")):
+            rec["lawful_quarantined"] += max(
+                0, _count(record.get("answered"))
+                - _count(record.get("accepted")))
+        if reason and reason not in (
+                not_joined_reason, not_consumed_reason):
             reason = str(reason).strip()
+            count = _reason_count(record, "still_missing_reason_count")
+            if count is None:
+                count = _count(record.get("still_missing")) or 1
             rec["still_missing_reasons"][reason] = \
-                rec["still_missing_reasons"].get(reason, 0) + max(
-                    1, _count(record.get("still_missing")))
+                rec["still_missing_reasons"].get(reason, 0) + count
         if _present(record.get("value")) and (
                 record.get("consumed") or record.get(
                     "consumed_verdict") or record.get(
@@ -481,9 +736,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 "provenance": record["provenance"],
             })
 
-        # Join and consumption proof from the board artefacts.
-        # Only for accepted units, and only on a matching value or
-        # an explicit stamp. Attachment alone proves nothing.
+        # Join and consumption proof from board artefacts. Joined
+        # needs a matching bucket value. Consumed needs an
+        # explicit reader stamp or a matching reader value.
+        # Attachment and identity presence prove neither.
         event_id = _event_id(record)
         accepted = _count(record.get("accepted")) > 0
         if not accepted or not event_id:
@@ -509,6 +765,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 rec["consumed"] += 1
                 rec["consumed_verdict"] += 1
                 consumed_here = True
+                if field == "referee":
+                    rec["card_rate_consumed"] += 1
+                if field == "injuries":
+                    rec["availability_consumed"] += 1
                 if _present(verdict_value):
                     rec["_values"].append(verdict_value)
         if consumed_here and record.get("affected_selection") is None \
@@ -520,20 +780,21 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     warnings = []
     out_fields = []
     for (field, denominator), rec in sorted(fields.items()):
-        if not rec["denominator"]:
-            if rec["_units"]:
-                rec["denominator"] = len(rec["_units"])
-            elif denominator == "teams":
-                rec["denominator"] = team_total
-            elif denominator == "sides":
-                rec["denominator"] = fixture_total * 2
-            else:
-                rec["denominator"] = fixture_total
+        claim = rec.pop("_summary_claim")
+        units = rec.pop("_units")
+        if claim is not None and claim.get("denominator") is not None:
+            rec["denominator"] = max(
+                rec["denominator"], _count(claim["denominator"]))
+        if not rec["denominator"] and units:
+            rec["denominator"] = len(units)
+        claimed = any(rec[stage] for stage in STAGES) or \
+            rec["gap_before"]
+        rec["denominator_missing"] = bool(
+            claimed and not rec["denominator"])
         if not rec["still_missing"] and rec["gap_before"]:
             rec["still_missing"] = max(
                 0, rec["gap_before"] - rec["accepted"])
         values = rec.pop("_values")
-        rec.pop("_units")
         provenance = rec.pop("_provenance")
         if values:
             unique = {json.dumps(v, sort_keys=True, default=str)
@@ -542,8 +803,56 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             rec["constant"] = len(values) > 1 and len(unique) == 1
         rec["provenance"] = provenance
         label = rec["label"]
+
+        answered_not_accepted = max(
+            0, rec["answered"] - rec["accepted"]
+            - rec["lawful_quarantined"])
+        accepted_not_joined = max(
+            0, rec["accepted"] - rec["joined_bucket"]
+            - rec["lawful_not_joined"])
+        joined_not_consumed = max(
+            0, rec["joined_bucket"] - rec["consumed"]
+            - rec["lawful_not_consumed"])
+        rec["lawful_missing"] = (
+            rec["lawful_quarantined"] + rec["lawful_not_joined"]
+            + rec["lawful_not_consumed"])
+        rec["defect_missing"] = (
+            answered_not_accepted + accepted_not_joined
+            + joined_not_consumed)
+
+        if claim is not None:
+            mismatches = []
+            for stage in ("queried", "answered", "parsed",
+                          "accepted", "joined_bucket", "consumed"):
+                claimed_value = claim.get(stage)
+                if claimed_value is None:
+                    continue
+                if _count(claimed_value) != rec[stage]:
+                    mismatches.append(
+                        "%s summary %d against records %d"
+                        % (stage, _count(claimed_value), rec[stage]))
+            if mismatches:
+                alarms.append({
+                    "code": "aimode_summary_records_mismatch",
+                    "field": field,
+                    "message": (
+                        "%s: summary counts do not reconcile to "
+                        "the per-unit record stream (%s). The "
+                        "record subset cannot hide collector "
+                        "work." % (label, "; ".join(mismatches))),
+                })
+        if rec["denominator_missing"]:
+            alarms.append({
+                "code": "aimode_denominator_missing",
+                "field": field,
+                "message": (
+                    "%s: counts are claimed with no explicit "
+                    "denominator in %s. The census does not "
+                    "invent one from verdicts, events or unique "
+                    "team names." % (label, denominator)),
+            })
         if rec["answered"] > 0 and rec["accepted"] > 0 and \
-                rec["consumed"] == 0:
+                rec["consumed"] == 0 and rec["defect_missing"]:
             alarms.append({
                 "code": "aimode_answered_not_consumed",
                 "field": field,
@@ -554,23 +863,52 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                     "Arbiter." % (label, rec["answered"],
                                   rec["accepted"])),
             })
-        elif rec["accepted"] > 0 and rec["joined_bucket"] == 0:
+        elif accepted_not_joined:
             alarms.append({
-                "code": "aimode_accepted_not_joined",
+                "code": "aimode_accepted_not_joined_defect"
+                if rec["joined_bucket"] else
+                "aimode_accepted_not_joined",
                 "field": field,
                 "message": (
                     "%s: %d accepted value(s) never joined the "
-                    "analysis bucket, so analysis could not "
-                    "consume them." % (label, rec["accepted"])),
+                    "analysis bucket with no named lawful reason, "
+                    "so analysis could not consume them. Accepted "
+                    "%d, joined %d, lawful missing %d, defect "
+                    "missing %d." % (
+                        label, accepted_not_joined, rec["accepted"],
+                        rec["joined_bucket"],
+                        rec["lawful_not_joined"],
+                        accepted_not_joined)),
             })
-        elif rec["joined_bucket"] > 0 and rec["consumed"] == 0:
+        elif joined_not_consumed:
             alarms.append({
-                "code": "aimode_joined_not_consumed",
+                "code": "aimode_joined_not_consumed_defect"
+                if rec["consumed"] else
+                "aimode_joined_not_consumed",
                 "field": field,
                 "message": (
-                    "%s: %d value(s) joined the bucket and "
-                    "analysis consumed 0." % (
-                        label, rec["joined_bucket"])),
+                    "%s: %d joined value(s) were not consumed by "
+                    "a reader with no named lawful reason. Joined "
+                    "%d, consumed %d, lawful missing %d, defect "
+                    "missing %d." % (
+                        label, joined_not_consumed,
+                        rec["joined_bucket"], rec["consumed"],
+                        rec["lawful_not_consumed"],
+                        joined_not_consumed)),
+            })
+        if answered_not_accepted:
+            alarms.append({
+                "code": "aimode_answered_not_accepted_defect",
+                "field": field,
+                "message": (
+                    "%s: %d answered value(s) were not accepted "
+                    "with no named lawful quarantine reason. "
+                    "Answered %d, accepted %d, lawful quarantined "
+                    "%d, defect missing %d." % (
+                        label, answered_not_accepted,
+                        rec["answered"], rec["accepted"],
+                        rec["lawful_quarantined"],
+                        answered_not_accepted)),
             })
         if rec["constant"]:
             alarms.append({
@@ -601,7 +939,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         "warnings": warnings,
         "passed": not alarms,
         "fixtures": fixture_total,
-        "teams": team_total,
+        "teams": sum(f["denominator"] for f in out_fields
+                     if f["denominator_type"] == "teams"),
     }
 
 
@@ -616,14 +955,16 @@ def _field_line(rec):
         "%s: gap before %d of %d %s, queried %d, answered %d, "
         "parsed %d, accepted %d, joined bucket %d, consumed by "
         "analysis %d (verdict %d, Arbiter %d), affected "
-        "selections %d, still missing %d.%s"
+        "selections %d, still missing %d, lawful missing %d, "
+        "defect missing %d.%s"
         % (rec["label"], rec["gap_before"], rec["denominator"],
            rec["denominator_type"], rec["queried"],
            rec["answered"], rec["parsed"], rec["accepted"],
            rec["joined_bucket"], rec["consumed"],
            rec["consumed_verdict"], rec["consumed_arbiter"],
            rec["affected_selections"], rec["still_missing"],
-           reason_text))
+           rec.get("lawful_missing", 0),
+           rec.get("defect_missing", 0), reason_text))
 
 
 def format_aimode_consumption_census(census):

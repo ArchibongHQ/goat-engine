@@ -3494,7 +3494,17 @@ def main():
             summary=_aimode_summary)
         _aimode_lines = _acc.format_aimode_consumption_census(
             _aimode_census)
-        if _aimode_census["alarms"]:
+        if _aimode_err:
+            set_("funnel-aimode-consumption", "FAIL",
+                 "google_ai_mode.json exists but cannot be read, "
+                 "so AI Mode consumption is unproven: %s"
+                 % _aimode_err)
+        elif _aimode_summary and not _aimode_census["fields"]:
+            set_("funnel-aimode-consumption", "FAIL",
+                 "google_ai_mode.json exists but carries no "
+                 "census fields, so AI Mode consumption is "
+                 "unproven")
+        elif _aimode_census["alarms"]:
             set_("funnel-aimode-consumption", "FAIL",
                  "; ".join(_aimode_lines))
         elif _aimode_census["fields"]:

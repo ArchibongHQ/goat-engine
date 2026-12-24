@@ -1129,6 +1129,16 @@ def release_gate(board, cfg=None):
         slips=board.get("slips"),
         summary=board.get("google_ai_mode")
         or board.get("aimode_summary"))
+    if board.get("aimode_summary_error"):
+        checks["aimode_consumption_census"].append(
+            "aimode_summary_unreadable: "
+            + str(board["aimode_summary_error"]))
+    if (board.get("google_ai_mode") or board.get("aimode_summary")) \
+            and not aimode_census["fields"]:
+        checks["aimode_consumption_census"].append(
+            "aimode_summary_without_census_fields: backfill "
+            "summary exists but the census has no fields, so "
+            "consumption is unproven")
     for entry in aimode_census["alarms"]:
         checks["aimode_consumption_census"].append(
             entry["code"] + ": " + entry["message"])
