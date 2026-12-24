@@ -321,6 +321,7 @@
     "xg_fetcher_cli.py",
     "xg_prep.py",
     "oracle_audit.py",
+    "oracle_views.py",
     "settlement_slot.py",
     "all_markets_audit.py",
     "market_pricing_arms.py",
