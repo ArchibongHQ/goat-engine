@@ -42,7 +42,14 @@ def _gate_clean(market, specifier, outcome, odds, conf=None):
             "raw_edge": round(conf - 100.0 / odds, 2),
             "ev_value": round(conf * odds - 100.0, 1),
             "lb_ev": 0.05, "odds_age_hours": 1.0,
-            "arbiter": {"mode": "live", "source": "arbiter_final"},
+            # Test-change-reason: 24 Dec 2026 release identity
+            # invariant compares each selection with its signed
+            # Arbiter final, so the gate-clean stamp carries the
+            # final_pick shape the producer writes.
+            "arbiter": {"mode": "live", "source": "arbiter_final",
+                        "final_pick": {"market": market,
+                                       "specifier": specifier,
+                                       "outcome": outcome}},
             "goal_verifier": {"action": "KEEP",
                 "evidence_audit": {"verdict": "SUPPORTED",
                     "audited_market": market,
@@ -323,6 +330,12 @@ class TestUseExistingSlips(unittest.TestCase):
                 "story_disagrees": False,
                 **_gate_clean("Over/Under", "", "Over 1.5", 1.62,
                               conf=67),
+                # Test-change-reason: an Arbiter no bet carries no
+                # signed final. The priced fields above exist only
+                # so release reconciliation can match the gated
+                # Overnight leg to this card.
+                "arbiter": {"mode": "live", "source": "arbiter_final",
+                            "final_pick": None},
                 "rationale": "Data void: nothing here can be priced, so no bet.",
                 "no_bet_reason": "Data void."}
 
