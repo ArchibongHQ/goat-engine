@@ -101,6 +101,7 @@
     "no_shadow_ledger.json",
     "accel_shadow.py",
     "accel_budget.py",
+    "aimode_backfill_schedule.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
     "early_story_shadow.py",
