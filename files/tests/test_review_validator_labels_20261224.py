@@ -48,7 +48,7 @@ class ValidatorFacts(unittest.TestCase):
             (record(team=None), "wrong_team"),
             (record(season=None), "season_missing"),
             (record(competition=None), "competition_missing"),
-            (record(as_of=None, fetched_at=DATE), "as_of_missing"),
+            (record(as_of=None), "as_of_missing"),
             (record(source_urls=[
                 "https://footystats.org/clubs/fc-masr"]),
              "source_identity_mismatch"),
@@ -57,6 +57,18 @@ class ValidatorFacts(unittest.TestCase):
             payload, why = self.validate(row)
             self.assertIsNone(payload, row)
             self.assertIn(reason, why)
+
+    def test_retrieval_dated_current_season_evidence_accepted(self):
+        # Peter directive 24 Dec 2026: use the data. Evidence
+        # retrieved on a named day from a current-season club page
+        # is as of that day, and unstated season means the expected
+        # current season. A stated prior season still quarantines
+        # in the next test.
+        payload, why = self.validate(record(
+            season=None, as_of=None, fetched_at=DATE))
+        self.assertIsNotNone(payload, why)
+        self.assertEqual(payload["season"], "2026/27")
+        self.assertEqual(payload["as_of"], DATE)
 
     def test_prior_season_and_stale_asof_quarantine(self):
         payload, why = self.validate(record(season="2025/26"))

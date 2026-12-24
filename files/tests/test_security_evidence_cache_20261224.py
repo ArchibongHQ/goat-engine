@@ -54,10 +54,17 @@ class EvidenceSecurityTest(unittest.TestCase):
   self.assertEqual(entry["query_hash"],hashlib.sha256(query.encode()).hexdigest())
   self.assertEqual(entry["answer_hash"],canon(rec)); self.assertTrue(entry["file_sha256"])
  def test_wrong_competition_season_or_missing_season_quarantine(self):
-  for rec in (xg(competition="Other League"),xg(season="2025/26"),xg(season=None,competition="Test League")):
-   if rec.get("season") is None: rec.pop("season")
+  # Wrong competition and stated prior season quarantine. Season
+  # unstated in evidence answered today is the expected current
+  # season under the 24 Dec 2026 use-the-data directive, so that
+  # record lands; a dateless missing-season record quarantines in
+  # the validator-labels tests.
+  for rec in (xg(competition="Other League"),xg(season="2025/26")):
    out,applied,_=self.run_ingest(self.payload(xg=[rec]))
    self.assertNotIn("home",applied["events"][0].get("xg") or {},rec)
+  rec=xg(season=None,competition="Test League"); rec.pop("season")
+  out,applied,_=self.run_ingest(self.payload(xg=[rec]))
+  self.assertEqual(applied["events"][0]["xg"]["home"]["season"],"2026/27")
  def test_generic_root_and_bad_sibling_url_reject(self):
   base={"team":"Alpha FC","competition":"Test League","season":"2026/27","matches":12,"xg_for":1.6,"xg_against":1.0,"as_of":DATE}
   for urls in (["https://footystats.org/"],["https://footystats.org/clubs/alpha-1","https://user:pass@footystats.org/clubs/alpha-1"],["https://footystats.org/clubs/alpha-1","https://evil.example/clubs/alpha"]):

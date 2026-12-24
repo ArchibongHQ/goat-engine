@@ -72,6 +72,34 @@ class EvidenceGateTest(unittest.TestCase):
                 out["records"], applied["events"])
             return out, applied, records
 
+    def test_wat_range_and_cache_envelope_evidence_consumed(self):
+        # Cloud batches stamp a West Africa Time range and cache
+        # files carry the stamp per record. Neither shape may
+        # quarantine the whole file as stale. League naming variant
+        # plus season in the scope text, with no stated as-of, is
+        # current-season data retrieved on the answered day.
+        payload = {"answered_wat": DATE + " 13:38-13:40", "fixtures": [{
+            "fixture": "Alpha FC vs Beta FC",
+            "xg": [{"team": "Alpha FC", "xgf": 1.6, "xga": 1.0,
+                    "n": 12, "competition": "Test Premier League 2026/27",
+                    "source_urls": [
+                        "https://footystats.org/clubs/alpha-1"]}]}]}
+        out, applied, records = self.ingest(payload)
+        xg = [r for r in records if r["field"] == "expected_goals"]
+        self.assertEqual(xg[0]["accepted"], 1, records)
+        self.assertEqual(
+            applied["events"][0]["xg"]["home"]["xgf"], 1.6)
+        cache = {"alpha fc|premier league": {
+            "record": {"team": "Alpha FC", "xgf": 1.6, "xga": 1.0,
+                       "n": 12, "competition": "Test Premier League",
+                       "season": None,
+                       "source_urls": [
+                           "https://footystats.org/clubs/alpha-1"]},
+            "fetched_at": DATE + "T13:39:00+01:00"}}
+        out, applied, records = self.ingest(cache)
+        xg = [r for r in records if r["field"] == "expected_goals"]
+        self.assertEqual(xg[0]["accepted"], 1, records)
+
     def test_valid_xg_consumed_generic_and_identity_quarantined(self):
         payload = {"answered_wat": DATE, "fixtures": [{
             "fixture": "Alpha FC vs Beta FC",

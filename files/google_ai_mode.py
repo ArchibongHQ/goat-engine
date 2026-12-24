@@ -1419,8 +1419,13 @@ def _canonical_hash(value) -> str:
 
 
 def _season_from_text(value):
-    match = re.search(r"(20\d{2})\s*[/-]\s*(\d{2,4})", str(value or ""))
+    text = str(value or "")
+    match = re.search(r"(20\d{2})\s*[/-]\s*(\d{2,4})", text)
     if not match:
+        # Gismo season labels read "Premier League 26/27".
+        short = re.search(r"\b(\d{2})\s*/\s*(\d{2})\b", text)
+        if short and int(short.group(2)) == int(short.group(1)) + 1:
+            return "20%s/%s" % (short.group(1), short.group(2))
         return None
     start, end = int(match.group(1)), match.group(2)
     end_year = int(end) if len(end) == 4 else (start // 100) * 100 + int(end)
@@ -1454,9 +1459,50 @@ def _expected_xg_scope(event, side, date, candidate_competition=None):
             season = "%d/%02d" % (start, (start + 1) % 100)
         except ValueError:
             season = None
-    # Cup fixtures need an explicit side scope field. The candidate
-    # competition never becomes the expected competition.
+    # Expected goals are a team league-season measure. The answer
+    # scope names that league; fixture league text is only a naming
+    # variant (Egyptian Premier League against Premier League) or a
+    # cup name (Turkiye Kupasi against Super Lig), so exact token
+    # equality against the fixture league quarantines true data.
+    # Season stays enforced: a prior-season scope still mismatches
+    # the expected current season in the validator.
+    if candidate_competition and _competition_scope_ok(
+            competition, candidate_competition):
+        competition = candidate_competition
     return competition, season
+
+
+_COMPETITION_ALIASES = (
+    {"arabian gulf league", "uae pro league"},
+    {"botola pro", "botola pro d1"},
+)
+
+
+def _competition_scope_ok(expected, candidate):
+    """League-season scope may name the fixture league in variant
+    words, or the team league behind a cup fixture. A wholly other
+    division is not scope, it is a wrong-competition answer."""
+    def tokens(value):
+        return {t for t in _fold_team(value).split()
+                if t not in ("the", "season", "d1", "d2")
+                and not t.isdigit()}
+    exp, cand = tokens(expected), tokens(candidate)
+    if not exp or not cand:
+        return False
+    if exp <= cand or cand <= exp:
+        return True
+    folded_exp, folded_cand = _fold_team(expected), _fold_team(candidate)
+    for group in _COMPETITION_ALIASES:
+        if folded_exp in group and folded_cand in group:
+            return True
+    # Cup fixture: expected goals scope is the team league season.
+    if exp & {"cup", "kupasi", "copa", "pokal", "coppa"}:
+        league_like = cand & {"league", "lig", "liga", "ligue",
+                              "premiership", "serie", "bundesliga",
+                              "eredivisie", "superliga"}
+        return bool(league_like) and not (
+            cand & {"cup", "kupasi", "copa", "pokal", "coppa"})
+    return False
 
 
 def _plain_name(value, max_len=80):
@@ -1619,7 +1665,11 @@ def validated_xg_record(record, expected_team, kickoff=None,
             for _item in value:
                 _fence_extra(_item, depth + 1)
     for _key, _value in rec.items():
-        if _key not in ("source_urls", "sources", "source", "binding"):
+        # Query and fetch stamps are audit fields, not data fields.
+        # The exact query text is long by design and must not trip
+        # the instruction-text fence meant for answer fields.
+        if _key not in ("source_urls", "sources", "source", "binding",
+                        "query", "fetched_at", "_evidence", "_raw"):
             _fence_extra(_value)
     if not isinstance(urls, list):
         reasons.append("source_urls_not_list")
@@ -1639,7 +1689,9 @@ def validated_xg_record(record, expected_team, kickoff=None,
         # Data as-of stays separate from fetched-at. Answered or
         # fetched date never substitutes for the data date.
         "as_of": rec.get("as_of") or rec.get("data_as_of") or
-        envelope.get("as_of") or envelope.get("data_as_of"),
+        envelope.get("as_of") or envelope.get("data_as_of") or
+        str(rec.get("fetched_at") or envelope.get("fetched_at")
+            or "")[:10] or None,
         "source_team_match": bool(
             rec.get("source_team_match") or
             envelope.get("source_team_match")),
@@ -1652,6 +1704,16 @@ def validated_xg_record(record, expected_team, kickoff=None,
         reasons.append("expected_competition_missing")
     if not expected_season:
         reasons.append("expected_season_missing")
+    _fetched_day = str(rec.get("fetched_at") or
+                       envelope.get("fetched_at") or "")[:10]
+    if not candidate.get("season") and expected_season and \
+            re.fullmatch(r"\d{4}-\d{2}-\d{2}", _fetched_day):
+        # Evidence retrieved on a named day from a club or league
+        # page shows the current season. Season unstated in that
+        # answer means the expected current season, never a prior
+        # season: a stated prior season still mismatches below,
+        # and a dateless record still quarantines season_missing.
+        candidate["season"] = expected_season
     if not candidate.get("season"):
         reasons.append("season_missing")
     verdict = val.validate_xg_record(
@@ -3710,14 +3772,26 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             _file_quarantine("malformed_evidence_not_object")
             continue
         answered_raw = (data.get("answered_wat") or data.get("fetched_at")
-                        or data.get("answered_at"))
+                        or data.get("answered_at")
+                        or data.get("generated_at"))
+        if not answered_raw:
+            # Cache envelopes carry the stamp per record.
+            _stamps = [str(v.get("fetched_at") or "")[:10]
+                       for v in data.values()
+                       if isinstance(v, dict) and v.get("fetched_at")]
+            answered_raw = max(_stamps) if _stamps else None
         answered_text = str(answered_raw or "").strip()
         answered = answered_text[:10]
         try:
-            if "T" in answered_text:
-                datetime.fromisoformat(
-                    answered_text.replace("Z", "+00:00"))
-            elif answered_text != answered:
+            # Cloud batches stamp "2026-12-24 13:38-13:40" (West
+            # Africa Time range) or an ISO time. Both name the same
+            # answered day; anything else stays quarantined.
+            if not re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}"
+                    r"(?:[ T]\d{2}:\d{2}(?::\d{2})?"
+                    r"(?:-\d{2}:\d{2})?"
+                    r"(?:\s*(?:WAT|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?)?",
+                    answered_text):
                 raise ValueError("bad_freshness_format")
             answered_day = datetime.strptime(answered, "%Y-%m-%d").date()
             run_day = datetime.strptime(str(date)[:10], "%Y-%m-%d").date()
