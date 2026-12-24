@@ -5106,6 +5106,87 @@ def _slips_envelope_flags(verdicts_data, now=None):
     return flags
 
 
+
+def _strict_run_json(name):
+    """Read one run artefact strictly.
+
+    Returns (value, error, exists). A corrupt artefact is an
+    error, never an absent one.
+    """
+    path = os.path.join(BASE, name)
+    if not os.path.exists(path):
+        return None, None, False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh), None, True
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
+        return None, "%s exists but cannot be read (%s)" % (
+            name, type(exc).__name__), True
+
+
+def _aimode_gate_inputs(verdicts_sorted, slips):
+    """AI Mode census inputs for the release gate, fail closed.
+
+    The gate judges the same summary, backfilled events and
+    per-unit records the board claims. A backfill artefact or
+    stamp with no readable summary, and a summary with no census
+    fields, are gate failures. A legacy board with no backfill
+    artefact or stamp claims no consumption and is not failed
+    for absence alone.
+    """
+    summary, summary_error, summary_exists = _strict_run_json(
+        "google_ai_mode.json")
+    events, events_error, events_exists = _strict_run_json(
+        "events_backfilled.json")
+    if not events_exists:
+        events, events_error, events_exists = _strict_run_json(
+            "events.json")
+    if isinstance(events, dict):
+        events = events.get("events") or events.get("fixtures") or []
+    if events is not None and not isinstance(events, list):
+        events_error = "backfilled events artefact is not a list"
+        events = []
+    records = None
+    if isinstance(slips, dict):
+        records = slips.get("aimode_consumption_records")
+    if records is None and isinstance(summary, dict):
+        records = summary.get("consumption_records")
+    stamped = bool(records)
+    for row in list(verdicts_sorted or []) + list(events or []):
+        if isinstance(row, dict) and row.get("backfill_fields"):
+            stamped = True
+            break
+    claimed = bool(summary_exists or stamped or (
+        events_exists and os.path.exists(
+            os.path.join(BASE, "events_backfilled.json"))))
+    errors = [e for e in (summary_error, events_error) if e]
+    if claimed and not summary_exists:
+        errors.append(
+            "backfill artefacts or stamps claim AI Mode ran but "
+            "google_ai_mode.json is absent, so consumption "
+            "cannot be proved")
+    if summary_exists and not summary_error:
+        if not isinstance(summary, dict):
+            errors.append("google_ai_mode.json is not an object")
+            summary = None
+        elif claimed and not any(
+                summary.get(key) for key in (
+                    "consumption_records", "records", "census",
+                    "xg", "stats", "shared", "consumed")):
+            errors.append(
+                "google_ai_mode.json claims backfill ran but "
+                "carries no census fields or consumption records")
+    inputs = {
+        "events": events or [],
+        "aimode_consumption_records": records,
+        "google_ai_mode": summary,
+        "aimode_summary": summary,
+    }
+    if errors:
+        inputs["aimode_summary_error"] = "; ".join(errors)
+    return inputs
+
+
 def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
@@ -5127,6 +5208,7 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
                 _card, _booking_time)
     _board = {"cards": verdicts_sorted, "slips": slips,
               "booking_time": _booking_time}
+    _board.update(_aimode_gate_inputs(verdicts_sorted, slips))
     if arbiter_promoted is not None:
         # The envelope flag from verdicts.json. Absent means the
         # producer stage never promoted this board, and the gate

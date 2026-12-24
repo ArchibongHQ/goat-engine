@@ -2673,37 +2673,257 @@ def _profile_record(event, profile, fixture):
             "still_missing_reason": "; ".join(reasons)}
 
 
-def stamp_consumption_records(records, applied_events):
-    """Stamp joined and consumed from fields that actually landed.
+def stamp_consumption_records(records, applied_events,
+                              verdicts=None):
+    """Stamp joined separately from reader-proven consumed.
 
-    A record counts joined and consumed only when apply wrote the
-    field onto the event analysis reads (backfill_fields). Accepted
-    but not landed stays visible for the census alarm.
+    Landed on the event analysis reads is joined, never consumed
+    by itself. Consumed needs a verdict reader stamp for the
+    field, or a proven reader input: referee cards sample at
+    least ten with a cards lambda stamp, injuries proven missing
+    usual starters or availability stamp. Referee identity and
+    injuries evidence stay visible as identity present and
+    evidence only, with a named lawful reason. None reported is
+    never confirmed zero.
     """
     by_id = {str(e.get("eventId") or ""): e
              for e in applied_events or [] if isinstance(e, dict)}
+    verdict_rows = verdicts
+    if isinstance(verdict_rows, dict):
+        verdict_rows = verdict_rows.get("verdicts") or []
+    verdict_by_id = {
+        str(v.get("eventId") or v.get("event_id") or ""): v
+        for v in verdict_rows or [] if isinstance(v, dict)}
     field_map = {"expected_goals": "xg", "referee": "referee",
                  "injuries": "injuries",
                  "recent_results": "stats", "corners": "corners"}
+
+    def reader_stamp(verdict, field):
+        if not isinstance(verdict, dict):
+            return False
+        for key in ("consumed_fields", "data_consumption",
+                    "consumption"):
+            stamp = verdict.get(key)
+            if isinstance(stamp, dict) and stamp.get(field):
+                return True
+            if isinstance(stamp, (list, tuple, set)) and \
+                    field in stamp:
+                return True
+        arbiter = verdict.get("arbiter") or {}
+        if isinstance(arbiter, dict):
+            for key in ("consumed_fields", "evidence_fields",
+                        "data_consumption"):
+                stamp = arbiter.get(key)
+                if isinstance(stamp, dict) and stamp.get(field):
+                    return True
+                if isinstance(stamp, (list, tuple, set)) and \
+                        field in stamp:
+                    return True
+        return False
+
     for record in records or []:
         if not record.get("accepted"):
             continue
-        event = by_id.get(str(record.get("eventId") or ""))
-        landed = bool(event and field_map.get(record.get("field"))
+        event_id = str(record.get("eventId") or "")
+        event = by_id.get(event_id)
+        verdict = verdict_by_id.get(event_id)
+        field = record.get("field")
+        landed = bool(event and field_map.get(field)
                       in (event.get("backfill_fields") or []))
-        if record.get("field") == "expected_goals" and event:
+        if field == "expected_goals" and event:
             xg = event.get("xg") or {}
             side = _side_for_team(event, record.get("team"))
             landed = bool(side and isinstance(xg.get(side), dict)
                           and xg[side].get("xgf") is not None)
         record["joined_bucket"] = 1 if landed else 0
-        record["consumed"] = 1 if landed else 0
-        record["consumed_verdict"] = 1 if landed else 0
+        consumed = bool(landed and reader_stamp(verdict, field))
+        record["consumed"] = 1 if consumed else 0
+        record["consumed_verdict"] = 1 if consumed else 0
+        record.pop("lawful_not_joined_reason", None)
+        record.pop("lawful_not_joined_count", None)
+        record.pop("lawful_not_consumed_reason", None)
+        record.pop("lawful_not_consumed_count", None)
         if not landed:
             record["still_missing"] = 1
             record["still_missing_reason"] = (
                 "accepted_not_landed_on_analysis_event")
+            continue
+        record["still_missing"] = 0
+        if field == "referee":
+            referee = event.get("referee") or {}
+            name = referee.get("name") if isinstance(
+                referee, dict) else referee
+            record["identity_present"] = 1 if name else 0
+            sample = None
+            if isinstance(referee, dict):
+                sample = referee.get("cards_sample")
+                if sample is None:
+                    sample = referee.get("cards_n")
+            try:
+                sample = int(sample)
+            except (TypeError, ValueError):
+                sample = 0
+            card_consumed = bool(consumed and sample >= 10)
+            record["card_rate_consumed"] = 1 if card_consumed else 0
+            if not card_consumed:
+                record["consumed"] = 0
+                record["consumed_verdict"] = 0
+                record["lawful_not_consumed_reason"] = (
+                    "referee_identity_only_no_card_sample"
+                    if sample == 0 else
+                    "referee_card_sample_below_10")
+                record["lawful_not_consumed_count"] = 1
+        elif field == "injuries":
+            injuries = event.get("injuries") or {}
+            proven = False
+            if isinstance(injuries, dict):
+                for side in ("home", "away"):
+                    block = injuries.get(side) or {}
+                    if isinstance(block, dict) and block.get(
+                            "missing_usual_starters") is not None:
+                        proven = True
+            availability = bool(consumed and proven)
+            record["availability_consumed"] = (
+                1 if availability else 0)
+            if not availability:
+                record["consumed"] = 0
+                record["consumed_verdict"] = 0
+                status = injuries.get("status") if isinstance(
+                    injuries, dict) else None
+                record["evidence_only"] = 1
+                record["lawful_not_consumed_reason"] = (
+                    "injuries_none_reported_evidence_only_not_zero"
+                    if status == "none_reported" or
+                    record.get("value") == "none_reported" else
+                    "injuries_names_no_proven_usual_starter_share_"
+                    "evidence_only")
+                record["lawful_not_consumed_count"] = 1
+        elif not consumed:
+            # Joined reader fields still need reader proof at the
+            # verdict or Arbiter stage. No lawful reason is
+            # invented here, so the census defect alarm can fire.
+            record["still_missing_reason"] = (
+                "joined_reader_proof_missing")
     return records
+
+
+
+def collector_consumption_records(shared, stats, xg, applied_events):
+    """One per-unit record stream for collector work.
+
+    Evidence records and collector records enter the same census
+    stream, keyed by field, event, unit and side. Summary counts
+    then reconcile to records instead of hiding behind an
+    evidence subset. Joined and consumed are stamped later.
+    """
+    records = []
+    shared = shared or {}
+    remaining = set(shared.get("remaining_fixtures") or [])
+    for row in shared.get("referee") or []:
+        if not isinstance(row, dict):
+            continue
+        event_id = str(row.get("eventId") or "")
+        found = row.get("status") == "found" and row.get("referee")
+        records.append({
+            "field": "referee", "eventId": event_id,
+            "unit_id": event_id, "denominator_type": "fixtures",
+            "denominator": shared.get("gap"),
+            "gap_before": 1, "queried": 1,
+            "answered": 0 if event_id in remaining else 1,
+            "parsed": 1 if found else 0,
+            "accepted": 1 if found else 0,
+            "value": row.get("referee") if found else None,
+            "still_missing": 0 if found else 1,
+            "still_missing_reason": None if found else
+            "referee_not_publicly_announced"})
+    for row in shared.get("injuries") or []:
+        if not isinstance(row, dict):
+            continue
+        event_id = str(row.get("eventId") or "")
+        status = row.get("status")
+        accepted = status in ("found", "none_reported")
+        records.append({
+            "field": "injuries", "eventId": event_id,
+            "unit_id": event_id, "denominator_type": "fixtures",
+            "denominator": shared.get("gap"),
+            "gap_before": 1, "queried": 1,
+            "answered": 0 if event_id in remaining else 1,
+            "parsed": 1 if accepted else 0,
+            "accepted": 1 if accepted else 0,
+            "value": status if accepted else None,
+            "still_missing": 0 if accepted else 1,
+            "still_missing_reason": None if accepted else
+            "injuries_unknown_not_none_reported"})
+    stats = stats or {}
+    gap_ids = stats.get("gap_fixtures") or []
+    if isinstance(gap_ids, int):
+        gap_ids = []
+    stats_remaining = set(stats.get("remaining_fixtures") or [])
+    applied_by_id = {
+        str(e.get("eventId") or ""): e
+        for e in applied_events or [] if isinstance(e, dict)}
+    for event_id in gap_ids:
+        event_id = str(event_id)
+        event = applied_by_id.get(event_id) or {}
+        filled = "stats" in (event.get("backfill_fields") or [])
+        answered = event_id not in stats_remaining
+        records.append({
+            "field": "recent_results", "eventId": event_id,
+            "unit_id": event_id, "denominator_type": "fixtures",
+            "denominator": len(gap_ids),
+            "gap_before": 1, "queried": 1,
+            "answered": 1 if answered else 0,
+            "parsed": 1 if answered else 0,
+            "accepted": 1 if filled else 0,
+            "still_missing": 0 if filled else 1,
+            "still_missing_reason": None if filled else
+            "stats_truth_gate_or_insufficient_rows_quarantine"})
+    xg = xg or {}
+    remaining_teams = set(xg.get("remaining_teams") or [])
+    quarantined_teams = set(xg.get("quarantined") or [])
+    events = [e for e in applied_events or [] if isinstance(e, dict)]
+    denominator = len(events) * 2
+    for event in events:
+        event_id = str(event.get("eventId") or "")
+        blocks = event.get("xg") or {}
+        for side in ("home", "away"):
+            team = event.get(side) or event.get(side + "_team") or ""
+            block = blocks.get(side) if isinstance(blocks, dict) \
+                else None
+            gapfill = isinstance(block, dict) and \
+                block.get("src") == "gapfill" and \
+                block.get("xgf") is not None
+            supplied = isinstance(block, dict) and \
+                block.get("xgf") is not None and not gapfill
+            quarantined = team in quarantined_teams
+            records.append({
+                "field": "expected_goals", "eventId": event_id,
+                "unit_id": team, "team": team, "side": side,
+                "denominator_type": "teams",
+                "denominator": denominator,
+                "gap_before": 0 if supplied else 1,
+                "queried": 0 if supplied else 1,
+                "answered": 1 if gapfill or quarantined else 0,
+                "parsed": 1 if gapfill or quarantined else 0,
+                "accepted": 1 if gapfill else 0,
+                "value": block.get("xgf") if gapfill else None,
+                "still_missing": 0 if gapfill or supplied else 1,
+                "still_missing_reason": None if gapfill else
+                "supplied_value_already_present" if supplied else
+                "expected_goals_identity_quarantine"
+                if quarantined else
+                "expected_goals_not_publicly_available"})
+    return records
+
+
+def _record_stage_totals(records, field):
+    rows = [r for r in records or [] if r.get("field") == field]
+    totals = {"denominator": max(
+        [int(r.get("denominator") or 0) for r in rows] or [0])}
+    for stage in ("gap_before", "queried", "answered", "parsed",
+                  "accepted", "joined_bucket", "consumed"):
+        totals[stage] = sum(int(r.get(stage) or 0) for r in rows)
+    return totals
 
 
 def merge_backfilled_into_run(events_backfilled, run_dir) -> dict:
@@ -2921,7 +3141,10 @@ def run_backfill_stage(events, date: str, run_dir,
     census = census_fields(applied["events"], teams_present,
                            teams_total, funnel=funnel)
     consumption_records = stamp_consumption_records(
-        evidence.get("records") or [], applied["events"])
+        list(evidence.get("records") or [])
+        + collector_consumption_records(
+            shared, stats, xg, applied["events"]),
+        applied["events"])
     summary = {"date": date, "deadline_epoch": deadline,
                "consumption_records": consumption_records,
                "evidence_pending": evidence.get("pending") or [],
@@ -2932,9 +3155,15 @@ def run_backfill_stage(events, date: str, run_dir,
                    "xg_quarantined") or [],
                "shared": {k: v for k, v in shared.items()
                           if k not in ("injuries", "referee")},
-               "stats": stats,
-               "xg": {k: v for k, v in xg.items()
-                      if k not in ("table", "merged")},
+               "stats": dict(stats, census_counts=
+                             _record_stage_totals(
+                                 consumption_records,
+                                 "recent_results")),
+               "xg": dict({k: v for k, v in xg.items()
+                           if k not in ("table", "merged")},
+                          census_counts=_record_stage_totals(
+                              consumption_records,
+                              "expected_goals")),
                "consumed": applied["consumed"], "census": census}
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),

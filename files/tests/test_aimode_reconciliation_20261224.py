@@ -68,7 +68,9 @@ class EvidenceGateTest(unittest.TestCase):
         self.assertNotIn("google_ai", json.dumps(filled))
         by_field = {(r["field"], r.get("team")): r for r in records}
         self.assertEqual(
-            by_field[("expected_goals", "Alpha FC")]["consumed"], 1)
+            by_field[("expected_goals", "Alpha FC")]["joined_bucket"], 1)
+        self.assertEqual(
+            by_field[("expected_goals", "Alpha FC")]["consumed"], 0)
         beta = by_field[("expected_goals", "Beta FC")]
         self.assertEqual(beta["accepted"], 0)
         self.assertIn("generic_source_url", beta["still_missing_reason"])
@@ -76,7 +78,9 @@ class EvidenceGateTest(unittest.TestCase):
         self.assertEqual(corners["accepted"], 0)
         self.assertIn("truth_gate", corners["still_missing_reason"])
         injuries = [r for r in records if r["field"] == "injuries"][0]
-        self.assertEqual(injuries["consumed"], 1)
+        self.assertEqual(injuries["joined_bucket"], 1)
+        self.assertEqual(injuries["consumed"], 0)
+        self.assertEqual(injuries["availability_consumed"], 0)
         self.assertIsNone(filled["injuries"]["home_count"])
         self.assertIsNone(
             filled["injuries"]["home"]["missing_usual_starters"])
@@ -102,7 +106,7 @@ class EvidenceGateTest(unittest.TestCase):
             records=records, summary={"consumption_records": records,
                                       "xg": {"teams": 2, "consumed": 2}})
         self.assertEqual(result["alarms"], [])
-        self.assertEqual(len(result["fields"]), 1)
+        self.assertEqual(len(result["fields"]), 2)
 
 
 class EligibilitySchedulerTest(unittest.TestCase):
