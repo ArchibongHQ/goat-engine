@@ -371,17 +371,26 @@ class BookedLegIdentity(unittest.TestCase):
             rows, arbiter_record=record(rows), slips=slips)
         self.assertIn("booked_leg_not_eligible", codes(result))
 
-    def forged_result(self, row_over, leg_over):
+    def forged_result(self, row_over, leg_over, drop_row=()):
         # One same identity labelled Lottery leg carrying good
         # claim fields beside a board row carrying the true
         # claim fields. The row fields must win, so the leg
         # cannot overwrite a contradicting row into a pass.
         rows = [row(slip_eligible=False, **row_over)]
+        for key in drop_row:
+            del rows[0][key]
         safety = self.safety_leg(rows[0], **leg_over)
         slips = {"categories": {
             "lottery_ticket": {"legs": [safety]}}}
         return verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
+
+    def assert_lottery_confidence_fence(self, result):
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("shared Lottery admission fence", detail)
+        self.assertIn("lottery_confidence_below_50", detail)
 
     def test_lottery_forged_leg_coherence_gap_fails(self):
         result = self.forged_result(
@@ -403,6 +412,82 @@ class BookedLegIdentity(unittest.TestCase):
         detail = [f["detail"] for f in result["failures"]
                   if f["code"] == "booked_leg_not_eligible"][0]
         self.assertIn("lottery_confidence_below_50", detail)
+
+    def test_lottery_row_calibrated_only_below_fifty_fails(self):
+        # The row carries only the calibrated field at 49.9.
+        # The leg copy at seventy must not stand beside it.
+        result = self.forged_result(
+            {"confidence_calibrated": 49.9},
+            {"confidence": 70.0},
+            drop_row=("confidence",))
+        self.assert_lottery_confidence_fence(result)
+
+    def test_lottery_row_confidence_beside_low_c_hat_fails(self):
+        # Confidence and its calibrated twin are one claim.
+        # The lowest row field present is judged, so seventy
+        # beside 49.9 fails closed.
+        result = self.forged_result(
+            {"confidence": 70.0, "c_hat": 49.9},
+            {"confidence": 70.0})
+        self.assert_lottery_confidence_fence(result)
+
+    def test_lottery_row_confidence_beside_low_calibrated_fails(self):
+        result = self.forged_result(
+            {"confidence": 70.0,
+             "confidence_calibrated": 49.9},
+            {"confidence": 70.0})
+        self.assert_lottery_confidence_fence(result)
+
+    def test_lottery_row_fraction_beside_percent_fails(self):
+        # The shared convention reads a value at or below one
+        # as a fraction and a value above one as a percent.
+        # Each shape below is a true claim below fifty hiding
+        # behind scale beside a percent scale field at
+        # seventy: 0.499 is 49.9 percent, 0.70 is seventy
+        # percent beside 49.9 percent, and 0.005 is one half
+        # of one percent, never fifty percent.
+        shapes = (
+            {"confidence": 70.0, "c_hat": 0.499},
+            {"confidence": 0.70,
+             "confidence_calibrated": 49.9},
+            {"confidence": 70.0, "c_hat": 0.005},
+        )
+        for row_over in shapes:
+            with self.subTest(row_over=row_over):
+                result = self.forged_result(
+                    row_over, {"confidence": 70.0})
+                self.assert_lottery_confidence_fence(result)
+
+    def test_lottery_row_c_hat_only_below_fifty_still_fails(self):
+        result = self.forged_result(
+            {"c_hat": 49.9},
+            {"confidence": 70.0},
+            drop_row=("confidence",))
+        self.assert_lottery_confidence_fence(result)
+
+    def test_lottery_row_all_confidence_fields_above_fifty_passes(self):
+        # Every row confidence field present sits at or above
+        # fifty, on mixed scales, beside a lawful leg. The
+        # fraction field reads as sixty eight percent beside
+        # seventy and sixty six percent, so the leg passes.
+        result = self.forged_result(
+            {"confidence": 70.0, "c_hat": 0.68,
+             "confidence_calibrated": 66.0,
+             "implied_prob": 65.0, "lb_ev": -0.10},
+            {"confidence": 70.0})
+        self.assertNotIn("booked_leg_not_eligible",
+                         codes(result))
+
+    def test_lottery_row_calibrated_only_above_fifty_passes(self):
+        # The row carries only the calibrated field, at
+        # seventy. That one field is the claim and it clears
+        # the fence beside a lawful leg.
+        result = self.forged_result(
+            {"confidence_calibrated": 70.0},
+            {"confidence": 70.0},
+            drop_row=("confidence",))
+        self.assertNotIn("booked_leg_not_eligible",
+                         codes(result))
 
     def test_lottery_forged_leg_lower_bound_fails(self):
         result = self.forged_result(

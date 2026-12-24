@@ -111,6 +111,37 @@ _ROW_CLAIM_KEYS = (
     "lb_basis", "lb_chance", "p_push", "p_push_pct", "p_draw",
     "evidence_verdict", "engine_selfcheck", "goal_verifier",
     "gate_labels")
+# The three row confidence fields are one claim. Whichever
+# fields the row carries, the lowest of them, normalised to
+# percent, is the claim the Lottery fence judges. A high
+# field never covers a low twin, and the leg copy never
+# covers either.
+_CONFIDENCE_KEYS = ("confidence", "c_hat",
+                    "confidence_calibrated")
+
+
+def _confidence_percent(value):
+    """One confidence field as a percent, or None.
+
+    The shared normalisation convention from leg_parity: a
+    value above one is already a percent and a value at or
+    below one is a fraction, so 0.499 reads as 49.9 percent
+    and 0.005 reads as one half of one percent. A field that
+    is present but cannot be read as a finite number returns
+    None and fails closed in the caller.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return None
+    if not isinstance(value, (int, float)) \
+            or not math.isfinite(float(value)):
+        return None
+    number = float(value)
+    return number if number > 1.0 else number * 100.0
 
 
 def _lottery_admission_record(row, leg):
@@ -124,18 +155,48 @@ def _lottery_admission_record(row, leg):
     can clear a block the other record carries.
     """
     merged = dict(leg)
-    if any(row.get(key) not in (None, "", [], {})
-           for key in ("confidence", "c_hat")):
-        # Confidence and its calibrated twin are one claim.
-        # A row carrying only one of them must not leave the
-        # leg copy of the other standing beside it.
-        for key in ("confidence", "c_hat",
-                    "confidence_calibrated"):
+    row_confidence = [
+        row[key] for key in _CONFIDENCE_KEYS
+        if row.get(key) not in (None, "", [], {})]
+    if row_confidence:
+        # Confidence and its calibrated twins are one claim.
+        # A row carrying any one of them must not leave the
+        # leg copy of another standing beside it.
+        for key in _CONFIDENCE_KEYS:
             merged.pop(key, None)
     for key in _ROW_CLAIM_KEYS:
         value = row.get(key)
         if value not in (None, "", [], {}):
             merged[key] = value
+    if row_confidence:
+        percents = [_confidence_percent(value)
+                    for value in row_confidence]
+        lowest = min(percents) \
+            if all(p is not None for p in percents) else None
+        if lowest is None or lowest < 50.0:
+            # Fail closed on the lowest row field present.
+            # The shared fence reads confidence first and
+            # falls back to its twin, so the twins come off
+            # the record and confidence carries the lowest
+            # claim alone. A lowest claim at or below one
+            # percent is written back as a fraction, because
+            # the shared convention would otherwise read a
+            # written 0.5 as fifty percent. An unreadable
+            # field leaves no confidence at all, which the
+            # fence names lottery_confidence_below_50.
+            for key in _CONFIDENCE_KEYS:
+                merged.pop(key, None)
+            if lowest is not None:
+                merged["confidence"] = (
+                    lowest if lowest > 1.0 else lowest / 100.0)
+        elif "confidence" not in merged \
+                and "c_hat" not in merged:
+            # The row claim stands in the calibrated field
+            # alone. The shared fence reads confidence and
+            # its twin, so the calibrated claim is written
+            # where the fence reads it, at its normalised
+            # percent. The leg copy stays cleared.
+            merged["confidence"] = lowest
     for key in ("edge_suppressed", "evidence_audit_stale",
                 "audit_stale"):
         if row.get(key) or leg.get(key):
