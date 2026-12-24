@@ -40,6 +40,8 @@ import subprocess
 import sys
 import tempfile
 
+import oracle_native_plumbing as plumbing
+
 SCHEMA = "oracle-adapter-v1"
 ORACLE_VERSION = "oracle-imported-40ddf8a"
 _SECRET_KEY = re.compile(
@@ -88,15 +90,16 @@ def verify_manifest(root=None):
     return faults
 
 
-def _strip_secrets(obj, depth=0):
-    if depth > 12:
-        return None
+def _strip_secrets(obj):
+    # Secret named keys only. No list, string or depth truncation:
+    # cutting allMarkets or a native block here is the deviation
+    # the audit found, repeated one layer later.
     if isinstance(obj, dict):
-        return {str(key): _strip_secrets(value, depth + 1)
+        return {str(key): _strip_secrets(value)
                 for key, value in obj.items()
                 if not _SECRET_KEY.search(str(key))}
-    if isinstance(obj, list):
-        return [_strip_secrets(value, depth + 1) for value in obj[:4000]]
+    if isinstance(obj, (list, tuple)):
+        return [_strip_secrets(value) for value in obj]
     if isinstance(obj, (str, int, float, bool)) or obj is None:
         return obj
     return str(obj)
@@ -116,7 +119,13 @@ def native_event(fixture):
                        fixture.get("oracle_missing_features") or []]
     native = fixture.get("oracle_native_event")
     if isinstance(native, dict) and native.get("odds"):
-        return _strip_secrets(native), carried_missing
+        event = _strip_secrets(native)
+        if not event.get("kickoff_utc"):
+            alias = (event.get("kickoff_wat") or event.get("kickoff")
+                     or fixture.get("kickoff"))
+            if alias:
+                event["kickoff_utc"] = alias
+        return event, carried_missing
     markets = []
     for market in fixture.get("raw_markets") or []:
         markets.append({
@@ -150,6 +159,16 @@ def native_event(fixture):
     }
     if isinstance(fixture.get("oracle_xg"), dict):
         event["xg"] = _strip_secrets(fixture["oracle_xg"])
+    for block in ("weather", "referee", "liveInjuries",
+                  "oracle_fd_row"):
+        if fixture.get(block):
+            event[block] = _strip_secrets(fixture[block])
+    carried = fixture.get("oracle_native_event")
+    if isinstance(carried, dict):
+        for block in ("weather", "referee", "liveInjuries", "xg",
+                      "oracle_fd_row", "statscoverage"):
+            if carried.get(block) and block not in event:
+                event[block] = _strip_secrets(carried[block])
     return event, missing
 
 
@@ -179,8 +198,9 @@ def run_oracle(fixture, now_ts, timeout_s=180):
         }],
         "now_ts": now_ts,
     }
-    env = dict(os.environ)
-    env["PYTHONPATH"] = root
+    env = plumbing.oracle_env(
+        os.path.join(tempfile.gettempdir(), "goat-oracle-pycache"),
+        root=root)
     env["ORACLE_ANALYST"] = "off"
     with tempfile.TemporaryDirectory(prefix="oracle-adapter-") as store:
         env["ORACLE_D1_STORE"] = store
@@ -242,8 +262,9 @@ def run_oracle_many(fixtures, now_ts, timeout_s=1800):
             "fd_row": _strip_secrets(fixture.get("oracle_fd_row")),
         })
         missing_rows.append(missing)
-    env = dict(os.environ)
-    env["PYTHONPATH"] = root
+    env = plumbing.oracle_env(
+        os.path.join(tempfile.gettempdir(), "goat-oracle-pycache"),
+        root=root)
     env["ORACLE_ANALYST"] = "off"
     with tempfile.TemporaryDirectory(prefix="oracle-adapter-") as store:
         env["ORACLE_D1_STORE"] = store
@@ -271,15 +292,15 @@ def run_oracle_many(fixtures, now_ts, timeout_s=1800):
 # no Oracle setting, and no Oracle decision.
 # ------------------------------------------------------------------
 
-def _jsonable(obj, depth=0):
-    if depth > 8:
-        return None
+def _jsonable(obj):
+    # Readback is unchanged apart from secret named keys and JSON
+    # shape. No depth or list truncation of Oracle output.
     if isinstance(obj, dict):
-        return {str(key): _jsonable(value, depth + 1)
+        return {str(key): _jsonable(value)
                 for key, value in obj.items()
                 if not _SECRET_KEY.search(str(key))}
     if isinstance(obj, (list, tuple)):
-        return [_jsonable(value, depth + 1) for value in obj[:200]]
+        return [_jsonable(value) for value in obj]
     if isinstance(obj, (str, int, float, bool)) or obj is None:
         return obj
     return str(obj)

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Restored endpoint families, wired through lawful routes.
 
-The owner ordered the sixteen endpoint families that an earlier audit
-marked do not import to be restored and wired in properly before the
-next pipeline acquisition. This module is that restoration. Every
+Thirteen endpoint families stand restored. Three discarded
+families, Apify Flashscore, the unused OpenWeather key and the
+OpenClaw gateway, were removed on 24 December 2026 under the
+deviation audit: a discarded family renamed as a lawful
+substitute is still a discarded family, and substitutes never
+take family names. This module is that restoration. Every
 family is present in the acquisition and consumption path with
 provenance, identity matching to the Sportradar event identifier,
 coverage recording, and a consumption ledger entry.
@@ -162,39 +165,11 @@ REGISTRY = {
         "filled by a model.",
         _LLM_BLOCKER, "analysis, selection, confidence, slip ranking, and daily scoring",
         "decision_maker"),
-    # Group D, three paid, dead, or dangerous plumbing families.
-    "apify_flashscore_actor": _family(
-        "paid_dead_dangerous", "head to head and standings fill",
-        "Sportradar gismo head to head and standings already in the "
-        "pipeline. The paid actor stays off until the owner approves "
-        "the exact spend and a key is placed through the secure "
-        "vault.",
-        "The exact route is pay per event and slower and narrower "
-        "than gismo. Paid spend needs owner approval with the exact "
-        "price first.",
-        "enrichment packet and full data section", "context"),
-    "openweather_dead_config": _family(
-        "paid_dead_dangerous", "match weather",
-        "MET Norway weather route already wired and approved, with "
-        "honest identification and attribution.",
-        "The exact route was dead configuration with no caller. "
-        "Weather enters through the approved lawful route instead.",
-        "enrichment packet, coverage, and full data section",
-        "context"),
-    "openclaw_gateway": _family(
-        "paid_dead_dangerous", "delivery notification",
-        "Telegram and WhatsApp delivery routes already wired, with "
-        "delivery receipts in the delivery ledger.",
-        "The exact route adds an extra local agent surface with "
-        "security risk and no proven need. Delivery uses the routes "
-        "already proven.",
-        "delivery ledger", "reference_only"),
 }
 
 EXPECTED_GROUPS = {"fixture_discovery": 7,
                    "consensus_prediction": 4,
-                   "language_model_context": 2,
-                   "paid_dead_dangerous": 3}
+                   "language_model_context": 2}
 
 
 def _norm(name):

@@ -1,47 +1,23 @@
-"""Oracle native slip views built from the Arbiter final pool.
+"""GOAT mirrored slip views. Not Oracle slips. Claim retired.
 
-Peter authorised adopting Oracle slips, population and booking
-if needed on 24 Dec 2026. This module is plumbing only. It
-reads the Oracle view definitions in
-oracle_imported/tools/hfpts_slips_stats.py and the version six
-and version seven slip builders beside it, and it never
-modifies Oracle code. The definitions carried over are Stats
-Best, one slip per story, morning and evening kickoff split at
-the median, the Over 1.5 and Over 2.5 and Win Either Half
-ladders, the nonsenior slip, and the standing Top 20, Odds 100
-and Odds 1000 slips.
+Deviation audit, 24 December 2026: this module mirrors Oracle view
+names and shapes over the Arbiter final pool by GOAT ranking rules.
+It does not invoke imported hfpts_slips_stats, hfpts_slips_v6 or
+hfpts_slips_v7, it does not read the native Oracle population, and
+it must never be reported, booked or labelled as Oracle slips,
+Oracle distribution or Oracle core. Native Oracle slips come only
+from imported run_pipeline_v6 read back through
+oracle_native_plumbing. Until that path proves a board, these are
+extra GOAT views beside the twenty one GOAT categories, nothing
+more. Category keys keep their historical oracle_ prefix only so
+existing records stay readable; display names and notes state the
+GOAT mirrored provenance on every entry.
 
-The input is the Arbiter final ranked pool in the verdict list
-shape slip_builder takes. Each verdict contributes its final
-selection leg, and its structured priced_legs contribute the
-ladder views, because a ladder is one exact market across
-fixtures rather than one final pick per fixture. Banned
-directions never enter: no Under, no GG-No, and Both Halves
-Under 1.5 Yes is banned while No is allowed. Simulated
-fixtures, NOT_SUPPORTED legs and thin data legs stay out,
-because those fences were not discarded. One leg per fixture
-per view, at most fifty legs per view, never padded. A target
-view below half its target keeps its legs and books under its
-achieved name. Below the former clean floor is a ranking
-penalty and a label, never an exclusion.
-
-Each view is a slips.json entry shape the booker can read:
-category, display name, legs carrying eventId, market,
-outcome, specifier, odds and bookAs, combined odds, notes and
-an empty reason when the view honestly has no leg.
-
-Wiring status, stated plainly: these views are not yet added
-to the slip_builder build output. The board acceptance gate
-requires exactly the twenty one active categories, the shared
-empty majority record defects on an unknown category, the
-postbooking quality gate defects on an unknown category, and
-the booker refuses an unknown category on a new board.
-Teaching those four surfaces to accept oracle_ categories as
-additional non-gating views, without weakening any check on
-the twenty one, is the exact wiring step that remains. Until
-then this module plus its tests are the deliverable and the
-twenty one GOAT views remain the shipped board, with empty
-categories no longer withholding it.
+Banned directions never enter: no Under, no GG-No, and Both
+Halves Under 1.5 Yes is banned while No is allowed. Simulated
+fixtures stay out. One leg per fixture per view, at most fifty
+legs per view, never padded. Below the former clean floor is a
+ranking penalty and a label, never an exclusion.
 """
 import copy
 import math
@@ -59,16 +35,16 @@ TARGET_MAX_LEGS = 40
 TARGETS = {"oracle_odds100": 100.0, "oracle_odds1000": 1000.0}
 
 VIEW_DISPLAY = {
-    "oracle_stats_best": "Oracle Stats Best",
-    "oracle_top20": "Oracle Top 20",
-    "oracle_odds100": "Oracle Odds 100",
-    "oracle_odds1000": "Oracle Odds 1000",
-    "oracle_morning_ko": "Oracle Morning Kickoff",
-    "oracle_evening_ko": "Oracle Evening Kickoff",
-    "oracle_ladder_over15": "Oracle Ladder Over 1.5",
-    "oracle_ladder_over25": "Oracle Ladder Over 2.5",
-    "oracle_ladder_weh": "Oracle Ladder Win Either Half",
-    "oracle_nonsenior": "Oracle Nonsenior",
+    "oracle_stats_best": "GOAT View Stats Best",
+    "oracle_top20": "GOAT View Top 20",
+    "oracle_odds100": "GOAT View Odds 100",
+    "oracle_odds1000": "GOAT View Odds 1000",
+    "oracle_morning_ko": "GOAT View Morning Kickoff",
+    "oracle_evening_ko": "GOAT View Evening Kickoff",
+    "oracle_ladder_over15": "GOAT View Ladder Over 1.5",
+    "oracle_ladder_over25": "GOAT View Ladder Over 2.5",
+    "oracle_ladder_weh": "GOAT View Ladder Win Either Half",
+    "oracle_nonsenior": "GOAT View Nonsenior",
 }
 
 
@@ -238,9 +214,11 @@ def _entry(category, legs, target=None, empty_reason=None):
     display = VIEW_DISPLAY.get(category) or category.replace(
         "_", " ").title()
     renamed = False
-    notes = ["Oracle native view populated from the Arbiter "
-             "final ranked pool. Overlapping views are views of "
-             "one pool and no leg was removed for overlap."]
+    notes = ["GOAT mirrored view populated from the Arbiter "
+             "final ranked pool. This is not an Oracle native "
+             "slip and proves no Oracle distribution. Overlapping "
+             "views are views of one pool and no leg was removed "
+             "for overlap."]
     below = [leg for leg in legs if leg.get("below_clean_floor")]
     if below:
         notes.append(
@@ -270,10 +248,12 @@ def _entry(category, legs, target=None, empty_reason=None):
         "target_odds": target,
         "empty_reason": None if legs else (
             empty_reason or "no lawful leg in the Arbiter final "
-                            "ranked pool for this Oracle view; "
+                            "ranked pool for this GOAT view; "
                             "ships empty, never padded"),
         "notes": notes,
-        "oracle_view": True,
+        "oracle_view": False,
+        "goat_mirrored_view": True,
+        "oracle_claim": "retired 2026-12-24, not Oracle slips",
         "overlap_report": {"fence": False, "removals": 0},
     }
 
@@ -312,7 +292,7 @@ def _ladder_match(leg, kind):
 
 
 def build_oracle_views(verdicts):
-    """Every Oracle native view from the Arbiter final pool.
+    """Every GOAT mirrored view from the Arbiter final pool.
 
     Returns {category: slips.json entry}. Story views are
     built for every story present in the pool, named
@@ -347,7 +327,7 @@ def build_oracle_views(verdicts):
         category = "oracle_stats_%s" % story.lower().replace(
             " ", "_")
         VIEW_DISPLAY.setdefault(
-            category, "Oracle Stats %s" % story.title())
+            category, "GOAT View Stats %s" % story.title())
         views[category] = _entry(
             category,
             _one_per_fixture(stories[story])[:STATS_BEST_MAX])
