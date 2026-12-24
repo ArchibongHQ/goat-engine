@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-24",
+  "eventId": "sr:match:77951350",
+  "home": "Goztepe Izmir",
+  "away": "Corum FK",
+  "league": "Turkiye Kupasi",
+  "egress": "cloud_browser",
+  "evidence_kind": "cloud_browser_raw_summary",
+  "verbatim": false,
+  "answered_at_wat": "2026-12-24T13:03:00+01:00",
+  "fetched_at_utc": "2026-12-24T12:03:00Z",
+  "captcha": false,
+  "note": "Reconstructed from the cloud browser answer summary handed over in chat. Full page text was not saved to a file, so this record is marked as a summary and never presented as a verbatim capture. Names, statuses and reasons are exactly as summarised. No card average was summarised, so none is recorded.",
+  "referee": "Yucel Buyuk",
+  "home_players": [
+    {"name": "Furkan Bayir", "status": "out", "reason": "cruciate"},
+    {"name": "Efkan Bekiroglu", "status": "out", "reason": "muscle"},
+    {"name": "Novatus Miroshi", "status": "out", "reason": "hamstring"},
+    {"name": "Tino Anjorin", "status": "out", "reason": "muscle"},
+    {"name": "Gokdeniz Bayrakdar", "status": "out", "reason": "muscle"},
+    {"name": "Ibrahim Sabra", "status": "out", "reason": "ankle"},
+    {"name": "Andre Henrique", "status": "doubtful", "reason": ""}
+  ],
+  "away_players": [
+    {"name": "Jesus Ramirez", "status": "suspended", "reason": "red card"},
+    {"name": "Emircan Gurluk", "status": "out", "reason": "tendon"},
+    {"name": "Cengiz Under", "status": "out", "reason": "adductor"},
+    {"name": "Berat Ozdemir", "status": "out", "reason": "calf"},
+    {"name": "Gokhan Sazdagi", "status": "doubtful", "reason": "calf"},
+    {"name": "Serdar Saatci", "status": "doubtful", "reason": ""}
+  ]
+}

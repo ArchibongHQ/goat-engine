@@ -34,8 +34,15 @@ def record(family, **kw):
 
 
 class TestRegistry(unittest.TestCase):
-    def test_sixteen_families_in_four_groups(self):
-        self.assertEqual(len(ref.REGISTRY), 16)
+    def test_thirteen_families_in_three_groups(self):
+        # Deviation audit, 24 Dec 2026: Apify Flashscore, the
+        # unused OpenWeather key and OpenClaw are discarded and do
+        # not return renamed as substitutes.
+        self.assertEqual(len(ref.REGISTRY), 13)
+        for discarded in ("apify_flashscore_actor",
+                          "openweather_dead_config",
+                          "openclaw_gateway"):
+            self.assertNotIn(discarded, ref.REGISTRY)
         counts = {}
         for spec in ref.REGISTRY.values():
             counts[spec["group"]] = counts.get(spec["group"], 0) + 1
@@ -75,12 +82,12 @@ class TestAttach(unittest.TestCase):
         out = ref.attach_restored_context(events, {},
                                           retrieved_at=NOW)
         block = events[0]["restored_endpoint_context"]
-        self.assertEqual(len(block), 16)
+        self.assertEqual(len(block), 13)
         for row in block.values():
             self.assertEqual(row["status"], "missing")
             self.assertTrue(row["reason"])
             self.assertTrue(row["lawful_route"])
-        self.assertEqual(len(out["consumption_ledger"]), 16)
+        self.assertEqual(len(out["consumption_ledger"]), 13)
         for entry in out["consumption_ledger"]:
             self.assertFalse(entry["consumed"])
             self.assertTrue(entry["honest_gap"])

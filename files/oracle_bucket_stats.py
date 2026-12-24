@@ -363,6 +363,43 @@ def _congestion_block(played, kickoff_uts):
     return {"rest_days": rest} if rest >= 0 else {}
 
 
+def _backfilled_rows(stats, event, side):
+    """Truth-gated backfill recent rows already on the event.
+
+    apply_stats_cache only lands rows that passed the Lane C truth
+    gate against gismo. The bucket must carry them or Arbiter
+    evidence never sees the backfill. Gismo played rows win when
+    both exist; this fills only the gap.
+    """
+    block = _d(stats.get("recentMatchDetails"))
+    rows = block.get(side) if isinstance(block, dict) else None
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        gf = _f(row.get("gf", row.get("goals_for")))
+        ga = _f(row.get("ga", row.get("goals_against")))
+        if gf is None and _f(row.get("home_goals")) is not None:
+            at_home = str(row.get("venue") or "").lower().startswith(
+                "h") or row.get("home") == event.get(side)
+            gf = _f(row.get("home_goals" if at_home
+                            else "away_goals"))
+            ga = _f(row.get("away_goals" if at_home
+                            else "home_goals"))
+        if gf is None or ga is None:
+            continue
+        out.append({
+            "venue": "home" if str(row.get("venue") or "H").upper()
+            .startswith("H") else "away",
+            "gf": gf, "ga": ga,
+            "htGf": _f(row.get("ht_for", row.get("htGf"))),
+            "htGa": _f(row.get("ht_against", row.get("htGa"))),
+            "date": row.get("date"),
+            "opponent": row.get("opponent")})
+    out.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
+    return out
+
+
 def derive_oracle_stats(event):
     """Oracle native statistics blocks from one acquired event.
 
@@ -388,8 +425,13 @@ def derive_oracle_stats(event):
     sources = {}
 
     played = {}
+    backfilled_sides = []
     for side, uid in zip(("home", "away"), uids):
         played[side] = _played_rows(stats, uid, kickoff_uts)
+        if not played[side]:
+            played[side] = _backfilled_rows(stats, event, side)
+            if played[side]:
+                backfilled_sides.append(side)
     if played["home"] or played["away"]:
         blocks["recentMatchDetails"] = {
             side: played[side][:5] for side in ("home", "away")}
@@ -398,7 +440,12 @@ def derive_oracle_stats(event):
         blocks["recentMatchDetails_long"] = {
             side: played[side][:10] for side in ("home", "away")}
         sources["recentMatchDetails"] = (
-            "stats_season_fixtures acquired for GOAT")
+            "truth-gated backfill recent rows on the event"
+            if len(backfilled_sides) == 2 else
+            "stats_season_fixtures acquired for GOAT"
+            + (" plus truth-gated backfill rows for %s"
+               % ", ".join(backfilled_sides)
+               if backfilled_sides else ""))
         if not played["home"] or not played["away"]:
             missing.append(
                 "Oracle recent match rows are missing for one side "
@@ -448,6 +495,10 @@ def derive_oracle_stats(event):
         block = _congestion_block(played[side], kickoff_uts)
         if block:
             congestion[side] = block
+    if not form and isinstance(stats.get("form"), dict) and \
+            stats["form"]:
+        form = {side: stats["form"][side] for side in ("home", "away")
+                if stats["form"].get(side)}
     for name, block, source in (
             ("scoringConceding", scoring,
              "stats_season_overunder acquired for GOAT"),
@@ -526,13 +577,32 @@ def derive_oracle_xg(event):
     away = _d(fotmob.get("xg_away"))
     pair = {}
     for side, row in (("home", home), ("away", away)):
+        # Per game shape first: xgf, xga, n, src, the native pair
+        # Oracle reads. Acquisition shape second: season totals
+        # xg and xg_conceded over played matches, converted to per
+        # game rates here. The old join looked only for the per
+        # game keys, so every acquired FotMob pair read as missing
+        # and season totals would have entered as per game rates
+        # if they had matched. Sample count and source travel with
+        # the pair either way, and no pair is manufactured.
         xgf = _f(row.get("xgf") or row.get("xg_for")
                  or row.get("expected_goals_for"))
         xga = _f(row.get("xga") or row.get("xg_against")
                  or row.get("expected_goals_against"))
+        sample = _f(row.get("n") or row.get("played")
+                    or row.get("matches"))
+        if xgf is None or xga is None:
+            total_for = _f(row.get("xg"))
+            total_against = _f(row.get("xg_conceded"))
+            if (total_for is not None and total_against is not None
+                    and sample and sample > 0):
+                xgf = total_for / sample
+                xga = total_against / sample
         if xgf is not None and xga is not None:
-            pair[side] = {"xgf": xgf, "xga": xga, "src": "fotmob",
-                          "n": int(_f(row.get("n")) or 0)}
+            pair[side] = {
+                "xgf": xgf, "xga": xga,
+                "src": row.get("src") or row.get("source") or "fotmob",
+                "n": int(sample or 0)}
     if len(pair) == 2:
         return pair, []
     return None, ["Oracle expected goals pair is missing because "

@@ -403,13 +403,13 @@ def records_from_run_files(work_dir, events, retrieved_at):
     The live odds consensus family reads the independent book
     comparison file already acquired in the run folder. The Betfair
     exchange family reads exchange columns when a football data file
-    in the run folder carries them. Prediction panel, platform
-    prediction, and language model families read preview, news,
-    injury, and expected goals records already acquired through the
-    lawful preview and enrichment routes, labelled unverified. A
-    family with no lawful record in the run folder stays missing
-    with its reason named by the restoration module. Nothing here
-    scrapes, spoofs identity, or invents data.
+    in the run folder carries them. The fixture intel family reads
+    preview records already acquired through the lawful preview
+    route. Perplexity, Google AI Mode and Gemini records are never
+    synthesised from preview, injury or expected goals rows: those
+    families stay missing with the reason named by the restoration
+    module until their copied producers run and write their own
+    records. Nothing here scrapes, spoofs identity, or invents data.
     """
     import glob
     import json
@@ -467,25 +467,16 @@ def records_from_run_files(work_dir, events, retrieved_at):
             event = by_id.get(event_id)
             previews = row.get("previews") or []
             if previews:
+                # Preview rows are the fixture intel producer itself.
+                # They are not Perplexity, not Google AI Mode and not
+                # Gemini. The deviation audit found those three
+                # families filled from substitute records carrying
+                # Oracle family names, so they now stay missing with
+                # the reason named by the restoration module until
+                # their copied producers actually run. A substitute
+                # never takes a family name again.
                 add("fixture_intel_panel", event,
                     {"preview_count": len(previews),
                      "lean": row.get("preview_lean")},
                     "vetted preview route already in pipeline")
-                add("perplexity_platform_predictions", event,
-                    {"preview_count": len(previews),
-                     "lean": row.get("preview_lean")},
-                    "lawful preview substitute, no paid service called")
-            injuries = row.get("injuries")
-            if isinstance(injuries, dict) and injuries:
-                add("google_ai_mode", event,
-                    {"home_injuries": injuries.get("home_count"),
-                     "away_injuries": injuries.get("away_count"),
-                     "referee": row.get("referee")},
-                    "lawful enrichment substitute, unverified")
-            xg = row.get("xg") or {}
-            if isinstance(xg, dict) and xg.get("home") is not None:
-                add("gemini_odds_gap_fill", event,
-                    {"xg_home": xg.get("home"),
-                     "xg_away": xg.get("away")},
-                    "existing expected goals route, labelled estimate")
     return {family: rows for family, rows in records.items() if rows}

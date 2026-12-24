@@ -27,9 +27,12 @@ STORY_EVENT_KEYS = (
     "home_team", "away_team", "league", "odds", "football_data",
     "external", "pi_ratings", "crowd_regime", "referee_history",
     "referee_league_baseline", "statscoverage",
+    "xg", "referee", "injuries", "backfill_fields",
 )
 STORY_STATS_KEYS = ("form", "h2h", "stats_season_goals",
-                    "stats_season_injuries")
+                    "stats_season_injuries", "recentGoals",
+                    "recentMatchDetails",
+                    "recentMatchDetails_goals_long")
 
 _CHUNK = 1 << 20
 

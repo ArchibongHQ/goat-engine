@@ -1,0 +1,430 @@
+#!/usr/bin/env python3
+"""AI Mode expected-goals gap-fill for every daily fixture.
+
+Peter directive 24 Dec 2026 13:33 WAT: extend AI Mode expected goals
+(xG) to both teams of every fixture acquired daily, missing and
+thin-data fixtures included, only filling gaps that Sportradar,
+gismo or SportyBet do not supply. No query cap. Hits are used as
+data: no downstream google_ai tag and no low-confidence penalty.
+Acquisition provenance lives in the cache envelope for audit only;
+the record analysis consumes carries team, rates, sample,
+competition and source urls, nothing else.
+
+Flow: build_team_queue(events) -> complete deduplicated team queue
+with exact query per team -> cloud agents run queries, same page
+many queries in sequence, shards in parallel -> parse_answer()
+validates each answer -> cache -> apply_to_events() writes
+event["xg"] in the Oracle bucket shape for missing sides only,
+never overwriting a measured side. Consumers already wired:
+story_selector.build_features (per-side blend at full weight),
+tier1_ratings (split, combined xG, attack and defence ratings),
+oracle_bucket_stats.derive_oracle_xg (Arbiter evidence slot).
+"""
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import unicodedata
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+QUERY_TEMPLATE = (
+    "{team} ({league}) football expected goals: what are {team}'s "
+    "expected goals for and against per match this season in "
+    "{league}, and over how many matches? Reply with only a JSON "
+    "object: {{\"team\": \"{team}\", \"competition\": competition name, "
+    "\"season\": season label, \"matches_sample\": matches the rates "
+    "cover, \"xg_for_per_match\": number or null, "
+    "\"xg_against_per_match\": number or null, "
+    "\"xg_for_total\": season total or null, "
+    "\"xg_against_total\": season total or null, "
+    "\"xg_basis\": \"expected_goals\" or \"unavailable\", "
+    "\"source_urls\": [urls the figures come from]}}. "
+    "Use expected goals figures only, never goals scored. "
+    "If no expected goals data exists for this team, set "
+    "xg_basis to \"unavailable\" and the rates to null. "
+    "Do not estimate."
+)
+
+# Plausibility bounds for a per-match expected-goals rate. A team
+# above 4.5 xG per match over a season sample does not exist in
+# senior football; below 0.05 is a placeholder, not a rate.
+RATE_MIN, RATE_MAX = 0.05, 4.5
+SAMPLE_MIN = 3
+
+
+def _f(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _norm(name):
+    s = unicodedata.normalize("NFKD", str(name or ""))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9 ]", " ", s.lower()).split()
+
+
+def _same_team(expected, named):
+    """Every distinctive token of the listing name appears in the
+    answer name. Same rule as the Oracle stats validator."""
+    stop = {"fc", "sc", "cf", "ac", "the", "club", "fk", "sk", "if"}
+    want = [t for t in _norm(expected) if t not in stop and len(t) > 1]
+    got = set(_norm(named))
+    return bool(want) and all(t in got for t in want)
+
+
+def measured_side(event, side):
+    """True when a structured source already supplies xG for a side.
+
+    Checked in order: carried bucket pair event["xg"], FotMob
+    external block, football-data xg block. AI Mode never queries
+    or overwrites these sides.
+    """
+    carried = (event.get("xg") or {}).get(side) or {}
+    if _f(carried.get("xgf")) is not None and _f(carried.get("xga")) is not None:
+        return True
+    fotmob = ((event.get("external") or {}).get("fotmob") or {})
+    row = fotmob.get("xg_%s" % side) or {}
+    if _f(row.get("xg")) is not None and _f(row.get("xg_conceded")) is not None:
+        return True
+    fd = ((event.get("football_data") or {}).get("xg") or {})
+    if (_f(fd.get("%s_season_xg_for" % side)) is not None
+            and _f(fd.get("%s_season_xg_against" % side)) is not None):
+        return True
+    return False
+
+
+def build_team_queue(events, now=None):
+    """Complete deduplicated xG team queue, no cap.
+
+    One entry per team per league where either fixture side lacks
+    structured xG. Priority: earliest kickoff first, then largest
+    market count, so agents spend the acquisition window on the
+    fixtures that close first. Kicked-off fixtures stay in the
+    queue marked started; the dispatcher decides, the queue never
+    silently drops a team.
+    """
+    now = now or datetime.now(timezone.utc)
+    teams = {}
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        league = ev.get("league") or ""
+        kickoff = ev.get("kickoff_wat") or ev.get("kickoff") or ""
+        markets = ev.get("marketCount_listing") or ev.get("marketCount") or 0
+        for side in ("home", "away"):
+            team = ev.get(side)
+            if not team or measured_side(ev, side):
+                continue
+            key = (" ".join(_norm(team)), " ".join(_norm(league)))
+            entry = teams.setdefault(key, {
+                "team": team, "league": league, "fixtures": [],
+                "earliest_kickoff": kickoff, "max_markets": markets,
+            })
+            entry["fixtures"].append({
+                "eventId": ev.get("eventId"), "side": side,
+                "home": ev.get("home"), "away": ev.get("away"),
+                "kickoff_wat": kickoff, "markets": markets,
+            })
+            if kickoff and (not entry["earliest_kickoff"]
+                            or kickoff < entry["earliest_kickoff"]):
+                entry["earliest_kickoff"] = kickoff
+            entry["max_markets"] = max(entry["max_markets"], markets or 0)
+    queue = sorted(teams.values(),
+                   key=lambda e: (e["earliest_kickoff"] or "9999",
+                                  -(e["max_markets"] or 0), e["team"]))
+    for i, entry in enumerate(queue, 1):
+        entry["rank"] = i
+        entry["query"] = QUERY_TEMPLATE.format(
+            team=entry["team"], league=entry["league"] or "their league")
+        entry["cache_key"] = "%s|%s" % (
+            " ".join(_norm(entry["team"])),
+            " ".join(_norm(entry["league"])))
+    return queue
+
+
+def batch_plan(queue, agents=4):
+    """Shard the queue across parallel agents, no cap.
+
+    Each agent reuses one browser page for many queries in
+    sequence, navigating to the next AI Mode query after each
+    answer settles. Shards are round-robin over the priority
+    order so every agent holds early and late fixtures and no
+    agent's failure strands the earliest kickoffs.
+    """
+    agents = max(1, int(agents))
+    shards = [[] for _ in range(agents)]
+    for i, entry in enumerate(queue):
+        shards[i % agents].append(entry["cache_key"])
+    return {
+        "agents": agents,
+        "queries_total": len(queue),
+        "cap": None,
+        "page_reuse": ("one page per agent, many queries in sequence; "
+                       "navigate to the next udm=50 query after each "
+                       "answer finishes streaming"),
+        "pacing": ("settle wait per answer plus a short pause; pacing "
+                   "protects the egress, it is not a query cap"),
+        "shards": shards,
+    }
+
+
+def parse_answer(text, expected_team):
+    """Validate one AI Mode answer. Returns (record, reasons).
+
+    Record is the clean downstream shape with no acquisition tag
+    and no confidence field. Reasons name every rejection cause;
+    an unavailable answer is honest missing data, not a failure
+    to hide.
+    """
+    reasons = []
+    obj = None
+    if isinstance(text, dict):
+        obj = text
+    else:
+        raw = str(text or "")
+        m = re.search(r"\{.*\}", raw, re.S)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except ValueError:
+                obj = None
+    if not isinstance(obj, dict):
+        return None, ["no JSON object in answer"]
+    if str(obj.get("xg_basis") or "").lower() == "unavailable":
+        return None, ["unavailable: answer states no expected goals "
+                      "data exists for this team"]
+    # Identity quarantine: a source slug or page that does not
+    # match the listed team (batch 1, 24 Dec 2026: Zed FC figures
+    # sourced from an fc-masr page) never enters until identity
+    # is proven by a fresh answer.
+    if obj.get("identity_flag"):
+        return None, ["identity_quarantine: %s" % obj["identity_flag"]]
+    basis = str(obj.get("xg_basis") or "").lower()
+    if basis and basis not in ("expected_goals", "xg", "expected goals"):
+        reasons.append("xg_basis %r is not expected_goals; goals "
+                       "figures never enter as xG" % obj.get("xg_basis"))
+    named = obj.get("team") or ""
+    if not _same_team(expected_team, named):
+        reasons.append("wrong_team: answer named %r, listing says %r"
+                       % (named, expected_team))
+    xgf = _f(obj.get("xg_for_per_match", obj.get("xgf_per_match")))
+    xga = _f(obj.get("xg_against_per_match",
+                     obj.get("xga_per_match")))
+    n = _f(obj.get("matches_sample", obj.get("matches")))
+    total_f = _f(obj.get("xg_for_total"))
+    total_a = _f(obj.get("xg_against_total"))
+    # Totals with a sample derive the per-match rate; rates with a
+    # sample must agree with totals when both are stated.
+    if xgf is None and total_f is not None and n:
+        xgf = total_f / n
+    if xga is None and total_a is not None and n:
+        xga = total_a / n
+    for label, v in (("xg_for_per_match", xgf),
+                     ("xg_against_per_match", xga)):
+        if v is None:
+            reasons.append("%s missing" % label)
+        elif not (RATE_MIN <= v <= RATE_MAX):
+            reasons.append("%s %.3f outside plausible %.2f to %.2f"
+                           % (label, v, RATE_MIN, RATE_MAX))
+    if n is None or n < SAMPLE_MIN:
+        reasons.append("matches_sample %r below minimum %d"
+                       % (obj.get("matches_sample"), SAMPLE_MIN))
+    if n and total_f is not None and xgf is not None:
+        if abs(total_f / n - xgf) > 0.15:
+            reasons.append("xg_for_total/sample %.3f disagrees with "
+                           "rate %.3f" % (total_f / n, xgf))
+    if n and total_a is not None and xga is not None:
+        if abs(total_a / n - xga) > 0.15:
+            reasons.append("xg_against_total/sample %.3f disagrees "
+                           "with rate %.3f" % (total_a / n, xga))
+    raw_urls = obj.get("source_urls") or []
+    if isinstance(obj.get("source"), str):
+        raw_urls = list(raw_urls) + [obj["source"]]
+    urls = []
+    for u in raw_urls:
+        if not isinstance(u, str) or not u.strip():
+            continue
+        u = u.strip()
+        if not u.startswith("http"):
+            u = "https://" + u.lstrip("/")
+        if "." in u:
+            urls.append(u)
+    if not urls:
+        reasons.append("no source url; unsourced figures never enter")
+    if not str(obj.get("competition") or "").strip():
+        reasons.append("competition missing")
+    if reasons:
+        return None, reasons
+    return {
+        "team": expected_team,
+        "xgf": round(xgf, 3), "xga": round(xga, 3),
+        "n": int(n), "competition": obj.get("competition"),
+        "season": obj.get("season"), "source_urls": urls,
+    }, []
+
+
+def cache_key(team, league):
+    return "%s|%s" % (" ".join(_norm(team)), " ".join(_norm(league)))
+
+
+def ingest_answers(answers, queue, cache=None, fetched_at=None):
+    """Parse answers keyed by cache_key into the cache.
+
+    Cache envelope keeps acquisition provenance for audit. The
+    record inside is clean. A different existing record for the
+    same team is refused, never silently overwritten.
+    """
+    cache = dict(cache or {})
+    by_key = {e["cache_key"]: e for e in queue}
+    report = {"accepted": [], "rejected": {}, "unavailable": [],
+              "refused_overwrite": [], "unknown_keys": []}
+    for key, text in (answers or {}).items():
+        entry = by_key.get(key)
+        if entry is None:
+            report["unknown_keys"].append(key)
+            continue
+        record, reasons = parse_answer(text, entry["team"])
+        if record is None:
+            if reasons and reasons[0].startswith("unavailable"):
+                report["unavailable"].append(key)
+            else:
+                report["rejected"][key] = reasons
+            continue
+        existing = (cache.get(key) or {}).get("record")
+        if existing and existing != record:
+            report["refused_overwrite"].append(key)
+            continue
+        cache[key] = {
+            "record": record,
+            "acquisition": "ai_mode",
+            "fetched_at": fetched_at or datetime.now(
+                timezone.utc).isoformat(),
+            "query": entry["query"],
+        }
+        report["accepted"].append(key)
+    return cache, report
+
+
+def apply_to_events(events, cache):
+    """Write cached xG into event["xg"] for missing sides only.
+
+    Measured sides are never overwritten. Returns a census with
+    denominators: fixtures, sides needed, sides filled, sides
+    still missing named by fixture.
+    """
+    census = {"fixtures": 0, "sides_needed": 0, "sides_filled": 0,
+              "fixtures_both_sides": 0, "still_missing": []}
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        census["fixtures"] += 1
+        pair = dict(ev.get("xg") or {})
+        filled_here = 0
+        for side in ("home", "away"):
+            if measured_side(ev, side):
+                filled_here += 1
+                continue
+            census["sides_needed"] += 1
+            entry = (cache or {}).get(
+                cache_key(ev.get(side), ev.get("league"))) or {}
+            record = entry.get("record")
+            if record:
+                pair[side] = {
+                    "xgf": record["xgf"], "xga": record["xga"],
+                    "n": record["n"],
+                    "competition": record.get("competition"),
+                    "season": record.get("season"),
+                    "source_urls": record.get("source_urls") or [],
+                }
+                census["sides_filled"] += 1
+                filled_here += 1
+            else:
+                census["still_missing"].append({
+                    "eventId": ev.get("eventId"), "side": side,
+                    "team": ev.get(side), "league": ev.get("league"),
+                    "reason": "expected goals not publicly available "
+                              "from structured sources or AI Mode yet",
+                })
+        if pair:
+            ev["xg"] = pair
+        if filled_here == 2:
+            census["fixtures_both_sides"] += 1
+    return census
+
+
+def query_pack(events, agents=4, generated_at=None):
+    """Complete dispatch pack for the cloud agents, no cap."""
+    queue = build_team_queue(events)
+    return {
+        "generated_at": generated_at or datetime.now(
+            timezone.utc).isoformat(),
+        "purpose": ("AI Mode expected goals for both teams of every "
+                    "fixture where structured xG is absent"),
+        "fixtures": len(events or []),
+        "teams_queued": len(queue),
+        "cap": None,
+        "batch_plan": batch_plan(queue, agents=agents),
+        "validation": ("parse_answer in files/aimode_xg.py: same "
+                       "team, expected-goals basis, plausible rates, "
+                       "sample at least %d, totals agree with rates, "
+                       "source url required" % SAMPLE_MIN),
+        "entries": queue,
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="AI Mode expected-goals queue, ingest and apply")
+    ap.add_argument("--events", required=True,
+                    help="events JSON list for the day")
+    ap.add_argument("--pack-out", help="write the query pack here")
+    ap.add_argument("--agents", type=int, default=4)
+    ap.add_argument("--answers",
+                    help="JSON object cache_key to raw answer text")
+    ap.add_argument("--cache", help="cache JSON path, read and write")
+    ap.add_argument("--apply-out",
+                    help="write events with xG applied here")
+    args = ap.parse_args(argv)
+    with open(args.events) as f:
+        events = json.load(f)
+    if isinstance(events, dict):
+        events = events.get("events") or events.get("fixtures") or []
+    pack = query_pack(events, agents=args.agents)
+    print("fixtures=%d teams_queued=%d cap=None agents=%d"
+          % (pack["fixtures"], pack["teams_queued"], args.agents))
+    if args.pack_out:
+        with open(args.pack_out, "w") as f:
+            json.dump(pack, f, indent=1, ensure_ascii=False)
+        print("pack written:", args.pack_out)
+    cache = {}
+    if args.cache and os.path.exists(args.cache):
+        with open(args.cache) as f:
+            cache = json.load(f)
+    if args.answers:
+        with open(args.answers) as f:
+            answers = json.load(f)
+        cache, report = ingest_answers(answers, pack["entries"], cache)
+        print(json.dumps(report, indent=1, ensure_ascii=False))
+    if args.cache:
+        tmp = args.cache + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(cache, f, indent=1, ensure_ascii=False)
+        os.replace(tmp, args.cache)
+    if args.apply_out:
+        census = apply_to_events(events, cache)
+        with open(args.apply_out, "w") as f:
+            json.dump(events, f, indent=1, ensure_ascii=False)
+        print(json.dumps(census, indent=1, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

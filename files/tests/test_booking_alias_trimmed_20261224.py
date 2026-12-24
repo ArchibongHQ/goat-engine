@@ -77,6 +77,69 @@ class AliasCanonicalisation(unittest.TestCase):
                 "Away FC Over/Under", "total=0.5",
                 home="Home FC", away="Away FC"))
 
+    def test_long100_team_insertion_and_half_prefix_alias_pair(self):
+        # Exact 24 Dec 2026 Long 100+ reload pair: same legs,
+        # specifiers, outcomes and total, but SportyBet inserted
+        # Team and expanded HT to 1st Half in one name, and
+        # inserted Team in the other.
+        pairs = [
+            (("HT Away to Win to Nil Yes/No", ""),
+             ("1st Half Away Team to Win to Nil", "")),
+            (("Home To Win Both Halves", ""),
+             ("Home Team to Win Both Halves", "")),
+            (("HT Home to Win to Nil Yes/No", ""),
+             ("1st Half Home Team to Win to Nil", "")),
+            (("2nd Half Away to Win to Nil Y/N", ""),
+             ("2nd Half Away Team to Win to Nil", "")),
+            (("Away To Win Either Half", ""),
+             ("Away Team to Win Either Half", "")),
+        ]
+        for wanted, reloaded in pairs:
+            self.assertEqual(
+                booker._canonical_market_name(*wanted),
+                booker._canonical_market_name(*reloaded),
+                (wanted, reloaded))
+
+        want = [
+            {"eventId": "e1", "market": pairs[0][0][0],
+             "specifier": "", "outcome": "Yes", "odds": 2.00,
+             "_match": "Home v Away"},
+            {"eventId": "e2", "market": pairs[1][0][0],
+             "specifier": "", "outcome": "Yes", "odds": 3.00,
+             "_match": "Home v Away"},
+        ]
+        got = [
+            {"eventId": "e1", "_market_name": pairs[0][1][0],
+             "specifier": "", "_outcome_desc": "Yes", "_odds": 2.00},
+            {"eventId": "e2", "_market_name": pairs[1][1][0],
+             "specifier": "", "_outcome_desc": "Yes", "_odds": 3.00},
+        ]
+        with mock.patch.object(booker, "_share_read",
+                               return_value={"bizCode": 10000}), \
+                mock.patch.object(booker, "_share_legs_and_total",
+                                  return_value=(got, 6.00, None)):
+            ok, detail = booker.verify_code(
+                "ABC123", 2, 6.00, want_selections=want)
+        self.assertTrue(ok, detail)
+
+    def test_team_and_half_aliases_do_not_collide(self):
+        names = [
+            "1st Half Home Team to Win to Nil",
+            "1st Half Away Team to Win to Nil",
+            "2nd Half Home Team to Win to Nil",
+            "2nd Half Away Team to Win to Nil",
+            "Home Team to Win Both Halves",
+            "Away Team to Win Both Halves",
+            "Home Team to Win Either Half",
+            "Away Team to Win Either Half",
+            "Home Team Clean Sheet",
+            "Away Team Clean Sheet",
+        ]
+        canonical = [booker._canonical_market_name(name)
+                     for name in names]
+        self.assertEqual(len(canonical), len(set(canonical)),
+                         list(zip(names, canonical)))
+
     def test_reload_selection_count_is_authoritative(self):
         leg = {"eventId": "e1", "market": "Over/Under",
                "specifier": "total=1.5", "outcome": "Over 1.5",

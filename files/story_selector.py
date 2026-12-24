@@ -1196,6 +1196,42 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                 _fh is not None and _fa is not None)
             feats["xg_source"] = "football-data"
             feats["xg_present"] = True
+    # Neutral backfilled expected goals (event["xg"], both teams).
+    # Structured FotMob and football-data values already set win.
+    # Backfill fills only a missing side, blends at full weight and
+    # carries no downstream acquisition tag or confidence penalty.
+    # Sample count drives shrinkage; without it the rate would be
+    # quarantined to the league mean and change nothing.
+    _pair = event.get("xg") if isinstance(event.get("xg"), dict) else {}
+    _backfill_sides = []
+    for _side in ("home", "away"):
+        if feats.get("xg_%s_pg" % _side) is not None:
+            continue
+        _row = _pair.get(_side) or {}
+        if not isinstance(_row, dict):
+            continue
+        _xgf = _num(_row.get("xgf"))
+        _xga = _num(_row.get("xga"))
+        if _xgf is None or _xga is None:
+            continue
+        feats["xg_%s_pg" % _side] = _xgf
+        feats["xg_%s_conc_pg" % _side] = _xga
+        if _side == "home":
+            played_h = played_h or _num(_row.get("n"))
+        else:
+            played_a = played_a or _num(_row.get("n"))
+        feats["xg_w_%s" % _side] = 1.0
+        feats["xg_%s_kind" % _side] = "real"
+        _backfill_sides.append(_side)
+    if _backfill_sides:
+        feats["xg_present"] = True
+        feats["xg_kind"] = "real"
+        feats["xg_w_used"] = 1.0
+        feats["xg_pair_complete"] = bool(
+            feats.get("xg_home_pg") is not None
+            and feats.get("xg_away_pg") is not None)
+        if feats.get("xg_source") in (None, "none"):
+            feats["xg_source"] = "backfill"
     feats["xg_src"] = feats["xg_source"]
     feats["xg_share"] = (1.0 if feats.get("xg_pair_complete") else
                          0.5 if feats["xg_source"] != "none" else 0.0)
@@ -1355,6 +1391,29 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
             if v is not None:
                 return int(v)
         return 0
+    # Backfilled recent-results stats derive last-five goals rates
+    # when the adapter supplied no side. Existing last5 data wins.
+    # This is the consumption wire for stats.recentGoals and form:
+    # central form-goals models read goals_for and goals_against.
+    _recent = stats.get("recentGoals") or {}
+    _form_block = stats.get("form") or {}
+    for _side in ("home", "away"):
+        if last5.get(_side):
+            continue
+        _row = _recent.get(_side) or {}
+        if not isinstance(_row, dict):
+            continue
+        _gf = _num(_row.get("scored_avg"))
+        _ga = _num(_row.get("conceded_avg"))
+        if _gf is None or _ga is None:
+            continue
+        _derived = {"goals_for": _gf, "goals_against": _ga,
+                    "n": int(_num(_row.get("n")) or 0)}
+        _letters = ((_form_block.get(_side) or {}).get("last5")
+                    if isinstance(_form_block.get(_side), dict) else None)
+        if _letters:
+            _derived["form"] = _letters
+        last5[_side] = _derived
     l5h = last5.get("home") or {}
     l5a = last5.get("away") or {}
     feats["venue_n_home"] = _venue_n(fd_home, l5h)
@@ -1837,8 +1896,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     def _ref_val(key):
         v = _enc_ref.get(key)
         return v.get("value") if isinstance(v, dict) else v
+    _bucket_ref = event.get("referee") or {}
     _ref_name = (_ref_val("referee") or _ref_val("referee_livescore")
-                 or _ref_val("referee_gismo"))
+                 or _ref_val("referee_gismo")
+                 or _bucket_ref.get("name"))
     if isinstance(_ref_name, dict):
         _ref_name = _ref_name.get("name")
     _ref_avg_row = ((enrichment.get("livescore_prep") or {})
@@ -1846,19 +1907,26 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     _ref_cards = _num(_ref_avg_row.get("cards_per_match")
                       or _ref_avg_row.get("avg_cards")
                       or _ref_avg_row.get("totalcards_per_match"))
+    _event_ref = event.get("referee") if isinstance(
+        event.get("referee"), dict) else {}
+    if not _ref_name:
+        _ref_name = _event_ref.get("name")
+    if _ref_cards is None:
+        _ref_cards = _num(_event_ref.get("cards_avg")
+                          or _event_ref.get("cards_per_match"))
     feats["referee"] = {
         "name": _ref_name or None,
         "cards_per_match": _ref_cards,
         "present": bool(_ref_name or _ref_cards is not None),
-        "source": ("enrichment referee block / livescore prep join"
-                   if (_ref_name or _ref_cards is not None)
+        "source": ("enrichment referee block / livescore prep join / "
+                   "backfill" if (_ref_name or _ref_cards is not None)
                    else "none"),
         "reason": (None if (_ref_name or _ref_cards is not None)
-                   else "referee not publicly available in enrichment "
-                        "gismo, livescore or averages blocks"),
+                   else "referee not publicly available in enrichment, "
+                        "gismo, livescore, averages or backfill"),
     }
-    feats["injuries"] = enrichment.get("injuries") or stats.get(
-        "stats_season_injuries") or []
+    feats["injuries"] = enrichment.get("injuries") or event.get(
+        "injuries") or stats.get("stats_season_injuries") or []
     # D24: crowd regime from the fixture date (kickoff when present,
     # else the event date); an explicit event["crowd_regime"] wins.
     # The lambda application is guarded (see P-D24-1, not applied
@@ -5928,6 +5996,9 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         if isinstance(r, dict) and r.get("title")]
     verdict["weather"] = feats.get("weather")
     verdict["referee"] = feats.get("referee")
+    verdict["injuries"] = feats.get("injuries")
+    if event.get("gapfill_trace"):
+        verdict["gapfill_trace"] = event["gapfill_trace"]
     verdict["news_score"] = round(news_score(feats), 4)
     verdict["data_citations"] = data_citations(feats)
     if elo_w:

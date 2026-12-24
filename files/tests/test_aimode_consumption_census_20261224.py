@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""AI Mode consumption census proof, 24 Dec 2026.
+
+Peter rule: accepted backfill values are used as data, with no
+source tag and no confidence penalty downstream. The census must
+prove gap, query, answer, parse, accept, join, consume and
+affected selection per field, with fixture and team denominators.
+Attachment never counts. Answered but consumed zero alarms.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import aimode_consumption_census as acc  # noqa: E402
+import release_gates  # noqa: E402
+
+
+def record(field, unit, event, value, **over):
+    row = {
+        "field": field,
+        "unit_id": unit,
+        "eventId": event,
+        "value": value,
+        "gap_before": True,
+        "queried": True,
+        "answered": True,
+        "parsed": True,
+        "accepted": True,
+        "provenance": {"query": "exact query for " + unit,
+                       "cache": "google_ai_mode/cache.json"},
+    }
+    row.update(over)
+    return row
+
+
+class CensusChainTest(unittest.TestCase):
+    def test_full_chain_counts_and_denominators(self):
+        records = [
+            record("expected_goals", "Home FC", "sr:1", 1.62,
+                   denominator_type="teams",
+                   joined_bucket=True, consumed_verdict=True),
+            record("expected_goals", "Away FC", "sr:1", 1.08,
+                   denominator_type="teams",
+                   joined_bucket=True, consumed_arbiter=True),
+            record("referee", "sr:1", "sr:1", "A Referee",
+                   denominator_type="fixtures",
+                   joined_bucket=True, consumed_verdict=True),
+            record("injuries", "sr:2", "sr:2", None,
+                   denominator_type="fixtures",
+                   answered=False, parsed=False, accepted=False,
+                   still_missing_reason="not publicly available"),
+        ]
+        verdicts = [
+            {"eventId": "sr:1", "home": "Home FC",
+             "away": "Away FC", "verdict": "SELECTION"},
+            {"eventId": "sr:2", "home": "Third FC",
+             "away": "Fourth FC", "verdict": "NO_BET"},
+        ]
+        slips = {"slips": [{"category": "steady_5", "legs": [
+            {"eventId": "sr:1"}]}]}
+        census = acc.build_aimode_consumption_census(
+            records=records, verdicts=verdicts, slips=slips)
+        by_field = {f["field"]: f for f in census["fields"]}
+        xg = by_field["expected_goals"]
+        self.assertEqual(xg["denominator"], 2)
+        self.assertEqual(xg["denominator_type"], "teams")
+        self.assertEqual(
+            (xg["gap_before"], xg["queried"], xg["answered"],
+             xg["parsed"], xg["accepted"], xg["joined_bucket"],
+             xg["consumed"], xg["affected_selections"]),
+            (2, 2, 2, 2, 2, 2, 2, 2))
+        self.assertEqual(xg["consumed_verdict"], 1)
+        self.assertEqual(xg["consumed_arbiter"], 1)
+        referee = by_field["referee"]
+        self.assertEqual(referee["denominator"], 1)
+        self.assertEqual(referee["denominator_type"], "fixtures")
+        injuries = by_field["injuries"]
+        self.assertEqual(injuries["still_missing"], 1)
+        self.assertEqual(injuries["still_missing_reasons"],
+                         {"not publicly available": 1})
+        self.assertTrue(census["passed"], census["alarms"])
+
+    def test_attachment_never_counts_as_joined_or_consumed(self):
+        records = [record("referee", "sr:1", "sr:1", "A Referee")]
+        events = [{"eventId": "sr:1", "home": "H", "away": "A",
+                   "referee": {"name": "Different Referee"},
+                   "aimode_block": {"attached": True}}]
+        verdicts = [{"eventId": "sr:1", "home": "H", "away": "A",
+                     "referee": {"name": "Different Referee"}}]
+        census = acc.build_aimode_consumption_census(
+            records=records, verdicts=verdicts, events=events)
+        field = census["fields"][0]
+        self.assertEqual(field["joined_bucket"], 0)
+        self.assertEqual(field["consumed"], 0)
+        self.assertFalse(census["passed"])
+        self.assertEqual(census["alarms"][0]["code"],
+                         "aimode_answered_not_consumed")
+
+    def test_matching_bucket_and_verdict_values_prove_chain(self):
+        records = [record("expected_goals", "Home FC", "sr:1",
+                          1.62, denominator_type="teams")]
+        events = [{"eventId": "sr:1", "home": "Home FC",
+                   "away": "Away FC",
+                   "bucket": {"expected_goals": 1.62}}]
+        verdicts = [{"eventId": "sr:1", "home": "Home FC",
+                     "away": "Away FC",
+                     "expected_goals_split": {
+                         "kind": "measured", "total": 1.62}}]
+        slips = [{"category": "goal_rush",
+                  "legs": [{"eventId": "sr:1"}]}]
+        census = acc.build_aimode_consumption_census(
+            records=records, verdicts=verdicts, events=events,
+            slips=slips)
+        field = census["fields"][0]
+        self.assertEqual(field["joined_bucket"], 1)
+        self.assertEqual(field["consumed"], 1)
+        self.assertEqual(field["affected_selections"], 1)
+        self.assertTrue(census["passed"])
+
+    def test_constant_consumed_values_alarm(self):
+        records = [
+            record("expected_goals", "Home FC", "sr:1", 1.30,
+                   joined_bucket=True, consumed_verdict=True),
+            record("expected_goals", "Away FC", "sr:1", 1.30,
+                   joined_bucket=True, consumed_verdict=True),
+        ]
+        census = acc.build_aimode_consumption_census(
+            records=records)
+        self.assertFalse(census["passed"])
+        self.assertIn("aimode_consumed_constant",
+                      [a["code"] for a in census["alarms"]])
+
+    def test_summary_shape_without_consumption_alarms(self):
+        summary = {"census": {
+            "aimode_xg_teams": {"present": 40, "of": 112,
+                                "residual": 112},
+            "aimode_referee": {"present": 5, "of": 55},
+        }, "xg": {"teams": 112, "residual": 112,
+                  "queried": 40, "answered": 40, "parsed": 40,
+                  "accepted": 40, "joined": 40}}
+        census = acc.build_aimode_consumption_census(
+            summary=summary)
+        codes = [a["code"] for a in census["alarms"]]
+        self.assertIn("aimode_answered_not_consumed", codes)
+        xg = [f for f in census["fields"]
+              if f["field"] == "expected_goals"][0]
+        self.assertEqual(xg["denominator"], 112)
+        self.assertEqual(xg["denominator_type"], "teams")
+        self.assertEqual(xg["consumed"], 0)
+
+    def test_no_source_tag_or_confidence_wording_on_board_face(self):
+        records = [record(
+            "expected_goals", "Home FC", "sr:1", 1.62,
+            joined_bucket=True, consumed_verdict=True)]
+        census = acc.build_aimode_consumption_census(
+            records=records)
+        board_face = "\n".join(
+            acc.format_aimode_consumption_census(census))
+        board_face += acc.render_aimode_consumption_html(census)
+        self.assertNotIn("google_ai", board_face)
+        self.assertNotIn("low confidence", board_face.lower())
+        self.assertNotIn("penalty points", board_face.lower())
+        self.assertIn("used as data", board_face)
+        appendix = acc.render_provenance_appendix_html(census)
+        self.assertIn("audit only", appendix)
+        self.assertIn("exact query for Home FC", appendix)
+        self.assertNotIn("exact query", board_face)
+
+    def test_html_table_scrolls_inside_wrapper_on_phone(self):
+        records = [record(
+            "referee", "sr:1", "sr:1", "A Referee",
+            joined_bucket=True, consumed_verdict=True)]
+        census = acc.build_aimode_consumption_census(
+            records=records)
+        page = acc.render_aimode_consumption_html(census)
+        self.assertIn("overflow-x:auto", page)
+        self.assertIn("max-width:100%", page)
+        self.assertIn("scrolls sideways inside its", page)
+        self.assertIn("scope='col'", page)
+        self.assertIn("of 1 fixtures", page)
+
+    def test_release_gate_fails_answered_not_consumed(self):
+        board = {
+            "cards": [{"eventId": "sr:1", "home": "H",
+                       "away": "A", "verdict": "NO_BET"}],
+            "slips": [],
+            "google_ai_mode": {"xg": {
+                "teams": 2, "residual": 2, "queried": 2,
+                "answered": 2, "parsed": 2, "accepted": 2,
+                "joined": 2, "consumed": 0}},
+        }
+        result = release_gates.release_gate(board)
+        check = result["checks"]["aimode_consumption_census"]
+        self.assertFalse(check["passed"])
+        self.assertIn("aimode_answered_not_consumed",
+                      check["failures"][0])
+        report = result["diagnostics"][
+            "aimode_consumption_report"]
+        self.assertIn("consumed by analysis 0", report[1])
+
+    def test_no_record_claims_no_count(self):
+        census = acc.build_aimode_consumption_census()
+        self.assertEqual(census["fields"], [])
+        self.assertTrue(census["passed"])
+        lines = acc.format_aimode_consumption_census(census)
+        self.assertIn("no consumption count is claimed", lines[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

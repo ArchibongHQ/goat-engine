@@ -55,6 +55,9 @@ _stub("leg_parity",
       bind_drift=lambda leg, odds: (None, leg.get("odds"), odds),
       drift_flag=lambda leg, bound_odds: None,
       overnight_record_exempt=lambda cat, leg: False,
+      below_clean_floor=lambda leg: False,
+      clean_floor_penalty_pts=lambda leg: 0,
+      lottery_label=lambda *a, **k: None,
       normalize_category=lambda cat: cat)
 _stub("slip_eligibility")
 
