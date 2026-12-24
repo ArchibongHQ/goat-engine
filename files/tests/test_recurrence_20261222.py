@@ -26,6 +26,7 @@ import refresh_selection_odds  # noqa: E402
 import release_gates  # noqa: E402
 import repair_evidence  # noqa: E402
 import run_checklist  # noqa: E402
+import slip_builder  # noqa: E402
 import stage_run_chain  # noqa: E402
 import validate_board  # noqa: E402
 
@@ -48,13 +49,21 @@ def stub_selection(index):
 
 class Recurrence20261222Test(unittest.TestCase):
     def test_audit_stub_pool_collapse_and_repair(self):
-        # Coverage collapse simulation: sixty stub selections,
-        # zero admitted before repair, admitted after a fresh
-        # audit. The bar itself never moves.
+        # Coverage collapse simulation: sixty stub selections.
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation and C-plus: an unverifiable audit stub
+        # labels and penalty-ranks, it no longer fences every
+        # slip, so zero are blocked and all sixty carry the
+        # audit_unverifiable label until a fresh audit repairs
+        # them. NOT_SUPPORTED still fences.
         legs = [stub_selection(i) for i in range(60)]
         blocked = [leg for leg in legs
                    if leg_parity.audit_block_reasons(leg)]
-        self.assertEqual(len(blocked), 60)
+        self.assertEqual(len(blocked), 0)
+        labelled = [leg for leg in legs
+                    if "audit_unverifiable"
+                    in slip_builder.slip_ranking_labels(leg)]
+        self.assertEqual(len(labelled), 60)
 
         def fresh(verdict, record):
             return {"verdict": "SUPPORTED",
@@ -67,6 +76,11 @@ class Recurrence20261222Test(unittest.TestCase):
         still = [leg for leg in repaired["verdicts"]
                  if leg_parity.audit_block_reasons(leg)]
         self.assertEqual(still, [])
+        still_labelled = [
+            leg for leg in repaired["verdicts"]
+            if "audit_unverifiable"
+            in slip_builder.slip_ranking_labels(leg)]
+        self.assertEqual(still_labelled, [])
 
     def test_repaired_board_is_the_board_on_disk(self):
         # The seam: slips read memory, the self check reads disk.

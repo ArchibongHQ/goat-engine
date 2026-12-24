@@ -42,21 +42,22 @@ class FixtureCoverageTest(unittest.TestCase):
                          ["three_odds", "lottery_ticket"])
 
     def test_lottery_complete_forty_and_no_silent_drop(self):
-        # Forty five selected fixtures below the clean floor
-        # but inside the lottery sanity fence: clean slips
-        # cannot take them, the lottery ticket completes
-        # forty, and the remaining five carry the named
-        # lottery full reason instead of vanishing.
+        # Forty five selected fixtures below the former clean
+        # floor but inside the lottery sanity fence.
+        # Test-change-reason: Peter 24 Dec 2026 discarded the
+        # clean floor as a fence, so clean slips now take these
+        # legs labelled with a ranking penalty and coverage
+        # reaches all forty five selected fixtures. The lottery
+        # ticket still completes its forty aim and no fixture
+        # vanishes silently.
         vs = [leg(i, conf=80.0 - i * 0.1, odds=1.50,
                   lb_ev=-0.30) for i in range(45)]
         built = build(vs)
         self.assertEqual(len(built["lottery_ticket"]["legs"]), 40)
         cov = built["lottery_ticket"]["fixture_coverage"]
         self.assertEqual(cov["selected"], 45)
-        self.assertEqual(cov["covered"], 40)
-        self.assertEqual(len(cov["uncovered"]), 5)
-        for row in cov["uncovered"]:
-            self.assertIn("lottery_full_40", row["reason"])
+        self.assertEqual(cov["covered"], 45)
+        self.assertEqual(cov["uncovered"], [])
         doc = slip_builder.slips_document(built)
         self.assertEqual(doc["fixture_coverage"]["selected"], 45)
 
