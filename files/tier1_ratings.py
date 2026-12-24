@@ -269,7 +269,8 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
     defence_source, quarantined, n, fallbacks[]}} for
     (home, home) and (away, away). Fallback ladder per component:
     football-data xg -> football-data goals -> enrichment
-    goals_conceded (defence only) -> league mean 1.0. Every step down
+    goals_scored (attack) / goals_conceded (defence) -> league mean
+    1.0. Every step down
     is recorded in fallbacks[].
     """
     enc = (enrichment or {}).get("enrichment", {}) if isinstance(enrichment, dict) else {}
@@ -290,7 +291,24 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             tr["goals_for"] if tr else None,
             n, avg_xg, league_mean_total)
         if a_src == "league_mean":
-            fb.append("attack: no xg/goals for %s %s — league mean 1.0" % (side, venue))
+            # Attack fallback (data-parity fix, 24 Dec 2026): enrichment
+            # goals_scored_per_match was present for 44/56 fixtures while
+            # attack stayed constant 1.0, because only defence had an
+            # enrichment fallback. Mirror the defence ladder exactly:
+            # same shrinkage, same assumed n, source stamped.
+            gs_val = _gv(enc, "attacking", side, "goals_scored_per_match")
+            if gs_val is not None and league_mean_total:
+                raw = _f(gs_val)
+                if raw is not None:
+                    attack, a_q = shrink_rating(
+                        raw / (league_mean_total / 2.0),
+                        ENRICHMENT_ASSUMED_N)
+                    a_src = "goals_scored_enrichment"
+                    fb.append("attack: fd missing for %s — enrichment "
+                              "goals_scored_per_match (season, not "
+                              "venue-split; assumed n=3)" % side)
+            if a_src == "league_mean":
+                fb.append("attack: no xg/goals for %s %s — league mean 1.0" % (side, venue))
         defence, d_src, d_q = _rate_component(
             tr["xg_against"] if tr else None,
             tr["goals_against"] if tr else None,
@@ -318,6 +336,65 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
 
 
 # ---------------------------------------------------------------- combined xG
+def expected_goals_split(event, enrichment):
+    """Per-fixture expected-goals split with kind, source and reason.
+
+    Oracle (hfpts_story_market.central, read-only reference) prints a
+    home/away split from weighted goals models, falling back to venue
+    splits: mu_home=(home gf/played + away ga/played)/2. GOAT plumbing
+    mirrors that shape from data it already acquires, labelled by what
+    it actually is, never as measured xG when it is goals data:
+      1. football-data xg block -> kind "xg", source "fd_xg_season"
+      2. football-data goals_for -> kind "goals_estimate",
+         source "fd_goals_season"
+      3. enrichment attacking goals_scored + defensive
+         goals_conceded, Oracle venue formula on season rates ->
+         kind "goals_estimate", source "enrichment_goals_rates"
+      4. enrichment goals_scored only -> kind "goals_estimate",
+         source "enrichment_goals_scored"
+      5. nothing -> kind "none", home/away/total None, plain reason.
+    No value is invented: a missing side stays missing.
+    """
+    fd = event.get("football_data") or {}
+    xg = fd.get("xg") or {}
+    h_xg, a_xg = _f(xg.get("home_season_xg_for")), _f(xg.get("away_season_xg_for"))
+    if h_xg is not None and a_xg is not None:
+        return {"home": round(h_xg, 2), "away": round(a_xg, 2),
+                "total": round(h_xg + a_xg, 2), "kind": "xg",
+                "source": "fd_xg_season", "reason": None}
+    teams = fd.get("teams") or {}
+    h = _fd_team_rates(teams.get("home"), "home", "home")
+    a = _fd_team_rates(teams.get("away"), "away", "away")
+    if h and a and h["goals_for"] is not None and a["goals_for"] is not None:
+        return {"home": round(h["goals_for"], 2),
+                "away": round(a["goals_for"], 2),
+                "total": round(h["goals_for"] + a["goals_for"], 2),
+                "kind": "goals_estimate", "source": "fd_goals_season",
+                "reason": None}
+    enc = (enrichment or {}).get("enrichment", {}) if isinstance(enrichment, dict) else {}
+    h_gs = _f(_gv(enc, "attacking", "home", "goals_scored_per_match"))
+    a_gs = _f(_gv(enc, "attacking", "away", "goals_scored_per_match"))
+    h_gc = _f(_gv(enc, "defensive", "home", "goals_conceded_per_match"))
+    a_gc = _f(_gv(enc, "defensive", "away", "goals_conceded_per_match"))
+    if None not in (h_gs, a_gs, h_gc, a_gc):
+        mu_h, mu_a = (h_gs + a_gc) / 2.0, (a_gs + h_gc) / 2.0
+        return {"home": round(mu_h, 2), "away": round(mu_a, 2),
+                "total": round(mu_h + mu_a, 2), "kind": "goals_estimate",
+                "source": "enrichment_goals_rates", "reason": None}
+    if h_gs is not None and a_gs is not None:
+        return {"home": round(h_gs, 2), "away": round(a_gs, 2),
+                "total": round(h_gs + a_gs, 2), "kind": "goals_estimate",
+                "source": "enrichment_goals_scored", "reason": None}
+    missing = [name for name, v in (("home goals scored", h_gs),
+                                    ("away goals scored", a_gs))
+               if v is None]
+    return {"home": None, "away": None, "total": None, "kind": "none",
+            "source": "none",
+            "reason": ("no expected-goals split: football-data xg and "
+                       "goals absent, enrichment missing "
+                       + " and ".join(missing or ["goals rates"]))}
+
+
 def combined_xg(event, enrichment, league_mean_total):
     """Combined expected goals (home xG-for + away xG-for) + band.
 
@@ -346,7 +423,11 @@ def combined_xg(event, enrichment, league_mean_total):
         if h and a and h["goals_for"] is not None and a["goals_for"] is not None:
             val, src = h["goals_for"] + a["goals_for"], "fd_goals_season"
         else:
-            val, src = league_mean_total, "league_prior"
+            split = expected_goals_split(event, enrichment)
+            if split["kind"] != "none":
+                val, src = split["total"], split["source"]
+            else:
+                val, src = league_mean_total, "league_prior"
     band = "strong" if val >= XG_STRONG else ("acceptable" if val >= XG_ACCEPT else "reject")
     return val, band, src
 
@@ -494,6 +575,7 @@ def rate_fixture(event, verdict, enrichment, league_table):
         "team_n_home": h["n"], "team_n_away": a["n"],
         "combined_xg": round(cxg_val, 2),
         "xg_band": cxg_band, "xg_source": cxg_src,
+        "expected_goals_split": expected_goals_split(event, enrichment),
         "p_model_plain_pct": round(p_plain * 100.0, 1),
         "p_model_pct": p_model_pct,
         "p_market_pct": p_market_pct,

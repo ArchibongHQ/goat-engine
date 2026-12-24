@@ -4019,6 +4019,13 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     # one scattered internal text block.
     parts.append("<p>%s</p>" % esc(
         arbiter_disclosure_line(verdicts, slips)))
+    try:
+        import data_consumption_census as _dcc
+        parts.append("<p>%s</p>" % esc(
+            _dcc.census_line(verdicts, events)))
+    except Exception:
+        parts.append("<p>Data consumption census unavailable: "
+                     "module failed to load, counts not claimed.</p>")
     parts.append(
         "<details><summary>Evidence and direction monitor"
         "</summary><p>%s</p></details>" % esc(

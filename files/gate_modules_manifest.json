@@ -38,6 +38,7 @@
     "story_gate.py",
     "coherence_gate.py",
     "data_honesty.py",
+    "data_consumption_census.py",
     "gate_shadow.py",
     "fixture_stream.py",
     "goals_rich.py",

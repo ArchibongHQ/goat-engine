@@ -55,9 +55,20 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 
 # A listing at/above this size normally carries the Corners group
 # (11 Dec: 21/23 corners fixtures listed >=250; the 5 exceptions at
-# ~515 were Ligue 2, confirmed not offered). Below it, no corners is
-# the book's thin catalogue, not an acquisition gap.
-LARGE_LISTING = 250
+# ~515 were Ligue 2, confirmed not offered). Threshold lowered
+# 250 -> 200 on 24 Dec 2026: corner markets appeared on 23 Dec on
+# fixtures listing 203-209 markets, while 24 Dec largest listing was
+# 229, so the 250 gate attempted zero re-fetches and recorded 55
+# fixtures not offered on assumption, not proof. Below the threshold
+# no corners may still be the book's thin catalogue, which is why the
+# largest no-corners fixtures are always probed (CORNER_PROBE_TOP)
+# before any not-offered conclusion is drawn for the slate.
+LARGE_LISTING = 200
+# Always re-fetch this many largest-catalogue no-corners fixtures,
+# whatever the threshold says, so "not offered" rests on a live probe
+# of the fixtures most likely to carry corners, never on listing size
+# alone. Budget still caps the total plan.
+CORNER_PROBE_TOP = 10
 THIN_RATIO = 0.5
 THIN_MIN_LISTING = 40
 
@@ -118,9 +129,21 @@ def widening_plan(events, budget=None):
     silently."""
     if budget is None:
         budget = int(os.environ.get("GOAT_INVENTORY_WIDEN_BUDGET", "80"))
-    cands = [c for c in (classify_fixture(e) for e in events)
-             if c["status"] in _PRIORITY]
-    cands.sort(key=lambda c: (_PRIORITY[c["status"]],
+    rows = [classify_fixture(e) for e in events]
+    cands = [c for c in rows if c["status"] in _PRIORITY]
+    # Corner probe: largest no-corners fixtures not already candidates
+    # are re-fetched once and labelled corners_probe, so a slate whose
+    # largest listing sits below LARGE_LISTING still proves offered
+    # against not offered on live data (24 Dec defect).
+    have = {c["eventId"] for c in cands}
+    probe = [c for c in rows
+             if not c["corners_offered"] and c["eventId"] not in have
+             and c["detail_markets"] > 0]
+    probe.sort(key=lambda c: -c["listing_markets"])
+    for c in probe[:CORNER_PROBE_TOP]:
+        c = dict(c, status="corners_probe")
+        cands.append(c)
+    cands.sort(key=lambda c: (_PRIORITY.get(c["status"], 2),
                               -c["listing_markets"]))
     return cands[:budget], max(0, len(cands) - budget)
 
@@ -207,7 +230,9 @@ def widen_events(events, budget=None, pace_s=None, fetcher=None,
             rec["detail_after"] = len(merged)
             rec["markets_added"] = added
             rec["corners_after"] = _has_corners(merged)
-            if cand["status"] == "large_no_corners" and not rec["corners_after"]:
+            if not rec["corners_after"] and (
+                    cand["status"] in ("large_no_corners", "corners_probe")
+                    or cand["listing_markets"] >= LARGE_LISTING):
                 rec["outcome"] = "not_offered_confirmed"
             elif added:
                 rec["outcome"] = "widened"
