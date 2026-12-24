@@ -168,6 +168,10 @@ def _summary_records(summary):
     explicit = summary.get("consumption_records") \
         or summary.get("records")
     rows.extend(_records_from_input(explicit))
+    if rows:
+        # Explicit per-unit records are the census. Summary counts
+        # beside them would double-count every stage.
+        return rows
     census = summary.get("census") or {}
     detailed = set()
     if isinstance(summary.get("xg"), dict) and summary["xg"]:
@@ -538,7 +542,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             rec["constant"] = len(values) > 1 and len(unique) == 1
         rec["provenance"] = provenance
         label = rec["label"]
-        if rec["answered"] > 0 and rec["consumed"] == 0:
+        if rec["answered"] > 0 and rec["accepted"] > 0 and \
+                rec["consumed"] == 0:
             alarms.append({
                 "code": "aimode_answered_not_consumed",
                 "field": field,

@@ -34,13 +34,23 @@ captcha blocks that route only and the queue switches route where a
 lawful route exists. Provenance stays in cache and audit metadata.
 Downstream fields are source-neutral and used with no confidence
 penalty. The stage writes events_backfilled.json plus a census naming
-gap, queried, answered, parsed and consumed by tier. Analysis reads
-the backfilled output. Remaining queue is named resumable state, not
-a reason to discard filled data.
+gap, queried, answered, parsed, accepted, joined and consumed by
+field. One apply path only: google_ai_mode.apply_backfill_to_events
+is the sole event writer; Lane B queue/parser and Lane C gap and
+truth modules are libraries it calls. One scheduler only:
+aimode_backfill_schedule.run_backfill executes every ask queue.
+Cached cloud evidence (--evidence-dir, cloud-*.json) enters through
+the same Lane H validator and Lane C truth gate as live answers;
+generic source pages, identity flags, duplicate conflicts and
+profile summaries without rows quarantine by name and never
+consume. Landed fields merge gap-only into the full events.json so
+batch drivers and the Arbiter bucket read the same backfill story
+reads from the slim file. Remaining queue is named resumable
+state, not a reason to discard filled data.
 
 ```bash
 python3 <pipeline-dir>/slim_events.py events.json events_backfill_input.json
-python3 <pipeline-dir>/google_ai_mode.py --run-dir <run-dir> --date <date> --mode backfill --events events_backfill_input.json --events-out events_backfilled.json
+python3 <pipeline-dir>/google_ai_mode.py --run-dir <run-dir> --date <date> --mode backfill --events events_backfill_input.json --events-out events_backfilled.json --evidence-dir <evidence-dir>
 python3 <pipeline-dir>/slim_events.py events_backfilled.json events_story.json
 python3 <pipeline-dir>/pipeline_health.py preflight-story --run-dir <run-dir> --events-story events_story.json
 python3 <pipeline-dir>/one_engine.py events_story.json \

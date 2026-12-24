@@ -32,10 +32,43 @@ def stats_answer(team, rows=6):
     return json.dumps({"team": team, "matches": matches})
 
 
+def gismo_fixtures(home="Alpha FC", away="Beta FC"):
+    """Gismo season fixtures confirming stats_answer rows exactly."""
+    matches = []
+    for team in (home, away):
+        for i in range(6):
+            venue_home = i % 2 == 0
+            matches.append({
+                "_id": "%s-%d" % (team, i),
+                "time": {"date": "%02d/12/26" % (20 - i)},
+                "teams": {
+                    "home": {"name": team if venue_home
+                             else "Rivals %d" % i},
+                    "away": {"name": "Rivals %d" % i
+                             if venue_home else team}},
+                "result": {"home": 2 if venue_home else 1,
+                           "away": 1 if venue_home else 2}})
+    return [{"data": {"matches": matches}}]
+
+
+def xg_json_answer(query, xgf=1.42, xga=1.08):
+    """Metadata JSON answer Lane H can validate and consume."""
+    team = query.split(" football xG")[0].strip()
+    return json.dumps({
+        "team": team, "competition": "Test League 2026/27",
+        "season": "2026/27", "matches_sample": 11,
+        "xg_for_per_match": xgf, "xg_against_per_match": xga,
+        "xg_basis": "expected_goals",
+        "source_urls": ["https://footystats.org/clubs/test-1"]})
+
+
 def gap_event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
     return {"eventId": eid, "home": home, "away": away,
             "league": "Test League", "kickoff_wat": DATE + "T20:00:00",
-            "marketCount_listing": 120, "stats": {"error": "no docs"}}
+            "marketCount_listing": 120,
+            "stats": {"error": "no docs",
+                      "stats_season_fixtures": gismo_fixtures(
+                          home, away)}}
 
 
 def covered_event(eid="sr:match:2"):
@@ -76,8 +109,7 @@ class XgResidualTest(unittest.TestCase):
 
             def ask(query):
                 asked.append(query)
-                return "Alpha FC xG stands at approximately 1.42 per " \
-                       "game, xGA 1.08 per game this season."
+                return xg_json_answer(query)
 
             stats = gam.collect_xg(
                 ["Arsenal", "Alpha FC", "Old Team"], structured, cache,
@@ -148,7 +180,8 @@ class StatsGapTest(unittest.TestCase):
             # Covered fixture stats untouched, input list untouched.
             self.assertIn("stats_season_tables",
                           applied["events"][1]["stats"])
-            self.assertEqual(events[0]["stats"], {"error": "no docs"})
+            self.assertEqual(events[0]["stats"]["error"], "no docs")
+            self.assertNotIn("recentGoals", events[0]["stats"])
             # Cache lives under run folder, never repo .tmp.
             self.assertTrue((Path(tmp) / "google_ai_mode" /
                              "stats_aimode" / DATE).exists())
@@ -295,9 +328,11 @@ class PlumbingTest(unittest.TestCase):
 
         async def fake_table(teams, max_workers=None, wait_ms=4000):
             calls.append((list(teams), max_workers, wait_ms))
-            return {"alpha fc": {"xgf": 1.4, "xga": 1.1, "n": None,
-                                 "div": "", "src": "google_ai",
-                                 "fetched_at": DATE}}
+            return {"alpha fc": {
+                "team": "Alpha FC", "xgf": 1.4, "xga": 1.1, "n": 11,
+                "competition": "Test League 2026/27",
+                "source_urls": ["https://footystats.org/clubs/a-1"],
+                "src": "google_ai", "fetched_at": DATE}}
 
         original = xg_tool.fetch_xg_fallback_table
         xg_tool.fetch_xg_fallback_table = fake_table
@@ -864,8 +899,7 @@ class BackfillPolicyTest(unittest.TestCase):
 
         def ask(query):
             asked.append(query)
-            return "xG stands at approximately 1.42 per game, " \
-                   "xGA 1.08 per game this season."
+            return xg_json_answer(query)
 
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "ai_mode_xg.json"
@@ -889,9 +923,7 @@ class BackfillPolicyTest(unittest.TestCase):
     def test_captcha_switches_route_and_queue_continues(self):
         routes = [
             ("vm", lambda q: "unusual traffic recaptcha"),
-            ("cloud", lambda q: "Team xG stands at approximately "
-                                "1.42 per game, xGA 1.08 per game "
-                                "this season."),
+            ("cloud", lambda q: xg_json_answer(q)),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             stats = gam.collect_xg(
@@ -940,6 +972,7 @@ class BackfillPolicyTest(unittest.TestCase):
     def test_thin_stats_fill_missing_side_never_overwrite(self):
         event = gap_event()
         event["stats"] = {
+            "stats_season_fixtures": gismo_fixtures(),
             "stats_season_tables": {"home": {"pos": 3}},
             "recentGoals": {
                 "home": {"scored_avg": 9.9, "conceded_avg": 0.1,
@@ -1005,8 +1038,7 @@ class BackfillPolicyTest(unittest.TestCase):
             return stats_answer(team)
 
         def xg_ask(query):
-            return "Team xG stands at approximately 1.80 per " \
-                   "game, xGA 1.00 per game this season."
+            return xg_json_answer(query, 1.80, 1.00)
 
         with tempfile.TemporaryDirectory() as tmp:
             gam.collect_referee_injuries([event], DATE, tmp,
@@ -1040,11 +1072,13 @@ class BackfillPolicyTest(unittest.TestCase):
             self.assertEqual(feats["last5_away"]["goals_against"], 1.0)
             self.assertEqual(feats["referee"]["name"], "John Brooks")
             self.assertEqual(feats["referee"]["cards_per_match"], 4.2)
-            self.assertEqual(
-                feats["injuries"]["home"]["missing_usual_starters"], 1)
+            self.assertIsNone(
+                feats["injuries"]["home"]["missing_usual_starters"])
+            self.assertEqual(filled["injuries"]["home_count"], 1)
+            self.assertIsNone(filled["injuries"]["away_count"])
             split = tier1_ratings.expected_goals_split(filled, {})
             self.assertEqual(split["kind"], "xg")
-            self.assertEqual(split["source"], "backfill_xg")
+            self.assertEqual(split["source"], "gapfill")
             self.assertEqual(split["total"], 2.8)
 
     def test_stage_census_funnel_and_resumable(self):
@@ -1056,8 +1090,7 @@ class BackfillPolicyTest(unittest.TestCase):
                         else "Beta FC")
                 return stats_answer(team)
             if "football xG and xGA" in query:
-                return "Team xG stands at approximately 1.80 " \
-                       "per game, xGA 1.00 per game this season."
+                return xg_json_answer(query, 1.80, 1.00)
             return ("Referee: John Brooks. He averages 4.2 yellow "
                     "cards per match.\nAlpha FC:\n"
                     "- Jane Doe - injured (ruled out)\n"

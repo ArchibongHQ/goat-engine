@@ -57,6 +57,9 @@ PROXY_XG_ENV_VAR = "GOAT_PROXY_XG"
 _REAL_SOURCES = {
     "fotmob", "footystats", "understat", "fbref", "fbref.com",
     "football-data", "football_data", "football-data.co.uk", "gismo",
+    # Validated gap-fill measured expected goals (Peter 24 Dec 2026):
+    # accepted data is used at full weight, no tag penalty downstream.
+    "gapfill", "backfill",
 }
 # Source / kind spellings that mean a shots-derived estimate.
 _PROXY_SOURCES = {"proxy", "proxy_shots", "shots-proxy", "shots_proxy"}
@@ -65,6 +68,8 @@ _MIRRORED_SOURCES = {"mirrored", "mirror", "copied", "copy"}
 _KIND_ALIASES = {
     "measured": REAL,
     "real": REAL,
+    "gapfill": REAL,
+    "backfill": REAL,
     "proxy": PROXY,
     "proxy_shots": PROXY,
     "shots-proxy": PROXY,

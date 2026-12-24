@@ -322,17 +322,17 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 and league_mean_total:
             attack, a_q = shrink_rating(
                 _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
-            a_src = "xg_ai_mode"
-            fb.append("attack: ai_mode xgf %.2f over %s matches"
+            a_src = "xg_gapfill"
+            fb.append("attack: gapfill xgf %.2f over %s matches"
                       % (_f(_ai.get("xgf")), _ai.get("n")))
         if d_src == "league_mean" and _f(_ai.get("xga")) is not None \
                 and league_mean_total:
             defence, d_q = shrink_rating(
                 _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
-            d_src = "xg_ai_mode"
-            fb.append("defence: ai_mode xga %.2f over %s matches"
+            d_src = "xg_gapfill"
+            fb.append("defence: gapfill xga %.2f over %s matches"
                       % (_f(_ai.get("xga")), _ai.get("n")))
-        if n is None and "xg_ai_mode" in (a_src, d_src):
+        if n is None and "xg_gapfill" in (a_src, d_src):
             n = int(_ai_n)
         if d_src == "league_mean":
             # Defence-only fallback: enrichment goals_conceded_per_match
@@ -367,7 +367,7 @@ def expected_goals_split(event, enrichment):
     it actually is, never as measured xG when it is goals data:
       1. football-data xg block -> kind "xg", source "fd_xg_season"
       1b. neutral backfilled event xg both teams -> kind "xg",
-         source "backfill_xg", used with no penalty
+         source "gapfill", used with no penalty
       2. football-data goals_for -> kind "goals_estimate",
          source "fd_goals_season"
       3. enrichment attacking goals_scored + defensive
