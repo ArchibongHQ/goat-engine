@@ -1707,6 +1707,35 @@ def _is_corners_verdict(v):
                                   "market": v.get("market")})
 
 
+def _arbiter_locked(v):
+    """True when Arbiter has signed this row's decision.
+
+    Arbiter chooses one of the two engine picks, or records no
+    pick. Downstream gates may label that decision and rank it.
+    They must never fall through to a third market, assign a pick
+    over an Arbiter no bet, or strip the final to no bet. A banned
+    or structurally defective final stays visible so validator
+    and checklist withhold by name instead of a gate silently
+    substituting a different selection. On 24 Dec 2026 this gate
+    replaced 45 of 52 Arbiter finals because finals that differed
+    from the story pick were treated as story-unaligned fallthrough
+    candidates.
+    """
+    arbiter = v.get("arbiter") if isinstance(v, dict) else None
+    if not isinstance(arbiter, dict) or arbiter.get("mode") != "live":
+        return False
+    final = arbiter.get("final_pick")
+    if isinstance(final, dict) and final.get("market"):
+        return ((v.get("market"), str(v.get("specifier") or ""),
+                 v.get("outcome"))
+                == (final.get("market"),
+                    str(final.get("specifier") or ""),
+                    final.get("outcome")))
+    return bool(arbiter.get("chosen_engine")
+                or arbiter.get("goat_decision")
+                or arbiter.get("oracle_decision"))
+
+
 def _replace_or_shadow_corners(v, cand_record, counts):
     """Corners flag OFF at verdict level: replace a corners SELECTION
     with the best non-corners market (story-aligned first), or stamp
@@ -1714,6 +1743,14 @@ def _replace_or_shadow_corners(v, cand_record, counts):
     corners selection never leaves this gate while the flag is OFF."""
     if not _is_corners_verdict(v) or _corners_flag_on():
         v.pop("corners_shadow", None)
+        return False
+    if _arbiter_locked(v):
+        # Label the signed final as shadow. Never replace it.
+        v["corners_shadow"] = True
+        v["corners_shadow_reason"] = (
+            "corners flag OFF or proof bar unrecorded/unmet: "
+            "Arbiter final labelled shadow, never replaced")
+        counts["corners_shadow"] = counts.get("corners_shadow", 0) + 1
         return False
     pool = fallthrough_candidates(v, cand_record)
     cand = pool[0] if pool else best_aligned_candidate(
@@ -1832,6 +1869,17 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 # 6 early fixtures). Stamp labels + ranking penalty
                 # truthfully; the booked pick itself is untouched.
                 _label_selection(v, violations)
+                violations = []
+            if violations and _arbiter_locked(v):
+                # Arbiter signed this exact pick. Gate failures are
+                # labels and ranking penalty only. Banned or
+                # structurally defective finals remain visible for
+                # validator and checklist to withhold by name.
+                _label_selection(v, violations)
+                counts["arbiter_final_locked"] = counts.get(
+                    "arbiter_final_locked", 0) + 1
+                counts["labelled_selections"] = counts.get(
+                    "labelled_selections", 0) + 1
                 violations = []
             if violations and v.get("market") and not _no_market_or_data(v, cand_record):
                 _cur={"market":v.get("market"),"outcome":v.get("outcome"),
@@ -2074,6 +2122,7 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                     _label_selection(v, selection_violations(v))
                 counts["selections_after"] += 1
         if v.get("verdict") == "NO_BET" and \
+                not _arbiter_locked(v) and \
                 not _no_market_or_data(v, cand_record):
             # F-348: upstream No bet with markets+data gets its best
             # story-aligned market assigned, gate-labelled.
