@@ -4054,6 +4054,13 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     except Exception:
         parts.append("<p>Data consumption census unavailable: "
                      "module failed to load, counts not claimed.</p>")
+    try:
+        import aimode_gapfill as _agf
+        parts.append("<p>%s</p>" % esc(
+            _agf.report_line(events, verdicts)))
+    except Exception:
+        parts.append("<p>Gap-fill consumption line unavailable: "
+                     "module failed to load, counts not claimed.</p>")
     parts.append(
         "<details><summary>Evidence and direction monitor"
         "</summary><p>%s</p></details>" % esc(

@@ -1837,15 +1837,18 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     def _ref_val(key):
         v = _enc_ref.get(key)
         return v.get("value") if isinstance(v, dict) else v
+    _bucket_ref = event.get("referee") or {}
     _ref_name = (_ref_val("referee") or _ref_val("referee_livescore")
-                 or _ref_val("referee_gismo"))
+                 or _ref_val("referee_gismo")
+                 or _bucket_ref.get("name"))
     if isinstance(_ref_name, dict):
         _ref_name = _ref_name.get("name")
     _ref_avg_row = ((enrichment.get("livescore_prep") or {})
                     .get("referee_avg") or {})
     _ref_cards = _num(_ref_avg_row.get("cards_per_match")
                       or _ref_avg_row.get("avg_cards")
-                      or _ref_avg_row.get("totalcards_per_match"))
+                      or _ref_avg_row.get("totalcards_per_match")
+                      or _bucket_ref.get("cards_per_match"))
     feats["referee"] = {
         "name": _ref_name or None,
         "cards_per_match": _ref_cards,
@@ -1857,8 +1860,8 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                    else "referee not publicly available in enrichment "
                         "gismo, livescore or averages blocks"),
     }
-    feats["injuries"] = enrichment.get("injuries") or stats.get(
-        "stats_season_injuries") or []
+    feats["injuries"] = enrichment.get("injuries") or event.get(
+        "injuries") or stats.get("stats_season_injuries") or []
     # D24: crowd regime from the fixture date (kickoff when present,
     # else the event date); an explicit event["crowd_regime"] wins.
     # The lambda application is guarded (see P-D24-1, not applied
@@ -5928,6 +5931,9 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         if isinstance(r, dict) and r.get("title")]
     verdict["weather"] = feats.get("weather")
     verdict["referee"] = feats.get("referee")
+    verdict["injuries"] = feats.get("injuries")
+    if event.get("gapfill_trace"):
+        verdict["gapfill_trace"] = event["gapfill_trace"]
     verdict["news_score"] = round(news_score(feats), 4)
     verdict["data_citations"] = data_citations(feats)
     if elo_w:

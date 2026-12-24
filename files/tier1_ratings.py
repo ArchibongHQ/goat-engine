@@ -361,6 +361,17 @@ def expected_goals_split(event, enrichment):
         return {"home": round(h_xg, 2), "away": round(a_xg, 2),
                 "total": round(h_xg + a_xg, 2), "kind": "xg",
                 "source": "fd_xg_season", "reason": None}
+    # Accepted gap-fill expected-goals pair (Lane C): structured
+    # football-data xg above still wins, gap-fill never outranks it.
+    # Used as data with no confidence penalty.
+    _gx = event.get("xg") or {}
+    _gh, _ga = _gx.get("home") or {}, _gx.get("away") or {}
+    if _f(_gh.get("xgf")) is not None and _f(_ga.get("xgf")) is not None:
+        mu_h = (_f(_gh["xgf"]) + (_f(_ga.get("xga")) or 0.0)) / 2.0
+        mu_a = (_f(_ga["xgf"]) + (_f(_gh.get("xga")) or 0.0)) / 2.0
+        return {"home": round(mu_h, 2), "away": round(mu_a, 2),
+                "total": round(mu_h + mu_a, 2), "kind": "xg",
+                "source": "gapfill", "reason": None}
     teams = fd.get("teams") or {}
     h = _fd_team_rates(teams.get("home"), "home", "home")
     a = _fd_team_rates(teams.get("away"), "away", "away")
