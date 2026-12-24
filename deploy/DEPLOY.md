@@ -145,8 +145,9 @@ payment himself. No secret ever goes in chat.
     Coolify, watch the old container log the drain and exit 0
     inside the grace period, health passes, board still today,
     then roll forward.
-    Backup check: Hetzner backup exists, app volume snapshot taken,
-    restore into a spare resource once.
+    Backup check: Hetzner backup exists, board volume snapshot taken,
+    Neon branch snapshot taken before migration, and subscriber
+    records restored into a spare Neon branch once.
 
 Costs on buy day: domain $8.20 once for year one. Hetzner bills in
 arrears, hourly to monthly cap, EUR 20.39 a month with backups
@@ -168,7 +169,13 @@ TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET.
 
 Runtime: HOST, PORT, BASE_URL, GOAT_ENV, NODE_ENV, APP_ENV,
 ENVIRONMENT, GOAT_BUILD_ID, GIT_SHA, GOAT_ALLOW_LIVE_VENDORS,
-GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED.
+GOAT_ALLOW_SIMULATE, GOAT_BOARD_CHAT_ENABLED, GOAT_STORAGE_MODE,
+GOAT_DB_SERVICE_USER_ID. Deployed staging and production set
+GOAT_STORAGE_MODE to neon. DATABASE_URL is the pooled Neon connection
+from Coolify secrets. GOAT_DB_SERVICE_USER_ID is the non-secret service
+context identifier used for row security. The application loads the
+subscriber snapshot before it starts and holds each success response
+until the Neon storage transaction commits.
 SUPPORT_RESPONSE_WINDOW_HOURS is optional: set it only when the
 support response window and staffing rota are decided. Unset, the
 cancellation and credit desk copy says plainly that the window is
@@ -185,13 +192,17 @@ operations preparation, provider burn in, isolated stack rules,
 migration, backup, rollback and alert steps live in
 deploy/OPS-RUNBOOK-W0-06.md.
 
-State paths: GOAT_LOCAL_DB, GOAT_PAYMENTS_STORE_PATH, GOAT_BOARD_DIR,
-GOAT_RUNS_DIR (daily-runs folder the public record reads scores
-from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH (optional private
-path to the delivery ledger the admin operations wall reads for
-channel receipts, with codes and chat identifiers stripped), and
-GOAT_BACKUP_MANIFEST_PATH (optional private path to the backup
-manifest the admin operations wall reads for backup record state).
+Local development state paths: GOAT_LOCAL_DB,
+GOAT_PAYMENTS_STORE_PATH and GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH.
+These names are forbidden in deployed staging and production, where
+subscriber records live in Neon. Board and operations paths remain
+GOAT_BOARD_DIR, GOAT_RUNS_DIR (daily-runs folder the public record
+reads scores from, CP-07 and CP-20), GOAT_DELIVERY_LEDGER_PATH
+(optional private path to the delivery ledger the admin operations
+wall reads for channel receipts, with codes and chat identifiers
+stripped), and GOAT_BACKUP_MANIFEST_PATH (optional private path to
+the backup manifest the admin operations wall reads for backup record
+state).
 
 Vendors, optional until their gate: CLERK_API_URL, CLERK_ISSUER_URL,
 CLERK_AUTHORIZED_PARTIES, PAYSTACK_API_URL,
@@ -418,19 +429,34 @@ public URL, not just localhost.
 ## Backup and rollback
 
 Hetzner automatic backups: seven daily server copies, already in
-the EUR 20.39. App state lives on the app-data volume
-(local-db.json, payments.json, board). Until Neon is live, dump the
-volume daily to R2 with a scoped token. Restore drill monthly,
-dated. Rollback is the previous image digest in Coolify; state
-volume is untouched by rollback. Database backups proper (hourly
-money tables, encrypted, PITR limits stated) land with Neon.
-A restored state file that is torn, empty or the wrong shape refuses
-at boot with local_db_corrupt and is left untouched, same rule as the
-payments store. Only a missing file starts empty. Health never goes
-green over an empty database that a bad restore created, so rollback
-is: stop, put the previous good copy back, boot, check health and
-counts. Never delete a refused file before the good copy serves; it
-is the evidence of what the backup held.
+the EUR 20.39. The app-data volume holds board files only.
+Subscriber identity, trial, referral, entitlement, payment, support,
+chat and audit records live in Neon through migration
+`0004_subscriber_records.sql`. Apply migrations in filename order on
+a Neon branch first, verify forced row security and the state version
+row, then apply to main only after the owner approves the live write.
+Take a Neon branch snapshot before each migration. That branch is the
+rollback point.
+
+Application rollback is the previous image digest in Coolify only
+when that image reads Neon subscriber records. An older image that
+reads only local database and payments files must not serve traffic
+after the cutover import or any Neon write, because it would hide
+newer registrations, entitlements and payments. Schema changes stay
+expand first and contract later. Database
+rollback is restore of the pre-migration Neon branch, or export of
+`subscriber_records` and `subscriber_state_meta` followed by the
+compensating script in
+`app/db/migrations/compensating/0004_subscriber_records.down.sql`.
+Never run the compensating script before the export is verified,
+because it drops the only Neon copy of subscriber records.
+
+A missing subscriber state version row, a placeholder database
+client, a version conflict or a failed commit fails closed. Health
+reports the storage mode and version, and a failed commit returns a
+storage unavailable response instead of a false success. Restore
+drills run monthly on a spare Neon branch and prove registration,
+entitlement read, support read and audit read from restored records.
 
 ## Localhost supervisor
 

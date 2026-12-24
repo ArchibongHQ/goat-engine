@@ -38,7 +38,14 @@ test('production boot fails closed with no vendor slots', () => {
 });
 
 test('staging boot serves health with security headers, no HSTS', async () => {
-  const server = createApp({ env: { GOAT_ENV: 'staging' } });
+  const server = createApp({
+    env: { GOAT_ENV: 'staging' },
+    subscriberStorage: {
+      mode: 'neon', label: 'Neon subscriber storage', version: 0,
+      state: { localDb: {}, paymentsState: null },
+      commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+    },
+  });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address();

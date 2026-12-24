@@ -24,7 +24,8 @@ async function bootChild() {
   const child = spawn(process.execPath, [join(here, '..', 'server.mjs')], {
     env: {
       ...process.env, HOST: '127.0.0.1', PORT: String(port),
-      GOAT_ENV: 'staging',
+      GOAT_ENV: 'local',
+      GOAT_STORAGE_MODE: 'local-development',
       GOAT_LOCAL_DB: join(dir, 'local-db.json'),
       GOAT_PAYMENTS_STORE_PATH: join(dir, 'payments.json'),
       GOAT_BOARD_DIR: join(dir, 'board'),
@@ -142,7 +143,14 @@ test('drain deadline force-closes, second signal exits at once', async () => {
 });
 
 test('a request starting during drain gets 503, health included', async () => {
-  const server = createApp({ env: { GOAT_ENV: 'staging' } });
+  const server = createApp({
+    env: { GOAT_ENV: 'staging' },
+    subscriberStorage: {
+      mode: 'neon', label: 'Neon subscriber storage', version: 0,
+      state: { localDb: {}, paymentsState: null },
+      commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+    },
+  });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     const { port } = server.address();

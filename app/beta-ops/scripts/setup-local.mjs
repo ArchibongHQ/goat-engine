@@ -55,6 +55,7 @@ const child = spawn(process.execPath, ["app/main.mjs"], {
   cwd: new URL("../../..", import.meta.url).pathname,
   env: {
     PATH: process.env.PATH, HOST: "127.0.0.1", PORT: String(port),
+    GOAT_STORAGE_MODE: "local-development",
     GOAT_LOCAL_DB: join(stateDir, "local-db.json"),
     GOAT_PAYMENTS_STORE_PATH: join(stateDir, "payments.json"),
     GOAT_BOARD_DIR: join(stateDir, "board"),
@@ -71,7 +72,7 @@ for (let i = 0; i < 50 && !health && !exited; i++) {
     if (res.ok) {
       const body = await res.json();
       await new Promise((r) => setTimeout(r, 250));
-      if (!exited && body.ok === true && body.mode === "local-beta"
+      if (!exited && body.ok === true && body.mode === "local-development"
         && body.envMode === "local" && body.money === false) health = body;
       else break;
     }
