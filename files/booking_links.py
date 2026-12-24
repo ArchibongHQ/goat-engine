@@ -39,8 +39,10 @@ def canonical_market_name(market, specifier="", home="", away=""):
             r"(?:Asian )?Handicap [+-]?\d+(?:[.:]\d+)?", name):
         return "Asian Handicap"
     clean_sheet = re.fullmatch(
-        r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
+        r"(Home|Away|Draw)(?: Team)? [Oo]r Any Clean Sheet", name)
     if clean_sheet:
+        if clean_sheet.group(1) == "Draw":
+            return "Draw or Any Clean Sheet"
         return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
     half_clean_sheet = re.fullmatch(
         r"((?:1st|2nd) Half - )?(Home|Away)(?: Team)? Clean Sheet",

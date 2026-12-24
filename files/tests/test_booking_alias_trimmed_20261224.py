@@ -41,6 +41,8 @@ class AliasCanonicalisation(unittest.TestCase):
              ("Away Team or Any Clean Sheet", "")),
             (("Home Or Any Clean Sheet", ""),
              ("Home Team or Any Clean Sheet", "")),
+            (("Draw Or Any Clean Sheet", ""),
+             ("Draw or Any Clean Sheet", "")),
             (("2nd Half - Away Clean Sheet", ""),
              ("2nd Half - Away Team Clean Sheet", "")),
             (("1st Half - Home Team Clean Sheet", ""),
