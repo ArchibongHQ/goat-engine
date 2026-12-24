@@ -249,15 +249,26 @@ def goat_pick(row, cands, offered):
                       "implied_prob": min(0.99, 1 / float(story["odds"])),
                       "reason": "GOAT story pick %s." % (story.get("story") or "")})
     picks.extend(sorted(cands, key=lambda c: -c["combined_score"]))
+    pivot_from = None
     for pick in picks:
         if _banned(pick.get("market"), pick.get("outcome")):
             # Banned direction never stands as a card. Pivot to
             # the next exact candidate instead of crashing the
-            # whole board on one fixture.
+            # whole board on one fixture. The pivot is recorded
+            # on the chosen pick, never silent: a banned read
+            # that disappears without a record is how the
+            # Dodoma shape reached a final unnoticed.
+            if pivot_from is None:
+                pivot_from = {
+                    "market_name": pick.get("market"),
+                    "specifier": str(pick.get("specifier") or ""),
+                    "outcome": pick.get("outcome")}
             continue
         exact = _exact(pick, offered)
         if exact and not _banned(exact["market"],
                                  exact["outcome"]):
+            if pivot_from is not None:
+                exact = dict(exact, pivot_from=pivot_from)
             return exact
     return None
 
@@ -279,7 +290,10 @@ def _raw_markets(event, cands):
                     if isinstance(o, dict) and isinstance(o.get("odds"), (int, float))
                     and o["odds"] > 1]
         if market.get("name") and rows:
-            markets.append({"market_name": str(market["name"]),
+            markets.append({"id": str(market.get("id")
+                                      or market.get("market_id")
+                                      or ""),
+                            "market_name": str(market["name"]),
                             "specifier": str(market.get("specifier") or ""),
                             "outcomes": rows})
     if markets:
@@ -399,7 +413,8 @@ def _bucket_event(row, event, raw_markets):
         "league": row.get("league"),
         "listing_only": True,
         "odds": {"markets": [
-            {"name": market["market_name"],
+            {"id": market.get("id") or "",
+             "name": market["market_name"],
              "specifier": market["specifier"],
              "outcomes": {outcome["outcome"]: outcome["odds"]
                           for outcome in market["outcomes"]}}
@@ -423,6 +438,7 @@ def _bucket_verdict(row, pick, now_ts):
         "outcome": pick["outcome"], "odds": pick["odds"],
         "confidence": round(pick["probability"] * 100, 2),
         "family": pick.get("family"),
+        "pivot_from": pick.get("pivot_from"),
     }
     verdict["no_bet"] = row.get("verdict") != "SELECTION"
     verdict["no_bet_reason_code"] = row.get("no_bet_reason_code")
@@ -1008,19 +1024,48 @@ def apply_to_verdicts(result, rows, now=None):
                 # building reads. Restamp it to the Arbiter final
                 # so a different chosen leg can never ship the
                 # pre-Arbiter market at Arbiter odds. The market
-                # id survives only when the market is unchanged;
-                # booking identity is market name, specifier and
-                # outcome, never the id.
+                # identifier is the exact identifier bound from
+                # the frozen bucket for this final leg, carried
+                # through to the top level and the booking
+                # identity together. The old writer nulled the
+                # booking identity identifier whenever the chosen
+                # market differed from the board market and never
+                # restamped the top level, so Baku SC v Cabrayil
+                # shipped Double Chance with no identifier and
+                # five swap log finals carried a stale board
+                # identifier beside an empty booking identity on
+                # 24 Dec 2026. A board identifier is kept only
+                # when it already names this exact leg, market,
+                # specifier and outcome together. It is never
+                # guessed from another market.
                 old_book_as = new.get("bookAs") or {}
+                bound_id = str(final.get("market_id") or "") or None
+                if bound_id is None and (
+                        old_book_as.get("market_name")
+                        == final["market"]
+                        and str(old_book_as.get("specifier") or "")
+                        == str(final["specifier"] or "")
+                        and old_book_as.get("selection_desc")
+                        == final["outcome"]):
+                    bound_id = (str(old_book_as.get("market_id") or "")
+                                or None)
+                if bound_id is None and same_leg:
+                    bound_id = str(new.get("market_id") or "") or None
+                new["market_id"] = bound_id
                 new["bookAs"] = {
                     "market_name": final["market"],
                     "specifier": final["specifier"] or "",
                     "selection_desc": final["outcome"],
-                    "market_id": (
-                        old_book_as.get("market_id")
-                        if old_book_as.get("market_name")
-                        == final["market"] else None),
+                    "market_id": bound_id,
                 }
+                # Fail closed only on a named binding fault from
+                # the frozen bucket. A legacy final with no
+                # identifier data at all keeps the board gate
+                # decision, and the board validator still fences
+                # a shipped identity with no identifier.
+                new["booking_identity_fault"] = (
+                    None if bound_id
+                    else final.get("booking_identity_fault"))
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
                 audit_status = audit_card.get("status")
@@ -1103,6 +1148,7 @@ def apply_to_verdicts(result, rows, now=None):
             # not make a started or No bet row read as a final.
             new.pop("arbiter", None)
             new.pop("arbiter_agreement", None)
+            new.pop("booking_identity_fault", None)
             preserve_stamp = new.get("verdict") == "SELECTION"
         # The data tier follows the thin stamp in one place,
         # for final rows and kicked off rows alike. A stale
@@ -1131,6 +1177,16 @@ def apply_to_verdicts(result, rows, now=None):
                 "thin" if new["thin_data"] else "full")
         eligible = _stamp_eligibility(
             new, now, preserve_board_stamp=preserve_stamp)
+        if new.get("booking_identity_fault"):
+            # A leg whose identity truly cannot bind exactly
+            # fails closed by name. It stays a recorded final
+            # for scoring and never reaches slips as bookable.
+            eligible = False
+            new["slip_eligible"] = False
+            new["slip_ineligible_reason"] = (
+                new["booking_identity_fault"])
+            if isinstance(new.get("arbiter"), dict):
+                new["arbiter"]["slip_eligible"] = False
         kickoff = _kickoff(new)
         if new.get("verdict") != "SELECTION":
             trace = {"state": "no_bet",
@@ -1143,6 +1199,9 @@ def apply_to_verdicts(result, rows, now=None):
             trace = {"state": "in_slip_pool",
                      "reason": "clean pool consideration; booked "
                                "state is named on the slip trace"}
+        elif new.get("booking_identity_fault"):
+            trace = {"state": "watchlist",
+                     "reason": new["booking_identity_fault"]}
         else:
             trace = {"state": "watchlist",
                      "reason": "hard gate named on the board card"}

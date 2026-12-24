@@ -123,30 +123,26 @@ def _withhold_early(run_dir, detail):
 
 
 def _banned_final_leg(market, outcome):
-    """Standing fence on an Arbiter final: never Under, never
-    GG-No, never Win Either Half No. The market name alone cannot
-    ban: Over/Under with outcome Over is the allowed side, so the
-    chosen outcome carries the direction. Mirrors
-    arbiter_card.is_banned_leg plus the Win Either Half No shape
-    that fence misses."""
-    market_text = str(market or "").lower()
-    outcome_text = str(outcome or "").lower()
-    if re.search(r"\bunder\b", outcome_text):
-        return True
-    text = market_text + " " + outcome_text
-    gg = ("gg" in text or "both teams to score" in text
-          or "btts" in text)
-    # Outcome carries the direction: GG/NG with outcome GG is the
-    # allowed side, BTTS with outcome No is the banned side.
-    if gg and re.search(r"\b(no|ng)\b", outcome_text):
-        return True
-    if "win either half no" in market_text:
-        return True
-    if "win either half" in market_text and re.search(
-            r"\bno\b", outcome_text):
-        return True
-    return False
+    """Standing fence on an Arbiter final: never Under, never GG-No.
 
+    One fence, one home: arbiter_card.is_banned_leg, the same
+    classifier the producers enforce and the board validator
+    mirrors. This copy used to restate the rule and missed shapes
+    the validator bans, including Home To Score In Both Halves
+    No, which shipped as a main board final on 24 Dec 2026. A
+    missing classifier fails closed: no early board books
+    ungated.
+    """
+    try:
+        import arbiter_card
+    except ImportError:
+        _withhold_early(
+            RUN,
+            "banned direction classifier unavailable, early board "
+            "not gated. Do not book.")
+    return arbiter_card.is_banned_leg(
+        {"market_name": market or "", "specifier": "",
+         "outcome": outcome or ""})
 
 def _final_leg(row):
     final = (row.get("arbiter") or {}).get("final_pick") or {}

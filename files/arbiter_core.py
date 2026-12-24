@@ -35,6 +35,11 @@ try:
 except ImportError:
     from files.latest_model import LatestModelResolver
 
+try:
+    import arbiter_card
+except ImportError:  # package layout, files.arbiter_core
+    from files import arbiter_card
+
 WEIGHTS = {"honesty": 30, "coverage": 20, "story": 15,
            "coherence": 15, "price": 10, "freshness": 10}
 JUDGE_MODEL = "Kimi K3.1 Pro"
@@ -103,29 +108,16 @@ def leg_key(leg):
 def is_banned_direction(leg):
     """Never Under, never GG-No. The pivot happens inside the engine.
 
-    This must match the board validator under-direction rule exactly,
-    or Arbiter can choose an Oracle leg the board can never book
-    (23 Dec 2026 revised board: Both Halves Over X.5 No and Goal
-    Bounds Away 0-2 passed here and hard-failed validation R17).
+    One fence, one home: arbiter_card.is_banned_leg. This copy used
+    to restate the rule and drifted from the board validator twice,
+    most recently missing Home To Score In Both Halves No, which
+    shipped as a final on 24 Dec 2026 and hard failed validation.
+    Delegating means the card contract, the producers, the core
+    gate and the slip builder can never disagree on the fence.
     """
     if not leg:
         return False
-    market, _, outcome = leg_key(leg) or ("", "", "")
-    # The family name Over/Under is not a direction. The outcome is.
-    if outcome.startswith("under") or outcome == "u":
-        return True
-    if "or under" in market or "or under" in outcome:
-        return True
-    if "both halves under" in market and outcome == "yes":
-        return True
-    if "both halves over" in market and outcome == "no":
-        return True
-    if "goal bounds" in market and re.match(r"^\s*0\s*[-–]", outcome):
-        return True
-    gg = ("both teams to score" in market or market in ("gg", "btts")
-          or "gg" in market.split())
-    return bool(gg and outcome in ("no", "gg-no", "gg no"))
-
+    return arbiter_card.is_banned_leg(leg)
 
 def hard_gates(card, bucket, now_ts, booking_ts, config=DEFAULT_CONFIG):
     """Return a list of failure codes. Empty means the card may score."""

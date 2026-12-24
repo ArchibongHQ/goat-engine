@@ -8,6 +8,31 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Arbiter banned direction and booking identity fix, 24 Dec
+  2026, branch fix/arbiter-banned-identity-20261224. The
+  24 Dec main board withheld because Dodoma FC v Young
+  Africans SC shipped Home To Score In Both Halves No, an
+  Under direction selection the standing fence bans, and
+  because Baku SC v Cabrayil shipped Double Chance with no
+  market identifier in its booking identity while five swap
+  log finals carried a stale board identifier beside an
+  empty booking identity. The fence now has one home in the
+  card contract, matching the board validator shape for
+  shape, and the core gate, slip builder and early merge
+  fence delegate to it instead of restating it. A banned
+  GOAT read pivots with the pivot recorded, a banned Oracle
+  read becomes a no bet card naming the fence so the GOAT
+  pick stands, and both banned still ends in one lawful
+  final. The final pick now binds the exact market
+  identifier from the frozen bucket and the promotion
+  writer carries it to the top level and the booking
+  identity together, never guessing from another market.
+  An identity that truly cannot bind fails closed by name
+  and reaches no slip as a bookable leg. Swap log finals
+  carry the identifier through only from a record block
+  naming the exact leg. No validator, verifier, checklist
+  or fence was weakened.
+
 - Skip register rows fix, 24 Dec 2026, branch
   fix/skip-register-rows-20261224. The skipped test register
   now carries rows for the five scanned skip sites that had
