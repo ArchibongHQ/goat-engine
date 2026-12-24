@@ -7724,6 +7724,9 @@ def apply_slip_contract(built, cfg=None, eligible=None,
             else:
                 _cands = list(short_built[name].get("legs") or [])
             _have = {str(l.get("eventId") or "") for l in legs}
+            _verdict_by_id = {
+                str(v.get("eventId")): v for v in verdicts or []
+                if isinstance(v, dict) and v.get("eventId")}
             _added = []
             for _cand in _cands:
                 if len(legs) + len(_added) >= requested:
@@ -7733,6 +7736,21 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                     continue
                 if _contract.leg_contract_reason(
                         name, _cand, booking_time=booking_time):
+                    continue
+                # A non-verdict family leg needs a passing parity
+                # record to ship (R31). The short pool ranks
+                # family alternatives without one, so refill
+                # takes verdict legs or parity-passed legs only.
+                _verdict = _verdict_by_id.get(_eid) or {}
+                _is_verdict_leg = (
+                    str(_cand.get("market") or "")
+                    == str(_verdict.get("market") or "")
+                    and str(_cand.get("outcome") or "")
+                    == str(_verdict.get("outcome") or "")
+                    and str(_cand.get("specifier") or "")
+                    == str(_verdict.get("specifier") or ""))
+                if not _is_verdict_leg and not (
+                        (_cand.get("parity") or {}).get("ok")):
                     continue
                 _cand = dict(_cand)
                 _cand["sourced_from"] = "slip_contract_short_refill"
