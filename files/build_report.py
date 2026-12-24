@@ -413,6 +413,22 @@ def _cancelled_codes_line(codes_doc, extra_docs=None):
     return " ".join(parts)
 
 
+def _cancelled_codes_html(codes_doc, extra_docs=None):
+    """Short reader note plus the full do-not-use list in a
+    closed details element, so fifty-five cancelled codes do
+    not read as one scattered visible block. Every code is
+    still named in the report."""
+    line = _cancelled_codes_line(codes_doc, extra_docs)
+    if not line:
+        return ""
+    return ("<p class=\"lede\"><b>Cancelled codes from earlier "
+            "bookings today are do not use. Only the current "
+            "codes on the slip cards below are for use.</b></p>"
+            "<details><summary>Cancelled codes, do not use "
+            "(full list)</summary><p>" + esc(line) + "</p>"
+            "</details>")
+
+
 def remaining_fixtures_banner_html(slips, gate_record):
     """Reader label for a declared remaining-fixtures board.
 
@@ -6195,7 +6211,7 @@ the combined odds, the estimated hit rate, and the SportyBet code with its
 load link. Empty and short slips keep their plain reason on the card.</p>
 <p class="lede">{esc(_support_composition_line(slips))}</p>
 <p class="lede">{esc(_fixture_coverage_line(LAST_FIXTURE_COVERAGE))}</p>
-{("<p class=\"lede\"><b>" + esc(_cancelled_codes_line(codes_raw, [early_codes])) + "</b></p>") if _cancelled_codes_line(codes_raw, [early_codes]) else ""}
+{_cancelled_codes_html(codes_raw, [early_codes])}
 {slip_table(slips, codes, display, booked_names=booked_names, verdicts=verdicts_sorted, booked_entries=(codes_raw.get("slips") if isinstance(codes_raw, dict) else codes_raw if isinstance(codes_raw, list) else None), cancelled_codes=cancelled_upper)}
 </section>
 

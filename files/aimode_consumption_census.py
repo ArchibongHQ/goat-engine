@@ -1063,9 +1063,13 @@ def render_aimode_consumption_html(census):
         reasons = rec.get("still_missing_reasons") or {}
         missing = str(rec["still_missing"])
         if reasons:
-            missing += " (" + "; ".join(
-                "%s: %d" % (reason, count)
-                for reason, count in sorted(reasons.items())) + ")"
+            missing = (
+                missing
+                + " <details><summary>reasons</summary>"
+                + html.escape("; ".join(
+                    "%s: %d" % (reason, count)
+                    for reason, count in sorted(reasons.items())))
+                + "</details>")
         cells = [
             "%s (of %d %s)" % (rec["label"], rec["denominator"],
                                 rec["denominator_type"]),
@@ -1077,8 +1081,10 @@ def render_aimode_consumption_html(census):
             rec["affected_selections"], missing,
         ]
         rows.append("<tr>" + "".join(
-            "<td style='padding:4px 8px;vertical-align:top'>%s</td>" % html.escape(str(cell))
-            for cell in cells) + "</tr>")
+            "<td style='padding:4px 8px;vertical-align:top'>%s</td>"
+            % (cell if index == len(cells) - 1
+               else html.escape(str(cell)))
+            for index, cell in enumerate(cells)) + "</tr>")
     alarms = "".join(
         "<p><strong>Funnel alarm:</strong> %s</p>"
         % html.escape(entry["message"])

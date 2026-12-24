@@ -1340,6 +1340,13 @@ def drop_evidence_exempt(u):
         return status.lower() not in _NOT_STARTED
     if reason == "BOOK_AS_NOT_OFFERED":
         return u.get("not_offered_rechecked") is True
+    if reason == "slip_admission_bound":
+        # Booker-side admission definition drop, not a live
+        # market failure. Exempt from the drop-rate FAIL only
+        # with the admission reasons evidenced on the record;
+        # the drops still print and still count as unmatched.
+        reasons = u.get("admission_reasons")
+        return isinstance(reasons, list) and bool(reasons)
     return False
 
 
@@ -1730,7 +1737,7 @@ def drop_reason_allowed(reason):
                   "bind_drift", "coherence_quarantine",
                   "lottery_fence", "thin_data", "audit_blocked",
                   "rollover_below_target", "rollover_guard",
-                  "below_half_target",
+                  "below_half_target", "slip_admission_bound",
                   "mint_gate_not_ok"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
@@ -4038,6 +4045,20 @@ def main():
                     len(slip_legs_for(slip_legs, name)),
                     len(slip_legs_for(
                         slip_legs, b.get("category") or "")))
+                # slips.json can be regenerated after booking by
+                # a report rebuild, so its leg count may no
+                # longer be the booking basis. The booker
+                # recorded the attempted original count as
+                # requested at bind time. Reconcile on that
+                # recorded basis only when it accounts for
+                # every leg and the regenerated file does not.
+                _req_n = b.get("requested") or 0
+                if _req_n != _original_n and \
+                        booking_accounting_problem(
+                            name, b, _original_n, _cand_n) and \
+                        not booking_accounting_problem(
+                            name, b, _req_n, _cand_n):
+                    _original_n = _req_n
             faithful_drop = (_f_bkd == 0
                              and _original_n
                              + len(b.get("backfill_added") or [])
