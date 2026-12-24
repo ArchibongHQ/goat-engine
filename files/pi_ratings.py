@@ -709,6 +709,34 @@ def attach_to_events(run_dir, ratings, fd_dir, run_date):
     return ((attached, covered), blocks)
 
 
+def build_payload(run_date, seasons, constants, ratings, replayed,
+                  load_stats, generated_at):
+    """Persist every proof field the verifier and board consume.
+
+    The summary printed by the CLI carried teams_rated and load
+    statistics, but pi_ratings.json dropped both. The verifier
+    then reported teams_rated missing even though nested ratings
+    held hundreds of teams, and missing historical corpus files
+    disappeared. One payload builder keeps file and summary in
+    agreement. Missing requested corpus files make the status
+    degraded, never ok.
+    """
+    missing = (load_stats or {}).get("files_missing") or []
+    return {
+        "generated_at": generated_at,
+        "run_date": run_date,
+        "as_of": run_date,
+        "status": "degraded" if missing else "ok",
+        "seasons": list(seasons),
+        "constants": constants,
+        "matches_replayed": sum((replayed or {}).values()),
+        "teams_rated": sum(len(v) for v in (ratings or {}).values()
+                           if isinstance(v, dict)),
+        "load_stats": load_stats or {},
+        "ratings": ratings,
+    }
+
+
 def main(argv=None):
     """CLI: compute pi-ratings from the football-data corpus and attach
     them to a run's events. Exits 2 when the corpus is missing (so the
@@ -776,12 +804,10 @@ def main(argv=None):
     summary["attached_to_events"] = attached
     summary["covered_in_events"] = covered
     if not args.no_write:
-        payload = {"generated_at": datetime.now().isoformat(timespec="seconds"),
-                   "run_date": run_date, "as_of": run_date,
-                   "seasons": list(seasons),
-                   "constants": summary["constants"],
-                   "matches_replayed": summary["matches_replayed"],
-                   "ratings": ratings}
+        payload = build_payload(
+            run_date, seasons, summary["constants"], ratings,
+            replayed, load_stats,
+            datetime.now().isoformat(timespec="seconds"))
         with open(os.path.join(args.run_dir, "pi_ratings.json"), "w") as f:
             json.dump(payload, f)
         with open(os.path.join(args.run_dir,

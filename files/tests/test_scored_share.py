@@ -87,7 +87,9 @@ class ScoredShareCase(unittest.TestCase):
         self.assertTrue(c["below_floor"])
         self.assertEqual(c["residue"],
                          [{"market": "Over/Under", "offered": 1,
-                           "logged_only": 1}])
+                           "logged_only": 1, "family": "totals",
+                           "stage": "selectable",
+                           "reason": "score grid"}])
 
     def test_at_floor_passes_and_flag_is_absent(self):
         events = [_event("sr:match:1", [
