@@ -8,6 +8,18 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Skip register rows fix, 24 Dec 2026, branch
+  fix/skip-register-rows-20261224. The skipped test register
+  now carries rows for the five scanned skip sites that had
+  none, two in the rating rules tests where the live files
+  folder can be absent and three in the suite gate red log
+  tests where symbolic links can be unavailable. Each new row
+  names the reason from the test code, an owner role, an
+  expiry date of 23 January 2027, and the plain condition
+  that stops the skip applying. The register scan count now
+  reads seventy static skip sites. No skip, test, gate,
+  fence, or scan was removed or weakened. Booking stays held
+  until a fresh full suite passes on the final merged head.
 - Board verifier claims fix, 24 Dec 2026, branch
   fix/board-verifier-claims-20261224. The Arbiter board
   verifier now judges every booked leg claim against the
