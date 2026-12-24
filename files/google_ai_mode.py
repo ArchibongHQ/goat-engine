@@ -721,6 +721,8 @@ def write_route_agent_checkpoint(path, entries, routes=None,
                 route.healthy = old.healthy
                 route.cooldown_until = old.cooldown_until
                 route.captcha_count = old.captcha_count
+                route.usage_limit_count = getattr(
+                    old, "usage_limit_count", 0)
                 route.answered_count = old.answered_count
             merged_routes.append(route)
         route_rows = merged_routes or old_routes
@@ -761,7 +763,8 @@ def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
     answers_by_query = {}
 
     def write_result(status, exit_code, pending, error=None,
-                     closed=False, empty_ids=None, expired_ids=None):
+                     closed=False, empty_ids=None, expired_ids=None,
+                     cooldown_until=None):
         payload = {
             "status": status, "exit_code": exit_code,
             "agent_id": agent_id, "route": route, "kind": kind,
@@ -783,6 +786,7 @@ def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
             "pending_queries": [task.query for task in pending],
             "empty_task_ids": list(empty_ids or []),
             "expired_task_ids": list(expired_ids or []),
+            "cooldown_until": cooldown_until,
             "error": error,
         }
         write_json_atomic(Path(result_path), payload)
@@ -2379,7 +2383,13 @@ def cloud_raw_text_ask(answers_by_query):
 
     def ask(query):
         text = answers.get(query)
-        return text if isinstance(text, str) and text.strip() else None
+        if not isinstance(text, str) or not text.strip():
+            return None
+        # A usage limit notice is not data and must not reach an
+        # Oracle collector cache as an answer.
+        if schedule.is_usage_limit_answer(text):
+            return None
+        return text
 
     return ask
 

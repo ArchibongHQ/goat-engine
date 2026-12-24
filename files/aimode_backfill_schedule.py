@@ -45,6 +45,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -60,6 +61,7 @@ BACKOFF_CAP_S = 300.0
 EXIT_OK = 0
 EXIT_CHILD_CRASH = 70       # child died; parent resumes pending work
 EXIT_CAPTCHA = 75           # route blocked; close agent, cool route, replace
+EXIT_USAGE_LIMIT = 76       # usage limit; close agent, wait or switch route
 BLOCKED_MARKERS = ("unusual traffic", "detected unusual",
                    "i'm not a robot", "i’m not a robot",
                    "are you a robot", "verify you are human",
@@ -200,6 +202,7 @@ class Route:
     pages: int = 1             # browser pages this route can run at once
     cooldown_until: float = 0.0
     captcha_count: int = 0
+    usage_limit_count: int = 0
     answered_count: int = 0
     egress: str = None         # vm:stats and vm:shared share vm egress
 
@@ -640,6 +643,58 @@ def is_blocked_answer(value):
     return False
 
 
+def is_usage_limit_answer(value):
+    """True when AI Mode refused for usage limit, not with data.
+
+    The 24 Dec 2026 answer was "Unlock more AI Mode access. Your
+    usage limit resets at 14:04 WAT." That text must never be parsed
+    or consumed as fixture data.
+    """
+    if isinstance(value, dict):
+        if value.get("status") in ("usage_limit", "rate_limited",
+                                   "usage-limit"):
+            return True
+        value = value.get("answer") or value.get("error") or ""
+    text = str(value or "").lower()
+    return any(marker in text for marker in USAGE_LIMIT_MARKERS)
+
+
+def usage_limit_reset_epoch(value, now_epoch):
+    """Reset epoch stated by a usage-limit answer, or None.
+
+    Reads "resets at HH:MM WAT" (West Africa Time is UTC+1), the
+    same clock time in UTC or GMT, and "resets in N seconds, minutes
+    or hours". A stated clock time already past today means its next
+    occurrence, so a route is never retried before its reset.
+    """
+    if isinstance(value, dict):
+        for key in ("cooldown_until", "reset_at_epoch", "reset_epoch"):
+            stated = value.get(key)
+            if isinstance(stated, (int, float)) and stated > now_epoch:
+                return float(stated)
+        value = value.get("answer") or value.get("error") or ""
+    text = str(value or "").lower()
+    match = re.search(
+        r"resets? in (\d+(?:\.\d+)?) (second|minute|hour)s?", text)
+    if match:
+        scale = {"second": 1, "minute": 60, "hour": 3600}[match.group(2)]
+        return now_epoch + float(match.group(1)) * scale
+    match = re.search(
+        r"resets? at (\d{1,2}):(\d{2})\s*(wat|utc|gmt)?", text)
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        return None
+    offset = 3600 if (match.group(3) or "wat") == "wat" else 0
+    now_dt = datetime.fromtimestamp(now_epoch, tz=timezone.utc)
+    reset = now_dt.replace(hour=hour, minute=minute, second=0,
+                           microsecond=0).timestamp() - offset
+    while reset <= now_epoch:
+        reset += 86400
+    return reset
+
+
 def close_asker(asker):
     """Close page, context, browser and asker, best effort, once each.
 
@@ -716,6 +771,7 @@ def run_route_agent_attempt(tasks, route_name, agent_id, asker_factory,
     error = None
     asker = None
     close_record = {"closed": False, "errors": []}
+    cooldown_until = None
     now_dt = datetime.fromtimestamp(clock(), tz=timezone.utc)
     expired_ids = _expire_tasks(assigned, now_dt)
     live = [t for t in assigned if t.status in ("pending", "in_progress")]
@@ -747,6 +803,22 @@ def run_route_agent_attempt(tasks, route_name, agent_id, asker_factory,
                     task.agent_id = None
                     task.last_error = "child crash: %s" % error
                     task.next_retry_at = clock()
+                    break
+                if is_usage_limit_answer(raw):
+                    status = "usage_limit"
+                    exit_code = EXIT_USAGE_LIMIT
+                    error = "usage limit on route %s" % route_name
+                    task.status = "pending"
+                    task.agent_id = None
+                    task.last_error = error
+                    task.next_retry_at = clock()
+                    cooldown_until = usage_limit_reset_epoch(
+                        raw, clock()) or clock() + ROUTE_COOLDOWN_S
+                    # Close before checkpointing or returning. This
+                    # browser and agent are never reused. The parent
+                    # switches route now or waits until the reset.
+                    close_record = close_asker(asker)
+                    asker = None
                     break
                 if is_blocked_answer(raw):
                     status = "captcha"
@@ -844,7 +916,8 @@ def run_route_agent_attempt(tasks, route_name, agent_id, asker_factory,
             "pending_task_ids": [t.task_id for t in pending],
             "pending_queries": [t.query for t in pending],
             "expired_task_ids": expired_ids, "error": error,
-            "cooldown_until": (clock() + ROUTE_COOLDOWN_S
+            "cooldown_until": (cooldown_until if cooldown_until
+                               else clock() + ROUTE_COOLDOWN_S
                                if status == "captcha" else None)}
 
 
@@ -1060,6 +1133,8 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                 # Exit code from the operating system outranks any
                 # status text the child wrote about itself.
                 status = ("captcha" if exit_code == EXIT_CAPTCHA else
+                          "usage_limit"
+                          if exit_code == EXIT_USAGE_LIMIT else
                           "complete" if exit_code == 0 else "crash")
                 binding_errors = []
                 if result.get("agent_id") != record["agent_id"]:
@@ -1420,20 +1495,27 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                     else:
                         task.status = "late_unmerged"
                     task.last_error = None
-                elif status == "captcha":
+                elif status in ("captcha", "usage_limit"):
                     # A bound asker belongs to the blocked browser.
                     # Close and discard it; child-process mode is the
                     # live path and spawns a different agent.
                     owner = getattr(ask, "__self__", None)
                     if owner is not None:
                         close_asker(owner)
+                    cooldown_until = result.get("cooldown_until") or \
+                        usage_limit_reset_epoch(result, clock()) or \
+                        clock() + ROUTE_COOLDOWN_S
                     for candidate in routes:
                         if candidate.egress_name == route.egress_name:
-                            candidate.captcha_count += 1
-                            candidate.cooldown_until = \
-                                clock() + ROUTE_COOLDOWN_S
+                            if status == "usage_limit":
+                                candidate.usage_limit_count += 1
+                            else:
+                                candidate.captcha_count += 1
+                            candidate.cooldown_until = max(
+                                candidate.cooldown_until, cooldown_until)
                     task.status = "pending"
-                    task.last_error = "captcha on route %s" % route.name
+                    task.last_error = "%s on route %s" % (
+                        status, route.name)
                     # Switch route next round. No backoff penalty on the
                     # task: the route was blocked, not the question.
                     task.next_retry_at = clock()

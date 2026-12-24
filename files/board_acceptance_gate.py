@@ -43,6 +43,40 @@ def _rows(doc, key):
     return [v for v in value if isinstance(v, dict)]
 
 
+def _declared_codes(value):
+    """Code strings from a cancelled-code declaration in any shape.
+
+    Declarations arrive as plain strings, as structured rows with a
+    code field, as a category-to-code map, or nested lists of those.
+    Reading only plain strings let a structured cancelled code pass
+    as current, so every shape build_report accepts is read here.
+    """
+    found = []
+
+    def add(code):
+        code = str(code or "").strip()
+        if code and code not in found:
+            found.append(code)
+
+    def walk(item, depth=0):
+        if depth > 8:
+            return
+        if isinstance(item, str):
+            add(item)
+        elif isinstance(item, dict):
+            if item.get("code"):
+                add(item.get("code"))
+            for key, nested in item.items():
+                if key != "code":
+                    walk(nested, depth + 1)
+        elif isinstance(item, (list, tuple)):
+            for nested in item:
+                walk(nested, depth + 1)
+
+    walk(value)
+    return found
+
+
 def _booking_entries(doc):
     slips = (doc or {}).get("slips") or {}
     if isinstance(slips, dict):
@@ -539,10 +573,10 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                          "%s correction does not supersede the withheld "
                          "notice in words" % channel)
         # Cancelled codes are do-not-use, never current.
-        cancelled = [str(c) for c in
-                     (delivery or {}).get("cancelled_codes") or []]
-        cancelled += [str(c) for c in
-                      (codes or {}).get("cancelled_codes") or []]
+        cancelled = _declared_codes(
+            (delivery or {}).get("cancelled_codes"))
+        cancelled += _declared_codes(
+            (codes or {}).get("cancelled_codes"))
         for code in sorted(set(cancelled)):
             if code in code_owners:
                 fail("delivery",

@@ -212,17 +212,57 @@ def _cancelled_codes(codes_doc):
     return found
 
 
+def _reissued_codes(codes_doc):
+    """Verified reissues named separately from cancelled codes.
+
+    A reissue is a new reload-verified code for an identical leg
+    set. It never revives the cancelled code it replaces, so the
+    report names both: old code do not use, new code reissue of it.
+    Unverified rows are not named as reissues.
+    """
+    found = []
+    if not isinstance(codes_doc, dict):
+        return found
+    rows = codes_doc.get("reissued_codes") or []
+    if isinstance(rows, dict):
+        rows = [dict(v or {}, category=k) for k, v in rows.items()]
+    for entry in rows:
+        if not isinstance(entry, dict) or not entry.get("code"):
+            continue
+        if entry.get("verified") is not True:
+            continue
+        name = (entry.get("display_name") or entry.get("category")
+                or "Reissued slip")
+        found.append((str(name), str(entry["code"]).strip(),
+                      str(entry.get("reissued_from")
+                          or entry.get("reissue_of") or "").strip()))
+    return found
+
+
 def _cancelled_codes_line(codes_doc):
     """Plain do-not-use line for cancelled codes, empty if none."""
     cancelled = _cancelled_codes(codes_doc)
-    if not cancelled:
+    reissued = _reissued_codes(codes_doc)
+    if not cancelled and not reissued:
         return ""
-    return (
-        "Cancelled codes, do not use: "
-        + "; ".join("%s %s" % pair for pair in cancelled)
-        + ". These codes are cancelled or superseded. Do not "
-          "load them. Only the current codes on the slip cards "
-          "below are for use.")
+    parts = []
+    if cancelled:
+        parts.append(
+            "Cancelled codes, do not use: "
+            + "; ".join("%s %s" % pair for pair in cancelled)
+            + ". These codes are cancelled or superseded. Do not "
+              "load them.")
+    if reissued:
+        parts.append(
+            "Reissued and reload-verified separately: "
+            + "; ".join(
+                "%s %s (reissue of %s)" % row if row[2]
+                else "%s %s" % row[:2] for row in reissued)
+            + ". A reissue is a new code for the identical leg set. "
+              "The cancelled code it replaces stays do not use.")
+    parts.append(
+        "Only the current codes on the slip cards below are for use.")
+    return " ".join(parts)
 
 
 def remaining_fixtures_banner_html(slips, gate_record):
