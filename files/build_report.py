@@ -322,7 +322,8 @@ def _reissued_codes(codes_doc):
     found = []
     if not isinstance(codes_doc, dict):
         return found
-    cancelled = {code.upper(): legs for _name, code, legs
+    cancelled = {code.upper(): (name, legs)
+                 for name, code, legs
                  in _cancelled_entries(codes_doc)}
     rows = codes_doc.get("reissued_codes") or []
     if isinstance(rows, dict):
@@ -342,11 +343,21 @@ def _reissued_codes(codes_doc):
             continue
         new_key = _leg_set_key(entry.get("legs")
                                or entry.get("booked_legs"))
-        old_key = _leg_set_key(cancelled[source.upper()])
+        old_key = _leg_set_key(cancelled[source.upper()][1])
         if new_key is None or old_key is None or new_key != old_key:
             continue
         name = (entry.get("display_name") or entry.get("category")
-                or "Reissued slip")
+                or "")
+        source_name = cancelled[source.upper()][0]
+
+        def folded_category(value):
+            folded = re.sub(r"[\s-]+", "_",
+                            str(value or "").strip().lower())
+            return {"3_odds": "three_odds"}.get(folded, folded)
+
+        if not name or folded_category(name) != folded_category(
+                source_name):
+            continue
         found.append((str(name), code, source))
     return found
 
@@ -2722,7 +2733,9 @@ def slip_table(slips, codes, display=None, booked_names=None,
     booked_by_category = {
         entry.get("category"): entry for entry in booked_entries or []
         if isinstance(entry, dict) and entry.get("category")
-        and entry.get("code")}
+        and entry.get("code") and not entry.get("cancelled")
+        and str(entry.get("status") or "").strip().lower() not in (
+            "cancelled", "canceled", "superseded")}
     for i, s in enumerate(slips, 1):
         code = ""
         if codes:
@@ -5578,8 +5591,34 @@ def main(argv=None):
             # (3 odds); category keying resolves every booked slip.
             codes = dict(codes)
             for _s in codes_raw["slips"]:
-                if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
+                if isinstance(_s, dict) and _s.get("category") \
+                        and _s.get("code") and not _s.get("cancelled") \
+                        and str(_s.get("status") or ""
+                                ).strip().lower() not in (
+                                    "cancelled", "canceled",
+                                    "superseded"):
                     codes.setdefault(_s["category"], _s["code"])
+        if isinstance(codes, dict):
+            # A cancelled code is never rendered as a current slip
+            # code, whatever map shape carried it.
+            cancelled_upper = {code.upper() for _n, code, _l
+                               in _cancelled_entries(codes_raw)}
+            if cancelled_upper:
+                cleaned = {}
+                for key, value in codes.items():
+                    if key in ("cancelled_codes", "superseded_codes",
+                               "reissued_codes", "slips", "supersedes"):
+                        continue
+                    if isinstance(value, str):
+                        parts = [part.strip() for part in
+                                 value.split(",") if part.strip()
+                                 and part.strip().upper()
+                                 not in cancelled_upper]
+                        if parts:
+                            cleaned[key] = ", ".join(parts)
+                    else:
+                        cleaned[key] = value
+                codes = cleaned
     elif isinstance(codes_raw, list):
         # D-21: a bare-list codes.json keys by the booked display
         # name (achieved name when renamed); "category" is the

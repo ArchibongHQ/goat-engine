@@ -198,6 +198,25 @@ class CancelledUsageQaTest(unittest.TestCase):
         self.assertTrue(any("codes artefact" in x
                             for x in result["failures"]))
 
+        # Root level codes map and load link presentation count as
+        # current code surfaces even beside a do-not-use warning.
+        board = good_board()
+        board["codes"] = {"3 odds": "OLD123",
+                          "cancelled_codes": ["OLD123"]}
+        board["report_html"] += " OLD123 do not use."
+        self.assertFalse(gate.assess_final_board(**board)["passed"])
+        board = good_board()
+        board["codes"]["cancelled_codes"] = ["OLD123"]
+        board["report_html"] += (
+            " OLD123 do not use."
+            " <a href=\"https://www.sportybet.com/ng/?shareCode="
+            "OLD123\">Load</a>"
+            " <button data-copy=\"OLD123\">Copy</button>")
+        result = gate.assess_final_board(**board)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("load link" in x
+                            for x in result["failures"]))
+
         # Identical reissue: same booked legs, new verified code. The
         # old code stays cancelled and do-not-use, and the new code is
         # named separately as the reissue, never as the old code back
@@ -264,6 +283,16 @@ class CancelledUsageQaTest(unittest.TestCase):
                "reissued_codes": [
                    {"category": "3 odds", "code": "OLD123",
                     "reissued_from": "old123", "verified": True,
+                    "legs": legs}]}
+        self.assertNotIn("Reissued and reload-verified",
+                         build_report._cancelled_codes_line(doc))
+        # Cancelled source category must match the reissue.
+        doc = {"cancelled_codes": [
+                   {"category": "Steady 5", "code": "OLD123",
+                    "legs": legs}],
+               "reissued_codes": [
+                   {"category": "3 odds", "code": "CODE00",
+                    "reissued_from": "OLD123", "verified": True,
                     "legs": legs}]}
         self.assertNotIn("Reissued and reload-verified",
                          build_report._cancelled_codes_line(doc))
@@ -448,6 +477,16 @@ class CancelledUsageQaTest(unittest.TestCase):
             sched.usage_limit_reset_epoch(
                 "usage limit resets on 25 Dec at 09:00 WAT",
                 now_1400_wat),
+            now_1400_wat + 19 * 3600)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets tomorrow 09:00 WAT",
+                now_1400_wat),
+            now_1400_wat + 19 * 3600)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets on 25 December 2026 at "
+                "09:00 WAT", now_1400_wat),
             now_1400_wat + 19 * 3600)
 
         # A lambda wrapping a live asker cannot hide it: the owner

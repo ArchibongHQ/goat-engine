@@ -64,8 +64,9 @@ EXIT_CAPTCHA = 75           # route blocked; close agent, cool route, replace
 EXIT_USAGE_LIMIT = 76       # usage limit; close agent, wait or switch route
 USAGE_LIMIT_MARKERS = ("usage limit", "unlock more ai mode access",
                        "ai mode access limit", "ai mode limit",
-                       "rate limit exceeded", "quota exceeded",
-                       "too many requests", "rate limited")
+                       "rate limit exceeded", "rate limited",
+                       "quota exceeded", "too many requests",
+                       "reached the limit", "reached your limit")
 BLOCKED_MARKERS = ("unusual traffic", "detected unusual",
                    "i'm not a robot", "i’m not a robot",
                    "are you a robot", "verify you are human",

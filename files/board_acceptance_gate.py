@@ -178,6 +178,43 @@ def _cancelled_legs(delivery, codes, booking):
     return legs_by_code
 
 
+def _cancelled_categories(delivery, codes, booking):
+    """Declared category by folded cancelled code."""
+    found = {}
+
+    def scan(value, depth=0):
+        if depth > 12:
+            return
+        if isinstance(value, dict):
+            code = value.get("code") or value.get("old_code")
+            category = value.get("category") or value.get(
+                "display_name")
+            if code and category:
+                for part in _split_code_value(code):
+                    found.setdefault(part.upper(), category)
+            for key, nested in value.items():
+                if str(key).lower() not in ("legs", "booked_legs"):
+                    scan(nested, depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                scan(nested, depth + 1)
+
+    for doc in (delivery, codes, booking):
+        scan(doc)
+    return found
+
+
+def _presented_codes(text):
+    """Codes presented for use: load links and copy controls."""
+    found = set()
+    for pattern in (r"shareCode=([A-Za-z0-9]+)",
+                    r"data-(?:copy|code)=[\"']([A-Za-z0-9]+)[\"']",
+                    r"copy[^<]{0,40}?\bcode\s+([A-Z0-9]{5,10})\b"):
+        for match in re.findall(pattern, str(text or ""), re.I):
+            found.add(match.upper())
+    return found
+
+
 def _current_codes(codes, delivery, entries):
     """Every code presented as current, folded, comma parts split."""
     found = set()
@@ -189,6 +226,16 @@ def _current_codes(codes, delivery, entries):
     for _name, entry in entries:
         add(entry.get("code"))
     if isinstance(codes, dict):
+        # Root level map shape: the report falls back to the whole
+        # document as the codes map, so string values outside the
+        # declaration keys are current code presentations.
+        for key, value in codes.items():
+            if key in ("cancelled_codes", "superseded_codes",
+                       "reissued_codes", "slips", "codes",
+                       "supersedes"):
+                continue
+            if isinstance(value, str):
+                add(value)
         codes_map = codes.get("codes")
         if isinstance(codes_map, dict):
             for value in codes_map.values():
@@ -674,6 +721,11 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             fail("delivery",
                  "cancelled code %s is not labelled do not use "
                  "in the report" % code)
+        if code.upper() in _presented_codes(report_html):
+            fail("delivery",
+                 "cancelled code %s is presented with a load link "
+                 "or copy control in the report; cancelled codes "
+                 "are do not use" % code)
     # A declared reissue must prove itself against the booking and
     # the cancelled source: new code, cancelled source with its leg
     # set, reload verified, one identical counted leg identity set
@@ -691,6 +743,8 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             booking_by_code[part.upper()] = (entry_name, entry)
     cancelled_upper = {code.upper() for code in cancelled}
     cancelled_legs = _cancelled_legs(delivery, codes, booking)
+    cancelled_categories = _cancelled_categories(
+        delivery, codes, booking)
 
     def leg_key(legs):
         rows = [leg for leg in legs or [] if isinstance(leg, dict)]
@@ -732,8 +786,13 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                 or declared_key != booked_key
                 or source_key is None
                 or source_key != declared_key
-                or (row.get("category") or row.get("display_name"))
-                and row_category != booked_category):
+                or not (row.get("category")
+                        or row.get("display_name"))
+                or row_category != booked_category
+                or not cancelled_categories.get(source.upper())
+                or folded_category(
+                    cancelled_categories.get(source.upper()), {})
+                != booked_category):
             fail("delivery",
                  "reissued code %s is not proven as a reload-verified "
                  "identical reissue of cancelled code %s"
@@ -808,6 +867,16 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         # Cancelled codes in a sent receipt need the label there too.
         for code in cancelled:
             for receipt in sent:
+                receipt_text = str(receipt.get("text")
+                                   or receipt.get("message") or "")
+                if receipt.get("kind") in ("board", "correction",
+                                           None) and code.upper() in \
+                        _presented_codes(receipt_text):
+                    fail("delivery",
+                         "cancelled code %s is presented with a "
+                         "load link or copy control in the %s "
+                         "delivery; cancelled codes are do not use"
+                         % (code, receipt.get("channel")))
                 if receipt.get("kind") in ("board", "correction", None) \
                         and code.lower() in str(
                             receipt.get("text")
