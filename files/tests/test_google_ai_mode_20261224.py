@@ -242,12 +242,14 @@ class PlumbingTest(unittest.TestCase):
         for forbidden in ("class SerialAsker", "proxy_from_env",
                           "find_chromium", "egress_ca_spki_pin",
                           "executable_path", "ignore-certificate",
-                          "127.0.0.1:18080", "new_context(",
-                          "chromium.launch("):
+                          "new_context(", "chromium.launch("):
             self.assertNotIn(forbidden, source)
         for required in ('fetch_injuries_aimode").LiveAsker',
                          'fetch_stats_aimode").StatsAsker',
-                         "fetch_xg_fallback_table("):
+                         "fetch_xg_fallback_table(",
+                         "vm_egress_preflight", "ensure-relay.sh",
+                         "certutil", "127.0.0.1:18080",
+                         "Peter approved 24 Dec 2026 12:59 WAT"):
             self.assertIn(required, source)
 
     def test_xg_live_invokes_oracle_table_directly_serial(self):
@@ -278,6 +280,78 @@ class PlumbingTest(unittest.TestCase):
         self.assertEqual(stats["merged"]["arsenal"]["src"], "fotmob")
         self.assertEqual(stats["merged"]["alpha fc"]["confidence"],
                          "low")
+
+
+class _Proc:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+FP = "AA:BB:CC:DD"
+
+
+def fake_runner_factory(relay_ok=True, nss_fp=FP, ca_fp=FP):
+    calls = []
+
+    def runner(cmd, capture_output=True, text=True, timeout=None):
+        calls.append(list(cmd))
+        if cmd[0] == "bash":
+            return _Proc(0 if relay_ok else 1,
+                         "relay healthy on 127.0.0.1:18080\n")
+        if cmd[0] == "openssl":
+            return _Proc(0, "sha256 Fingerprint=%s\n" % ca_fp)
+        if cmd[0] == "certutil" and "-L" in cmd:
+            if nss_fp is None:
+                return _Proc(1, "", "not found")
+            return _Proc(0, "Fingerprint (SHA-256):\n    %s\n" % nss_fp)
+        return _Proc(0)
+
+    runner.calls = calls
+    return runner
+
+
+class EgressPlumbingTest(unittest.TestCase):
+    def test_preflight_sets_proxy_env_when_relay_and_trust_pass(self):
+        env = {"no_proxy": "example.org"}
+        runner = fake_runner_factory()
+        record = gam.vm_egress_preflight(env=env, runner=runner)
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["route"], "env-proxy-relay-nss")
+        self.assertEqual(record["ca_trust"]["action"],
+                         "already-trusted")
+        for key in gam.PROXY_ENV_KEYS:
+            self.assertEqual(env[key], "http://127.0.0.1:18080")
+        self.assertIn("127.0.0.1", env["no_proxy"])
+        self.assertIn("example.org", env["no_proxy"])
+        # Idempotent trust: no certutil write when fingerprint matches.
+        writes = [c for c in runner.calls
+                  if c[0] == "certutil" and ("-A" in c or "-D" in c)]
+        self.assertEqual(writes, [])
+
+    def test_preflight_never_half_routes_on_relay_failure(self):
+        env = {"https_proxy": "http://upstream.invalid:3128"}
+        record = gam.vm_egress_preflight(
+            env=env, runner=fake_runner_factory(relay_ok=False))
+        self.assertFalse(record["ok"])
+        self.assertIsNone(record["proxy_env"])
+        self.assertEqual(env["https_proxy"],
+                         "http://upstream.invalid:3128")
+
+    def test_rotated_ca_replaced_under_named_entry(self):
+        runner = fake_runner_factory(nss_fp="11:22:33:44")
+        trust = gam._trust_egress_ca(runner=runner)
+        # Fingerprint readback still shows the old fake value, so the
+        # record honestly reports not-ok; the write path is proven.
+        self.assertEqual(trust["action"], "replaced-rotated-ca")
+        verbs = [c[1] for c in runner.calls if c[0] == "certutil"]
+        self.assertIn("-D", verbs)
+        self.assertIn("-A", verbs)
+        add = [c for c in runner.calls
+               if c[0] == "certutil" and "-A" in c][0]
+        self.assertIn(gam.EGRESS_CA_NICKNAME, add)
+        self.assertIn("C,,", add)
 
 
 if __name__ == "__main__":

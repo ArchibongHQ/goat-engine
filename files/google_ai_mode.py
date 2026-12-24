@@ -45,10 +45,29 @@ machine differs from the HP machine:
   launches headless Chromium with scrape_google_ai._launch_args(),
   the copied Windows user agent, viewport, locale, webdriver mask
   and direct udm=50 navigation. No proxy argument, no executable
-  path, no certificate pin, no persistent profile. Peter ruling
-  24 Dec 2026: wired verbatim as Oracle wired it. If this VM
-  network cannot reach Google that way, the failure is named
-  plainly; environment plumbing is not silently added back.
+  path, no certificate pin, no persistent profile in GOAT code.
+  Peter ruling 24 Dec 2026: wired verbatim as Oracle wired it.
+  Peter approval 24 Dec 2026 12:59 WAT, escalated 13:00 WAT
+  "plumb around this and make it work": explicit VM egress
+  plumbing around the verbatim code is approved knowing Google
+  captcha-blocks this egress address. Preflight plumbing outside
+  Oracle code ensures the local relay on 127.0.0.1:18080 is
+  healthy, trusts the VM egress CA in the Chromium NSS database
+  under a named entry, and sets the process proxy environment to
+  the relay before any Oracle asker starts. Oracle launch calls
+  stay byte verbatim. No captcha solver or bypass is added; that
+  is not in Oracle code and adding it would be deviation. The
+  fetchers own captcha abort applies as designed: collect breaks
+  blocked and the CLI exits return code 3. Live sequence run
+  24 Dec 2026 through this plumbing: preflight passed, referee
+  and injuries tier queried one of 55 selected fixtures, Google
+  served unusual-traffic captcha for this VM egress address,
+  Oracle abort fired, exit 3, census honest zero. Reachability
+  is fixed by the plumbing; Google trust of this egress address
+  is not something plumbing around verbatim code can change.
+  Alternative egress (HP machine or cloud browser) runs the
+  identical sequence; pack for the coordinator is recorded in
+  the lane report.
 
 Deviation table, Oracle line against GOAT line, reason each:
   Oracle LiveAsker._start launch(headless, _launch_args) |
@@ -72,6 +91,13 @@ Deviation table, Oracle line against GOAT line, reason each:
   Oracle system Playwright install |
   GOAT durable workspace venv interpreter | package absent here;
   Playwright own Chromium discovery, no executable path.
+  Oracle HP machine direct residential egress, no proxy |
+  GOAT VM preflight: relay 127.0.0.1:18080 health ensured,
+  egress CA trusted in Chromium NSS db named hatch-egress,
+  process proxy environment set to relay | Peter approved
+  24 Dec 2026 12:59 WAT explicit VM egress plumbing around
+  verbatim Oracle code, knowing Google captcha-blocks this
+  egress address; plumbing only, Oracle launch unchanged.
 
 Merge order is a rule, not a preference: structured FotMob,
 Sofascore, Understat and FBref records first, AI Mode residual
@@ -87,6 +113,7 @@ import copy
 import json
 import os
 import random
+import subprocess
 import sys
 import time
 import types
@@ -170,6 +197,156 @@ def cache_root(run_dir) -> Path:
     return Path(run_dir) / "google_ai_mode"
 
 
+# ------------------------------------------------------- VM egress plumbing
+# Peter approved 24 Dec 2026 12:59 WAT, escalated 13:00 WAT. This
+# plumbing sits OUTSIDE Oracle code: relay health, NSS CA trust and
+# process proxy environment only. No mirrored browser, no launch
+# argument construction, Oracle asker calls unchanged.
+
+RELAY_PROXY_URL = "http://127.0.0.1:18080"
+ENSURE_RELAY_SCRIPT = (Path.home() / "workspace" / "tools" /
+                       "browser-helper" / "ensure-relay.sh")
+EGRESS_CA_PATH = Path("/run/hatch/egress-tls/hatch-egress-ca.pem")
+NSSDB_DIR = Path.home() / ".pki" / "nssdb"
+EGRESS_CA_NICKNAME = "hatch-egress"
+PROXY_ENV_KEYS = ("http_proxy", "https_proxy", "all_proxy",
+                  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+
+
+def _run_cmd(runner, cmd, timeout=90):
+    return runner(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def _ensure_relay(runner=subprocess.run) -> dict:
+    """Ensure the loopback relay is healthy, real HTTPS check inside
+    the helper script. Returns a plain status record, no secrets."""
+    if not ENSURE_RELAY_SCRIPT.exists():
+        return {"ok": False, "detail": "ensure-relay.sh missing at %s"
+                % ENSURE_RELAY_SCRIPT}
+    try:
+        proc = _run_cmd(runner, ["bash", str(ENSURE_RELAY_SCRIPT)],
+                        timeout=120)
+    except Exception as exc:  # noqa: BLE001 - named, never hidden
+        return {"ok": False, "detail": "%s: %s"
+                % (type(exc).__name__, exc)}
+    tail = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    return {"ok": proc.returncode == 0,
+            "detail": tail.splitlines()[-1] if tail else
+            "exit %d" % proc.returncode}
+
+
+def _ca_fingerprint(runner, ca_path: Path):
+    try:
+        proc = _run_cmd(runner, ["openssl", "x509", "-in", str(ca_path),
+                                 "-noout", "-fingerprint", "-sha256"],
+                        timeout=30)
+    except Exception:  # noqa: BLE001
+        return None
+    for line in (proc.stdout or "").splitlines():
+        if "=" in line:
+            return line.split("=", 1)[1].strip().upper()
+    return None
+
+
+def _nss_fingerprint(runner, nssdb: Path, nickname: str):
+    try:
+        proc = _run_cmd(runner, ["certutil", "-L", "-d",
+                                 "sql:%s" % nssdb, "-n", nickname],
+                        timeout=30)
+    except Exception:  # noqa: BLE001
+        return None
+    lines = (proc.stdout or "").splitlines()
+    for i, line in enumerate(lines):
+        if "Fingerprint (SHA-256)" in line and i + 1 < len(lines):
+            return lines[i + 1].strip().upper()
+    return None
+
+
+def _trust_egress_ca(runner=subprocess.run, ca_path: Path = EGRESS_CA_PATH,
+                     nssdb: Path = NSSDB_DIR,
+                     nickname: str = EGRESS_CA_NICKNAME) -> dict:
+    """Trust the VM egress CA in the Chromium NSS db, idempotent.
+
+    Same fingerprint under the named entry: no write. Different
+    certificate under the name (CA rotated): replace it. Missing
+    database: create it empty-password, as Chromium expects.
+    """
+    if not Path(ca_path).exists():
+        return {"ok": False, "action": "ca-missing",
+                "detail": "egress CA missing at %s" % ca_path}
+    want = _ca_fingerprint(runner, Path(ca_path))
+    if not want:
+        return {"ok": False, "action": "ca-unreadable",
+                "detail": "cannot fingerprint %s" % ca_path}
+    have = _nss_fingerprint(runner, Path(nssdb), nickname)
+    if have == want:
+        return {"ok": True, "action": "already-trusted",
+                "nickname": nickname, "fingerprint_sha256": want}
+    try:
+        if not (Path(nssdb) / "cert9.db").exists():
+            Path(nssdb).mkdir(parents=True, exist_ok=True)
+            proc = _run_cmd(runner, ["certutil", "-N", "--empty-password",
+                                     "-d", "sql:%s" % nssdb], timeout=30)
+            if proc.returncode != 0:
+                return {"ok": False, "action": "nssdb-create-failed",
+                        "detail": (proc.stderr or "").strip()[-300:]}
+        if have:
+            _run_cmd(runner, ["certutil", "-D", "-d", "sql:%s" % nssdb,
+                              "-n", nickname], timeout=30)
+        proc = _run_cmd(runner, ["certutil", "-A", "-d",
+                                 "sql:%s" % nssdb, "-t", "C,,",
+                                 "-n", nickname, "-i", str(ca_path)],
+                        timeout=30)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "action": "certutil-error",
+                "detail": "%s: %s" % (type(exc).__name__, exc)}
+    if proc.returncode != 0:
+        return {"ok": False, "action": "certutil-add-failed",
+                "detail": (proc.stderr or "").strip()[-300:]}
+    now = _nss_fingerprint(runner, Path(nssdb), nickname)
+    return {"ok": now == want,
+            "action": "replaced-rotated-ca" if have else "trusted",
+            "nickname": nickname, "fingerprint_sha256": want}
+
+
+def vm_egress_preflight(env=None, runner=subprocess.run) -> dict:
+    """Route 1 egress plumbing around verbatim Oracle code.
+
+    Ensures relay health, trusts the egress CA in the Chromium NSS
+    database, then points the process proxy environment at the
+    relay. Oracle LiveAsker, StatsAsker and the xG table function
+    inherit that environment unchanged; their launch calls are not
+    touched. Proxy environment is set only when relay and trust
+    both pass, so a failed preflight never half-routes a query.
+    """
+    env = os.environ if env is None else env
+    relay = _ensure_relay(runner)
+    trust = _trust_egress_ca(runner)
+    record = {"route": "env-proxy-relay-nss",
+              "approved": "Peter 24 Dec 2026 12:59 WAT explicit VM "
+                          "egress plumbing around verbatim Oracle "
+                          "code, escalated 13:00 WAT",
+              "relay": relay, "ca_trust": trust,
+              "proxy_env": None, "ok": bool(relay["ok"] and trust["ok"])}
+    if record["ok"]:
+        for key in PROXY_ENV_KEYS:
+            env[key] = RELAY_PROXY_URL
+        for key in ("no_proxy", "NO_PROXY"):
+            current = env.get(key, "")
+            parts = [p for p in current.split(",") if p]
+            for host in ("localhost", "127.0.0.1"):
+                if host not in parts:
+                    parts.append(host)
+            env[key] = ",".join(parts)
+        record["proxy_env"] = RELAY_PROXY_URL
+    else:
+        record["error"] = ("relay ok=%s (%s); ca trust ok=%s (%s)"
+                           % (relay["ok"], relay["detail"],
+                              trust["ok"],
+                              trust.get("detail") or trust["action"]))
+    return record
+
+
 # ---------------------------------------------------------------- browser
 
 def oracle_asker(kind: str, timeout_s: float = DEFAULT_TIMEOUT_S):
@@ -178,8 +355,11 @@ def oracle_asker(kind: str, timeout_s: float = DEFAULT_TIMEOUT_S):
     kind shared: fetch_injuries_aimode.LiveAsker, the referee and
     injuries browser. kind stats: fetch_stats_aimode.StatsAsker,
     LiveAsker with the settle-wait loader. The caller starts, asks
-    and closes it. GOAT adds no launch argument, proxy, executable
-    path, certificate pin or profile. Verbatim means verbatim.
+    and closes it. GOAT adds no launch argument, executable path,
+    certificate pin or profile. VM egress plumbing (relay health,
+    NSS CA trust, process proxy environment) happens in
+    vm_egress_preflight before start, outside Oracle code, under
+    Peter approval 24 Dec 2026 12:59 WAT. Verbatim means verbatim.
     """
     if kind == "stats":
         return oracle_tool("fetch_stats_aimode").StatsAsker(timeout_s)
@@ -661,8 +841,20 @@ def main(argv=None) -> int:
                "confidence": CONFIDENCE, "generatedAt": utc_now_iso(),
                "browser_error": None,
                "browser": "oracle verbatim LiveAsker, StatsAsker and "
-                          "fetch_xg_fallback_table, no proxy, no "
-                          "executable path, no certificate pin"}
+                          "fetch_xg_fallback_table; VM egress "
+                          "plumbing around it (relay health, NSS CA "
+                          "trust, process proxy environment), Peter "
+                          "approved 24 Dec 2026 12:59 WAT"}
+    live_ok = not args.offline
+    if live_ok:
+        egress = vm_egress_preflight()
+        summary["egress_plumbing"] = egress
+        if not egress["ok"]:
+            live_ok = False
+            summary["browser_error"] = ("VM egress preflight failed: "
+                                        + egress["error"])
+            print("[google-ai-mode] WARN: %s. Cache only."
+                  % summary["browser_error"], file=sys.stderr)
     blocked = False
     spent = [0]
     shared = stats_result = xg_stats = None
@@ -675,7 +867,7 @@ def main(argv=None) -> int:
 
     def tier_ask(kind):
         """Start the verbatim Oracle asker for one tier, or offline."""
-        if args.offline:
+        if not live_ok:
             return None, None
         try:
             asker = start_asker(kind, args.timeout_s)
@@ -732,7 +924,7 @@ def main(argv=None) -> int:
             cache_root(run_dir) / "xg" / "ai_mode_xg.json", None,
             max_queries=remaining, budget_s=args.budget_s,
             sleep_s=args.sleep_s,
-            live=bool(not args.offline and remaining))
+            live=bool(live_ok and remaining))
         spent[0] += xg_stats.get("queried", 0)
         summary["xg"] = {k: v for k, v in xg_stats.items()
                          if k not in ("table", "merged")}
