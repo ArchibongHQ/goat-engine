@@ -185,6 +185,32 @@ def hard_gates(card, bucket, now_ts, booking_ts, config=DEFAULT_CONFIG):
     return fails
 
 
+def _coverage_fraction(coverage, keys=None):
+    """Coverage fraction over the named keys, or None if unmeasured.
+
+    Values may be words (fresh, present, proxy, missing) or
+    numbers from zero to one. Both shapes mean the same thing:
+    how much of that evidence bucket was present.
+    """
+    if not isinstance(coverage, dict) or not coverage:
+        return None
+    names = list(keys) if keys is not None else list(coverage)
+    names = [name for name in names if name in coverage]
+    if not names:
+        return None
+    vals = {"fresh": 1.0, "present": 1.0, "proxy": 0.5, "missing": 0.0}
+    total = 0.0
+    for name in names:
+        value = coverage[name]
+        if isinstance(value, bool):
+            total += 1.0 if value else 0.0
+        elif isinstance(value, (int, float)):
+            total += max(0.0, min(1.0, float(value)))
+        else:
+            total += vals.get(str(value).lower(), 0.0)
+    return total / len(names)
+
+
 def score_card(card, config=DEFAULT_CONFIG):
     """Deterministic 0 to 100. Missing input scores zero and is named."""
     w = config["weights"]
@@ -194,11 +220,8 @@ def score_card(card, config=DEFAULT_CONFIG):
     if honesty is None:
         missing.append("honesty")
     parts["honesty"] = w["honesty"] * (honesty or 0.0)
-    cov = card.get("coverage")
-    if isinstance(cov, dict) and cov:
-        vals = {"fresh": 1.0, "present": 1.0, "proxy": 0.5, "missing": 0.0}
-        frac = sum(vals.get(str(v).lower(), 0.0) for v in cov.values()) / len(cov)
-    else:
+    frac = _coverage_fraction(card.get("coverage"))
+    if frac is None:
         frac, _ = 0.0, missing.append("coverage")
     parts["coverage"] = w["coverage"] * frac
     for name in ("story", "coherence"):
@@ -224,6 +247,65 @@ def score_card(card, config=DEFAULT_CONFIG):
             "missing": missing}
 
 
+def normalize_like_for_like(a, b, scores, config=DEFAULT_CONFIG):
+    """Make the two scorecards comparable before ranking.
+
+    The Arbiter job is to check each engine selection against
+    the evidence and pick the more aligned one. A component
+    can only separate the cards when it was measured the same
+    way on both. On 24 Dec 2026 coverage counted data buckets
+    on the GOAT card and scored markets on the Oracle card,
+    honesty was measured on one card only, and story was a
+    constant on one card against a measured strength on the
+    other. Oracle won twenty three of twenty four fixtures
+    where it had a pick, mostly on those unlike definitions.
+
+    Rules, applied in place and named in the return value:
+    coverage is recomputed over shared bucket keys only, and
+    neutralised to the pair average when the cards share no
+    bucket key at all. A component missing on exactly one
+    card is neutralised to the pair average, so unmeasured
+    is neither zero against measured nor rewarded over it.
+    The pair sum is preserved, so totals stay on the same
+    hundred point scale and the slip evidence floor keeps
+    its meaning. Components measured on both cards are
+    untouched and still separate the picks.
+    """
+    normalized = []
+    cov_a = a.get("coverage") if isinstance(a.get("coverage"), dict) else {}
+    cov_b = b.get("coverage") if isinstance(b.get("coverage"), dict) else {}
+    if cov_a and cov_b and set(cov_a) != set(cov_b):
+        shared = sorted(set(cov_a) & set(cov_b))
+        if shared:
+            weight = config["weights"]["coverage"]
+            scores["a"]["components"]["coverage"] = round(
+                weight * _coverage_fraction(cov_a, shared), 4)
+            scores["b"]["components"]["coverage"] = round(
+                weight * _coverage_fraction(cov_b, shared), 4)
+        else:
+            mean = round((scores["a"]["components"]["coverage"]
+                          + scores["b"]["components"]["coverage"]) / 2, 4)
+            scores["a"]["components"]["coverage"] = mean
+            scores["b"]["components"]["coverage"] = mean
+        normalized.append("coverage")
+    for name in ("honesty", "story", "coherence", "price",
+                 "freshness", "coverage"):
+        if name in normalized:
+            continue
+        missing_a = name in scores["a"]["missing"]
+        missing_b = name in scores["b"]["missing"]
+        if missing_a != missing_b:
+            mean = round((scores["a"]["components"][name]
+                          + scores["b"]["components"][name]) / 2, 4)
+            scores["a"]["components"][name] = mean
+            scores["b"]["components"][name] = mean
+            normalized.append(name)
+    for key in ("a", "b"):
+        scores[key]["total"] = round(
+            sum(scores[key]["components"].values()), 4)
+    return normalized
+
+
 def taxonomy(a, b, fails_a=(), fails_b=()):
     if any("identity_or_shape" in f for f in list(fails_a) + list(fails_b)):
         return "identity_or_shape_fault"
@@ -245,8 +327,10 @@ def taxonomy(a, b, fails_a=(), fails_b=()):
     if a.get("story_code") and a.get("story_code") == b.get("story_code"):
         return "different_market_same_story"
     cov = [c.get("coverage") or {} for c in (a, b)]
-    thin = any(c and sum(1 for v in c.values() if str(v).lower() in ("fresh", "present"))
-               / len(c) < 0.4 for c in cov)
+    shared = sorted(set(cov[0]) & set(cov[1])) \
+        if all(isinstance(c, dict) for c in cov) else []
+    thin = bool(shared) and any(
+        (_coverage_fraction(c, shared) or 0.0) < 0.4 for c in cov)
     return "thin_data_split" if thin else "different_story"
 
 
@@ -360,6 +444,18 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
     offered = {leg_key(x) for x in packet.get("offered_legs") or []}
     bucket_evidence = set(packet.get("evidence_ids") or [])
     killed, unsupported, faults = [], [], {}
+    # Coverage thinness is judged only over bucket keys both
+    # cards carry. Unlike coverage definitions cannot fault
+    # one card: on 24 Dec 2026 the GOAT card counted missing
+    # data buckets while the Oracle card counted its own
+    # scored markets, so the checker faulted GOAT alone.
+    cov_keys = []
+    for label in ("A", "B"):
+        cand_cov = ((packet.get("candidates") or {}).get(label)
+                    or {}).get("coverage")
+        cov_keys.append(set(cand_cov) if isinstance(cand_cov, dict)
+                        else set())
+    shared_cov_keys = sorted(cov_keys[0] & cov_keys[1])
     for label in ("A", "B"):
         cand = (packet.get("candidates") or {}).get(label) or {}
         found = []
@@ -384,10 +480,9 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
             found.append(("price_implausible",
                           "The claimed chance sits far from fair price."))
         coverage = cand.get("coverage") or {}
-        if isinstance(coverage, dict) and coverage:
-            fresh = sum(1 for v in coverage.values()
-                        if str(v).lower() in ("fresh", "present"))
-            if fresh / len(coverage) < 0.4:
+        if shared_cov_keys:
+            frac = _coverage_fraction(coverage, shared_cov_keys)
+            if frac is not None and frac < 0.4:
                 found.append(("thin_data_split",
                               "The card coverage is thin."))
         faults[label] = found
@@ -398,7 +493,30 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
                                "taxonomy": taxonomy_code})
             else:
                 unsupported.append("%s: %s" % (label, claim))
-    if len(faults["A"]) == len(faults["B"]):
+    # A No bet card has fewer premises to fault, so fewer
+    # faults must never let it stand over a pick. The Arbiter
+    # chooses between picks and never rejects both. When the
+    # only pick carries faults, the checker abstains and the
+    # scorecard decides, instead of recording a verdict for
+    # the No bet card that the choice then has to ignore.
+    verdicts = {label: ((packet.get("candidates") or {}).get(label)
+                        or {}).get("verdict")
+                for label in ("A", "B")}
+    pick_labels = [label for label in ("A", "B")
+                   if verdicts[label] == "pick"]
+    if len(pick_labels) == 1:
+        pick = pick_labels[0]
+        if faults[pick]:
+            verdict, confidence = "abstain", 0.4
+            reason = ("The only pick carries unsupported premises, "
+                      "so the checker abstains and the scorecard "
+                      "decides. A No bet card never stands over "
+                      "a pick.")
+        else:
+            verdict, confidence = pick + "_stands", 0.9
+            reason = ("The only pick has no unsupported premises "
+                      "in the bucket.")
+    elif len(faults["A"]) == len(faults["B"]):
         verdict, confidence = "abstain", 0.4
         reason = "The bucket evidence does not separate the two cards."
     elif len(faults["A"]) < len(faults["B"]):
@@ -595,8 +713,20 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
     fails = {"a": hard_gates(a, bucket, now_ts, booking_ts, config),
              "b": hard_gates(b, bucket, now_ts, booking_ts, config)}
     scores = {k: score_card(c, config) for k, c in (("a", a), ("b", b))}
-    code = taxonomy(a, b, fails["a"], fails["b"])
+    # Like-for-like before any ranking, margin or trigger reads
+    # the scores. The low evidence gate is then judged on the
+    # comparable total, because the raw total charged one card
+    # for definitions the other card never carried.
+    normalized = normalize_like_for_like(a, b, scores, config)
     cards = {"a": a, "b": b}
+    floor = config.get("slip_evidence_floor", 35)
+    for key in ("a", "b"):
+        fails[key] = [f for f in fails[key]
+                      if f != "low_evidence_not_slip_eligible"]
+        if cards[key].get("verdict") == "pick" \
+                and scores[key]["total"] < floor:
+            fails[key].append("low_evidence_not_slip_eligible")
+    code = taxonomy(a, b, fails["a"], fails["b"])
     margin = round(abs(scores["a"]["total"] - scores["b"]["total"]), 4)
     triggers = judge_triggers(a, b, fails, scores, margin, config)
     same_leg = (leg_key(a.get("leg")) is not None
@@ -621,6 +751,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "event_id": bucket.get("event_id"),
               "bucket_hash": bucket.get("bucket_hash"),
               "taxonomy": code, "gate_failures": fails, "scores": scores,
+              "normalized_components": normalized,
               "margin": margin,
               "chosen": None, "chosen_engine": None, "chosen_leg": None,
               "badge": None, "confidence": None, "path": "producer_fault",
@@ -635,6 +766,12 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
               "judge_resolution_source": judge_resolution["source"],
               "judge_resolution_gate": judge_resolution["gate"],
               "judge_verdict": None, "judge_reason": None,
+              # The blinded packet label alone cannot be audited:
+              # A and B are randomised per fixture. The record
+              # also names the packet order and the engine the
+              # verdict stands for, so a verdict can always be
+              # checked against the chosen engine.
+              "packet_order": None, "judge_verdict_engine": None,
               "judge_fallback_cause": None,
               "model_fact_check_ran": False,
               "model_fact_check_note": (
@@ -693,6 +830,14 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
                       reason="only_exact_pick_stands")
 
     packet, order = build_factcheck_packet(bucket, a, b, seed, config)
+    record["packet_order"] = list(order)
+
+    def verdict_engine(verdict):
+        if verdict == "abstain":
+            return "abstain"
+        winner = order[0] if verdict == "A_stands" else order[1]
+        return cards[winner].get("engine")
+
     judge_route = {"model": intended_model, "judge_route": "kimi_judge",
                    "triggers": list(triggers)}
     injected_judge = checker is not None \
@@ -708,6 +853,7 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
                 factcheck=result["log"], judge_route="kimi_judge",
                 judge_model=result["log"].get("model") or intended_model,
                 judge_verdict=verdict,
+                judge_verdict_engine=verdict_engine(verdict),
                 judge_reason=result["output"].get("reason"),
                 model_fact_check_ran=True,
                 model_fact_check_note=(
@@ -750,11 +896,21 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         verdict = fallback["output"]["verdict"]
         winner = order[0] if verdict == "A_stands" else order[1]
         record["judge_verdict"] = verdict
+        record["judge_verdict_engine"] = verdict_engine(verdict)
         record["judge_reason"] = fallback["output"].get("reason")
         if winner in usable_keys:
             path = "agreement" if agreement_case else "deterministic_fallback"
             return choose(winner, path, badge=badge,
                           reason="deterministic_evidence_checker_stands")
+    elif fallback["status"] == "abstain_twice":
+        # The checker abstained twice. Record the abstention
+        # itself, so the scorecard choice that follows is
+        # never read as a verdict that was ignored.
+        record["judge_verdict"] = "abstain"
+        record["judge_verdict_engine"] = "abstain"
+        record["judge_reason"] = (
+            "The deterministic evidence checker abstained, so "
+            "the scorecard decided.")
     path = "agreement" if agreement_case else "deterministic_fallback"
     return choose(winner_by_score(), path, badge=badge,
                   reason="deterministic_scorecard_stands")
