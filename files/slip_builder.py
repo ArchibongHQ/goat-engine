@@ -6675,6 +6675,166 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 
 
+def funnel_census(verdicts, eligible, built, cfg=None):
+    """Survival census across every seam, with named alarms.
+
+    Fixtures, selections, eligible, clean qualified, then per
+    category candidates, legs shipped and fixtures covered.
+    Alarms print in the census and on the checklist. An alarm
+    withholds nothing by itself. Existing gates keep their own
+    verdicts. The census exists because on 24 Dec 2026 the
+    board passed release while clean survival was 19 of 46
+    eligible, expected goals was zero on every fixture, corner
+    markets existed on one kicked-off fixture, and family
+    categories shipped empty or short beside positive priced
+    family legs. Nobody owned the product of the survival
+    rates. This counts it on every build."""
+    rows = [v for v in verdicts or [] if isinstance(v, dict)]
+    selections = [v for v in rows if v.get("verdict") == "SELECTION"]
+    eligible = [v for v in eligible or [] if isinstance(v, dict)]
+    built = built or {}
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+
+    def _clean_qualified(leg):
+        if _parity is None:
+            return not leg.get("thin_data")
+        _parity.ensure_lb_fields(leg)
+        return bool(_parity.slip_admission_ok("banker_treble", leg)
+                    and _parity.shippable_proof_ok(leg))
+
+    # Clean survival is measured on the senior main-run
+    # universe the clean categories draw from. Counting
+    # non-senior and early legs in the numerator hid the
+    # 24 Dec 2026 collapse behind a one-half share.
+    senior_eligible = [v for v in eligible
+                       if not v.get("early_pass_done")
+                       and not is_nonsenior_leg(v)]
+    clean_qualified = sum(
+        1 for v in senior_eligible if _clean_qualified(v))
+
+    def _positive_priced(name):
+        cat = cats.get(name) or {}
+        sources = _family_sources(cat)
+        if not sources and name in EVALUATED_POOL_CATEGORIES:
+            sources = None  # every evaluated family
+        elif not sources:
+            return None
+        count, seen = 0, set()
+        for v in selections:
+            fams = sources or sorted(
+                (v.get("evaluated_families") or {}).keys())
+            for fam in fams:
+                for line, _best in _priced_evaluated_lines(v, fam):
+                    if (_num(line.get("value_edge")) or 0.0) <= 0:
+                        continue
+                    key = (str(v.get("eventId") or ""), fam,
+                           str(line.get("market_id") or ""),
+                           str(line.get("specifier") or ""),
+                           str(line.get("outcome") or ""))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    count += 1
+        return count
+
+    per_category = {}
+    covered = set()
+    for name, info in built.items():
+        legs = (info or {}).get("legs") or []
+        fixtures = {str(l.get("eventId") or "") for l in legs
+                    if isinstance(l, dict) and l.get("eventId")}
+        covered |= fixtures
+        per_category[name] = {
+            "candidates": (info or {}).get("qualified"),
+            "legs_shipped": len(legs),
+            "fixtures_covered": len(fixtures),
+            "combined_odds": (info or {}).get("combined_odds"),
+            "empty_reason": (info or {}).get("empty_reason"),
+            "positive_priced_family_legs": _positive_priced(name),
+        }
+
+    def _xg_value(v):
+        if str(v.get("xg_kind") or "").lower() in ("", "none"):
+            return None
+        home, away = _num(v.get("xg_w_home")), _num(v.get("xg_w_away"))
+        if home is None or away is None or home + away <= 0:
+            return None
+        return round(home + away, 4)
+
+    built_legs = [l for info in built.values()
+                  for l in (info or {}).get("legs") or []
+                  if isinstance(l, dict)]
+
+    def _field(values):
+        present = [x for x in values if x is not None]
+        return {"present": len(present),
+                "distinct": len(set(present)),
+                "total": len(rows)}
+
+    defining = {
+        "xg": _field([_xg_value(v) for v in rows]),
+        "combined_xg": _field(
+            [_num(v.get("combined_xg")) or _xg_value(v)
+             for v in rows]
+            + [_num(l.get("combined_xg")) for l in built_legs]),
+        "attack_rating": _field(
+            [_num(v.get("attack_rating"))
+             if _num(v.get("attack_rating")) is not None
+             else _num(v.get("attack")) for v in rows]
+            + [_num(l.get("attack_rating")) for l in built_legs]),
+        "corner_markets": _field([
+            1 if _priced_evaluated_lines(v, "corners") else None
+            for v in rows]),
+    }
+
+    alarms = []
+    if senior_eligible and clean_qualified * 2 < len(
+            senior_eligible):
+        alarms.append(
+            "FUNNEL ALARM clean survival: %d clean qualified of "
+            "%d senior eligible, under half. The fences between "
+            "eligibility and clean slips are eating the board."
+            % (clean_qualified, len(senior_eligible)))
+    for field in ("xg", "corner_markets"):
+        rec = defining[field]
+        if rows and rec["present"] == 0:
+            alarms.append(
+                "FUNNEL ALARM defining field %s is zero or "
+                "absent on all %d fixtures. A category defined "
+                "on it cannot fill." % (field, len(rows)))
+    for field, rec in defining.items():
+        if rec["present"] >= 8 and rec["distinct"] <= 1:
+            alarms.append(
+                "FUNNEL ALARM defining field %s is constant "
+                "across %d fixtures. The feed is dead or the "
+                "value is a prior, not a measurement."
+                % (field, rec["present"]))
+    for name, rec in per_category.items():
+        positive = rec["positive_priced_family_legs"]
+        if rec["legs_shipped"] == 0 and positive:
+            alarms.append(
+                "FUNNEL ALARM category %s shipped empty while "
+                "%d positive priced family leg(s) exist in the "
+                "evaluated families. Empty reason: %s"
+                % (name, positive,
+                   rec["empty_reason"] or "none recorded"))
+    return {
+        "fixtures": len(rows),
+        "selections": len(selections),
+        "eligible": len(eligible),
+        "senior_eligible": len(senior_eligible),
+        "clean_qualified": clean_qualified,
+        "clean_survival_share": (
+            round(clean_qualified / len(senior_eligible), 3)
+            if senior_eligible else None),
+        "fixtures_covered": len(covered),
+        "per_category": per_category,
+        "defining_fields": defining,
+        "alarms": alarms,
+        "withholds": False,
+    }
+
+
 def board_coverage(built, eligible_count=0):
     """Count unique fixtures, total legs, repetition ratio and
     identical leg set groups across built slips.
@@ -9049,8 +9209,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["pool_counts"]["legs"] = len(
                 _info.get("legs") or [])
     _coverage = board_coverage(out, len(ranked_eligible or []))
+    _census = funnel_census(verdicts, eligible, out, cfg)
     for _info in out.values():
         _info["coverage"] = _coverage
+        _info["funnel_census"] = _census
     return out
 
 
@@ -9149,6 +9311,10 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
         "empty_slips": empty_slip_summary(slips),
+        "funnel_census": next(
+            (info.get("funnel_census") for info in slips.values()
+             if isinstance(info, dict)
+             and info.get("funnel_census")), None),
         "board_type": board_type,
         "empty_majority_gate": next(
             (info.get("empty_majority_gate")
@@ -9347,6 +9513,11 @@ def slips_document(built, display=None):
                 (built.get("lottery_ticket") or {}).get(
                     "fixture_coverage")),
             "empty_slips": empty_slip_summary(built),
+            "funnel_census": next(
+                (info.get("funnel_census")
+                 for info in built.values()
+                 if isinstance(info, dict)
+                 and info.get("funnel_census")), None),
             "fixture_appearances": (
                 _exposure_cap.fixture_appearances(built)
                 if _exposure_cap else {})}

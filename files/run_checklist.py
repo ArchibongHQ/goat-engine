@@ -3214,6 +3214,30 @@ def main():
 
     # --- C. Slips & booking ---
     slip_legs = slip_legs_by_name(sdata) if sdata else {}
+    # Funnel census alarm (24 Dec 2026): print only. WARN names
+    # every alarm; the item is non-blocking and withholds
+    # nothing by itself.
+    _census = sdata.get("funnel_census") if isinstance(
+        sdata, dict) else None
+    if isinstance(_census, dict):
+        _alarms = [str(a) for a in _census.get("alarms") or []]
+        _evidence = (
+            "fixtures %s, selections %s, eligible %s, clean "
+            "qualified %s, fixtures covered %s"
+            % (_census.get("fixtures"), _census.get("selections"),
+               _census.get("eligible"),
+               _census.get("clean_qualified"),
+               _census.get("fixtures_covered")))
+        if _alarms:
+            set_("slip-funnel-census", "WARN",
+                 _evidence + "; " + "; ".join(_alarms))
+        else:
+            set_("slip-funnel-census", "PASS",
+                 _evidence + "; no funnel alarm")
+    elif slip_legs:
+        set_("slip-funnel-census", "WARN",
+             "slips.json carries no funnel_census; conversion "
+             "health is unproven for this board")
     if s_err:
         set_("slip-build", "FAIL", f"slips file is corrupt, cannot verify: {s_err}")
     elif slip_legs:
