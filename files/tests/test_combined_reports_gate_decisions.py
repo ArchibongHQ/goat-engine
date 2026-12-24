@@ -197,6 +197,27 @@ def test_board_builder_and_staging_wiring_present():
     assert "promotion_bars.py" in manifest["import_closure"]
 
 
+def test_suite_collects_each_case_once():
+    # Regression, 24 Dec 2026: the registration loop below left
+    # its loop variable bound to this TestCase class, so the
+    # loader saw the same class under two module names and ran
+    # every case in this file twice. Collection must yield each
+    # case exactly once.
+    import unittest
+    suite = unittest.TestLoader().loadTestsFromName(__name__)
+    ids = []
+
+    def collect(node):
+        for child in node:
+            if isinstance(child, unittest.TestSuite):
+                collect(child)
+            else:
+                ids.append(child.id())
+
+    collect(suite)
+    assert len(ids) == len(set(ids)), ids
+
+
 import unittest
 
 
@@ -209,6 +230,12 @@ for _name, _fn in list(globals().items()):
     if _name.startswith("test_") and callable(_fn):
         setattr(CombinedReportsGateDecisionsTests, _name,
                 lambda self, fn=_fn: fn())
+
+# The loop variable ends bound to the TestCase class itself, the
+# last entry in the globals snapshot. Left in place, the loader
+# finds the same class under that second name and runs every
+# case in this file twice. Remove both loop variables.
+del _name, _fn
 
 
 if __name__ == "__main__":
