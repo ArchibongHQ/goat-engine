@@ -313,8 +313,8 @@ class TestSlipBuilderAbstention(unittest.TestCase):
 
 class TestProof3CornersEndToEnd(unittest.TestCase):
     """Merge -> eligibility, on synthetic copies of the 7 proof-run-3
-    corners picks. 4 book; 3 stay out for reasons this fix does not
-    touch (verifier label / audit gate)."""
+    corners picks. Labels penalty-rank the legs. They do not fence
+    a leg out on their own."""
 
     # Corners eligibility mechanism: corners legs are eligible only
     # while the corners flag is ON (14 Dec 2026 flag-OFF exclusion
@@ -369,9 +369,12 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
     def test_corners_10_takes_the_four_eligible_legs(self):
         # All 7 proof corners legs are eligible under Phase 5
         # eligibility; Corners 10 fills ranked by calibrated edge.
-        # Issue 454 unified lb basis: sr:match:72514030 stamps
-        # lb_ev -0.2189, below the -0.218 clean floor, so 6 legs
-        # qualify and that leg is Lottery-only, never clean.
+        # Test-change-reason: Peter discarded the clean floor
+        # fence on 24 Dec 2026 at 11:22 WAT. The leg
+        # sr:match:72514030 stamps lb_ev -0.2189, just below
+        # the former -0.218 floor, so it now qualifies with a
+        # below-floor label and a small ranking penalty. It
+        # ranks last. It is not Lottery-only any more.
         with open(os.path.join(STAGE, "slips_config.json")) as f:
             cfg = json.load(f)
         cat = [c for c in cfg["categories"]
@@ -386,13 +389,20 @@ class TestProof3CornersEndToEnd(unittest.TestCase):
                 self.assertEqual(len(eligible), 7)
                 legs, qualified, shortfall, _notes = \
                     slip_builder._build_top_n(cat, eligible, cfg)
-                self.assertEqual(qualified, 6)
-                self.assertEqual(len(legs), 6)
-                self.assertNotIn("sr:match:72514030",
-                                 [l["eventId"] for l in legs])
+                self.assertEqual(qualified, 7)
+                self.assertEqual(len(legs), 7)
                 self.assertTrue(all(l["market_family"] == "corners"
                                     for l in legs))
                 self.assertEqual(legs[0]["eventId"], "sr:match:71945446")
+                below = legs[-1]
+                self.assertEqual(below["eventId"], "sr:match:72514030")
+                self.assertAlmostEqual(below["lb_ev"], -0.2189,
+                                       places=4)
+                self.assertTrue(below["below_clean_floor"])
+                self.assertAlmostEqual(
+                    below["clean_floor_penalty_pts"], 0.09, places=4)
+                self.assertTrue(all(
+                    not leg["below_clean_floor"] for leg in legs[:-1]))
 
 
 if __name__ == "__main__":

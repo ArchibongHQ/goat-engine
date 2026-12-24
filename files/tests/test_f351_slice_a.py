@@ -299,8 +299,20 @@ class TestRationaleRegeneration(unittest.TestCase):
         self.assertIn("negative_value_edge", leg["gate_labels"])
         self.assertIn("negative_ev", leg["gate_labels"])
         self.assertNotIn("data_thin", leg["gate_labels"])
+        # Test-change-reason: Peter discarded the clean floor
+        # fence on 24 Dec 2026 at 11:22 WAT. This leg carries
+        # the below_clean_floor label, but that label adds no
+        # flat twenty five points. Its penalty is proportional:
+        # lb_ev -0.3051 sits 8.71 points below the former
+        # -0.218 floor, and penalty_pts adds those 8.71 points
+        # on top of the flat label penalty.
+        self.assertIn("below_clean_floor", leg["gate_labels"])
+        self.assertAlmostEqual(leg["lb_ev"], -0.3051, places=4)
         self.assertEqual(leg["ranking_penalty_pts"],
-                         25.0 * len(leg["gate_labels"]))
+                         25.0 * (len(leg["gate_labels"]) - 1))
+        self.assertAlmostEqual(
+            slip_builder.penalty_pts(leg),
+            leg["ranking_penalty_pts"] + 8.71, places=4)
 
     def test_tier1_leg_own_labels_and_rationale(self):
         import slip_builder
