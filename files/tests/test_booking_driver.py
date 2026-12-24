@@ -32,6 +32,7 @@ sys.path.insert(0, STAGE)
 # the repo tests the canonical copy.
 
 import book_main_slips as booker  # noqa: E402
+import suite_gate  # noqa: E402
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 
@@ -44,10 +45,15 @@ def _write_green_suite_record(folder, run_date):
     the gate; the gate itself is pinned in
     test_main_suite_stop_gate_20261223.py.
     """
+    with open(os.path.join(folder, "main_suite.log"), "w") as _lf:
+        _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
     with open(os.path.join(folder, "suite_result.json"), "w") as f:
         json.dump({
             "status": "PASS", "exit_code": 0, "run_date": run_date,
-            "suite_dir": "/home/hatch/workspace/goat-engine/files",
+            "suite_dir": STAGE,
+            **suite_gate.suite_provenance(STAGE),
+            "suite_log_sha256": hashlib.sha256(
+                b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
             "log": "main_suite.log", "result_line": "OK (skipped=35)",
             "recorded_at_utc":
                 datetime.now(timezone.utc).isoformat()}, f)

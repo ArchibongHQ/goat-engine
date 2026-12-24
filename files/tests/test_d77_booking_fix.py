@@ -34,6 +34,7 @@ Run: python3 -m unittest tests.test_d77_booking_fix -v
 """
 import importlib.util
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -45,6 +46,7 @@ from datetime import datetime, timezone, timedelta
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)  # slip_builder lives beside the booker
+import suite_gate  # noqa: E402
 
 import slip_builder  # noqa: E402
 import book_main_slips as BMS  # noqa: E402
@@ -349,14 +351,19 @@ class D77Case(unittest.TestCase):
         # run folder holds after the recorded repo suite.
         # The gate itself is pinned in
         # test_pipeline_booker_suite_gate_20261223.py.
+        with open(os.path.join(self.run_dir, "main_suite.log"),
+                  "w", encoding="utf-8") as _lf:  # bound suite log
+            _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
         with open(os.path.join(self.run_dir,
                                "suite_result.json"),
                   "w", encoding="utf-8") as fh:
             json.dump({
                 "status": "PASS", "exit_code": 0,
                 "run_date": "2026-12-09",
-                "suite_dir":
-                    "/home/hatch/workspace/goat-engine/files",
+                "suite_dir": FILES,
+                **suite_gate.suite_provenance(FILES),
+                "suite_log_sha256": hashlib.sha256(
+                    b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
                 "log": "main_suite.log",
                 "result_line": "OK (skipped=35)",
                 "recorded_at_utc":
@@ -697,11 +704,16 @@ class D77Case(unittest.TestCase):
         # Suite stop rule (23 Dec 2026): --book also needs a fresh
         # green suite record, so the folder carries one, as a real
         # run folder does after the recorded repo suite.
+        with open(os.path.join(tmp, "main_suite.log"), "w") as _lf:
+            _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
         with open(os.path.join(tmp, "suite_result.json"), "w") as f:
             json.dump({
                 "status": "PASS", "exit_code": 0,
                 "run_date": "2026-12-09",
-                "suite_dir": "/home/hatch/workspace/goat-engine/files",
+                "suite_dir": FILES,
+                **suite_gate.suite_provenance(FILES),
+                "suite_log_sha256": hashlib.sha256(
+                    b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
                 "log": "main_suite.log",
                 "result_line": "OK (skipped=35)",
                 "recorded_at_utc":

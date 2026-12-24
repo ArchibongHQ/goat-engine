@@ -13,6 +13,7 @@ any code is minted, and --force and --fallback never override.
 Dry-run stays ungated, exactly as in the early booker, because it
 mints nothing.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -30,7 +31,7 @@ import book_main_slips as booker  # noqa: E402
 import suite_gate  # noqa: E402
 
 NOW = datetime(2026, 12, 24, 0, 30, tzinfo=timezone.utc)
-REPO_SUITE = "/home/hatch/workspace/goat-engine/files"
+REPO_SUITE = FILES
 STALE_SUITE = ("/home/hatch/workspace/goals/"
                "daily-oracle-report-pipeline/files")
 
@@ -41,6 +42,9 @@ def green_record(**over):
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
            "recorded_at_utc": NOW.isoformat()}
+    rec.update(suite_gate.suite_provenance(REPO_SUITE))
+    rec["suite_log_sha256"] = hashlib.sha256(
+        b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest()
     rec.update(over)
     return rec
 
@@ -58,6 +62,12 @@ class SuiteGateCase(unittest.TestCase):
         with open(os.path.join(self.run, "suite_result.json"),
                   "w", encoding="utf-8") as f:
             json.dump(rec, f)
+        log_path = os.path.join(self.run, "main_suite.log")
+        if True:  # bound suite log: green re-run overwrites
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
+            stamp = NOW.timestamp()
+            os.utime(log_path, (stamp, stamp))
 
     def write_log(self, name, text, mtime=None):
         path = os.path.join(self.run, name)

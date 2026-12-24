@@ -15,6 +15,11 @@ red or corrupt suite log written after a green record stops
 booking under any lawful suite log name in the run folder
 (main_regression_suite.log included, not only the early and main
 names), and --force in either booker never overrides this gate.
+The record also carries exact-head provenance: repo HEAD, the
+gate manifest digest over the suite tree, and the suite log hash.
+A later merge, a changed manifest file, or an old record without
+that provenance stops booking until the suite runs and records
+again on the exact executing head.
 The WITHHELD page still goes out; only minting codes is stopped.
 
 Usage:
@@ -26,10 +31,12 @@ Usage:
         # record the suite result, then apply the same gate
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -61,6 +68,69 @@ SUITE_MAX_AGE = timedelta(hours=12)
 # fails on drift, not on the board. The repo checkout is the only
 # suite location whose green result may open booking.
 STALE_SUITE_MARKER = "goals/daily-oracle-report-pipeline"
+
+
+_HASH_CACHE = {}
+
+
+def _sha256_file(path):
+    # Process-local cache keyed by size and mtime: the booker is a
+    # fresh process and hashes the real tree, while a test process
+    # evaluating the gate many times does not rehash 364 files per
+    # call. A changed file has a new size or mtime and rehashes.
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    cached = _HASH_CACHE.get(key)
+    if cached:
+        return cached
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    digest = h.hexdigest()
+    _HASH_CACHE[key] = digest
+    return digest
+
+
+def _manifest_digest(suite_dir):
+    """Digest over the canonical executing set in suite_dir.
+
+    Same shape as preflight.manifest_digest: canonically ordered
+    names plus per-file sha256, missing files hashed as MISSING.
+    Kept local so the booker gate never imports preflight.
+    """
+    with open(os.path.join(suite_dir, "gate_modules_manifest.json"),
+              encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    names = sorted(set(manifest.get("modules", []))
+                   | set(manifest.get("import_closure", [])))
+    if not names:
+        raise ValueError("gate_modules_manifest.json lists no modules")
+    h = hashlib.sha256()
+    for name in names:
+        path = os.path.join(suite_dir, name)
+        h.update(name.encode() + b"\0")
+        h.update((_sha256_file(path) if os.path.isfile(path)
+                  else "MISSING").encode() + b"\n")
+    return h.hexdigest()
+
+
+def _repo_head(suite_dir):
+    root = os.path.dirname(os.path.abspath(suite_dir))
+    proc = subprocess.run(
+        ["git", "-C", root, "rev-parse", "HEAD"],
+        capture_output=True, text=True, timeout=30)
+    head = proc.stdout.strip()
+    if proc.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("repo HEAD unreadable for %s" % suite_dir)
+    return head
+
+
+def suite_provenance(suite_dir):
+    """Exact-head provenance for a suite run in suite_dir."""
+    suite_dir = os.path.abspath(os.path.expanduser(suite_dir))
+    return {"repo_head": _repo_head(suite_dir),
+            "manifest_digest": _manifest_digest(suite_dir)}
 
 
 def _parse_recorded_at(value):
@@ -226,7 +296,8 @@ def _suite_log_states(run_dir, log_names):
     return states
 
 
-def evaluate_suite_gate(run_dir, now=None, log_names=SUITE_LOG_NAMES):
+def evaluate_suite_gate(run_dir, now=None,
+                        log_names=SUITE_LOG_NAMES, run_date=None):
     """(allowed, reasons): may booking proceed for this run folder?
 
     Allowed only on a fresh PASS record (exit 0, recorded within
@@ -282,7 +353,55 @@ def evaluate_suite_gate(run_dir, now=None, log_names=SUITE_LOG_NAMES):
             f"the suite ran in the stale live tree ({suite_dir}), "
             "whose drift failures say nothing about the board; "
             "re-run it in the repo checkout and record that result")
-    run_date = os.path.basename(os.path.abspath(run_dir))
+    provenance_keys = ("repo_head", "manifest_digest",
+                       "suite_log_sha256")
+    if suite_dir and not STALE_SUITE_MARKER in suite_dir.replace(
+            os.sep, "/"):
+        missing = [key for key in provenance_keys if not rec.get(key)]
+        if missing:
+            reasons.append(
+                "the suite record has no exact-head provenance "
+                "(missing %s); an old green record from another "
+                "head never opens booking, re-run and record the "
+                "suite on the exact executing head"
+                % ", ".join(missing))
+        else:
+            try:
+                current = suite_provenance(suite_dir)
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                reasons.append(
+                    "exact-head provenance cannot be verified for "
+                    "%s (%s); booking stops rather than guessing"
+                    % (suite_dir, e))
+            else:
+                if rec.get("repo_head") != current["repo_head"]:
+                    reasons.append(
+                        "suite record repo HEAD %s != current repo "
+                        "HEAD %s; the green suite proved another "
+                        "head, re-run and record it on this head"
+                        % (str(rec.get("repo_head"))[:12],
+                           current["repo_head"][:12]))
+                if rec.get("manifest_digest") != current[
+                        "manifest_digest"]:
+                    reasons.append(
+                        "suite record manifest digest %s != current "
+                        "manifest digest %s; executing files changed "
+                        "after the green suite, re-run and record it"
+                        % (str(rec.get("manifest_digest"))[:12],
+                           current["manifest_digest"][:12]))
+            log_name = os.path.basename(str(rec.get("log") or ""))
+            log_path = os.path.join(run_dir, log_name) if log_name else ""
+            try:
+                log_hash = _sha256_file(log_path)
+            except OSError:
+                log_hash = None
+            if log_hash != rec.get("suite_log_sha256"):
+                reasons.append(
+                    "suite log hash does not match the recorded "
+                    "suite_log_sha256; the recorded green log was "
+                    "replaced or removed, re-run and record it")
+    run_date = run_date or os.path.basename(
+        os.path.abspath(run_dir))
     if (len(run_date) == 10 and rec.get("run_date")
             and rec.get("run_date") != run_date):
         reasons.append(
@@ -345,12 +464,26 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
         pass
     status = ("PASS" if exit_code == 0 and result_line
               and _OK_RE.match(result_line) else "FAIL")
+    suite_dir_abs = os.path.abspath(os.path.expanduser(suite_dir))
+    try:
+        provenance = suite_provenance(suite_dir_abs)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        provenance = {"repo_head": None, "manifest_digest": None}
+        if status == "PASS":
+            status = "FAIL"
+    try:
+        log_hash = _sha256_file(log_path)
+    except OSError:
+        log_hash = None
     rec = {"status": status, "exit_code": exit_code,
            "run_date": os.path.basename(os.path.abspath(run_dir)),
-           "suite_dir": os.path.abspath(os.path.expanduser(suite_dir)),
+           "suite_dir": suite_dir_abs,
            "log": os.path.basename(log_path),
            "ran_line": ran_line, "result_line": result_line,
-           "recorded_at_utc": now.isoformat()}
+           "recorded_at_utc": now.isoformat(),
+           "repo_head": provenance.get("repo_head"),
+           "manifest_digest": provenance.get("manifest_digest"),
+           "suite_log_sha256": log_hash}
     os.makedirs(run_dir, exist_ok=True)
     path = os.path.join(run_dir, SUITE_RECORD_NAME)
     tmp = path + ".tmp"

@@ -17,6 +17,7 @@ mint nothing, so they stay ungated, exactly as the early and
 main bookers leave their dry runs ungated.
 """
 import io
+import hashlib
 import json
 import os
 import subprocess
@@ -33,7 +34,7 @@ sys.path.insert(0, FILES)
 import book_slips_api as booker  # noqa: E402
 import suite_gate  # noqa: E402
 
-REPO_SUITE = "/home/hatch/workspace/goat-engine/files"
+REPO_SUITE = FILES
 STALE_SUITE = ("/home/hatch/workspace/goals/"
                "daily-oracle-report-pipeline/files")
 
@@ -45,6 +46,9 @@ def green_record(**over):
            "result_line": "OK (skipped=35)",
            "recorded_at_utc":
                datetime.now(timezone.utc).isoformat()}
+    rec.update(suite_gate.suite_provenance(REPO_SUITE))
+    rec["suite_log_sha256"] = hashlib.sha256(
+        b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest()
     rec.update(over)
     return rec
 
@@ -71,6 +75,12 @@ class PipelineSuiteGateCase(unittest.TestCase):
         with open(os.path.join(self.run, "suite_result.json"),
                   "w", encoding="utf-8") as f:
             json.dump(rec, f)
+        log_path = os.path.join(self.run, "main_suite.log")
+        if True:  # bound suite log: green re-run overwrites
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
+            stamp = datetime.now(timezone.utc).timestamp() - 60
+            os.utime(log_path, (stamp, stamp))
 
     def write_raw_record(self, text):
         with open(os.path.join(self.run, "suite_result.json"),

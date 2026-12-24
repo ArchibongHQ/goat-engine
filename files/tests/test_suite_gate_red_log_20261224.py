@@ -8,6 +8,7 @@ record, stops booking when it is red or corrupt, and never stops
 booking when it is green, older than the record, a backup or
 preserved copy, or nested in a subfolder.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -23,7 +24,7 @@ sys.path.insert(0, FILES)
 import suite_gate  # noqa: E402
 
 NOW = datetime(2026, 12, 24, 1, 0, tzinfo=timezone.utc)
-REPO_SUITE = "/home/hatch/workspace/goat-engine/files"
+REPO_SUITE = FILES
 RED = "Ran 7899 tests in 800s\nFAILED (failures=3, errors=1)\n"
 GREEN = "Ran 7899 tests in 800s\nOK (skipped=35)\n"
 
@@ -34,6 +35,8 @@ def green_record(**over):
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
            "recorded_at_utc": NOW.isoformat()}
+    rec.update(suite_gate.suite_provenance(REPO_SUITE))
+    rec["suite_log_sha256"] = hashlib.sha256(GREEN.encode()).hexdigest()
     rec.update(over)
     return rec
 
@@ -46,6 +49,11 @@ class RedLogCase(unittest.TestCase):
         with open(os.path.join(self.run, "suite_result.json"),
                   "w", encoding="utf-8") as f:
             json.dump(green_record(), f)
+        log_path = os.path.join(self.run, "main_suite.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(GREEN)
+        stamp = NOW.timestamp()
+        os.utime(log_path, (stamp, stamp))
 
     def tearDown(self):
         self.tmp.cleanup()

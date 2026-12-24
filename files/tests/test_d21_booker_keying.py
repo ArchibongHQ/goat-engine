@@ -34,6 +34,7 @@ Run: python3 -m unittest tests.test_d21_booker_keying -v
 """
 import importlib.util
 import io
+import hashlib
 import json
 import os
 import shutil
@@ -45,6 +46,7 @@ from datetime import datetime, timezone, timedelta
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)  # slip_builder lives beside the booker
+import suite_gate  # noqa: E402
 
 import slip_builder  # noqa: E402
 
@@ -166,14 +168,19 @@ class BookKeyingCase(unittest.TestCase):
         # run folder holds after the recorded repo suite.
         # The gate itself is pinned in
         # test_pipeline_booker_suite_gate_20261223.py.
+        with open(os.path.join(self.run_dir, "main_suite.log"),
+                  "w", encoding="utf-8") as _lf:  # bound suite log
+            _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
         with open(os.path.join(self.run_dir,
                                "suite_result.json"),
                   "w", encoding="utf-8") as f:
             json.dump({
                 "status": "PASS", "exit_code": 0,
                 "run_date": "2026-12-07",
-                "suite_dir":
-                    "/home/hatch/workspace/goat-engine/files",
+                "suite_dir": FILES,
+                **suite_gate.suite_provenance(FILES),
+                "suite_log_sha256": hashlib.sha256(
+                    b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
                 "log": "main_suite.log",
                 "result_line": "OK (skipped=35)",
                 "recorded_at_utc":
