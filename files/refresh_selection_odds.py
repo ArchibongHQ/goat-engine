@@ -611,6 +611,30 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
         # claimed_raw_edge_pts from the old price (validator R33,
         # 20 Dec 2026 Getafe v Levante).
         verdict["ev_printed_pts"] = verdict["ev_value"]
+        # dc_basis carries a printed EV too. Restamp it from
+        # the repriced pick on Double Chance and Draw No Bet,
+        # and clear it on any other market, where it can only
+        # describe a superseded pick (validator R33, 24 Dec
+        # 2026 Dinamo City: dc_basis kept the old Double
+        # Chance -6.1 after the pick moved markets).
+        _fam_now = str(verdict.get("market_family")
+                       or "").strip().lower()
+        _market_now = str(verdict.get("market") or "").lower()
+        if _fam_now in ("double_chance", "draw_no_bet") or (
+                not _fam_now and ("double chance" in _market_now
+                                  or "draw no bet"
+                                  in _market_now)):
+            verdict["dc_basis"] = (
+                "unconditional EV: P(win)=%.1f%% "
+                "P(push)=%.1f%% P(lose)=%.1f%% "
+                "confidence=%.1f%% EV=%+.1f pts"
+                % (float(_c_hat), float(_push),
+                   max(0.0, 100.0 - float(_c_hat)
+                       - float(_push)),
+                   float(_c_hat), verdict["ev_value"]))
+        else:
+            verdict.pop("dc_basis", None)
+            verdict.pop("p_win_dc", None)
         _raw = verdict.get("raw_prob")
         _implied = verdict.get("implied_prob")
         if isinstance(_raw, (int, float)) and isinstance(

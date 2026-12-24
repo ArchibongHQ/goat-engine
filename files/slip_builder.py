@@ -7862,7 +7862,19 @@ def _complete_fixture_coverage(built, verdicts, eligible,
         # routing kept, thin data and NOT_SUPPORTED audit
         # still block, and kickoff outside the shared thirty
         # minute buffer. A stale gate false on an Arbiter
-        # final does not block this labelled tier.
+        # final does not block this labelled tier. The tier
+        # relaxes pool membership and contract labels only: the
+        # parity fences validator R31 judges on the shipped
+        # ticket never relax. On 24 Dec 2026 this fallback
+        # admitted a coherence quarantine leg (confidence 96.5
+        # against implied 64.66) and a leg under the Lottery
+        # confidence fence (49.9) because it judged confidence
+        # against 20 and the coherence gap against 40, while
+        # the slip note and R31 keep confidence at least 50
+        # and the 25 point quarantine blocking on every slip.
+        # A leg the parity audit would fail ships on no tier;
+        # the ticket ships short with the uncovered reason
+        # named instead.
         from datetime import datetime as _dt, timedelta as _td
         safety_added = 0
         for verdict in sorted(
@@ -7881,22 +7893,16 @@ def _complete_fixture_coverage(built, verdicts, eligible,
             if verdict.get("synthetic") or not verdict.get("market") \
                     or not verdict.get("outcome"):
                 continue
-            try:
-                # Absurd prices stay blocked even on the
-                # booking safety tier: the band relaxes, it
-                # does not disappear.
-                if not 1.0 < float(verdict.get("odds")) <= 5.0:
-                    continue
-                confidence = verdict.get("confidence")
-                if confidence is not None and \
-                        float(confidence) < 20.0:
-                    continue
-                implied = verdict.get("implied_prob")
-                if confidence is not None and implied is not None \
-                        and abs(float(confidence)
-                                - float(implied)) > 40.0:
-                    continue
-            except (TypeError, ValueError):
+            # Parity admission is the one fence set for every
+            # tier: coherence quarantine, the Lottery sanity
+            # fence (odds band, confidence at least 50,
+            # lower-bound floor, thin data), audit bars and
+            # probability proof. Missing parity module fails
+            # closed; an unjudged leg never enters on a label.
+            if _parity is None or not (
+                    _parity.slip_admission_ok(
+                        "lottery_ticket", verdict)
+                    and _parity.shippable_proof_ok(verdict)):
                 continue
             if regen_time is not None:
                 kickoff = verdict.get("kickoff_wat") or \
@@ -7926,10 +7932,12 @@ def _complete_fixture_coverage(built, verdicts, eligible,
             added += safety_added
             lottery.setdefault("notes", []).append(
                 "Lottery booking safety fallback: %d labelled "
-                "speculative leg(s) added under booking safety "
-                "fences only, because the sanity fence could "
-                "not reach forty although forty bookable "
-                "selected fixtures exist; clean slips unchanged"
+                "speculative leg(s) added outside the clean "
+                "pool and contract labels, under every parity "
+                "fence the validator judges (coherence "
+                "quarantine and the Lottery sanity fence "
+                "included), because forty bookable selected "
+                "fixtures exist; clean slips unchanged"
                 % safety_added)
     if added:
         legs = sort_slip_legs("lottery_ticket", legs, cfg)
