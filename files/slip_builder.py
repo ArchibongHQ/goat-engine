@@ -3893,10 +3893,75 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
-    legs, prod, stopped, nxt = _accumulate_take(
-        ranked, target, cap, ceiling,
-        min_legs=int(build.get("min_legs") or 0))
     notes = []
+    if cat.get("name") == "steady_2" and len(ranked) >= 2:
+        # Double Pick promises a target of 2 from two legs.
+        # Accumulating in confidence order took the shortest
+        # legs first and shipped 1.13 from a pool of 19 on
+        # 24 Dec 2026. Choose the pair with the best joint
+        # probability that reaches the target inside the
+        # ceiling. When no pair reaches it, choose the pair
+        # whose product comes closest below the target, joint
+        # probability breaking the tie. Never pad: the achieved
+        # odds rename the slip and the shortfall names the gap.
+        def _joint(leg):
+            conf = _num(leg.get("confidence"))
+            if conf is None:
+                conf = _num(leg.get("raw_prob"))
+            if conf is None:
+                odds = _num(leg.get("odds")) or 0.0
+                return 1.0 / odds if odds > 1.0 else 0.0
+            return conf / 100.0 if conf > 1.0 else conf
+        def _pair_survives_fences(leg):
+            # A two-leg slip holds no halves leg and no
+            # handicap leg under the existing 35 percent caps.
+            # A pair breaking them is trimmed after the build
+            # and refilled short, which is how the first pair
+            # choice shipped 1.41 on 24 Dec 2026 replay.
+            if _is_halves_leg(leg):
+                return False
+            if _doctrine is not None and _doctrine.is_handicap(leg):
+                return False
+            return "handicap" not in str(
+                leg.get("market") or "").lower()
+        pairs = []
+        for i, a in enumerate(ranked):
+            for b in ranked[i + 1:]:
+                prod_pair = float(a["odds"]) * float(b["odds"])
+                if ceiling is not None and prod_pair >= ceiling:
+                    continue
+                pairs.append((prod_pair, _joint(a) * _joint(b),
+                              a, b))
+        fenced_pairs = [p for p in pairs
+                        if _pair_survives_fences(p[2])
+                        and _pair_survives_fences(p[3])]
+        if fenced_pairs:
+            pairs = fenced_pairs
+        reaching = [p for p in pairs if p[0] >= target]
+        if reaching:
+            prod, _joint_p, a, b = max(
+                reaching, key=lambda p: (p[1], -p[0]))
+        elif pairs:
+            prod, _joint_p, a, b = max(
+                pairs, key=lambda p: (p[0], p[1]))
+        else:
+            prod, a, b = None, None, None
+        if a is not None:
+            legs = [a, b]
+            stopped, nxt = False, None
+            notes.append(
+                "Double Pick pair chosen by best joint "
+                "probability reaching %.2f inside the ceiling "
+                "from %d candidate leg(s); achieved %.2f"
+                % (target, len(ranked), prod))
+        else:
+            legs, prod, stopped, nxt = _accumulate_take(
+                ranked, target, cap, ceiling,
+                min_legs=int(build.get("min_legs") or 0))
+    else:
+        legs, prod, stopped, nxt = _accumulate_take(
+            ranked, target, cap, ceiling,
+            min_legs=int(build.get("min_legs") or 0))
     is_20k = cat["name"] == "twenty_thousand_odds"
     if is_20k and legs and prod < target:
         if len(legs) >= cap:
@@ -6785,9 +6850,15 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # spends cap slots on extras. The cap stays three and
         # no slip is padded: the floor is capped by the
         # candidate count and ships short when capacity binds.
-        if _want <= 3 or n == "steady_5" or \
+        if _want <= 3 or n in ("steady_5", "goal_rush") or \
                 ((cats.get(n) or {}).get("build") or {}).get(
                     "rollover_guard"):
+            # Goal Rush reserves its full eight legs (24 Dec
+            # 2026: it reserved three, generic slips spent the
+            # appearances, and it shipped 6 of 8). Core Goal
+            # Rush reserves before optional and lower generic
+            # categories consume its legs. The overlap cap
+            # value is unchanged.
             _target = _want
         elif n in ("bold_10", "bold_20", "long_50", "long_100"):
             _target = (_want + 1) // 2
@@ -6833,9 +6904,17 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # appearances while Banker Treble emptied (23 Dec 2026
     # revised board). Provisional duplicates ship short or empty
     # with their reason before a headline slip starves.
+    # Goal Rush reserves its full eight after the small exact
+    # slips and before the large generic floors and extras.
+    # Reserving only three, as before, starved Goal Rush
+    # itself. Its reserve legs are chosen least contested
+    # first below, so the full reserve does not spend the top
+    # generic fixtures Bold and Long need. Reserving its
+    # top-ranked eight ahead of the generic floors starved
+    # Bold 10 to empty on the 24 Dec 2026 replay.
     _headline = ("steady_2", "banker_treble", "single_pick",
-                 "steady_5", "bold_10", "bold_20", "long_50",
-                 "long_100", "goal_rush", "corners_10")
+                 "steady_5", "goal_rush", "bold_10", "bold_20",
+                 "long_50", "long_100", "corners_10")
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
@@ -6857,6 +6936,16 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                        _headline.index(n) if n in _headline else 99,
                        len(_candidates[n]),
                        _targets[n], order.index(n)))
+    # Generic demand per fixture: how many built generic slips
+    # already want the fixture. Goal Rush reserve choice reads
+    # it so a full Goal Rush reserve spends appearances on the
+    # fixtures generic slips need least.
+    _generic_demand = {}
+    for _gname in ("steady_5", "bold_10", "bold_20", "long_50",
+                   "long_100"):
+        for _leg in (built.get(_gname) or {}).get("legs") or []:
+            _generic_demand[key(_leg)] = _generic_demand.get(
+                key(_leg), 0) + 1
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
@@ -6878,8 +6967,19 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # three appearances. Lowest-count-first reserve sorting
         # shipped lower confidence Banker Treble legs although
         # the three highest confidence fixtures were under cap.
-        candidates.sort(key=lambda item: (item[0],
-                                          counts.get(key(item[1]), 0)))
+        # Goal Rush is the exception (24 Dec 2026): it reserves
+        # its full eight from a wider family pool, choosing
+        # the least contested fixtures first, rank breaking
+        # ties, so its reserve leaves the top generic fixtures
+        # for Bold and Long. Every other category keeps rank
+        # first, Banker Treble included.
+        if name == "goal_rush":
+            candidates.sort(key=lambda item: (
+                _generic_demand.get(key(item[1]), 0),
+                counts.get(key(item[1]), 0), item[0]))
+        else:
+            candidates.sort(key=lambda item: (
+                item[0], counts.get(key(item[1]), 0)))
         legs, on_ids = [], set()
         for _rank, leg in candidates:
             if len(legs) >= want:
@@ -6970,7 +7070,21 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                                      combined_odds(kept) < target
                                      and len(kept) < max_legs)):
             on_ids = {str(l.get("eventId") or "") for l in kept}
-            for cand in pool_for(name):
+            refill_pool = pool_for(name)
+            if target:
+                # A target slip refills toward its named target.
+                # Rank-order refill took the shortest clean legs
+                # and left Bold 10 at 2.83 odds, under half its
+                # target and suppressed, on the 24 Dec 2026
+                # replay. Highest odds first, category rank
+                # breaking ties, ceiling and cap still binding,
+                # never past the leg maximum.
+                refill_pool = [cand for _i, cand in sorted(
+                    enumerate(refill_pool),
+                    key=lambda item: (
+                        -(_num(item[1].get("odds")) or 0.0),
+                        item[0]))]
+            for cand in refill_pool:
                 prod = combined_odds(kept) if kept else 1.0
                 if len(kept) >= want and (
                         not target or prod >= target):
