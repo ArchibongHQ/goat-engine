@@ -16,8 +16,14 @@ import { validateDeployConfig } from '../../../deploy/validate-config.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const PLACEHOLDER = 'local-placeholder-webhook-secret';
 
+const neonStorage = () => ({
+  mode: 'neon', label: 'Neon subscriber storage', version: 0,
+  state: { localDb: {}, paymentsState: null },
+  commit: async ({ expectedVersion }) => ({ version: expectedVersion + 1 }),
+});
+
 async function boot(env) {
-  const server = createApp({ env });
+  const server = createApp({ env, subscriberStorage: neonStorage() });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', body, headers = {} } = {}) => {

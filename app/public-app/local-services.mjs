@@ -145,19 +145,31 @@ const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [
 // and webhook dedupe memory while health stays green, and the first
 // save would overwrite the evidence. Only a missing file starts empty.
 // Unknown keys survive, so a backup from a newer build still restores.
-const DB_COLLECTIONS = Object.freeze([
+export const LOCAL_DB_COLLECTIONS = Object.freeze([
   ...Object.keys(emptyDb()),
   'bankrollEntries', 'chatJobs', 'founding', 'historyEvents', 'lifecycleAlerts', 'referrals',
   'researchLedger', 'supportThreads', 'telegramLinkAttempts',
   'telegramLinkCodes', 'telegramLinks', 'telegramUpdates', 'trackingWatches', 'trials',
 ]);
+const DB_COLLECTIONS = LOCAL_DB_COLLECTIONS;
 const corruptDb = (detail) => {
   const e = new Error(`local_db_corrupt: ${detail}`);
   e.code = 'local_db_corrupt';
   return e;
 };
-export function createLocalDb({ path = null } = {}) {
+export function createLocalDb({
+  path = null, initialData = null, onSave = null, mode = null,
+} = {}) {
   let data = emptyDb();
+  if (initialData !== null) {
+    if (!initialData || typeof initialData !== 'object' || Array.isArray(initialData))
+      throw corruptDb('initial database shape is not an object');
+    for (const key of DB_COLLECTIONS) {
+      if (key in initialData && !Array.isArray(initialData[key]))
+        throw corruptDb(`db collection ${key} is not an array`);
+    }
+    data = { ...emptyDb(), ...structuredClone(initialData) };
+  }
   if (path) {
     let raw = null;
     try { raw = readFileSync(path, 'utf8'); } catch (e) {
@@ -261,28 +273,35 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.challengeEntries = [...byId.values()];
   };
-  const save = () => {
-    if (!path) return;
-    mergeSupportThreads();
-    mergeCodeHubEntries();
-    mergeChallengeEntries();
-    mkdirSync(dirname(path), { recursive: true });
-    // Atomic replace, owner only: the file holds password hashes and
-    // session hashes. A crash mid save leaves the old or the new
-    // state, never a torn file the next boot must refuse.
-    const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
-    const fd = openSync(tmp, 'w', 0o600);
-    try {
-      writeSync(fd, JSON.stringify(data, null, 2));
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
-    renameSync(tmp, path);
-    const dirFd = openSync(dirname(path), 'r');
-    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+  const save = ({ transient = false } = {}) => {
+    if (path) {
+      mergeSupportThreads();
+      mergeCodeHubEntries();
+      mergeChallengeEntries();
+      mkdirSync(dirname(path), { recursive: true });
+      // Atomic replace, owner only: the file holds password hashes and
+      // session hashes. A crash mid save leaves the old or the new
+      // state, never a torn file the next boot must refuse.
+      const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+      const fd = openSync(tmp, 'w', 0o600);
+      try {
+        writeSync(fd, JSON.stringify(data, null, 2));
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      renameSync(tmp, path);
+      const dirFd = openSync(dirname(path), 'r');
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    }
+    // Production storage is asynchronous. The composition root marks
+    // the snapshot dirty here and the HTTP response gate waits for the
+    // Neon transaction before it sends a success response. A transient
+    // save, such as a session last-seen touch, rides with the next
+    // real commit instead of rewriting the whole snapshot on a read.
+    if (onSave && !transient) onSave(data);
   };
   return {
     get data() { return data; },
-    mode: path ? 'local-file' : 'local-memory',
+    mode: mode || (path ? 'local-development-file' : 'local-development-memory'),
     save,
     // The admin support queue writes staff replies into this same
     // file (CP-18 join). Reload one collection from disk before a
@@ -534,7 +553,7 @@ export function createLocalAuth({ db, now = () => Date.now(), sessionTtlMs = 12 
       if (!token) return null;
       const s = db.data.sessions.find((x) => x.tokenHash === hashToken(token));
       if (!s || now() >= s.expiresAt || now() - (s.lastSeenAt ?? s.issuedAt) >= idleTtlMs) return null;
-      s.lastSeenAt = now(); db.save();
+      s.lastSeenAt = now(); db.save({ transient: true });
       const user = db.data.users.find((u) => u.id === s.userId);
       if (!user || user.paused || user.excluded) return null;
       return publicUser(user);

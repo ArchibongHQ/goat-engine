@@ -94,7 +94,7 @@ test('local database persists users and entitlements to file, passwords hashed',
   assert.equal(createLocalAuth({ db: db2 }).verify(reg.token).email, 'p@example.com');
 });
 
-test('health reports local beta database counts', async () => {
+test('health reports local development database counts', async () => {
   // Self-contained: register its own user instead of counting
   // on an earlier test in this file, so the count assertion
   // holds in any run order. A fresh connection avoids a stale
@@ -107,6 +107,8 @@ test('health reports local beta database counts', async () => {
   const h = await (await fetch(base + '/health', {
     headers: { connection: 'close' },
   })).json();
-  assert.equal(h.mode, 'local-beta'); assert.equal(h.money, false);
+  assert.equal(h.mode, 'local-development');
+  assert.equal(h.storageLabel, 'Local development only');
+  assert.equal(h.money, false);
   assert.ok(h.counts.users >= 1);
 });

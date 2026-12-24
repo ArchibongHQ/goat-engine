@@ -120,6 +120,26 @@ export function validateDeployConfig(input = {}) {
   if (!/^\s+BUNDLE_SIGNING_PUBLIC_KEY:\s*\$\{BUNDLE_SIGNING_PUBLIC_KEY\}\s*$/m.test(compose)) {
     problems.push("compose must name BUNDLE_SIGNING_PUBLIC_KEY for Coolify secrets with no value in file");
   }
+  // Subscriber records belong in Neon in every deployed stack. A
+  // local database or payments file in the image or compose file is
+  // the exact audit defect this gate now refuses.
+  if (!/^\s+GOAT_STORAGE_MODE:\s*["']neon["']\s*$/m.test(compose)
+    || (compose.match(/^\s+GOAT_STORAGE_MODE:/gm) || []).length !== 1) {
+    problems.push("compose must set GOAT_STORAGE_MODE neon exactly once");
+  }
+  if (!/^\s+DATABASE_URL:\s*\$\{DATABASE_URL\}\s*$/m.test(compose)) {
+    problems.push("compose must name DATABASE_URL for Coolify secrets with no value in file");
+  }
+  if (!/^\s+GOAT_DB_SERVICE_USER_ID:\s*\$\{GOAT_DB_SERVICE_USER_ID\}\s*$/m.test(compose)) {
+    problems.push("compose must name GOAT_DB_SERVICE_USER_ID for Coolify secrets with no value in file");
+  }
+  if (/\b(GOAT_LOCAL_DB|GOAT_PAYMENTS_STORE_PATH|GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH)\b/.test(compose)
+    || /\b(GOAT_LOCAL_DB|GOAT_PAYMENTS_STORE_PATH|GOAT_LOCAL_SUBSCRIBER_STORAGE_PATH)\b/.test(dockerfile)) {
+    problems.push("deployed image and compose must not set local subscriber storage paths");
+  }
+  if (!/\bGOAT_STORAGE_MODE=neon\b/.test(dockerfile)) {
+    problems.push("image must default GOAT_STORAGE_MODE to neon");
+  }
   if (/admin/i.test(compose.replace(/#.*$/gm, ""))) problems.push("admin must never be a public compose service");
   if (/(SECRET|TOKEN|PASSWORD|_KEY)\s*:\s*["']?[A-Za-z0-9_\-]{8,}/.test(compose)) problems.push("compose must not carry a secret value");
   // A default inside interpolation is a hardcoded value wearing a

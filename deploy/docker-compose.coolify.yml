@@ -38,8 +38,9 @@ services:
       HOST: "0.0.0.0"
       PORT: "8788"
       GOAT_ENV: "staging"
-      GOAT_LOCAL_DB: "/data/local-db.json"
-      GOAT_PAYMENTS_STORE_PATH: "/data/payments.json"
+      GOAT_STORAGE_MODE: "neon"
+      DATABASE_URL: ${DATABASE_URL}
+      GOAT_DB_SERVICE_USER_ID: ${GOAT_DB_SERVICE_USER_ID}
       GOAT_BOARD_DIR: "/data/board"
       # Deployed board feed is signed bundle only (W0-05). The
       # public key value comes from Coolify secrets by name only.
@@ -47,7 +48,8 @@ services:
       BUNDLE_SIGNING_PUBLIC_KEY: ${BUNDLE_SIGNING_PUBLIC_KEY}
       BUNDLE_SIGNING_KEY_ID: ${BUNDLE_SIGNING_KEY_ID}
       # Set in Coolify secrets only, names in DEPLOY.md:
-      # vendor keys, database URL, webhook secrets.
+      # vendor keys and webhook secrets. DATABASE_URL and the service
+      # user identifier above are pass-through names with no values here.
       # Live payments stay off until entity, counsel, compliance pass.
     volumes:
       - app-data:/data

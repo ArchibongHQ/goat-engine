@@ -45,16 +45,20 @@ const password = 'proof-password-123';
 // keys, the live-vendor flag, a production mode or real board and
 // runs paths. None of that may reach a proof boot. PATH only, plus
 // the mode shape and temp state paths the proof itself sets. Staging
-// proves placeholder auth refusal, W0-05. Local proves the register,
-// backup and restore flow that placeholder auth may only serve locally.
+// selects Neon and refuses to boot without its secret configuration.
+// Local development is explicit and proves the register, backup and
+// restore flow with temporary files that are labelled local only.
 const proofEnv = (db, payments, mode = 'local') => ({
   PATH: process.env.PATH,
   // Temp space only, never a credential or a mode: a full
   // system temp must not fail a proof boot.
   ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
   HOST: '127.0.0.1', PORT: String(port),
-  GOAT_ENV: mode, GOAT_LOCAL_DB: db,
-  GOAT_PAYMENTS_STORE_PATH: payments,
+  GOAT_ENV: mode,
+  GOAT_STORAGE_MODE: mode === 'local' ? 'local-development' : 'neon',
+  ...(mode === 'local'
+    ? { GOAT_LOCAL_DB: db, GOAT_PAYMENTS_STORE_PATH: payments }
+    : {}),
   GOAT_BOARD_DIR: join(dir, 'board'),
   GOAT_RUNS_DIR: join(dir, 'runs'),
 });
@@ -101,10 +105,10 @@ async function boot(db, payments = paymentsPath, mode = 'local') {
 }
 
 // A corrupt restored copy must exit, never serve an empty database.
-async function bootRefused(db, payments) {
+async function bootRefused(db, payments, mode = 'local') {
   const child = spawn('node', ['app/main.mjs'], {
     cwd: root,
-    env: proofEnv(db, payments),
+    env: proofEnv(db, payments, mode),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';
@@ -148,18 +152,11 @@ const call = async (path, { method = 'GET', body, token } = {}) => {
 
 let child;
 try {
-  const staging = await boot(dbPath, paymentsPath, 'staging');
-  child = staging.child;
-  const stagingReg = await call('/api/auth/register', {
-    method: 'POST',
-    body: { email, password, ageDeclared18: true, legalVersion: '2026-12-draft' },
-  });
-  step('staging placeholder register refused', staging.health.envMode === 'staging'
-    && stagingReg.status === 403, `status=${stagingReg.status}`);
-  const stagingStop = await stopGracefully(child);
-  step('graceful stop after staging refusal', stagingStop.code === 0,
-    `exit=${stagingStop.code} ms=${stagingStop.ms}`);
-  child = null;
+  const stagingRefused = await bootRefused(dbPath, paymentsPath, 'staging');
+  step('staging Neon boot refused without secret configuration',
+    stagingRefused.code !== 0 && stagingRefused.code !== 'still-running'
+      && stagingRefused.err.includes('subscriber_storage_neon_not_configured'),
+    `exit=${stagingRefused.code}`);
   const first = await boot(dbPath);
   child = first.child;
   step('fresh boot health', first.health.ok === true, `mode=${first.health.mode} db=${first.health.database}`);

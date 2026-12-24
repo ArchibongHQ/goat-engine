@@ -7,12 +7,11 @@
 FROM node:22-alpine
 WORKDIR /srv
 COPY app ./app
-ENV GOAT_ENV=staging HOST=0.0.0.0 PORT=8788 \
-    GOAT_LOCAL_DB=/data/local-db.json \
-    GOAT_PAYMENTS_STORE_PATH=/data/payments.json \
+ENV GOAT_ENV=staging GOAT_STORAGE_MODE=neon HOST=0.0.0.0 PORT=8788 \
     GOAT_BOARD_DIR=/data/board
 # Named volume inherits this ownership on first mount, so the
-# non-root user can write state and board files under /data.
+# non-root user can write board files under /data. Subscriber records
+# live in Neon, never in a container file.
 RUN mkdir -p /data/board && chown -R node:node /data
 USER node
 EXPOSE 8788

@@ -50,3 +50,29 @@ migration user, and the seed set no service RLS context. Still not
 proven: parallel-connection double-spend, the pgvector
 bundle_embeddings path, and any Neon apply. Live Neon writes stay
 gated on Peter approval, branch first (see NEON-RUNBOOK.md).
+
+## Migration 0004, subscriber records
+
+`migrations/0004_subscriber_records.sql` adds `subscriber_records`
+and `subscriber_state_meta`. The application storage seam in
+`src/subscriber-storage.mjs` names every identity, trial, referral,
+entitlement, payment, support, chat and administrator audit
+collection, derives the owner for each record, and commits the named
+collections in one transaction with an advisory lock and a version
+guard. Money, entitlement, webhook dedupe and audit records therefore
+commit together or not at all.
+
+Staging and production select Neon with `GOAT_STORAGE_MODE=neon`,
+`DATABASE_URL` from secrets and `GOAT_DB_SERVICE_USER_ID` as the
+non-secret row security service context. Local database and payments
+paths are refused in that mode. Local development must say
+`GOAT_STORAGE_MODE=local-development`, and health labels it as local
+development only.
+
+Rollback is the pre-migration Neon branch. The compensating script
+drops both tables, so export and verify `subscriber_records` and
+`subscriber_state_meta` before running it. The current seam assumes
+one public application writer. A second writer causes a version
+conflict and fails closed until it reloads stored state. Direct
+user-role reads still need the Clerk to Neon user identifier mapping;
+service reads always carry an owner filter in the repository.
