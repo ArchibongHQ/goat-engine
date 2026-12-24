@@ -5340,9 +5340,15 @@ def _tier1_parity_admitted(ranked, verdict_by_id, cat_name):
             # Audit fences are the contract reasons selection
             # cannot see in the pool labels alone. Kickoff, thin
             # and direction already gate the pool, and stamp
-            # completeness is judged at record time.
+            # completeness is judged at record time. The release
+            # gate joins every violation with commas, so an audit
+            # fence can sit second or later in the string. Match
+            # any joined part, never only the first.
             if contract_reason and contract_reason.startswith(
-                    "release_gate:audit_"):
+                    "release_gate:") and any(
+                        part.strip().startswith("audit_")
+                        for part in contract_reason.removeprefix(
+                            "release_gate:").split(",")):
                 reasons.append("slip_contract:%s" % contract_reason)
         if reasons:
             excluded[eid] = sorted(set(reasons))
