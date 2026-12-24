@@ -1,0 +1,350 @@
+"""Board verifier claim regressions, 24 December 2026.
+
+Replay of the 01:43 Nigerian time producer verdict: one hundred
+and eight failures over fifty one fixtures. Every class is
+proven here in miniature, with a negative control beside each
+lawful case so no fence is weakened to make the board pass.
+
+- Forty one thin truth and forty final thin failures: the
+  published story score was forty five to sixty five and thin
+  was false, while the legacy verdict score preserved for audit
+  was ten to thirty five. The verifier took the lowest score
+  across both rubrics, against the F-345 rule that the
+  published story score is the one authoritative score.
+- Twenty booked leg odds failures: every leg was a lawful
+  category alternative leg, for example a three odds Over 1.5
+  leg or a halves family best line, beside a different final
+  pick. The verifier compared odds without checking leg
+  identity, and the producer projection stripped the
+  alternative proof fields the slip builder stamped.
+- Three booked legs not eligible: labelled Lottery booking
+  safety legs, lawful under the 23 December 2026 fallback.
+  The projection stripped the label.
+- Two eligibility unstamped: No bet rows with no
+  slip_eligible key at all, so the explicit undecided gate
+  state the verifier allows never existed on the row.
+- One repetition collapse: the ratio counted the eight
+  optional categories plus Lottery and Singles Basket, which
+  are exempt from the overlap cap. Scoped to the categories
+  the cap binds, the ratio was 1.40, not 2.06.
+- One thin tier mismatch: a stale thin tier beside a false
+  thin stamp and a published score of fifty five. Promotion
+  filled the tier only when blank, so the stale tier stood.
+"""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import arbiter_board_verifier as verifier
+import arbiter_producer as producer
+
+WAT = timezone(timedelta(hours=1))
+NOW = datetime(2026, 12, 24, 2, 0, tzinfo=WAT)
+
+
+def row(index=0, **over):
+    base = {
+        "eventId": "sr:match:%d" % index,
+        "home": "Home %d" % index, "away": "Away %d" % index,
+        "kickoff_wat": (NOW + timedelta(hours=5)).isoformat(),
+        "verdict": "SELECTION", "market": "Away O/U",
+        "specifier": "total=1.5", "outcome": "Over 1.5",
+        "odds": 1.81, "confidence": 70.0,
+        "data_score_published": 55.0, "story_data_100": 55.0,
+        "verdict_data_score": 25.0, "story_thin_data": False,
+        "data_tier": "full", "thin_data": False,
+        "slip_eligible": True, "gate_labels": [],
+        "arbiter": {"mode": "live", "chosen_engine": "goat",
+                    "final_pick": {
+                        "event_id": "sr:match:%d" % index,
+                        "market": "Away O/U",
+                        "specifier": "total=1.5",
+                        "outcome": "Over 1.5", "odds": 1.81,
+                        "chosen_engine": "goat",
+                        "thin_data": False,
+                        "data_tier": "full"}},
+        "headline_market": "Away O/U",
+        "headline_outcome": "Over 1.5",
+        "booking_trace": {"state": "in_slip_pool"},
+    }
+    base.update(over)
+    return base
+
+
+def record(rows):
+    finals = [dict(r["arbiter"]["final_pick"]) for r in rows]
+    return {"final_picks": finals,
+            "summary": {"producer_faults": 0,
+                        "factcheck_needed": 1,
+                        "factcheck_ran": 1,
+                        "factcheck_failed": 0},
+            "fixtures": [{"event_id": f["event_id"],
+                          "final_pick": f} for f in finals]}
+
+
+def codes(result):
+    return [f["code"] for f in result["failures"]]
+
+
+def leg(r, **over):
+    base = {"event_id": r["eventId"], "market": r["market"],
+            "specifier": r["specifier"],
+            "outcome": r["outcome"], "odds": r["odds"],
+            "thin_data": False}
+    base.update(over)
+    return base
+
+
+class ThinTruthBasis(unittest.TestCase):
+    def test_legacy_score_does_not_override_published(self):
+        rows = [row()]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertNotIn("thin_truth_mismatch", codes(result))
+        self.assertNotIn("final_thin_mismatch", codes(result))
+        self.assertEqual(
+            verifier.reconcile_thin(rows[0])["data_score_published"],
+            55.0)
+        self.assertFalse(
+            verifier.reconcile_thin(rows[0])["thin_data"])
+
+    def test_published_thin_still_fails(self):
+        rows = [row(data_score_published=35.0,
+                    story_data_100=35.0,
+                    verdict_data_score=65.0)]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertIn("thin_truth_mismatch", codes(result))
+        self.assertIn("final_thin_mismatch", codes(result))
+
+    def test_legacy_only_thin_still_fails(self):
+        rows = [row()]
+        for key in ("data_score_published", "story_data_100"):
+            del rows[0][key]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertIn("thin_truth_mismatch", codes(result))
+
+    def test_story_thin_flag_still_fails_when_unstamped(self):
+        rows = [row(story_thin_data=True)]
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows),
+            slips={"categories": {}})
+        self.assertIn("thin_truth_mismatch", codes(result))
+
+
+class BookedLegIdentity(unittest.TestCase):
+    def alt_leg(self, r):
+        return leg(
+            r, market="2nd Half - Total", specifier="total=0.5",
+            outcome="Over 0.5", odds=1.18, confidence=78.8,
+            is_alt=True,
+            alt_reason="family best line for second_half_goals",
+            sourced_from="family_best_line:second_half_goals",
+            board_pick={"market": "Away O/U",
+                        "specifier": "total=1.5",
+                        "outcome": "Over 1.5", "odds": 1.81},
+            slip_leg={"market": "2nd Half - Total",
+                      "specifier": "total=0.5",
+                      "outcome": "Over 0.5", "odds": 1.18})
+
+    def test_alternative_leg_with_proof_passes(self):
+        rows = [row()]
+        slips = {"categories": {
+            "halves_10": {"legs": [self.alt_leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("booked_leg_odds_mismatch",
+                         codes(result))
+        self.assertNotIn("booked_leg_alt_proof_missing",
+                         codes(result))
+
+    def test_tier1_alternative_leg_passes(self):
+        rows = [row()]
+        three = leg(rows[0], market="Over/Under",
+                    specifier="total=1.5", outcome="Over 1.5",
+                    odds=1.21, confidence=84.9,
+                    sourced_from="tier1_calibrated_pool")
+        slips = {"categories": {"three_odds": {"legs": [three]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("booked_leg_odds_mismatch",
+                         codes(result))
+        self.assertNotIn("booked_leg_alt_proof_missing",
+                         codes(result))
+
+    def test_alternative_leg_without_proof_fails(self):
+        rows = [row()]
+        bare = leg(rows[0], market="2nd Half - Total",
+                   specifier="total=0.5", outcome="Over 0.5",
+                   odds=1.18)
+        slips = {"categories": {"halves_10": {"legs": [bare]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
+
+    def test_same_leg_moved_odds_still_fails(self):
+        rows = [row()]
+        moved = leg(rows[0], odds=1.65)
+        slips = {"categories": {"steady_5": {"legs": [moved]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_odds_mismatch", codes(result))
+
+    def test_lottery_booking_safety_label_passes(self):
+        rows = [row(slip_eligible=False)]
+        safety = leg(rows[0],
+                     speculative_labels=["booking_safety_only"])
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [safety]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("booked_leg_not_eligible",
+                         codes(result))
+
+    def test_unlabelled_ineligible_lottery_leg_fails(self):
+        rows = [row(slip_eligible=False)]
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_not_eligible", codes(result))
+
+    def test_labelled_safety_leg_on_clean_slip_fails(self):
+        rows = [row(slip_eligible=False)]
+        safety = leg(rows[0],
+                     speculative_labels=["booking_safety_only"])
+        slips = {"categories": {"steady_5": {"legs": [safety]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_not_eligible", codes(result))
+
+
+class RepetitionScope(unittest.TestCase):
+    def test_exempt_categories_do_not_collapse_ratio(self):
+        rows = [row(i) for i in range(12)]
+        core = [leg(r) for r in rows[:5]]
+        exempt = [leg(rows[i % 5]) for i in range(20)]
+        slips = {"categories": {
+            "steady_5": {"legs": core},
+            "halves_10": {"legs": exempt[:10]},
+            "lottery_ticket": {"legs": exempt[10:]},
+        }}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("slip_repetition_collapsed",
+                         codes(result))
+        self.assertEqual(result["counts"]["booked_entries"], 25)
+        self.assertLessEqual(
+            result["counts"]["repetition_ratio"], 2.0)
+
+    def test_core_repetition_collapse_still_fails(self):
+        rows = [row(i) for i in range(12)]
+        repeated = [leg(rows[i % 3]) for i in range(12)]
+        slips = {"categories": {
+            "steady_5": {"legs": repeated[:6]},
+            "banker_treble": {"legs": repeated[6:]},
+        }}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("slip_repetition_collapsed", codes(result))
+
+
+def producer_result(final_over=None):
+    final = {"event_id": "sr:match:0", "market": "Away O/U",
+             "specifier": "total=1.5", "outcome": "Over 1.5",
+             "odds": 1.81, "probability": 0.70,
+             "chosen_engine": "goat", "agreement": True,
+             "thin_data": False, "data_tier": "full"}
+    final.update(final_over or {})
+    card = {"leg": {"market": "Away O/U",
+                    "specifier": "total=1.5",
+                    "outcome": "Over 1.5"}, "core": {}}
+    return {"fixtures": [{
+        "event_id": "sr:match:0", "final_pick": final,
+        "record": {"slip_eligible": True, "path": "agreement",
+                   "reason": "agree", "gate_failures": {}},
+        "goat_card": dict(card), "oracle_card": dict(card),
+        "presentation": None}]}
+
+
+class ProducerStamps(unittest.TestCase):
+    def test_no_bet_missing_eligibility_key_is_stamped(self):
+        r = row(verdict="NO_BET", market=None, specifier=None,
+                outcome=None, odds=None,
+                no_bet_reason="thin nonsenior fixture",
+                no_bet_reason_code="nonsenior_thin")
+        del r["slip_eligible"]
+        applied = producer.apply_to_verdicts(
+            producer_result(), [r], now=NOW)[0]
+        self.assertIn("slip_eligible", applied)
+        self.assertIsNone(applied["slip_eligible"])
+        result = verifier.verify_board(
+            [applied],
+            arbiter_record=record([row()]),
+            slips={"categories": {}})
+        self.assertNotIn("eligibility_unstamped", codes(result))
+
+    def test_stale_thin_tier_restamped_from_thin_truth(self):
+        # Kicked off row with no Arbiter final, as tonight.
+        r = row(verdict="NO_BET", market=None, specifier=None,
+                outcome=None, odds=None, data_tier="thin",
+                eventId="sr:match:kicked-off",
+                slip_eligible=None,
+                no_bet_reason="no markets",
+                no_bet_reason_code="no_markets")
+        applied = producer.apply_to_verdicts(
+            producer_result(), [r], now=NOW)[0]
+        self.assertIs(applied["thin_data"], False)
+        self.assertEqual(applied["data_tier"], "full")
+
+    def test_repository_projection_carries_leg_proof(self):
+        applied = [row()]
+        built_leg = dict(
+            applied[0], eventId="sr:match:0",
+            market="2nd Half - Total", specifier="total=0.5",
+            outcome="Over 0.5", odds=1.18, confidence=78.8,
+            is_alt=True, alt_reason="family best line",
+            sourced_from="family_best_line:second_half_goals",
+            board_pick={"market": "Away O/U",
+                        "specifier": "total=1.5",
+                        "outcome": "Over 1.5", "odds": 1.81},
+            slip_leg={"market": "2nd Half - Total",
+                      "specifier": "total=0.5",
+                      "outcome": "Over 0.5", "odds": 1.18},
+            speculative_labels=["booking_safety_only"],
+            lottery_booking_safety_only=True)
+        import slip_builder
+        original = slip_builder.build_slips
+        slip_builder.build_slips = lambda *a, **k: {
+            "halves_10": {"legs": [built_leg],
+                          "empty_reason": None, "notes": []}}
+        try:
+            slips = producer.repository_slips(
+                {}, applied, NOW)
+        finally:
+            slip_builder.build_slips = original
+        projected = slips["categories"]["halves_10"]["legs"][0]
+        self.assertTrue(projected["is_alt"])
+        self.assertEqual(projected["alt_reason"],
+                         "family best line")
+        self.assertEqual(projected["speculative_labels"],
+                         ["booking_safety_only"])
+        self.assertEqual(projected["confidence"], 78.8)
+        result = verifier.verify_board(
+            applied, arbiter_record=record(applied),
+            slips=slips)
+        self.assertNotIn("booked_leg_odds_mismatch",
+                         codes(result))
+        self.assertNotIn("booked_leg_alt_proof_missing",
+                         codes(result))
+
+
+if __name__ == "__main__":
+    unittest.main()

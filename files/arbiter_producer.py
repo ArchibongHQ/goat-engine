@@ -764,6 +764,13 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     if row.get("verdict") != "SELECTION":
         if row.get("slip_eligible") is True:
             row["slip_eligible"] = False
+        elif "slip_eligible" not in row:
+            # Stamp the explicit undecided gate state. A
+            # missing key read as unstamped on 24 December
+            # 2026, although the No bet reason and the Arbiter
+            # final stood on the row. The explicit value can
+            # never be read as eligible.
+            row["slip_eligible"] = None
         if isinstance(row.get("arbiter"), dict):
             row["arbiter"]["slip_eligible"] = row.get(
                 "slip_eligible")
@@ -1097,6 +1104,18 @@ def apply_to_verdicts(result, rows, now=None):
             new.pop("arbiter", None)
             new.pop("arbiter_agreement", None)
             preserve_stamp = new.get("verdict") == "SELECTION"
+        # The data tier follows the thin stamp in one place,
+        # for final rows and kicked off rows alike. A stale
+        # thin tier beside a false thin stamp and a published
+        # score of fifty five failed the board verifier on
+        # 24 December 2026, because promotion filled the tier
+        # only when blank and the kicked off row had no
+        # Arbiter final. The thin stamp itself is not changed
+        # here; the verifier judges it against the published
+        # score.
+        if isinstance(new.get("thin_data"), bool):
+            new["data_tier"] = (
+                "thin" if new["thin_data"] else "full")
         eligible = _stamp_eligibility(
             new, now, preserve_board_stamp=preserve_stamp)
         kickoff = _kickoff(new)
@@ -1185,6 +1204,23 @@ def repository_slips(result, applied, now, run_dir=None,
                 "outcome": leg.get("outcome"),
                 "odds": leg.get("odds"),
                 "thin_data": bool(leg.get("thin_data")),
+                # Alternative leg proof and lawful labels ride
+                # into the verifier projection. Stripping them
+                # failed twenty lawful category alternative
+                # legs as odds mismatches and three labelled
+                # Lottery booking safety legs as ineligible
+                # on 24 December 2026, although the canonical
+                # slips document carried every stamp.
+                "confidence": leg.get("confidence"),
+                "is_alt": leg.get("is_alt"),
+                "alt_reason": leg.get("alt_reason"),
+                "board_pick": leg.get("board_pick"),
+                "slip_leg": leg.get("slip_leg"),
+                "sourced_from": leg.get("sourced_from"),
+                "speculative_labels": leg.get(
+                    "speculative_labels"),
+                "lottery_booking_safety_only": leg.get(
+                    "lottery_booking_safety_only"),
             })
         categories[name] = {
             "legs": legs,

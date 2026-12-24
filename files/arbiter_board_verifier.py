@@ -28,8 +28,12 @@ final record and proves, before any code is minted:
   zero producer faults, and every needed fact check ran with
   zero failed fact checks;
 - every fixture carries one recorded exclusion reason, and
-  thin truth derives from the lowest published data score, so
-  nobody can pick the higher of two scores;
+  thin truth derives from the published story score, the one
+  authoritative rubric. The legacy verdict score is preserved
+  for audit and never overrides it, because that rubric never
+  saw the core enrichment the story score measures. The
+  legacy score decides only when no published or story score
+  exists at all;
 - one board identity per date and channel, so a duplicate
   delivery is caught before it ships twice;
 - channel and card text passes the writing scan: no banned
@@ -61,9 +65,26 @@ COVERAGE_FLOOR_SHARE = 1.0 / 3.0
 REPETITION_RATIO_CEILING = 2.0
 DATA_FLOOR = 40.0
 CHOSEN_ENGINES = ("goat", "oracle")
+# Authoritative score keys, in the F-345 sense: the published
+# story core enrichment score and its story aliases. The
+# legacy verdict score is an audit record from a rubric that
+# omitted the core enrichment, so it is read only when no
+# authoritative score exists. Taking the lowest across both
+# rubrics failed forty one fixtures on 24 December 2026 whose
+# published score was forty five to sixty five.
 _SCORE_KEYS = ("data_score_published", "story_data_score",
-               "story_data_100", "data_100", "data_score",
-               "verdict_data_score")
+               "story_data_100", "data_100", "data_score")
+_LEGACY_SCORE_KEYS = ("verdict_data_score",)
+# Categories exempt from the overlap cap, Peter 23 December
+# 2026: the eight optional categories plus Lottery and Singles
+# Basket. The repetition ratio binds only the categories the
+# cap binds, or a lawful optional halves slip and the overlap
+# exempt Lottery read as a collapse. This set must match
+# empty_majority_gate.OVERLAP_EXEMPT_CATEGORIES.
+OVERLAP_EXEMPT_CATEGORIES = frozenset({
+    "three_odds_enhanced", "halves_10", "value_picks",
+    "clean_sheet", "ev_plus_six", "xg_10", "nonsenior",
+    "overnight", "lottery_ticket", "singles_basket"})
 
 
 def _rows(data, key="verdicts"):
@@ -94,28 +115,51 @@ def _leg_key(leg):
 
 
 def _data_score(row):
-    scores = [float(row[key]) for key in _SCORE_KEYS
-              if isinstance(row.get(key), (int, float))
-              and not isinstance(row.get(key), bool)]
-    return min(scores) if scores else None
+    for keys in (_SCORE_KEYS, _LEGACY_SCORE_KEYS):
+        scores = [float(row[key]) for key in keys
+                  if isinstance(row.get(key), (int, float))
+                  and not isinstance(row.get(key), bool)]
+        if scores:
+            return min(scores)
+    return None
+
+
+def _expected_thin(row):
+    """Thin truth on the published basis, or None if unknown.
+
+    Thin means the published score is below the floor, or the
+    story thin flag stands. The legacy verdict score alone
+    never makes a fixture thin beside a published score.
+    """
+    score = _data_score(row)
+    if score is None and row.get("story_thin_data") is not True:
+        tier = str(row.get("data_tier") or "").lower()
+        if tier in ("thin", "full"):
+            return tier == "thin"
+        return None
+    return bool(row.get("story_thin_data") is True
+                or (score is not None and score < DATA_FLOOR))
 
 
 def reconcile_thin(row):
     """One published data score and a thin label that agrees.
 
-    The published score is the lowest score present, so nobody
-    can pick the higher of two scores. Thin means the
-    published score is below the floor of forty, or named
-    statistics are missing. A score of sixty five with no
-    missing statistics is never thin. A score of zero is
-    always thin, whatever an older flag said.
+    The published score is the lowest authoritative story
+    score present. The legacy verdict score is audit only and
+    never lowers it. Thin means the published score is below
+    the floor of forty, the story thin flag stands, or named
+    statistics are missing. A published score of sixty five
+    beside a legacy score of twenty five is never thin. A
+    published score of zero is always thin, whatever an older
+    flag said.
     """
     published = _data_score(row)
     reasons = row.get("thin_reasons") or \
         row.get("thin_data_reasons") or []
     missing = [str(reason) for reason in reasons if reason]
     thin = bool(missing) or published is None \
-        or published < DATA_FLOOR
+        or published < DATA_FLOOR \
+        or row.get("story_thin_data") is True
     return {"data_score_published": published,
             "thin_data": thin, "thin_reasons": missing}
 
@@ -205,13 +249,28 @@ def verify_board(rows, arbiter_record=None, slips=None,
                   for _name, leg in booked_entries}
     unique_booked = len(booked_ids)
     entries = len(booked_entries)
-    ratio = (entries / unique_booked) if unique_booked else 0.0
+    # The repetition ceiling binds the categories the overlap
+    # cap binds. Optional categories, Lottery and Singles
+    # Basket are overlap exempt by Peter decision, so their
+    # lawful repetition never reads as a collapse. Total
+    # booked entries and unique fixtures still count every
+    # category for coverage.
+    scoped_entries = [
+        leg for name, leg in booked_entries
+        if name not in OVERLAP_EXEMPT_CATEGORIES]
+    scoped_unique = len({
+        str(leg.get("event_id") or leg.get("eventId"))
+        for leg in scoped_entries})
+    ratio = (len(scoped_entries) / scoped_unique
+             if scoped_unique else 0.0)
 
     counts = {
         "fixtures": len(rows), "selections": len(selections),
         "no_bets": len(no_bets), "arbiter_finals": len(finals),
         "pool": len(pool), "eligible": len(eligible),
         "booked_entries": entries, "unique_booked": unique_booked,
+        "repetition_entries": len(scoped_entries),
+        "repetition_unique": scoped_unique,
         "repetition_ratio": round(ratio, 3),
         "categories": len(categories),
         "empty_categories": sum(
@@ -246,12 +305,15 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "eligible selections. Coverage collapsed. Fix slip "
              "filling before booking, never pad."
              % (unique_booked, coverage_base))
-    if unique_booked and ratio > REPETITION_RATIO_CEILING:
+    if scoped_unique and ratio > REPETITION_RATIO_CEILING:
         fail("slip_repetition_collapsed",
-             "Booked slips carry %d entries over %d unique "
-             "fixtures, a repetition ratio of %.2f. The same "
-             "fixtures repeat instead of covering the board."
-             % (entries, unique_booked, ratio))
+             "Overlap bound slips carry %d entries over %d "
+             "unique fixtures, a repetition ratio of %.2f. "
+             "The same fixtures repeat instead of covering "
+             "the board. Optional, Lottery and Singles Basket "
+             "repetition is overlap exempt and is not counted "
+             "here."
+             % (len(scoped_entries), scoped_unique, ratio))
 
     for row in rows:
         name = "%s against %s" % (row.get("home"), row.get("away"))
@@ -278,14 +340,20 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  "bet row is never slip eligible." % name)
         score = _data_score(row)
         tier = str(row.get("data_tier") or "").lower()
-        if score is not None and isinstance(
+        expected_row_thin = _expected_thin(row)
+        if expected_row_thin is not None and isinstance(
                 row.get("thin_data"), bool):
-            if bool(row["thin_data"]) != (score < 40.0):
+            if bool(row["thin_data"]) != expected_row_thin:
                 fail("thin_truth_mismatch",
-                     "%s has data score %.0f out of one hundred "
-                     "and thin stamp %s. Thin truth comes from "
-                     "the data score and tier."
-                     % (name, score, row["thin_data"]))
+                     "%s has published data score %s out of "
+                     "one hundred and thin stamp %s. Thin truth "
+                     "comes from the published story score and "
+                     "the story thin flag, never the legacy "
+                     "verdict score preserved for audit."
+                     % (name,
+                        ("%.0f" % score) if score is not None
+                        else "not recorded",
+                        row["thin_data"]))
         if tier in ("thin", "full") and isinstance(
                 row.get("thin_data"), bool):
             if bool(row["thin_data"]) != (tier == "thin"):
@@ -301,11 +369,8 @@ def verify_board(rows, arbiter_record=None, slips=None,
             # score and tier above. The final pick is checked
             # against that same truth, never against a stale
             # stamp alone.
-            if score is not None:
-                expected_thin = score < 40.0
-            elif tier in ("thin", "full"):
-                expected_thin = tier == "thin"
-            else:
+            expected_thin = _expected_thin(row)
+            if expected_thin is None:
                 expected_thin = bool(row.get("thin_data"))
             if bool(final.get("thin_data")) != expected_thin:
                 fail("final_thin_mismatch",
@@ -404,20 +469,98 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  "Slip %s carries a fixture with no final row."
                  % name)
             continue
-        if row.get("verdict") != "SELECTION" \
-                or row.get("slip_eligible") is not True:
+        # The labelled Lottery booking safety tier is lawful
+        # under the 23 December 2026 fallback: booking safety
+        # fences only, clean slips unchanged, thin data and
+        # NOT_SUPPORTED audit still blocked by the builder.
+        # The label must ride on the leg itself. An unlabelled
+        # ineligible leg, or the same label on a clean slip,
+        # still fails.
+        labels = leg.get("speculative_labels") or []
+        lottery_safety = (
+            name == "lottery_ticket"
+            and row.get("verdict") == "SELECTION"
+            and not row.get("thin_data")
+            and ("booking_safety_only" in labels
+                 or leg.get("lottery_booking_safety_only")
+                 is True))
+        if (row.get("verdict") != "SELECTION"
+                or row.get("slip_eligible") is not True) \
+                and not lottery_safety:
             fail("booked_leg_not_eligible",
                  "Slip %s books %s against %s, which is not a "
-                 "stamped eligible selection."
+                 "stamped eligible selection and carries no "
+                 "lawful labelled Lottery booking safety "
+                 "stamp."
                  % (name, row.get("home"), row.get("away")))
-        if leg.get("odds") is not None and row.get("odds") \
-                is not None and abs(float(leg["odds"])
-                                    - float(row["odds"])) > 1e-9:
-            fail("booked_leg_odds_mismatch",
-                 "Slip %s odds %s beside final odds %s for %s "
-                 "against %s."
-                 % (name, leg["odds"], row["odds"],
-                    row.get("home"), row.get("away")))
+        # Odds equality binds the same leg identity only. A
+        # category alternative leg, for example a three odds
+        # Over 1.5 leg or a halves family best line beside a
+        # different final pick, carries its own odds and its
+        # own claim fields. It must prove itself: the
+        # alternative stamp with board pick and slip leg
+        # identities matching this row and this leg, or the
+        # Tier 1 calibrated pool source on a three odds
+        # category. A different leg with no proof fails by
+        # name, and the same leg at moved odds still fails.
+        same_leg = (
+            str(leg.get("market") or "")
+            == str(row.get("market") or "")
+            and str(leg.get("specifier") or "")
+            == str(row.get("specifier") or "")
+            and str(leg.get("outcome") or "")
+            == str(row.get("outcome") or ""))
+        if same_leg:
+            if leg.get("odds") is not None and row.get("odds") \
+                    is not None and abs(float(leg["odds"])
+                                        - float(row["odds"])) > 1e-9:
+                fail("booked_leg_odds_mismatch",
+                     "Slip %s odds %s beside final odds %s for "
+                     "the same leg on %s against %s. The claim "
+                     "fields must restamp from the final leg "
+                     "odds and probability."
+                     % (name, leg["odds"], row["odds"],
+                        row.get("home"), row.get("away")))
+        else:
+            board_pick = leg.get("board_pick") or {}
+            slip_leg = leg.get("slip_leg") or {}
+            alt_proof = (
+                leg.get("is_alt") is True
+                and bool(leg.get("alt_reason"))
+                and str(board_pick.get("market") or "")
+                == str(row.get("market") or "")
+                and str(board_pick.get("specifier") or "")
+                == str(row.get("specifier") or "")
+                and str(board_pick.get("outcome") or "")
+                == str(row.get("outcome") or "")
+                and str(slip_leg.get("market") or "")
+                == str(leg.get("market") or "")
+                and str(slip_leg.get("specifier") or "")
+                == str(leg.get("specifier") or "")
+                and str(slip_leg.get("outcome") or "")
+                == str(leg.get("outcome") or ""))
+            tier1_proof = (
+                name in ("three_odds", "three_odds_enhanced")
+                and leg.get("sourced_from")
+                == "tier1_calibrated_pool"
+                and str(leg.get("outcome") or "") == "Over 1.5")
+            has_claim = isinstance(
+                leg.get("confidence"), (int, float)) and not \
+                isinstance(leg.get("confidence"), bool)
+            if not ((alt_proof or tier1_proof) and has_claim):
+                fail("booked_leg_alt_proof_missing",
+                     "Slip %s books %s %s at odds %s for %s "
+                     "against %s, beside final pick %s %s at "
+                     "odds %s, with no alternative leg proof "
+                     "and claim fields of its own. Stamp the "
+                     "board pick, the slip leg, the reason and "
+                     "the leg confidence, or book the final "
+                     "leg itself."
+                     % (name, leg.get("market"),
+                        leg.get("outcome"), leg.get("odds"),
+                        row.get("home"), row.get("away"),
+                        row.get("market"), row.get("outcome"),
+                        row.get("odds")))
 
     seen_sets = {}
     for name, info in categories.items():
