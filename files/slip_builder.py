@@ -1459,10 +1459,13 @@ def slip_admission(leg, cfg, category, verdict=None):
         _stamp_corners_labels(leg, v)
     if (is_clean_sheet_leg(leg) or category == "clean_sheet") \
             and category != LOTTERY_CATEGORY:
-        if audit_verdict(v) != "SUPPORTED":
-            reasons.append("clean_sheet_audit_not_supported")
+        # Supported-only nowhere (24 Dec 2026): a weakly
+        # supported clean sheet leg ranks with its label and
+        # penalty. NOT_SUPPORTED still fences above, for every
+        # category. The alt disclosure below still binds.
         is_alt = bool(leg.get("is_alt")) or str(
-            leg.get("sourced_from") or "").startswith("family_best_line")
+            leg.get("sourced_from") or "").startswith(
+                ("family_best_line", "family_priced_line"))
         if is_alt and not (leg.get("board_pick") and leg.get("slip_leg")
                            and leg.get("alt_reason")):
             reasons.append("clean_sheet_alt_undisclosed")
@@ -3186,11 +3189,27 @@ def _filtered_pool(cat, eligible, cfg):
         # whose fixture carries xG data (any source — PREV_XG,
         # Football Charts, APWin).
         pool = [v for v in pool if has_xg(v)]
+    expanded = cat.get("name") in EVALUATED_POOL_CATEGORIES
+    if expanded:
+        # EV+, Lottery and Value Picks draw priced evaluated
+        # legs from every family, not only final selections
+        # (24 Dec 2026: EV+ shipped 3 of 6 and Lottery 20 of a
+        # 40 aim from final selections alone). Options are
+        # fenced below and the best surviving leg per fixture
+        # is kept. The clean floor binds EV+ and Value; the
+        # Lottery fence binds Lottery, below-floor legs
+        # labelled under the existing rule.
+        pool = _evaluated_options(cat, pool, cfg)
     if build.get("filters"):
         pool = [v for v in pool
                 if _leg_filters_ok(v, build["filters"])]
     # Fill to the name: clean slips take from admitted legs only.
-    return _clean_pool(cat.get("name") or "clean", pool)
+    pool = _clean_pool(cat.get("name") or "clean", pool,
+                       verdicts=eligible)
+    if expanded:
+        ranked = RANKERS[_effective_rank_key(cat)](pool)
+        pool = _one_leg_per_fixture(ranked)
+    return pool
 
 
 # --------------------------------------- family best-line pools (11 Dec)
@@ -3239,6 +3258,59 @@ def _valid_best_line(line):
     if is_under_direction({"market": market, "outcome": outcome}):
         return None
     return line
+
+
+# Priced evaluated line slots beside best_line, in read order. A
+# packet may record every priced line it evaluated for a family
+# under one of these names; each entry must carry the exact
+# booking identity (market, market_id, specifier, outcome, odds)
+# or _valid_best_line refuses it. Prose in the family reason is
+# never parsed for a price.
+PRICED_LINE_SLOTS = ("lines", "priced_lines", "evaluated_lines",
+                     "candidates")
+
+
+def _leg_identity_key(leg):
+    """Exact leg identity: event, market, specifier, outcome."""
+    return (str((leg or {}).get("eventId") or ""),
+            str((leg or {}).get("market_id") or ""),
+            str((leg or {}).get("market") or "").strip(),
+            str((leg or {}).get("specifier") or "").strip(),
+            str((leg or {}).get("outcome") or "").strip())
+
+
+def _priced_evaluated_lines(v, fam):
+    """[(line, is_best_line)] for one evaluated family.
+
+    Every priced evaluated leg the packet recorded for the
+    family, not only the in-set best line (24 Dec 2026: Halves
+    reported 8 candidates against 22 positive best lines and
+    Clean Sheet 1 against 19, because each fixture collapsed to
+    one option before the fences ran). Deduplicated on exact
+    identity, best line first, banned directions excluded by
+    _valid_best_line."""
+    entry = ((v or {}).get("evaluated_families") or {}).get(fam)
+    if not isinstance(entry, dict):
+        return []
+    out, seen = [], set()
+    raw = [(entry.get("best_line"), True)]
+    for slot in PRICED_LINE_SLOTS:
+        rows = entry.get(slot)
+        if isinstance(rows, list):
+            raw.extend((row, False) for row in rows)
+    for row, is_best in raw:
+        line = _valid_best_line(row)
+        if line is None:
+            continue
+        key = (str(line.get("market_id") or ""),
+               str(line.get("market") or "").strip(),
+               str(line.get("specifier") or "").strip(),
+               str(line.get("outcome") or "").strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((line, is_best))
+    return out
 
 
 def _carry_exact_leg_gate_fields(leg, v):
@@ -3341,8 +3413,7 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
     the final selection. A priced-line leg is sourced_from
     "family_priced_line:<family>" and carries its in_set state
     named on the leg, so a priced leg that failed selectability is
-    visible and labelled instead of invisible."""
-    # A recorded best_line may omit value_edge/implied_prob (older
+    visible and labelled instead of invisible."""    # A recorded best_line may omit value_edge/implied_prob (older
     # packets); derive them from raw_prob and odds instead of
     # crashing the whole build on a KeyError.
     _odds = float(line["odds"])
@@ -3496,17 +3567,19 @@ def _family_rank_key(x):
             x.get("kickoff_wat") or "", x["eventId"])
 
 def _family_candidates(cat, eligible, verdicts, cfg):
-    """Candidate legs for a family category: one per fixture, the
-    best ranked of (final selection in family, best_line across the
-    source families, and for corners the priced evaluated lines).
-    A priced corners leg that failed in_set is a candidate with
-    its state named and a ranking penalty, never invisible: the
-    pool reading only the in_set best_line slot reported zero
-    candidates on 24 Dec 2026 while six priced lines existed.
-    Fixtures must be slip-eligible senior main-run selections; a
-    hard leg's best line never enters. Ranked penalty first, then
-    calibrated edge. The clean lower-bound floor and parity still
-    judge every candidate in _clean_pool, unchanged."""
+    """Candidate legs for a family category: one per fixture.
+
+    Every priced evaluated leg in the source families is an
+    option, beside the final selection when it is in the family.
+    Options are fenced first and the best surviving option per
+    fixture is kept, ranked with its labels and penalties. The
+    old shape collapsed each fixture to one option before the
+    fences ran, so a fenced top option emptied the fixture
+    although another priced leg passed (24 Dec 2026). Fixtures
+    must be slip-eligible senior main-run selections. A hard
+    leg's evaluated lines never enter. The clean floor still
+    binds clean slips through _clean_pool, and banned
+    directions never enter."""
     sources = _family_sources(cat)
     family = (cat.get("build") or {}).get("family")
     if not corners_flag_on() and (family == "corners"
@@ -3514,6 +3587,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         # Corners flag OFF: the family pool is empty by definition;
         # Corners 10 records the flag-OFF empty reason, never legs.
         return [], {"best_line_candidates": 0,
+                    "priced_evaluated_candidates": 0,
                     "priced_line_candidates": 0,
                     "final_selection_candidates": 0,
                     "senior_eligible_fixtures": 0,
@@ -3531,7 +3605,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         if isinstance(v, dict) and not _gate_false(v) \
                 and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
-    candidates, n_best, n_priced, n_final = [], 0, 0, 0
+    candidates = []
     for eid, v in by_id.items():
         options = []
         if family and in_family(v, family, cfg) \
@@ -3546,79 +3620,40 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                     "market_name": v.get("market"),
                     "specifier": v.get("specifier") or "",
                     "selection_desc": v.get("outcome")}
-            options.append((_num(v.get("value_edge")) or 0.0,
-                            final_leg, "final"))
-        fams = v.get("evaluated_families") or {}
+            options.append(final_leg)
         for fam in sources:
-            fam_rec = fams.get(fam) if isinstance(
-                fams.get(fam), dict) else {}
-            lines = []
-            best = _valid_best_line(fam_rec.get("best_line"))
-            if best is not None:
-                lines.append((best, "best_line"))
-            if fam == "corners":
-                # Priced evaluated corners legs, not best-line only.
-                # Producers may record them as priced_lines (or the
-                # alias keys) and/or a single best_priced_line; each
-                # carries its in_set state. Lawful means the same
-                # fail-closed shape as a best line: named market,
-                # specifier, market id, live odds, never Under.
-                priced = []
-                for _key in ("priced_lines", "priced_candidates",
-                             "evaluated_lines"):
-                    _val = fam_rec.get(_key)
-                    if isinstance(_val, list):
-                        priced.extend(x for x in _val
-                                      if isinstance(x, dict))
-                _single = fam_rec.get("best_priced_line")
-                if isinstance(_single, dict):
-                    priced.append(_single)
-                _seen = {(str(best.get("market_id")),
-                          str(best.get("specifier")),
-                          str(best.get("outcome")))} if best else set()
-                for _raw in priced:
-                    _line = _valid_best_line(_raw)
-                    if _line is None:
-                        continue
-                    _ident = (str(_line.get("market_id")),
-                              str(_line.get("specifier")),
-                              str(_line.get("outcome")))
-                    if _ident in _seen:
-                        continue
-                    _seen.add(_ident)
-                    lines.append((_line, "priced_line"))
-            for line, kind in lines:
-                leg = _family_synthetic_leg(v, fam, line,
-                                            source_kind=kind)
+            for line, is_best in _priced_evaluated_lines(v, fam):
+                leg = _family_synthetic_leg(
+                    v, fam, line,
+                    source_kind=("best_line" if is_best
+                                 else "priced_line"))
                 if build.get("family_filter_best_lines") and family \
                         and not in_family(leg, family, cfg):
-                    continue  # e.g. Goal Rush: Over/GG-Yes lines only
+                    continue  # e.g. Goal Rush: Over/GG-Yes only
                 if is_under_direction(leg):
-                    continue  # never Under, never GG-No, any family pool
+                    continue  # never Under, never GG-No
                 if _parity is not None and not (
                         leg.get("parity") or {}).get("ok"):
-                    continue  # themed parity: direction/lb/cal/floors
+                    continue  # themed parity: direction/lb/cal
                 if is_corners_leg(leg) and not corners_flag_on():
                     continue
                 if not whitelist_check(leg, cfg)[0]:
                     continue
-                # Rank on the leg's post-normalise edge, never the
-                # stale claimed best_line edge (14 Dec: claimed 16.6
-                # vs shrunk 7.5 on the Chrobry halves line).
-                options.append((_num(leg.get("value_edge")) or 0.0,
-                                leg, kind))
-        if not options:
-            continue
-        options.sort(key=lambda o: (penalty_pts(o[1]), *_ev_prefix(o[1]),
-                                    -o[0], -labelled_score(o[1])))
-        _edge, leg, kind = options[0]
-        if kind == "best_line":
-            n_best += 1
-        elif kind == "priced_line":
-            n_priced += 1
-        else:
-            n_final += 1
-        candidates.append(leg)
+                # Rank on the leg's post-normalise edge, never
+                # the stale claimed best_line edge (14 Dec:
+                # claimed 16.6 vs shrunk 7.5 on the Chrobry
+                # halves line). _family_rank_key reads the leg.
+                options.append(leg)
+        # Exact-identity dedupe, best ranked copy kept. A priced
+        # line identical to the final selection is one leg.
+        options.sort(key=_family_rank_key)
+        seen = set()
+        for leg in options:
+            key = _leg_identity_key(leg)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(leg)
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates
                       if not c.get("thin_data")
@@ -3631,18 +3666,9 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                       if _leg_filters_ok(c, build["filters"])]
     candidates = _clean_pool(cat.get("name") or "clean", candidates,
                              verdicts=list(by_id.values()))
-    if _phase7_on():
-        candidates.sort(key=lambda x: (
-            penalty_pts(x), *_ev_prefix(x),
-            -(_num(x.get("value_edge")) or 0.0),
-            -(x.get("raw_prob") or 0), x.get("kickoff_wat") or "",
-            x["eventId"]))
-    else:
-        candidates.sort(key=lambda x: (
-            penalty_pts(x), *_ev_prefix(x),
-            -(_num(x.get("value_edge")) or 0.0),
-            -labelled_score(x),
-            x.get("kickoff_wat") or "", x["eventId"]))
+    # Best surviving option per fixture, in category rank order.
+    candidates.sort(key=_family_rank_key)
+    candidates = _one_leg_per_fixture(candidates)
     # Goal Rush (17 Dec 2026): goals-rich leagues first when the
     # goals-rich promotion is on; membership only, printed order
     # stays the category rank order.
@@ -3656,11 +3682,67 @@ def _family_candidates(cat, eligible, verdicts, cfg):
             for v in candidates:
                 _goals_rich.annotate("goal_rush", v,
                                      weights=g.get("weights") or None)
-    return candidates, {"best_line_candidates": n_best,
-                        "priced_line_candidates": n_priced,
-                        "final_selection_candidates": n_final,
-                        "senior_eligible_fixtures": len(eligible_ids)}
+    def _kind(leg):
+        sourced = str(leg.get("sourced_from") or "")
+        if sourced.startswith("family_priced_line"):
+            return "priced"
+        if sourced.startswith("family_best_line"):
+            return "best"
+        return "final"
+    return candidates, {
+        "best_line_candidates": sum(
+            1 for c in candidates if _kind(c) == "best"),
+        "priced_evaluated_candidates": sum(
+            1 for c in candidates if _kind(c) == "priced"),
+        # Corners lane count name, same number, one truth.
+        "priced_line_candidates": sum(
+            1 for c in candidates if _kind(c) == "priced"),
+        "final_selection_candidates": sum(
+            1 for c in candidates if _kind(c) == "final"),
+        "senior_eligible_fixtures": len(eligible_ids)}
 
+
+# Categories whose pool is every priced evaluated leg, not only
+# final selections (24 Dec 2026). Family categories get the same
+# treatment inside _family_candidates, scoped to their families.
+EVALUATED_POOL_CATEGORIES = frozenset(
+    {"ev_plus_six", "lottery_ticket", "value_picks"})
+
+
+def _evaluated_options(cat, finals, cfg):
+    """Final selections plus every priced evaluated leg on the
+    same fixtures, exact-identity deduplicated.
+
+    The caller fences the options (category filters, clean
+    floor or Lottery fence) and keeps the best surviving leg
+    per fixture. Banned directions never enter, a synthetic leg
+    must carry a passing parity record, and labels and
+    penalties ride on the leg for ranking."""
+    options = list(finals)
+    seen = {_leg_identity_key(v) for v in finals}
+    for v in finals:
+        fams = v.get("evaluated_families") or {}
+        for fam in sorted(fams):
+            for line, is_best in _priced_evaluated_lines(v, fam):
+                leg = _family_synthetic_leg(
+                    v, fam, line,
+                    source_kind=("best_line" if is_best
+                                 else "priced_line"))
+                key = _leg_identity_key(leg)
+                if key in seen:
+                    continue
+                if is_under_direction(leg):
+                    continue
+                if _parity is not None and not (
+                        leg.get("parity") or {}).get("ok"):
+                    continue
+                if is_corners_leg(leg) and not corners_flag_on():
+                    continue
+                if not whitelist_check(leg, cfg)[0]:
+                    continue
+                seen.add(key)
+                options.append(leg)
+    return options
 
 
 def _apply_combined_odds_cap(cat, legs, cfg, notes):
@@ -3745,16 +3827,16 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 f"books short: {len(legs)} of {n} — only {len(pool)} "
                 f"candidate leg(s) ({counts['best_line_candidates']} "
                 f"best line(s), "
-                f"{counts.get('priced_line_candidates', 0)} priced "
-                f"corners line(s), "
+                f"{counts.get('priced_evaluated_candidates', 0)} "
+                f"priced evaluated leg(s), "
                 f"{counts['final_selection_candidates']} final "
                 f"selection(s)) among "
                 f"{counts['senior_eligible_fixtures']} senior eligible "
                 f"fixture(s); books short, never pads")
-        notes = ["family pool: %s candidate(s) from evaluated "
-                 "best lines, priced corners lines and final "
-                 "selections, penalty-ranked then by calibrated "
-                 "edge" % len(pool)]
+        notes = ["family pool: %s candidate(s) from priced "
+                 "evaluated legs in the family plus final "
+                 "selections, ranked with labels and penalties"
+                 % len(pool)]
         if cat["name"] == "goal_rush":
             notes.append(
                 "Goal Rush enhanced ordering (18 Dec 2026): blend "
@@ -3928,10 +4010,75 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
     ceiling = build.get("ceiling")
     pool = _filtered_pool(cat, eligible, cfg)
     ranked = _one_leg_per_fixture(RANKERS[_effective_rank_key(cat)](pool))
-    legs, prod, stopped, nxt = _accumulate_take(
-        ranked, target, cap, ceiling,
-        min_legs=int(build.get("min_legs") or 0))
     notes = []
+    if cat.get("name") == "steady_2" and len(ranked) >= 2:
+        # Double Pick promises a target of 2 from two legs.
+        # Accumulating in confidence order took the shortest
+        # legs first and shipped 1.13 from a pool of 19 on
+        # 24 Dec 2026. Choose the pair with the best joint
+        # probability that reaches the target inside the
+        # ceiling. When no pair reaches it, choose the pair
+        # whose product comes closest below the target, joint
+        # probability breaking the tie. Never pad: the achieved
+        # odds rename the slip and the shortfall names the gap.
+        def _joint(leg):
+            conf = _num(leg.get("confidence"))
+            if conf is None:
+                conf = _num(leg.get("raw_prob"))
+            if conf is None:
+                odds = _num(leg.get("odds")) or 0.0
+                return 1.0 / odds if odds > 1.0 else 0.0
+            return conf / 100.0 if conf > 1.0 else conf
+        def _pair_survives_fences(leg):
+            # A two-leg slip holds no halves leg and no
+            # handicap leg under the existing 35 percent caps.
+            # A pair breaking them is trimmed after the build
+            # and refilled short, which is how the first pair
+            # choice shipped 1.41 on 24 Dec 2026 replay.
+            if _is_halves_leg(leg):
+                return False
+            if _doctrine is not None and _doctrine.is_handicap(leg):
+                return False
+            return "handicap" not in str(
+                leg.get("market") or "").lower()
+        pairs = []
+        for i, a in enumerate(ranked):
+            for b in ranked[i + 1:]:
+                prod_pair = float(a["odds"]) * float(b["odds"])
+                if ceiling is not None and prod_pair >= ceiling:
+                    continue
+                pairs.append((prod_pair, _joint(a) * _joint(b),
+                              a, b))
+        fenced_pairs = [p for p in pairs
+                        if _pair_survives_fences(p[2])
+                        and _pair_survives_fences(p[3])]
+        if fenced_pairs:
+            pairs = fenced_pairs
+        reaching = [p for p in pairs if p[0] >= target]
+        if reaching:
+            prod, _joint_p, a, b = max(
+                reaching, key=lambda p: (p[1], -p[0]))
+        elif pairs:
+            prod, _joint_p, a, b = max(
+                pairs, key=lambda p: (p[0], p[1]))
+        else:
+            prod, a, b = None, None, None
+        if a is not None:
+            legs = [a, b]
+            stopped, nxt = False, None
+            notes.append(
+                "Double Pick pair chosen by best joint "
+                "probability reaching %.2f inside the ceiling "
+                "from %d candidate leg(s); achieved %.2f"
+                % (target, len(ranked), prod))
+        else:
+            legs, prod, stopped, nxt = _accumulate_take(
+                ranked, target, cap, ceiling,
+                min_legs=int(build.get("min_legs") or 0))
+    else:
+        legs, prod, stopped, nxt = _accumulate_take(
+            ranked, target, cap, ceiling,
+            min_legs=int(build.get("min_legs") or 0))
     is_20k = cat["name"] == "twenty_thousand_odds"
     if is_20k and legs and prod < target:
         if len(legs) >= cap:
@@ -6714,6 +6861,166 @@ def drop_unshippable_legs(out, verdicts, cfg=None):
 
 
 
+def funnel_census(verdicts, eligible, built, cfg=None):
+    """Survival census across every seam, with named alarms.
+
+    Fixtures, selections, eligible, clean qualified, then per
+    category candidates, legs shipped and fixtures covered.
+    Alarms print in the census and on the checklist. An alarm
+    withholds nothing by itself. Existing gates keep their own
+    verdicts. The census exists because on 24 Dec 2026 the
+    board passed release while clean survival was 19 of 46
+    eligible, expected goals was zero on every fixture, corner
+    markets existed on one kicked-off fixture, and family
+    categories shipped empty or short beside positive priced
+    family legs. Nobody owned the product of the survival
+    rates. This counts it on every build."""
+    rows = [v for v in verdicts or [] if isinstance(v, dict)]
+    selections = [v for v in rows if v.get("verdict") == "SELECTION"]
+    eligible = [v for v in eligible or [] if isinstance(v, dict)]
+    built = built or {}
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+
+    def _clean_qualified(leg):
+        if _parity is None:
+            return not leg.get("thin_data")
+        _parity.ensure_lb_fields(leg)
+        return bool(_parity.slip_admission_ok("banker_treble", leg)
+                    and _parity.shippable_proof_ok(leg))
+
+    # Clean survival is measured on the senior main-run
+    # universe the clean categories draw from. Counting
+    # non-senior and early legs in the numerator hid the
+    # 24 Dec 2026 collapse behind a one-half share.
+    senior_eligible = [v for v in eligible
+                       if not v.get("early_pass_done")
+                       and not is_nonsenior_leg(v)]
+    clean_qualified = sum(
+        1 for v in senior_eligible if _clean_qualified(v))
+
+    def _positive_priced(name):
+        cat = cats.get(name) or {}
+        sources = _family_sources(cat)
+        if not sources and name in EVALUATED_POOL_CATEGORIES:
+            sources = None  # every evaluated family
+        elif not sources:
+            return None
+        count, seen = 0, set()
+        for v in selections:
+            fams = sources or sorted(
+                (v.get("evaluated_families") or {}).keys())
+            for fam in fams:
+                for line, _best in _priced_evaluated_lines(v, fam):
+                    if (_num(line.get("value_edge")) or 0.0) <= 0:
+                        continue
+                    key = (str(v.get("eventId") or ""), fam,
+                           str(line.get("market_id") or ""),
+                           str(line.get("specifier") or ""),
+                           str(line.get("outcome") or ""))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    count += 1
+        return count
+
+    per_category = {}
+    covered = set()
+    for name, info in built.items():
+        legs = (info or {}).get("legs") or []
+        fixtures = {str(l.get("eventId") or "") for l in legs
+                    if isinstance(l, dict) and l.get("eventId")}
+        covered |= fixtures
+        per_category[name] = {
+            "candidates": (info or {}).get("qualified"),
+            "legs_shipped": len(legs),
+            "fixtures_covered": len(fixtures),
+            "combined_odds": (info or {}).get("combined_odds"),
+            "empty_reason": (info or {}).get("empty_reason"),
+            "positive_priced_family_legs": _positive_priced(name),
+        }
+
+    def _xg_value(v):
+        if str(v.get("xg_kind") or "").lower() in ("", "none"):
+            return None
+        home, away = _num(v.get("xg_w_home")), _num(v.get("xg_w_away"))
+        if home is None or away is None or home + away <= 0:
+            return None
+        return round(home + away, 4)
+
+    built_legs = [l for info in built.values()
+                  for l in (info or {}).get("legs") or []
+                  if isinstance(l, dict)]
+
+    def _field(values):
+        present = [x for x in values if x is not None]
+        return {"present": len(present),
+                "distinct": len(set(present)),
+                "total": len(rows)}
+
+    defining = {
+        "xg": _field([_xg_value(v) for v in rows]),
+        "combined_xg": _field(
+            [_num(v.get("combined_xg")) or _xg_value(v)
+             for v in rows]
+            + [_num(l.get("combined_xg")) for l in built_legs]),
+        "attack_rating": _field(
+            [_num(v.get("attack_rating"))
+             if _num(v.get("attack_rating")) is not None
+             else _num(v.get("attack")) for v in rows]
+            + [_num(l.get("attack_rating")) for l in built_legs]),
+        "corner_markets": _field([
+            1 if _priced_evaluated_lines(v, "corners") else None
+            for v in rows]),
+    }
+
+    alarms = []
+    if senior_eligible and clean_qualified * 2 < len(
+            senior_eligible):
+        alarms.append(
+            "FUNNEL ALARM clean survival: %d clean qualified of "
+            "%d senior eligible, under half. The fences between "
+            "eligibility and clean slips are eating the board."
+            % (clean_qualified, len(senior_eligible)))
+    for field in ("xg", "corner_markets"):
+        rec = defining[field]
+        if rows and rec["present"] == 0:
+            alarms.append(
+                "FUNNEL ALARM defining field %s is zero or "
+                "absent on all %d fixtures. A category defined "
+                "on it cannot fill." % (field, len(rows)))
+    for field, rec in defining.items():
+        if rec["present"] >= 8 and rec["distinct"] <= 1:
+            alarms.append(
+                "FUNNEL ALARM defining field %s is constant "
+                "across %d fixtures. The feed is dead or the "
+                "value is a prior, not a measurement."
+                % (field, rec["present"]))
+    for name, rec in per_category.items():
+        positive = rec["positive_priced_family_legs"]
+        if rec["legs_shipped"] == 0 and positive:
+            alarms.append(
+                "FUNNEL ALARM category %s shipped empty while "
+                "%d positive priced family leg(s) exist in the "
+                "evaluated families. Empty reason: %s"
+                % (name, positive,
+                   rec["empty_reason"] or "none recorded"))
+    return {
+        "fixtures": len(rows),
+        "selections": len(selections),
+        "eligible": len(eligible),
+        "senior_eligible": len(senior_eligible),
+        "clean_qualified": clean_qualified,
+        "clean_survival_share": (
+            round(clean_qualified / len(senior_eligible), 3)
+            if senior_eligible else None),
+        "fixtures_covered": len(covered),
+        "per_category": per_category,
+        "defining_fields": defining,
+        "alarms": alarms,
+        "withholds": False,
+    }
+
+
 def board_coverage(built, eligible_count=0):
     """Count unique fixtures, total legs, repetition ratio and
     identical leg set groups across built slips.
@@ -6889,9 +7196,15 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # spends cap slots on extras. The cap stays three and
         # no slip is padded: the floor is capped by the
         # candidate count and ships short when capacity binds.
-        if _want <= 3 or n == "steady_5" or \
+        if _want <= 3 or n in ("steady_5", "goal_rush") or \
                 ((cats.get(n) or {}).get("build") or {}).get(
                     "rollover_guard"):
+            # Goal Rush reserves its full eight legs (24 Dec
+            # 2026: it reserved three, generic slips spent the
+            # appearances, and it shipped 6 of 8). Core Goal
+            # Rush reserves before optional and lower generic
+            # categories consume its legs. The overlap cap
+            # value is unchanged.
             _target = _want
         elif n in ("bold_10", "bold_20", "long_50", "long_100"):
             _target = (_want + 1) // 2
@@ -6937,9 +7250,17 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
     # appearances while Banker Treble emptied (23 Dec 2026
     # revised board). Provisional duplicates ship short or empty
     # with their reason before a headline slip starves.
+    # Goal Rush reserves its full eight after the small exact
+    # slips and before the large generic floors and extras.
+    # Reserving only three, as before, starved Goal Rush
+    # itself. Its reserve legs are chosen least contested
+    # first below, so the full reserve does not spend the top
+    # generic fixtures Bold and Long need. Reserving its
+    # top-ranked eight ahead of the generic floors starved
+    # Bold 10 to empty on the 24 Dec 2026 replay.
     _headline = ("steady_2", "banker_treble", "single_pick",
-                 "steady_5", "bold_10", "bold_20", "long_50",
-                 "long_100", "goal_rush", "corners_10")
+                 "steady_5", "goal_rush", "bold_10", "bold_20",
+                 "long_50", "long_100", "corners_10")
     reserve_order = sorted(
         (n for n in order if _targets.get(n)),
         key=lambda n: (0 if n == "three_odds"
@@ -6961,6 +7282,16 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                        _headline.index(n) if n in _headline else 99,
                        len(_candidates[n]),
                        _targets[n], order.index(n)))
+    # Generic demand per fixture: how many built generic slips
+    # already want the fixture. Goal Rush reserve choice reads
+    # it so a full Goal Rush reserve spends appearances on the
+    # fixtures generic slips need least.
+    _generic_demand = {}
+    for _gname in ("steady_5", "bold_10", "bold_20", "long_50",
+                   "long_100"):
+        for _leg in (built.get(_gname) or {}).get("legs") or []:
+            _generic_demand[key(_leg)] = _generic_demand.get(
+                key(_leg), 0) + 1
     for name in reserve_order:
         want = _targets[name]
         build = (cats.get(name) or {}).get("build") or {}
@@ -6982,8 +7313,19 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
         # three appearances. Lowest-count-first reserve sorting
         # shipped lower confidence Banker Treble legs although
         # the three highest confidence fixtures were under cap.
-        candidates.sort(key=lambda item: (item[0],
-                                          counts.get(key(item[1]), 0)))
+        # Goal Rush is the exception (24 Dec 2026): it reserves
+        # its full eight from a wider family pool, choosing
+        # the least contested fixtures first, rank breaking
+        # ties, so its reserve leaves the top generic fixtures
+        # for Bold and Long. Every other category keeps rank
+        # first, Banker Treble included.
+        if name == "goal_rush":
+            candidates.sort(key=lambda item: (
+                _generic_demand.get(key(item[1]), 0),
+                counts.get(key(item[1]), 0), item[0]))
+        else:
+            candidates.sort(key=lambda item: (
+                item[0], counts.get(key(item[1]), 0)))
         legs, on_ids = [], set()
         for _rank, leg in candidates:
             if len(legs) >= want:
@@ -7074,7 +7416,21 @@ def apply_overlap_cap(built, cfg=None, eligible=None, verdicts=None):
                                      combined_odds(kept) < target
                                      and len(kept) < max_legs)):
             on_ids = {str(l.get("eventId") or "") for l in kept}
-            for cand in pool_for(name):
+            refill_pool = pool_for(name)
+            if target:
+                # A target slip refills toward its named target.
+                # Rank-order refill took the shortest clean legs
+                # and left Bold 10 at 2.83 odds, under half its
+                # target and suppressed, on the 24 Dec 2026
+                # replay. Highest odds first, category rank
+                # breaking ties, ceiling and cap still binding,
+                # never past the leg maximum.
+                refill_pool = [cand for _i, cand in sorted(
+                    enumerate(refill_pool),
+                    key=lambda item: (
+                        -(_num(item[1].get("odds")) or 0.0),
+                        item[0]))]
+            for cand in refill_pool:
                 prod = combined_odds(kept) if kept else 1.0
                 if len(kept) >= want and (
                         not target or prod >= target):
@@ -9039,8 +9395,10 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _info["pool_counts"]["legs"] = len(
                 _info.get("legs") or [])
     _coverage = board_coverage(out, len(ranked_eligible or []))
+    _census = funnel_census(verdicts, eligible, out, cfg)
     for _info in out.values():
         _info["coverage"] = _coverage
+        _info["funnel_census"] = _census
     return out
 
 
@@ -9139,6 +9497,10 @@ def build_board(verdicts, cfg=None, exclude_event_ids=None, regen_time=None,
         "honesty": {"flagged_slips": flagged_slips,
                     "n_flagged": len(flagged_slips)},
         "empty_slips": empty_slip_summary(slips),
+        "funnel_census": next(
+            (info.get("funnel_census") for info in slips.values()
+             if isinstance(info, dict)
+             and info.get("funnel_census")), None),
         "board_type": board_type,
         "empty_majority_gate": next(
             (info.get("empty_majority_gate")
@@ -9337,6 +9699,11 @@ def slips_document(built, display=None):
                 (built.get("lottery_ticket") or {}).get(
                     "fixture_coverage")),
             "empty_slips": empty_slip_summary(built),
+            "funnel_census": next(
+                (info.get("funnel_census")
+                 for info in built.values()
+                 if isinstance(info, dict)
+                 and info.get("funnel_census")), None),
             "fixture_appearances": (
                 _exposure_cap.fixture_appearances(built)
                 if _exposure_cap else {})}

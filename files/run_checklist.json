@@ -149,6 +149,14 @@
     },
     {
       "blocking": false,
+      "id": "slip-funnel-census",
+      "rule": "Funnel census alarm, 24 Dec 2026 (print only; an alarm never withholds by itself, existing gates keep their verdicts)",
+      "stage": "C. Slips & booking",
+      "title": "Funnel census: fixtures, selections, eligible, clean qualified, per-category candidates, legs shipped and fixtures covered, with named alarms",
+      "verify": "slips.json funnel_census: survival counts at each seam. WARN naming every alarm when clean survival is under half of eligible, a defining field (expected goals, attack rating, combined expected goals, corner markets) is zero or constant across the slate, or a category shipped empty while positive priced family legs exist. A missing census is WARN. PASS only when the census is present with no alarms."
+    },
+    {
+      "blocking": false,
       "id": "paired-feed-recorded",
       "rule": "P0-6 harm monitor paired feed (record-only; WARN never withholds a board)",
       "stage": "C. Slips & booking",

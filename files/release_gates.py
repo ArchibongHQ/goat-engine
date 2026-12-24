@@ -386,7 +386,8 @@ def _family_best_line_family(leg):
     sourced = str(leg.get("sourced_from") or "")
     if sourced == "totals_best_line":
         return "totals"
-    if sourced.startswith("family_best_line:"):
+    if sourced.startswith(("family_best_line:",
+                            "family_priced_line:")):
         return sourced.split(":", 1)[1] or None
     return None
 
@@ -411,8 +412,27 @@ def family_leg_reconciliation(leg, card):
     family = _family_best_line_family(leg)
     if not isinstance(card, dict):
         return out + ["family_leg_card_missing"]
-    best_line = ((card.get("evaluated_families") or {})
-                 .get(family) or {}).get("best_line")
+    entry = ((card.get("evaluated_families") or {})
+             .get(family) or {})
+    best_line = entry.get("best_line")
+    # A priced evaluated leg reconciles against the recorded
+    # priced line of the same exact identity, never against a
+    # different best line (24 Dec 2026).
+    if str(leg.get("sourced_from") or "").startswith(
+            "family_priced_line:"):
+        best_line = None
+        for slot in ("lines", "priced_lines", "evaluated_lines",
+                     "candidates"):
+            for row in entry.get(slot) or []:
+                if isinstance(row, dict) and (
+                        str(row.get("market") or "").strip(),
+                        str(row.get("specifier") or "").strip(),
+                        str(row.get("outcome") or "").strip()) \
+                        == leg_identity(leg)[1:]:
+                    best_line = row
+                    break
+            if best_line is not None:
+                break
     if not isinstance(best_line, dict):
         return out + ["family_best_line_missing"]
     recorded = (str(best_line.get("market") or "").strip(),
