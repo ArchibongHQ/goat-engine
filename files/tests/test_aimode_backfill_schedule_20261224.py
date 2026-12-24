@@ -126,7 +126,7 @@ class TestRunBackfill(unittest.TestCase):
             clock=clock, sleep=clock.sleep, **kw)
         return result, buckets, clock
 
-    def test_consumed_only_when_read_back_from_bucket(self):
+    def test_merged_not_consumed_without_real_reader(self):
         tasks = sched.build_queue([gap("e1"), gap("e2")])
 
         def ask(route, task):
@@ -134,7 +134,8 @@ class TestRunBackfill(unittest.TestCase):
 
         result, buckets, _ = self._run(
             tasks, [sched.Route("cloud", pages=2)], ask)
-        self.assertEqual(result["consumed"], 2)
+        self.assertEqual(result["merged"], 2)
+        self.assertEqual(result["consumed"], 0)
         self.assertEqual(buckets["e1"]["xg"]["home"], 1.42)
 
     def test_merge_that_writes_nothing_is_not_consumed(self):
@@ -158,7 +159,8 @@ class TestRunBackfill(unittest.TestCase):
             return {"status": "answered", "answer": 1.1}
 
         result, _, _ = self._run(tasks, routes, ask)
-        self.assertEqual(result["consumed"], 6)
+        self.assertEqual(result["merged"], 6)
+        self.assertEqual(result["consumed"], 0)
         vm = [r for r in routes if r.name == "vm"][0]
         self.assertGreater(vm.captcha_count, 0)
         self.assertTrue(all("cloud" in t.routes_tried for t in tasks))
@@ -175,7 +177,8 @@ class TestRunBackfill(unittest.TestCase):
 
         result, _, clock = self._run(
             tasks, [sched.Route("cloud")], ask)
-        self.assertEqual(result["consumed"], 1)
+        self.assertEqual(result["merged"], 1)
+        self.assertEqual(result["consumed"], 0)
         self.assertEqual(tasks[0].attempts, 3)
         self.assertTrue(clock.slept)
         self.assertGreaterEqual(min(clock.slept), sched.BACKOFF_BASE_S)
@@ -209,7 +212,8 @@ class TestRunBackfill(unittest.TestCase):
         result, _, _ = self._run(
             tasks, [sched.Route("cloud", pages=4),
                     sched.Route("hp", pages=4)], ask)
-        self.assertEqual(result["consumed"], 8)
+        self.assertEqual(result["merged"], 8)
+        self.assertEqual(result["consumed"], 0)
         self.assertGreater(live["peak"], 1)
 
     def test_empty_on_every_route_is_completed_unknown(self):
@@ -226,13 +230,18 @@ class TestRunBackfill(unittest.TestCase):
         result, _, _ = self._run(
             tasks, [sched.Route("cloud", pages=16)],
             lambda r, t: {"status": "answered", "answer": 1.0})
-        self.assertEqual(result["consumed"], 120)
+        self.assertEqual(result["merged"], 120)
+        self.assertEqual(result["consumed"], 0)
 
 
 class TestCheckpoint(unittest.TestCase):
     def test_resume_keeps_done_and_requeues_in_progress(self):
         tasks = sched.build_queue([gap("e1"), gap("e2"), gap("e3")])
-        tasks[0].status = "consumed"
+        tasks[0].status = "merged"
+        tasks[0].answer = 1.4
+        tasks[0].fetched_at = NOW.isoformat()
+        assert sched.stamp_consumed_by_reader(
+            tasks[0], "story_selector", None, 1.4)
         tasks[1].status = "in_progress"
         tasks[1].attempts = 2
         routes = [sched.Route("cloud", pages=2, captcha_count=1)]

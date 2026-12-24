@@ -21,9 +21,14 @@ Policy, superseding the earlier residual-tier limits:
   market count, then missing or thin severity.
 - One browser page answers many queries in sequence. Cloud workers
   each own one sequential same-page batch and batches run in
-  parallel. The virtual-machine route invokes Oracle askers
-  verbatim. A captcha blocks that route only. The queue switches
-  to another lawful route when one exists. No solver is added.
+  parallel. The virtual-machine route runs each shard in a separate
+  Python child process. That child owns one fresh Oracle asker,
+  browser and context. Captcha closes that asker immediately,
+  discards the child agent, cools the egress route, and the parent
+  supervisor spawns a different Python child on a healthy route, or
+  after cooldown inside the stage deadline, resuming exact pending
+  queries from the atomic checkpoint. Answered queries never repeat.
+  No solver is added and no external cron agent continues the work.
 - Provenance stays in acquisition cache and audit metadata only.
   Downstream events, stores, census and analysis fields are
   source-neutral: no google_ai tag, no low-confidence label and no
@@ -53,10 +58,12 @@ import json
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import time
 import types
+import uuid
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -66,6 +73,9 @@ from xg_provenance import BACKFILL_XG_LABEL
 
 HERE = Path(__file__).resolve().parent
 ORACLE_TOOLS = HERE / "oracle_imported" / "tools"
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import aimode_backfill_schedule as schedule  # noqa: E402
 
 # Cache and audit provenance only. These values must not reach
 # downstream events, stores, census or analysis.
@@ -157,12 +167,30 @@ def load_events_file(path) -> list:
 
 
 def write_json_atomic(path: Path, payload) -> None:
+    """Unique staging, private mode, file and directory sync."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1,
-                              sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name("%s.tmp-%d-%s" % (
+        path.name, os.getpid(), uuid.uuid4().hex))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False,
+                                    indent=1, sort_keys=True) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def cache_root(run_dir) -> Path:
@@ -375,7 +403,7 @@ def run_query_queue(entries, ask_routes, workers=None):
         except Exception as exc:
             return {"status": "error",
                     "error": "%s: %s" % (type(exc).__name__, exc)}
-        if text is not None and core.is_blocked_page(text):
+        if text is not None and schedule.is_blocked_answer(text):
             return {"status": "captcha", "error": "route blocked"}
         if isinstance(text, str) and text.strip():
             return {"status": "answered", "answer": text,
@@ -600,6 +628,601 @@ def start_asker(kind: str, timeout_s: float = DEFAULT_TIMEOUT_S):
             "%s asker cannot start (%s: %s); run with %s"
             % (kind, type(exc).__name__, exc, VENV_PYTHON)) from exc
     return asker
+
+
+# ------------------------------------------------- child route agents
+# Peter correction 24 Dec 2026: continuation lives in this Python
+# code, not an external cron agent. The parent process supervises
+# separate Python children. Each child owns one Oracle asker and
+# browser. Captcha closes and discards that child agent. A different
+# child resumes exact pending queries from checkpoint state.
+
+def _asker_kind_for_tier(tier):
+    return "stats" if tier == "stats_gap_thin" else "shared"
+
+
+def _entry_gap_task(entry):
+    tier = str(entry.get("tier") or "shared")
+    discriminator = entry.get("side") or entry.get("team") or "shared"
+    return schedule.GapTask(
+        event_id=str(entry.get("eventId") or entry.get("event_id") or ""),
+        field="%s.%s" % (tier, discriminator),
+        query=str(entry.get("query") or ""),
+        kickoff_utc=entry.get("kickoff_utc"),
+        market_count=int(entry.get("marketCount") or
+                         entry.get("market_count") or 0),
+        severity=int(entry.get("severity") or 1))
+
+
+def write_route_agent_checkpoint(path, entries, routes=None,
+                                 metadata=None):
+    """Write or resume the exact-query checkpoint atomically.
+
+    Checkpoint date must match the run date or the stale file is
+    refused. Existing state is inherited only when event, field,
+    exact query and kickoff all match. Changed kickoff starts
+    pending with the reason named. Tasks no longer in the entry
+    list are named dropped in metadata, never silently deleted.
+    Consumed state survives only with reader proof in the row.
+    """
+    path = Path(path)
+    metadata = dict(metadata or {})
+    if not metadata.get("date"):
+        raise ValueError(
+            "route agent checkpoint requires a run date; a dateless "
+            "checkpoint cannot refuse stale state")
+    checkpoint = schedule.Checkpoint(path)
+    old_tasks, old_routes = checkpoint.load(
+        expected_date=metadata.get("date"))
+    old_by_id = {task.task_id: task for task in old_tasks}
+    tasks = []
+    seen = set()
+    for entry in entries or []:
+        task = _entry_gap_task(entry)
+        if not task.query or task.task_id in seen:
+            continue
+        seen.add(task.task_id)
+        old = old_by_id.get(task.task_id)
+        if old is not None:
+            same = (old.event_id == task.event_id
+                    and old.field == task.field
+                    and old.query == task.query
+                    and old.kickoff_utc == task.kickoff_utc)
+            if same:
+                task.status = old.status
+                task.attempts = old.attempts
+                task.routes_tried = list(old.routes_tried)
+                task.empty_routes = list(old.empty_routes)
+                task.next_retry_at = old.next_retry_at
+                task.answer_ref = old.answer_ref
+                task.answer = old.answer
+                task.last_error = old.last_error
+                task.fetched_at = old.fetched_at
+                task.consumed_by = old.consumed_by
+                task.consumed_before_hash = old.consumed_before_hash
+                task.consumed_after_hash = old.consumed_after_hash
+                if task.status == "consumed" and not task.consumed_by:
+                    task.status = "merged"
+            else:
+                task.last_error = (
+                    "checkpoint identity changed (kickoff, exact "
+                    "query, event or field); old answer not inherited")
+        tasks.append(task)
+    dropped = sorted(set(old_by_id) - seen)
+    if dropped:
+        metadata["dropped_task_ids"] = dropped
+    route_rows = list(routes or [])
+    if old_routes:
+        old_by_name = {route.name: route for route in old_routes}
+        merged_routes = []
+        for route in route_rows:
+            old = old_by_name.get(route.name)
+            if old is not None:
+                route.healthy = old.healthy
+                route.cooldown_until = old.cooldown_until
+                route.captcha_count = old.captcha_count
+                route.answered_count = old.answered_count
+            merged_routes.append(route)
+        route_rows = merged_routes or old_routes
+    checkpoint.save(tasks, route_rows, metadata=metadata)
+    return tasks, route_rows
+
+def _nested_bucket(field, answer):
+    node = root = {}
+    parts = str(field).split(".")
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    node[parts[-1]] = answer
+    return root
+
+
+def run_route_agent_worker(checkpoint_path, result_path, agent_id, route,
+                           task_ids, asker_factory=None,
+                           timeout_s=DEFAULT_TIMEOUT_S, nonce=None,
+                           date=None):
+    """Child-process entrypoint for one route attempt.
+
+    Creates one fresh Oracle asker for the route kind, asks assigned
+    exact queries sequentially on its page, writes each answer to
+    the per-agent result file atomically, and returns EXIT_CAPTCHA
+    after closing the asker on a blocked page. The parent supervisor
+    owns replacement, cooldown and resume.
+    """
+    checkpoint = schedule.Checkpoint(checkpoint_path)
+    tasks, routes = checkpoint.load(expected_date=date)
+    nonce = nonce or os.environ.get("AIMODE_AGENT_NONCE")
+    by_id = {task.task_id: task for task in tasks}
+    assigned = [by_id[task_id] for task_id in task_ids
+                if task_id in by_id]
+    kind = route.split(":", 1)[1] if ":" in route else "shared"
+    if assigned and kind not in ("shared", "stats"):
+        kind = _asker_kind_for_tier(assigned[0].field.split(".", 1)[0])
+    answers_by_id = {}
+    answers_by_query = {}
+
+    def write_result(status, exit_code, pending, error=None,
+                     closed=False, empty_ids=None, expired_ids=None):
+        payload = {
+            "status": status, "exit_code": exit_code,
+            "agent_id": agent_id, "route": route, "kind": kind,
+            "nonce": nonce,
+            "assigned_task_ids": [task.task_id for task in assigned],
+            "query_hashes": {task.task_id: schedule.query_hash(
+                task.query) for task in assigned},
+            "kickoffs": {task.task_id: task.kickoff_utc
+                         for task in assigned},
+            "answer_hashes": {task_id: schedule.answer_hash(answer)
+                              for task_id, answer
+                              in answers_by_id.items()},
+            "fetched_at": utc_now_iso(),
+            "pid": os.getpid(), "closed": closed,
+            "profile_dir": os.environ.get("AIMODE_AGENT_PROFILE_DIR"),
+            "answers": dict(answers_by_query),
+            "answers_by_task_id": dict(answers_by_id),
+            "pending_task_ids": [task.task_id for task in pending],
+            "pending_queries": [task.query for task in pending],
+            "empty_task_ids": list(empty_ids or []),
+            "expired_task_ids": list(expired_ids or []),
+            "error": error,
+        }
+        write_json_atomic(Path(result_path), payload)
+        return payload
+
+    def merge(task, answer):
+        answers_by_id[task.task_id] = answer
+        answers_by_query[task.query] = answer
+        pending = [row for row in assigned
+                   if row.task_id not in answers_by_id]
+        write_result("running", schedule.EXIT_OK, pending)
+
+    factory = asker_factory or (
+        lambda asker_kind: start_asker(asker_kind, timeout_s))
+    result = schedule.run_route_agent_attempt(
+        assigned, route, agent_id,
+        asker_factory=lambda route_name, aid: factory(kind),
+        merge=merge,
+        bucket_for=lambda task: _nested_bucket(
+            task.field, answers_by_id.get(task.task_id)))
+    pending = [by_id[task_id] for task_id in result["pending_task_ids"]
+               if task_id in by_id]
+    payload = write_result(
+        result["status"], result["exit_code"], pending,
+        error=result.get("error"), closed=result.get("closed"),
+        empty_ids=result.get("empty_task_ids"),
+        expired_ids=result.get("expired_task_ids"))
+    payload["close_failed"] = result.get("close_failed")
+    payload["close_errors"] = result.get("close_errors")
+    write_json_atomic(Path(result_path), payload)
+    return result["exit_code"]
+
+
+def _signal_process_group(process, sig):
+    """Signal the child process group, browser grandchildren too."""
+    pid = getattr(process, "pid", None)
+    if pid and process.poll() is None:
+        try:
+            pgid = os.getpgid(pid)
+            # Only a session leader child owns its group. Never
+            # signal our own group or a reused pid stranger group.
+            if pgid == pid and pgid != os.getpgrp():
+                os.killpg(pgid, sig)
+                return True
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        if sig == signal.SIGKILL:
+            process.kill()
+        else:
+            process.terminate()
+        return True
+    except Exception:
+        return False
+
+
+class _ChildProcess:
+    """Popen wrapper that reads the per-agent atomic result file."""
+
+    def __init__(self, process, result_path, log_handle=None):
+        self._process = process
+        self._result_path = Path(result_path)
+        self._log_handle = log_handle
+        self.pid = getattr(process, "pid", None)
+
+    def wait(self, timeout=None):
+        try:
+            return self._process.wait(timeout=timeout)
+        finally:
+            if self._log_handle is not None and \
+                    self._process.poll() is not None:
+                self._log_handle.close()
+                self._log_handle = None
+
+    def poll(self):
+        return self._process.poll()
+
+    def terminate(self):
+        return _signal_process_group(self._process, signal.SIGTERM)
+
+    def kill(self):
+        return _signal_process_group(self._process, signal.SIGKILL)
+
+    def result(self):
+        if self._result_path.exists() and \
+                self._result_path.stat().st_size > 8 * 1024 * 1024:
+            return {"binding_error": "child result file too large",
+                    "answers": {}, "rejected_task_ids": []}
+        return load_json(self._result_path, {})
+
+
+def _prepare_agent_result_path(result_path):
+    """Clear a stale or preplanted result before launch.
+
+    A result file that already exists can never be this child
+    output. Symlinks are refused, never followed. Parent folders
+    are private.
+    """
+    result_path = Path(result_path)
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(result_path.parent, 0o700)
+    except OSError:
+        pass
+    if result_path.is_symlink():
+        raise ValueError("agent result path is a symlink: %s"
+                         % result_path)
+    try:
+        result_path.unlink()
+    except FileNotFoundError:
+        pass
+    return result_path
+
+
+_CHILD_ENV_KEYS = (
+    "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
+    "TZ", "TMPDIR", "DISPLAY", "XDG_RUNTIME_DIR", "SSL_CERT_FILE",
+    "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "no_proxy", "NO_PROXY")
+
+
+def _child_env(agent_id, profile_dir, nonce, base_env=None):
+    """Minimal child environment. No parent secrets cross over."""
+    base = os.environ if base_env is None else base_env
+    env = {key: base[key] for key in _CHILD_ENV_KEYS if key in base}
+    for key in PROXY_ENV_KEYS:
+        if key in base:
+            env[key] = base[key]
+    env["AIMODE_AGENT_ID"] = agent_id
+    env["AIMODE_AGENT_PROFILE_DIR"] = str(profile_dir)
+    env["AIMODE_AGENT_NONCE"] = nonce
+    return env
+
+
+class _ResultProcess:
+    """Bind a launched handle result to its assignment.
+
+    Answers survive only for assigned task identifiers, and only
+    when agent, route and process nonce match the launch. Anything
+    else is rejected by name with the binding error recorded.
+    """
+
+    def __init__(self, handle, result_path, assigned, agent_id=None,
+                 route=None, nonce=None):
+        self._handle = handle
+        self._result_path = Path(result_path)
+        self._assigned = list(assigned)
+        self._agent_id = agent_id
+        self._route = route
+        self._nonce = nonce
+        self.pid = getattr(handle, "pid", None)
+
+    def wait(self, timeout=None):
+        return self._handle.wait(timeout=timeout)
+
+    def poll(self):
+        poll = getattr(self._handle, "poll", None)
+        return poll() if callable(poll) else None
+
+    def terminate(self):
+        return self._handle.terminate()
+
+    def kill(self):
+        return self._handle.kill()
+
+    def result(self):
+        if self._result_path.exists() and \
+                self._result_path.stat().st_size > 8 * 1024 * 1024:
+            return {"answers": {}, "rejected_task_ids": [
+                        task.task_id for task in self._assigned],
+                    "binding_error": "child result file too large"}
+        result_fn = getattr(self._handle, "result", None)
+        result = result_fn() if callable(result_fn) else {}
+        if not result:
+            result = load_json(self._result_path, {})
+        result = dict(result or {})
+        assigned_ids = {task.task_id for task in self._assigned}
+        errors = []
+        if self._agent_id is not None \
+                and result.get("agent_id") != self._agent_id:
+            errors.append("agent_id mismatch")
+        if self._route is not None \
+                and result.get("route") != self._route:
+            errors.append("route mismatch")
+        if self._nonce is not None \
+                and result.get("nonce") != self._nonce:
+            errors.append("nonce mismatch")
+        if set(result.get("assigned_task_ids") or []) != {
+                task.task_id for task in self._assigned}:
+            errors.append("assigned_task_ids mismatch")
+        query_hashes = result.get("query_hashes") or {}
+        if not isinstance(query_hashes, dict):
+            errors.append("query_hashes missing")
+        else:
+            for task in self._assigned:
+                if query_hashes.get(task.task_id) != \
+                        schedule.query_hash(task.query):
+                    errors.append("query_hash mismatch for %s"
+                                  % task.task_id)
+        kickoffs = result.get("kickoffs") or {}
+        if not isinstance(kickoffs, dict):
+            errors.append("kickoffs missing")
+        else:
+            for task in self._assigned:
+                if kickoffs.get(task.task_id) != task.kickoff_utc:
+                    errors.append("kickoff mismatch for %s"
+                                  % task.task_id)
+        for list_key in ("pending_task_ids", "empty_task_ids",
+                         "rejected_task_ids", "expired_task_ids"):
+            value = result.get(list_key)
+            if value is not None and (
+                    not isinstance(value, list)
+                    or any(not isinstance(item, str) for item in value)):
+                errors.append("%s malformed" % list_key)
+                result[list_key] = []
+        answers = dict(result.get("answers_by_task_id") or {})
+        exact = result.get("answers") or {}
+        if isinstance(exact, dict):
+            for task in self._assigned:
+                if task.task_id not in answers and task.query in exact:
+                    answers[task.task_id] = exact[task.query]
+                elif task.task_id not in answers \
+                        and task.task_id in exact:
+                    answers[task.task_id] = exact[task.task_id]
+            assigned_queries = {task.query for task in self._assigned}
+            for key in exact:
+                if key not in assigned_ids \
+                        and key not in assigned_queries:
+                    answers.setdefault(str(key), exact[key])
+        rejected = sorted(str(task_id) for task_id in answers
+                          if task_id not in assigned_ids)
+        answers = {task_id: answer for task_id, answer
+                   in answers.items() if task_id in assigned_ids}
+        hashes = result.get("answer_hashes") or {}
+        if isinstance(hashes, dict):
+            for task_id in list(answers):
+                want = hashes.get(task_id)
+                if want is not None and want != schedule.answer_hash(
+                        answers[task_id]):
+                    rejected.append(task_id)
+                    del answers[task_id]
+                    errors.append("answer_hash mismatch for %s"
+                                  % task_id)
+        if errors:
+            rejected += sorted(answers)
+            answers = {}
+            result["binding_error"] = "; ".join(errors)
+        result["answers"] = answers
+        result["rejected_task_ids"] = sorted(set(
+            rejected + [str(task_id) for task_id in
+                        (result.get("rejected_task_ids") or [])]))
+        # Preserve launch identity for the scheduler binding check
+        # only when the child actually proved it. On mismatch the
+        # scheduler must see the failure, so keep child values.
+        return result
+
+def supervise_live_query_queue(entries, run_dir, date, workers=None,
+                               deadline_epoch=None,
+                               process_launcher=None, now=None,
+                               timeout_s=DEFAULT_TIMEOUT_S):
+    """Supervise separate Python children over exact live queries.
+
+    Parallel shards are separate child processes. Each child owns a
+    fresh Oracle asker, browser, context and isolated worker profile
+    directory. Captcha exit closes that child agent, cools the vm
+    egress, and a different child resumes pending work on a healthy
+    route or after cooldown when the stage deadline allows waiting.
+    Answered exact queries persist in the checkpoint and never repeat.
+    """
+    rows = [entry for entry in entries or [] if entry.get("query")]
+    root = cache_root(run_dir)
+    checkpoint_path = root / ("route_agent_checkpoint_%s.json" % date)
+    kinds = sorted({_asker_kind_for_tier(row.get("tier")) for row in rows})
+    worker_total = worker_count_for_queue(len(rows), workers)
+    pages = worker_total if len(kinds) <= 1 else 1
+    routes = [schedule.Route("vm:%s" % kind, pages=max(1, pages),
+                             egress="vm")
+              for kind in kinds]
+    tasks, routes = write_route_agent_checkpoint(
+        checkpoint_path, rows, routes=routes,
+        metadata={"date": date, "supervisor_pid": os.getpid()})
+    task_by_id = {task.task_id: task for task in tasks}
+    entry_by_task = {}
+    for row in rows:
+        entry_by_task[_entry_gap_task(row).task_id] = row
+    # A shard must not mix asker kinds. Scheduler routes already
+    # encode kind, but its generic shard choice can assign any task
+    # to any route. Partition supervision by kind while launching
+    # kind groups through one checkpoint and shared route cooldown.
+    # The common live case has shared and stats; each group still
+    # gets parallel child shards inside its route pages.
+    answers = {task.query: task.answer for task in tasks
+               if task.status in schedule.DONE_STATUSES
+               and task.answer is not None}
+    if not rows:
+        return {"status": "complete", "answers": answers,
+                "checkpoint": str(checkpoint_path),
+                "census": schedule.census(tasks), "agents": [],
+                "pending_queries": [], "cooldown_routes": [],
+                "expired_task_ids": []}
+
+    def launch(route, task_ids, agent_id, nonce=None):
+        result_path = _prepare_agent_result_path(
+            root / "agent_results" / ("%s.json" % agent_id))
+        profile_dir = root / "agent_profiles" / agent_id
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(profile_dir, 0o700)
+        except OSError:
+            pass
+        python = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
+        command = [python, str(HERE / "google_ai_mode.py"),
+                   "--worker-mode", "route-agent",
+                   "--run-dir", str(run_dir), "--date", str(date),
+                   "--agent-checkpoint", str(checkpoint_path),
+                   "--agent-result", str(result_path),
+                   "--agent-id", agent_id, "--agent-route", route,
+                   "--agent-task-ids", ",".join(task_ids),
+                   "--timeout-s", str(timeout_s)]
+        assigned = [task_by_id[task_id] for task_id in task_ids]
+        if process_launcher is not None:
+            import inspect as _inspect
+            params = _inspect.signature(process_launcher).parameters
+            if "nonce" in params or any(
+                    param.kind == _inspect.Parameter.VAR_KEYWORD
+                    for param in params.values()):
+                handle = process_launcher(command, agent_id, route,
+                                          task_ids, result_path,
+                                          nonce=nonce)
+            else:
+                handle = process_launcher(command, agent_id, route,
+                                          task_ids, result_path)
+        else:
+            log_path = root / "agent_logs" / ("%s.log" % agent_id)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(log_path.parent, 0o700)
+            except OSError:
+                pass
+            log_fd = os.open(log_path, os.O_WRONLY | os.O_CREAT
+                             | os.O_APPEND, 0o600)
+            log_handle = os.fdopen(log_fd, "ab")
+            env = _child_env(agent_id, profile_dir, nonce or "")
+            process = subprocess.Popen(
+                command, cwd=str(profile_dir), env=env,
+                stdout=log_handle, stderr=subprocess.STDOUT,
+                start_new_session=True)
+            handle = _ChildProcess(process, result_path, log_handle)
+        return _ResultProcess(handle, result_path, assigned,
+                              agent_id=agent_id, route=route,
+                              nonce=nonce)
+
+    def merge(task, answer):
+        task.answer = answer
+        task.status = "answered"
+        answers[task.query] = answer
+
+    def bucket_for(task):
+        return _nested_bucket(task.field, task.answer)
+
+    try:
+        load1 = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        load1 = 0.0
+    # Supervise one kind at a time only when both kinds exist would
+    # serialise browsers. Instead, run kind supervisors in threads;
+    # each launches separate child processes, so browser work is in
+    # children, not parent threads. Checkpoint writes are atomic and
+    # each supervisor owns disjoint tasks. Route cooldown is shared
+    # through the route objects and final checkpoint save below.
+    groups = []
+    for kind in kinds:
+        group_tasks = [task for task in tasks
+                       if _asker_kind_for_tier(
+                           task.field.split(".", 1)[0]) == kind]
+        group_routes = [route for route in routes
+                        if route.name == "vm:%s" % kind]
+        groups.append((kind, group_tasks, group_routes))
+    child_timeout = None
+    if deadline_epoch is not None:
+        child_timeout = max(1.0, deadline_epoch - time.time())
+    results = {}
+    shared_checkpoint = schedule.Checkpoint(checkpoint_path)
+
+    def run_group(kind, group_tasks, group_routes):
+        results[kind] = schedule.supervise_route_agents(
+            group_tasks, routes, launch, merge, bucket_for,
+            load1=load1, checkpoint=shared_checkpoint,
+            checkpoint_state=lambda: (
+                tasks, routes,
+                {"date": date, "supervisor_pid": os.getpid()}),
+            shard_routes=group_routes,
+            deadline_epoch=deadline_epoch,
+            wait_until_epoch=deadline_epoch,
+            child_timeout_s=child_timeout)
+
+    if len(groups) == 1:
+        run_group(*groups[0])
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+            list(pool.map(lambda group: run_group(*group), groups))
+    for task in tasks:
+        if task.answer is not None and task.status == "merged":
+            task.status = "answered"
+    safe_agents = [{key: value for key, value in agent.items()
+                    if key != "nonce"}
+                   for result in results.values()
+                   for agent in result.get("agents", [])]
+    shared_checkpoint.save(
+        tasks, routes,
+        metadata={"date": date, "supervisor_pid": os.getpid(),
+                  "agents": safe_agents})
+    statuses = [result.get("status") for result in results.values()]
+    # Worst group status wins. A complete first group must never
+    # mask an unhealthy, deadline or cooldown later group.
+    status = "complete"
+    for candidate in ("all_routes_unhealthy", "deadline",
+                      "all_routes_cooldown", "waiting_retry",
+                      "max_rounds"):
+        if candidate in statuses:
+            status = candidate
+            break
+    else:
+        if not all(value == "complete" for value in statuses):
+            status = statuses[0] if statuses else "complete"
+    return {"status": status, "answers": answers,
+            "checkpoint": str(checkpoint_path),
+            "census": schedule.census(tasks),
+            "agents": safe_agents,
+            "pending_queries": [task.query for task in tasks
+                                if task.status in ("pending",
+                                                   "in_progress")],
+            "cooldown_routes": [route.name for route in routes
+                                if route.cooldown_until > time.time()],
+            "rejected_task_ids": sorted({
+                task_id for result in results.values()
+                for task_id in result.get("rejected_task_ids", [])}),
+            "expired_task_ids": sorted({
+                task_id for result in results.values()
+                for task_id in result.get("expired_task_ids", [])})}
 
 
 # ------------------------------------------------------------------- xG
@@ -1076,7 +1699,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 sleep(max(0.0, sleep_s))
             text = route_ask(query)
             stats["queried"] += 1
-            if text is not None and core.is_blocked_page(text):
+            if text is not None and schedule.is_blocked_answer(text):
                 blocked_routes.add(route_name)
                 stats["route_blocked"] = True
                 continue
@@ -1819,7 +2442,7 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
                          "selection for %s" % (event_id, date))
     if not isinstance(answer_text, str) or not answer_text.strip():
         raise ValueError("cloud answer text is empty")
-    if core.is_blocked_page(answer_text):
+    if schedule.is_blocked_answer(answer_text):
         raise ValueError("cloud answer text is a blocked page, "
                          "not data")
     query = core.build_query(fixture, date)
@@ -4106,16 +4729,19 @@ def run_backfill_stage(events, date: str, run_dir,
                        live: bool = False,
                        deadline_epoch=None,
                        workers=None, now=None,
-                       evidence_dir=None) -> dict:
+                       evidence_dir=None,
+                       process_launcher=None) -> dict:
     """Acquisition and enrichment backfill stage before analysis.
 
     Order is shared referee and injuries, missing or thin stats,
     then expected goals for both teams where structured data is
     absent. Cloud answers prefetch in parallel same-page batches.
-    The virtual-machine route invokes Oracle askers verbatim. A
-    route captcha leaves the remaining queue named for the other
-    route. The stage deadline bounds this pass only. Cache state
-    makes every later pass resumable and idempotent.
+    Live virtual-machine work runs in separate Python child route
+    agents supervised here. Captcha closes and discards that child,
+    cools the egress, and a different child resumes exact pending
+    queries. The parent never owns a browser. Stage deadline bounds
+    this pass only. Checkpoint and caches make later passes
+    resumable and idempotent.
     """
     structured_xg = structured_xg or {}
     # Gap engine production caller: detect every missing or thin
@@ -4141,17 +4767,45 @@ def run_backfill_stage(events, date: str, run_dir,
         explicit_deadline_epoch=deadline_epoch)
     cloud_answers = {}
     cloud_queue = {"queried": 0, "answered": 0, "blocked_routes": []}
-    if cloud_ask is not None:
+    entries = []
+    if cloud_ask is not None or live:
         pack = build_cloud_query_pack(
             events, date, run_dir, structured_xg=structured_xg, now=now)
         entries = [entry for tier in pack["tiers"]
                    for entry in tier["entries"]]
+    if cloud_ask is not None:
         cloud_queue = run_query_queue(
             entries, [("cloud", cloud_ask)], workers=workers)
         cloud_answers = cloud_queue["answers"]
 
+    live_answers = {}
+    live_queue = {"status": "not_live", "answers": {},
+                  "pending_queries": [], "cooldown_routes": [],
+                  "agents": [], "census": {}}
+    if live:
+        egress = vm_egress_preflight()
+        live_queue["egress"] = egress
+        if egress.get("ok"):
+            remaining_entries = [
+                entry for entry in entries
+                if entry.get("query") not in cloud_answers]
+            live_queue = supervise_live_query_queue(
+                remaining_entries, run_dir, date, workers=workers,
+                deadline_epoch=deadline,
+                process_launcher=process_launcher, now=now)
+            live_queue["egress"] = egress
+            live_answers = live_queue.get("answers") or {}
+        else:
+            live_queue["status"] = "egress_unavailable"
+            live_queue["pending_queries"] = [
+                entry.get("query") for entry in entries
+                if entry.get("query") not in cloud_answers]
+
     def cloud_route(query):
         return cloud_answers.get(query)
+
+    def live_route(query):
+        return live_answers.get(query)
 
     shared_routes = []
     stats_routes = []
@@ -4160,31 +4814,18 @@ def run_backfill_stage(events, date: str, run_dir,
         shared_routes.append(("cloud", cloud_route))
         stats_routes.append(("cloud", cloud_route))
         xg_routes.append(("cloud", cloud_route))
-    askers = []
     if live:
-        egress = vm_egress_preflight()
-        if egress.get("ok"):
-            for kind, routes in (("shared", shared_routes),
-                                 ("stats", stats_routes)):
-                try:
-                    asker = start_asker(kind, DEFAULT_TIMEOUT_S)
-                except Exception:
-                    continue
-                askers.append(asker)
-                routes.append(("vm", asker.ask))
-    try:
-        shared = collect_referee_injuries(
-            events, date, run_dir, ask_routes=shared_routes,
-            deadline_epoch=deadline, now=now)
-        stats = collect_stats(
-            events, date, run_dir, ask_routes=stats_routes,
-            deadline_epoch=deadline, now=now)
-    finally:
-        for asker in askers:
-            try:
-                asker.close()
-            except Exception:
-                pass
+        # Exact answers from supervised children. Present even when
+        # empty so collectors never start a parent-owned browser.
+        shared_routes.append(("vm-child", live_route))
+        stats_routes.append(("vm-child", live_route))
+        xg_routes.append(("vm-child", live_route))
+    shared = collect_referee_injuries(
+        events, date, run_dir, ask_routes=shared_routes,
+        deadline_epoch=deadline, now=now)
+    stats = collect_stats(
+        events, date, run_dir, ask_routes=stats_routes,
+        deadline_epoch=deadline, now=now)
     shaped = sidecar_shape(events, date)
     team_priorities = {}
     for fixture in shaped:
@@ -4197,7 +4838,7 @@ def run_backfill_stage(events, date: str, run_dir,
     xg = collect_xg(
         list(team_priorities), structured_xg,
         cache_root(run_dir) / "xg" / "ai_mode_xg.json",
-        ask_routes=xg_routes, live=live and not xg_routes,
+        ask_routes=xg_routes, live=False,
         deadline_epoch=deadline, team_priorities=team_priorities,
         team_scopes=_team_xg_scopes(events, date), date=date)
     applied = apply_backfill_to_events(
@@ -4227,6 +4868,17 @@ def run_backfill_stage(events, date: str, run_dir,
                         "blocked_routes": cloud_queue.get(
                             "blocked_routes", []),
                         "workers": cloud_queue.get("workers", 0)},
+        "live_child_agents": {
+            "status": live_queue.get("status"),
+            "answered": len(live_answers),
+            "pending_queries": live_queue.get("pending_queries", []),
+            "cooldown_routes": live_queue.get("cooldown_routes", []),
+            "expired_task_ids": live_queue.get("expired_task_ids", []),
+            "rejected_task_ids": live_queue.get(
+                "rejected_task_ids", []),
+            "agents": live_queue.get("agents", []),
+            "checkpoint": live_queue.get("checkpoint"),
+            "census": live_queue.get("census", {})},
         "deadline_epoch": deadline,
     }
     teams_total = len(team_priorities)
@@ -4334,10 +4986,31 @@ def main(argv=None) -> int:
                     help="Write the full remaining query pack JSON "
                          "and exit. The pack is never truncated by "
                          "a default cap.")
+    ap.add_argument("--worker-mode", choices=("route-agent",),
+                    help="Internal child route-agent mode. Parent "
+                         "supervisor spawns this; cron calls backfill.")
+    ap.add_argument("--agent-checkpoint")
+    ap.add_argument("--agent-result")
+    ap.add_argument("--agent-id")
+    ap.add_argument("--agent-route")
+    ap.add_argument("--agent-nonce")
+    ap.add_argument("--agent-task-ids", default="")
     args = ap.parse_args(argv)
 
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
+    if args.worker_mode == "route-agent":
+        nonce = args.agent_nonce or os.environ.get(
+            "AIMODE_AGENT_NONCE")
+        if not (args.agent_checkpoint and args.agent_result and
+                args.agent_id and args.agent_route and nonce):
+            ap.error("route-agent worker requires checkpoint, result, "
+                     "agent id, route and nonce environment")
+        return run_route_agent_worker(
+            Path(args.agent_checkpoint), Path(args.agent_result),
+            args.agent_id, args.agent_route,
+            [value for value in args.agent_task_ids.split(",") if value],
+            timeout_s=args.timeout_s, nonce=nonce, date=args.date)
     try:
         events = load_events_file(args.events) if args.events else []
     except ValueError as exc:
@@ -4446,25 +5119,35 @@ def main(argv=None) -> int:
     # Single-tier modes keep the same no-cap defaults and deadline.
     summary = {"date": args.date, "generatedAt": utc_now_iso(),
                "mode": args.mode}
-    cloud_ask = None
-    if args.cloud_answers:
-        cloud_ask = cloud_raw_text_ask(
-            load_json(Path(args.cloud_answers), {}))
+    cloud_answers = (load_json(Path(args.cloud_answers), {})
+                     if args.cloud_answers else {})
+    cloud_ask = cloud_raw_text_ask(cloud_answers) if cloud_answers else None
     routes = [("cloud", cloud_ask)] if cloud_ask else []
-    askers = []
     if not args.offline:
         egress = vm_egress_preflight()
         summary["egress_plumbing"] = egress
-        if egress.get("ok") and args.mode in ("stats",
-                                              "referee-injuries"):
-            kind = "stats" if args.mode == "stats" else "shared"
-            try:
-                asker = start_asker(kind, args.timeout_s)
-                askers.append(asker)
-                routes.append(("vm", asker.ask))
-            except Exception as exc:
-                summary["browser_error"] = "%s: %s" % (
-                    type(exc).__name__, exc)
+        live_answers = {}
+        if egress.get("ok"):
+            pack = build_cloud_query_pack(
+                events, args.date, run_dir, structured_xg=structured)
+            tier_name = {"stats": "stats_gap_thin",
+                         "referee-injuries": "referee_injuries_shared",
+                         "xg": "xg_all_fixtures"}[args.mode]
+            entries = [entry for tier in pack["tiers"]
+                       if tier["tier"] == tier_name
+                       for entry in tier["entries"]
+                       if entry.get("query") not in cloud_answers]
+            live_queue = supervise_live_query_queue(
+                entries, run_dir, args.date, workers=args.workers,
+                deadline_epoch=deadline, timeout_s=args.timeout_s)
+            live_answers = live_queue.get("answers") or {}
+            summary["live_child_agents"] = {
+                key: live_queue.get(key) for key in
+                ("status", "pending_queries", "cooldown_routes",
+                 "expired_task_ids", "rejected_task_ids", "agents",
+                 "checkpoint", "census")}
+        routes.append(("vm-child",
+                       lambda query: live_answers.get(query)))
     try:
         if args.mode == "referee-injuries":
             result = collect_referee_injuries(
@@ -4486,7 +5169,7 @@ def main(argv=None) -> int:
                 cache_root(run_dir) / "xg" / "ai_mode_xg.json",
                 ask_routes=routes, max_queries=args.max_queries,
                 deadline_epoch=deadline, sleep_s=args.sleep_s,
-                live=not args.offline and not routes,
+                live=False,
                 team_scopes=_team_xg_scopes(events, args.date),
                 date=args.date)
             summary["xg"] = {k: v for k, v in result.items()
@@ -4495,11 +5178,9 @@ def main(argv=None) -> int:
                 cache_root(run_dir) / "xg" / "team_xg_table_merged.json",
                 result["merged"])
     finally:
-        for asker in askers:
-            try:
-                asker.close()
-            except Exception:
-                pass
+        # Child route agents own and close their browsers. The
+        # parent supervisor has no asker to close or reuse.
+        pass
     applied = apply_backfill_to_events(
         events, args.date, run_dir, structured_xg=structured)
     events_out = Path(args.events_out) if args.events_out else (
