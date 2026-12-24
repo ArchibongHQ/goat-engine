@@ -1,27 +1,33 @@
-#!/usr/bin/env python3
-"""F-352 goals-rich league prioritisation (Peter 12 + 15 Dec 2026).
+"""Goal-rich league priority: Peter's named list, slip builder only.
 
-three_odds / goal_rush are priority-first (15 Dec): registry Tier A,
-then Tier B / measured goals-rich, then measured-ok or strong-fixture
-evidence, then unmeasured leagues, then measured-low leagues last.
-Unmeasured/low legs fill only after every priority leg, with the
-reason stamped on the leg. Tier A/B also get earlier enrichment and
-a small ranking-only bonus in three_odds / top_5.
-The bonus never changes confidence, probability, edge, EV, story or
-eligibility, and applies only inside the leg's C-plus penalty tier
-(clean legs still rank before labelled legs), so it cannot rescue a
-gated/labelled leg past a clean one. Live: slips_config
-global.goals_rich has shadow=false and promoted_categories
-[goal_rush], so the goals-rich order ships on Goal Rush. Paired
-counterfactual rows are measurement only for the harm monitor.
-kill_switch=true restores prior ranking.
+Peter correction 24 Dec 2026 07:25 WAT. He gave a specific list of
+goal-rich leagues and asked for it in the slip builder only. Nobody
+asked for leagues to be demoted, moved to a watchlist, or ranked by
+measured goals rates, and no league is demoted here. Before any
+league could ever be demoted, online research on whether it is
+goal-rich and Peter's approval would both be required; this module
+makes no such decision.
 
-League identity is canonical country+competition+seniority. Board
-league strings are bare names, so ambiguous names (Bundesliga =
-Germany/Austria, Premier League, Super League) resolve only with a
-country hint on the leg; without one they get no bonus — never a
-guess. Premier League 2 is non-senior and never bonused on senior
-slips. Austrian Bundesliga is watch tier: no boost.
+Named Tier A: OBOS-ligaen, Eliteserien, Swiss Super League,
+Bundesliga (Germany), MLS, Eerste Divisie, Eredivisie, Danish
+Superliga. Named Tier B: 2. Bundesliga (Germany), A-League,
+Premier League (England). Austrian Bundesliga is the named
+no-boost exception and stays neutral, exactly like every other
+league. Premier League 2 is non-senior under the standing
+youth/reserve rule and gets no boost on senior slips.
+
+Every other league is neutral fill: no measured-rich, measured-ok
+or measured-low class, no exclusion, no watchlist, no ranking
+penalty, no league cap and no quota. Priority changes slip-builder
+ranking only. It never changes confidence, probability, edge, EV,
+story or eligibility, never rescues a gated leg, and never orders
+enrichment or analysis.
+
+League identity is canonical country+competition+seniority. Bare
+ambiguous names (Bundesliga, Premier League) resolve only with a
+country hint; without one they are neutral, never a guess.
+Simulated Reality fixtures are banned outright and are not in the
+registry at all; see market_register.is_simulated_fixture.
 """
 import hashlib
 import json
@@ -32,10 +38,25 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 REGISTRY_PATH = os.path.join(_HERE, "league_goals_registry.json")
 
 WEIGHTS = {"three_odds": {"A": 1.50, "B": 0.75},
-           "top_5": {"A": 1.00, "B": 0.50},
-           "steady_2": {"A": 1.50, "B": 0.75},
-           "value_picks": {"A": 1.00, "B": 0.50},
+           "three_odds_enhanced": {"A": 1.50, "B": 0.75},
            "goal_rush": {"A": 1.50, "B": 0.75}}
+
+# Peter's named list, by registry key. The registry holds exactly
+# these plus the Austrian Bundesliga no-boost exception and
+# Premier League 2 non-senior. A tier stored anywhere else earns
+# nothing: priority and bonus check this set, so a future registry
+# edit cannot quietly promote or demote a league Peter did not name.
+NAMED_TIER_A = frozenset({
+    "Norway|OBOS-ligaen|senior", "Norway|Eliteserien|senior",
+    "Switzerland|Swiss Super League|senior",
+    "Germany|Bundesliga|senior", "USA|Major League Soccer|senior",
+    "Netherlands|Eerste Divisie|senior",
+    "Netherlands|Eredivisie|senior",
+    "Denmark|Danish Superliga|senior"})
+NAMED_TIER_B = frozenset({
+    "Germany|2. Bundesliga|senior",
+    "Australia|A-League Men|senior",
+    "England|Premier League|senior"})
 GLOBAL_MEAN_GOALS = 2.70
 SEASON_WEIGHTS = (0.5, 0.3, 0.2)
 SHRINK_PSEUDO = 150.0  # pseudo-matches toward global mean
@@ -127,22 +148,15 @@ def dynamic_metrics(seasons):
 
 
 def tier_for(metrics):
-    """Dynamic tier from shrunk metrics (refresh-time recomputation).
+    """No tier is ever computed from measured rates.
 
-    Stored registry tiers stay authoritative for the frozen board
-    version; the weekly refresh rewrites them from this function
-    once three season rows exist (Premier League is Tier B in the
-    approved plan at 2.75 and would read watch here until its
-    rolling window is populated — flagged, not silently demoted)."""
-    gpm, o25 = metrics.get("goals_per_match"), metrics.get("over25_pct")
-    if gpm is None or o25 is None:
-        return "watch"
-    if gpm >= 3.00 and o25 >= 58:
-        return "A"
-    if gpm >= 2.80 and o25 >= 54:
-        return "B"
-    return "watch"
-
+    Peter named the goal-rich list himself. A measured goals rate
+    must not promote, demote or watchlist any league, so refresh
+    tooling gets "neutral" for every league it measures. Changing
+    the named list is Peter's decision after online research on
+    whether a league is goal-rich, never a code-side recomputation.
+    """
+    return "neutral"
 
 _GOALS_FAMILIES = {"totals", "btts", "team_totals", "goal_bounds",
                    "result_and_totals"}
@@ -172,50 +186,37 @@ def bonus(category, leg, registry=None, weights=None):
         return 0.0
     if str(leg.get("level") or "").lower() not in ("", "senior"):
         return 0.0
-    if category in ("top_5", "value_picks") and not goals_aligned(leg):
-        return 0.0
-    return float(table.get(entry["tier"], 0.0))
+    if entry["key"] in NAMED_TIER_A:
+        return float(table.get("A", 0.0))
+    if entry["key"] in NAMED_TIER_B:
+        return float(table.get("B", 0.0))
+    return 0.0
 
 
 def priority(leg, registry=None):
-    """(class, label, reason) for three_odds/goal_rush ordering.
+    """(class, label, reason) for slip-builder ordering only.
 
-    0 registry Tier A, 1 Tier B or measured goals-rich league,
-    2 measured-ok league or strong fixture evidence (market band A
-    with book lambda >= 3.0), 3 unmeasured league (no sourced rate:
-    deprioritised fill, never silently treated as goals-rich),
-    4 measured-low league (watch tier or below the goals floor).
-    Probability/EV/confidence are untouched; this only orders."""
+    0 Peter's named Tier A, 1 Peter's named Tier B, 2 neutral
+    (every other league, including Austrian Bundesliga and any
+    league anyone has measured: neutral means no boost and no
+    penalty, never demoted, never watchlisted, never excluded),
+    3 non-senior (Premier League 2; standing youth/reserve rule).
+    Probability, EV, confidence and eligibility are untouched."""
     entry = resolve(leg, registry)
-    if entry is not None and entry.get("seniority") == "senior":
-        if entry["tier"] == "A":
-            return 0, "tier_a", "priority goals-rich league Tier A"
-        if entry["tier"] == "B":
-            return 1, "tier_b", "priority goals-rich league Tier B"
-        return 4, "measured_low", (
-            "measured-low league (watch tier): fill only after "
-            "priority, strong and unmeasured legs")
-    status = str(leg.get("league_status") or "")
-    mean = leg.get("league_mean_total")
-    prior = leg.get("league_over15_prior")
-    if status == "usable" and mean is not None and prior is not None:
-        if mean >= 2.80 and prior >= 0.75:
-            return 1, "measured_rich", "measured goals-rich league"
-        if mean >= 2.60 and prior >= 0.70:
-            return 2, "measured_ok", "measured league above goals floor"
-        return 4, "measured_low", (
-            "measured-low league: fill only after priority, strong "
-            "and unmeasured legs")
-    lam_book = leg.get("lam_book")
-    if leg.get("market_band") == "A" and lam_book is not None \
-            and lam_book >= 3.0:
-        return 2, "strong_fixture", (
-            "unmeasured league but strong fixture evidence "
-            "(Over 2.5 band A, book lambda %.2f)" % lam_book)
-    return 3, "unmeasured", (
-        "unmeasured league (no sourced goals rate): deprioritised "
-        "fill only after priority and strong legs")
-
+    if entry is not None:
+        if entry.get("seniority") != "senior":
+            return 3, "non_senior", (
+                "non-senior competition: no goal-rich boost on "
+                "senior slips")
+        if entry["key"] in NAMED_TIER_A:
+            return 0, "tier_a", (
+                "Peter's named goal-rich league, Tier A")
+        if entry["key"] in NAMED_TIER_B:
+            return 1, "tier_b", (
+                "Peter's named goal-rich league, Tier B")
+    return 2, "neutral", (
+        "neutral league: not on Peter's named goal-rich list, "
+        "so no boost and no penalty")
 
 def annotate(category, leg, registry=None, weights=None):
     """Stamp leg['goals_rich'] audit dict; returns bonus points."""
@@ -245,7 +246,7 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
     percentage points. Deterministic: kickoff, then eventId."""
     def key(v):
         pts = bonus(category, v, registry, weights)
-        if category in ("three_odds", "steady_2"):
+        if category in ("three_odds", "three_odds_enhanced"):
             # Live c_hat is percent (e.g. 92.5); bonus points are
             # percentage points. Fraction-scale c_hat is normalised.
             c = v.get("c_hat") or 0
@@ -253,48 +254,25 @@ def shadow_rank(category, legs, penalty_fn, edge_fn=None,
         else:
             score = (edge_fn(v) if edge_fn else 0) + pts
         pclass = priority(v, registry)[0] if category in (
-            "three_odds", "steady_2", "goal_rush") else 0
+            "three_odds", "three_odds_enhanced", "goal_rush") else 0
         return (penalty_fn(v), pclass, -score, v.get("kickoff_wat") or "",
                 str(v.get("eventId")))
     return sorted(legs, key=key)
 
 
-def apply_league_cap(ranked, n, max_per_league=2, registry=None):
-    """Take n with at most max_per_league per registry league;
-    relax the cap rather than ship short when the pool runs out."""
-    picked, deferred, counts = [], [], {}
-    for v in ranked:
-        if len(picked) >= n:
-            break
-        entry = resolve(v, registry)
-        key = entry["key"] if entry else _norm(v.get("league"))
-        if counts.get(key, 0) >= max_per_league:
-            deferred.append(v)
-            continue
-        counts[key] = counts.get(key, 0) + 1
-        picked.append(v)
-    for v in deferred:  # relax: fill from deferred in rank order
-        if len(picked) >= n:
-            break
-        picked.append(v)
-    return picked
-
-
 def enrichment_order(fixtures, registry=None):
-    """Tier A first, Tier B second, rest after; stable within tier.
-    Order/depth only — every fixture is still enriched/analysed."""
-    rank = {"A": 0, "B": 1, "watch": 2, "non-senior": 3}
+    """Input order, unchanged.
 
-    def key(item):
-        idx, fx = item
-        entry = resolve(fx, registry)
-        return (rank.get(entry["tier"], 2) if entry else 2, idx)
-    return [fx for _i, fx in sorted(enumerate(fixtures), key=key)]
-
+    Peter's goal-rich list is for the slip builder only. It must
+    never order enrichment or analysis, so this returns fixtures
+    exactly as supplied. The function stays only so existing
+    callers keep working without a registry effect."""
+    return list(fixtures)
 
 def rationale_line(category, leg, bonus_applied=False, registry=None):
     entry = resolve(leg, registry)
-    if entry is None:
+    if entry is None or entry["key"] not in (
+            NAMED_TIER_A | NAMED_TIER_B):
         return None
     m = entry["metrics"]
     o15 = ("%.1f%%" % m["over15_pct"]) if m["over15_pct"] else \
@@ -303,7 +281,7 @@ def rationale_line(category, leg, bonus_applied=False, registry=None):
     pts = bonus(category, leg, registry)
     effect = ("bonus +%g ranking pts applied" % pts if bonus_applied
               and pts else "no ranking bonus applied")
-    return ("Goals-rich league: %s (%s) Tier %s, %.2f goals/match, "
+    return ("Peter's named goal-rich league: %s (%s) Tier %s, %.2f goals/match, "
             "Over 2.5 %.1f%%, Over 1.5 %s, sample %s; %s "
             "(ranking only, probability/EV unchanged)."
             % (entry["competition"], entry["country"], entry["tier"],

@@ -988,16 +988,10 @@ def livescore_agreement(livescore, gismo_referee, table_position, form_last5):
 print("Loading events.json ...", flush=True)
 events = json.load(open(os.path.join(WORK, "events.json")))
 print(f"  {len(events)} fixtures", flush=True)
-# F-352 goals-rich Option A: Tier A fixtures enriched first, Tier B
-# second (order/depth under time/quota pressure only — every fixture
-# is still enriched and analysed; inclusion never changes).
-try:
-    import goals_rich as _goals_rich
-    events = _goals_rich.enrichment_order(events)
-    print("  goals-rich enrichment order applied (Tier A first)",
-          flush=True)
-except Exception as _e:  # noqa: BLE001 — ordering must never block enrich
-    print(f"  goals-rich ordering unavailable: {_e}", flush=True)
+# Peter 24 Dec 2026: the named goal-rich list is for the slip
+# builder only. Enrichment and analysis order is unchanged by it:
+# no league is enriched earlier, deeper or later because of the
+# registry, and no league is demoted.
 msport = load_raw_json(os.path.join(WORK, "msport_comparison.json")) or {}
 
 NON_GOAL_WORDS = ("corner", "shots", "fouls", "offsides", "bookings", "card")

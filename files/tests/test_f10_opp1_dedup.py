@@ -602,22 +602,26 @@ class TestReplay(unittest.TestCase):
         self.assertEqual(len({v["eventId"] for v in lottery}),
                          len(lottery))
         # Test-change-reason: Peter, 23 Dec 2026, a named long
-        # slip below half its odds target publishes no code. On
-        # this board Long 100+ refills four senior legs to only
-        # 6.14 odds against a 100 odds target, so it ships empty
-        # with the suppressed record named instead of booking a
-        # misleading three-leg code. Long 50 is likewise below
-        # half. The dedup invariant below is pinned on every
+        # slip below half its odds target publishes no code.
+        # Test-change-reason: 24 Dec 2026 Tier 1 only Three
+        # Odds and no league demotion changed the refill pool
+        # on this replay. Long 50 now refills six senior legs
+        # to 14.08 odds, still below half its 50 odds target,
+        # so it ships empty with the suppressed record named.
+        # Long 100+ holds the identical leg set, so it empties
+        # as a named duplicate of Long 50 and mints no second
+        # code. The dedup invariant below is pinned on every
         # legged slip at full strength.
         long_100 = built["long_100"]
         self.assertEqual(long_100["legs"], [])
-        self.assertEqual(
-            long_100["suppressed_below_half"],
-            {"target_odds": 100.0, "achieved_odds": 6.1364,
-             "legs": 4})
-        self.assertIn("below half", long_100["empty_reason"])
-        self.assertIsNone(long_100.get("duplicate_of"))
+        self.assertEqual(long_100.get("duplicate_of"), "long_50")
+        self.assertIn("identical leg set to long_50",
+                      long_100["empty_reason"])
         self.assertEqual(built["long_50"]["legs"], [])
+        self.assertEqual(
+            built["long_50"]["suppressed_below_half"],
+            {"target_odds": 50.0, "achieved_odds": 14.0842,
+             "legs": 6})
         self.assertIn("below half",
                       built["long_50"]["empty_reason"])
         for name, info in built.items():

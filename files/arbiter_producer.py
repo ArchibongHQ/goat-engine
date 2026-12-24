@@ -76,6 +76,7 @@ import arbiter_card
 import arbiter_judge
 import arbiter_live
 import arbiter_producers
+from market_register import is_simulated_fixture
 
 WAT = timezone(timedelta(hours=1))
 
@@ -728,8 +729,17 @@ def build(run_dir, now=None, future_only=True, checker=None,
     selected.sort(key=lambda r: _kickoff(r) or now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
-        cands = candidates(row)
         event = events.get(str(row["eventId"]), {})
+        if is_simulated_fixture(row) or is_simulated_fixture(event):
+            # Peter: Simulated Reality fixtures are not real and
+            # are banned. Arbiter never chooses a pick for one.
+            skipped.append({
+                "event_id": str(row["eventId"]),
+                "reason": "srl_simulated: Simulated fixture (SRL), "
+                          "excluded from Arbiter by the standing "
+                          "guard"})
+            continue
+        cands = candidates(row)
         raw = _raw_markets(event, cands)
         if not raw:
             skipped.append({

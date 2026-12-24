@@ -343,10 +343,16 @@ def _drop(r, reason_code, reason):
 # the in-scope stage; the hard check after the loop stops the run if one
 # ever survives (e.g. a new naming variant) instead of letting it be analysed.
 def is_srl(r):
-    league = (r.get("league") or "")
+    # Same shapes as market_register.is_simulated_fixture, kept
+    # local because acquire runs as a staged script. Peter
+    # 24 Dec 2026: Simulated Reality fixtures are not real, are
+    # banned, and were never instructed to be added anywhere.
+    league = (r.get("league") or "").lower()
+    country = (r.get("country") or r.get("category_name") or "").lower()
     home = (r.get("home") or "")
     away = (r.get("away") or "")
-    return ("srl" in league.lower()
+    return ("simulated" in league or "simulated" in country
+            or league.strip().endswith(" srl") or " srl " in league
             or home.strip().lower().endswith(" srl")
             or away.strip().lower().endswith(" srl"))
 

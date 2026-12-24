@@ -125,7 +125,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from market_register import is_gg_no  # noqa: E402
+from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -1949,9 +1949,18 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
     exists to hold (slice B, 16 Dec 2026). Returns
     (kept_pairs, gate_drops, gate_record)."""
     require_slip_gate()
+    # Peter: Simulated Reality fixtures are not real and are
+    # banned. A simulated leg is dropped by name at mint time and
+    # can never be booked, whatever reached the slip.
+    srl_drops = [_gate_drop(leg, "srl_simulated", name)
+                 for leg, _sel in pairs
+                 if is_simulated_fixture(leg)]
+    pairs = [(leg, sel) for leg, sel in pairs
+             if not is_simulated_fixture(leg)]
     kept, removed, record = _slip_gate_mod.enforce_post_backfill(
         category, pairs, requested, cfg)
-    drops = [_gate_drop(leg, reason, name) for leg, reason in removed]
+    drops = srl_drops + [_gate_drop(leg, reason, name)
+                         for leg, reason in removed]
     # Overlap trims Defensible alone: enforce_overlap returns
     # Defensible's kept legs, so running it while minting another
     # slip replaced that slip's legs with Defensible's and the
