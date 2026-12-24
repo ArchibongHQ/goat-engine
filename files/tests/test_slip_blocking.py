@@ -134,12 +134,11 @@ def test_family_alt_fields_and_clean_sheet():
     weak = verdict(audit="WEAKLY_SUPPORTED")
     ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=weak)
     assert ok and "clean_sheet_audit_not_supported" not in r
+    assert "audit_weakly_supported" in sb.slip_ranking_labels(
+        leg, CFG, "clean_sheet", verdict=weak)
     bad = verdict(audit="NOT_SUPPORTED")
     ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=bad)
     assert not ok and "audit_not_supported" in r
-    assert ok and r == []
-    assert "audit_weakly_supported" in sb.slip_ranking_labels(
-        leg, CFG, "clean_sheet", verdict=weak)
 
 def test_overlap_counts_alt_and_appearances():
     def board(third):

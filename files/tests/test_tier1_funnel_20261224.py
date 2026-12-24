@@ -149,14 +149,20 @@ class TestTier1PoolFenceNarrowed(unittest.TestCase):
         self.assertGreater(ranked[0]["tier1_penalty_pts"], 0)
         self.assertTrue(any("story_weak_disagreement" in n
                             for n in notes), notes)
-        # The final fence admits it on Tier 1 and still blocks it
-        # on another clean slip.
+        # Test-change-reason: Peter 24 Dec 2026 discard
+        # authorisation and slip simplification: judgement
+        # labels penalty-rank on every clean slip, never fence.
+        # The final fence admits it on Tier 1 and on another
+        # clean slip, labelled.
         self.assertTrue(
             sb.slip_admission(v, None, "three_odds")[0])
         self.assertTrue(
             sb.slip_admission(v, None, "three_odds_enhanced")[0])
-        self.assertFalse(
+        self.assertTrue(
             sb.slip_admission(v, None, "banker_treble")[0])
+        self.assertIn("story_weak_disagreement",
+                      sb.slip_ranking_labels(v, None,
+                                             "banker_treble"))
 
     def test_m1_admitted_to_tier1_with_label(self):
         v = verdict("m1")
@@ -167,8 +173,13 @@ class TestTier1PoolFenceNarrowed(unittest.TestCase):
                          (reasons, notes))
         self.assertIn("m1_hard_trigger", ranked[0]["tier1_labels"])
         self.assertTrue(sb.slip_admission(v, None, "three_odds")[0])
-        self.assertFalse(
+        # Test-change-reason: same discard authorisation as
+        # above; M1 labels and penalty-ranks, never fences.
+        self.assertTrue(
             sb.slip_admission(v, None, "banker_treble")[0])
+        self.assertIn("m1_hard_trigger",
+                      sb.slip_ranking_labels(v, None,
+                                             "banker_treble"))
 
     def test_not_supported_and_thin_still_blocked(self):
         bad = verdict("bad", audit="NOT_SUPPORTED")

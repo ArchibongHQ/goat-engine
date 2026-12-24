@@ -1389,9 +1389,11 @@ def _stamp_corners_labels(leg, verdict=None):
     labels = []
     audit = audit_verdict(leg) or audit_verdict(v)
     if audit == "WEAKLY_SUPPORTED":
-        labels.append("corners_audit_weakly_supported")
+        labels.extend(["corners_audit_weakly_supported",
+                       "audit_weakly_supported"])
     elif audit == "UNVERIFIABLE":
-        labels.append("corners_audit_unverifiable")
+        labels.extend(["corners_audit_unverifiable",
+                       "audit_unverifiable"])
     elif audit is None:
         labels.append("corners_audit_missing")
     if _corners_lambda(v, leg) is None:
@@ -1487,18 +1489,12 @@ def slip_admission(leg, cfg, category, verdict=None):
     if (v.get("thin_data") or leg.get("thin_data")) and not (
             final and category != LOTTERY_CATEGORY):
         reasons.append("thin_data")
-    if category != LOTTERY_CATEGORY and not final \
-            and category not in ROLLOVER_GUARD_CATEGORIES:
-        # Ranking labels on an Arbiter final rank it behind
-        # cleaner legs. They do not fence clean categories.
-        # Tier 1 rollover categories are the same by the 24 Dec
-        # 2026 narrowing: M1 and story-weak labels penalty-rank
-        # inside the Tier 1 pool and print in the notes. The
-        # fences that stay on Tier 1 are NOT_SUPPORTED above,
-        # thin data above, and the rollover band and Over 1.5
-        # definition in the final fence. Other clean categories
-        # keep the speculative fence.
-        reasons.extend(speculative_labels(v, cfg))
+    # Judgement labels penalty-rank everywhere (Peter 24 Dec
+    # 2026 discard authorisation; directive register rules 3
+    # and 4): M1 and story-weak disagreement stamp gate_labels
+    # and ranking penalty through slip_ranking_labels, and
+    # never fence a clean category. Hard fences that stay:
+    # under direction, NOT_SUPPORTED and thin data above.
     if is_corners_leg(leg):
         # Label and penalty-rank weak exact-leg support (C-plus).
         # No corners-only fence: see _stamp_corners_labels for what
@@ -3373,8 +3369,8 @@ def _valid_best_line(line):
 # booking identity (market, market_id, specifier, outcome, odds)
 # or _valid_best_line refuses it. Prose in the family reason is
 # never parsed for a price.
-PRICED_LINE_SLOTS = ("lines", "priced_lines", "evaluated_lines",
-                     "candidates")
+PRICED_LINE_SLOTS = ("lines", "priced_lines", "priced_legs",
+                     "evaluated_lines", "candidates")
 
 
 def _leg_identity_key(leg):
@@ -3656,14 +3652,17 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
         # failing a gate the discounts made near-impossible, and
         # never silently presented as selectable either.
         _in_set = line.get("in_set")
+        if _in_set is not None:
+            leg["in_set"] = bool(_in_set)
         leg["corners_in_set_state"] = (
             "in_set" if _in_set is True else
             "not_in_set" if _in_set is False else "not_recorded")
         leg["corners_priced_line"] = source_kind in ("priced_line", "priced_leg")
         if _in_set is False:
             _gate = leg.setdefault("gate_labels", [])
-            if "corners_priced_not_in_set" not in _gate:
-                _gate.append("corners_priced_not_in_set")
+            for _lbl in ("corners_priced_not_in_set", "not_in_set"):
+                if _lbl not in _gate:
+                    _gate.append(_lbl)
                 _base = _num(leg.get("ranking_penalty_pts"))
                 if _base is not None:
                     leg["ranking_penalty_pts"] = _base + 25.0
@@ -3910,6 +3909,7 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 and v.get("eventId") in eligible_ids:
             by_id[v["eventId"]] = v
     candidates = []
+    _seen_options = {"best_line": 0, "priced_leg": 0}
     for eid, v in by_id.items():
         options = []
         if family and in_family(v, family, cfg) \
@@ -3947,6 +3947,8 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 # the stale claimed best_line edge (14 Dec:
                 # claimed 16.6 vs shrunk 7.5 on the Chrobry
                 # halves line). _family_rank_key reads the leg.
+                _seen_options["best_line" if is_best
+                              else "priced_leg"] += 1
                 options.append(leg)
         # Exact-identity dedupe, best ranked copy kept. A priced
         # line identical to the final selection is one leg.
@@ -3998,6 +4000,11 @@ def _family_candidates(cat, eligible, verdicts, cfg):
         # Corners lane count name, same number, one truth.
         "priced_line_candidates": sum(
             1 for c in candidates if _kind(c) == "priced"),
+        "priced_leg_candidates": sum(
+            1 for c in candidates if _kind(c) == "priced"),
+        "best_line_options": _seen_options["best_line"],
+        "priced_leg_options": _seen_options["priced_leg"],
+        "admitted_pool": len(candidates),
         "final_selection_candidates": sum(
             1 for c in candidates if _kind(c) == "final"),
         "senior_eligible_fixtures": len(eligible_ids)}
