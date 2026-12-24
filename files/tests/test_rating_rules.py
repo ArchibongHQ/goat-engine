@@ -70,6 +70,17 @@ EXPECTED_LIVE_HITS = {
                         # probability. Pinning them here keeps the
                         # tripwire covering the moved code instead
                         # of silently dropping four known sites.
+    "selector_arbitration.py": [],
+    "selector_grid.py": [],
+    "selector_leg_identity.py": [],
+    "selector_market_mapping.py": [],
+    "selector_maths.py": [],
+    "selector_rates.py": [],
+    "selector_routing.py": [],
+                        # Test-change-reason: added 24 Dec 2026.
+                        # The extracted selector modules are pinned
+                        # empty so a future extraction cannot
+                        # silently drop tripwire coverage.
     "goat_scoring.py": [],
     "goat_merge.py": [],
     "ne2_packet_adapter.py": [],
