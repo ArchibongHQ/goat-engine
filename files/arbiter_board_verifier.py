@@ -97,6 +97,59 @@ _LEGACY_SCORE_KEYS = ("verdict_data_score", "data_score")
 FAMILY_ALT_CATEGORIES = frozenset({
     "goal_rush", "corners_10", "corners_rush_10",
     "halves_10", "clean_sheet"})
+# Claim fields the shared Lottery admission definition reads.
+# The board row is the final record for the same leg identity,
+# so a claim field the row carries always wins over the leg
+# copy. The leg supplies only a claim field the row does not
+# carry, for example a missing implied probability, plus the
+# booking safety label itself and the booked odds. A forged
+# good leg beside a contradicting row therefore fails the
+# fence on the row numbers, never passes on its own numbers.
+_ROW_CLAIM_KEYS = (
+    "market", "specifier", "outcome", "confidence", "c_hat",
+    "confidence_calibrated", "implied_prob", "lb_ev",
+    "lb_basis", "lb_chance", "p_push", "p_push_pct", "p_draw",
+    "evidence_verdict", "engine_selfcheck", "goal_verifier",
+    "gate_labels")
+
+
+def _lottery_admission_record(row, leg):
+    """One record for the shared Lottery admission fence.
+
+    Row claim fields win wherever the row carries them. Leg
+    fields stand only where the row carries nothing, and the
+    booking safety label and booked odds always come from
+    the leg being booked. Thin data and the blocking audit
+    flags fail closed from either record, so neither copy
+    can clear a block the other record carries.
+    """
+    merged = dict(leg)
+    if any(row.get(key) not in (None, "", [], {})
+           for key in ("confidence", "c_hat")):
+        # Confidence and its calibrated twin are one claim.
+        # A row carrying only one of them must not leave the
+        # leg copy of the other standing beside it.
+        for key in ("confidence", "c_hat",
+                    "confidence_calibrated"):
+            merged.pop(key, None)
+    for key in _ROW_CLAIM_KEYS:
+        value = row.get(key)
+        if value not in (None, "", [], {}):
+            merged[key] = value
+    for key in ("edge_suppressed", "evidence_audit_stale",
+                "audit_stale"):
+        if row.get(key) or leg.get(key):
+            merged[key] = True
+    if row.get("thin_data") or leg.get("thin_data"):
+        merged["thin_data"] = True
+    elif row.get("thin_data") is False \
+            or leg.get("thin_data") is False:
+        merged["thin_data"] = False
+    for key in ("speculative_labels",
+                "lottery_booking_safety_only", "odds"):
+        if key in leg:
+            merged[key] = leg[key]
+    return merged
 
 
 def _rows(data, key="verdicts"):
@@ -489,48 +542,62 @@ def verify_board(rows, arbiter_record=None, slips=None,
         # ineligible leg, or the same label on a clean slip,
         # still fails.
         labels = leg.get("speculative_labels") or []
-        lottery_label = (
+        labelled_lottery = (
             name == "lottery_ticket"
-            and row.get("verdict") == "SELECTION"
-            and not row.get("thin_data")
             and ("booking_safety_only" in labels
                  or leg.get("lottery_booking_safety_only")
                  is True))
-        # The label alone never carries a leg. When the
-        # booking safety allowance is relied on, because the
-        # row is not stamped eligible, the leg must also pass
-        # the one shared admission definition for the Lottery
-        # ticket, judged on the row fields merged with the
-        # leg fields, leg fields winning. Missing implied
-        # probability or a missing lower bound fails closed
-        # inside that definition. A labelled leg that fails
-        # it withholds the board until the builder removes
-        # the leg and the ticket ships short.
-        lottery_safety = lottery_label
+        lottery_label = (
+            labelled_lottery
+            and row.get("verdict") == "SELECTION"
+            and not row.get("thin_data"))
+        # The label alone never carries a leg. Every labelled
+        # Lottery leg is judged against the one shared
+        # admission definition for the Lottery ticket,
+        # whatever the eligibility stamp says, because this
+        # verifier is the fence before booking and no lawful
+        # labelled leg breaks the ticket sanity fence. The
+        # fence reads the row claim fields wherever the row
+        # carries them, with the leg supplying only fields
+        # the row does not carry. Missing implied probability
+        # or a missing lower bound fails closed inside that
+        # definition. A labelled leg that fails it withholds
+        # the board until the builder removes the leg and
+        # the ticket ships short.
+        lottery_safety = False
+        admission_failed = False
         safety_reasons = []
-        if lottery_label and row.get("slip_eligible") is not True:
-            merged = dict(row)
-            merged.update(leg)
-            lottery_safety = leg_parity.slip_admission_ok(
+        if labelled_lottery:
+            merged = _lottery_admission_record(row, leg)
+            admission_ok = leg_parity.slip_admission_ok(
                 "lottery_ticket", merged)
-            if not lottery_safety:
+            lottery_safety = lottery_label and admission_ok
+            admission_failed = not admission_ok
+            if admission_failed:
                 safety_reasons = leg_parity.admission_reasons(
                     "lottery_ticket", merged)
-        if (row.get("verdict") != "SELECTION"
-                or row.get("slip_eligible") is not True) \
-                and not lottery_safety:
-            fail("booked_leg_not_eligible",
-                 "Slip %s books %s against %s, which is not a "
-                 "stamped eligible selection and carries no "
-                 "lawful labelled Lottery booking safety "
-                 "stamp%s."
-                 % (name, row.get("home"), row.get("away"),
-                    (". The labelled leg also fails the shared "
-                     "Lottery admission fence: %s. Remove the "
-                     "leg in the builder and ship the ticket "
-                     "short, never book it under the label."
-                     % ", ".join(safety_reasons))
-                    if safety_reasons else ""))
+        if ((row.get("verdict") != "SELECTION"
+                or row.get("slip_eligible") is not True)
+                and not lottery_safety) or admission_failed:
+            if admission_failed:
+                detail = (
+                    "Slip %s books %s against %s under a "
+                    "labelled Lottery booking safety stamp, "
+                    "and the leg fails the shared Lottery "
+                    "admission fence: %s. Remove the leg in "
+                    "the builder and ship the ticket short, "
+                    "never book it under the label."
+                    % (name, row.get("home"), row.get("away"),
+                       ", ".join(safety_reasons)
+                       or "unrecorded admission failure"))
+            else:
+                detail = (
+                    "Slip %s books %s against %s, which is "
+                    "not a stamped eligible selection and "
+                    "carries no lawful labelled Lottery "
+                    "booking safety stamp."
+                    % (name, row.get("home"), row.get("away")))
+            fail("booked_leg_not_eligible", detail)
         # Odds equality binds the same leg identity only. A
         # category alternative leg, for example a three odds
         # Over 1.5 leg or a halves family best line beside a
@@ -576,10 +643,15 @@ def verify_board(rows, arbiter_record=None, slips=None,
                 and not isinstance(leg.get("odds"), bool)
                 and abs(float(stamped_odds)
                         - float(leg["odds"])) <= 1e-9)
+            # The family source stamp must name a family. An
+            # empty name after the colon proves nothing.
+            sourced_from = str(leg.get("sourced_from") or "")
+            family_source = (
+                sourced_from.startswith("family_best_line:")
+                and bool(sourced_from.split(":", 1)[1].strip()))
             alt_proof = (
                 name in FAMILY_ALT_CATEGORIES
-                and str(leg.get("sourced_from") or "").startswith(
-                    "family_best_line:")
+                and family_source
                 and odds_match
                 and leg.get("is_alt") is True
                 and bool(leg.get("alt_reason"))
@@ -607,11 +679,13 @@ def verify_board(rows, arbiter_record=None, slips=None,
                 == "total=1.5"
                 and str(leg.get("outcome") or "") == "Over 1.5")
             confidence = leg.get("confidence")
+            # Confidence must sit above zero and at most one
+            # hundred. Exactly zero is no claim at all.
             has_claim = (
                 isinstance(confidence, (int, float))
                 and not isinstance(confidence, bool)
                 and math.isfinite(float(confidence))
-                and 0.0 <= float(confidence) <= 100.0)
+                and 0.0 < float(confidence) <= 100.0)
             if not ((alt_proof or tier1_proof) and has_claim):
                 fail("booked_leg_alt_proof_missing",
                      "Slip %s books %s %s at odds %s for %s "

@@ -326,6 +326,10 @@ class BookedLegIdentity(unittest.TestCase):
         result = verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
         self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("coherence_quarantine", detail)
+        self.assertNotIn("..", detail)
 
     def test_lottery_safety_confidence_below_fifty_fails(self):
         rows = [row(slip_eligible=False, confidence=49.9)]
@@ -366,6 +370,125 @@ class BookedLegIdentity(unittest.TestCase):
         result = verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
         self.assertIn("booked_leg_not_eligible", codes(result))
+
+    def forged_result(self, row_over, leg_over):
+        # One same identity labelled Lottery leg carrying good
+        # claim fields beside a board row carrying the true
+        # claim fields. The row fields must win, so the leg
+        # cannot overwrite a contradicting row into a pass.
+        rows = [row(slip_eligible=False, **row_over)]
+        safety = self.safety_leg(rows[0], **leg_over)
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [safety]}}}
+        return verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+
+    def test_lottery_forged_leg_coherence_gap_fails(self):
+        result = self.forged_result(
+            {"confidence": 96.5, "implied_prob": 64.66,
+             "lb_ev": -0.10},
+            {"confidence": 70.0, "implied_prob": 65.0})
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("coherence_quarantine", detail)
+        self.assertNotIn("..", detail)
+
+    def test_lottery_forged_leg_confidence_below_fifty_fails(self):
+        result = self.forged_result(
+            {"confidence": 49.9, "implied_prob": 50.0,
+             "lb_ev": -0.10},
+            {"confidence": 70.0, "implied_prob": 65.0})
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("lottery_confidence_below_50", detail)
+
+    def test_lottery_forged_leg_lower_bound_fails(self):
+        result = self.forged_result(
+            {"confidence": 70.0, "implied_prob": 65.0,
+             "lb_ev": -0.50},
+            {"lb_ev": -0.10})
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("lottery_lb_ev_below_floor", detail)
+
+    def test_lottery_forged_leg_edge_suppression_cleared_fails(self):
+        result = self.forged_result(
+            {"confidence": 70.0, "implied_prob": 65.0,
+             "lb_ev": -0.10, "edge_suppressed": True},
+            {"edge_suppressed": False})
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("edge_suppressed", detail)
+
+    def test_lottery_forged_leg_evidence_cleared_fails(self):
+        result = self.forged_result(
+            {"confidence": 70.0, "implied_prob": 65.0,
+             "lb_ev": -0.10,
+             "evidence_verdict": "NOT_SUPPORTED"},
+            {"evidence_verdict": "SUPPORTED"})
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("audit_not_supported", detail)
+
+    def test_lottery_row_missing_implied_leg_supplies_passes(self):
+        # The lawful supply case: the row carries no implied
+        # probability, so the leg supplies that one field and
+        # the labelled leg passes the admission fence.
+        rows = [row(slip_eligible=False, confidence=70.0,
+                    lb_ev=-0.10)]
+        self.assertNotIn("implied_prob", rows[0])
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [self.safety_leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("booked_leg_not_eligible",
+                         codes(result))
+
+    def test_eligible_labelled_lottery_leg_failing_admission_fails(self):
+        # An eligible stamp never exempts a labelled leg from
+        # the admission fence. Odds of 1.02 sit outside the
+        # Lottery band of 1.10 to 2.50, so the board withholds
+        # until the builder removes the leg.
+        rows = [row(slip_eligible=True, odds=1.02,
+                    confidence=70.0, implied_prob=65.0,
+                    lb_ev=-0.10)]
+        slips = {"categories": {
+            "lottery_ticket": {"legs": [self.safety_leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_not_eligible", codes(result))
+        detail = [f["detail"] for f in result["failures"]
+                  if f["code"] == "booked_leg_not_eligible"][0]
+        self.assertIn("lottery_odds_out_of_band", detail)
+        self.assertNotIn("..", detail)
+
+    def test_alternative_leg_empty_family_name_fails(self):
+        for sourced_from in ("family_best_line:",
+                             "family_best_line:   "):
+            rows = [row()]
+            forged = self.alt_leg(rows[0])
+            forged["sourced_from"] = sourced_from
+            slips = {"categories": {
+                "halves_10": {"legs": [forged]}}}
+            result = verifier.verify_board(
+                rows, arbiter_record=record(rows), slips=slips)
+            self.assertIn("booked_leg_alt_proof_missing",
+                          codes(result), sourced_from)
+
+    def test_alternative_leg_zero_confidence_fails(self):
+        rows = [row()]
+        forged = self.alt_leg(rows[0])
+        forged["confidence"] = 0.0
+        slips = {"categories": {"halves_10": {"legs": [forged]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertIn("booked_leg_alt_proof_missing",
+                      codes(result))
 
 
 class RepetitionScope(unittest.TestCase):
