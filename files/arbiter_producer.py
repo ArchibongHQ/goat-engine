@@ -544,6 +544,18 @@ def _source_envelope(run_dir, early=False):
     or the GOAT card would be built from the Arbiter final and the
     two engine cards would collapse into one. A promoted board
     with no kept source fails closed by name.
+
+    Promotion is proven by the top-level arbiter_promoted flag
+    this producer stamps in the same atomic write as the finals,
+    or by an Arbiter stamp on a row that is not an early
+    carryover row. merge_main appends the early pass verdicts
+    as-is with early_pass_done set, so early Arbiter stamps ride
+    into an unpromoted main envelope (24 Dec 2026: two stamped
+    early rows, no flag, no main sidecars, and this check stopped
+    the pipeline). Those stamps prove early promotion only, never
+    main promotion. Verifier labels and partial sidecars from a
+    faulted attempt prove nothing either: sidecars are written
+    before promotion, so the canonical envelope alone decides.
     """
     names = run_names(early)
     with open(os.path.join(run_dir, names["verdicts"]),
@@ -553,7 +565,8 @@ def _source_envelope(run_dir, early=False):
     promoted = bool(
         isinstance(canonical, dict)
         and canonical.get("arbiter_promoted")) or any(
-            isinstance(row.get("arbiter"), dict) for row in rows)
+            isinstance(row.get("arbiter"), dict)
+            and not row.get("early_pass_done") for row in rows)
     if not promoted:
         return canonical, False
     pre_path = os.path.join(run_dir, names["pre"])

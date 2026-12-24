@@ -4,7 +4,9 @@ bodies, and early empty slips carried no named empty reason, so the
 early checklist final gate failed slip-build on honest empty slips.
 """
 import ast
+import glob
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -72,6 +74,47 @@ class ManifestEntrypoints(unittest.TestCase):
                      "backup_to_r2.py", "backup_worker.js",
                      "backup_to_dropbox.py"):
             self.assertIn(name, names)
+
+    def test_stage_chain_and_every_staged_file_are_in_manifest(self):
+        # 24 Dec 2026, about 01:02 Nigerian time: Phase A staging
+        # failed closed because v2_blend_live.py, v2_verifier.py
+        # and v2_front_desk.py sat in the repo and in the staging
+        # list, but outside this manifest, so the live sync never
+        # carried them and the staging step had no live copy to
+        # stage. The three files were copied live by hand as a
+        # bridge. The same scan found four more staged files and
+        # the staging entrypoint itself outside the manifest, and
+        # the live staging entrypoint was stale against the repo.
+        # Derive the required set from the staging list in code,
+        # not from imports, because a staged support file may
+        # have no importer at all and still be required in every
+        # run folder. A renamed staged file fails the existence
+        # check, and a duplicate manifest entry fails the count
+        # check, so neither can reopen the omission quietly.
+        with open(os.path.join(FILES, "stage_run_chain.py"),
+                  encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        staged = None
+        for node in tree.body:
+            if (isinstance(node, ast.Assign)
+                    and getattr(node.targets[0], "id", "")
+                    == "STAGE_FILES"):
+                staged = [elt.value for elt in node.value.elts]
+        self.assertIsNotNone(staged)
+        for name in ("v2_blend_live.py", "v2_verifier.py",
+                     "v2_front_desk.py"):
+            self.assertIn(name, staged)
+        self.assertEqual(len(staged), len(set(staged)))
+        for name in staged:
+            self.assertTrue(
+                os.path.isfile(os.path.join(FILES, name)), name)
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        listed = manifest["modules"] + manifest["import_closure"]
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(sorted(set(staged) - set(listed)), [])
+        self.assertIn("stage_run_chain.py", manifest["modules"])
 
     def test_closing_sweep_state_standalone_manifest_copy_runs(self):
         # The closing cron executes closing_sweep_state.py from a
@@ -248,6 +291,107 @@ class ManifestEntrypoints(unittest.TestCase):
         names = set(manifest["modules"]) | set(manifest["import_closure"])
         self.assertEqual(sorted(required - names), [])
 
+
+
+class CanonicalExecutingTree(unittest.TestCase):
+    """24 Dec 2026 suite tree divergence: the green repo suite proved
+    the 290 file manifest, while acquire, merge, enrichment, the
+    story selector and the odds refresh that built the board were
+    older live copies outside the manifest. The executed set is
+    derived here from the manifest modules, the staging list, the
+    board cron bodies and the analysis entrypoints, following local
+    imports and named .py strings, so a newly executed file fails
+    this test until the manifest carries it. A renamed file fails
+    the existence check on its manifest entry. A generated run
+    folder output is never an entrypoint, so it is never required.
+    """
+
+    ANALYSIS = ("acquire.py", "merge_main.py", "enrich_v2.py",
+                "story_selector.py", "refresh_selection_odds.py",
+                "stage_run_chain.py")
+
+    def test_every_executed_pipeline_file_is_in_manifest(self):
+        top = {name for name in os.listdir(FILES)
+               if name.endswith(".py")
+               and os.path.isfile(os.path.join(FILES, name))}
+        by_module = {name[:-3]: name for name in top}
+        with open(os.path.join(FILES, "gate_modules_manifest.json"),
+                  encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        listed = manifest["modules"] + manifest["import_closure"]
+        self.assertEqual(len(listed), len(set(listed)),
+                         "duplicate manifest entry")
+        for name in listed:
+            self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
+                            "manifest entry missing from repo: " + name)
+        for name in self.ANALYSIS:
+            self.assertIn(name, manifest["modules"])
+        with open(os.path.join(FILES, "stage_run_chain.py"),
+                  encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        staged = set()
+        for node in tree.body:
+            if (isinstance(node, ast.Assign)
+                    and getattr(node.targets[0], "id", "")
+                    == "STAGE_FILES"):
+                staged = {elt.value for elt in node.value.elts}
+        cron_named = set()
+        for pattern in ("daily-oracle-pipeline*",
+                        "daily-oracle-early-pass*",
+                        "daily-oracle-prep*",
+                        "daily-oracle-midday-refresh*"):
+            for path in glob.glob(os.path.join(
+                    REPO, "crons", "daily", pattern)):
+                with open(path, encoding="utf-8") as fh:
+                    cron_named.update(
+                        name for name in re.findall(
+                            r"([A-Za-z0-9_]+\.py)", fh.read())
+                        if name in top)
+        entry = {name for name in
+                 set(listed) | staged | cron_named | set(self.ANALYSIS)
+                 if name in top}
+
+        def local_refs(name):
+            with open(os.path.join(FILES, name),
+                      encoding="utf-8", errors="replace") as fh:
+                try:
+                    parsed = ast.parse(fh.read())
+                except SyntaxError:
+                    return set()
+            found = set()
+            for node in ast.walk(parsed):
+                if isinstance(node, ast.Import):
+                    found.update(alias.name.split(".")[0]
+                                 for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    found.add(node.module.split(".")[0])
+                elif (isinstance(node, ast.Constant)
+                        and isinstance(node.value, str)
+                        and re.fullmatch(r"[A-Za-z0-9_./-]+\.py",
+                                         node.value)):
+                    found.add(os.path.basename(node.value)[:-3])
+            return {by_module[mod] for mod in found if mod in by_module}
+
+        executed = set(entry)
+        queue = list(entry)
+        while queue:
+            for nxt in local_refs(queue.pop()):
+                if nxt not in executed:
+                    executed.add(nxt)
+                    queue.append(nxt)
+        self.assertEqual(sorted(executed - set(listed)), [])
+
+    def test_acquire_work_comes_from_run_dir_not_hand_edited_date(self):
+        # The 24 Dec run folder copy was the stale live acquire with
+        # the fixed date edited by hand. The canonical file derives
+        # its folder from GOAT_RUN_DIR, then from the dated folder
+        # it was staged into.
+        for name in ("acquire.py", "early_acquire_stats.py"):
+            with open(os.path.join(FILES, name), encoding="utf-8") as fh:
+                source = fh.read()
+            self.assertIn('os.environ.get("GOAT_RUN_DIR")', source, name)
+            self.assertNotIn(
+                'WORK = "/home/hatch/workspace/daily-runs/', source, name)
 
 class SyncLiveFromRepo(unittest.TestCase):
     def test_sync_backs_up_drift_then_records_release(self):

@@ -23,7 +23,14 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 import requests
 
-WORK = "/home/hatch/workspace/daily-runs/2026-12-06"
+# The run folder is the date. GOAT_RUN_DIR wins, then the folder this
+# script was staged into when its name starts with a date, then the
+# old fixed folder only as a last resort for a bare checkout. A
+# hand edited date in a run folder copy is never the mechanism.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+WORK = (os.environ.get("GOAT_RUN_DIR")
+        or (_HERE if re.match(r"\d{4}-\d{2}-\d{2}", os.path.basename(_HERE))
+            else "/home/hatch/workspace/daily-runs/2026-12-06"))
 RAW = os.path.join(WORK, "raw")
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"}
 PACE = 0.15

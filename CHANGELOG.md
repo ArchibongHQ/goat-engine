@@ -8,6 +8,28 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Canonical executing tree fix, 24 Dec 2026, branch
+  fix/canonical-manifest-closure-20261224 stacked on the manifest
+  closure branch. The manifest grows from 298 to 363 entries and
+  now carries the analysis entrypoints and every executed file
+  reachable from the manifest modules, the staging list and the
+  board cron bodies, because the board had been built by older
+  live copies outside the manifest while the green suite proved
+  only the manifest set. A regression test derives the executed
+  set from code and cron bodies. The Arbiter promotion fix that
+  existed only in the live tree is ported here with its tests, so
+  no live only fix remains. Acquire and the early stats acquire
+  derive their run folder from GOAT_RUN_DIR or the dated folder
+  they were staged into, ending the hand edited date in run
+  folder copies.
+- Manifest closure fix, 24 Dec 2026, branch
+  fix/v2-manifest-closure-20261224 in worktree
+  ~/workspace/scratch/v2-manifest-closure-20261224. The gate
+  manifest now carries the staging entrypoint and every file it
+  stages, including v2_blend_live.py, v2_verifier.py and
+  v2_front_desk.py, whose absence from the manifest made Phase A
+  staging fail closed at about 01:02 Nigerian time. A regression
+  test derives the required set from the staging list in code.
 - Arbiter slip set, booking guard and Karpathy audit layer built in
   shadow with seeded tests. No live booking change.
 - Arbiter shadow seam wires bucket, cards, core, presentation,

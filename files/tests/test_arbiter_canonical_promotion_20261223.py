@@ -62,9 +62,11 @@ def oracle_no_pick():
 
 class CanonicalPromotionTest(unittest.TestCase):
     def run_main(self, tmp):
+        def oracle_many(fixtures, now_ts=None):
+            return [oracle_no_pick()[0] for _ in fixtures]
         with mock.patch.object(
                 arbiter_producers.oracle_adapter, "run_oracle_many",
-                return_value=oracle_no_pick()), mock.patch.object(
+                side_effect=oracle_many), mock.patch.object(
                 producer.arbiter_judge, "default_judge_checker",
                 return_value=None):
             return producer.main(["--run-dir", tmp])
@@ -101,6 +103,83 @@ class CanonicalPromotionTest(unittest.TestCase):
             self.assertEqual(again["verdicts"][0]["outcome"], "Over 1.5")
             self.assertEqual(
                 again["verdicts"][0]["arbiter"]["mode"], "live")
+
+    def test_early_carryover_stamps_are_not_main_promotion(self):
+        # 24 Dec 2026 main board: merge_main appends the early
+        # pass verdicts as-is, so two rows carried early Arbiter
+        # stamps and early_pass_done into a main envelope with no
+        # arbiter_promoted flag and no main sidecars. The producer
+        # read any stamped row as main finals, demanded a kept
+        # pre-Arbiter source that never existed, and stopped the
+        # pipeline. Early stamps prove early promotion only. The
+        # main producer must run from this envelope, keep it
+        # honestly as the pre-Arbiter source, promote, and rerun
+        # idempotently from the kept source. A partial sidecar
+        # from an earlier faulted attempt changes none of that.
+        early = selection_row()
+        early["eventId"] = "sr:2"
+        early["early_pass_done"] = True
+        early["arbiter"] = {
+            "mode": "live", "chosen_engine": "goat",
+            "final_pick": {"source": "arbiter_final",
+                           "market": "Over/Under",
+                           "outcome": "Over 1.5"}}
+        early["arbiter_agreement"] = False
+        envelope = {"date": "2026-12-24", "run": "main",
+                    "verdicts": [selection_row(), early]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump(envelope, fh)
+            with open(os.path.join(
+                    tmp, "arbiter_record.json"), "w") as fh:
+                json.dump({"partial": True}, fh)
+            self.assertEqual(self.run_main(tmp), 0)
+            with open(os.path.join(tmp, "verdicts.json")) as fh:
+                canonical = json.load(fh)
+            self.assertTrue(canonical["arbiter_promoted"])
+            with open(os.path.join(
+                    tmp, "verdicts_pre_arbiter.json")) as fh:
+                pre = json.load(fh)
+            self.assertNotIn("arbiter_promoted", pre)
+            self.assertEqual(len(pre["verdicts"]), 2)
+            self.assertTrue(
+                pre["verdicts"][1]["early_pass_done"])
+            self.assertEqual(self.run_main(tmp), 0)
+            with open(os.path.join(tmp, "verdicts.json")) as fh:
+                again = json.load(fh)
+            self.assertTrue(again["arbiter_promoted"])
+
+    def test_truly_promoted_missing_source_fails_closed(self):
+        # A promoted envelope with no kept source still fails
+        # closed by name, whether promotion is proven by the
+        # top-level flag or by a stamped row that is not an
+        # early carryover row.
+        stamped = selection_row()
+        stamped["arbiter"] = {"mode": "live",
+                              "chosen_engine": "goat"}
+        for envelope in (
+                {"arbiter_promoted": True, "verdicts": [stamped]},
+                {"verdicts": [stamped]}):
+            with tempfile.TemporaryDirectory() as tmp:
+                with open(os.path.join(
+                        tmp, "verdicts.json"), "w") as fh:
+                    json.dump(envelope, fh)
+                with self.assertRaises(ValueError):
+                    producer._source_envelope(tmp)
+
+    def test_verifier_labelled_rows_are_not_finals(self):
+        # Verifier labels judge the GOAT board. They never make
+        # a row an Arbiter final.
+        row = selection_row()
+        row["verifier_label"] = "VERIFIER_FLAG"
+        row["goal_verifier"] = {"action": "KEEP_LABELLED"}
+        envelope = {"date": "2026-12-24", "verdicts": [row]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump(envelope, fh)
+            source, kept = producer._source_envelope(tmp)
+            self.assertEqual(source, envelope)
+            self.assertFalse(kept)
 
     def test_different_leg_drops_stale_gate_labels(self):
         row = selection_row()
