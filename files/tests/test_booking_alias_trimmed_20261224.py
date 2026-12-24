@@ -67,18 +67,56 @@ class AliasCanonicalisation(unittest.TestCase):
 
 
 class ThreeOddsDefinition(unittest.TestCase):
-    def test_oracle_bridge_leg_belongs_unmarked_leg_does_not(self):
+    def test_tier1_over15_only_bridge_stamp_is_not_authority(self):
+        # Test-change-reason: 24 Dec 2026 directive audit found
+        # no Peter approval for the Oracle odds3 any-market
+        # bridge; Three Odds is Tier 1 Over 1.5 only, so a
+        # bridge-stamped any-market leg fails exactly like an
+        # unmarked one and only Tier 1 Over 1.5 belongs.
         bridge = {"eventId": "e1", "market": "Double Chance",
                   "specifier": "", "outcome": "Draw or Away",
                   "sourced_from": "oracle_odds3_bridge"}
-        unmarked = dict(bridge)
-        unmarked.pop("sourced_from")
-        self.assertTrue(slip_gate.leg_definition_ok(
-            "three_odds", bridge, CFG))
-        self.assertTrue(slip_gate.leg_definition_ok(
-            "three_odds_enhanced", bridge, CFG))
+        tier1 = {"eventId": "e2", "market": "Over/Under",
+                 "specifier": "total=1.5", "outcome": "Over 1.5"}
         self.assertFalse(slip_gate.leg_definition_ok(
-            "three_odds", unmarked, CFG))
+            "three_odds", bridge, CFG))
+        self.assertFalse(slip_gate.leg_definition_ok(
+            "three_odds_enhanced", bridge, CFG))
+        self.assertTrue(slip_gate.leg_definition_ok(
+            "three_odds", tier1, CFG))
+
+    def test_both_halves_under_no_allowed_yes_banned(self):
+        # Peter correction 07:08 Nigerian time 24 Dec 2026:
+        # Both Halves Under 1.5 No is allowed, Yes is banned.
+        import arbiter_card
+        import validate_board
+        leg = {"market": "Both Halves Under X.5",
+               "specifier": "total=1.5", "outcome": "No"}
+        self.assertFalse(arbiter_card.is_banned_leg(leg))
+        self.assertFalse(validate_board.is_under(leg))
+        leg["outcome"] = "Yes"
+        self.assertTrue(arbiter_card.is_banned_leg(leg))
+        self.assertTrue(validate_board.is_under(leg))
+
+
+class NoLeagueCap(unittest.TestCase):
+    def test_three_same_league_legs_allowed_no_cap(self):
+        # Peter correction 07:10 Nigerian time 24 Dec 2026:
+        # no maximum two legs per league was ever directed.
+        import slip_builder
+        self.assertNotIn("max_per_league",
+                         CFG.get("goals_rich") or {})
+        ranked = [{"eventId": "e%d" % i, "league": "Same League",
+                   "home": "H%d" % i, "away": "A%d" % i,
+                   "market": "Over/Under", "outcome": "Over 1.5",
+                   "odds": 1.40, "confidence": 80.0 - i,
+                   "c_hat": 80.0 - i, "lb_ev": 0.01}
+                  for i in range(3)]
+        notes = []
+        shipped = slip_builder._goals_rich_shadow(
+            "goal_rush", ranked, CFG, notes,
+            lambda rows: list(rows[:3]))
+        self.assertEqual(len(shipped), 3)
 
 
 class PostBookingTrimmed(unittest.TestCase):

@@ -912,7 +912,6 @@
   "goals_rich": {
    "enabled": true,
    "kill_switch": false,
-   "max_per_league": 2,
    "note": "17 Dec 2026: goals-rich priority on Goal Rush only (goals markets, 8 legs). Registry measured from settled history sample>=100. Kill switch restores prior ranking.",
    "promoted_categories": [
     "goal_rush"

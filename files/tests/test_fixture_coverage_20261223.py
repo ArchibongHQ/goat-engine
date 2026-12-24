@@ -80,25 +80,21 @@ class FixtureCoverageTest(unittest.TestCase):
             cov["covered"] + len(cov["uncovered"]),
             cov["selected"])
 
-    def test_three_odds_oracle_fallback_fills_band(self):
-        # No events inventory, so the Tier 1 Over 1.5 pool
-        # cannot source a price and 3 odds shipped empty
-        # every day. Oracle odds3 searches value qualified
-        # legs of any market for the band; the bridge does
-        # the same over clean admitted selected legs, same
-        # band, same joint floor, never padded.
+    def test_three_odds_tier1_only_no_any_market_bridge(self):
+        # Test-change-reason: 24 Dec 2026 directive audit found
+        # no Peter approval for the Oracle odds3 any-market
+        # bridge. Three Odds and Enhanced are Tier 1 Over 1.5
+        # only, so with no events inventory to source Tier 1
+        # prices both ship empty with the reason named, never
+        # filled from clean legs of other markets.
         vs = [leg(i, conf=82.0 - i, odds=1.50) for i in range(8)]
         built = build(vs)
-        legs = built["three_odds"]["legs"]
-        self.assertTrue(legs, built["three_odds"])
-        prod = 1.0
-        for item in legs:
-            prod *= item["odds"]
-        self.assertGreaterEqual(prod, 3.0)
-        self.assertLess(prod, 4.0)
-        self.assertTrue(any("Oracle" in n for n in
-                            built["three_odds"]["notes"]))
-        self.assertTrue(built["three_odds_enhanced"]["legs"])
+        self.assertEqual(built["three_odds"]["legs"], [])
+        self.assertEqual(built["three_odds_enhanced"]["legs"], [])
+        self.assertFalse(any(
+            leg.get("sourced_from") == "oracle_odds3_bridge"
+            for slip in built.values() if isinstance(slip, dict)
+            for leg in slip.get("legs") or []))
 
     def test_checklist_fails_silent_drop_record(self):
         sdata = {"slips": [{"category": "lottery_ticket",
