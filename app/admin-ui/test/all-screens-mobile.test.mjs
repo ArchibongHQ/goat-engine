@@ -16,6 +16,9 @@ const SCREENS = [
   'codehub', 'support', 'costs', 'trinity', 'kill', 'audit', 'vendors', 'flags',
   'abuse', 'harm', 'announcements', 'stepup',
 ];
+const NOW = new Date('2026-12-16T12:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 const LONG = 'seeded-record-with-a-deliberately-long-unbroken-identifier-0001';
 // A marker that only appears when the screen rendered its seeded or
 // default rows, so an error or empty state cannot pass as proof.
@@ -44,10 +47,11 @@ test('all 24 admin screens plus login fit 390px and 360px with no horizontal scr
   if (!chromePath) return t.skip('no Chromium found (set CHROME_PATH); overflow not measured');
 
   const server = createApp({
+    now: () => new Date(NOW),
     env: { ADMIN_UI_LOCAL_PASSWORD: 'local-admin-placeholder' },
     seed: {
       users: [{ id: LONG, tier: 'jjc', status: 'active', betaCohort: 'founding', foundingBadge: true }],
-      entitlements: [{ id: LONG, userId: LONG, tier: 'obong-owo', status: 'active', expiresAt: '2027-01-15T00:00:00.000Z' }],
+      entitlements: [{ id: LONG, userId: LONG, tier: 'obong-owo', status: 'active', expiresAt: relative(30 * DAY) }],
       payments: [{ id: LONG, userId: LONG, amount: 1899, status: 'paid', reconciled: false }],
       boardRuns: [{ id: LONG, date: '2026-12-16', status: 'withheld_incident_open', fixtures: 125 }],
       incidents: [{ id: 'seed-inc', title: 'Seeded withheld incident with a deliberately long title about the morning board', status: 'open' }],
@@ -58,7 +62,7 @@ test('all 24 admin screens plus login fit 390px and 360px with no horizontal scr
         { id: 'seed-support-1', title: 'Seeded support thread with a deliberately long title about payment confirming', tag: 'payments', status: 'draft_prepared', draft: 'Seeded draft reply that is long enough to need wrapping on a phone screen instead of pushing the table sideways.', approvedByRole: null },
       ],
       announcements: [{ id: 'seed-ann', title: 'Seeded announcement with a deliberately long title for the community', text: 'Seeded announcement text that is long enough to need wrapping on a phone screen instead of pushing sideways.', publishedAt: '2026-12-16T09:00:00.000Z', repliesEnabled: false }],
-      selfExclusions: [{ id: LONG, userId: LONG, status: 'active', endsAt: '2027-06-16T00:00:00.000Z' }],
+      selfExclusions: [{ id: LONG, userId: LONG, status: 'active', endsAt: relative(180 * DAY) }],
       costFeed: [{ vendor: 'Paystack', spent: 900, cap: 1000, currency: 'NGN' }],
     },
   });

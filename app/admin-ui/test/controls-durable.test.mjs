@@ -6,9 +6,13 @@ import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
+const NOW = new Date('2026-12-21T02:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 
 async function start(controlsPath) {
   const server = createApp({
+    now: () => new Date(NOW),
     env: {
       ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
       ADMIN_CONTROLS_PATH: controlsPath,
@@ -58,7 +62,7 @@ test('admin controls survive restart through the durable controls file', async (
       method: 'POST', token,
       body: {
         enabled: true, owner: 'beta-operator', cohort: 'beta', rolloutPercent: 25,
-        expiresAt: '2027-02-01T00:00:00.000Z',
+        expiresAt: relative(42 * DAY),
         reason: 'proving the saved feature flag survives restart',
       },
     });

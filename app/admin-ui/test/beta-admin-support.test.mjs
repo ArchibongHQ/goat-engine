@@ -11,8 +11,14 @@ import { join } from 'node:path';
 import { createApp, ROUTES, verifyAuditChain } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
+// Fixed injected clock for every boot in this file. Entitlement, flag
+// and exclusion expiry fixtures below are derived relative to it, so
+// they cannot go stale as real time passes.
+const NOW = new Date('2026-12-16T08:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 
-async function start(seed = {}, now) {
+async function start(seed = {}, now = () => new Date(NOW)) {
   // Isolate the board history from the real local daily run
   // folders, as the other admin test files already do. Without
   // this, a real withheld incident on this machine stands in
@@ -31,7 +37,7 @@ async function start(seed = {}, now) {
     analyticsPermissions: { 'local-admin': ['analytics.umami.read',
       'analytics.clarity.read', 'analytics.clarity.configure'] },
     restrictions: { external_sharing: true } };
-  const server = createApp({ seed: assignedSeed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests' }, ...(now ? { now } : {}) });
+  const server = createApp({ seed: assignedSeed, env: { ADMIN_UI_LOCAL_PASSWORD: PASSWORD, GOAT_DAILY_RUNS_DIR: '/tmp/goat-admin-empty-board-history-for-tests' }, now });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', token, body, headers = {} } = {}) => {
@@ -59,7 +65,7 @@ async function start(seed = {}, now) {
 
 const SEED = {
   users: [{ id: 'seed-user', tier: 'jjc', status: 'active', role: 'viewer' }],
-  entitlements: [{ id: 'seed-ent', userId: 'seed-user', tier: 'jjc', status: 'active', expiresAt: '2026-12-20T00:00:00.000Z' }],
+  entitlements: [{ id: 'seed-ent', userId: 'seed-user', tier: 'jjc', status: 'active', expiresAt: relative(4 * DAY) }],
   payments: [{ id: 'seed-pay', userId: 'seed-user', amount: 200, status: 'paid', reconciled: true }],
   incidents: [{ id: 'seed-inc', title: 'Seeded withheld incident', status: 'open' }],
   challengeQueue: [{ id: 'seed-ch', title: 'Seeded challenge entry', status: 'pending' }],
@@ -94,10 +100,10 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
       tier: 'jjc', days: 1, userId: 'seed-user', role: 'viewer', cohort: 'founding',
       granted: true, suspended: false, title: 'Probe', text: 'Probe announcement',
       observed: 999, threshold: 5, action: 'warn', owner: 'local-owner',
-      coolingOffHours: 24, endsAt: '2027-01-01T00:00:00.000Z',
+      coolingOffHours: 24, endsAt: relative(30 * DAY),
       legalAccept: true, version: 'beta-consent-v1',
       tag: 'payment', summary: 'Probe report', phase: 'later', status: 'planned', password: PASSWORD, lines: [],
-      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x', recipient: 'finance desk', expiresAt: '2027-01-01T00:00:00.000Z', retention: 'delete after case closes',
+      purpose: 'support_case', caseReference: 'case-x', secondApprover: 'second-approver', recordReference: 'case-x', recipient: 'finance desk', expiresAt: relative(30 * DAY), retention: 'delete after case closes',
       severity: 'cosmetic', source: 'probe', title: 'Probe alert',
       permission: 'notifications:operate', requester: 'local-operator', approver: 'local-admin', hours: 1,
       signals: {},
@@ -106,7 +112,7 @@ test('RBAC manifest: every route refuses anonymous and under-role callers', asyn
     // Seed a self-exclusion through the API so its routes probe a real id.
     const excl = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: operator,
-      body: { userId: 'seed-user', endsAt: new Date(Date.now() + 7 * 864e5).toISOString(), reason: 'seed exclusion' },
+      body: { userId: 'seed-user', endsAt: relative(7 * DAY), reason: 'seed exclusion' },
     });
     assert.equal(excl.status, 201, JSON.stringify(excl.body));
     // Canonical God Mode access is assigned by the owner, never
@@ -179,7 +185,7 @@ test('privilege escalation attempts fail: role in body or header is ignored', as
 });
 
 test('step-up challenge expires after the window', async () => {
-  let clock = new Date('2026-12-16T08:00:00.000Z');
+  let clock = new Date(NOW);
   const app = await start({}, () => clock);
   try {
     const admin = await app.steppedAdmin();
@@ -215,6 +221,10 @@ test('entitlement grant and extend, refund record and role change are audited', 
   const app = await start(structuredClone(SEED));
   try {
     const admin = await app.steppedAdmin();
+    const seeded = await app.call('/api/entitlements', { token: admin });
+    const seedEntitlement = seeded.body.entitlements.find((x) => x.id === 'seed-ent');
+    assert.equal(seedEntitlement.status, 'active',
+      'seeded entitlement fixture must still be live at the injected clock');
     const grant = await app.call('/api/entitlements/grant', {
       method: 'POST', token: admin,
       body: { userId: 'seed-user', tier: 'obong-owo', days: 7, reason: 'beta rehearsal grant' },
@@ -383,7 +393,7 @@ test('FinOps feed shape drives warn and breach alerts, unknown stays unknown', a
 
 test('feature flags carry owner, expiry and cohort, with expiry alerts', async () => {
   const app = await start({ featureFlags: [
-    { name: 'conversion', enabled: false, owner: 'local-owner', expiresAt: '2026-01-01T00:00:00.000Z', cohort: 'founding-first', rolloutPercent: 0 },
+    { name: 'conversion', enabled: false, owner: 'local-owner', expiresAt: relative(-30 * DAY), cohort: 'founding-first', rolloutPercent: 0 },
   ] });
   try {
     const viewer = await app.token('operator');
@@ -398,7 +408,7 @@ test('feature flags carry owner, expiry and cohort, with expiry alerts', async (
       method: 'POST', token: admin,
       body: {
         enabled: true, cohort: 'founding-first', rolloutPercent: 10,
-        expiresAt: '2027-06-01T00:00:00.000Z', reason: 'staged rollout rehearsal',
+        expiresAt: relative(180 * DAY), reason: 'staged rollout rehearsal',
       },
     });
     assert.equal(set.status, 200);
@@ -451,7 +461,7 @@ test('harm controls: self-exclusion cannot be reversed early by anyone', async (
     const operator = await app.token('operator');
     const made = await app.call('/api/harm/self-exclusions', {
       method: 'POST', token: operator,
-      body: { userId: 'seed-user', endsAt: '2027-06-01T00:00:00.000Z', reason: 'user asked to self-exclude, rehearsal' },
+      body: { userId: 'seed-user', endsAt: relative(180 * DAY), reason: 'user asked to self-exclude, rehearsal' },
     });
     assert.equal(made.status, 201);
     const id = made.body.exclusion.id;

@@ -146,21 +146,22 @@ test('Q92 states: catalogue complete with plain copy and reference slot', () => 
 });
 
 test('Q94 flags: owner and expiry mandatory, cohort monotonic, kill and expiry close', () => {
-  assert.throws(() => makeFlag({ key: 'x', expiresAt: '2027-01-01' }), /owner/);
-  assert.throws(() => makeFlag({ key: 'x', owner: 'ops' }), /expiresAt/);
-  assert.throws(() => makeFlag({ key: 'x', owner: 'ops', expiresAt: '2027-01-01', cohortPct: 101 }), /0\.\.100/);
   const now = Date.parse('2026-12-17T12:00:00Z');
+  const relative = (days) => new Date(now + days * 24 * 3600e3).toISOString();
+  assert.throws(() => makeFlag({ key: 'x', expiresAt: relative(15) }), /owner/);
+  assert.throws(() => makeFlag({ key: 'x', owner: 'ops' }), /expiresAt/);
+  assert.throws(() => makeFlag({ key: 'x', owner: 'ops', expiresAt: relative(15), cohortPct: 101 }), /0\.\.100/);
   const users = Array.from({ length: 200 }, (_, i) => `user-${i}`);
   const on = (pct) => users.filter((u) => flagOn(
-    makeFlag({ key: 'chat-v2', owner: 'ops', expiresAt: '2027-06-01', cohortPct: pct }), u, now));
+    makeFlag({ key: 'chat-v2', owner: 'ops', expiresAt: relative(180), cohortPct: pct }), u, now));
   assert.equal(on(0).length, 0);
   assert.equal(on(100).length, 200);
   const ten = new Set(on(10));
   assert.ok([...ten].every((u) => on(50).includes(u)), 'cohort only grows');
   assert.deepEqual(on(50), on(50), 'bucket is deterministic');
-  const killed = makeFlag({ key: 'chat-v2', owner: 'ops', expiresAt: '2027-06-01', cohortPct: 100, killSwitch: true });
+  const killed = makeFlag({ key: 'chat-v2', owner: 'ops', expiresAt: relative(180), cohortPct: 100, killSwitch: true });
   assert.ok(users.every((u) => !flagOn(killed, u, now)));
-  const expired = makeFlag({ key: 'old', owner: 'ops', expiresAt: '2026-01-01', cohortPct: 100 });
+  const expired = makeFlag({ key: 'old', owner: 'ops', expiresAt: relative(-30), cohortPct: 100 });
   assert.ok(users.every((u) => !flagOn(expired, u, now)), 'expired flags fail closed');
   const audit = auditFlags([expired, killed], now);
   assert.equal(audit[0].action, 'remove or renew with owner sign-off');
