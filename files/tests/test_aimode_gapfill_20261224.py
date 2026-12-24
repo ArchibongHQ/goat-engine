@@ -174,6 +174,27 @@ class TruthGateTest(unittest.TestCase):
         context = [r for r in out["usable_rows"] if r["context_only"]]
         self.assertEqual(len(context), 5)
 
+    def test_extract_gismo_matches_shape_and_dedupe(self):
+        doc = [{"data": {"matches": [
+            {"_id": 1, "teams": {"home": {"name": "Ario Eslamshahr"},
+                                 "away": {"name": "Shahin"}},
+             "result": {"home": 0, "away": 0},
+             "time": {"date": "16/12/26"}},
+            {"_id": 1, "teams": {"home": {"name": "Ario Eslamshahr"},
+                                 "away": {"name": "Shahin"}},
+             "result": {"home": 0, "away": 0},
+             "time": {"date": "16/12/26"}},
+            {"_id": 2, "teams": {"home": {"name": "Ario Eslamshahr"},
+                                 "away": {"name": "Saipa"}},
+             "result": {}, "time": {"date": "20/12/26"}},
+        ]}}]
+        ev = event(stats={"stats_season_fixtures": doc})
+        out = agf.extract_gismo_matches([ev, ev])
+        self.assertEqual(out, [{"date": "2026-12-16",
+                                "home": "Ario Eslamshahr",
+                                "away": "Shahin",
+                                "home_goals": 0.0, "away_goals": 0.0}])
+
     def test_gismo_row_always_wins_merge(self):
         gismo = [{"date": "2026-12-16", "opponent": "Shahin",
                   "venue": "H", "goals_for": 0, "goals_against": 0}]

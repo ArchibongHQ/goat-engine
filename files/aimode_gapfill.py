@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 __all__ = [
     "FIELD_SPECS", "detect_gaps", "build_queue", "plan_batches",
     "GapfillCache", "judge_stats_block", "merge_stats_rows",
+    "extract_gismo_matches",
     "apply_gapfill", "stamp_verdict", "consumption_trace",
     "report_line", "main",
 ]
@@ -635,6 +636,45 @@ def judge_stats_block(rows, team, gismo_matches=None, form_sequence=None):
             "rule": ("one conflict quarantines the block; five confirmed "
                      "with zero conflicts required before unverifiable "
                      "rows count even as labelled context")}
+
+
+def extract_gismo_matches(events):
+    """Played gismo season-fixture matches in truth-gate shape.
+
+    Reads stats_season_fixtures documents already acquired on the
+    events, deduplicates by match id, and returns date, home, away
+    and full-time goals. Unplayed matches carry no result and are
+    skipped. This is the evidence judge_stats_block checks against.
+    """
+    out, seen = [], set()
+    for event in events or []:
+        docs = _get(_d(event), "stats", "stats_season_fixtures") or []
+        if isinstance(docs, dict):
+            docs = [docs]
+        for doc in docs:
+            matches = _get(_d(doc), "data", "matches") or []
+            for m in matches:
+                if not isinstance(m, dict):
+                    continue
+                mid = m.get("_id")
+                if mid in seen:
+                    continue
+                result = _d(m.get("result"))
+                home = _get(m, "teams", "home", "name")
+                away = _get(m, "teams", "away", "name")
+                raw_date = str(_get(m, "time", "date") or "")
+                try:
+                    day, month, year = raw_date.split("/")
+                    date = "20%s-%s-%s" % (year, month, day)
+                except ValueError:
+                    continue
+                if not home or not away or result.get("home") is None:
+                    continue
+                seen.add(mid)
+                out.append({"date": date, "home": home, "away": away,
+                            "home_goals": _num(result.get("home")),
+                            "away_goals": _num(result.get("away"))})
+    return out
 
 
 def merge_stats_rows(gismo_rows, usable_rows):
