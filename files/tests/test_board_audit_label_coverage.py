@@ -136,8 +136,8 @@ def test_fresh_exact_audit_restores_agreement():
     assert data["cards"][0]["audit_stale"] is False
     assert br.headline_pool([v], NOW) == []
     ok, reasons = sb.slip_admission(v, {}, None)
-    assert ok is False
-    assert "corners_audit_not_supported" in reasons
+    assert ok is True and reasons == []
+    assert "audit_weakly_supported" in sb.slip_ranking_labels(v, {}, None)
     assert "WEAKLY_SUPPORTED" in bp.watchlist_reason(v, NOW)
 
 

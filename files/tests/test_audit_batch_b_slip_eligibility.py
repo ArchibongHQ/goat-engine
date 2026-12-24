@@ -155,14 +155,14 @@ class TestEligibilityReport(unittest.TestCase):
             rep = se.eligibility_report(vs, cfg)
         self.assertIn("value_picks", rep["categories"])
         d = rep["categories"]["value_picks"]
-        # Audit 18 Dec 2026: the M1 leg blocks clean slips, so
-        # value_picks counts 5 eligible and 1 excluded.
-        self.assertEqual(d["eligible"], 5)
-        self.assertEqual(d["excluded"], 1)
-        self.assertEqual(d["exclusion_reasons"],
-                         {"m1_hard_trigger": 1})
+        # Peter probe ruling, 24 Dec 2026: the M1 leg labels
+        # and penalty-ranks on clean slips, so value_picks
+        # counts all six eligible and none excluded for M1.
+        self.assertEqual(d["eligible"], 6)
+        self.assertEqual(d["excluded"], 0)
+        self.assertEqual(d["exclusion_reasons"], {})
         lines = se.format_eligibility_report(rep)
-        self.assertTrue(any("value_picks" in ln and "5 eligible" in ln
+        self.assertTrue(any("value_picks" in ln and "6 eligible" in ln
                             for ln in lines), lines)
         self.assertEqual(rep["flag_scope"]["hard"], 1)
 
@@ -258,10 +258,12 @@ class TestDataRichRoute(unittest.TestCase):
         built, rep = self._built(vs, cfg)
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
-        # Audit 18 Dec 2026: M1 blocks clean slips, so the route
-        # target (a clean slip) refuses it with a written reason.
-        self.assertIsNone(entry["routed_to"])
-        self.assertIn("m1_hard_trigger", entry["exclusion_reason"])
+        # Peter probe ruling, 24 Dec 2026: M1 labels and
+        # penalty-ranks, so the data-rich route may seat the
+        # leg on the clean target slip.
+        self.assertEqual(entry["routed_to"], "banker_treble")
+        self.assertIn(rich["eventId"], {
+            leg["eventId"] for leg in built["banker_treble"]["legs"]})
 
 
 class TestBookingDropNotes(unittest.TestCase):

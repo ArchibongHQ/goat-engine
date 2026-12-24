@@ -43,14 +43,18 @@ def leg(**kw):
 
 
 class TestParityStamp(unittest.TestCase):
-    def test_alvechurch_opposite_direction_fails(self):
+    def test_alvechurch_opposite_direction_labels(self):
+        # Family alternatives are overlapping views of one pool.
+        # Direction against the verdict or story prints and
+        # penalty-ranks; proof failures still fence.
         l = leg()
         rec = lp.stamp_parity(l, verdict())
-        self.assertFalse(rec["ok"])
-        self.assertIn("direction_disagrees_verdict", rec["reasons"])
-        self.assertEqual(l["parity"]["ok"], False)
+        self.assertTrue(rec["ok"], rec)
+        self.assertIn("direction_disagrees_verdict", rec["labels"])
+        self.assertNotIn("direction_disagrees_verdict", rec["reasons"])
+        self.assertEqual(l["parity"]["ok"], True)
 
-    def test_peterborough_agrees_but_evidence_floor_and_fields(self):
+    def test_peterborough_agrees_unverifiable_labels_and_fields(self):
         v = verdict(home="Peterborough United", away="Notts County",
                     market="Handicap", outcome="Away (+1.0)",
                     odds=1.32, c_hat=64.4, confidence=64.4,
@@ -65,8 +69,13 @@ class TestParityStamp(unittest.TestCase):
                 sourced_from="family_best_line:draw_no_bet")
         rec = lp.stamp_parity(l, v, bound_odds=2.10)
         self.assertTrue(rec["direction_agree"])
-        self.assertIn("evidence_floor", rec["reasons"])
-        self.assertFalse(rec["ok"])
+        self.assertIn("audit_unverifiable", rec["labels"])
+        self.assertNotIn("evidence_floor", rec["reasons"])
+        # UNVERIFIABLE now labels. This fixture still fails
+        # parity on proof: its ev_value stamp matches neither
+        # analysed nor bound odds for its confidence.
+        self.assertIn("ev_basis_mismatch", rec["reasons"])
+        self.assertFalse(rec["ok"], rec)
         # lb/cal fields present and repriced at bound odds, not 2.25
         self.assertIsNotNone(l["lb_ev"])
         self.assertEqual(l["c_hat"], 60.0)
