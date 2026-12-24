@@ -417,6 +417,21 @@ def verify_booked_codes(run_dir, date):
             for key in ("category", "display_name"):
                 if bentry.get(key):
                     recorded_no_code.add(bentry[key])
+        # A minted code the booker itself recorded unverified,
+        # trimmed on reload or in error can never pass post-
+        # booking verification. On 24 Dec 2026 the Lottery code
+        # read STILL trimmed in the booking record and this
+        # check still reported zero problems, because it never
+        # read the booking entry verified flag.
+        if isinstance(bentry, dict) and bentry.get("code") and (
+                bentry.get("verified") is False
+                or bentry.get("error")):
+            problems.append(
+                "slip %r code %s is unverified in the booking "
+                "record (%s); trimmed or unproven codes never "
+                "ship as verified"
+                % (bname, bentry.get("code"),
+                   bentry.get("error") or "verified is false"))
     for entry in slips:
         if not isinstance(entry, dict):
             problems.append("slips[] entry is not an object")

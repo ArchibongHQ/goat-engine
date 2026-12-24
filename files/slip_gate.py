@@ -145,7 +145,19 @@ def leg_definition_ok(category, leg, cfg=None):
     family = str(leg.get("market_family") or "")
     if build.get("pool_source") == "tier1_calibrated_pool" or \
             category in ROLLOVER_GUARD_CATEGORIES:
-        # Tier 1 definition: match Over/Under, outcome Over 1.5 only.
+        # Tier 1 definition: match Over/Under, outcome Over 1.5
+        # only. The one lawful exception is the Oracle odds3
+        # bridge leg, stamped by the builder when the Tier 1
+        # pool cannot fill the band: clean selected legs of any
+        # market, same band and joint floor. An unmarked
+        # any-market leg still fails, so the bridge cannot be
+        # entered by accident through backfill. On 24 Dec 2026
+        # this gate removed every bridge leg at booking and
+        # Three Odds shipped no code although the builder had
+        # filled the band lawfully.
+        if str(leg.get("sourced_from") or "") == \
+                "oracle_odds3_bridge":
+            return True
         return _leg_market(leg) == "Over/Under" and outcome == "Over 1.5"
     if family == "corners" and category not in (
             "corners_10", "lottery_ticket"):
