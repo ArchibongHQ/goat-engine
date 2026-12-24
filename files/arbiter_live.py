@@ -272,7 +272,7 @@ def _bound_market_id(fixture, leg):
            leg.get("outcome")))
 
 
-def _final_pick(clean, core, record, fixture):
+def _final_pick(clean, core, record, fixture, bucket_hash=None):
     if not record.get("chosen") or clean.get("decision") != "pick":
         return None
     leg = clean["leg"]
@@ -281,7 +281,24 @@ def _final_pick(clean, core, record, fixture):
     if not isinstance(score, (int, float)):
         chosen = record["chosen"]
         score = record["scores"][chosen]["total"]
-    return {
+    # Odds provenance, stamped where the final pick is made. The
+    # odds are the exact frozen bucket odds, so the bucket hash
+    # is a truthful snapshot identity when acquisition recorded
+    # no snapshot of its own. Retrieval time is carried only
+    # when the bucket fixture recorded it. It is never invented
+    # from the Arbiter run time.
+    provenance = {}
+    if fixture.get("odds_retrieved_at"):
+        provenance["odds_retrieved_at"] = str(
+            fixture["odds_retrieved_at"])
+    if fixture.get("odds_snapshot_id"):
+        provenance["odds_snapshot_id"] = str(
+            fixture["odds_snapshot_id"])
+    elif bucket_hash:
+        provenance["odds_snapshot_id"] = "bucket:%s" % bucket_hash
+    provenance["odds_source"] = str(
+        fixture.get("odds_source") or "frozen_bucket")
+    return dict({
         "source": "arbiter_final",
         "event_id": clean["event_id"],
         "market": leg["market_name"], "specifier": leg["specifier"],
@@ -301,7 +318,7 @@ def _final_pick(clean, core, record, fixture):
             "thin" if core.get("thin_data") else "full"),
         "evidence_source": core.get("evidence_source"),
         "market_family": core.get("market_family"),
-    }
+    }, **provenance)
 
 
 def _arm(clean, core, fixture):
@@ -404,8 +421,10 @@ def run_live(bundle, checker=None, routes=None):
                 "tabs": {}, "agreement_badge": False})
         chosen_clean = goat_clean if chosen_engine == "goat" else oracle_clean
         chosen_core = goat_core if chosen_engine == "goat" else oracle_core
-        final_pick = (_final_pick(chosen_clean, chosen_core, record, fixture)
-                      if chosen_engine else None)
+        final_pick = (_final_pick(
+            chosen_clean, chosen_core, record, fixture,
+            bucket_hash=packet.get("bucket_hash"))
+            if chosen_engine else None)
         if final_pick and final_pick.get("thin_data"):
             note = ("Thin data: this fixture had no statistics enrichment "
                     "before ranking, so the pick is named thin and is not "

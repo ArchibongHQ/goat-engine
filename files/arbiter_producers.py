@@ -171,7 +171,8 @@ _VERDICT_KEYS = (
     "no_bet_reason_code", "no_bet_reason", "slip_eligible", "rationale",
     "reason", "evidence", "findings", "coverage", "one_engine",
     "market_manifest", "published_score", "lower_bound_ev", "ev",
-    "odds_age_s", "evidence_ids", "engine_version", "tags",
+    "odds_age_s", "odds_retrieved_at", "odds_snapshot_id",
+    "odds_source", "evidence_ids", "engine_version", "tags",
     "honesty_prior",
     "decision_source_contributions", "restored_decision_signal",
 )
@@ -412,7 +413,29 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
                     oracle_native["xg"] = oracle_xg
             else:
                 oracle_native = None
-        fixtures.append({
+        # Odds provenance travels with the frozen fixture so the
+        # Arbiter final can name where its odds came from. The
+        # event odds block is acquisition truth. The verdict row
+        # is the fallback. Nothing is invented when both are
+        # silent: the final pick then names the bucket snapshot.
+        _odds_block = event.get("odds") \
+            if isinstance(event.get("odds"), dict) else {}
+        _provenance = {}
+        for _key, _value in (
+                ("odds_retrieved_at",
+                 _odds_block.get("retrieved_at")
+                 or event.get("odds_retrieved_at")
+                 or verdict.get("odds_retrieved_at")),
+                ("odds_snapshot_id",
+                 event.get("odds_snapshot_id")
+                 or verdict.get("odds_snapshot_id")),
+                ("odds_source",
+                 _odds_block.get("source")
+                 or event.get("odds_source")
+                 or verdict.get("odds_source"))):
+            if _value:
+                _provenance[_key] = str(_value)
+        fixtures.append(dict({
             "event_id": event_id, "home": home, "away": away,
             "kickoff": kickoff,
             "league": str(event.get("league")
@@ -440,7 +463,7 @@ def build_bucket(events, verdicts, created_at, require_verdict=True):
             "verdict": verdict,
             "evidence": evidence,
             "evidence_ids": [row["id"] for row in evidence],
-        })
+        }, **_provenance))
     if not fixtures:
         raise ProducerError("bucket needs at least one fixture")
     packet = arbiter_card.make_bucket_packet(fixtures, str(created_at))

@@ -153,6 +153,28 @@ EVIDENCE_ANCHOR_RE = re.compile(
     re.IGNORECASE)
 
 
+FINAL_ARTEFACT_NAMES = ("codes.json", "report.html")
+
+
+def final_board_required(*, claim_proper_board=False, final_board=False,
+                         artefact_names=()):
+    """True when the final-artefact gate must run, never opt-in only.
+
+    A proper-board claim always requires it. So does a run folder
+    that already carries final artefacts (a booking file, codes or
+    the report), because judging those artefacts is the whole point
+    of the gate. Early acceptance before booking, with no claim,
+    may still skip it and must say no proper board is proven."""
+    if claim_proper_board or final_board:
+        return True
+    names = {str(n) for n in artefact_names or ()}
+    if names & set(FINAL_ARTEFACT_NAMES):
+        return True
+    return any(n.startswith("booking_") and n.endswith(".json")
+               or n == "booking.json" for n in names)
+
+
+
 def evidence_has_anchor(evidence):
     """True iff an Evidence value carries a re-runnable anchor."""
     return bool(evidence and EVIDENCE_ANCHOR_RE.search(evidence))
@@ -942,6 +964,20 @@ def main():
     ap.add_argument("--force-suite", action="store_true",
                     help="re-run the suite even when a recorded result "
                          "matches the board+code hash")
+    ap.add_argument("--final-board", action="store_true",
+                    help="also judge final artefacts: Arbiter lock, "
+                         "booking reload, postbooking, report codes, "
+                         "support composition and exact-head suite. "
+                         "Runs anyway when final artefacts exist")
+    ap.add_argument("--claim-proper-board", action="store_true",
+                    help="the caller claims a proper board, so the "
+                         "final-artefact gate is mandatory and a "
+                         "skip is a failure")
+    ap.add_argument("--final-stage", default="pre_delivery",
+                    choices=("pre_delivery", "delivered", "scored"))
+    ap.add_argument("--expected-head", default=None)
+    ap.add_argument("--delivery", default=None)
+    ap.add_argument("--scoring", default=None)
     args = ap.parse_args()
 
     run = os.path.abspath(args.run_dir)
@@ -1287,8 +1323,48 @@ def main():
         results["register"] = step("7/7 register", "SKIP",
                                    ["--register not given; register not checked"])
 
+    # 8. final artefacts. Early acceptance before booking may skip
+    # with no proper-board claim. Final artefacts on disk, an
+    # explicit flag, or a proper-board claim all require the gate,
+    # so the invocation path cannot be forgotten by the caller.
+    _artefacts = set(os.listdir(run)) if os.path.isdir(run) else set()
+    if final_board_required(
+            claim_proper_board=args.claim_proper_board,
+            final_board=args.final_board,
+            artefact_names=_artefacts):
+        try:
+            import importlib.util as _ilu
+            _spec = _ilu.spec_from_file_location(
+                "board_acceptance_gate",
+                os.path.join(gate, "board_acceptance_gate.py"))
+            if _spec is None or _spec.loader is None:
+                raise ImportError("board_acceptance_gate.py missing")
+            _gate = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_gate)
+            _result = _gate.assess_run_dir(
+                run, stage=args.final_stage,
+                expected_head=args.expected_head,
+                delivery_path=args.delivery, scoring_path=args.scoring)
+            _ev = ["matrix: %s" % _result["matrix"],
+                   "metrics: %s" % _result["metrics"]]
+            _ev += _result["failures"]
+            _ev += ["warning: %s" % x for x in _result["warnings"]]
+            results["final-board"] = step(
+                "8/8 final-board",
+                "PASS" if _result["passed"] else "FAIL", _ev)
+        except Exception as exc:
+            results["final-board"] = step(
+                "8/8 final-board", "FAIL",
+                ["final-board gate failed to run: %s" % exc])
+    else:
+        results["final-board"] = step(
+            "8/8 final-board", "SKIP",
+            ["no final artefacts and no proper-board claim; "
+             "no proper board is proven"])
+
     blocking = ("presence", "suite", "validator-real", "mutant-red",
-                "checklist-final", "consumption-ledger", "register")
+                "checklist-final", "consumption-ledger", "register",
+                "final-board")
     print("\n--- summary ---")
     for k, v in results.items():
         print(f"  {k}: {v}")

@@ -21,6 +21,7 @@ Run: python3 -m unittest discover -s tests -v
 (or: python3 tests/run_tests.py)
 """
 import importlib.util
+import hashlib
 import json
 import os
 import sys
@@ -32,6 +33,7 @@ FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if FILES not in sys.path:
     # build_report.py does `import slip_builder` at module level.
     sys.path.insert(0, FILES)
+import suite_gate  # noqa: E402
 
 
 def _load(name, path):
@@ -185,14 +187,19 @@ class BookSlipsApiD52Case(unittest.TestCase):
         # run folder holds after the recorded repo suite.
         # The gate itself is pinned in
         # test_pipeline_booker_suite_gate_20261223.py.
+        with open(os.path.join(self.run_dir, "main_suite.log"),
+                  "w", encoding="utf-8") as _lf:  # bound suite log
+            _lf.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
         with open(os.path.join(self.run_dir,
                                "suite_result.json"),
                   "w", encoding="utf-8") as fh:
             json.dump({
                 "status": "PASS", "exit_code": 0,
                 "run_date": "2026-12-07",
-                "suite_dir":
-                    "/home/hatch/workspace/goat-engine/files",
+                "suite_dir": FILES,
+                **suite_gate.suite_provenance(FILES),
+                "suite_log_sha256": hashlib.sha256(
+                    b"Ran 10 tests in 1s\nOK (skipped=35)\n").hexdigest(),
                 "log": "main_suite.log",
                 "result_line": "OK (skipped=35)",
                 "recorded_at_utc":
