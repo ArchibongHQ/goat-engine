@@ -3489,7 +3489,11 @@ def _carry_exact_leg_gate_fields(leg, v):
     if audit and stamp == identity and \
             _num(audit.get("audited_odds")) is not None and \
             _num(audit.get("audited_odds")) == _num(leg.get("odds")):
-        leg["goal_verifier"] = gv
+        # Deep copy: leg normalise rebinds audits in place at
+        # the leg price, and a shared goal_verifier let an alt
+        # leg at old odds corrupt the verdict audits, which
+        # then read stale at release (Qalali, 24 Dec 2026).
+        leg["goal_verifier"] = copy.deepcopy(gv)
     return leg
 
 
@@ -3639,7 +3643,7 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
     # audit and its odds age onto the leg; without them the
     # release gate fails closed on this leg (Q4/Q17).
     if line.get("goal_verifier"):
-        leg["goal_verifier"] = line["goal_verifier"]
+        leg["goal_verifier"] = copy.deepcopy(line["goal_verifier"])
     if line.get("odds_age_hours") is not None:
         leg["odds_age_hours"] = line["odds_age_hours"]
     _cl = _corners_lambda(v, leg)
@@ -4689,7 +4693,7 @@ def _best_line_of(v):
         if num is not None:
             clean[key] = num
     if isinstance(line.get("goal_verifier"), dict):
-        clean["goal_verifier"] = line["goal_verifier"]
+        clean["goal_verifier"] = copy.deepcopy(line["goal_verifier"])
     sb = line.get("score_breakdown")
     if isinstance(sb, dict):
         clean["score_breakdown"] = sb
@@ -4745,7 +4749,7 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
     if line.get("raw_edge") is not None:
         leg["raw_edge"] = line["raw_edge"]
     if line.get("goal_verifier"):
-        leg["goal_verifier"] = line["goal_verifier"]
+        leg["goal_verifier"] = copy.deepcopy(line["goal_verifier"])
     if line.get("odds_age_hours") is not None:
         leg["odds_age_hours"] = line["odds_age_hours"]
     if v.get("track") is not None:
@@ -5259,7 +5263,7 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         if audit and stamp == identity and \
                 _num(audit.get("audited_odds")) is not None and \
                 _num(audit.get("audited_odds")) == _num(leg.get("odds")):
-            leg["goal_verifier"] = gv
+            leg["goal_verifier"] = copy.deepcopy(gv)
             if leg.get("odds_age_hours") is None and \
                     line.get("odds_age_hours") is not None:
                 leg["odds_age_hours"] = line["odds_age_hours"]

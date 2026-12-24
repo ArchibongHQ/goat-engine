@@ -17,6 +17,7 @@ import aimode_consumption_census as census
 import funnel_census
 import google_ai_mode
 import release_gates
+import slip_builder
 
 
 class XgReaderStampTest(unittest.TestCase):
@@ -192,6 +193,47 @@ class AuditStaleBoundTest(unittest.TestCase):
             }},
         }
         self.assertTrue(release_gates._audit_stale(card))
+
+
+class SharedAuditMutationTest(unittest.TestCase):
+    def test_alt_leg_normalise_never_corrupts_verdict_audits(self):
+        verdict = {
+            "eventId": "e1", "home": "Qalali Club",
+            "away": "AL Budaiya", "market": "Double Chance",
+            "specifier": "", "outcome": "Draw or Away",
+            "odds": 1.01, "odds_age_hours": 1.0,
+            "goal_verifier": {
+                "evidence_audit": {
+                    "verdict": "UNVERIFIABLE",
+                    "verdict_before_downgrade": "SUPPORTED",
+                    "audited_market": "Double Chance",
+                    "audited_specifier": "",
+                    "audited_outcome": "Draw or Away",
+                    "audited_odds": 1.02,
+                    "evidence_stale": True,
+                },
+                "swap_target_audit": {
+                    "verdict": "WEAKLY_SUPPORTED",
+                    "audited_market": "Double Chance",
+                    "audited_specifier": "",
+                    "audited_outcome": "Draw or Away",
+                    "audited_odds": 1.01,
+                    "evidence_stale": False,
+                },
+            },
+        }
+        leg = {
+            "eventId": "e1", "home": "Qalali Club",
+            "away": "AL Budaiya", "market": "Double Chance",
+            "specifier": "", "outcome": "Draw or Away",
+            "odds": 1.02, "raw_prob": 99.0,
+            "implied_prob": 98.0,
+        }
+        slip_builder._leg_truth(leg, verdict)
+        swap = verdict["goal_verifier"]["swap_target_audit"]
+        self.assertEqual(swap["verdict"], "WEAKLY_SUPPORTED")
+        self.assertFalse(swap["evidence_stale"])
+        self.assertFalse(release_gates._audit_stale(verdict))
 
 
 if __name__ == "__main__":
