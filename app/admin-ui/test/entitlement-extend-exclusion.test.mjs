@@ -4,6 +4,9 @@ import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
 const NOW = new Date('2026-12-21T02:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
+const ENTITLEMENT_EXPIRY = relative(10 * DAY + 22 * 3600e3);
 
 async function start(seed = {}) {
   const server = createApp({
@@ -46,21 +49,21 @@ const seed = {
   entitlements: [
     {
       id: 'ent-excluded', userId: 'excluded-user', tier: 'jjc', status: 'active',
-      grantedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z',
+      grantedAt: relative(-20 * DAY - 2 * 3600e3), expiresAt: ENTITLEMENT_EXPIRY,
     },
     {
       id: 'ent-returned', userId: 'returned-user', tier: 'jjc', status: 'active',
-      grantedAt: '2026-12-01T00:00:00.000Z', expiresAt: '2027-01-01T00:00:00.000Z',
+      grantedAt: relative(-20 * DAY - 2 * 3600e3), expiresAt: ENTITLEMENT_EXPIRY,
     },
   ],
   selfExclusions: [
     {
       id: 'excl-active', userId: 'excluded-user', status: 'active',
-      startedAt: '2026-12-15T00:00:00.000Z', endsAt: '2027-06-15T00:00:00.000Z',
+      startedAt: relative(-6 * DAY - 2 * 3600e3), endsAt: relative(175 * DAY + 22 * 3600e3),
     },
     {
       id: 'excl-ended', userId: 'returned-user', status: 'active',
-      startedAt: '2026-11-01T00:00:00.000Z', endsAt: '2026-12-20T00:00:00.000Z',
+      startedAt: relative(-50 * DAY - 2 * 3600e3), endsAt: relative(-26 * 3600e3),
     },
   ],
 };
@@ -76,7 +79,7 @@ test('extending an entitlement for a self-excluded user is refused and audited, 
     assert.equal(refused.body.error, 'self_excluded');
     const entitlements = await app.call('/api/entitlements', { token: app.token });
     const held = entitlements.body.entitlements.find((x) => x.id === 'ent-excluded');
-    assert.equal(held.expiresAt, '2027-01-01T00:00:00.000Z');
+    assert.equal(held.expiresAt, ENTITLEMENT_EXPIRY);
     const audit = await app.call('/api/audit?action=entitlement.extend_denied', { token: app.token });
     assert.equal(audit.body.entries.length, 1);
     assert.equal(audit.body.entries[0].reference, 'ent-excluded');
@@ -93,7 +96,7 @@ test('extending an entitlement after the exclusion has ended still works', async
       body: { days: 30, reason: 'user returned after the exclusion ended' },
     });
     assert.equal(extended.status, 200, JSON.stringify(extended.body));
-    assert.equal(extended.body.entitlement.expiresAt, '2027-01-31T00:00:00.000Z');
+    assert.equal(extended.body.entitlement.expiresAt, relative(40 * DAY + 22 * 3600e3));
   } finally {
     await new Promise((resolve) => app.server.close(resolve));
   }

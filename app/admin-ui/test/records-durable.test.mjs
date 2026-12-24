@@ -6,9 +6,13 @@ import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 
 const PASSWORD = 'local-admin-placeholder';
+const NOW = new Date('2026-12-21T02:00:00.000Z');
+const DAY = 24 * 3600e3;
+const relative = (ms) => new Date(NOW.getTime() + ms).toISOString();
 
 async function start(recordsPath) {
   const server = createApp({
+    now: () => new Date(NOW),
     seed: { users: [{ id: 'user-1', name: 'Local rehearsal user' }], restrictions: { external_sharing: true } },
     env: {
       ADMIN_UI_LOCAL_PASSWORD: PASSWORD,
@@ -53,7 +57,7 @@ test('admin records survive restart through the durable records file', async () 
     const exclusion = await call(first.base, '/api/harm/self-exclusions', {
       method: 'POST', token,
       body: {
-        userId: 'user-1', endsAt: '2027-06-16T00:00:00.000Z',
+        userId: 'user-1', endsAt: relative(180 * DAY),
         reason: 'proving the saved self-exclusion survives restart',
       },
     });
@@ -88,7 +92,7 @@ test('admin records survive restart through the durable records file', async () 
     assert.equal(harm.body.recordsStore, 'durable');
     assert.equal(harm.body.selfExclusions.length, 1);
     assert.equal(harm.body.selfExclusions[0].status, 'active');
-    assert.equal(harm.body.selfExclusions[0].endsAt, '2027-06-16T00:00:00.000Z');
+    assert.equal(harm.body.selfExclusions[0].endsAt, relative(180 * DAY));
     const announcements = await call(second.base, '/api/announcements', { token });
     assert.equal(announcements.body.announcements.length, 1);
     assert.equal(announcements.body.announcements[0].title, 'Restart proof');
