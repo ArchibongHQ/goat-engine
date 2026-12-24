@@ -173,6 +173,16 @@
       "dated": "2026-12-14"
     },
     {
+      "id": "slip-funnel-census",
+      "stage": "C. Slips & booking",
+      "class": "SOFT",
+      "blocking": false,
+      "ship_rule": "WARN may ship only labelled on the board/checklist, with a dated owner and fix date recorded; funnel census alarm, 24 Dec 2026, is print only and an alarm never withholds by itself, existing gates keep their verdicts",
+      "owner": "booking owner",
+      "dated": "2026-12-24",
+      "review_by": "2026-12-31"
+    },
+    {
       "id": "paired-feed-recorded",
       "stage": "C. Slips & booking",
       "class": "SOFT",

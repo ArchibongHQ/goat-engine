@@ -40,7 +40,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_d71_f233_specifier.py:58 | 10 Dec run folder absent: %s | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d71_f233_specifier.py:61 | 10 Dec batch_5.json absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_e3_score_path.py:535 | closing_snapshot_driver.py not on path | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_empty_majority_core_gate_20261223.py:348 | historical slips file absent: | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_empty_majority_core_gate_20261223.py:366 | historical slips file absent: | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_exposure_cap.py:300 | 1 Dec corrected board not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_exposure_cap.py:587 | C1 staged build not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_f250_or_under_ban.py:120 | VM-only: 9 Dec 2026 run folder absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -55,9 +55,9 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_goat_scoring_v4.py:438 | model_core not importable from this layout | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_goat_verifier.py:906 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_golden_master_e7.py:161 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:289 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:291 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:314 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:296 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:298 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:321 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:88 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:185 | missing register: {REGISTER} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item4_v6.py:41 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -82,8 +82,8 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_rating_rules.py:170 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_qa_gates_slice_c.py:310 | repo-root writing scope; live files layout has no app tree | qa gates test owner | 2027-01-23 | The app tree is present in the repo layout, so the writing scope check runs instead of skipping |
 | files/tests/test_qa_gates_slice_c.py:329 | repo-root writing scope; live files layout | qa gates test owner | 2027-01-23 | The writing scope plan document is present in the repo layout, so the check runs instead of skipping |
-| files/tests/test_rating_rules.py:185 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
-| files/tests/test_rating_rules.py:198 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
+| files/tests/test_rating_rules.py:190 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
+| files/tests/test_rating_rules.py:203 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
 | files/tests/test_story_selector.py:267 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:416 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:464 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |

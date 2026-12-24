@@ -7634,7 +7634,11 @@ def apply_slip_contract(built, cfg=None, eligible=None,
     """Q11/Q12 final pass on every built slip.
 
     Hard assertions shorten a slip and log exclusions with
-    replacement quality; nothing pads. Every slip then stamps
+    replacement quality; nothing pads. Single Pick and Singles
+    Basket then refill from the contract short-family pool, which
+    is already contract-clean and ranked, so a builder take full
+    of quarantined legs cannot empty the basket while lawful
+    singles exist. Every slip then stamps
     joint hit probability, 1-in-N, implied probability and EV
     plus its label class, and the printed line joins the notes.
     The carried Overnight record is already booked, so its legs
@@ -7700,6 +7704,63 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                         "(%s); ships empty, never padded"
                         % ", ".join("%s=%d" % kv for kv in
                                     sorted(_reasons.items())))
+        if not carried and name in short_built \
+                and isinstance(requested, int) \
+                and len(legs) < requested:
+            # Refill the short family from its own contract pool.
+            # The builder take ranks the eligible pool, which can
+            # surface quarantined legs that this pass then drops
+            # whole. The short-family pool already passed every
+            # contract reason (quarantine, audit, thin data,
+            # kickoff, banned direction), so taking its next
+            # ranked legs is fill when honestly possible, never
+            # padding and never a gate bypass. Below the former
+            # clean floor ships labelled with its ranking
+            # penalty, as Peter directed on 24 Dec 2026.
+            if name == "singles_basket":
+                _cands = [one["legs"][0] for one in
+                          short_built[name].get("singles") or []
+                          if one.get("legs")]
+            else:
+                _cands = list(short_built[name].get("legs") or [])
+            _have = {str(l.get("eventId") or "") for l in legs}
+            _added = []
+            for _cand in _cands:
+                if len(legs) + len(_added) >= requested:
+                    break
+                _eid = str(_cand.get("eventId") or "")
+                if not _eid or _eid in _have:
+                    continue
+                if _contract.leg_contract_reason(
+                        name, _cand, booking_time=booking_time):
+                    continue
+                _added.append(_cand)
+                _have.add(_eid)
+            if _added:
+                legs = legs + _added
+                info["legs"] = legs
+                info["combined_odds"] = (
+                    None if name == "singles_basket"
+                    else combined_odds(legs))
+                disp, renamed, rnote = achieved_display_name(
+                    name, info["combined_odds"], cfg,
+                    n_legs=len(legs))
+                info["display_name"] = disp
+                info["renamed"] = renamed
+                notes = info.setdefault("notes", [])
+                notes.append(
+                    "slip contract refill: %d contract-clean "
+                    "short-family leg(s) added after exclusions; "
+                    "ships %d of %d legs, never padded"
+                    % (len(_added), len(legs), requested))
+                if rnote and rnote not in notes:
+                    notes.append(rnote)
+                info["empty_reason"] = None
+                info["shortfall"] = (
+                    None if len(legs) >= requested else
+                    "shortfall: ships %d/%d legs after slip "
+                    "contract exclusions and short-family refill; "
+                    "see exclusions" % (len(legs), requested))
         if legs and not carried and name != "singles_basket":
             kept, cap_dropped = _contract.apply_combined_odds_cap(
                 name, legs, cfg)

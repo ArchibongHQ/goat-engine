@@ -331,7 +331,13 @@ class TestRegenEndToEnd(unittest.TestCase):
         # before the final slip rebuild and report. The report
         # withholds on board completeness only for this frozen
         # board, while Arbiter promotion passes, asserted from
-        # the gate record. Test-change-reason, 23 Dec 2026
+        # the gate record. The funnel census check passes here:
+        # eligible reads zero after the kickoff cutoff, so the
+        # empty categories are lawful empties, not a funnel
+        # collapse. Before 24 Dec 2026 the census module was
+        # missing from the staging chain and the report died
+        # on import before the gate could run at all.
+        # Test-change-reason, 23 Dec 2026
         # Nigerian time: the earlier pin also expected freshness
         # and zero threshold violating slip legs to fail. That
         # pin does not reflect f49dab2c, landed with it, which

@@ -93,7 +93,6 @@
   "manager_country",
   "market_margin_vig_pct",
   "market_movement",
-  "match_context",
   "match_get",
   "match_id",
   "match_ids",
@@ -284,8 +283,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 104,
-  "display_only": 184,
+  "decision": 105,
+  "display_only": 183,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -786,7 +785,8 @@
  "market_movement": [],
  "match_context": [
   "build_batch5.py",
-  "build_fixtures_file.py"
+  "build_fixtures_file.py",
+  "story_selector.py"
  ],
  "match_get": [],
  "match_id": [],

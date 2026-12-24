@@ -295,6 +295,17 @@ def build_funnel_census(board):
                     % (category, candidates, positive),
                     category=category)
             continue
+        if not seams["eligible"]:
+            # No eligible fixture exists to ship, so an empty
+            # category is lawful, not a funnel collapse. The
+            # frozen replay board reads eligible zero after the
+            # kickoff cutoff, and its goal rush and clean sheet
+            # reasons say zero candidate legs among zero senior
+            # eligible fixtures. Judging that wording as a
+            # defect marker withheld an honest empty board.
+            # Other gates still judge completeness and
+            # freshness on such a board.
+            continue
         text = (reason + " " + note).lower()
         # Defect markers judge the empty reason itself. Slip
         # notes carry config history and exclusion counts, and

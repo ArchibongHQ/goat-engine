@@ -58,6 +58,12 @@ PRICING_FILES = {
     "arbiter_producers.py", "oracle_adapter.py",
     "oracle_bucket_stats.py",
     "v2_blend_live.py", "v2_verifier.py",
+    # Funnel census alarms feed the release gate checks, so a
+    # referee presence read here can withhold a board. That is a
+    # decision read, not display. The slice5-referee promotion
+    # bar already registered for pricing readers covers it, and
+    # registering the bar does not promote the field.
+    "funnel_census.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {
@@ -78,6 +84,10 @@ DISPLAY_FILES = {
     "fixture_full_data.py", "context_live.py", "v2_front_desk.py",
     "restored_endpoint_families.py", "decision_sources.py",
     "oracle_copy_joining.py", "extra_signal_shadow.py",
+    # Data consumption census only counts present, constant and
+    # absent values for one printed board line in build_report.
+    # It moves no price, rank, pick or gate verdict.
+    "data_consumption_census.py",
 }
 EXCLUDED_PREFIXES = ("analyze_batch", "analyse_batch", "build_batch",
                      "build_early_analysis")
