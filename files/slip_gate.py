@@ -601,7 +601,34 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
                       else "rollover_guard")
             removed.extend((leg, reason) for leg, _sel in kept)
             kept = []
+    # Below-half named slip suppression binds at booking too,
+    # not only at build. Booking drops shrank Bold 10 from
+    # 10.57 odds at build to a coded 4.25 odds on 24 Dec 2026,
+    # below half its named target. A named slip at less than
+    # half its target mints no code and ships empty with the
+    # achieved odds named, never padded back up.
+    build_cfg = (_cat_cfg(category, cfg).get("build") or {})
+    try:
+        target = float(build_cfg.get("target"))
+    except (TypeError, ValueError):
+        target = None
+    below_half = None
+    if kept and target is not None and target >= 10:
+        total = _total_odds(kept)
+        if total is not None and total < target / 2.0:
+            below_half = (total, target, len(kept))
+            removed.extend(
+                (leg, "below_half_target") for leg, _sel in kept)
+            kept = []
     record = validate_post_backfill(category, kept, requested, cfg)
+    if below_half is not None:
+        record["ok"] = False
+        record["shortfall"] = (
+            "shortfall: no code today, short: achieved %.2f odds "
+            "with %d leg(s) after booking drops, below half its "
+            "%.0f odds target; suppressed rather than mint a "
+            "misleading code, never padded"
+            % (below_half[0], below_half[2], below_half[1]))
     if guard is not None and not kept and removed:
         record["ok"] = False
         record["shortfall"] = (

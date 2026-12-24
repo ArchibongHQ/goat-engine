@@ -24,7 +24,9 @@ FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
 import book_slips_api as booker  # noqa: E402
+import empty_majority_gate  # noqa: E402
 import engine_selfcheck  # noqa: E402
+import postbooking_quality  # noqa: E402
 import slip_gate  # noqa: E402
 
 CFG = json.load(open(os.path.join(FILES, "slips_config.json")))
@@ -107,6 +109,41 @@ class PostBookingTrimmed(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("Lottery" in p and "unverified" in p
                             for p in problems), problems)
+
+    def test_numeric_category_names_are_not_unknown(self):
+        slips = {"empty_majority_gate": {
+                     "config_version":
+                         empty_majority_gate.CONFIG_VERSION},
+                 "slips": []}
+        booking = {"slips": {
+            "Bold 10": {"category": "bold_10", "code": None},
+            "Corners Rush 10": {"category": "corners_10",
+                                "code": None},
+            "Singles Basket 01": {"category": "singles_basket",
+                                  "code": None}}}
+        result = postbooking_quality.assess_postbooking(
+            slips, booking, {"verdicts": []}, "")
+        self.assertFalse(any("unknown category" in failure
+                             for failure in result["failures"]),
+                         result["failures"])
+
+    def test_below_half_named_slip_mints_no_code(self):
+        legs = []
+        for index in range(6):
+            legs.append({
+                "eventId": "e%d" % index, "home": "H", "away": "A",
+                "market": "Over/Under", "specifier": "total=1.5",
+                "outcome": "Over 1.5", "odds": 1.27,
+                "market_family": "totals_%d" % index,
+                "confidence": 90.0, "c_hat": 90.0,
+                "implied_prob": 78.0, "lb_ev": 0.05,
+                "ev_value": 14.0})
+        kept, removed, record = slip_gate.enforce_post_backfill(
+            "bold_10", legs, requested=10, cfg=CFG)
+        self.assertEqual(kept, [])
+        self.assertTrue(any(reason == "below_half_target"
+                            for _leg, reason in removed), removed)
+        self.assertIn("below half", record["shortfall"])
 
 
 if __name__ == "__main__":
