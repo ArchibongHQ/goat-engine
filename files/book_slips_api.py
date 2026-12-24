@@ -2519,15 +2519,31 @@ def _canonical_market_name(market, specifier="", home="", away=""):
     log: Handicap and Asian Handicap with its line suffix, half
     Total and half Over/Under, Excluded Goals and Excluded Number
     of Goals, Home or Away O/U and the named team Over/Under, and
-    an X.5 placeholder market and its specifier line.
+    an X.5 placeholder market and its specifier line. The later
+    24 Dec 2026 alignment booking proved three more shapes in
+    the same class: Asian Handicap against Handicap with a
+    colon line suffix such as 0:2, Home or Away Or Any Clean
+    Sheet against the same name with Team inserted, and a
+    compound market ending in Total against the same compound
+    ending in Over/Under with its line. Each rule is a name
+    shape, never a fixture, and specifier and outcome still
+    must match exactly before a reload can verify.
     """
     name = " ".join(str(market or "").split())
     spec = str(specifier or "")
     if name == "Excluded Goals":
         return "Excluded Number of Goals"
-    if name == "Handicap" or re.fullmatch(
-            r"Asian Handicap [+-]?\d+(?:\.\d+)?", name):
+    if name in ("Handicap", "Asian Handicap") or re.fullmatch(
+            r"(?:Asian )?Handicap [+-]?\d+(?:[.:]\d+)?", name):
         return "Asian Handicap"
+    clean_sheet = re.fullmatch(
+        r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
+    if clean_sheet:
+        return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
+    total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
+    if name.endswith(" & Total") and total:
+        return name[:-len(" & Total")] + \
+            " & Over/Under " + total.group(1)
     name = re.sub(r"^(1st|2nd) Half - Total$",
                   r"\1 Half - Over/Under", name)
     if name in ("Home O/U", "Away O/U"):
@@ -2626,8 +2642,21 @@ def verify_code(code, want_legs, want_total, want_selections=None,
         if got_keys != want_keys:
             detail["mismatch"] = ("reloaded legs do not match the booked "
                                   "selections (substitution or trim)")
-            detail["missing"] = sorted(want_keys - got_keys)[:5]
-            detail["extra"] = sorted(got_keys - want_keys)[:5]
+            missing = want_keys - got_keys
+            extra = got_keys - want_keys
+            detail["missing"] = sorted(missing)[:5]
+            detail["extra"] = sorted(extra)[:5]
+            # Alias-only mismatch: every differing leg pairs up
+            # on fixture, specifier and outcome, and only the
+            # market display name differs. That is an unproven
+            # SportyBet alias, not a trim or substitution, and
+            # re-booking would only mint a duplicate code with
+            # the same reload name. The caller must not re-book;
+            # the code stays unverified until the alias shape
+            # is proven and canonicalised.
+            detail["alias_only"] = bool(missing) and \
+                sorted((k[0], k[2], k[3]) for k in missing) == \
+                sorted((k[0], k[2], k[3]) for k in extra)
             return False, detail
     return True, detail
 
@@ -4458,6 +4487,31 @@ def main():
                 # Reload-verify before journaling (runbook §7).
                 ok, detail = verify_code(code_info["code"], len(chunk),
                                          total, want_selections=chunk)
+                if not ok and detail.get("alias_only"):
+                    # Display-name alias only: fixture, specifier
+                    # and outcome all pair up. Re-booking mints a
+                    # duplicate with the same reload name, so it
+                    # never runs. The code is journalled once and
+                    # recorded unverified until the alias shape
+                    # is proven and canonicalised.
+                    log["slips"][part_name] = {
+                        "code": code_info["code"],
+                        "requested": _requested, "booked": len(chunk),
+                        "totalOdds": total, "unmatched": unmatched,
+                        "backfill_added": [
+                            backfill_leg_record(l) for l in
+                            _backfill_added],
+                        "backfill_candidates_dropped":
+                            _candidates_dropped,
+                        "error": ("reload market-name alias unproven; "
+                                  "not re-booked, duplicate mint "
+                                  "refused"),
+                        "verified": False, "reload": detail}
+                    print(f"{part_name}: {code_info['code']} reload "
+                          "alias-only mismatch — not re-booking, "
+                          "code UNVERIFIED")
+                    journal_code(part_name, code_info, len(chunk), total)
+                    continue
                 if not ok:
                     print(f"{part_name}: {code_info['code']} reload "
                           f"MISMATCH ({detail.get('mismatch') or detail}) — "

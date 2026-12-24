@@ -7750,7 +7750,14 @@ def _three_odds_oracle_fallback(built, ranked_eligible, cfg):
                 "any market fill %.2f odds at %.1f%% joint "
                 "confidence, same band and joint floor, never "
                 "padded" % (len(legs), prod, joint * 100.0))
-        target_info["legs"] = list(legs)
+        # Stamp every bridge leg with its source, on a copy so
+        # the shared ranked pool leg keeps its own identity.
+        # The booking gate accepts any-market legs on the
+        # rollover slips only with this stamp; without it the
+        # Tier 1 Over 1.5 definition removes them at booking.
+        target_info["legs"] = [
+            dict(leg, sourced_from="oracle_odds3_bridge")
+            for leg in legs]
         target_info["oracle_bridge"] = True
         target_info["combined_odds"] = prod
         target_info["shortfall"] = None
