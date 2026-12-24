@@ -67,7 +67,13 @@ machine differs from the HP machine:
   is not something plumbing around verbatim code can change.
   Alternative egress (HP machine or cloud browser) runs the
   identical sequence; pack for the coordinator is recorded in
-  the lane report.
+  the lane report. Cloud browser egress answered 24 Dec 2026
+  13:03 WAT with no captcha. The cloud seam below accepts raw
+  answer text keyed by the exact Oracle query, seeds the shared
+  cache in Oracle shape with egress provenance, and builds the
+  prioritised remaining query pack in Oracle priority order.
+  A cloud summary is recorded as a summary, never as verbatim
+  page text.
 
 Deviation table, Oracle line against GOAT line, reason each:
   Oracle LiveAsker._start launch(headless, _launch_args) |
@@ -549,10 +555,17 @@ def _kickoff_utc(event, date: str) -> str:
     raw = event.get("kickoff_utc")
     if isinstance(raw, str) and raw[:10] == date:
         return raw
-    wat = event.get("kickoff_wat") or event.get("kickoff") or ""
+    wat = str(event.get("kickoff_wat") or event.get("kickoff") or "")
+    try:
+        parsed = datetime.fromisoformat(wat.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        pass
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"):
         try:
-            parsed = datetime.strptime(str(wat)[:19], fmt)
+            parsed = datetime.strptime(wat[:19], fmt)
             return (parsed - timedelta(hours=1)).strftime(
                 "%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
@@ -745,6 +758,313 @@ def collect_referee_injuries(events, date: str, run_dir,
             "cache_file": str(cache_file)}
 
 
+# ------------------------------------------------------- cloud egress seam
+# 24 Dec 2026 13:03 WAT a cloud browser query answered with no
+# captcha while this VM egress was captcha-blocked. Cloud egress is
+# plumbing around the same Oracle templates, parsers, validators and
+# cache shapes. It changes where the question is asked. It does not
+# change what is asked, how answers parse, or how they are labelled.
+# A cloud answer that arrives as a summary is recorded as a summary.
+# It is never dressed up as a verbatim page capture.
+
+CLOUD_EGRESS = "cloud_browser"
+CLOUD_EVIDENCE_KIND = "cloud_browser_raw_summary"
+
+# Six true-gap fixtures named by the expected-goals lineage probe:
+# Oracle printed a split, GOAT missed a side. Event ids are the
+# Sportradar identity from the 24 Dec 2026 events file.
+TRUE_GAP_EVENT_IDS_20261224 = (
+    "sr:match:77499742",   # Ankara Keciorengucu vs Kocaelispor
+    "sr:match:77951350",   # Goztepe Izmir vs Corum FK
+    "sr:match:77499754",   # Trabzonspor vs Sebat Genclik Spor
+    "sr:match:76911514",   # Shenavar Sazi Qeshm vs Ario Eslamshahr
+    "sr:match:76511120",   # Maccabi Holon FC vs Maccabi Kishronot Hadera
+    "sr:match:76511122",   # Maccabi Tel Aviv WFC vs Bnot Netanya FC
+)
+
+
+def cloud_raw_text_ask(answers_by_query):
+    """Ask seam for cloud egress raw text, keyed by exact query.
+
+    The collectors build the exact Oracle query and call ask(query).
+    A cloud browser run returns raw answer text for that query. This
+    seam hands that text back unchanged. An unknown query returns
+    None, which the Oracle collectors treat as an empty answer and
+    never cache as data. No text is edited, summarised or repaired
+    here, because parser validation must judge what arrived.
+    """
+    answers = dict(answers_by_query or {})
+
+    def ask(query):
+        text = answers.get(query)
+        return text if isinstance(text, str) and text.strip() else None
+
+    return ask
+
+
+def render_cloud_summary_text(record: dict) -> str:
+    """Faithful plain text rendering of a cloud summary record.
+
+    Used only when the cloud run handed back a summary instead of
+    full page text. Every name, status and reason comes from the
+    record. Nothing is added: no card average, no extra player, no
+    verbatim claim. Headings use the exact fixture team names so
+    the imported Oracle injury parser can assign each side.
+    """
+    lines = []
+    referee = (record.get("referee") or "").strip()
+    if referee:
+        lines.append("Referee: %s." % referee)
+    for side in ("home", "away"):
+        team = (record.get(side) or "").strip()
+        players = record.get(side + "_players") or []
+        if not team or not players:
+            continue
+        lines.append("%s:" % team)
+        for player in players:
+            name = (player.get("name") or "").strip()
+            status = (player.get("status") or "").strip()
+            reason = (player.get("reason") or "").strip()
+            if not name or not status:
+                continue
+            if reason:
+                lines.append("- %s - %s (%s)" % (name, status, reason))
+            else:
+                lines.append("- %s - %s" % (name, status))
+    return "\n".join(lines)
+
+
+def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
+                               answer_text: str,
+                               fetched_at: Optional[str] = None,
+                               evidence_kind: str = CLOUD_EVIDENCE_KIND,
+                               verbatim: bool = False) -> dict:
+    """Seed one cloud shared answer into the Oracle raw cache shape.
+
+    Cache entry core keys match fetch_injuries_aimode.collect_answers
+    exactly: home, away, league, query, answer, source, fetchedAt.
+    Provenance keys are added beside them: egress cloud_browser,
+    evidence_kind, verbatim flag. The imported parsers ignore the
+    extra keys. An existing different cached answer is never
+    overwritten. After seeding, the normal offline collect pass
+    builds injury and referee entries, stores and census counts
+    with zero new queries.
+    """
+    core = oracle_tool("fetch_injuries_aimode")
+    shaped = sidecar_shape(events, date)
+    fixtures = core.select_fixtures(shaped, date)
+    fixture = next((f for f in fixtures
+                    if f["eventId"] == str(event_id)), None)
+    if fixture is None:
+        raise ValueError("event %s is not in the Oracle shared "
+                         "selection for %s" % (event_id, date))
+    if not isinstance(answer_text, str) or not answer_text.strip():
+        raise ValueError("cloud answer text is empty")
+    if core.is_blocked_page(answer_text):
+        raise ValueError("cloud answer text is a blocked page, "
+                         "not data")
+    query = core.build_query(fixture, date)
+    answer = core.extract_answer(answer_text, query) or answer_text
+    root = cache_root(run_dir)
+    cache_file = root / "aimode" / ("raw_%s.json" % date)
+    cache = core.load_json(cache_file, {})
+    existing = cache.get(fixture["eventId"])
+    seeded = False
+    if existing is None:
+        cache[fixture["eventId"]] = {
+            "home": fixture["home"], "away": fixture["away"],
+            "league": fixture["league"], "query": query,
+            "answer": answer[:4000], "source": SOURCE_SHARED,
+            "fetchedAt": fetched_at or utc_now_iso(),
+            "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
+            "verbatim": bool(verbatim),
+            "confidence": CONFIDENCE,
+        }
+        write_json_atomic(cache_file, cache)
+        seeded = True
+    elif existing.get("answer") != answer[:4000]:
+        raise ValueError("a different cached answer already exists "
+                         "for %s; refusing to overwrite" % event_id)
+    shared = collect_referee_injuries(events, date, run_dir, None,
+                                      sleep_s=0)
+    return {"seeded": seeded, "eventId": fixture["eventId"],
+            "query": query, "cache_file": str(cache_file),
+            "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
+            "verbatim": bool(verbatim), "shared": shared,
+            "census": census_fields(events, shared=shared)}
+
+
+def _pack_entry(rank, tier, fixture, query, cache_path, validation,
+                side=None, team=None):
+    entry = {"rank": rank, "tier": tier,
+             "eventId": fixture.get("eventId"),
+             "home": fixture.get("home"), "away": fixture.get("away"),
+             "league": fixture.get("league"),
+             "kickoff_utc": fixture.get("kickoff_utc"),
+             "marketCount": fixture.get("marketCount"),
+             "query": query, "cache_path": str(cache_path),
+             "validation": validation,
+             "pacing": {"sleep_s": DEFAULT_SLEEP_S,
+                        "jitter_s": "0-2", "one_page_at_a_time": True},
+             "confidence": CONFIDENCE}
+    if side:
+        entry["side"] = side
+    if team:
+        entry["team"] = team
+    return entry
+
+
+def build_cloud_query_pack(events, date: str, run_dir,
+                           structured_xg=None,
+                           true_gap_event_ids=(),
+                           answered_shared_event_ids=(),
+                           max_queries: int = DEFAULT_MAX_QUERIES) -> dict:
+    """Prioritised remaining cloud query pack, Oracle order kept.
+
+    Tier 1 stats: the named true-gap fixtures only, Oracle stats
+    selector priority (senior first, marketCount descending), two
+    exact Oracle queries per fixture, one per team, because that is
+    how fetch_stats_aimode asks. Validation is the imported stats
+    validator: same team, minimum five rows a side, dates before
+    kickoff inside 365 days, whole scores, half-time inside
+    full-time. Note the named deviation: these fixtures carry gismo
+    blocks, so the normal gap-only selector would skip them. They
+    are queried because the lineage probe proved a missing side,
+    and the pack names that reason instead of hiding it.
+
+    Tier 2 referee and injuries: Oracle shared selector priority,
+    marketCount descending, one exact shared query per fixture,
+    cap 40, already answered fixtures excluded. Validation is the
+    imported injury and referee parsers on the shared cache.
+
+    Tier 3 residual expected goals: teams still missing after the
+    structured table, ordered by their fixture marketCount so the
+    cap spends on fixtures that can reach a slip, one exact Oracle
+    query per team, cap 40. Validation is the imported prose
+    extractor with figures bounded 0 to 6. Structured records are
+    never queried and never overwritten.
+
+    Every entry carries its cache path under the run folder tree.
+    Captcha on any route stops that route. Nothing is bypassed.
+    """
+    core = oracle_tool("fetch_injuries_aimode")
+    stats_tool = oracle_tool("fetch_stats_aimode")
+    xg_tool = oracle_tool("fetch_xg_fallback")
+    root = cache_root(run_dir)
+    shaped = sidecar_shape(events, date)
+    by_id = {f["eventId"]: f for f in shaped}
+
+    # Tier 1: true-gap stats, Oracle selector priority.
+    gap_ids = [str(e) for e in true_gap_event_ids]
+    gap_shaped = []
+    for row in shaped:
+        if row["eventId"] in gap_ids:
+            blanked = dict(row)
+            blanked["stats"] = {}
+            gap_shaped.append(blanked)
+    gap_fixtures = stats_tool.select_fixtures(
+        gap_shaped, date, now=None, event_ids=set(gap_ids))
+    stats_entries = []
+    rank = 0
+    for fixture in gap_fixtures:
+        for side in ("home", "away"):
+            rank += 1
+            stats_entries.append(_pack_entry(
+                rank, "stats_true_gap", fixture,
+                stats_tool.build_query(fixture[side],
+                                       fixture["league"], date),
+                stats_tool.cache_file(root / "stats_aimode", date,
+                                      fixture["eventId"]),
+                "fetch_stats_aimode.parse_side and validate_rows: "
+                "same team, minimum 5 rows, dates before kickoff "
+                "inside 365 days, whole scores, half-time inside "
+                "full-time; both sides ok before any fill",
+                side=side, team=fixture[side]))
+
+    # Tier 2: shared referee and injuries, marketCount priority.
+    answered = {str(e) for e in answered_shared_event_ids}
+    shared_fixtures = [f for f in core.select_fixtures(shaped, date)
+                       if f["eventId"] not in answered]
+    shared_entries = []
+    for rank, fixture in enumerate(shared_fixtures[:max_queries], 1):
+        shared_entries.append(_pack_entry(
+            rank, "referee_injuries_shared", fixture,
+            core.build_query(fixture, date),
+            root / "aimode" / ("raw_%s.json" % date),
+            "fetch_injuries_aimode.parse_injuries_answer and "
+            "fetch_referee_aimode.parse_referee_answer on the one "
+            "shared cached answer; unknown stays unknown, averages "
+            "only when explicit and believable"))
+
+    # Tier 3: residual expected goals, fixture liquidity order.
+    team_priority = {}
+    for fixture in core.select_fixtures(shaped, date):
+        for side in ("home", "away"):
+            team = fixture[side]
+            team_priority[team] = max(team_priority.get(team, 0),
+                                      fixture["marketCount"] or 0)
+    for row in shaped:
+        for side in ("home", "away"):
+            team_priority.setdefault(row[side], row["marketCount"] or 0)
+    ordered_teams = sorted(team_priority,
+                           key=lambda t: (-team_priority[t], t))
+    residual = residual_xg_teams(ordered_teams, structured_xg or {})
+    xg_entries = []
+    for rank, team in enumerate(residual[:max_queries], 1):
+        fixture = next((by_id[f["eventId"]] for f in shaped
+                        if team in (f["home"], f["away"])), {})
+        entry = _pack_entry(
+            rank, "xg_residual", fixture,
+            xg_tool._QUERY_TMPL.format(team=team),
+            root / "xg" / "ai_mode_xg.json",
+            "fetch_xg_fallback._extract_xg_from_text: xG and xGA "
+            "per game bounded 0 to 6, tagged google_ai low "
+            "confidence, structured record always wins",
+            team=team)
+        entry["marketCount"] = team_priority[team]
+        xg_entries.append(entry)
+
+    return {
+        "date": date, "egress": CLOUD_EGRESS,
+        "generatedAt": utc_now_iso(), "confidence": CONFIDENCE,
+        "caps": {"max_queries_per_tier": max_queries,
+                 "budget_s": DEFAULT_BUDGET_S,
+                 "timeout_s": DEFAULT_TIMEOUT_S,
+                 "sleep_s": DEFAULT_SLEEP_S, "jitter_s": "0-2",
+                 "one_page_at_a_time": True,
+                 "captcha": "stop that route, never bypass"},
+        "tiers": [
+            {"tier": "stats_true_gap",
+             "fixtures": len(gap_fixtures),
+             "queries": len(stats_entries),
+             "note": "two Oracle queries per fixture, one per "
+                     "team; fixtures carry gismo blocks and are "
+                     "queried only because the lineage probe "
+                     "proved a missing side",
+             "entries": stats_entries},
+            {"tier": "referee_injuries_shared",
+             "fixtures": len(shared_fixtures),
+             "queries": len(shared_entries),
+             "over_cap": max(0, len(shared_fixtures) - max_queries),
+             "answered_excluded": sorted(answered),
+             "note": "one shared Oracle query per fixture serves "
+                     "referee and injuries; marketCount priority",
+             "entries": shared_entries},
+            {"tier": "xg_residual",
+             "teams": len(ordered_teams),
+             "residual": len(residual),
+             "queries": len(xg_entries),
+             "over_cap": max(0, len(residual) - max_queries),
+             "structured_supplied": bool(structured_xg),
+             "note": "residual only after structured merge; when "
+                     "no structured table is supplied every team "
+                     "is residual and the pack says so",
+             "entries": xg_entries},
+        ],
+    }
+
+
+
 # ---------------------------------------------------------------- census
 
 def census_fields(events, xg_stats=None, shared=None,
@@ -828,6 +1148,15 @@ def main(argv=None) -> int:
     ap.add_argument("--sleep-s", type=float, default=DEFAULT_SLEEP_S)
     ap.add_argument("--offline", action="store_true",
                     help="Cache only. No browser, no queries.")
+    ap.add_argument("--cloud-shared-answer",
+                    help="Cloud egress evidence JSON: either an "
+                         "evidence record with home_players and "
+                         "away_players, or {eventId, answer}. "
+                         "Seeded into the Oracle shared cache, "
+                         "parsed offline, zero new queries.")
+    ap.add_argument("--cloud-pack-out",
+                    help="Write the prioritised remaining cloud "
+                         "query pack JSON to this path and exit.")
     args = ap.parse_args(argv)
 
     run_dir = Path(args.run_dir)
@@ -836,6 +1165,50 @@ def main(argv=None) -> int:
         events = events.get("events") or []
     structured = (load_json(Path(args.structured_xg), {})
                   if args.structured_xg else {})
+
+    if args.cloud_shared_answer or args.cloud_pack_out:
+        answered = []
+        cloud_summary = {"date": args.date, "egress": CLOUD_EGRESS,
+                         "confidence": CONFIDENCE,
+                         "generatedAt": utc_now_iso(),
+                         "queries_spent": 0, "blocked": False}
+        if args.cloud_shared_answer:
+            record = load_json(Path(args.cloud_shared_answer), {})
+            answer = record.get("answer") or render_cloud_summary_text(
+                record)
+            ingested = ingest_cloud_shared_answer(
+                events, args.date, run_dir, record.get("eventId"),
+                answer,
+                fetched_at=record.get("fetched_at_utc")
+                or record.get("fetchedAt"),
+                evidence_kind=record.get("evidence_kind")
+                or CLOUD_EVIDENCE_KIND,
+                verbatim=bool(record.get("verbatim")))
+            answered.append(ingested["eventId"])
+            cloud_summary["cloud_shared"] = {
+                k: ingested[k] for k in
+                ("seeded", "eventId", "query", "cache_file",
+                 "evidence_kind", "verbatim")}
+            cloud_summary["census"] = ingested["census"]
+            cloud_summary["referee_found"] = ingested["shared"][
+                "referee_found"]
+        if args.cloud_pack_out:
+            pack = build_cloud_query_pack(
+                events, args.date, run_dir, structured_xg=structured,
+                true_gap_event_ids=TRUE_GAP_EVENT_IDS_20261224,
+                answered_shared_event_ids=answered,
+                max_queries=args.max_queries)
+            write_json_atomic(Path(args.cloud_pack_out), pack)
+            cloud_summary["cloud_pack"] = {
+                "path": str(args.cloud_pack_out),
+                "tiers": [{"tier": t["tier"],
+                           "queries": t["queries"]}
+                          for t in pack["tiers"]]}
+        write_json_atomic(run_dir / "google_ai_mode.json",
+                          cloud_summary)
+        print("[google-ai-mode] %s cloud egress queries=0 -> %s"
+              % (args.date, run_dir / "google_ai_mode.json"))
+        return 0
 
     summary = {"date": args.date, "source": SOURCE_SHARED,
                "confidence": CONFIDENCE, "generatedAt": utc_now_iso(),

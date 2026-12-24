@@ -353,6 +353,140 @@ class EgressPlumbingTest(unittest.TestCase):
         self.assertIn(gam.EGRESS_CA_NICKNAME, add)
         self.assertIn("C,,", add)
 
+class CloudEgressTest(unittest.TestCase):
+    def fixture_record(self):
+        path = (Path(__file__).resolve().parent / "fixtures" /
+                "cloud_ai_mode_goztepe_corum_2026-12-24.json")
+        return json.loads(path.read_text())
+
+    def goztepe_event(self):
+        return {"eventId": "sr:match:77951350",
+                "home": "Goztepe Izmir", "away": "Corum FK",
+                "league": "Turkiye Kupasi",
+                "kickoff_wat": DATE + "T15:00:00+01:00",
+                "marketCount_listing": 223, "stats": {}}
+
+    def test_cloud_summary_parses_through_oracle_parsers(self):
+        record = self.fixture_record()
+        self.assertFalse(record["verbatim"])
+        self.assertEqual(record["evidence_kind"],
+                         "cloud_browser_raw_summary")
+        text = gam.render_cloud_summary_text(record)
+        core = gam.oracle_tool("fetch_injuries_aimode")
+        referee_tool = gam.oracle_tool("fetch_referee_aimode")
+        injuries = core.parse_injuries_answer(
+            text, record["home"], record["away"])
+        self.assertEqual(injuries["status"], "found")
+        self.assertEqual(len(injuries["home"]), 7)
+        self.assertEqual(len(injuries["away"]), 6)
+        self.assertEqual(injuries["home"][0],
+                         {"name": "Furkan Bayir", "type": "out",
+                          "reason": "cruciate"})
+        self.assertEqual(injuries["away"][0]["type"], "suspended")
+        self.assertEqual(injuries["away"][0]["reason"], "red card")
+        referee = referee_tool.parse_referee_answer(text)
+        self.assertEqual(referee["referee"], "Yucel Buyuk")
+        self.assertEqual(referee["status"], "found")
+        # No average was summarised, so none is invented.
+        self.assertIsNone(referee["avgYellowCards"])
+        self.assertIsNone(referee["penaltiesPerMatch"])
+
+    def test_cloud_ingest_cache_shape_census_and_no_overwrite(self):
+        record = self.fixture_record()
+        text = gam.render_cloud_summary_text(record)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = gam.ingest_cloud_shared_answer(
+                [self.goztepe_event()], DATE, tmp, record["eventId"],
+                text, fetched_at=record["fetched_at_utc"])
+            self.assertTrue(out["seeded"])
+            self.assertFalse(out["verbatim"])
+            cache = json.loads(Path(out["cache_file"]).read_text())
+            entry = cache[record["eventId"]]
+            for key in ("home", "away", "league", "query", "answer",
+                        "source", "fetchedAt"):
+                self.assertIn(key, entry)
+            self.assertEqual(entry["egress"], "cloud_browser")
+            self.assertEqual(entry["evidence_kind"],
+                             "cloud_browser_raw_summary")
+            self.assertEqual(entry["source"], "google_ai_mode")
+            self.assertEqual(out["census"]["aimode_referee"],
+                             {"present": 1, "of": 1,
+                              "sources": {"google_ai_mode": 1},
+                              "confidence": "low"})
+            self.assertEqual(out["census"]["aimode_injuries"]
+                             ["present"], 1)
+            again = gam.ingest_cloud_shared_answer(
+                [self.goztepe_event()], DATE, tmp, record["eventId"],
+                text, fetched_at=record["fetched_at_utc"])
+            self.assertFalse(again["seeded"])
+            with self.assertRaises(ValueError):
+                gam.ingest_cloud_shared_answer(
+                    [self.goztepe_event()], DATE, tmp,
+                    record["eventId"], "Referee: Someone Else.")
+
+    def test_cloud_raw_text_ask_seam_exact_query_only(self):
+        ask = gam.cloud_raw_text_ask({"exact query": "raw answer"})
+        self.assertEqual(ask("exact query"), "raw answer")
+        self.assertIsNone(ask("different query"))
+        # The seam drives the normal shared collector unchanged.
+        with tempfile.TemporaryDirectory() as tmp:
+            core = gam.oracle_tool("fetch_injuries_aimode")
+            shaped = gam.sidecar_shape([self.goztepe_event()], DATE)
+            fixture = core.select_fixtures(shaped, DATE)[0]
+            query = core.build_query(fixture, DATE)
+            record = self.fixture_record()
+            seam = gam.cloud_raw_text_ask(
+                {query: gam.render_cloud_summary_text(record)})
+            shared = gam.collect_referee_injuries(
+                [self.goztepe_event()], DATE, tmp, seam, sleep_s=0)
+            self.assertEqual(shared["collect"]["queried"], 1)
+            self.assertEqual(shared["referee_found"], 1)
+            self.assertEqual(shared["injuries"][0]["home_count"], 7)
+            self.assertEqual(shared["injuries"][0]["away_count"], 6)
+
+    def test_cloud_pack_priority_caps_templates_and_paths(self):
+        events = [self.goztepe_event(),
+                  gap_event("sr:match:9", "Kappa FC", "Lambda FC")]
+        events[1]["marketCount_listing"] = 300
+        events[1]["league"] = "Test League"
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = gam.build_cloud_query_pack(
+                events, DATE, tmp,
+                structured_xg={"kappa fc": {"xgf": 1.5, "xga": 1.0,
+                                            "src": "fotmob"}},
+                true_gap_event_ids=[events[0]["eventId"]],
+                answered_shared_event_ids=[events[0]["eventId"]],
+                max_queries=40)
+            tiers = {t["tier"]: t for t in pack["tiers"]}
+            stats = tiers["stats_true_gap"]
+            self.assertEqual(stats["fixtures"], 1)
+            self.assertEqual(stats["queries"], 2)
+            self.assertIn("last 10 completed matches",
+                          stats["entries"][0]["query"])
+            self.assertIn("stats_aimode", stats["entries"][0]
+                          ["cache_path"])
+            shared = tiers["referee_injuries_shared"]
+            self.assertEqual(shared["queries"], 1)
+            self.assertEqual(shared["entries"][0]["eventId"],
+                             "sr:match:9")
+            self.assertIn("list each team's confirmed injured",
+                          shared["entries"][0]["query"])
+            self.assertTrue(shared["entries"][0]["cache_path"]
+                            .endswith("raw_%s.json" % DATE))
+            xg = tiers["xg_residual"]
+            teams = [e["team"] for e in xg["entries"]]
+            self.assertNotIn("Kappa FC", teams)
+            self.assertIn("Lambda FC", teams)
+            self.assertIn("football xG and xGA",
+                          xg["entries"][0]["query"])
+            self.assertEqual(pack["caps"]["sleep_s"], 6.0)
+            self.assertEqual(pack["caps"]["max_queries_per_tier"], 40)
+
+    def test_kickoff_offset_parsed_for_pack_order(self):
+        shaped = gam.sidecar_shape([self.goztepe_event()], DATE)
+        self.assertEqual(shaped[0]["kickoff_utc"],
+                         DATE + "T14:00:00Z")
+
 
 if __name__ == "__main__":
     unittest.main()

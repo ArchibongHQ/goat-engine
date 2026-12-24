@@ -1,0 +1,1872 @@
+{
+ "answered": [
+  {
+   "answered_at_wat": "2026-12-24T13:03:00+01:00",
+   "egress": "cloud_browser",
+   "eventId": "sr:match:77951350",
+   "evidence_file": "files/tests/fixtures/cloud_ai_mode_goztepe_corum_2026-12-24.json",
+   "evidence_kind": "cloud_browser_raw_summary",
+   "fixture": "Goztepe Izmir vs Corum FK",
+   "verbatim": false
+  }
+ ],
+ "caps": {
+  "budget_s": 600.0,
+  "captcha": "stop that route, never bypass",
+  "jitter_s": "0-2",
+  "max_queries_per_tier": 40,
+  "one_page_at_a_time": true,
+  "sleep_s": 6.0,
+  "timeout_s": 45.0
+ },
+ "confidence": "low",
+ "date": "2026-12-24",
+ "egress": "cloud_browser",
+ "generatedAt": "2026-12-24T12:05:41Z",
+ "run_dir_note": "Cache paths use RUN_DIR placeholder. Regenerate with --cloud-pack-out against the real run folder before use, or replace RUN_DIR with that folder path.",
+ "tiers": [
+  {
+   "entries": [
+    {
+     "away": "Kocaelispor",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77499742.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499742",
+     "home": "Ankara Keciorengucu",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ankara Keciorengucu (Turkiye Kupasi) football: list Ankara Keciorengucu's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Ankara Keciorengucu goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 1,
+     "side": "home",
+     "team": "Ankara Keciorengucu",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Kocaelispor",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77499742.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499742",
+     "home": "Ankara Keciorengucu",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Kocaelispor (Turkiye Kupasi) football: list Kocaelispor's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Kocaelispor goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 2,
+     "side": "away",
+     "team": "Kocaelispor",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Corum FK",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77951350.json",
+     "confidence": "low",
+     "eventId": "sr:match:77951350",
+     "home": "Goztepe Izmir",
+     "kickoff_utc": "2026-12-24T14:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Goztepe Izmir (Turkiye Kupasi) football: list Goztepe Izmir's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Goztepe Izmir goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 3,
+     "side": "home",
+     "team": "Goztepe Izmir",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Corum FK",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77951350.json",
+     "confidence": "low",
+     "eventId": "sr:match:77951350",
+     "home": "Goztepe Izmir",
+     "kickoff_utc": "2026-12-24T14:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Corum FK (Turkiye Kupasi) football: list Corum FK's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Corum FK goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 4,
+     "side": "away",
+     "team": "Corum FK",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Ario Eslamshahr",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76911514.json",
+     "confidence": "low",
+     "eventId": "sr:match:76911514",
+     "home": "Shenavar Sazi Qeshm",
+     "kickoff_utc": "2026-12-24T12:45:00Z",
+     "league": "Azadegan League",
+     "marketCount": 30,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Shenavar Sazi Qeshm (Azadegan League) football: list Shenavar Sazi Qeshm's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Shenavar Sazi Qeshm goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 5,
+     "side": "home",
+     "team": "Shenavar Sazi Qeshm",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Ario Eslamshahr",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76911514.json",
+     "confidence": "low",
+     "eventId": "sr:match:76911514",
+     "home": "Shenavar Sazi Qeshm",
+     "kickoff_utc": "2026-12-24T12:45:00Z",
+     "league": "Azadegan League",
+     "marketCount": 30,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ario Eslamshahr (Azadegan League) football: list Ario Eslamshahr's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Ario Eslamshahr goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 6,
+     "side": "away",
+     "team": "Ario Eslamshahr",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Sebat Genclik Spor",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77499754.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499754",
+     "home": "Trabzonspor",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 13,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Trabzonspor (Turkiye Kupasi) football: list Trabzonspor's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Trabzonspor goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 7,
+     "side": "home",
+     "team": "Trabzonspor",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Sebat Genclik Spor",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_77499754.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499754",
+     "home": "Trabzonspor",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 13,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Sebat Genclik Spor (Turkiye Kupasi) football: list Sebat Genclik Spor's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Sebat Genclik Spor goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 8,
+     "side": "away",
+     "team": "Sebat Genclik Spor",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Maccabi Kishronot Hadera",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76511120.json",
+     "confidence": "low",
+     "eventId": "sr:match:76511120",
+     "home": "Maccabi Holon FC",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Liga Al, Women",
+     "marketCount": 10,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Maccabi Holon FC (Liga Al, Women) football: list Maccabi Holon FC's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Maccabi Holon FC goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 9,
+     "side": "home",
+     "team": "Maccabi Holon FC",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Maccabi Kishronot Hadera",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76511120.json",
+     "confidence": "low",
+     "eventId": "sr:match:76511120",
+     "home": "Maccabi Holon FC",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Liga Al, Women",
+     "marketCount": 10,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Maccabi Kishronot Hadera (Liga Al, Women) football: list Maccabi Kishronot Hadera's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Maccabi Kishronot Hadera goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 10,
+     "side": "away",
+     "team": "Maccabi Kishronot Hadera",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Bnot Netanya FC",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76511122.json",
+     "confidence": "low",
+     "eventId": "sr:match:76511122",
+     "home": "Maccabi Tel Aviv WFC",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Liga Al, Women",
+     "marketCount": 5,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Maccabi Tel Aviv WFC (Liga Al, Women) football: list Maccabi Tel Aviv WFC's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Maccabi Tel Aviv WFC goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 11,
+     "side": "home",
+     "team": "Maccabi Tel Aviv WFC",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    },
+    {
+     "away": "Bnot Netanya FC",
+     "cache_path": "RUN_DIR/google_ai_mode/stats_aimode/2026-12-24/sr_match_76511122.json",
+     "confidence": "low",
+     "eventId": "sr:match:76511122",
+     "home": "Maccabi Tel Aviv WFC",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "Liga Al, Women",
+     "marketCount": 5,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Bnot Netanya FC (Liga Al, Women) football: list Bnot Netanya FC's last 10 completed matches played before 2026-12-24, newest first. Reply with only a JSON object: {\"team\": team name, \"matches\": [{\"date\": \"YYYY-MM-DD\", \"opponent\": name, \"venue\": \"H\" or \"A\", \"goals_for\": Bnot Netanya FC goals, \"goals_against\": opponent goals, \"ht_for\": half-time goals for or null, \"ht_against\": half-time goals against or null, \"source\": url}]}",
+     "rank": 12,
+     "side": "away",
+     "team": "Bnot Netanya FC",
+     "tier": "stats_true_gap",
+     "validation": "fetch_stats_aimode.parse_side and validate_rows: same team, minimum 5 rows, dates before kickoff inside 365 days, whole scores, half-time inside full-time; both sides ok before any fill"
+    }
+   ],
+   "fixtures": 6,
+   "note": "two Oracle queries per fixture, one per team; fixtures carry gismo blocks and are queried only because the lineage probe proved a missing side",
+   "queries": 12,
+   "tier": "stats_true_gap"
+  },
+  {
+   "answered_excluded": [
+    "sr:match:77951350"
+   ],
+   "entries": [
+    {
+     "away": "Balikesirspor",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499750",
+     "home": "Gaziantep FK",
+     "kickoff_utc": "2026-12-24T10:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Gaziantep FK vs Balikesirspor (Turkiye Kupasi) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 1,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Kocaelispor",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499742",
+     "home": "Ankara Keciorengucu",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ankara Keciorengucu vs Kocaelispor (Turkiye Kupasi) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 2,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Ahly SC (EGY)",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463794",
+     "home": "Ceramica Cleopatra",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 227,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ceramica Cleopatra vs AL Ahly SC (EGY) (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 3,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Modern Sport FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463792",
+     "home": "Suez Petrojet",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Suez Petrojet vs Modern Sport FC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 4,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Zed FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463790",
+     "home": "Al Ittihad Alexandria Club",
+     "kickoff_utc": "2026-12-24T15:00:00Z",
+     "league": "Premier League",
+     "marketCount": 220,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al Ittihad Alexandria Club vs Zed FC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 5,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Wydad AC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77867122",
+     "home": "Raja Casablanca Athletic",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Botola Pro D1",
+     "marketCount": 212,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Raja Casablanca Athletic vs Wydad AC (Botola Pro D1) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 6,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Chonburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942646",
+     "home": "Pattani FC",
+     "kickoff_utc": "2026-12-24T11:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 210,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Pattani FC vs Chonburi FC (Thai League 1) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 7,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Arema FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73576806",
+     "home": "Borneo Samarinda",
+     "kickoff_utc": "2026-12-24T08:30:00Z",
+     "league": "Super League",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Borneo Samarinda vs Arema FC (Super League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 8,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Ratchaburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942648",
+     "home": "Lamphun Warriors FC",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Lamphun Warriors FC vs Ratchaburi FC (Thai League 1) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 9,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Khor Fakkan Club",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174784",
+     "home": "Al-Nasr Dubai CSC",
+     "kickoff_utc": "2026-12-24T12:50:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al-Nasr Dubai CSC vs Khor Fakkan Club (Arabian Gulf League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 10,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Al Ain FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174792",
+     "home": "Sharjah FC",
+     "kickoff_utc": "2026-12-24T15:35:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Sharjah FC vs Al Ain FC (Arabian Gulf League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 11,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "CS Cartagines",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:78100636",
+     "home": "Liga Deportiva Alajuelense",
+     "kickoff_utc": "2026-12-24T02:00:00Z",
+     "league": "Primera Division",
+     "marketCount": 195,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Liga Deportiva Alajuelense vs CS Cartagines (Primera Division) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 12,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Mount Pleasant FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708598",
+     "home": "Racing United FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Racing United FC vs Mount Pleasant FC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 13,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Arnett Gardens FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708606",
+     "home": "Dunbeholden FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Dunbeholden FC vs Arnett Gardens FC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 14,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Montego Bay United",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708608",
+     "home": "Tru-Juice FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Tru-Juice FC vs Montego Bay United (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 15,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Arabi",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76638434",
+     "home": "AL Jazeera Club Amman",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Jordan League",
+     "marketCount": 179,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "AL Jazeera Club Amman vs AL Arabi (Jordan League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 16,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Young Africans SC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:78068386",
+     "home": "Dodoma FC",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Premier League",
+     "marketCount": 176,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Dodoma FC vs Young Africans SC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 17,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "KF Egnatia Rrogozhine",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814364",
+     "home": "KF Teuta",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "KF Teuta vs KF Egnatia Rrogozhine (Kategoria Superiore) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 18,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "KF Tirana",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814366",
+     "home": "FC Dinamo City",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "FC Dinamo City vs KF Tirana (Kategoria Superiore) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 19,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Maccabi Achi Nazareth FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:111111114634667",
+     "home": "Hapoel Acre FC",
+     "kickoff_utc": "2026-12-24T17:00:00Z",
+     "league": "State Cup",
+     "marketCount": 119,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Hapoel Acre FC vs Maccabi Achi Nazareth FC (State Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 20,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Maccabi Bney Reine",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:111111114634674",
+     "home": "Ironi Nesher",
+     "kickoff_utc": "2026-12-24T17:00:00Z",
+     "league": "State Cup",
+     "marketCount": 119,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ironi Nesher vs Maccabi Bney Reine (State Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 21,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Maccabi Herzliya",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:111111114634677",
+     "home": "Maccabi Y.",
+     "kickoff_utc": "2026-12-24T17:00:00Z",
+     "league": "State Cup",
+     "marketCount": 117,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Maccabi Y. vs Maccabi Herzliya (State Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 22,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Maccabi Ironi Kiryat Gat",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:111111114634668",
+     "home": "Hapoel Azor FC",
+     "kickoff_utc": "2026-12-24T17:00:00Z",
+     "league": "State Cup",
+     "marketCount": 116,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Hapoel Azor FC vs Maccabi Ironi Kiryat Gat (State Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 23,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Ironi Tiberias",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:111111114634678",
+     "home": "Maccabi Ironi Kiryat Malakhi",
+     "kickoff_utc": "2026-12-24T17:00:00Z",
+     "league": "State Cup",
+     "marketCount": 116,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Maccabi Ironi Kiryat Malakhi vs Ironi Tiberias (State Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 24,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Eskisehirspor",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499748",
+     "home": "Besiktas Istanbul",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 103,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Besiktas Istanbul vs Eskisehirspor (Turkiye Kupasi) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 25,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "CS Sfaxien",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77733604",
+     "home": "Olympique de Beja",
+     "kickoff_utc": "2026-12-24T13:00:00Z",
+     "league": "Ligue 1",
+     "marketCount": 102,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Olympique de Beja vs CS Sfaxien (Ligue 1) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 26,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Kheybar Khorramabad FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76570866",
+     "home": "Zob Ahan Isfahan FC",
+     "kickoff_utc": "2026-12-24T11:30:00Z",
+     "league": "Pro League",
+     "marketCount": 84,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Zob Ahan Isfahan FC vs Kheybar Khorramabad FC (Pro League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 27,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Shams Azar Qazvin",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76570870",
+     "home": "Fajr Sepasi FC",
+     "kickoff_utc": "2026-12-24T11:30:00Z",
+     "league": "Pro League",
+     "marketCount": 84,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Fajr Sepasi FC vs Shams Azar Qazvin (Pro League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 28,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Rayan",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73774680",
+     "home": "Al Taraji",
+     "kickoff_utc": "2026-12-24T11:55:00Z",
+     "league": "Second Division",
+     "marketCount": 82,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al Taraji vs AL Rayan (Second Division) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 29,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Sepahan SC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76570868",
+     "home": "Paykan FC",
+     "kickoff_utc": "2026-12-24T13:00:00Z",
+     "league": "Pro League",
+     "marketCount": 80,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Paykan FC vs Sepahan SC (Pro League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 30,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Humble Lions FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708596",
+     "home": "Waterhouse FC",
+     "kickoff_utc": "2026-12-24T00:00:00Z",
+     "league": "Premier League",
+     "marketCount": 78,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Waterhouse FC vs Humble Lions FC (Premier League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 31,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Erbil SC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77872556",
+     "home": "AL Talaba",
+     "kickoff_utc": "2026-12-24T15:30:00Z",
+     "league": "Stars League",
+     "marketCount": 70,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "AL Talaba vs Erbil SC (Stars League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 32,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Mosul SC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77872554",
+     "home": "Al Kahrabaa SC",
+     "kickoff_utc": "2026-12-24T13:00:00Z",
+     "league": "Stars League",
+     "marketCount": 69,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al Kahrabaa SC vs AL Mosul SC (Stars League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 33,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Diyala FC",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77872558",
+     "home": "Karbalaa",
+     "kickoff_utc": "2026-12-24T15:30:00Z",
+     "league": "Stars League",
+     "marketCount": 69,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Karbalaa vs Diyala FC (Stars League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 34,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Tadhamon",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:77713126",
+     "home": "Khaitan SC",
+     "kickoff_utc": "2026-12-24T14:25:00Z",
+     "league": "Emir Cup",
+     "marketCount": 55,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Khaitan SC vs AL Tadhamon (Emir Cup) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 35,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Ittihad Kalba",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:75186254",
+     "home": "Baniyas",
+     "kickoff_utc": "2026-12-24T12:50:00Z",
+     "league": "U23 Pro League",
+     "marketCount": 33,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Baniyas vs AL Ittihad Kalba (U23 Pro League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 36,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "FC Masar",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73078946",
+     "home": "El Entag El Harby",
+     "kickoff_utc": "2026-12-24T12:30:00Z",
+     "league": "2. Division A",
+     "marketCount": 31,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "El Entag El Harby vs FC Masar (2. Division A) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 37,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Kahrabaa Ismailia",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:73078952",
+     "home": "Tanta FC",
+     "kickoff_utc": "2026-12-24T12:30:00Z",
+     "league": "2. Division A",
+     "marketCount": 31,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Tanta FC vs Kahrabaa Ismailia (2. Division A) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 38,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "AL Bahrain",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76938362",
+     "home": "Bouri",
+     "kickoff_utc": "2026-12-24T16:00:00Z",
+     "league": "First Division",
+     "marketCount": 31,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Bouri vs AL Bahrain (First Division) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 39,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    },
+    {
+     "away": "Ario Eslamshahr",
+     "cache_path": "RUN_DIR/google_ai_mode/aimode/raw_2026-12-24.json",
+     "confidence": "low",
+     "eventId": "sr:match:76911514",
+     "home": "Shenavar Sazi Qeshm",
+     "kickoff_utc": "2026-12-24T12:45:00Z",
+     "league": "Azadegan League",
+     "marketCount": 30,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Shenavar Sazi Qeshm vs Ario Eslamshahr (Azadegan League) on 2026-12-24: list each team's confirmed injured, suspended or doubtful players with status, and name the match referee with that referee's average yellow cards per match this season",
+     "rank": 40,
+     "tier": "referee_injuries_shared",
+     "validation": "fetch_injuries_aimode.parse_injuries_answer and fetch_referee_aimode.parse_referee_answer on the one shared cached answer; unknown stays unknown, averages only when explicit and believable"
+    }
+   ],
+   "fixtures": 54,
+   "note": "one shared Oracle query per fixture serves referee and injuries; marketCount priority",
+   "over_cap": 14,
+   "queries": 40,
+   "tier": "referee_injuries_shared"
+  },
+  {
+   "entries": [
+    {
+     "away": "Kocaelispor",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499742",
+     "home": "Ankara Keciorengucu",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ankara Keciorengucu football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 1,
+     "team": "Ankara Keciorengucu",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Balikesirspor",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499750",
+     "home": "Gaziantep FK",
+     "kickoff_utc": "2026-12-24T10:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Balikesirspor football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 2,
+     "team": "Balikesirspor",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Balikesirspor",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499750",
+     "home": "Gaziantep FK",
+     "kickoff_utc": "2026-12-24T10:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Gaziantep FK football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 3,
+     "team": "Gaziantep FK",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Kocaelispor",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77499742",
+     "home": "Ankara Keciorengucu",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 229,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Kocaelispor football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 4,
+     "team": "Kocaelispor",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "AL Ahly SC (EGY)",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463794",
+     "home": "Ceramica Cleopatra",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 227,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "AL Ahly SC (EGY) football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 5,
+     "team": "AL Ahly SC (EGY)",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "AL Ahly SC (EGY)",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463794",
+     "home": "Ceramica Cleopatra",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 227,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ceramica Cleopatra football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 6,
+     "team": "Ceramica Cleopatra",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Corum FK",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77951350",
+     "home": "Goztepe Izmir",
+     "kickoff_utc": "2026-12-24T14:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Corum FK football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 7,
+     "team": "Corum FK",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Corum FK",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77951350",
+     "home": "Goztepe Izmir",
+     "kickoff_utc": "2026-12-24T14:00:00Z",
+     "league": "Turkiye Kupasi",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Goztepe Izmir football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 8,
+     "team": "Goztepe Izmir",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Modern Sport FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463792",
+     "home": "Suez Petrojet",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Modern Sport FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 9,
+     "team": "Modern Sport FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Modern Sport FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463792",
+     "home": "Suez Petrojet",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Premier League",
+     "marketCount": 223,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Suez Petrojet football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 10,
+     "team": "Suez Petrojet",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Zed FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463790",
+     "home": "Al Ittihad Alexandria Club",
+     "kickoff_utc": "2026-12-24T15:00:00Z",
+     "league": "Premier League",
+     "marketCount": 220,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al Ittihad Alexandria Club football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 11,
+     "team": "Al Ittihad Alexandria Club",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Zed FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73463790",
+     "home": "Al Ittihad Alexandria Club",
+     "kickoff_utc": "2026-12-24T15:00:00Z",
+     "league": "Premier League",
+     "marketCount": 220,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Zed FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 12,
+     "team": "Zed FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Wydad AC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77867122",
+     "home": "Raja Casablanca Athletic",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Botola Pro D1",
+     "marketCount": 212,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Raja Casablanca Athletic football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 13,
+     "team": "Raja Casablanca Athletic",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Wydad AC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77867122",
+     "home": "Raja Casablanca Athletic",
+     "kickoff_utc": "2026-12-24T18:00:00Z",
+     "league": "Botola Pro D1",
+     "marketCount": 212,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Wydad AC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 14,
+     "team": "Wydad AC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Chonburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942646",
+     "home": "Pattani FC",
+     "kickoff_utc": "2026-12-24T11:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 210,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Chonburi FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 15,
+     "team": "Chonburi FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Chonburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942646",
+     "home": "Pattani FC",
+     "kickoff_utc": "2026-12-24T11:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 210,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Pattani FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 16,
+     "team": "Pattani FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Arema FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73576806",
+     "home": "Borneo Samarinda",
+     "kickoff_utc": "2026-12-24T08:30:00Z",
+     "league": "Super League",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Arema FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 17,
+     "team": "Arema FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Arema FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:73576806",
+     "home": "Borneo Samarinda",
+     "kickoff_utc": "2026-12-24T08:30:00Z",
+     "league": "Super League",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Borneo Samarinda football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 18,
+     "team": "Borneo Samarinda",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Ratchaburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942648",
+     "home": "Lamphun Warriors FC",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Lamphun Warriors FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 19,
+     "team": "Lamphun Warriors FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Ratchaburi FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72942648",
+     "home": "Lamphun Warriors FC",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Thai League 1",
+     "marketCount": 209,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Ratchaburi FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 20,
+     "team": "Ratchaburi FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Al Ain FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174792",
+     "home": "Sharjah FC",
+     "kickoff_utc": "2026-12-24T15:35:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al Ain FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 21,
+     "team": "Al Ain FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Khor Fakkan Club",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174784",
+     "home": "Al-Nasr Dubai CSC",
+     "kickoff_utc": "2026-12-24T12:50:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Al-Nasr Dubai CSC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 22,
+     "team": "Al-Nasr Dubai CSC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Khor Fakkan Club",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174784",
+     "home": "Al-Nasr Dubai CSC",
+     "kickoff_utc": "2026-12-24T12:50:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Khor Fakkan Club football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 23,
+     "team": "Khor Fakkan Club",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Al Ain FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:75174792",
+     "home": "Sharjah FC",
+     "kickoff_utc": "2026-12-24T15:35:00Z",
+     "league": "Arabian Gulf League",
+     "marketCount": 197,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Sharjah FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 24,
+     "team": "Sharjah FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "CS Cartagines",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:78100636",
+     "home": "Liga Deportiva Alajuelense",
+     "kickoff_utc": "2026-12-24T02:00:00Z",
+     "league": "Primera Division",
+     "marketCount": 195,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "CS Cartagines football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 25,
+     "team": "CS Cartagines",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "CS Cartagines",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:78100636",
+     "home": "Liga Deportiva Alajuelense",
+     "kickoff_utc": "2026-12-24T02:00:00Z",
+     "league": "Primera Division",
+     "marketCount": 195,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Liga Deportiva Alajuelense football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 26,
+     "team": "Liga Deportiva Alajuelense",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Arnett Gardens FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708606",
+     "home": "Dunbeholden FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Arnett Gardens FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 27,
+     "team": "Arnett Gardens FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Arnett Gardens FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708606",
+     "home": "Dunbeholden FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Dunbeholden FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 28,
+     "team": "Dunbeholden FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Montego Bay United",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708608",
+     "home": "Tru-Juice FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Montego Bay United football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 29,
+     "team": "Montego Bay United",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Mount Pleasant FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708598",
+     "home": "Racing United FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Mount Pleasant FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 30,
+     "team": "Mount Pleasant FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Mount Pleasant FC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708598",
+     "home": "Racing United FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Racing United FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 31,
+     "team": "Racing United FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Montego Bay United",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:77708608",
+     "home": "Tru-Juice FC",
+     "kickoff_utc": "2026-12-24T20:00:00Z",
+     "league": "Premier League",
+     "marketCount": 190,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Tru-Juice FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 32,
+     "team": "Tru-Juice FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "AL Arabi",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:76638434",
+     "home": "AL Jazeera Club Amman",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Jordan League",
+     "marketCount": 179,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "AL Arabi football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 33,
+     "team": "AL Arabi",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "AL Arabi",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:76638434",
+     "home": "AL Jazeera Club Amman",
+     "kickoff_utc": "2026-12-24T12:00:00Z",
+     "league": "Jordan League",
+     "marketCount": 179,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "AL Jazeera Club Amman football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 34,
+     "team": "AL Jazeera Club Amman",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Young Africans SC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:78068386",
+     "home": "Dodoma FC",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Premier League",
+     "marketCount": 176,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Dodoma FC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 35,
+     "team": "Dodoma FC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "Young Africans SC",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:78068386",
+     "home": "Dodoma FC",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Premier League",
+     "marketCount": 176,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "Young Africans SC football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 36,
+     "team": "Young Africans SC",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "KF Tirana",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814366",
+     "home": "FC Dinamo City",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "FC Dinamo City football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 37,
+     "team": "FC Dinamo City",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "KF Egnatia Rrogozhine",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814364",
+     "home": "KF Teuta",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "KF Egnatia Rrogozhine football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 38,
+     "team": "KF Egnatia Rrogozhine",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "KF Egnatia Rrogozhine",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814364",
+     "home": "KF Teuta",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "KF Teuta football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 39,
+     "team": "KF Teuta",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    },
+    {
+     "away": "KF Tirana",
+     "cache_path": "RUN_DIR/google_ai_mode/xg/ai_mode_xg.json",
+     "confidence": "low",
+     "eventId": "sr:match:72814366",
+     "home": "FC Dinamo City",
+     "kickoff_utc": "2026-12-24T17:30:00Z",
+     "league": "Kategoria Superiore",
+     "marketCount": 166,
+     "pacing": {
+      "jitter_s": "0-2",
+      "one_page_at_a_time": true,
+      "sleep_s": 6.0
+     },
+     "query": "KF Tirana football xG and xGA (expected goals for and against) per game this season, home and away",
+     "rank": 40,
+     "team": "KF Tirana",
+     "tier": "xg_residual",
+     "validation": "fetch_xg_fallback._extract_xg_from_text: xG and xGA per game bounded 0 to 6, tagged google_ai low confidence, structured record always wins"
+    }
+   ],
+   "note": "residual only after structured merge; when no structured table is supplied every team is residual and the pack says so",
+   "over_cap": 72,
+   "queries": 40,
+   "residual": 112,
+   "structured_supplied": false,
+   "teams": 112,
+   "tier": "xg_residual"
+  }
+ ]
+}
