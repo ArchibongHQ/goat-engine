@@ -41,6 +41,10 @@ class AliasCanonicalisation(unittest.TestCase):
              ("Away Team or Any Clean Sheet", "")),
             (("Home Or Any Clean Sheet", ""),
              ("Home Team or Any Clean Sheet", "")),
+            (("2nd Half - Away Clean Sheet", ""),
+             ("2nd Half - Away Team Clean Sheet", "")),
+            (("1st Half - Home Team Clean Sheet", ""),
+             ("1st Half - Home Clean Sheet", "")),
             (("Double Chance & Total", "total=1.5"),
              ("Double Chance & Over/Under 1.5", "total=1.5")),
         ]
@@ -178,9 +182,16 @@ class PostBookingTrimmed(unittest.TestCase):
                 "ev_value": 14.0})
         kept, removed, record = slip_gate.enforce_post_backfill(
             "bold_10", legs, requested=10, cfg=CFG)
-        self.assertEqual(kept, [])
-        self.assertTrue(any(reason == "below_half_target"
-                            for _leg, reason in removed), removed)
+        # Test-change-reason: below-half suppression is now
+        # non-destructive at the gate so refill can top the slip
+        # back up; the mint step refuses the code while the
+        # below_half record stands (24 Dec 2026 Bold 10 and
+        # Bold 20 lost every leg and could never refill).
+        self.assertEqual(len(kept), 6)
+        self.assertFalse(any(reason == "below_half_target"
+                             for _leg, reason in removed), removed)
+        self.assertIn("below_half", record)
+        self.assertLess(record["below_half"]["achieved_odds"], 5.0)
         self.assertIn("below half", record["shortfall"])
 
 

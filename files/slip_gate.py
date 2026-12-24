@@ -613,12 +613,20 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     if kept and target is not None:
         total = _total_odds(kept)
         if total is not None and total < target / 2.0:
+            # Non-destructive: removing every leg here destroyed
+            # the refill base on 24 Dec 2026, so Bold 10 and
+            # Bold 20 could never refill past half target after
+            # family-cap removals and shipped no code although a
+            # lawful refill existed. The legs stay for refill;
+            # the record carries below_half and the booker mint
+            # step refuses a code while it stands.
             below_half = (total, target, len(kept))
-            removed.extend(
-                (leg, "below_half_target") for leg, _sel in kept)
-            kept = []
     record = validate_post_backfill(category, kept, requested, cfg)
     if below_half is not None:
+        record["below_half"] = {
+            "achieved_odds": round(below_half[0], 4),
+            "target_odds": below_half[1],
+            "legs": below_half[2]}
         record["ok"] = False
         record["shortfall"] = (
             "shortfall: no code today, short: achieved %.2f odds "
