@@ -69,6 +69,7 @@ __all__ = [
     "expected_half_multipliers",
     "tilt_tensor_for_second_half",
     "state_adjusted_half_probs",
+    "state_adjusted_half_tensor",
 ]
 
 MAIA_PROVENANCE = (
@@ -247,25 +248,20 @@ def tilt_tensor_for_second_half(tensor, mult_home, mult_away):
     return {k: v / tot for k, v in tilted.items()}
 
 
-def state_adjusted_half_probs(tensor, grid=None, red_card_rates=None):
-    """One-call D19 hook for the halves story.
+def state_adjusted_half_tensor(tensor, grid=None, red_card_rates=None):
+    """State-adjusted half probabilities, info and tilted tensor.
 
-    Takes the half tensor (and the grid for p_close, when available)
-    and returns (half_probs, info) with the Maia state priors applied
-    to the second half: chasing uplift integrated over the expected
-    half-time states, close-game stoppage uplift, and the pre-match
-    red-card base-rate term. ``half_probs`` has the same keys as
-    ``story_selector.half_probs_from_tensor``. When the tensor is
-    empty the function returns ({}, info with applied False) -- the
-    caller falls back to the untilted probabilities. The full-match
-    grid is NEVER touched here: D19's scope is the halves story only.
+    Exact half-market pricing needs the same tilted distribution as
+    the summary half probabilities. Returning only summaries would
+    force exact variants onto the untilted tensor and create two
+    different halves models inside one fixture.
     """
     if not tensor:
         return {}, {"applied": False, "reason": "no half tensor",
-                    "provenance": MAIA_PROVENANCE}
+                    "provenance": MAIA_PROVENANCE}, {}
     mults, info = expected_half_multipliers(tensor, grid, red_card_rates)
     if not info.get("applied"):
-        return {}, info
+        return {}, info, dict(tensor)
     tilted = tilt_tensor_for_second_half(tensor, mults["mult_h2_home"],
                                          mults["mult_h2_away"])
     out = {"p_h1_home": 0.0, "p_h1_draw": 0.0, "p_h1_away": 0.0,
@@ -297,4 +293,18 @@ def state_adjusted_half_probs(tensor, grid=None, red_card_rates=None):
             out["p_bhu15_no"] += p
     info["mult_h2_home"] = round(mults["mult_h2_home"], 4)
     info["mult_h2_away"] = round(mults["mult_h2_away"], 4)
-    return out, info
+    return out, info, tilted
+
+
+def state_adjusted_half_probs(tensor, grid=None, red_card_rates=None):
+    """One-call D19 hook for the halves story.
+
+    Takes the half tensor (and the grid for p_close, when available)
+    and returns (half_probs, info) with the Maia state priors applied
+    to the second half. Exact-market callers use
+    ``state_adjusted_half_tensor`` so they price from the same tilted
+    distribution. The full-match grid is never touched here.
+    """
+    probs, info, _tilted = state_adjusted_half_tensor(
+        tensor, grid, red_card_rates)
+    return probs, info
