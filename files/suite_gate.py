@@ -80,21 +80,46 @@ def _is_suite_log_name(name):
     return not _BACKUP_TOKENS.intersection(tokens)
 
 
-def _log_state(log_path):
-    """(state, detail) for one suite log, parsed as the recorder
-    parses it: the last Ran line and the last OK or FAILED line
-    decide. A log with no result line is corrupt, because a
-    truncated or still-running suite can never be read as green.
+# The real unittest result forms only: OK, optionally with a
+# skipped count, or FAILED with failures or errors counts (a
+# skipped count may follow). A line that merely starts with the
+# letters OK or FAILED, such as OKLAHOMA, is not a result.
+_OK_RE = re.compile(r"^OK(?: \(skipped=\d+\))?$")
+_FAILED_RE = re.compile(
+    r"^FAILED \((?:failures|errors)=\d+"
+    r"(?:, (?:failures|errors|skipped)=\d+)*\)$")
+
+
+def _parse_suite_log(log_path):
+    """(ran_line, result_line) for one suite log.
+
+    The deciding result line must come after the last Ran line:
+    a new Ran line clears any earlier result, so a re-run
+    appended to the same log file that crashed or is still
+    running can never hide behind the finished run before it.
+    Only the real unittest result forms count. Raises OSError
+    when the log cannot be read.
     """
     ran_line = result_line = None
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            ln = ln.strip()
+            if ln.startswith("Ran "):
+                ran_line = ln
+                result_line = None
+            elif _OK_RE.match(ln) or _FAILED_RE.match(ln):
+                result_line = ln
+    return ran_line, result_line
+
+
+def _log_state(log_path):
+    """(state, detail) for one suite log, parsed as the recorder
+    parses it. A log with no result line after its last Ran line
+    is corrupt, because a truncated or still-running suite can
+    never be read as green.
+    """
     try:
-        with open(log_path, encoding="utf-8", errors="replace") as f:
-            for ln in f:
-                ln = ln.strip()
-                if ln.startswith("Ran "):
-                    ran_line = ln
-                elif ln.startswith(("OK", "FAILED")):
-                    result_line = ln
+        ran_line, result_line = _parse_suite_log(log_path)
     except OSError as e:
         return "corrupt", f"it cannot be read ({e})"
     if result_line and result_line.startswith("FAILED"):
@@ -103,7 +128,7 @@ def _log_state(log_path):
         return "green", result_line
     detail = "it has no OK or FAILED result line"
     if ran_line:
-        detail += f" after {ran_line!r}"
+        detail += f" after the last {ran_line!r}"
     return "corrupt", detail + ", so that run is truncated, " \
         "still running, or corrupt and cannot be proven green"
 
@@ -276,24 +301,20 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
                         now=None):
     """Record a finished suite run in the run folder, atomically.
 
-    PASS needs exit 0 and an OK result line with no FAILED line;
-    anything else records FAIL, so a crashed or truncated suite
+    PASS needs exit 0 and an OK result line after the last Ran
+    line, in the real unittest form; anything else records
+    FAIL, so a crashed or truncated suite, including a re-run
+    appended after a finished green run in the same log file,
     can never be recorded green by its exit code alone.
     """
     now = now or datetime.now(timezone.utc)
     ran_line = result_line = None
     try:
-        with open(log_path, encoding="utf-8", errors="replace") as f:
-            for ln in f:
-                ln = ln.strip()
-                if ln.startswith("Ran "):
-                    ran_line = ln
-                elif ln.startswith(("OK", "FAILED")):
-                    result_line = ln
+        ran_line, result_line = _parse_suite_log(log_path)
     except OSError:
         pass
     status = ("PASS" if exit_code == 0 and result_line
-              and result_line.startswith("OK") else "FAIL")
+              and _OK_RE.match(result_line) else "FAIL")
     rec = {"status": status, "exit_code": exit_code,
            "run_date": os.path.basename(os.path.abspath(run_dir)),
            "suite_dir": os.path.abspath(os.path.expanduser(suite_dir)),

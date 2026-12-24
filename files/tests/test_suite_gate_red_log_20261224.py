@@ -155,6 +155,59 @@ class TestNewerLogsAfterGreenRecord(RedLogCase):
                       " ".join(reasons))
 
 
+class TestAppendedAndLookalikeResults(RedLogCase):
+    def test_green_then_unfinished_second_run_stops_and_is_named(self):
+        # A re-run appended to the same log file: the first run
+        # finished green, the second run started and never wrote
+        # a result, so the earlier green must not hide it.
+        self.write_log("main_regression_suite.log",
+                       GREEN + "Ran 7899 tests in 12s\n")
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        joined = " ".join(reasons)
+        self.assertIn("main_regression_suite.log", joined)
+        self.assertIn("corrupt", joined)
+
+    def test_oklahoma_after_ran_is_not_green_and_stops(self):
+        # A line that merely starts with the letters OK is not a
+        # unittest result line.
+        self.write_log("main_regression_suite.log",
+                       "Ran 7899 tests in 12s\nOKLAHOMA\n")
+        allowed, reasons = self.gate()
+        self.assertFalse(allowed)
+        joined = " ".join(reasons)
+        self.assertIn("main_regression_suite.log", joined)
+        self.assertIn("corrupt", joined)
+
+    def test_green_then_finished_green_second_run_does_not_stop(self):
+        self.write_log("main_regression_suite.log", GREEN + GREEN)
+        allowed, reasons = self.gate()
+        self.assertTrue(allowed, reasons)
+
+    def test_plain_ok_without_skipped_count_does_not_stop(self):
+        self.write_log("main_regression_suite.log",
+                       "Ran 10 tests in 1s\nOK\n")
+        allowed, reasons = self.gate()
+        self.assertTrue(allowed, reasons)
+
+    def test_recorder_refuses_appended_truncated_log(self):
+        path = self.write_log(
+            "main_regression_suite.log",
+            GREEN + "Ran 7899 tests in 12s\n", offset=-600)
+        rec = suite_gate.record_suite_result(
+            self.run, path, 0, REPO_SUITE, now=NOW)
+        self.assertEqual(rec["status"], "FAIL")
+        self.assertIsNone(rec["result_line"])
+
+    def test_recorder_refuses_oklahoma(self):
+        path = self.write_log(
+            "main_regression_suite.log",
+            "Ran 7899 tests in 12s\nOKLAHOMA\n", offset=-600)
+        rec = suite_gate.record_suite_result(
+            self.run, path, 0, REPO_SUITE, now=NOW)
+        self.assertEqual(rec["status"], "FAIL")
+        self.assertIsNone(rec["result_line"])
+
 
 class TestIgnoredCopies(RedLogCase):
     def test_backup_suffix_red_log_does_not_stop(self):
