@@ -2803,7 +2803,18 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "cancelled", "canceled", "superseded")}
     for i, s in enumerate(slips, 1):
         code = ""
-        if codes:
+        _alias_entry = booked_by_category.get(s.get("category")) or {}
+        _is_alias = (_alias_entry.get("code_claim") is False
+                     or bool(_alias_entry.get("alias_of")))
+        _basket_alias_entries = [
+            entry for entry in booked_entries or []
+            if isinstance(entry, dict)
+            and s.get("category") == "singles_basket"
+            and str(entry.get("category") or "").startswith(
+                "singles_basket")
+            and (entry.get("code_claim") is False
+                 or entry.get("alias_of"))]
+        if codes and not _is_alias:
             # D-21: resolve across the three codes-map keyings
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
@@ -2835,7 +2846,16 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # legged slip with no code yet says so in accurate wording — no
         # stale 06:00 reference, since this board may be delivered at
         # any hour (the regen board went out at ~14:00 WAT).
-        if s.get("standing_code") and code:
+        if _is_alias or (_basket_alias_entries and not code):
+            _disclosure = _alias_entry.get("alias_disclosure") or " ".join(
+                str(entry.get("alias_disclosure") or "")
+                for entry in _basket_alias_entries)
+            code_cell = "<i>%s</i>" % esc(
+                _disclosure
+                or "Alias disclosure only. This category has the "
+                   "identical leg set as the canonical category and "
+                   "is not a separate category claim.")
+        elif s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code. It was already booked, "
                            "and no legs from it are in this board "
@@ -2879,6 +2899,21 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 and "trial slip" not in raw_note.lower()
                 and "slip score" not in raw_note.lower()):
             note_lines.append(raw_note)
+        for _basket_alias in _basket_alias_entries:
+            if code and _basket_alias.get("alias_disclosure"):
+                note_lines.append(_basket_alias["alias_disclosure"])
+        _canonical_entry = booked_by_category.get(
+            s.get("category")) or {}
+        for _alias_category in (
+                _canonical_entry.get("alias_categories") or []):
+            _alias = booked_by_category.get(_alias_category) or {}
+            _alias_name = (_alias.get("display_name")
+                           or (display or {}).get(_alias_category)
+                           or _alias_category)
+            note_lines.append(
+                "Alias disclosure: %s has the identical leg set and "
+                "same code %s. It is not a separate category claim."
+                % (_alias_name, code or _canonical_entry.get("code")))
         note = "".join(
             "<br><span class='meta'>%s</span>" % esc(line)
             for line in note_lines)
@@ -2989,6 +3024,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
             % (code_cell, copy_buttons)) if code else (
             "<div class='empty'>%s</div>" % code_cell)
         status = "Booked" if code else (
+            "Alias" if (_is_alias or _basket_alias_entries) else
             "Empty" if not s["legs"] else "Code pending")
         code_parts = booking_links.split_codes(code)
         metric_count = len(code_parts) if (
@@ -3044,6 +3080,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
     groups = []
     for title, statuses in (
             ("Booked slips", ("Booked",)),
+            ("Alias disclosures", ("Alias",)),
             ("Code pending", ("Code pending",)),
             ("No code today", ("Empty",))):
         cards = [card for _key, status, card in rows if status in statuses]

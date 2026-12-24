@@ -48,6 +48,7 @@ command line.
 """
 import argparse
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -77,6 +78,36 @@ def _path(path_or_run_dir):
     return path
 
 
+def correction_declarations(doc):
+    """All correction declarations in order, legacy files included.
+
+    The first schema declared one correction at the top level. A
+    board can need a second correction after the first has sent, so
+    newer files also carry a corrections list. The top level fields
+    remain the latest declaration for older readers, while every
+    receipt is judged against its own declaration.
+    """
+    rows = (doc or {}).get("corrections")
+    if isinstance(rows, list) and rows:
+        return [dict(row) for row in rows if isinstance(row, dict)]
+    correction = (doc or {}).get("correction_id")
+    if correction:
+        return [{
+            "correction_id": correction,
+            "prior_withheld_message_id":
+                doc.get("prior_withheld_message_id"),
+            "cancelled_codes": list(doc.get("cancelled_codes") or []),
+        }]
+    return []
+
+
+def _declaration_for(doc, correction_id):
+    for row in correction_declarations(doc):
+        if row.get("correction_id") == correction_id:
+            return row
+    return None
+
+
 def _validate_doc(doc, path):
     def bad(why):
         raise ReceiptError(
@@ -96,6 +127,49 @@ def _validate_doc(doc, path):
     if not isinstance(cancelled, list) or not all(
             isinstance(code, str) and code for code in cancelled):
         bad("cancelled_codes is not a list of codes")
+    corrections = doc.get("corrections")
+    declarations = {}
+    if corrections is not None:
+        if not isinstance(corrections, list):
+            bad("corrections is not a list")
+        for index, row in enumerate(corrections):
+            where = "correction %d" % index
+            if not isinstance(row, dict):
+                bad("%s is not a record" % where)
+            name = row.get("correction_id")
+            if not isinstance(name, str) or not name.strip():
+                bad("%s correction_id is not a name" % where)
+            if name in declarations:
+                bad("%s correction_id repeats" % where)
+            row_prior = row.get("prior_withheld_message_id")
+            if row_prior is not None and not (
+                    isinstance(row_prior, int)
+                    and not isinstance(row_prior, bool)):
+                bad("%s prior_withheld_message_id is not a message "
+                    "number" % where)
+            row_cancelled = row.get("cancelled_codes")
+            if not isinstance(row_cancelled, list) or not all(
+                    isinstance(code, str) and code
+                    for code in row_cancelled):
+                bad("%s cancelled_codes is not a list of codes" % where)
+            if not set(row_cancelled).issubset(set(cancelled)):
+                bad("%s cancelled codes are missing from the "
+                    "top level union" % where)
+            declarations[name] = row
+        if corrections:
+            latest = corrections[-1]
+            if correction != latest.get("correction_id"):
+                bad("top level correction_id is not the latest "
+                    "declared correction")
+            if prior != latest.get("prior_withheld_message_id"):
+                bad("top level prior withheld message is not the "
+                    "latest declared correction prior")
+    if not declarations and correction:
+        declarations[correction] = {
+            "correction_id": correction,
+            "prior_withheld_message_id": prior,
+            "cancelled_codes": cancelled,
+        }
     receipts = doc.get("receipts")
     if not isinstance(receipts, list):
         bad("receipts is not a list")
@@ -132,16 +206,22 @@ def _validate_doc(doc, path):
                 and receipt.get("text"):
             bad("%s stores %s text; hash only"
                 % (where, receipt.get("kind")))
+        if receipt.get("text") and receipt.get("text_sha256"):
+            actual_hash = hashlib.sha256(
+                str(receipt["text"]).encode("utf-8")).hexdigest()
+            if actual_hash != str(receipt["text_sha256"]).lower():
+                bad("%s stored text does not match its text hash"
+                    % where)
         if receipt.get("status") == "sent":
             # Sent invariants bind planted and legacy files too,
             # not only the writer path: a hand-written record
             # must not unlock Feeling Lucky or pass the gate.
             kind = receipt.get("kind")
+            declaration = declarations.get(receipt.get("correction_id"))
             if kind in BOARD_KINDS:
-                if not correction or receipt.get(
-                        "correction_id") != correction:
+                if declaration is None:
                     bad("%s sent board receipt does not carry "
-                        "the declared correction" % where)
+                        "a declared correction" % where)
                 if not receipt.get("message_id"):
                     bad("%s sent board receipt carries no "
                         "message identifier" % where)
@@ -149,9 +229,11 @@ def _validate_doc(doc, path):
                         or receipt.get("text_sha256")):
                     bad("%s sent board receipt carries no "
                         "board text or text hash" % where)
+                row_prior = declaration.get(
+                    "prior_withheld_message_id")
                 if receipt.get("channel") == "telegram" \
-                        and prior is not None and receipt.get(
-                            "supersedes_message_id") != prior:
+                        and row_prior is not None and receipt.get(
+                            "supersedes_message_id") != row_prior:
                     bad("%s Telegram receipt does not supersede "
                         "the declared prior withheld message"
                         % where)
@@ -159,14 +241,13 @@ def _validate_doc(doc, path):
                 if receipt.get("channel") != "whatsapp":
                     bad("%s Feeling Lucky receipt is not "
                         "WhatsApp only" % where)
-                if not correction or receipt.get(
-                        "correction_id") != correction:
+                if declaration is None:
                     bad("%s Feeling Lucky receipt does not carry "
-                        "the declared correction" % where)
-            elif kind == "all_fixtures" and correction \
-                    and receipt.get("correction_id") != correction:
+                        "a declared correction" % where)
+            elif kind == "all_fixtures" and declarations \
+                    and declaration is None:
                 bad("%s all-fixtures receipt does not carry "
-                    "the declared correction" % where)
+                    "a declared correction" % where)
     return doc
 
 
@@ -184,10 +265,187 @@ def load_delivery_receipts(path_or_run_dir):
     return _validate_doc(doc, path)
 
 
+def load_delivery_receipts_set(path_or_run_dir):
+    """Read canonical receipts plus legacy correction sibling files.
+
+    Before multi correction files existed, a second correction was
+    written beside the first as delivery_receipts_correction2.json.
+    Acceptance must judge the whole delivered history, so this
+    reader merges every such sibling into one validated record.
+    Receipt order is sent time first, then source file and original
+    sequence. Exact duplicate receipts across files count once.
+    """
+    canonical = _path(path_or_run_dir)
+    folder = os.path.dirname(os.path.abspath(canonical))
+    paths = []
+    if os.path.exists(canonical):
+        paths.append(canonical)
+    for path in sorted(glob.glob(os.path.join(
+            folder, "delivery_receipts_correction*.json"))):
+        if os.path.abspath(path) != os.path.abspath(canonical):
+            paths.append(path)
+    if not paths:
+        return None
+    declarations = []
+    declaration_by_id = {}
+    cancelled = []
+    receipts = []
+    seen_receipts = {}
+    explicit_declaration_ids = set()
+    for path in paths:
+        doc = load_delivery_receipts(path)
+        explicit_rows = {
+            row.get("correction_id"): row
+            for row in (doc.get("corrections") or [])
+            if isinstance(row, dict) and row.get("correction_id")}
+        for row in correction_declarations(doc):
+            name = row["correction_id"]
+            is_explicit = name in explicit_rows
+            existing = declaration_by_id.get(name)
+            if existing is None:
+                declaration_by_id[name] = dict(row)
+                declarations.append(declaration_by_id[name])
+                if is_explicit:
+                    explicit_declaration_ids.add(name)
+            else:
+                prior = existing.get("prior_withheld_message_id")
+                incoming_prior = row.get(
+                    "prior_withheld_message_id")
+                if (prior is not None and incoming_prior is not None
+                        and str(prior) != str(incoming_prior)):
+                    raise ReceiptError(
+                        "delivery receipts declare correction %s "
+                        "with different prior withheld messages in %s"
+                        % (name, path))
+                if prior is None and incoming_prior is not None:
+                    existing["prior_withheld_message_id"] = incoming_prior
+                # A legacy sibling file carries the cancelled code
+                # union at top level, so its declaration for a later
+                # correction appears to cancel older codes again.
+                # The canonical per correction row is the exact
+                # declaration when one exists. The top level union
+                # below still keeps every cancelled code.
+                if is_explicit and name not in explicit_declaration_ids:
+                    existing["cancelled_codes"] = list(
+                        row.get("cancelled_codes") or [])
+                    explicit_declaration_ids.add(name)
+                elif not is_explicit and name not in explicit_declaration_ids:
+                    merged_codes = list(
+                        existing.get("cancelled_codes") or [])
+                    for code in row.get("cancelled_codes") or []:
+                        if code not in merged_codes:
+                            merged_codes.append(code)
+                    existing["cancelled_codes"] = merged_codes
+            for code in row.get("cancelled_codes") or []:
+                if code not in cancelled:
+                    cancelled.append(code)
+        for code in doc.get("cancelled_codes") or []:
+            if code not in cancelled:
+                cancelled.append(code)
+        for receipt in doc.get("receipts") or []:
+            if receipt.get("message_id"):
+                identity = (
+                    receipt.get("channel"), receipt.get("kind"),
+                    receipt.get("correction_id"),
+                    str(receipt.get("message_id")),
+                    receipt.get("status"))
+            else:
+                identity_row = {
+                    key: value for key, value in receipt.items()
+                    if key not in ("sequence", "source_file",
+                                   "source_sequence")}
+                identity = json.dumps(identity_row, sort_keys=True)
+            existing = seen_receipts.get(identity)
+            if existing is not None:
+                # The same send can be stored with text in the
+                # canonical file and hash only in a legacy sibling.
+                # Channel, kind, correction, message identifier and
+                # status identify the send. Prefer the canonical
+                # row, which is read first. A different superseded
+                # message or text hash is a genuine conflict.
+                def effective_hash(row):
+                    if row.get("text_sha256"):
+                        return str(row["text_sha256"]).lower()
+                    if row.get("text"):
+                        return hashlib.sha256(
+                            str(row["text"]).encode("utf-8")).hexdigest()
+                    return None
+
+                comparisons = (
+                    ("supersedes_message_id",
+                     existing.get("supersedes_message_id"),
+                     receipt.get("supersedes_message_id")),
+                    ("text_sha256", effective_hash(existing),
+                     effective_hash(receipt)))
+                old_sent = existing.get("sent_at")
+                new_sent = receipt.get("sent_at")
+                if old_sent and new_sent and str(old_sent) != str(new_sent):
+                    try:
+                        from datetime import datetime as _datetime
+                        same_sent = _datetime.fromisoformat(
+                            str(old_sent).replace("Z", "+00:00")) == \
+                            _datetime.fromisoformat(
+                                str(new_sent).replace("Z", "+00:00"))
+                    except ValueError:
+                        same_sent = False
+                    if not same_sent:
+                        raise ReceiptError(
+                            "delivery receipts disagree on sent_at for "
+                            "%s %s correction %s message %s"
+                            % (receipt.get("channel"),
+                               receipt.get("kind"),
+                               receipt.get("correction_id"),
+                               receipt.get("message_id")))
+                for field, old_value, new_value in comparisons:
+                    if (old_value is not None and new_value is not None
+                            and str(old_value) != str(new_value)):
+                        raise ReceiptError(
+                            "delivery receipts disagree on %s for "
+                            "%s %s correction %s message %s"
+                            % (field, receipt.get("channel"),
+                               receipt.get("kind"),
+                               receipt.get("correction_id"),
+                               receipt.get("message_id")))
+                continue
+            row = dict(receipt)
+            row["source_file"] = os.path.basename(path)
+            row["source_sequence"] = receipt.get("sequence")
+            seen_receipts[identity] = row
+            receipts.append(row)
+    receipts.sort(key=lambda row: (
+        str(row.get("sent_at") or ""),
+        str(row.get("source_file") or ""),
+        row.get("source_sequence") or 0))
+    for index, receipt in enumerate(receipts, 1):
+        receipt["sequence"] = index
+    first_sent = {}
+    for receipt in receipts:
+        correction = receipt.get("correction_id")
+        if correction and correction not in first_sent:
+            first_sent[correction] = str(receipt.get("sent_at") or "")
+    declarations = [row for _index, row in sorted(
+        enumerate(declarations),
+        key=lambda item: (
+            first_sent.get(item[1]["correction_id"], "~"), item[0]))]
+    latest = declarations[-1] if declarations else {}
+    merged = {
+        "schema": SCHEMA,
+        "correction_id": latest.get("correction_id"),
+        "prior_withheld_message_id":
+            latest.get("prior_withheld_message_id"),
+        "cancelled_codes": cancelled,
+        "corrections": declarations,
+        "receipts": receipts,
+        "source_files": [os.path.basename(path) for path in paths],
+    }
+    return _validate_doc(merged, canonical)
+
+
 def empty_doc():
     return {"schema": SCHEMA, "correction_id": None,
             "prior_withheld_message_id": None,
-            "cancelled_codes": [], "receipts": []}
+            "cancelled_codes": [], "corrections": [],
+            "receipts": []}
 
 
 def _load_or_new(path):
@@ -219,14 +477,14 @@ def _write(path, doc):
 def declare_correction(path_or_run_dir, *, correction_id,
                        prior_withheld_message_id=None,
                        cancelled_codes=()):
-    """Declare the one correction every channel must carry.
+    """Declare one correction every channel must carry.
 
-    Before any sent receipt the declaration may be completed.
-    Once the first sent receipt lands it is frozen: the same
-    declaration again is a no-op, and any change to the
-    correction, the prior withheld message or the cancelled
-    codes is refused, so recorded receipts can never be
-    re-pointed at a different board."""
+    A second correction may be declared after the first sends.
+    Before a sent receipt for that correction, its declaration may
+    be completed. Once its first sent receipt lands it is frozen:
+    the same declaration again is a no-op, and any change to its
+    prior withheld message or cancelled codes is refused, so
+    recorded receipts can never be re-pointed at another board."""
     if not str(correction_id or "").strip():
         raise ReceiptError("correction_id is required")
     correction_id = str(correction_id)
@@ -243,51 +501,69 @@ def declare_correction(path_or_run_dir, *, correction_id,
     path = _path(path_or_run_dir)
     with _locked(path):
         doc = _load_or_new(path)
-        declared = doc.get("correction_id")
-        if declared and str(declared) != correction_id:
-            raise ReceiptError(
-                "delivery receipts already declare correction %s; "
-                "refusing to redeclare as %s"
-                % (declared, correction_id))
-        for receipt in doc["receipts"]:
-            seen = receipt.get("correction_id")
-            if seen and str(seen) != correction_id:
-                raise ReceiptError(
-                    "a recorded receipt carries correction %s; "
-                    "refusing to declare %s" % (seen, correction_id))
-        sent = [r for r in doc["receipts"]
-                if r.get("status") == "sent"]
-        if sent and declared:
-            if prior_withheld_message_id is not None and \
-                    prior_withheld_message_id != \
-                    doc.get("prior_withheld_message_id"):
-                raise ReceiptError(
-                    "declaration is frozen by sent receipts; "
-                    "prior withheld message cannot change")
-            if cancelled and cancelled != list(
-                    doc.get("cancelled_codes") or []):
-                raise ReceiptError(
-                    "declaration is frozen by sent receipts; "
-                    "cancelled codes cannot change")
-            return doc
-        doc["correction_id"] = correction_id
-        if prior_withheld_message_id is not None:
-            doc["prior_withheld_message_id"] = \
-                prior_withheld_message_id
-        merged = list(doc.get("cancelled_codes") or [])
-        for code in cancelled:
+        declarations = correction_declarations(doc)
+        existing = _declaration_for(doc, correction_id)
+        sent_for_existing = [r for r in doc["receipts"]
+                             if r.get("status") == "sent"
+                             and r.get("correction_id") == correction_id]
+        if existing is not None:
+            if sent_for_existing:
+                if prior_withheld_message_id is not None and \
+                        prior_withheld_message_id != existing.get(
+                            "prior_withheld_message_id"):
+                    raise ReceiptError(
+                        "declaration is frozen by sent receipts; "
+                        "prior withheld message cannot change")
+                if cancelled and cancelled != list(
+                        existing.get("cancelled_codes") or []):
+                    raise ReceiptError(
+                        "declaration is frozen by sent receipts; "
+                        "cancelled codes cannot change")
+                return doc
+            if prior_withheld_message_id is not None:
+                existing["prior_withheld_message_id"] = \
+                    prior_withheld_message_id
+            merged_codes = list(existing.get("cancelled_codes") or [])
+            for code in cancelled:
+                if code not in merged_codes:
+                    merged_codes.append(code)
+            existing["cancelled_codes"] = merged_codes
+            declarations = [existing if row.get("correction_id") ==
+                            correction_id else row
+                            for row in declarations]
+        else:
+            # Legacy planted all-fixtures receipts may predate the
+            # declaration. Adopting that exact correction preserves
+            # the old repair path; sent board receipts still fail
+            # load validation until a declaration exists.
+            declarations.append({
+                "correction_id": correction_id,
+                "prior_withheld_message_id": prior_withheld_message_id,
+                "cancelled_codes": list(cancelled),
+            })
+        latest = declarations[-1]
+        doc["corrections"] = declarations
+        doc["correction_id"] = latest["correction_id"]
+        doc["prior_withheld_message_id"] = latest.get(
+            "prior_withheld_message_id")
+        merged = []
+        for row in declarations:
+            for code in row.get("cancelled_codes") or []:
+                if code not in merged:
+                    merged.append(code)
+        for code in doc.get("cancelled_codes") or []:
             if code not in merged:
                 merged.append(code)
         doc["cancelled_codes"] = merged
         return _write(path, doc)
 
-
-def _board_gate_missing(doc):
+def _board_gate_missing(doc, correction_id=None):
     """Channels still missing a sent board receipt that matches
-    the declared correction, with a message identifier, and for
-    Telegram the declared superseded withheld message."""
-    declared = doc.get("correction_id")
-    prior = doc.get("prior_withheld_message_id")
+    one declared correction, with a message identifier, and for
+    Telegram that correction superseded withheld message."""
+    declared = correction_id or doc.get("correction_id")
+    declaration = _declaration_for(doc, declared) or {}
+    prior = declaration.get("prior_withheld_message_id")
     have = set()
     for receipt in doc["receipts"]:
         if receipt.get("status") != "sent" \
@@ -354,20 +630,18 @@ def record_receipt(path_or_run_dir, *, channel, kind,
         declared = doc.get("correction_id")
         correction_id = str(correction_id) if correction_id \
             else declared
-        if declared and correction_id != declared:
+        declaration = _declaration_for(doc, correction_id)
+        if correction_id and declaration is None:
             raise ReceiptError(
-                "receipt correction %s disagrees with declared "
-                "correction %s" % (correction_id, declared))
+                "receipt correction %s is not declared; declare "
+                "that correction before recording its receipts"
+                % correction_id)
         if status == "sent" and kind in BOARD_KINDS + (
                 "feeling_lucky", "all_fixtures"):
-            if not declared:
+            if declaration is None:
                 raise ReceiptError(
                     "no correction declared; declare the correction "
                     "before recording sent receipts")
-            if correction_id != declared:
-                raise ReceiptError(
-                    "sent %s receipt must carry declared "
-                    "correction %s" % (kind, declared))
         if status == "sent" and kind in BOARD_KINDS:
             if not message_id:
                 raise ReceiptError(
@@ -377,7 +651,8 @@ def record_receipt(path_or_run_dir, *, channel, kind,
                 raise ReceiptError(
                     "sent board receipt on %s carries no board "
                     "text" % channel)
-            prior = doc.get("prior_withheld_message_id")
+            prior = (declaration or {}).get(
+                "prior_withheld_message_id")
             if channel == "telegram" and prior is not None \
                     and supersedes_message_id != prior:
                 raise ReceiptError(
@@ -436,17 +711,24 @@ def record_receipt(path_or_run_dir, *, channel, kind,
                 raise ReceiptError(
                     "Feeling Lucky is WhatsApp only; refusing a %s "
                     "receipt" % channel)
-            if any(r.get("kind") == "feeling_lucky"
-                   and r.get("correction_id") == declared
-                   for r in sent):
+            if any(r.get("kind") == "feeling_lucky" for r in sent):
                 raise ReceiptError(
                     "Feeling Lucky already recorded sent; once only")
-            missing = _board_gate_missing(doc)
+            declarations = correction_declarations(doc)
+            latest_correction = (
+                declarations[-1]["correction_id"]
+                if declarations else doc.get("correction_id"))
+            if correction_id != latest_correction:
+                raise ReceiptError(
+                    "Feeling Lucky must belong to the latest "
+                    "declared correction %s, not older correction %s"
+                    % (latest_correction, correction_id))
+            missing = _board_gate_missing(doc, correction_id)
             if missing:
                 raise ReceiptError(
                     "Feeling Lucky goes last; no sent board "
                     "receipt matching declared correction %s yet "
-                    "on %s" % (declared, ", ".join(missing)))
+                    "on %s" % (correction_id, ", ".join(missing)))
         sequences = [r.get("sequence") for r in doc["receipts"]
                      if isinstance(r.get("sequence"), int)]
         receipt["sequence"] = max(sequences, default=0) + 1

@@ -392,13 +392,18 @@ def _file_sha256(path):
 
 
 def write_heartbeat(state_dir, run_date, verdict, stage=None,
-                    fault=None):
+                    fault=None, gate_receipt=None):
     if verdict not in ("delivered", "withheld", "missing"):
         raise ValueError("unknown heartbeat verdict %s" % verdict)
     heartbeat = {"run_date": run_date, "verdict": verdict,
                  "stage": stage, "fault": fault,
                  "timezone": "Africa/Lagos",
                  "written_wat": now_wat().isoformat()}
+    if gate_receipt:
+        heartbeat["gate_qc_path"] = gate_receipt.get("qc_path")
+        heartbeat["gate_qc_sha256"] = gate_receipt.get("qc_sha256")
+        heartbeat["gate_receipt_written_wat"] = gate_receipt.get(
+            "written_wat")
     atomic_write_json(os.path.join(state_dir, "heartbeat.json"),
                       heartbeat)
     return heartbeat
@@ -421,13 +426,54 @@ def gate_before_booking(state_dir, run_date, qc_path):
             qc = None
         if fault is None:
             status = ""
+            failures = []
             if isinstance(qc, dict):
-                status = str(qc.get("status") or qc.get("verdict")
-                             or qc.get("result") or "").lower()
-            if status not in ("pass", "passed", "ok", "green"):
+                pass_words = ("pass", "passed", "ok", "green")
+                failure_words = (
+                    "fail", "failed", "failure", "withheld", "error",
+                    "blocked", "red")
+                for field in ("status", "verdict", "result"):
+                    value = qc.get(field)
+                    if value is None or value == "":
+                        continue
+                    word = str(value).strip().lower()
+                    if word in failure_words:
+                        failures.append("%s is %s" % (field, word))
+                    elif word in pass_words:
+                        status = word
+                    else:
+                        failures.append(
+                            "%s is unproven %r" % (field, value))
+                if "passed" in qc and qc.get("passed") is not True:
+                    failures.append("passed is not proven true")
+                if qc.get("withheld"):
+                    failures.append("withheld is true")
+                if "exit_code" in qc:
+                    exit_code = qc.get("exit_code")
+                    if not isinstance(exit_code, int) or \
+                            isinstance(exit_code, bool) or exit_code != 0:
+                        failures.append(
+                            "exit code is not proven zero")
+                if qc.get("failures"):
+                    failures.append("failures list is not empty")
+                if not status and qc.get("passed") is True:
+                    status = "pass"
+            else:
+                failures.append("QC artefact is not a record")
+            if failures:
+                fault = ("contradictory or failed QC artefact (%s): "
+                         "WITHHELD" % ", ".join(failures))
+            elif status not in ("pass", "passed", "ok", "green"):
                 fault = ("QC status %r is not a pass: WITHHELD"
                          % (status or "missing"))
     if fault:
+        # A failed refresh must invalidate any older pass receipt.
+        # Otherwise require-gate could still pass on the old QC file
+        # after the current QC artefact has failed.
+        try:
+            os.remove(os.path.join(state_dir, "gate-receipt.json"))
+        except FileNotFoundError:
+            pass
         write_heartbeat(state_dir, run_date, "withheld",
                         stage="gate", fault=fault)
         return EXIT_WITHHELD, {"verdict": "withheld", "fault": fault}
@@ -461,10 +507,51 @@ def require_gate_receipt(state_dir, run_date):
     return 0, receipt
 
 
+def refresh_gate_and_heartbeat(state_dir, run_date, qc_path,
+                               verdict="missing", stage="gate-refresh",
+                               fault=None, ledger_receipt_hash=None,
+                               board_hash=None,
+                               withheld_delivered=False):
+    """Rebind Servy to the current QC artefact, then heartbeat.
+
+    Suite, checklist and release artefacts are rewritten during a
+    correction. The old gate receipt then points at an old hash and
+    the old heartbeat still says missing, even after delivery.
+    Callers run this after the final QC artefact is written and
+    again at delivery. A delivered heartbeat is computed here from
+    the ledger receipt hash and the board hash. Caller assertion
+    alone never writes delivered. A failed current QC file
+    withholds and never writes a delivered heartbeat.
+    """
+    if verdict not in ("delivered", "withheld", "missing"):
+        raise ValueError("unknown heartbeat verdict %s" % verdict)
+    code, receipt = gate_before_booking(state_dir, run_date, qc_path)
+    if code != 0:
+        return code, receipt
+    proven_verdict = heartbeat_verdict(
+        ledger_receipt_hash, board_hash, withheld_delivered)
+    if verdict == "delivered" and proven_verdict != "delivered":
+        proof_fault = fault or (
+            "delivered heartbeat refused: ledger receipt hash and "
+            "board hash do not prove delivery")
+        heartbeat = write_heartbeat(
+            state_dir, run_date, proven_verdict, stage=stage,
+            fault=proof_fault, gate_receipt=receipt)
+        return EXIT_WITHHELD, dict(
+            receipt, heartbeat=heartbeat, fault=proof_fault)
+    if ledger_receipt_hash or board_hash or withheld_delivered:
+        verdict = proven_verdict
+    heartbeat = write_heartbeat(
+        state_dir, run_date, verdict, stage=stage, fault=fault,
+        gate_receipt=receipt)
+    return 0, dict(receipt, heartbeat=heartbeat)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     commands = ("acquire", "renew", "release", "heartbeat", "gate",
-                "require-gate", "verdict", "rerun-claim")
+                "require-gate", "refresh-gate", "verdict",
+                "rerun-claim")
     if argv and argv[0] in commands:
         command = argv[0]
         parser = argparse.ArgumentParser(
@@ -510,6 +597,12 @@ def main(argv=None):
                 if not args.verdict:
                     print("--verdict is required", file=sys.stderr)
                     return 2
+                if args.verdict == "delivered":
+                    print("delivered heartbeat is computed from the "
+                          "ledger receipt hash and board hash; use "
+                          "the verdict or refresh-gate command",
+                          file=sys.stderr)
+                    return 2
                 print(json.dumps(write_heartbeat(
                     args.state_dir, args.run_date, args.verdict,
                     stage=args.stage, fault=args.fault),
@@ -523,6 +616,17 @@ def main(argv=None):
             if command == "require-gate":
                 code, record = require_gate_receipt(
                     args.state_dir, args.run_date)
+                print(json.dumps(record, sort_keys=True))
+                return code
+            if command == "refresh-gate":
+                code, record = refresh_gate_and_heartbeat(
+                    args.state_dir, args.run_date, args.qc_path,
+                    verdict=args.verdict or "missing",
+                    stage=args.stage or "gate-refresh",
+                    fault=args.fault,
+                    ledger_receipt_hash=args.ledger_receipt_hash,
+                    board_hash=args.board_hash,
+                    withheld_delivered=args.withheld_delivered)
                 print(json.dumps(record, sort_keys=True))
                 return code
             if command == "verdict":

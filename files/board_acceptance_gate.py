@@ -18,6 +18,7 @@ import os
 import re
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 
 import empty_majority_gate
 import market_register
@@ -51,14 +52,21 @@ _NON_CODE_FIELDS = {
 
 
 def _split_code_value(value):
-    """Codes from one value, comma joined parts split."""
+    """Codes from one value in any stored shape.
+
+    Plain and comma joined strings, list values and dictionary
+    values carrying a code field split to the same parts, matching
+    slip_builder.code_parts.
+    """
+    if isinstance(value, dict):
+        return _split_code_value(value.get("code"))
     if isinstance(value, (list, tuple)):
         found = []
         for item in value:
             found.extend(_split_code_value(item))
         return found
-    return [part.strip() for part in str(value or "").split(",")
-            if part.strip()]
+    return [part.strip().upper()
+            for part in str(value or "").split(",") if part.strip()]
 
 
 def _declared_codes(value):
@@ -282,6 +290,45 @@ def _category(name, entry):
     return category
 
 
+def _product_category(name, entry):
+    """Product identity for duplicate code detection.
+
+    Family counting collapses singles_basket_01 and
+    singles_basket_02 to singles_basket. Duplicate detection must
+    not: each numbered single is its own product and its own
+    category claim. An explicit numbered category wins, then a
+    numeric singles_index, then slip_id, name and display number.
+    """
+    entry = entry or {}
+    category = str(entry.get("category") or "").strip()
+    explicit = re.fullmatch(r"singles_basket_(\d+)", category)
+    if explicit:
+        return "singles_basket_%02d" % int(explicit.group(1))
+    values = (category, name, entry.get("display_name"))
+    normalised = [
+        re.sub(r"[^a-z0-9]+", "_", str(value or "").lower()).strip("_")
+        for value in values]
+    if category and not normalised[0].startswith("singles_basket"):
+        return _category(name, entry)
+    if category == "singles_basket" or any(
+            value.startswith("singles_basket") for value in normalised):
+        index = entry.get("singles_index")
+        if isinstance(index, str) and index.strip().isdigit():
+            index = int(index.strip())
+        if not isinstance(index, int) or isinstance(index, bool):
+            index = None
+            for value in (entry.get("slip_id"), name,
+                          entry.get("display_name"), category):
+                match = re.search(r"(\d+)\s*$", str(value or ""))
+                if match:
+                    index = int(match.group(1))
+                    break
+        if index:
+            return "singles_basket_%02d" % index
+        return "singles_basket"
+    return _category(name, entry)
+
+
 def _leg_identity(leg):
     return (
         str(leg.get("eventId") or leg.get("event_id") or ""),
@@ -378,12 +425,55 @@ def _support_counts(slips_doc):
     return total, dict(counts)
 
 
+GENERATION_KEYS = ("generation_id", "board_generation_id",
+                   "artefact_generation_id", "artifact_generation_id")
+TIME_KEYS = ("generated_at_wat", "generated_at_utc", "generated_at",
+             "recorded_at_utc", "recorded_at", "created_at")
+
+
+def _generation_id(doc):
+    if not isinstance(doc, dict):
+        return None
+    for key in GENERATION_KEYS:
+        value = doc.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return None
+
+
+def _artefact_time(doc):
+    if not isinstance(doc, dict):
+        return None
+    for key in TIME_KEYS:
+        value = doc.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            parsed = datetime.fromisoformat(
+                value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def _leg_set_key(legs):
+    rows = [leg for leg in legs or [] if isinstance(leg, dict)]
+    if not rows or len(rows) != len(legs or []):
+        return None
+    return Counter((_leg_identity(leg)[0],) + _canonical_identity(leg)
+                   for leg in rows)
+
+
 def assess_final_board(*, verdicts=None, slips=None, booking=None,
                        codes=None, report_html="", checklist=None,
                        release_gate=None, arbiter=None, suite=None,
                        enrichment=None, delivery=None, scoring=None,
                        stage="pre_delivery", file_times=None,
-                       expected_head=None):
+                       expected_head=None,
+                       executing_dirty_diff_sha256=None):
     """Return passed, failures, warnings, metrics and stage matrix.
 
     stage is pre_delivery, delivered or scored. Later stages require
@@ -429,6 +519,101 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         return {"passed": False, "failures": failures,
                 "warnings": warnings, "metrics": {}, "matrix": matrix}
 
+    artefact_docs = {
+        "verdicts": verdicts, "arbiter": arbiter, "slips": slips,
+        "booking": booking, "codes": codes, "checklist": checklist,
+        "release": release_gate, "suite": suite, "delivery": delivery,
+        "enrichment": enrichment,
+    }
+    generation_ids = {}
+    for name, doc in artefact_docs.items():
+        value = _generation_id(doc)
+        if value:
+            generation_ids[name] = value
+    if len(set(generation_ids.values())) > 1:
+        fail("artefacts",
+             "generation identity mismatch across final artefacts: %s; "
+             "refresh every artefact from one board generation"
+             % ", ".join("%s=%s" % item
+                         for item in sorted(generation_ids.items())))
+    elif not generation_ids:
+        warnings.append(
+            "generation identity is absent from final artefacts; "
+            "freshness is time evidence only and generation "
+            "identity is not proven")
+    elif generation_ids:
+        missing_generation = [name for name in (
+            "verdicts", "arbiter", "slips", "booking", "codes",
+            "checklist", "release") if name not in generation_ids]
+        if missing_generation:
+            warnings.append(
+                "generation identity is absent from %s; freshness "
+                "for those artefacts is time evidence only and "
+                "generation identity is not proven for them"
+                % ", ".join(missing_generation))
+    artefact_times = {}
+    for name, doc in artefact_docs.items():
+        candidates = []
+        file_value = (file_times or {}).get(name)
+        if isinstance(file_value, (int, float)):
+            candidates.append(float(file_value))
+        embedded_value = _artefact_time(doc)
+        if isinstance(embedded_value, (int, float)):
+            candidates.append(float(embedded_value))
+        if candidates:
+            # A copied stale artefact must not look fresh from its
+            # new file time. Freshness uses the earlier evidence.
+            artefact_times[name] = min(candidates)
+    if (file_times or {}).get("report") is not None:
+        artefact_times["report"] = float(file_times["report"])
+    delivery_times = []
+    for receipt in (delivery or {}).get("receipts") or []:
+        if isinstance(receipt, dict) and receipt.get("sent_at"):
+            value = _artefact_time({"generated_at": receipt["sent_at"]})
+            if value is not None:
+                delivery_times.append(value)
+    if delivery_times:
+        # Receipt sent times are the delivery evidence. A copied
+        # receipts file with a fresh file time cannot make an old
+        # delivery look like the latest generation.
+        artefact_times["delivery"] = max(delivery_times)
+
+    def older_than(name, later_names):
+        value = artefact_times.get(name)
+        if value is None:
+            return []
+        return [later for later in later_names
+                if artefact_times.get(later) is not None
+                and artefact_times[later] > value + 1]
+
+    arbiter_later = older_than(
+        "arbiter", ("booking", "codes", "checklist", "report",
+                    "delivery"))
+    release_later = older_than(
+        "release", ("booking", "codes", "checklist", "report",
+                    "delivery"))
+    if artefact_times.get("slips") is not None and \
+            artefact_times.get("arbiter") is not None and \
+            artefact_times["slips"] + 1 < artefact_times["arbiter"] and \
+            len(set(generation_ids.values())) != 1:
+        fail("slips",
+             "stale slips artefact predates the Arbiter record; "
+             "rebuild slips from the current Arbiter generation")
+    if (release_gate or {}).get("passed") is True and older_than(
+            "release", ("slips", "booking", "codes", "checklist")):
+        fail("release",
+             "stale passed release gate predates %s; rerun the "
+             "release gate for the current board generation"
+             % ", ".join(older_than(
+                 "release", ("slips", "booking", "codes",
+                             "checklist"))))
+    if older_than("checklist", ("booking", "codes")):
+        fail("validator_checklist",
+             "stale checklist predates %s; rerun validator and "
+             "checklist for the current board generation"
+             % ", ".join(older_than("checklist",
+                                    ("booking", "codes"))))
+
     verdict_rows = _rows(verdicts, "verdicts")
     universe = [str(x) for x in
                 (verdicts or {}).get("fixture_universe_event_ids") or []]
@@ -460,9 +645,24 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
     if summary.get("reject_both"):
         fail("arbiter", "Arbiter rejected both engines on %s fixture(s)"
              % summary["reject_both"])
+    summary_withheld = summary.get("withheld")
+    if isinstance(summary_withheld, bool) and \
+            summary_withheld != bool((arbiter or {}).get("withheld")):
+        fail("arbiter",
+             "Arbiter withheld state is inconsistent: record says "
+             "%r and summary says %r"
+             % ((arbiter or {}).get("withheld"), summary_withheld))
     if (arbiter or {}).get("withheld") or \
             (arbiter or {}).get("booking_allowed") is not True:
-        fail("arbiter", "Arbiter record is withheld or booking is not allowed")
+        if arbiter_later:
+            fail("arbiter",
+                 "stale withheld Arbiter record predates %s; "
+                 "refresh the Arbiter record for the current board "
+                 "generation before acceptance"
+                 % ", ".join(arbiter_later))
+        else:
+            fail("arbiter",
+                 "Arbiter record is withheld or booking is not allowed")
     if not (verdicts or {}).get("arbiter_promoted"):
         fail("arbiter", "canonical verdicts do not carry Arbiter promotion")
     final_by_event = {}
@@ -562,23 +762,396 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                  "blocking checklist failure %s remains" % item.get("id"))
     if (release_gate or {}).get("passed") is not True \
             or (release_gate or {}).get("withheld"):
-        fail("release", "release gate did not pass cleanly")
+        if release_later:
+            fail("release",
+                 "stale failed release gate predates %s; rerun "
+                 "the release gate for the current board generation"
+                 % ", ".join(release_later))
+        else:
+            fail("release", "release gate did not pass cleanly")
 
     if (suite or {}).get("status") != "PASS" \
             or (suite or {}).get("exit_code") != 0:
         fail("suite", "recorded suite is not a clean pass")
-    suite_head = (suite or {}).get("head") or (suite or {}).get("git_head") \
-        or (suite or {}).get("commit")
+    suite_head = (suite or {}).get("repo_head")
+    if suite_head is not None:
+        suite_head = str(suite_head).strip().lower()
+    expected = str(expected_head or "").strip().lower()
     if not suite_head:
-        fail("suite", "suite record is not bound to an exact code head")
-    elif expected_head and suite_head != expected_head:
-        fail("suite", "suite head %s does not equal executing head %s"
-             % (suite_head, expected_head))
+        fail("suite",
+             "suite record carries no repo_head; suite proof is "
+             "not bound to an exact code head")
+    elif not re.fullmatch(r"[0-9a-f]{40}", suite_head):
+        fail("suite",
+             "suite repo_head %s is not a full exact code head"
+             % suite_head)
+    if not expected:
+        fail("suite",
+             "expected executing head is absent; suite repo_head "
+             "cannot be bound to the executing code")
+    elif not re.fullmatch(r"[0-9a-f]{40}", expected):
+        fail("suite",
+             "expected executing head %s is not a full exact code "
+             "head" % expected)
+    elif suite_head and suite_head != expected:
+        fail("suite",
+             "suite head %s does not equal executing head %s"
+             % (suite_head, expected))
+    if executing_dirty_diff_sha256 and str(
+            (suite or {}).get("dirty_diff_sha256") or "") != str(
+            executing_dirty_diff_sha256):
+        fail("suite",
+             "executing tree is dirty and the suite record does "
+             "not carry the exact dirty diff hash; suite proof is "
+             "bound to the base commit, not the executing code")
 
     entries = _booking_entries(booking)
     coded_categories = set()
     code_owners = {}
+    shared_identical_codes = []
+    canonical_alias_codes = []
+    duplicate_code_claims = []
+    alias_entry_ids = set()
+    alias_categories = set()
     unique_booked = set()
+
+    # One code may carry one category claim only. Identical booked
+    # leg sets do not create a second claim. The lawful shapes are
+    # one canonical category plus explicit alias disclosure, where
+    # the alias is not counted as a coded category, or a distinct
+    # lawful leg set with its own code. This is the 24 December 2026
+    # L5TVY8 and GQBNX4 defect: booking drops made categories
+    # converge, the share service returned the same code, and both
+    # categories were presented as separate coded proof.
+    code_groups = {}
+    for name, entry in entries:
+        category = _product_category(name, entry)
+        legs = [x for x in entry.get("booked_legs") or []
+                if isinstance(x, dict)]
+        for part in _split_code_value(entry.get("code")):
+            code_groups.setdefault(part, []).append({
+                "name": name, "entry": entry, "category": category,
+                "legs": legs, "leg_key": _leg_set_key(legs),
+            })
+            code_owners.setdefault(part, (category, _leg_set_key(legs)))
+    for part, group in code_groups.items():
+        categories = []
+        for row in group:
+            if row["category"] not in categories:
+                categories.append(row["category"])
+        if len(categories) < 2:
+            continue
+        leg_keys = [row["leg_key"] for row in group]
+        identical = bool(leg_keys) and leg_keys[0] is not None and all(
+            key == leg_keys[0] for key in leg_keys)
+        claims = []
+        aliases = []
+        for row in group:
+            alias_of = row["entry"].get("alias_of")
+            alias_category = (_product_category(str(alias_of), {})
+                              if alias_of else None)
+            if alias_category and alias_category != row["category"]:
+                row["alias_of_category"] = alias_category
+                aliases.append(row)
+            else:
+                claims.append(row)
+        claim_categories = []
+        for row in claims:
+            if row["category"] not in claim_categories:
+                claim_categories.append(row["category"])
+        valid_alias = False
+        if identical and len(claim_categories) == 1 and aliases:
+            canonical = claims[0]
+            canonical_category = canonical["category"]
+            canonical_entry = canonical["entry"]
+            declared_aliases = {
+                _product_category(str(value), {})
+                for claim in claims
+                for value in claim["entry"].get("alias_categories") or []}
+            valid_alias = (
+                _product_category(str(canonical_entry.get(
+                    "canonical_category") or canonical_category), {})
+                == canonical_category
+                and canonical_entry.get("code_claim") is not False)
+            for row in aliases:
+                entry = row["entry"]
+                disclosure = str(entry.get("alias_disclosure") or "")
+                disclosure_lower = disclosure.lower()
+                canonical_names = {
+                    canonical_category.lower(),
+                    str(canonical["name"] or "").lower(),
+                    str(canonical_entry.get("display_name") or "").lower(),
+                }
+                if (row["alias_of_category"] != canonical_category
+                        or _product_category(str(entry.get(
+                            "canonical_category") or ""), {})
+                        != canonical_category
+                        or entry.get("code_claim") is not False
+                        or row["category"] not in declared_aliases
+                        or _split_code_value(entry.get("code")) != [part]
+                        or part.lower() not in disclosure_lower
+                        or not any(name and name in disclosure_lower
+                                   for name in canonical_names)
+                        or "not a separate category claim"
+                        not in disclosure_lower):
+                    valid_alias = False
+        if valid_alias:
+            canonical = claims[0]
+            alias_names = sorted(row["category"] for row in aliases)
+            record = {"code": part,
+                      "canonical_category": canonical["category"],
+                      "alias_categories": alias_names,
+                      "categories": sorted(categories)}
+            canonical_alias_codes.append(record)
+            shared_identical_codes.append(record)
+            for row in aliases:
+                alias_entry_ids.add(id(row["entry"]))
+                alias_categories.add(row["category"])
+            warnings.append(
+                "code %s has one canonical category claim from %s; "
+                "%s is alias disclosure only for the identical leg "
+                "set and is not counted as a separate coded category"
+                % (part, canonical["category"], ", ".join(alias_names)))
+        else:
+            duplicate_code_claims.append({
+                "code": part, "categories": sorted(categories),
+                "identical_leg_sets": identical})
+            if identical:
+                fail("booking_reload",
+                     "duplicate code %s spans %s and %s with "
+                     "identical leg sets; never two category claims "
+                     "on one code. Keep one canonical category plus "
+                     "alias disclosure, or build a distinct lawful "
+                     "leg set with its own code"
+                     % (part, categories[0], categories[1]))
+            else:
+                fail("booking_reload",
+                     "duplicate code %s spans %s and %s with "
+                     "different leg sets; never two category claims "
+                     "on one code"
+                     % (part, categories[0], categories[1]))
+    booking_owner_by_code = {}
+    for record in canonical_alias_codes:
+        booking_owner_by_code[record["code"]] = (
+            record["canonical_category"])
+    for part, group in code_groups.items():
+        categories = {row["category"] for row in group}
+        if part not in booking_owner_by_code and len(categories) == 1:
+            booking_owner_by_code[part] = next(iter(categories))
+
+    booked_codes_by_category = {}
+    for part, group in code_groups.items():
+        for row in group:
+            booked_codes_by_category.setdefault(
+                row["category"], set()).add(part)
+    numbered_booked_codes = set()
+    for category, category_codes in booked_codes_by_category.items():
+        if category.startswith("singles_basket_"):
+            numbered_booked_codes.update(category_codes)
+    if numbered_booked_codes:
+        booked_codes_by_category["singles_basket"] = (
+            numbered_booked_codes)
+
+    def claim_reconciles(part, categories, surface):
+        for category in categories:
+            booked_codes = booked_codes_by_category.get(category)
+            if booked_codes is not None and part not in booked_codes:
+                fail("codes",
+                     "%s claim for category %s carries code %s, "
+                     "not its booked code %s; a stale or extra code "
+                     "for a booked category is a second claim"
+                     % (surface, category, part,
+                        ", ".join(sorted(booked_codes))))
+                return False
+        owner = booking_owner_by_code.get(part)
+        if owner is None:
+            return True
+        if categories == {owner}:
+            return True
+        if categories == {"singles_basket"} and owner.startswith(
+                "singles_basket_"):
+            return True
+        fail("codes",
+             "%s claim for code %s is %s, not the canonical "
+             "booking category %s; never two category claims on "
+             "one code across surfaces"
+             % (surface, part, ", ".join(sorted(categories)), owner))
+        return False
+
+    # The codes map is a presentation claim surface. An alias may
+    # be disclosed in booking, report and delivery text, but it
+    # must not also sit in the codes map as a second category
+    # claim on the canonical code.
+    display_to_category = {}
+    for row in slip_rows:
+        category = _category(row.get("name"), row)
+        for key in (row.get("name"), row.get("display_name"),
+                    row.get("category")):
+            if key:
+                display_to_category.setdefault(str(key), category)
+    for name, entry in entries:
+        category = _product_category(name, entry)
+        for key in (name, entry.get("display_name"),
+                    entry.get("category")):
+            if key:
+                display_to_category[str(key)] = category
+    codes_slips = (codes or {}).get("slips") or []
+    if isinstance(codes_slips, dict):
+        codes_slips = list(codes_slips.values())
+    for entry in codes_slips:
+        if not isinstance(entry, dict):
+            continue
+        category = _product_category(
+            entry.get("display_name") or entry.get("category"), entry)
+        for key in (entry.get("display_name"), entry.get("category"),
+                    entry.get("name")):
+            if key:
+                display_to_category[str(key)] = category
+    codes_map = (codes or {}).get("codes")
+    valid_alias_by_code = {
+        record["code"]: record for record in canonical_alias_codes}
+    if isinstance(codes_map, dict):
+        map_claims = {}
+        for display, value in codes_map.items():
+            category = display_to_category.get(str(display)) or \
+                _product_category(str(display), {})
+            def _flatten(item):
+                if isinstance(item, (list, tuple)):
+                    leaves = []
+                    for child in item:
+                        leaves.extend(_flatten(child))
+                    return leaves
+                return [item]
+
+            for value in _flatten(value):
+                if isinstance(value, dict):
+                    status = str(value.get("status") or "").strip().lower()
+                    if status in ("cancelled", "canceled", "superseded"):
+                        continue
+                    code_value = value.get("code")
+                    if status == "alias" or value.get("code_claim") is False:
+                        if value.get("code_claim") is True:
+                            fail("codes",
+                                 "codes map alias %s carries code_claim "
+                                 "true; an alias disclosure is not a "
+                                 "category claim" % category)
+                        for part in _split_code_value(code_value):
+                            record = valid_alias_by_code.get(part) or {}
+                            disclosure = str(
+                                value.get("alias_disclosure") or "").lower()
+                            alias_fields = [
+                                _product_category(
+                                    str(value.get(field)), {})
+                                for field in ("alias_of",
+                                              "canonical_category")
+                                if value.get(field)]
+                            if (category not in (
+                                    record.get("alias_categories") or [])
+                                    or value.get("code_claim") is not False
+                                    or not isinstance(
+                                        value.get("alias_disclosure"), str)
+                                    or not (
+                                        value.get("status") in (None, "")
+                                        or (isinstance(
+                                                value.get("status"), str)
+                                            and value.get(
+                                                "status").strip().lower()
+                                            == "alias"))
+                                    or not alias_fields
+                                    or any(field != record.get(
+                                        "canonical_category")
+                                           for field in alias_fields)
+                                    or part.lower() not in disclosure
+                                    or "not a separate category claim"
+                                    not in disclosure):
+                                fail("codes",
+                                     "codes map alias %s for code %s does "
+                                     "not match a proven booking alias "
+                                     "disclosure" % (category, part))
+                        continue
+                    value = code_value
+                for part in _split_code_value(value):
+                    map_claims.setdefault(part, set()).add(category)
+        for part, categories in sorted(map_claims.items()):
+            claim_reconciles(part, categories, "codes map")
+            if len(categories) > 1:
+                duplicate_code_claims.append({
+                    "code": part, "categories": sorted(categories),
+                    "identical_leg_sets": None,
+                    "surface": "codes_map"})
+                fail("codes",
+                     "duplicate code %s spans %s in the codes map; "
+                     "never two category claims on one code. Keep "
+                     "the canonical category in the codes map and "
+                     "the alias as disclosure only"
+                     % (part, " and ".join(sorted(categories))))
+    # The codes slips list is also a claim surface. A clean codes
+    # map cannot hide two booked category claims in that list.
+    codes_slip_claims = {}
+    for entry in codes_slips:
+        if not isinstance(entry, dict):
+            continue
+        status = str(entry.get("status") or "").strip().lower()
+        if status in ("cancelled", "canceled", "superseded"):
+            continue
+        category = _product_category(
+            entry.get("display_name") or entry.get("category")
+            or entry.get("name"), entry)
+        for part in _split_code_value(entry.get("code")):
+            if entry.get("code_claim") is False or status == "alias":
+                if entry.get("code_claim") is True:
+                    fail("codes",
+                         "codes slips alias %s carries code_claim "
+                         "true; an alias disclosure is not a "
+                         "category claim" % category)
+                record = valid_alias_by_code.get(part) or {}
+                disclosure = str(
+                    entry.get("alias_disclosure") or "").lower()
+                alias_fields = [
+                    _product_category(str(entry.get(field)), {})
+                    for field in ("alias_of", "canonical_category")
+                    if entry.get(field)]
+                if (category not in (record.get("alias_categories")
+                                     or [])
+                        or entry.get("code_claim") is not False
+                        or not isinstance(
+                            entry.get("alias_disclosure"), str)
+                        or not (
+                            entry.get("status") in (None, "")
+                            or (isinstance(entry.get("status"), str)
+                                and entry.get("status").strip().lower()
+                                == "alias"))
+                        or not alias_fields
+                        or any(field != record.get("canonical_category")
+                               for field in alias_fields)
+                        or part.lower() not in disclosure
+                        or "not a separate category claim"
+                        not in disclosure):
+                    fail("codes",
+                         "codes slips alias %s for code %s does not "
+                         "match a proven booking alias disclosure"
+                         % (category, part))
+                continue
+            # Every non-cancelled entry carrying a code is a
+            # claim unless the proven alias branch above matched.
+            # A status word such as verified, confirmed, live or
+            # pending cannot hide a second category claim.
+            codes_slip_claims.setdefault(part, set()).add(category)
+    for part, categories in sorted(codes_slip_claims.items()):
+        record = valid_alias_by_code.get(part)
+        if len(categories) > 1:
+            duplicate_code_claims.append({
+                "code": part, "categories": sorted(categories),
+                "identical_leg_sets": None,
+                "surface": "codes_slips"})
+            fail("codes",
+                 "duplicate code %s spans %s in the codes slips "
+                 "list; never two category claims on one code. "
+                 "Keep the canonical category as the only booked "
+                 "claim and the alias as disclosure only"
+                 % (part, " and ".join(sorted(categories))))
+        else:
+            claim_reconciles(part, categories, "codes slips list")
     for name, entry in entries:
         category = _category(name, entry)
         if category in empty_majority_gate.RETIRED_CATEGORIES:
@@ -590,14 +1163,8 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         code = str(entry.get("code") or "").strip()
         if not code:
             continue
-        coded_categories.add(category)
-        for part in _split_code_value(code):
-            if part in code_owners and {code_owners[part], category} != {
-                    "single_pick", "singles_basket"}:
-                fail("booking_reload",
-                     "duplicate code %s spans %s and %s"
-                     % (part, code_owners[part], category))
-            code_owners.setdefault(part, category)
+        if id(entry) not in alias_entry_ids:
+            coded_categories.add(category)
         if not legs:
             fail("booking_reload", "%s has a code but no booked legs" % category)
         if entry.get("verified") is not True:
@@ -638,7 +1205,8 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                      "%s total odds %.2f do not reconcile with leg product %.2f"
                      % (category, total, product))
             target = BELOW_HALF_TARGETS.get(category)
-            if target and float(total) < target * 0.5:
+            if (id(entry) not in alias_entry_ids and target
+                    and float(total) < target * 0.5):
                 fail("postbooking",
                      "%s coded at %.2f, below half its %.0f odds target"
                      % (category, total, target))
@@ -804,25 +1372,65 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         sent = [r for r in receipts if r.get("status") == "sent"]
         by_channel = {}
         for receipt in sent:
-            key = (receipt.get("channel"), receipt.get("kind"))
-            if key in by_channel and not (
-                    receipt.get("supersedes")
-                    or receipt.get("supersedes_message_id")):
+            key = (receipt.get("channel"), receipt.get("kind"),
+                   receipt.get("correction_id")
+                   or receipt.get("board_hash"))
+            if key in by_channel:
                 fail("delivery", "duplicate sent receipt for %s" % (key,))
             by_channel[key] = receipt
+        # Judge the latest correction as one generation. Earlier
+        # corrections remain history and cancelled code evidence,
+        # but they cannot satisfy or block the latest delivery.
+        board_sent = [r for r in sent
+                      if r.get("kind") in ("board", "correction")]
+        correction_groups = {}
+        for receipt in board_sent:
+            name = receipt.get("correction_id") or \
+                receipt.get("board_hash")
+            correction_groups.setdefault(
+                str(name) if name else None, []).append(receipt)
+
+        def receipt_order(receipt):
+            sent_time = _artefact_time(
+                {"generated_at": receipt.get("sent_at")})
+            sequence = receipt.get("sequence")
+            return (sent_time if sent_time is not None else -1,
+                    sequence if isinstance(sequence, int) else -1)
+
+        declarations_list = [
+            row for row in (delivery or {}).get("corrections") or []
+            if isinstance(row, dict) and row.get("correction_id")]
+        declared = None
+        if declarations_list:
+            # A declared correction with no sends yet is still the
+            # latest correction. Earlier sent corrections are
+            # history and cannot satisfy delivered acceptance.
+            declared = str(declarations_list[-1]["correction_id"])
+        elif (delivery or {}).get("correction_id"):
+            declared = str((delivery or {})["correction_id"])
+        elif correction_groups:
+            declared = max(
+                correction_groups,
+                key=lambda name: max(
+                    receipt_order(r) for r in correction_groups[name]))
+        if declared is None:
+            declared = (delivery or {}).get("board_hash")
+            declared = str(declared) if declared else None
         board_receipts = {}
         for channel in ("telegram", "whatsapp", "main"):
-            found = [r for r in sent if r.get("channel") == channel
-                     and r.get("kind") in ("board", "correction")]
+            found = [r for r in board_sent
+                     if r.get("channel") == channel
+                     and str(r.get("correction_id")
+                             or r.get("board_hash") or "") ==
+                     str(declared or "")]
             if not found:
-                fail("delivery", "no sent %s receipt" % channel)
+                fail("delivery",
+                     "no sent %s receipt for latest correction %s; "
+                     "Telegram, WhatsApp and main do not carry the "
+                     "same correction"
+                     % (channel, declared or "unknown"))
             else:
-                board_receipts[channel] = found[-1]
-        # One correction on every channel. A declared correction
-        # identity must match on Telegram, WhatsApp and main, and
-        # receipts must not disagree with each other.
-        declared = (delivery or {}).get("correction_id") or \
-            (delivery or {}).get("board_hash")
+                board_receipts[channel] = max(found, key=receipt_order)
         seen_corrections = {str(r.get("correction_id")
                                 or r.get("board_hash"))
                             for r in board_receipts.values()
@@ -833,17 +1441,23 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                 and seen_corrections != {str(declared)}):
             fail("delivery",
                  "Telegram, WhatsApp and main do not carry the "
-                 "same correction")
+                 "same latest correction")
         if declared and board_receipts and not seen_corrections:
             fail("delivery",
                  "board receipts carry no correction identity, so "
                  "the same correction on every channel is unproven")
-        # A correction supersedes the withheld notice in words.
-        # On 24 Dec 2026 that is Telegram withheld message 205,
-        # declared by the delivery record as the prior message.
-        prior = (delivery or {}).get("prior_withheld_message_id")
+        declarations = {}
+        for row in (delivery or {}).get("corrections") or []:
+            if isinstance(row, dict) and row.get("correction_id"):
+                declarations[str(row["correction_id"])] = row
+        declaration = declarations.get(str(declared)) or {}
+        prior = declaration.get("prior_withheld_message_id")
+        if prior is None and str(declared) == str(
+                (delivery or {}).get("correction_id")):
+            prior = (delivery or {}).get("prior_withheld_message_id")
         if prior is None:
-            prior = (delivery or {}).get("supersede_message_id")
+            prior = (delivery or {}).get("supersede_message_id") \
+                if not declarations else None
         if prior is not None or (delivery or {}).get("supersede_required"):
             telegram = board_receipts.get("telegram") or {}
             supersedes = telegram.get("supersedes_message_id",
@@ -895,6 +1509,11 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                  "Feeling Lucky was sent %d times; once only"
                  % len(lucky))
         for receipt in lucky:
+            if declared and str(receipt.get("correction_id")
+                                or "") != str(declared):
+                fail("delivery",
+                     "Feeling Lucky receipt does not belong to "
+                     "the latest declared correction %s" % declared)
             if receipt.get("channel") != "whatsapp":
                 fail("delivery", "Feeling Lucky receipt is not WhatsApp only")
             code = receipt.get("code")
@@ -909,17 +1528,25 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                         fail("delivery",
                              "Feeling Lucky code appears in the %s "
                              "delivery" % other.get("channel"))
-            order = receipt.get("sequence", receipt.get("sent_at"))
-            board_orders = [r.get("sequence", r.get("sent_at"))
-                            for r in board_receipts.values()]
-            board_orders = [o for o in board_orders if o is not None]
-            def _after(a, b):
-                try:
-                    return float(a) > float(b)
-                except (TypeError, ValueError):
-                    return str(a) > str(b)
-            if order is None or not board_orders \
-                    or not all(_after(order, o) for o in board_orders):
+            order_time = _artefact_time(
+                {"generated_at": receipt.get("sent_at")})
+            board_times = [_artefact_time(
+                {"generated_at": r.get("sent_at")})
+                for r in board_receipts.values()]
+            if order_time is not None and board_times and all(
+                    value is not None for value in board_times):
+                proven_last = all(order_time > value
+                                  for value in board_times)
+            else:
+                order = receipt.get("sequence")
+                board_orders = [r.get("sequence")
+                                for r in board_receipts.values()]
+                board_orders = [o for o in board_orders
+                                if isinstance(o, int)]
+                proven_last = isinstance(order, int) and \
+                    bool(board_orders) and all(
+                        order > value for value in board_orders)
+            if not proven_last:
                 fail("delivery",
                      "Feeling Lucky is not proven last after the board "
                      "correction on every channel")
@@ -946,6 +1573,16 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         "unique_booked_fixtures": len(unique_booked),
         "support_leg_instances": support_total,
         "support_counts": support,
+        "shared_identical_codes": shared_identical_codes,
+        "canonical_alias_codes": canonical_alias_codes,
+        "alias_categories": sorted(alias_categories),
+        "duplicate_code_claims": duplicate_code_claims,
+        "generation_ids": generation_ids,
+        "generation_identity_proven": (
+            len(set(generation_ids.values())) == 1
+            and all(name in generation_ids for name in (
+                "verdicts", "arbiter", "slips", "booking", "codes",
+                "checklist", "release"))),
     }
     return {"passed": not failures, "failures": failures,
             "warnings": warnings, "metrics": metrics, "matrix": matrix}
@@ -965,11 +1602,11 @@ def _load_delivery(path):
     corrupt must fail the gate, not unlock Feeling Lucky proof.
     Corrupt returns an empty record naming the failure, so the
     delivered stage fails on missing receipts."""
-    if not path or not os.path.exists(path):
+    if not path:
         return None
     try:
         import delivery_receipts
-        return delivery_receipts.load_delivery_receipts(path)
+        return delivery_receipts.load_delivery_receipts_set(path)
     except Exception as exc:
         return {"schema": "delivery-receipts-v1",
                 "correction_id": None,
@@ -987,10 +1624,69 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
     if os.path.exists(report_path):
         with open(report_path, encoding="utf-8", errors="replace") as fh:
             report = fh.read()
+    artefact_paths = {
+        "verdicts": os.path.join(run_dir, "verdicts.json"),
+        "slips": os.path.join(run_dir, "slips.json"),
+        "booking": booking_path,
+        "codes": os.path.join(run_dir, "codes.json"),
+        "report": report_path,
+        "checklist": os.path.join(run_dir, "checklist.json"),
+        "release": os.path.join(run_dir, "release_gate.json"),
+        "arbiter": os.path.join(run_dir, "arbiter_record.json"),
+        "suite": os.path.join(run_dir, "suite_result.json"),
+        "enrichment": os.path.join(run_dir, "enrichment_summary.json"),
+        "delivery": delivery_path or os.path.join(
+            run_dir, "delivery_receipts.json"),
+    }
     times = {}
-    for key, path in (("report", report_path), ("booking", booking_path)):
+    for key, path in artefact_paths.items():
         if os.path.exists(path):
             times[key] = os.path.getmtime(path)
+    delivery_folder = os.path.dirname(os.path.abspath(
+        artefact_paths["delivery"]))
+    try:
+        for name in os.listdir(delivery_folder):
+            if name.startswith("delivery_receipts_correction") and \
+                    name.endswith(".json"):
+                path = os.path.join(delivery_folder, name)
+                times["delivery"] = max(times.get("delivery", 0),
+                                        os.path.getmtime(path))
+    except OSError:
+        pass
+    executing_dirty_diff_sha256 = None
+    try:
+        import hashlib
+        import subprocess
+        repo_root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        status = subprocess.run(
+            ["git", "-C", repo_root, "status", "--porcelain=v1", "-z",
+             "--untracked-files=all"],
+            capture_output=True, timeout=10)
+        if status.returncode == 0 and status.stdout:
+            digest = hashlib.sha256()
+            digest.update(status.stdout)
+            diff = subprocess.run(
+                ["git", "-C", repo_root, "diff", "--binary", "HEAD"],
+                capture_output=True, timeout=30)
+            digest.update(diff.stdout)
+            for raw in status.stdout.split(b"\0"):
+                if len(raw) > 3 and raw[:2] == b"??":
+                    path = os.path.join(
+                        repo_root, raw[3:].decode("utf-8", "replace"))
+                    if os.path.isfile(path):
+                        digest.update(raw[3:])
+                        with open(path, "rb") as fh:
+                            digest.update(fh.read())
+            executing_dirty_diff_sha256 = digest.hexdigest()
+        if not expected_head and not executing_dirty_diff_sha256:
+            derived = subprocess.run(
+                ["git", "-C", repo_root, "rev-parse", "HEAD"],
+                capture_output=True, text=True, timeout=5)
+            if derived.returncode == 0:
+                expected_head = derived.stdout.strip() or None
+    except Exception:
+        executing_dirty_diff_sha256 = executing_dirty_diff_sha256
     return assess_final_board(
         verdicts=_load(os.path.join(run_dir, "verdicts.json")),
         slips=_load(os.path.join(run_dir, "slips.json")),
@@ -1005,7 +1701,8 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         delivery=_load_delivery(delivery_path or os.path.join(
             run_dir, "delivery_receipts.json")),
         scoring=_load(scoring_path),
-        stage=stage, file_times=times, expected_head=expected_head)
+        stage=stage, file_times=times, expected_head=expected_head,
+        executing_dirty_diff_sha256=executing_dirty_diff_sha256)
 
 
 def main(argv=None):
