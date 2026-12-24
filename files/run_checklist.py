@@ -126,6 +126,33 @@ TEMPLATE = os.path.join(HERE, "run_checklist.json")
 VALIDATOR = os.path.join(HERE, "validate_board.py")
 VERIFY_FIXTURES = os.path.join(HERE, "verify_fixtures_file.py")
 
+
+def post_backfill_gate_problem(name, entry):
+    """Book-verify problem from a booking entry's gate record.
+
+    A below-half suppression with no code minted is an explained
+    shortfall, not a gate violation: the gate record carries
+    ok False, an empty violations list, and the below_half record
+    naming achieved odds, target, and legs (24 Dec 2026 Bold 20).
+    Real violations always fail. A gate failure with neither
+    violations nor a below-half record fails closed, because an
+    unexplained gate failure must never read as a pass. A
+    below-half record beside a minted code also fails: suppression
+    means no code may exist for that slip.
+    """
+    gate = (entry or {}).get("post_backfill_gate")
+    if not isinstance(gate, dict) or gate.get("ok", True):
+        return None
+    violations = [str(v) for v in (gate.get("violations") or []) if v]
+    if violations:
+        return (f"{name}: post-backfill gate violations: "
+                f"{'; '.join(violations)}")
+    if gate.get("below_half") and not (entry or {}).get("code"):
+        return None
+    return (f"{name}: post-backfill gate failed with no violation "
+            f"or shortfall recorded")
+
+
 def report_fixture_card_count(html_text):
     """Fixture cards printed in the report page.
 
@@ -3668,11 +3695,9 @@ def main():
                     f"{name}: over-filled {booked} booked vs "
                     f"{requested} requested (post-backfill gate "
                     f"breach)")
-            _gate = b.get("post_backfill_gate")
-            if isinstance(_gate, dict) and not _gate.get("ok", True):
-                problems.append(
-                    f"{name}: post-backfill gate violations: "
-                    f"{'; '.join(_gate.get('violations') or [])}")
+            _gate_problem = post_backfill_gate_problem(name, b)
+            if _gate_problem:
+                problems.append(_gate_problem)
             # Slice 3 recompute on the BOOKED legs themselves, so a
             # gate record that lies (or a booking made ungated)
             # still FAILs book-verify: family 35, handicap 35, band
