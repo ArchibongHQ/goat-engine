@@ -68,14 +68,26 @@ def corners_verdict(audit="SUPPORTED", with_lambda=True):
         "confidence": 60.0, "combined_score": 55.0}, "reason": reason}}
     return v
 
-def test_corners_require_supported_and_sourced_lambda():
+def test_corners_audit_and_lambda_label_not_fence():
+    # Test-change-reason (24 Dec 2026 corners funnel fix): the
+    # supported-only corners fence was audit-staged and judged the
+    # fixture pick in another market. Weak audit and an unsourced
+    # lambda record now label and penalty-rank the exact leg
+    # (C-plus); they do not block it. NOT_SUPPORTED still blocks.
     assert sb.slip_admission(corners_verdict(), CFG, "corners_10")[0]
-    ok, r = sb.slip_admission(corners_verdict(audit="WEAKLY_SUPPORTED"), CFG, "corners_10")
-    assert not ok and "corners_audit_not_supported" in r
-    ok, r = sb.slip_admission(corners_verdict(with_lambda=False), CFG, "corners_10")
-    assert not ok and "corners_lambda_unsourced" in r
-    # corners leg on a non-corners clean slip is still fenced the same way
-    assert not sb.slip_admission(corners_verdict(audit="UNVERIFIABLE"), CFG, "banker_treble")[0]
+    weak = corners_verdict(audit="WEAKLY_SUPPORTED")
+    ok, r = sb.slip_admission(weak, CFG, "corners_10")
+    assert ok and "corners_audit_not_supported" not in r
+    assert "corners_audit_weakly_supported" in weak["gate_labels"]
+    bare = corners_verdict(with_lambda=False)
+    ok, r = sb.slip_admission(bare, CFG, "corners_10")
+    assert ok and "corners_lambda_unsourced" in bare["gate_labels"]
+    unver = corners_verdict(audit="UNVERIFIABLE")
+    ok, r = sb.slip_admission(unver, CFG, "banker_treble")
+    assert ok and "corners_audit_unverifiable" in unver["gate_labels"]
+    ok, r = sb.slip_admission(
+        corners_verdict(audit="NOT_SUPPORTED"), CFG, "corners_10")
+    assert not ok and "audit_not_supported" in r
 
 def test_family_alt_fields_and_clean_sheet():
     v = verdict(audit="SUPPORTED")

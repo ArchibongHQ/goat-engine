@@ -135,9 +135,13 @@ def test_fresh_exact_audit_restores_agreement():
     assert data["header"]["counts"]["slip_eligible"] == 0
     assert data["cards"][0]["audit_stale"] is False
     assert br.headline_pool([v], NOW) == []
+    # Test-change-reason (24 Dec 2026 corners funnel fix): weak
+    # exact-leg audit labels and penalty-ranks a corners leg; it
+    # no longer fences slip admission. The board surfaces above
+    # still count the pick watchlist and not slip-eligible.
     ok, reasons = sb.slip_admission(v, {}, None)
-    assert ok is False
-    assert "corners_audit_not_supported" in reasons
+    assert ok is True, reasons
+    assert "corners_audit_weakly_supported" in v["gate_labels"]
     assert "WEAKLY_SUPPORTED" in bp.watchlist_reason(v, NOW)
 
 

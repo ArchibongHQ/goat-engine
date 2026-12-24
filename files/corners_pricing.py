@@ -19,8 +19,8 @@ total unchanged). Mu refit 11 Dec 2026 after the Batch C proof failed
 rates blended with the season corner average (longer window), stronger
 shrinkage n/(n+15), per-league prior when recorded, expectation blended
 85% toward the bookie-implied mu inverted from de-vigged offered lines
-(model-vs-market blend; winner's-curse guard), claimed calibrated edge
-capped at 8pts for selectability. Re-proof on held-out 9-10 Dec:
+(model-vs-market blend; winner's-curse guard), raw edge capped at
+8pts for selectability (see selectable). Re-proof on held-out 9-10 Dec:
 calibration bins within 5pts (was 16.6), Brier 0.2080 vs implied
 0.2070, picks ROI -4.4%, fair CLV -7.2% -- the proof bar still FAILS
 and that calibration history stays printed on the board/report.
@@ -37,9 +37,16 @@ state-mix data exists; it is not re-implemented here.
 
 Over lines only: a corners Under is Under-direction and banned by
 rule 17, exactly as the existing drivers treat it. A priced line is
-selectable (in_set) only through the same gate as every other family:
-confidence at or above the 40% floor (Batch A) and positive calibrated
-edge. Lines failing the gate are still priced and recorded -- coverage
+selectable (in_set) when the rates are verified, the line passes the
+distance rule, the raw probability clears the 40% floor (Batch A) and
+the raw edge is positive, judged before the corner and low-line
+discounts. Those discounts still show in confidence and calibrated
+edge, where they rank and label the leg. They no longer fence it:
+stacked on the 85% bookie blend they made a positive calibrated edge
+nearly impossible, so priced lines recorded no best line and the
+Corners slip emptied from 17 Dec 2026 (probe 24 Dec 2026: Borneo
+away Over 2.5, raw edge +0.7 points, value edge -9.1, in_set false).
+Lines failing the gate are still priced and recorded -- coverage
 (market_coverage.py) distinguishes priced from selectable.
 
 Rollout is flag-gated (GOAT_BATCHC_CORNERS_NB) like the Phase 1 /
@@ -61,6 +68,7 @@ __all__ = [
     "PROOF_BAR", "enabled", "flag_on", "proof_bar_passes",
     "recorded_proof_passes", "slip_allowed", "nb_over_prob",
     "distance_line", "low_line_penalty_pts", "distance_selectable",
+    "selectable",
     "team_expectations", "price_corners", "price_all_corner_markets",
 ]
 
@@ -73,7 +81,7 @@ CONFIDENCE_FLOOR = 40.0      # Batch A selection floor
 SHRINKAGE_K = 15.0           # mu refit: n/(n+k), was n/(n+5)
 SEASON_BLEND = 0.5           # weight on season corner average vs last-5
 BOOKIE_MU_BLEND = 0.85       # expectation blend toward bookie-implied mu
-EDGE_CAP_PTS = 8.0           # winner's-curse cap on claimed cal edge
+EDGE_CAP_PTS = 8.0           # winner's-curse cap, on the raw edge
 # Slice 4 P0 (13 Dec board audit): venue rates are partial-pooled
 # toward the team's overall rate with weight nv/(nv+K) -- a 5-match
 # venue sample moves the rate most of the way, never all of it.
@@ -230,6 +238,27 @@ def distance_selectable(mu, line, offered_lines=None):
     than one rung below the distance line is priced/recorded but
     never selectable (anti-trivial guard)."""
     return _rungs_below_distance(mu, line, offered_lines) <= 1.0
+
+
+def selectable(rates_verified, distance_ok, raw_prob_pct,
+               raw_edge_pts, ev_pts=None):
+    """The one corners in_set gate (24 Dec 2026 funnel fix).
+
+    Judged on the raw model probability and raw edge, before the
+    corner discount and low-line penalty. Those discounts are a
+    ranking and labelling input (confidence, calibrated edge), not
+    a second fence: counted in both places they emptied the slip.
+    Verified rates and the distance rule still gate, the raw
+    probability still clears the 40% floor, a negative raw edge is
+    still not selectable, and the winner's-curse cap still applies,
+    now on the raw edge. Point expected value is recorded on the
+    candidate (ev_pts) and ranked downstream; it is not a fence
+    here, because the clean-slip lower-bound floor already judges
+    it once, unchanged. ``ev_pts`` is accepted so callers pass the
+    full Borneo shape and the basis stays explicit."""
+    return bool(rates_verified and distance_ok
+                and raw_prob_pct >= CONFIDENCE_FLOOR
+                and 0.0 < raw_edge_pts <= EDGE_CAP_PTS)
 
 
 def nb_over_prob(mu, line, variance_ratio=VARIANCE_RATIO):
@@ -442,20 +471,23 @@ def price_corners(markets, ngr, thin=False):
                 extra_discount_pts=gs.CORNER_DISCOUNT + penalty,
                 thin=thin), 1)
             cal_edge = round(gs.calibrated_edge(conf, imp * 100.0), 1)
+            raw_edge = (raw - imp) * 100.0
+            ev_pts = (win * odds + push - 1.0) * 100.0
             cands.append(dict(
                 label="%s Over %s" % (tag, m.group(1)),
                 family="corners", market=mname,
                 specifier="total=%s" % m.group(1), outcome=outcome,
                 raw=raw, odds=odds, imp=imp,
-                edge=(raw - imp) * 100.0, ev=False,
+                edge=raw_edge, ev=False, ev_pts=round(ev_pts, 2),
                 conf_extra=gs.CORNER_DISCOUNT + penalty,
                 low_line_penalty_pts=penalty,
                 distance_line=distance_line(mu, offered),
                 corners_rates_verified=exp["rates_verified"],
-                in_set=(exp["rates_verified"]
-                        and distance_selectable(mu, line, offered)
-                        and conf >= CONFIDENCE_FLOOR
-                        and 0.0 < cal_edge <= EDGE_CAP_PTS),
+                in_set=selectable(
+                    exp["rates_verified"],
+                    distance_selectable(mu, line, offered),
+                    raw * 100.0, raw_edge, ev_pts),
+                in_set_basis="raw_edge_pre_discount",
                 not_lose=raw, market_name=mname,
                 confidence=conf, calibrated_edge=cal_edge,
                 model_mu=round(mu, 3), p_win=win, p_push=push))
