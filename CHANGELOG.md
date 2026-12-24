@@ -8,6 +8,26 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Board verifier claims fix, 24 Dec 2026, branch
+  fix/board-verifier-claims-20261224. The Arbiter board
+  verifier now judges every booked leg claim against the
+  approved definitions, so a forged or unsupported claim
+  fails closed under the booked_leg_not_eligible failure
+  code instead of riding into a booked slip. Thin data,
+  alternative legs, repetition, Tier 1 and labelled Lottery
+  safety proof are bound to their rule sources, every
+  labelled Lottery leg is judged against the shared
+  admission fence, row claim fields win over leg copies, and
+  the lowest row confidence field is the one judged.
+  Calibrated only, disagreement and fraction shapes fail
+  closed by name, a lawful supply control still passes, and
+  coherence quarantine is not weakened. The producer
+  projects alternative leg proof and lawful labels into the
+  verifier view and stamps the explicit undecided gate state
+  on No bet rows, so lawful legs are no longer refused for
+  proof the canonical slips document already carried.
+  Booking stays held until a fresh full suite passes on the
+  final merged head.
 - Batch split placeholder fix, 24 Dec 2026, branch
   fix/batch-split-placeholder-20261224. The batch split script
   now lives in the repository as files/main_split_batches.py
