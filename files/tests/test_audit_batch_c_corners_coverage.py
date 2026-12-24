@@ -77,11 +77,16 @@ class PriceCornersTest(unittest.TestCase):
             self.assertLess(c["raw"], 1.0)
 
     def test_gate_confidence_floor_and_positive_edge(self):
+        # Test-change-reason (24 Dec 2026 corners funnel fix):
+        # in_set is judged on raw probability and raw edge before
+        # the corner and low-line discounts. The discounts stay in
+        # confidence and calibrated edge for ranking and labels.
         cands = cp.price_corners(self.MARKETS, ngr(6, 4, 5, 6))
         for c in cands:
             if c["in_set"]:
-                self.assertGreaterEqual(c["confidence"], 40.0)
-                self.assertGreater(c["calibrated_edge"], 0.0)
+                self.assertGreaterEqual(c["raw"] * 100.0, 40.0)
+                self.assertGreater(c["edge"], 0.0)
+                self.assertLessEqual(c["edge"], cp.EDGE_CAP_PTS)
         # A line the model strongly disagrees with is priced, not gated in.
         bad = cp.price_corners(
             {"Corners - Over/Under": {"Over 12.5": 1.30, "Under 12.5": 3.40}},
