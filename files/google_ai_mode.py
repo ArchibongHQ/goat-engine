@@ -2562,6 +2562,66 @@ def collect_referee_injuries(events, date: str, run_dir,
     core.merge_into_store(injury_rows_audit, injury_store)
     _normalise_store_file(store_path, "assignments")
     _normalise_store_file(injury_store, "injuries")
+    # Evidence ingestion writes these same detail stores before
+    # the collectors run. An offline collector pass with an empty
+    # raw cache must never erase accepted evidence entries: merge
+    # by event, evidence found or none-reported beats an unknown
+    # audit row, a quarantined entry stays quarantined, and two
+    # different found answers quarantine as a conflict.
+    def _merge_detail(detail_name, audit_rows, kind):
+        existing = load_json(
+            root / "aimode" / ("%s_%s.json" % (detail_name, date)),
+            {})
+        merged = {str(r.get("eventId")): r for r in audit_rows
+                  if isinstance(r, dict) and r.get("eventId")}
+        order = [str(r.get("eventId")) for r in audit_rows
+                 if isinstance(r, dict) and r.get("eventId")]
+        for entry in existing.get("entries") or []:
+            if not isinstance(entry, dict) or not entry.get("eventId"):
+                continue
+            eid = str(entry["eventId"])
+            audit = merged.get(eid)
+            if audit is None:
+                merged[eid] = entry; order.append(eid); continue
+            if entry.get("status") == "quarantined":
+                merged[eid] = entry; continue
+            if entry.get("status") in ("found", "none_reported") and \
+                    audit.get("status") not in ("found",
+                                                "none_reported"):
+                merged[eid] = entry; continue
+            if entry.get("status") == "found" and \
+                    audit.get("status") == "found":
+                if kind == "referee":
+                    conflict = bool(
+                        entry.get("referee") and audit.get("referee")
+                        and _fold_team(entry["referee"]) !=
+                        _fold_team(audit["referee"]))
+                else:
+                    def _names(value):
+                        out = set()
+                        for item in value or []:
+                            if isinstance(item, dict):
+                                item = item.get("name") or ""
+                            out.add(_fold_team(str(item)))
+                        return {n for n in out if n}
+                    conflict = any(
+                        _names(entry.get(k)) and
+                        _names(audit.get(k)) and
+                        _names(entry.get(k)) != _names(audit.get(k))
+                        for k in ("home_injuries", "away_injuries"))
+                if conflict:
+                    merged[eid] = {
+                        "eventId": eid, "status": "quarantined",
+                        "quarantine_reasons": [
+                            "conflicting_%s_answers_quarantined"
+                            % kind],
+                        "conflict": {"existing": entry,
+                                     "new": audit}}
+        return [merged[eid] for eid in order if eid in merged]
+    referee_rows_audit = _merge_detail(
+        "referee", referee_rows_audit, "referee")
+    injury_rows_audit = _merge_detail(
+        "injuries", injury_rows_audit, "injuries")
     write_json_atomic(root / "aimode" / ("referee_%s.json" % date),
                       {"date": date, "source": SOURCE_SHARED,
                        "generatedAt": utc_now_iso(),

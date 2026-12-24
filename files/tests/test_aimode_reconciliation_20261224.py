@@ -100,6 +100,30 @@ class EvidenceGateTest(unittest.TestCase):
         xg = [r for r in records if r["field"] == "expected_goals"]
         self.assertEqual(xg[0]["accepted"], 1, records)
 
+    def test_stage_collectors_never_erase_evidence_referee_injuries(self):
+        # Regression 24 Dec 2026: evidence ingestion wrote referee
+        # and injuries detail stores, then the offline collector
+        # pass overwrote both with empty raw-cache entries, so
+        # accepted answers never landed on analysis events.
+        payload = {"answered_wat": DATE + "T10:00:00+01:00",
+                   "fixtures": [{
+                       "fixture": "Alpha FC vs Beta FC",
+                       "referee": "Ref One", "yellow_avg": 4.0,
+                       "yellow_sample": 20,
+                       "absences": "none publicly reported",
+                       "xg": [xg_record("Alpha FC")]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            ev = Path(tmp) / "evidence"; ev.mkdir()
+            (ev / "cloud-test-20261224.json").write_text(
+                json.dumps(payload))
+            out = gam.run_backfill_stage(
+                [event()], DATE, tmp, evidence_dir=ev)
+            row = out["events"][0]
+            self.assertEqual(row["referee"]["name"], "Ref One")
+            self.assertIn("injuries", row)
+            self.assertEqual(out["summary"]["consumed"]["referee"], 1)
+            self.assertEqual(out["summary"]["consumed"]["injuries"], 1)
+
     def test_valid_xg_consumed_generic_and_identity_quarantined(self):
         payload = {"answered_wat": DATE, "fixtures": [{
             "fixture": "Alpha FC vs Beta FC",
