@@ -62,6 +62,7 @@ import {
   notificationAccessSummary, checkPermission, requestElevation,
   assignPermission, revokePermission, ROLE_PERMISSIONS,
   recertificationState, attemptedMisuseMatrix, fixedAlertTitle,
+  CHANNELS, SEVERITIES,
 } from './notification-rbac.mjs';
 import {
   buildAgentsConsole, createHerdrClient, dispatchRepairViaHerdr,
@@ -512,12 +513,11 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     const splitPath = ['GOAT_LOCAL_DB', 'GOAT_PAYMENTS_STORE_PATH',
       'ADMIN_AUDIT_LOG_PATH', 'ADMIN_CONTROLS_PATH', 'ADMIN_RECORDS_PATH',
-      ...(adminStorage.mode === 'neon' ? [
-        'GOAT_ADMIN_STATE_DIR', 'ADMIN_ACCESS_PATH',
-        'ADMIN_AGENT_REPAIR_PATH', 'ADMIN_INCIDENT_QUEUE_PATH',
-        'ADMIN_AUTONOMOUS_OPS_PATH', 'ADMIN_PAPERCLIP_MAPPINGS_PATH',
-        'ADMIN_UI_LOCAL_PASSWORD_HASH_FILE',
-      ] : [])]
+      'GOAT_ADMIN_STATE_DIR', 'ADMIN_ACCESS_PATH',
+      'ADMIN_AGENT_REPAIR_PATH', 'ADMIN_INCIDENT_QUEUE_PATH',
+      'ADMIN_AUTONOMOUS_OPS_PATH', 'ADMIN_PAPERCLIP_MAPPINGS_PATH',
+      ...(adminStorage.mode === 'neon'
+        ? ['ADMIN_UI_LOCAL_PASSWORD_HASH_FILE'] : [])]
       .find((name) => env[name]);
     if (splitPath) {
       throw new Error(`admin_storage_local_path_forbidden_with_snapshot: remove ${splitPath} when administrator snapshot storage is selected`);
@@ -537,8 +537,34 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   const initialAdminState = adminStorage
     ? structuredClone(adminStorage.state.adminState || {
       adminAudit: [], adminRecords: null, adminControls: null,
+      adminAccess: null, adminAgentRepair: null,
+      adminIncidentQueue: null, adminAutonomousOps: null,
+      adminPaperclipMappings: null,
     }) : null;
-  const markStorageDirty = () => { if (adminStorage) storageDirty = true; };
+  // Timer driven mutations, such as the incident sweep and the
+  // autonomous sweep, have no response to carry their commit. A
+  // short debounce flushes them without waiting for later traffic,
+  // so a crash after a sweep cannot lose queue, task or digest
+  // writes. A failed flush keeps its error for health.
+  let flushAdminStorageRef = null;
+  let storageFlushTimer = null;
+  const scheduleStorageFlush = () => {
+    if (!flushAdminStorageRef || storageFlushTimer) return;
+    storageFlushTimer = setTimeout(() => {
+      storageFlushTimer = null;
+      flushAdminStorageRef?.().catch(() => {});
+    }, 250);
+    storageFlushTimer.unref?.();
+  };
+  const markStorageDirty = () => {
+    if (!adminStorage) return;
+    storageDirty = true;
+    // Boot recovery can dirty the snapshot before the flush
+    // function exists. The dirty flag stays set and assigning the
+    // flush reference below schedules the commit, so boot state
+    // never waits for later traffic that may never arrive.
+    scheduleStorageFlush();
+  };
   const initialCutoverCounts = adminStorage ? Object.freeze({
     adminAudit: Array.isArray(initialAdminState.adminAudit)
       ? initialAdminState.adminAudit.length : null,
@@ -553,6 +579,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       ? joinedPaymentsState.checkouts.length : 0,
     paymentsEntitlements: Array.isArray(joinedPaymentsState?.entitlements)
       ? joinedPaymentsState.entitlements.length : 0,
+    accessGrants: Array.isArray(initialAdminState.adminAccess?.grants)
+      ? initialAdminState.adminAccess.grants.length : 0,
+    agentRepairQueue: Array.isArray(
+      initialAdminState.adminAgentRepair?.queue)
+      ? initialAdminState.adminAgentRepair.queue.length : 0,
+    incidentQueue: Array.isArray(
+      initialAdminState.adminIncidentQueue?.queue)
+      ? initialAdminState.adminIncidentQueue.queue.length : 0,
+    autonomousTasks: Array.isArray(
+      initialAdminState.adminAutonomousOps?.tasks)
+      ? initialAdminState.adminAutonomousOps.tasks.length : 0,
+    paperclipMappings: Array.isArray(
+      initialAdminState.adminPaperclipMappings?.mappings)
+      ? initialAdminState.adminPaperclipMappings.mappings.length : 0,
   }) : null;
   const storageCutoverCounts = () => initialCutoverCounts
     ? { ...initialCutoverCounts } : null;
@@ -875,9 +915,10 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // one access file beside the audit log. A corrupt file fails
   // closed: grants read empty, mutations are refused by the gate,
   // and health names the store. Nothing silently resets.
-  const accessPath = env.ADMIN_ACCESS_PATH
+  const accessPath = adminStorage ? null : env.ADMIN_ACCESS_PATH
     || (env.GOAT_ADMIN_STATE_DIR ? join(env.GOAT_ADMIN_STATE_DIR, 'access.json') : null);
-  let accessStatus = accessPath ? 'durable' : 'memory';
+  let accessStatus = adminStorage ? adminStorage.mode
+    : accessPath ? 'durable' : 'memory';
   let accessGrants = [];
   let deniedAttempts = [];
   let exportRecords = [];
@@ -885,23 +926,186 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   let notificationRegistry = defaultToolRegistry();
   let notificationInitialState = null;
   let notificationRouter = null;
-  if (accessPath && existsSync(accessPath)) {
+  const validAccessDocument = (saved) => saved
+    && typeof saved === 'object' && !Array.isArray(saved)
+    && saved.version === 1
+    && Array.isArray(saved.grants)
+    && saved.grants.every((grant) => grant
+      && typeof grant === 'object' && !Array.isArray(grant)
+      && typeof (grant.subject || grant.requester) === 'string'
+      && (grant.subject || grant.requester)
+      && typeof grant.permission === 'string' && grant.permission
+      && (grant.id === undefined
+        || (typeof grant.id === 'string' && grant.id))
+      // Every legitimate grant creator sets an expiry and a
+      // recertification date. A loaded grant missing either, or
+      // carrying an unparseable date, would live indefinitely
+      // under a healthy report, so it reads corrupt.
+      && ['expiresAt', 'recertifyBy']
+        .every((key) => typeof grant[key] === 'string'
+          && !Number.isNaN(Date.parse(grant[key])))
+      && ['grantedAt', 'recertifiedAt', 'revokedAt', 'suspendedAt']
+        .every((key) => grant[key] === undefined
+          || grant[key] === null
+          || (typeof grant[key] === 'string'
+            && !Number.isNaN(Date.parse(grant[key])))))
+    && new Set(saved.grants.map((grant) => grant.id)
+      .filter((id) => typeof id === 'string' && id)).size
+      === saved.grants.filter((grant) => typeof grant.id === 'string'
+        && grant.id).length
+    && Array.isArray(saved.deniedAttempts)
+    && saved.deniedAttempts.every((row) => row
+      && typeof row === 'object' && !Array.isArray(row))
+    && Array.isArray(saved.exportRecords)
+    && saved.exportRecords.every((row) => row
+      && typeof row === 'object' && !Array.isArray(row))
+    && saved.restrictions && typeof saved.restrictions === 'object'
+    && !Array.isArray(saved.restrictions)
+    && Object.entries(saved.restrictions).every(([name, item]) => {
+      // Strict restriction shape. A truthy non boolean enabled
+      // value or an unparseable expiry would hold a widening
+      // toggle open indefinitely under a healthy report, so any
+      // malformed entry makes the whole access document corrupt.
+      const known = Object.hasOwn(defaultRestrictions(), name);
+      return known && item && typeof item === 'object'
+        && !Array.isArray(item)
+        && typeof item.enabled === 'boolean'
+        && (item.name === undefined || item.name === name)
+        && (item.expiresAt === undefined || item.expiresAt === null
+          || (typeof item.expiresAt === 'string'
+            && !Number.isNaN(Date.parse(item.expiresAt))))
+        && (item.roles === undefined
+          || (Array.isArray(item.roles)
+            && item.roles.every((role) => typeof role === 'string'
+              && role)))
+        && ['changedBy', 'reason', 'secondApprover', 'changedAt']
+          .every((key) => item[key] === undefined || item[key] === null
+            || typeof item[key] === 'string');
+    })
+    && saved.notification && typeof saved.notification === 'object'
+    && !Array.isArray(saved.notification)
+    // Strict notification shape for every field the router
+    // consumes. Duplicate alert identifiers would collapse in the
+    // router map and vanish on the next commit. A wired registry
+    // entry without consent, verified destination and a vault
+    // credential reference would send on poisoned state. An
+    // unparseable quiet release time would hold an alert forever.
+    // Any of those makes the whole access document corrupt.
+    && (saved.notification.registry === undefined
+      || saved.notification.registry === null
+      || (typeof saved.notification.registry === 'object'
+        && !Array.isArray(saved.notification.registry)
+        && Object.entries(saved.notification.registry)
+          .every(([channel, entry]) => CHANNELS.includes(channel)
+            && entry && typeof entry === 'object'
+            && !Array.isArray(entry)
+            && (entry.channel === undefined
+              || entry.channel === channel)
+            && (entry.state === undefined
+              || ['not_wired', 'per_user_section_scoped', 'inactive',
+                'registered', 'wired'].includes(entry.state))
+            && (entry.active === undefined
+              || typeof entry.active === 'boolean')
+            && (entry.destinationVerified === undefined
+              || typeof entry.destinationVerified === 'boolean')
+            // The router passes the stored tool and scope to the
+            // injected caller, so only the one narrow send tool
+            // and scope for this channel may read healthy.
+            && (entry.tool === undefined
+              || entry.tool === `notify_${channel}`)
+            && (entry.scope === undefined
+              || entry.scope === `notify:${channel}:send`)
+            && (entry.consent === undefined || entry.consent === null
+              || typeof entry.consent === 'boolean'
+              || (typeof entry.consent === 'string'
+                && entry.consent && entry.consent.length <= 80))
+            && (entry.destinationLabel === undefined
+              || entry.destinationLabel === null
+              || (typeof entry.destinationLabel === 'string'
+                && entry.destinationLabel.length <= 80))
+            && (entry.credentialRef === undefined
+              || entry.credentialRef === null
+              || (typeof entry.credentialRef === 'string'
+                && entry.credentialRef.startsWith('vault:')))
+            && (entry.registeredBy === undefined
+              || entry.registeredBy === null
+              || typeof entry.registeredBy === 'string')
+            && (entry.state !== 'wired'
+              || (channel === 'slack' && Boolean(entry.consent)
+                && entry.destinationVerified === true
+                && typeof entry.destinationLabel === 'string'
+                && entry.destinationLabel
+                && typeof entry.credentialRef === 'string'
+                && entry.credentialRef.startsWith('vault:'))))))
+    && ['alerts', 'receipts', 'deadLetters', 'quietQueue']
+      .every((name) => saved.notification[name] === undefined
+        || (Array.isArray(saved.notification[name])
+          && saved.notification[name].every((row) => row
+            && typeof row === 'object' && !Array.isArray(row))))
+    && (saved.notification.alerts === undefined
+      || (new Set(saved.notification.alerts.map((row) => row.id)).size
+          === saved.notification.alerts.length
+        && saved.notification.alerts.every((row) =>
+          typeof row.id === 'string'
+          // The router derives its next sequence from the alert
+          // suffix. A non canonical or unsafe suffix, such as an
+          // exponent form, would mint duplicate identifiers and
+          // overwrite a live alert, so it reads corrupt.
+          && /^alert-(0|[1-9][0-9]*)$/.test(row.id)
+          && Number.isSafeInteger(Number(row.id.slice(6)))
+          && Number(row.id.slice(6)) < Number.MAX_SAFE_INTEGER
+          && SEVERITIES.includes(row.severity)
+          && (row.createdMs === undefined
+            || Number.isFinite(row.createdMs))
+          && (row.at === undefined
+            || !Number.isNaN(Date.parse(row.at)))
+          && (row.occurrences === undefined
+            || (Number.isSafeInteger(row.occurrences)
+              && row.occurrences >= 1
+              && row.occurrences < Number.MAX_SAFE_INTEGER))
+          && (row.escalations === undefined
+            || (Number.isSafeInteger(row.escalations)
+              && row.escalations >= 0
+              && row.escalations < Number.MAX_SAFE_INTEGER))
+          && ['quietReleaseAt', 'acknowledgedAt', 'ackDeadlineAt']
+            .every((key) => row[key] === undefined
+              || row[key] === null
+              || !Number.isNaN(Date.parse(row[key]))))))
+    && ['receipts', 'deadLetters'].every((name) =>
+      saved.notification[name] === undefined
+      || saved.notification[name].every((row) =>
+        (row.channel === undefined || CHANNELS.includes(row.channel))
+        && (row.at === undefined
+          || !Number.isNaN(Date.parse(row.at)))))
+    && (saved.notification.quietQueue === undefined
+      || (new Set(saved.notification.quietQueue
+          .map((row) => row.alertId)).size
+          === saved.notification.quietQueue.length
+        && saved.notification.quietQueue.every((row) =>
+          typeof row.alertId === 'string' && row.alertId
+          && !Number.isNaN(Date.parse(row.releaseAt)))));
+  const loadAccessDocument = (saved) => {
+    if (!validAccessDocument(saved)) { accessStatus = 'corrupt'; return; }
+    accessGrants = structuredClone(saved.grants);
+    deniedAttempts = structuredClone(saved.deniedAttempts);
+    exportRecords = structuredClone(saved.exportRecords);
+    godModeRestrictions = { ...defaultRestrictions(),
+      ...structuredClone(saved.restrictions) };
+    notificationRegistry = saved.notification.registry
+      ? structuredClone(saved.notification.registry)
+      : defaultToolRegistry();
+    notificationInitialState = structuredClone(saved.notification);
+  };
+  if (adminStorage) {
+    // Access, restrictions and notification state load from the same
+    // snapshot as audit, controls and records. A poisoned document
+    // is corrupt, seeds do not join it, and mutations stay refused.
+    if (initialAdminState.adminAccess != null) {
+      loadAccessDocument(initialAdminState.adminAccess);
+    }
+  } else if (accessPath && existsSync(accessPath)) {
     try {
-      const saved = JSON.parse(readFileSync(accessPath, 'utf8'));
-      const valid = saved && saved.version === 1
-        && Array.isArray(saved.grants) && Array.isArray(saved.deniedAttempts)
-        && Array.isArray(saved.exportRecords)
-        && saved.restrictions && typeof saved.restrictions === 'object'
-        && saved.notification && typeof saved.notification === 'object';
-      if (!valid) accessStatus = 'corrupt';
-      else {
-        accessGrants = saved.grants;
-        deniedAttempts = saved.deniedAttempts;
-        exportRecords = saved.exportRecords;
-        godModeRestrictions = { ...defaultRestrictions(), ...saved.restrictions };
-        notificationRegistry = saved.notification.registry || defaultToolRegistry();
-        notificationInitialState = saved.notification;
-      }
+      loadAccessDocument(JSON.parse(readFileSync(accessPath, 'utf8')));
     } catch { accessStatus = 'corrupt'; }
   }
   // Seed assignments join the same store. Trinity and Analytics
@@ -918,7 +1122,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       recertifyBy: new Date(now().getTime() + 30 * 86400000).toISOString(),
       revokedAt: null, seededLocal: true });
   };
-  for (const grant of Array.isArray(seed.accessGrants) ? seed.accessGrants : []) {
+  for (const grant of accessStatus === 'corrupt' ? []
+    : Array.isArray(seed.accessGrants) ? seed.accessGrants : []) {
     if (grant?.subject && grant?.permission) {
       accessGrants.push({ grantedAt: now().toISOString(),
         expiresAt: new Date(now().getTime() + 30 * 86400000).toISOString(),
@@ -926,13 +1131,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         revokedAt: null, ...structuredClone(grant) });
     }
   }
-  for (const [subject, permissions] of Object.entries(seed.trinityPermissions || {})) {
+  for (const [subject, permissions] of Object.entries(
+    accessStatus === 'corrupt' ? {} : seed.trinityPermissions || {})) {
     for (const permission of permissions || []) seedGrant(subject, permission);
   }
-  for (const [subject, permissions] of Object.entries(seed.analyticsPermissions || {})) {
+  for (const [subject, permissions] of Object.entries(
+    accessStatus === 'corrupt' ? {} : seed.analyticsPermissions || {})) {
     for (const permission of permissions || []) seedGrant(subject, permission);
   }
-  if (seed.restrictions && typeof seed.restrictions === 'object') {
+  if (accessStatus !== 'corrupt' && seed.restrictions
+    && typeof seed.restrictions === 'object') {
     for (const [name, value] of Object.entries(seed.restrictions)) {
       if (godModeRestrictions[name]) {
         godModeRestrictions[name] = { ...godModeRestrictions[name],
@@ -940,30 +1148,49 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
       }
     }
   }
-  const persistAccess = () => {
-    if (!accessPath) return;
-    if (accessStatus === 'corrupt') throw new Error('access store is corrupt');
-    mkdirSync(dirname(accessPath), { recursive: true, mode: 0o700 });
+  const accessSnapshot = () => {
+    if (accessStatus === 'corrupt') {
+      // Preserve the poisoned document exactly. An unrelated commit
+      // must never reset a corrupt store to empty.
+      return initialAdminState?.adminAccess != null
+        ? structuredClone(initialAdminState.adminAccess) : null;
+    }
     const routerState = notificationRouter ? notificationRouter.state()
       : notificationInitialState;
-    const payload = JSON.stringify({ version: 1,
-      updatedAt: now().toISOString(), grants: accessGrants,
-      deniedAttempts: deniedAttempts.slice(-500), exportRecords,
-      restrictions: godModeRestrictions,
-      notification: { registry: notificationRegistry,
-        alerts: routerState?.alerts || [], receipts: routerState?.receipts || [],
-        deadLetters: routerState?.deadLetters || [],
-        quietQueue: routerState?.quietQueue || [] } }, null, 2);
+    return { version: 1,
+      updatedAt: now().toISOString(),
+      grants: structuredClone(accessGrants),
+      deniedAttempts: structuredClone(deniedAttempts.slice(-500)),
+      exportRecords: structuredClone(exportRecords),
+      restrictions: structuredClone(godModeRestrictions),
+      notification: { registry: structuredClone(notificationRegistry),
+        alerts: structuredClone(routerState?.alerts || []),
+        receipts: structuredClone(routerState?.receipts || []),
+        deadLetters: structuredClone(routerState?.deadLetters || []),
+        quietQueue: structuredClone(routerState?.quietQueue || []) } };
+  };
+  const persistAccess = () => {
+    if (accessStatus === 'corrupt') throw new Error('access store is corrupt');
+    if (adminStorage) { markStorageDirty(); return; }
+    if (!accessPath) return;
+    mkdirSync(dirname(accessPath), { recursive: true, mode: 0o700 });
+    const payload = JSON.stringify(accessSnapshot(), null, 2);
     const tmp = `${accessPath}.${process.pid}.tmp`;
     writeFileSync(tmp, `${payload}\n`, { mode: 0o600 });
     renameSync(tmp, accessPath);
   };
   const liveGrantPermissions = (subject) => accessGrants
     .filter((g) => (g.subject || g.requester) === subject && !g.revokedAt
-      && (!g.expiresAt || Date.parse(g.expiresAt) > now().getTime())
+      && g.expiresAt && Date.parse(g.expiresAt) > now().getTime()
       && !g.suspendedAt
-      && !(g.recertifyBy && Date.parse(g.recertifyBy) <= now().getTime()
-        && !(g.recertifiedAt
+      // Missing or unparseable expiry and recertification dates
+      // fail closed. The grant lives only with a parseable future
+      // expiry and a parseable future recertification date, or a
+      // parseable recent recertification. NaN comparisons must
+      // never fail open.
+      && g.recertifyBy
+      && (Date.parse(g.recertifyBy) > now().getTime()
+        || (g.recertifiedAt
           && Date.parse(g.recertifiedAt) > now().getTime() - 30 * 86400000)))
     .map((g) => g.permission);
   const accountPermissions = (account) => [...new Set([
@@ -1390,10 +1617,29 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // each task passes to the Paperclip Chief Executive Officer under one
   // execution lease. A corrupt file is named in health and blocks repair
   // mutation. It never resets to an empty queue and hides a detected break.
-  const agentRepairPath = env.ADMIN_AGENT_REPAIR_PATH
+  const agentRepairPath = adminStorage ? null : env.ADMIN_AGENT_REPAIR_PATH
     || (recordsPath ? join(dirname(recordsPath), 'agent-repair.json') : null);
   const agentRepairStore = createAgentRepairStore({
-    path: agentRepairPath, now: () => now().getTime() });
+    path: agentRepairPath, now: () => now().getTime(),
+    ...(adminStorage ? {
+      initialState: initialAdminState.adminAgentRepair ?? null,
+      onChange: markStorageDirty,
+      snapshotStatus: adminStorage.mode,
+    } : {}),
+  });
+  // Restart recovery for agent repair. An item left dispatching or
+  // running may already have a worker executing it, so it reads
+  // unknown after restart and is never freely executable again.
+  if (agentRepairStore.status !== 'corrupt') {
+    for (const item of agentRepairStore.queue()) {
+      if (['dispatching_herdr', 'running'].includes(item.state)) {
+        agentRepairStore.updateQueue(item.id, {
+          state: 'unknown', outcome: 'unknown_after_restart',
+          leaseState: 'unknown_after_restart',
+        });
+      }
+    }
+  }
   const repairController = env.repairController || createRepairController({
     now: () => now().getTime(), auditStore: auditLog,
     notifySlack: typeof env.repairSlackNotify === 'function'
@@ -1429,9 +1675,22 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // remains as built and remains the default executor.
   const paperclipClient = env.paperclipClient || null;
   const paperclipDriverConfig = env.paperclipDriverConfig || {};
+  // An injected mapping store beside snapshot storage would bypass
+  // the stored mappings and overwrite them on the first commit, so
+  // it refuses at boot exactly as an injected audit store refuses.
+  if (adminStorage && env.paperclipMappingStore) {
+    throw new Error('admin_storage_paperclip_store_conflict: Paperclip mappings must come from the injected snapshot');
+  }
   const paperclipMappingStore = env.paperclipMappingStore
     || createPaperclipMappingStore({
-      path: env.ADMIN_PAPERCLIP_MAPPINGS_PATH || null });
+      path: adminStorage ? null
+        : env.ADMIN_PAPERCLIP_MAPPINGS_PATH || null,
+      ...(adminStorage ? {
+        initialState: initialAdminState.adminPaperclipMappings ?? null,
+        onChange: markStorageDirty,
+        snapshotStatus: adminStorage.mode,
+      } : {}),
+    });
   const fail = (res, code, error, extra = {}) => json(res, code, { ok: false, error, ...extra });
   const agentDispatchBoard = [];
   // Incident auto-caller. Detectors sweep the joined operations
@@ -1457,17 +1716,27 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     try { persistAccess(); } catch { /* named in health */ }
     return routed;
   };
-  const incidentQueuePath = env.ADMIN_INCIDENT_QUEUE_PATH
+  const incidentQueuePath = adminStorage ? null
+    : env.ADMIN_INCIDENT_QUEUE_PATH
     || (recordsPath ? join(dirname(recordsPath), 'incident-queue.json') : null);
+  const incidentQueueStore = createIncidentQueueStore({
+    path: incidentQueuePath, now: () => now().getTime(),
+    ...(adminStorage ? {
+      initialState: initialAdminState.adminIncidentQueue ?? null,
+      onChange: markStorageDirty,
+      snapshotStatus: adminStorage.mode,
+    } : {}),
+  });
   const incidentDispatcher = createIncidentDispatcher({
-    store: createIncidentQueueStore({ path: incidentQueuePath,
-      now: () => now().getTime() }),
+    store: incidentQueueStore,
     auditStore: auditLog,
     herdrClient,
     paperclipHandover: env.paperclipHandover || null,
     mode: repairController.effectiveMode() === 'connected'
       ? 'paperclip_connected' : 'standalone',
     cwd: env.HERDR_WORKSPACE_CWD || null,
+    claimBarrier: adminStorage
+      ? () => flushAdminStorageRef() : null,
     now: () => now().getTime(),
     notify: incidentNotify,
   });
@@ -1595,7 +1864,6 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const incidentSweepMs = Number(env.ADMIN_INCIDENT_SWEEP_MS) || 0;
   if (incidentSweepMs > 0) {
-    incidentDispatcher.recover().catch(() => {});
     const timer = setInterval(() => {
       sweepIncidents().catch(() => {});
     }, incidentSweepMs);
@@ -1610,11 +1878,18 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   // seam, prepared only until provisioning proof passes. Board
   // windows and high load pause the sweep by name inside the
   // module, so agent work never competes with board production.
-  const autonomousOpsPath = env.ADMIN_AUTONOMOUS_OPS_PATH
+  const autonomousOpsPath = adminStorage ? null
+    : env.ADMIN_AUTONOMOUS_OPS_PATH
     || (recordsPath ? join(dirname(recordsPath),
       'autonomous-operations.json') : null);
   const autonomousStore = createAutonomousTaskStore({
-    path: autonomousOpsPath, now: () => now().getTime() });
+    path: autonomousOpsPath, now: () => now().getTime(),
+    ...(adminStorage ? {
+      initialState: initialAdminState.adminAutonomousOps ?? null,
+      onChange: markStorageDirty,
+      snapshotStatus: adminStorage.mode,
+    } : {}),
+  });
   const adminUiDir = dirname(fileURLToPath(import.meta.url));
   const readLocalText = (path) => {
     try { return readFileSync(path, 'utf8'); } catch { return null; }
@@ -2261,7 +2536,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
   };
   const emptyNote = 'Local placeholder state. Empty until real records exist. Nothing here is invented.';
 
+  // One commit carries every administrator store. A corrupt store
+  // keeps its exact poisoned document in the commit, so an unrelated
+  // audit or access write can never reset it to empty while health
+  // and its own mutations stay failed closed.
+  const remainingStoreSnapshot = (status, initial, snapshot) => (
+    status === 'corrupt'
+      ? (initial != null ? structuredClone(initial) : null)
+      : structuredClone(snapshot()));
+  const paperclipSnapshot = () => remainingStoreSnapshot(
+      paperclipMappingStore.corrupt ? 'corrupt' : 'ok',
+    initialAdminState.adminPaperclipMappings,
+    () => paperclipMappingStore.snapshot());
   const flushAdminStorage = async () => {
+    // Assigned below through the reference the dirty marker uses.
     if (!adminStorage) return;
     if (storageError) throw storageError;
     if (storageCommitPromise) {
@@ -2278,8 +2566,26 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
             ? structuredClone(joinedPaymentsState) : null,
           adminState: {
             adminAudit: structuredClone(auditLog.entries()),
-            adminRecords: structuredClone(recordsSnapshot()),
-            adminControls: structuredClone(controlsSnapshot()),
+            adminRecords: remainingStoreSnapshot(
+              recordsStatus, initialAdminState.adminRecords,
+              () => recordsSnapshot()),
+            adminControls: remainingStoreSnapshot(
+              controlsStatus, initialAdminState.adminControls,
+              () => controlsSnapshot()),
+            adminAccess: accessSnapshot(),
+            adminAgentRepair: remainingStoreSnapshot(
+              agentRepairStore.status,
+              initialAdminState.adminAgentRepair,
+              () => agentRepairStore.snapshot()),
+            adminIncidentQueue: remainingStoreSnapshot(
+              incidentQueueStore.status,
+              initialAdminState.adminIncidentQueue,
+              () => incidentQueueStore.snapshot()),
+            adminAutonomousOps: remainingStoreSnapshot(
+              autonomousStore.status,
+              initialAdminState.adminAutonomousOps,
+              () => autonomousStore.snapshot()),
+            adminPaperclipMappings: paperclipSnapshot(),
           },
           expectedVersion: storageVersion,
         });
@@ -2294,6 +2600,20 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }).finally(() => { storageCommitPromise = null; });
     return storageCommitPromise;
   };
+  flushAdminStorageRef = flushAdminStorage;
+  if (storageDirty) scheduleStorageFlush();
+  // Boot incident recovery runs only now that the flush function
+  // exists, because dispatching a queued incident must commit its
+  // claim through that flush before any external call. Running
+  // recovery earlier reached a null flush reference and requeued
+  // healthy work as a false claim failure. State correction runs
+  // whether or not the repeating sweep timer is configured, so
+  // acknowledged or dispatched work never stays the active head
+  // after restart. Queued work dispatches at boot only when the
+  // sweep is configured, matching the automatic dispatch the
+  // operator turned on.
+  incidentDispatcher.recover({ dispatchWork: incidentSweepMs > 0 })
+    .catch(() => {});
   const adminStorageStatus = () => {
     if (!adminStorage) {
       return {
@@ -2307,15 +2627,30 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     }
     let auditOk = true;
     try { auditOk = auditLog.verify().ok; } catch { auditOk = false; }
-    const remainingLocalOrMemoryStores = [
+    const snapshotStores = [
       { name: 'access', status: accessStatus },
       { name: 'agentRepair', status: agentRepairStore.status },
-      { name: 'incidentQueue', status: incidentDispatcher.storeStatus() },
+      { name: 'incidentQueue', status: incidentQueueStore.status },
       { name: 'autonomousOperations', status: autonomousStore.status },
       {
         name: 'paperclipMappings',
-        status: paperclipMappingStore.corrupt ? 'corrupt' : 'memory',
+        status: paperclipMappingStore.corrupt ? 'corrupt'
+          : paperclipMappingStore.status || adminStorage.mode,
       },
+    ];
+    // Durable records in memory are the defect this lane removes.
+    // The count is zero only when the snapshot itself is durable,
+    // meaning Neon or the labelled local development file. In local
+    // development memory mode all five stores reset on restart and
+    // health counts all five, never zero. Administrator sessions
+    // stay memory by design, with expiry and revocation, because
+    // restart ending a session is a safe failure.
+    const durableMemoryStores = adminStorage.mode
+      === 'local-development-memory'
+      ? snapshotStores.map((store) => ({ name: store.name,
+        status: 'memory' })) : [];
+    const remainingLocalOrMemoryStores = [
+      ...durableMemoryStores,
       {
         name: 'administratorSessions',
         status: 'memory',
@@ -2324,7 +2659,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
     ];
     const healthy = !storageError && !storageDirty && !storageCommitPromise && auditOk
       && controlsStatus !== 'corrupt' && recordsStatus !== 'corrupt'
-      && remainingLocalOrMemoryStores.every((store) => store.status !== 'corrupt');
+      && snapshotStores.every((store) => store.status !== 'corrupt');
     return {
       mode: adminStorage.mode,
       label: adminStorage.label || (adminStorage.mode === 'neon'
@@ -2349,8 +2684,16 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           ? joinedPaymentsState.checkouts.length : 0,
         paymentsEntitlements: Array.isArray(joinedPaymentsState?.entitlements)
           ? joinedPaymentsState.entitlements.length : 0,
+        accessGrants: accessGrants.length,
+        agentRepairQueue: agentRepairStore.queue().length,
+        incidentQueue: incidentQueueStore.queue().length,
+        autonomousTasks: autonomousStore.tasks().length,
+        paperclipMappings: paperclipMappingStore.list().length,
       },
       joined: ['supportThreads', 'challengeEntries', 'codeHubEntries', 'accountRecords'],
+      snapshotStores,
+      durableMemoryStores,
+      durableMemoryStoreCount: durableMemoryStores.length,
       remainingLocalOrMemoryStores,
     };
   };
@@ -3189,7 +3532,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           repairQueue: agentRepairStore.queue(),
           dailyRepairScore: agentDailyScore(),
           repairState: { status: agentRepairStore.status,
-            durable: agentRepairStore.status === 'durable' },
+            durable: ['durable', 'neon', 'local-development-file']
+              .includes(agentRepairStore.status) },
           repairControl: repairController.tick(now().getTime()),
           now: now().getTime(),
         });
@@ -3250,6 +3594,8 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           mappingStore: paperclipMappingStore,
           driverConfig: paperclipDriverConfig,
           ceoAgentId: env.paperclipCeoAgentId || null,
+          claimBarrier: adminStorage
+            ? () => flushAdminStorage() : null,
           auditStore: auditLog,
           now: now().getTime(),
           notify: async (note) => notificationRouter.route({
@@ -3342,7 +3688,15 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
         if (agentRepairStore.status === 'corrupt') return agentRepairUnavailable(res);
         if (!body.queueId) return fail(res, 422, 'repair_queue_id_required', {
           hint: 'Repair executes or hands over a detected queue item only. The dispatcher keeps queueing in both modes.' });
-        if (repairExecutionActive) {
+        // Serial discipline covers every execution branch. The
+        // Herdr claim moves the head out of queued before dispatch
+        // is awaited, so the waiting list alone would let the next
+        // item start beside a starting worker. Any dispatching or
+        // running item, or the deterministic execution flag, holds
+        // the line until that execution finishes.
+        if (repairExecutionActive
+          || agentRepairStore.queue().some((item) =>
+            ['dispatching_herdr', 'running'].includes(item.state))) {
           return json(res, 409, { ok: false, error: 'repair_already_running',
             queue: agentRepairStore.queue(),
             note: 'Repairs run one at a time in named order.' });
@@ -3351,7 +3705,7 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           .find((item) => item.id === body.queueId) || null;
         if (!queueItem) return fail(res, 404, 'repair_queue_item_not_found');
         const waiting = agentRepairStore.queue()
-          .filter((item) => ['queued', 'running'].includes(item.state));
+          .filter((item) => item.state === 'queued');
         if (!waiting.some((item) => item.id === queueItem.id)) {
           return json(res, 409, { ok: false,
             error: 'repair_queue_item_not_waiting',
@@ -3437,6 +3791,31 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           repairController.enqueue({ id: queueItem.id,
             severity: queueItem.severity, trigger: queueItem.trigger,
             action, target: queueItem.target });
+          // Durable claim before Herdr starts. The dispatching
+          // state commits first, so a crash after worker start
+          // resurrects the item as unknown, never as queued work
+          // that executes twice. A failed commit refuses dispatch.
+          agentRepairStore.updateQueue(queueItem.id, {
+            state: 'dispatching_herdr', outcome: 'dispatch_claimed',
+            error: null, owner: 'herdr_repair_agent',
+            mode: 'standalone', executor: 'herdr_repair_agent',
+            leaseState: 'leased',
+            attempts: (queueItem.attempts || 0) + 1,
+          });
+          if (adminStorage) {
+            try {
+              await flushAdminStorage();
+            } catch {
+              agentRepairStore.updateQueue(queueItem.id, {
+                state: 'queued', outcome: 'claim_commit_failed',
+                error: 'repair_claim_commit_failed',
+                leaseState: 'claim_commit_failed',
+              });
+              return fail(res, 503, 'repair_claim_commit_failed', {
+                hint: 'The repair claim could not commit, so no worker was started. Repair storage, then retry.',
+              });
+            }
+          }
           const dispatched = await dispatchRepairViaHerdr({
             ...event,
             task: body.task || `Repair ${event.trigger} on ${event.target || 'the named target'}.`,
@@ -3510,7 +3889,33 @@ export function createApp({ now = () => new Date(), seed = {}, env = process.env
           return { ok: true, scope: 'repair_queue',
             rollback: async () => { agentRepairStore.restore(snapshot); } };
         };
+        // Durable claim before any deterministic handler runs,
+        // injected or built in. The running state commits first,
+        // so a crash during the handler resurrects the item as
+        // unknown after restart, never as queued work that runs
+        // the handler twice. A failed commit refuses execution.
         repairExecutionActive = true;
+        agentRepairStore.updateQueue(queueItem.id, {
+          state: 'running', outcome: 'dispatch_claimed',
+          error: null, attempts: (queueItem.attempts || 0) + 1,
+          owner: 'god_mode_deterministic', mode: 'standalone',
+          executor: 'god_mode_deterministic', leaseState: 'leased',
+        });
+        if (adminStorage) {
+          try {
+            await flushAdminStorage();
+          } catch {
+            repairExecutionActive = false;
+            agentRepairStore.updateQueue(queueItem.id, {
+              state: 'queued', outcome: 'claim_commit_failed',
+              error: 'repair_claim_commit_failed',
+              leaseState: 'claim_commit_failed',
+            });
+            return fail(res, 503, 'repair_claim_commit_failed', {
+              hint: 'The repair claim could not commit, so no handler was run. Repair storage, then retry.',
+            });
+          }
+        }
         let result;
         try {
           result = await executeRepair(event, {

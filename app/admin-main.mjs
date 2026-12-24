@@ -1,8 +1,11 @@
 // Administrator composition root. The administrator application imports
 // no database module. This entry resolves the same subscriber storage
 // seam as the public application, loads one snapshot before boot, and
-// injects administrator audit, controls, records and the named support,
-// Challenge, Code Hub and account joins through that snapshot.
+// injects administrator audit, controls, records, access, agent
+// repair, incident queue, autonomous operations, Paperclip mappings
+// and the named support, Challenge, Code Hub and account joins
+// through that snapshot. Administrator sessions stay memory only,
+// because restart ending a session is a safe failure.
 //
 // Staging and production require Neon. Local development remains
 // available only with an explicit local development label. No credential
@@ -38,7 +41,12 @@ export function createAdminApp({ env = process.env, ...rest } = {}) {
       state: {
         localDb: {},
         paymentsState: null,
-        adminState: { adminAudit: [], adminRecords: null, adminControls: null },
+        adminState: {
+          adminAudit: [], adminRecords: null, adminControls: null,
+          adminAccess: null, adminAgentRepair: null,
+          adminIncidentQueue: null, adminAutonomousOps: null,
+          adminPaperclipMappings: null,
+        },
       },
     }),
     ...rest,

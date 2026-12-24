@@ -27,22 +27,46 @@ function validRecord(value) {
 
 function validState(data) {
   return data && data.version === 1
-    && Number.isInteger(data.seq) && data.seq >= 0
-    && Array.isArray(data.queue) && data.queue.every(validRecord);
+    && Number.isSafeInteger(data.seq) && data.seq >= 0
+    && data.seq < Number.MAX_SAFE_INTEGER
+    && Array.isArray(data.queue) && data.queue.every(validRecord)
+    && new Set(data.queue.map((row) => row.id)).size === data.queue.length
+    && data.seq >= data.queue.reduce((max, row) => Math.max(max,
+      row.id.startsWith('repair-')
+        ? (Number.isSafeInteger(Number(row.id.slice('repair-'.length)))
+          ? Number(row.id.slice('repair-'.length)) : Infinity)
+        : 0), 0);
 }
 
-export function createAgentRepairStore({ path = null, now = () => Date.now() } = {}) {
-  const loaded = loadControlsFile(path);
-  let status = loaded.status;
+export function createAgentRepairStore({
+  path = null, now = () => Date.now(),
+  initialState = null, onChange = null, snapshotStatus = null,
+} = {}) {
+  // Snapshot backing: the composition root loads this store through
+  // the administrator snapshot seam and every mutation marks that
+  // snapshot dirty for one version guarded commit. A poisoned
+  // snapshot document is corrupt and blocks mutation. It never
+  // resets to an empty queue.
+  const snapshotBacked = typeof onChange === 'function';
+  const loaded = snapshotBacked ? { status: 'empty', data: null }
+    : loadControlsFile(path);
+  let status = snapshotBacked ? (snapshotStatus || 'snapshot')
+    : loaded.status;
   let data = { version: 1, seq: 0, queue: [] };
-  if (loaded.data) {
-    if (validState(loaded.data)) data = clone(loaded.data);
+  const initial = snapshotBacked ? initialState : loaded.data;
+  if (initial) {
+    if (validState(initial)) data = clone(initial);
     else status = 'corrupt';
   }
 
   const persist = () => {
-    if (!path) return;
     if (status === 'corrupt') throw new Error('agent repair store is corrupt');
+    if (snapshotBacked) {
+      onChange(clone({ ...data,
+        updatedAt: new Date(now()).toISOString() }));
+      return;
+    }
+    if (!path) return;
     saveControlsFile(path, { ...data, updatedAt: new Date(now()).toISOString() });
   };
   const mutate = (change) => {
@@ -61,9 +85,9 @@ export function createAgentRepairStore({ path = null, now = () => Date.now() } =
   // Queue position means place among repairs still waiting, not place
   // in the retained history. A finished head lets the next repair run.
   const waitingPosition = (queue, index) => {
-    if (!['queued', 'running'].includes(queue[index]?.state)) return null;
+    if (queue[index]?.state !== 'queued') return null;
     return queue.slice(0, index + 1)
-      .filter((item) => ['queued', 'running'].includes(item.state)).length;
+      .filter((item) => item.state === 'queued').length;
   };
   const withQueuePositions = (queue) => queue.map((item, index) => ({
     ...clone(item), queuePosition: waitingPosition(queue, index),
@@ -80,6 +104,9 @@ export function createAgentRepairStore({ path = null, now = () => Date.now() } =
     queue() { return withQueuePositions(data.queue); },
     enqueue(input = {}) {
       return mutate(() => {
+        if (data.seq >= Number.MAX_SAFE_INTEGER - 1) {
+          throw new Error('agent repair sequence exhausted');
+        }
         const at = stamp();
         const item = {
           id: `repair-${++data.seq}`,

@@ -243,10 +243,14 @@ test('restart recovers the queue with no double dispatch', async () => {
   const byId = Object.fromEntries(second.queue().map((i) => [i.id, i]));
   assert.equal(Object.values(byId).find((i) => i.trigger === 'scoring_anomaly').state,
     'unknown');
-  assert.equal(byId[crashed.id].state, 'dispatched');
-  assert.notEqual(byId[crashed.id].lease.id, 'lease-old');
-  assert.equal(herdr.calls.filter(([n]) => n === 'workspace').length, 1);
-  assert.ok(recovered.requeued.includes(crashed.id));
+  // Dispatched but unacknowledged work may already be executing,
+  // because acknowledgement is recorded only after the external
+  // call returns. Recovery reads it unknown and never dispatches
+  // the same external work a second time.
+  assert.equal(byId[crashed.id].state, 'unknown');
+  assert.equal(herdr.calls.filter(([n]) => n === 'workspace').length, 0);
+  assert.ok(recovered.unknown.includes(crashed.id));
+  assert.equal(recovered.requeued.length, 0);
   // Re-firing the same detectors after restart creates nothing new.
   await second.sweep({
     scoring: { anomaly: true, detail: 'drift', ref: 'scoring.json' } });

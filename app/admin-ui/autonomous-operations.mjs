@@ -693,23 +693,54 @@ export function buildMorningSweep(input = {}) {
 // mutation and reads corrupt. It never resets to empty, because an
 // empty store would hide work already formed.
 export function createAutonomousTaskStore({ path = null,
-  now = () => Date.now() } = {}) {
-  const loaded = loadControlsFile(path);
-  let status = loaded.status;
+  now = () => Date.now(), initialState = null, onChange = null,
+  snapshotStatus = null } = {}) {
+  // Snapshot backing works as in the agent repair store: load once
+  // through the seam, mark dirty on mutation, corrupt blocks all.
+  const snapshotBacked = typeof onChange === 'function';
+  const loaded = snapshotBacked ? { status: 'empty', data: null }
+    : loadControlsFile(path);
+  let status = snapshotBacked ? (snapshotStatus || 'snapshot')
+    : loaded.status;
   let data = { version: 1, seq: 0, tasks: [], digests: {},
     lastSweep: null };
   const valid = (value) => value && value.version === 1
-    && Number.isInteger(value.seq) && Array.isArray(value.tasks)
-    && value.digests && typeof value.digests === 'object';
-  if (loaded.data) {
-    if (valid(loaded.data)) data = structuredClone(loaded.data);
+    && Number.isSafeInteger(value.seq) && value.seq >= 0
+    && value.seq < Number.MAX_SAFE_INTEGER
+    && Array.isArray(value.tasks)
+    && value.tasks.every((task) => task && typeof task === 'object'
+      && !Array.isArray(task) && typeof task.id === 'string' && task.id
+      && typeof task.fingerprint === 'string' && task.fingerprint)
+    && new Set(value.tasks.map((task) => task.id)).size
+      === value.tasks.length
+    && new Set(value.tasks.map((task) => task.fingerprint)).size
+      === value.tasks.length
+    && value.seq >= value.tasks.reduce((max, task) => Math.max(max,
+      task.id.startsWith('ops-task-')
+        ? (Number.isSafeInteger(
+          Number(task.id.slice('ops-task-'.length)))
+          ? Number(task.id.slice('ops-task-'.length)) : Infinity)
+        : 0), 0)
+    && value.digests && typeof value.digests === 'object'
+    && !Array.isArray(value.digests)
+    && (value.lastSweep === undefined || value.lastSweep === null
+      || (typeof value.lastSweep === 'object'
+        && !Array.isArray(value.lastSweep)));
+  const initial = snapshotBacked ? initialState : loaded.data;
+  if (initial) {
+    if (valid(initial)) data = structuredClone(initial);
     else status = 'corrupt';
   }
   const persist = () => {
-    if (!path) return;
     if (status === 'corrupt') {
       throw new Error('autonomous operations store is corrupt');
     }
+    if (snapshotBacked) {
+      onChange(structuredClone({ ...data,
+        updatedAt: new Date(now()).toISOString() }));
+      return;
+    }
+    if (!path) return;
     saveControlsFile(path, { ...data,
       updatedAt: new Date(now()).toISOString() });
   };
@@ -724,6 +755,7 @@ export function createAutonomousTaskStore({ path = null,
   };
   return {
     get status() { return status; },
+    snapshot() { return structuredClone(data); },
     tasks() { return structuredClone(data.tasks); },
     digest(date) {
       return data.digests[date]
@@ -735,6 +767,13 @@ export function createAutonomousTaskStore({ path = null,
     },
     recordSweep(sweep) {
       return mutate(() => {
+        const newCount = new Set(sweep.tasks
+          .filter((proposed) => !data.tasks.some(
+            (task) => task.fingerprint === proposed.fingerprint))
+          .map((proposed) => proposed.fingerprint)).size;
+        if (data.seq + newCount >= Number.MAX_SAFE_INTEGER) {
+          throw new Error('autonomous operations sequence exhausted');
+        }
         let created = 0;
         let duplicates = 0;
         const at = new Date(now()).toISOString();
