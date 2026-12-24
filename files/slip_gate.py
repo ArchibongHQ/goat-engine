@@ -606,14 +606,16 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
     # 10.57 odds at build to a coded 4.25 odds on 24 Dec 2026,
     # below half its named target. A named slip at less than
     # half its target mints no code and ships empty with the
-    # achieved odds named, never padded back up.
-    build_cfg = (_cat_cfg(category, cfg).get("build") or {})
-    try:
-        target = float(build_cfg.get("target"))
-    except (TypeError, ValueError):
-        target = None
+    # achieved odds named, never padded back up. Scope is the
+    # current named target categories only. Historical
+    # standing-target slips such as hundred odds shipped short
+    # under achieved names by their own approved rule and
+    # stay readable and rebookable in replay.
+    named_targets = {"bold_10": 10.0, "bold_20": 20.0,
+                     "long_50": 50.0, "long_100": 100.0}
+    target = named_targets.get(_norm(category))
     below_half = None
-    if kept and target is not None and target >= 10:
+    if kept and target is not None:
         total = _total_odds(kept)
         if total is not None and total < target / 2.0:
             below_half = (total, target, len(kept))
