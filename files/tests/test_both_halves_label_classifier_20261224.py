@@ -16,6 +16,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import board_gate
+import build_report
 import board_presentation
 import book_slips_api
 import build_feeling_lucky
@@ -253,6 +254,23 @@ class TestTier1GatePreserved(unittest.TestCase):
             self.assertTrue(
                 slip_gate.leg_definition_ok(category, leg, {}),
                 category)
+
+
+class TestInventoryRowsDisplayLabel(unittest.TestCase):
+    def test_inventory_resolves_template_line(self):
+        event = {"odds": {"markets": [
+            {"name": "Both Halves Over X.5", "specifier": "total=1.5",
+             "outcomes": {"Yes": 2.2, "No": 1.63}},
+            {"name": "Home Team Or Over X.5", "specifier": "total=2.5",
+             "outcomes": {"Yes": 1.04, "No": 7.8}},
+            {"name": "1X2", "specifier": "",
+             "outcomes": {"Home": 2.0}},
+        ]}}
+        rows = build_report.inventory_rows(event, {})
+        self.assertEqual([row[0] for row in rows],
+                         ["Both Halves Over 1.5",
+                          "Home Team Or Over 2.5", "1X2"])
+        self.assertNotIn("X.5", " ".join(row[0] for row in rows))
 
 
 if __name__ == "__main__":

@@ -2479,7 +2479,11 @@ def inventory_rows(event, verdict):
         else:
             oc = ""
         selected = (name.lower() == want_name and want_out in str(outcomes))
-        out.append((name, spec, oc, selected))
+        # Reader label: resolve the X.5 template line from the
+        # specifier so no inventory surface prints the raw
+        # placeholder. Selection matching above stays on the raw
+        # booking identity name.
+        out.append((_display_market_name(name, spec), spec, oc, selected))
     return out
 
 
@@ -3751,7 +3755,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         ihtml.append(f"<tr{cls}><td>{esc(name)}</td><td>{esc(spec)}</td><td class='num'>{esc(oc)}</td></tr>")
     ihtml.append("</table>")
     inv_html = (f"<details><summary>Market inventory ({len(inv)} markets"
-                + (f", selected: {esc(v['market'])} {esc(v['outcome'])}" if sel_count else ", selected market not in live inventory")
+                + (f", selected: {esc(_display_market_name(v['market'], v.get('specifier')))} {esc(v['outcome'])}" if sel_count else ", selected market not in live inventory")
                 + ")</summary>" + "".join(ihtml) + "</details>")
 
     confidence = v.get("confidence")
