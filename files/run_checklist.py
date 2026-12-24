@@ -3773,26 +3773,20 @@ def main():
                     f"{name}: slip_gate recompute failed ({_e}); "
                     "booked composition unverified")
             # Definition recomputed from booked legs. Tier 1 is
-            # Over 1.5, or an exact Oracle odds3 bridge leg with
-            # its stamp carried through booking. An unmarked
-            # any-market leg still breaks the definition in
-            # Three Odds and Enhanced alike.
+            # Over 1.5 only in Three Odds and Enhanced alike.
+            # A source stamp never widens the definition.
             _cat0 = b.get("category") or slip_canonical(name)
             if _cat0 in ("three_odds", "three_odds_enhanced"):
                 for _bl in b.get("booked_legs", []):
                     _tier1 = (
                         _bl.get("bound_market") == "Over/Under"
                         and _bl.get("bound_outcome") == "Over 1.5")
-                    _bridge = (
-                        _bl.get("sourced_from")
-                        == "oracle_odds3_bridge")
-                    if not (_tier1 or _bridge):
+                    if not _tier1:
                         problems.append(
                             f"{name}: booked leg "
                             f"{_bl.get('bound_market')} "
                             f"{_bl.get('bound_outcome')!r} breaks the "
-                            f"Over-1.5 or stamped Oracle odds3 "
-                            f"bridge definition")
+                            f"Over-1.5-only Tier 1 definition")
             unmatched_n = len(b.get("unmatched", []))
             _added_n = len(b.get("backfill_added") or [])
             if (_cand_recorded is not None

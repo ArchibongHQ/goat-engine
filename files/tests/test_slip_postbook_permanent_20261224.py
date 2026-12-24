@@ -1,12 +1,11 @@
 """24 Dec 2026 slip, checklist, postbooking and report replay.
 
-The built board filled Three Odds and Enhanced through the
-Oracle odds3 bridge, then later rebuild passes replaced the
-stamped leg copies and booking removed every leg as a slip
-definition failure. The report writer also dropped the fixture
-coverage census. Booking kept a Lottery code and total while
-recording no booked legs after reload mismatch, so slip merge,
-book verify and postbooking coverage judged an empty record.
+Three Odds and Enhanced are Tier 1 Over 1.5 only. A stamped
+any-market leg is still filler and must fail the definition.
+The report writer also dropped the fixture coverage census.
+Booking kept a Lottery code and total while recording no
+booked legs after reload mismatch, so slip merge, book verify
+and postbooking coverage judged an empty record.
 """
 import json
 import os
@@ -39,27 +38,19 @@ def bridge_leg(event_id="e1"):
     }
 
 
-class BridgeStampSurvival(unittest.TestCase):
-    def test_exact_bridge_leg_restamped_replacement_not_authorised(self):
-        original = bridge_leg()
-        rebuilt = dict(original)
-        rebuilt.pop("sourced_from")
-        replacement = bridge_leg("e2")
-        replacement.pop("sourced_from")
-        built = {"three_odds": {
-            "oracle_bridge": True,
-            "oracle_bridge_leg_keys": [
-                slip_builder._oracle_bridge_leg_key(original)],
-            "legs": [rebuilt, replacement],
-        }}
-        slip_builder._restamp_oracle_bridge_legs(built)
-        self.assertEqual(rebuilt["sourced_from"],
-                         "oracle_odds3_bridge")
-        self.assertNotIn("sourced_from", replacement)
-        self.assertTrue(slip_gate.leg_definition_ok(
-            "three_odds", rebuilt, CFG))
+class TierOneDefinitionOnly(unittest.TestCase):
+    def test_stamped_any_market_leg_fails_tier_one(self):
+        leg = bridge_leg()
         self.assertFalse(slip_gate.leg_definition_ok(
-            "three_odds", replacement, CFG))
+            "three_odds", leg, CFG))
+        self.assertFalse(slip_gate.leg_definition_ok(
+            "three_odds_enhanced", leg, CFG))
+        tier_one = dict(leg, market="Over/Under",
+                        outcome="Over 1.5", specifier="total=1.5")
+        self.assertTrue(slip_gate.leg_definition_ok(
+            "three_odds", tier_one, CFG))
+        self.assertFalse(hasattr(
+            slip_builder, "_three_odds_oracle_fallback"))
 
     def test_both_halves_under_no_is_over_direction_yes_banned(self):
         # No means it is false that both halves stay under 1.5,
@@ -70,14 +61,13 @@ class BridgeStampSurvival(unittest.TestCase):
         self.assertTrue(board_gate._is_under_market(
             "Both Halves Under X.5", "Yes"))
 
-    def test_slips_document_carries_bridge_and_census_fields(self):
-        leg = bridge_leg()
+    def test_slips_document_carries_census_not_bridge_fields(self):
+        leg = dict(bridge_leg(), market="Over/Under",
+                   outcome="Over 1.5", specifier="total=1.5")
         built = {
             "three_odds": {
                 "legs": [leg], "combined_odds": 1.34,
-                "qualified": 3, "oracle_bridge": True,
-                "oracle_bridge_leg_keys": [
-                    slip_builder._oracle_bridge_leg_key(leg)],
+                "qualified": 3,
             },
             "lottery_ticket": {
                 "legs": [leg], "combined_odds": 1.34,
@@ -92,11 +82,9 @@ class BridgeStampSurvival(unittest.TestCase):
         self.assertEqual(doc["fixture_coverage"]["selected"], 2)
         row = next(r for r in doc["slips"]
                    if r["category"] == "three_odds")
-        self.assertTrue(row["oracle_bridge"])
+        self.assertNotIn("oracle_bridge", row)
+        self.assertNotIn("oracle_bridge_leg_keys", row)
         self.assertEqual(row["qualified"], 3)
-        self.assertEqual(
-            row["legs"][0]["sourced_from"],
-            "oracle_odds3_bridge")
 
 
 class ReportEnvelopeAndSupport(unittest.TestCase):
@@ -121,10 +109,27 @@ class ReportEnvelopeAndSupport(unittest.TestCase):
         self.assertIn("1 unverifiable", line)
         self.assertIn("1 with no support warning", line)
         self.assertIn("not described as verifier-supported", line)
+        coverage_line = build_report._fixture_coverage_line({
+            "selected": 2, "covered": 1, "no_bet": 3,
+            "uncovered": [{"eventId": "e2",
+                           "reason": "thin_data"}],
+            "uncovered_reasons": {"thin_data": 1}})
+        self.assertIn("1 of 2 selected", coverage_line)
+        self.assertIn("thin data 1", coverage_line)
+        cancelled = build_report._cancelled_codes_line({
+            "cancelled_codes": [{"category": "Lottery ticket",
+                                 "code": "OLD123"}],
+            "slips": [{"display_name": "Steady 5",
+                       "code": "NEW456",
+                       "superseded": [{"code": "OLD789"}]}]})
+        self.assertIn("Cancelled codes, do not use", cancelled)
+        self.assertIn("Lottery ticket OLD123", cancelled)
+        self.assertIn("Steady 5 OLD789", cancelled)
+        self.assertNotIn("NEW456", cancelled)
 
 
 class BookingRecordCompleteness(unittest.TestCase):
-    def test_booked_leg_record_keeps_identity_and_bridge_stamp(self):
+    def test_booked_leg_record_keeps_identity_and_source_stamp(self):
         chunk = [{
             "eventId": "e1", "_match": "Home v Away",
             "_market": "Double Chance", "_market_id": "10",
