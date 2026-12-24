@@ -488,6 +488,186 @@ class CloudEgressTest(unittest.TestCase):
                          DATE + "T14:00:00Z")
 
 
+class CloudRefereeBatchTest(unittest.TestCase):
+    """Transcribed cloud referee batch, 24 Dec 2026.
+
+    Evidence fixture is the main agent transcription summary of
+    the cloud browser answers: names, statuses and referee
+    averages exact, prose omitted. Rendered text goes through
+    the imported parse_referee_answer and parse_injuries_answer
+    and their verdicts stand, including the two Sharjah away
+    names the Oracle name pattern drops because they carry
+    initials. None-reported notes stay unknown or none_reported
+    exactly as the parser judges the transcribed words. Nothing
+    is confirmed zero.
+    """
+
+    def batch(self):
+        path = (Path(__file__).resolve().parent / "fixtures" /
+                "cloud_referee_answers_2026-12-24.json")
+        return json.loads(path.read_text())
+
+    def events(self):
+        events = []
+        for i, record in enumerate(self.batch()["fixtures"]):
+            home, away = [p.strip() for p in
+                          record["fixture"].split(" vs ", 1)]
+            events.append({
+                "eventId": "sr:match:cloudref%d" % i,
+                "home": home, "away": away, "league": "Test League",
+                "kickoff_wat": DATE + "T20:00:00+01:00",
+                "marketCount_listing": 200, "stats": {}})
+        return events
+
+    def test_render_parse_counts_and_parser_judgements(self):
+        core = gam.oracle_tool("fetch_injuries_aimode")
+        referee_tool = gam.oracle_tool("fetch_referee_aimode")
+        rows = {}
+        for record in self.batch()["fixtures"]:
+            text = gam.render_cloud_referee_answer(record)
+            home, away = [p.strip() for p in
+                          record["fixture"].split(" vs ", 1)]
+            self.assertIn(home + ":", text)
+            self.assertIn(away + ":", text)
+            rows[record["fixture"]] = (
+                text, referee_tool.parse_referee_answer(text),
+                core.parse_injuries_answer(text, home, away))
+        self.assertEqual(len(rows), 12)
+        found = [f for f, (_, r, _) in rows.items()
+                 if r["status"] == "found"]
+        self.assertEqual(len(found), 4)
+        self.assertEqual(
+            rows["Ceramica Cleopatra vs AL Ahly SC (EGY)"][1],
+            {"referee": "Mahmoud Nagy", "avgYellowCards": 3.33,
+             "penaltiesPerMatch": None, "status": "found"})
+        # The transcribed range renders whole. The parser alone
+        # takes the first number from it.
+        petrojet_text, petrojet_ref, petrojet_inj = rows[
+            "Suez Petrojet vs Modern Sport FC"]
+        self.assertIn("3.00 to 3.25", petrojet_text)
+        self.assertEqual(petrojet_ref["referee"], "Mohamed Maarouf")
+        self.assertEqual(petrojet_ref["avgYellowCards"], 3.0)
+        self.assertEqual(petrojet_inj["home_status"], "listed")
+        self.assertEqual(petrojet_inj["away_status"], "unknown")
+        besiktas = rows["Besiktas Istanbul vs Eskisehirspor"][1]
+        self.assertEqual(besiktas["referee"], "Davut Dakul Çelik")
+        self.assertEqual(besiktas["avgYellowCards"], 5.13)
+        statuses = [i["status"] for (_, _, i) in rows.values()]
+        self.assertEqual(statuses.count("found"), 7)
+        self.assertEqual(statuses.count("none_reported"), 2)
+        self.assertEqual(statuses.count("unknown"), 3)
+        # Sharjah away names carry initials. Exact names render,
+        # the Oracle name pattern drops both, side stays unknown.
+        sharjah_text, _, sharjah = rows["Sharjah FC vs Al Ain FC"]
+        self.assertIn("A. Sarshogh", sharjah_text)
+        self.assertIn("J. Silva Oliveira Junior", sharjah_text)
+        self.assertEqual(sharjah["away"], [])
+        self.assertEqual(sharjah["status"], "unknown")
+        # None-reported wording is judged, never upgraded: the
+        # two fixture notes the parser reads as none reported,
+        # the rest unknown, none confirmed zero anywhere.
+        self.assertEqual(
+            rows["Dunbeholden FC vs Arnett Gardens FC"][2]["status"],
+            "none_reported")
+        self.assertEqual(
+            rows["Dodoma FC vs Young Africans SC"][2]["status"],
+            "none_reported")
+        self.assertEqual(
+            rows["Racing United FC vs Mount Pleasant FC"][2]
+            ["status"], "unknown")
+        self.assertEqual(
+            rows["Tru-Juice FC vs Montego Bay United"][2]["status"],
+            "unknown")
+        players = sum(len(i["home"]) + len(i["away"])
+                      for (_, _, i) in rows.values())
+        self.assertEqual(players, 40)
+
+    def test_batch_ingest_cache_provenance_census_with_goztepe(self):
+        goztepe_record = json.loads(
+            (Path(__file__).resolve().parent / "fixtures" /
+             "cloud_ai_mode_goztepe_corum_2026-12-24.json")
+            .read_text())
+        goztepe_event = {"eventId": "sr:match:77951350",
+                         "home": "Goztepe Izmir", "away": "Corum FK",
+                         "league": "Turkiye Kupasi",
+                         "kickoff_wat": DATE + "T15:00:00+01:00",
+                         "marketCount_listing": 223, "stats": {}}
+        events = self.events() + [goztepe_event]
+        with tempfile.TemporaryDirectory() as tmp:
+            gam.ingest_cloud_shared_answer(
+                events, DATE, tmp, goztepe_record["eventId"],
+                gam.render_cloud_summary_text(goztepe_record),
+                fetched_at=goztepe_record["fetched_at_utc"])
+            out = gam.ingest_cloud_referee_batch(
+                events, DATE, tmp, self.batch(),
+                fetched_at="2026-12-24T12:16:00Z")
+            counts = out["counts"]
+            self.assertEqual(counts["fixtures"], 12)
+            self.assertEqual(counts["seeded"], 12)
+            self.assertEqual(counts["unmatched"], [])
+            self.assertEqual(counts["referee_found"], 4)
+            self.assertEqual(counts["referee_unknown"], 8)
+            self.assertEqual(counts["injuries_found"], 7)
+            self.assertEqual(counts["injuries_none_reported"], 2)
+            self.assertEqual(counts["injuries_unknown"], 3)
+            self.assertEqual(counts["players_transcribed"], 42)
+            self.assertEqual(counts["players_parsed"], 40)
+            self.assertEqual(
+                counts["players_dropped_by_parser"], 2)
+            self.assertFalse(out["verbatim"])
+            self.assertEqual(out["confidence"], "low")
+            self.assertEqual(out["evidence_kind"],
+                             "cloud_browser_transcription")
+            cache = json.loads(Path(out["cache_file"]).read_text())
+            self.assertEqual(len(cache), 13)
+            entry = cache["sr:match:cloudref0"]
+            for key in ("home", "away", "league", "query",
+                        "answer", "source", "fetchedAt"):
+                self.assertIn(key, entry)
+            self.assertEqual(entry["egress"], "cloud_browser")
+            self.assertEqual(entry["evidence_kind"],
+                             "cloud_browser_transcription")
+            self.assertFalse(entry["verbatim"])
+            self.assertEqual(entry["confidence"], "low")
+            self.assertEqual(entry["source"], "google_ai_mode")
+            # Census covers the batch plus the earlier Goztepe
+            # cloud answer: referee found five of thirteen,
+            # injuries known on ten of thirteen, where known is
+            # found plus none reported and never confirmed zero.
+            self.assertEqual(out["census"]["aimode_referee"],
+                             {"present": 5, "of": 13,
+                              "sources": {"google_ai_mode": 5},
+                              "confidence": "low"})
+            self.assertEqual(
+                out["census"]["aimode_injuries"]["present"], 10)
+            self.assertEqual(
+                out["census"]["aimode_injuries"]["of"], 13)
+            # Re-ingest seeds nothing. A changed answer refuses.
+            again = gam.ingest_cloud_referee_batch(
+                events, DATE, tmp, self.batch(),
+                fetched_at="2026-12-24T12:16:00Z")
+            self.assertEqual(again["counts"]["seeded"], 0)
+            changed = self.batch()
+            changed["fixtures"][0]["referee"] = "Someone Else"
+            with self.assertRaises(ValueError):
+                gam.ingest_cloud_referee_batch(
+                    events, DATE, tmp, changed)
+
+    def test_batch_unmatched_fixture_reported_not_seeded(self):
+        batch = self.batch()
+        batch["fixtures"] = batch["fixtures"][:1]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = gam.ingest_cloud_referee_batch(
+                self.events()[1:], DATE, tmp, batch)
+            self.assertEqual(out["counts"]["seeded"], 0)
+            self.assertEqual(
+                out["counts"]["unmatched"],
+                ["Ceramica Cleopatra vs AL Ahly SC (EGY)"])
+            self.assertIsNone(out["fixtures"][0]["eventId"])
+            self.assertEqual(
+                out["fixtures"][0]["referee"]["status"], "found")
+
+
 class CloudStatsIngestTest(unittest.TestCase):
     """Transcribed cloud stats answers, 24 Dec 2026 true gaps.
 

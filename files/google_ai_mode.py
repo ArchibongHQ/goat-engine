@@ -119,6 +119,7 @@ import copy
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -892,6 +893,180 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
             "query": query, "cache_file": str(cache_file),
             "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
             "verbatim": bool(verbatim), "shared": shared,
+            "census": census_fields(events, shared=shared)}
+
+
+_CLOUD_PLAYER_STATUS_RE = re.compile(
+    r"\b(injured|doubtful|suspended|recovering)\b", re.I)
+
+
+def render_cloud_referee_answer(record: dict) -> str:
+    """Faithful answer text from one transcribed cloud record.
+
+    Headings are the exact fixture team names. Player names,
+    statuses and reasons are exactly as transcribed: the list key
+    supplies the status word, the transcribed detail follows it in
+    brackets, and nothing is added or repaired. A name the Oracle
+    parser cannot read stays as transcribed and the parser drops
+    it, which the batch report names. The referee average renders
+    as transcribed, range text included, so the imported parser
+    alone judges what number, if any, it takes. A none-reported
+    note renders in its transcribed words under its own heading,
+    or above both headings when the note covers the fixture, so
+    the parser alone decides unknown against none_reported.
+    """
+    fixture = (record.get("fixture") or "").strip()
+    parts = [p.strip() for p in fixture.split(" vs ", 1)]
+    if len(parts) != 2 or not all(parts):
+        raise ValueError("cloud referee record fixture must read "
+                         "'Home vs Away': %r" % fixture)
+    home, away = parts
+    lines = []
+    referee = (record.get("referee") or "").strip()
+    if referee:
+        lines.append("Referee: %s." % referee)
+        average = record.get("yellow_avg",
+                             record.get("yellow_avg_text"))
+        if average is not None and str(average).strip():
+            lines.append("Average yellow cards per match: %s."
+                         % average)
+    elif (record.get("referee_note") or "").strip():
+        lines.append("Referee: %s."
+                     % record["referee_note"].strip().rstrip("."))
+    note = (record.get("note") or "").strip()
+    if note:
+        lines.append(note.rstrip(".") + ".")
+    for side, team in (("home", home), ("away", away)):
+        lines.append("%s:" % team)
+        for key, status in ((side + "_out", "out"),
+                            (side + "_doubtful", "doubtful")):
+            for entry in record.get(key) or []:
+                entry = str(entry).strip()
+                if not entry:
+                    continue
+                match = _CLOUD_PLAYER_STATUS_RE.search(entry)
+                if match and entry[:match.start()].strip():
+                    name = entry[:match.start()].strip()
+                    detail = entry[match.start():].strip()
+                    lines.append("- %s - %s (%s)"
+                                 % (name, status, detail))
+                else:
+                    lines.append("- %s - %s" % (entry, status))
+        side_note = (record.get(side + "_note") or "").strip()
+        if side_note:
+            lines.append(side_note.rstrip(".") + ".")
+    return "\n".join(lines)
+
+
+def ingest_cloud_referee_batch(events, date: str, run_dir,
+                               batch: dict,
+                               fetched_at: Optional[str] = None
+                               ) -> dict:
+    """Seed a transcribed cloud referee and injuries batch.
+
+    Each record renders to faithful answer text and the imported
+    parse_referee_answer and parse_injuries_answer judge it. The
+    rendered text seeds the shared Oracle raw cache in the exact
+    collector shape, with provenance beside it: egress
+    cloud_browser, evidence kind cloud transcription, verbatim
+    false, confidence low. A record whose fixture names match no
+    selected fixture is reported unmatched and seeds nothing. A
+    different cached answer is never overwritten. The offline
+    collect pass then rebuilds entries, stores and census counts
+    over every cached fixture, earlier cloud answers included,
+    with zero new queries.
+    """
+    core = oracle_tool("fetch_injuries_aimode")
+    referee_tool = oracle_tool("fetch_referee_aimode")
+    records = (batch or {}).get("fixtures") or []
+    if not records:
+        raise ValueError("cloud referee batch carries no fixtures")
+    shaped = sidecar_shape(events, date)
+    fixtures = core.select_fixtures(shaped, date)
+
+    def key(home, away):
+        return (re.sub(r"[^a-z0-9]+", "", (home or "").lower()),
+                re.sub(r"[^a-z0-9]+", "", (away or "").lower()))
+
+    by_names = {key(f["home"], f["away"]): f for f in fixtures}
+    root = cache_root(run_dir)
+    cache_file = root / "aimode" / ("raw_%s.json" % date)
+    cache = core.load_json(cache_file, {})
+    rows, unmatched, seeded = [], [], 0
+    for record in records:
+        text = render_cloud_referee_answer(record)
+        home, away = [p.strip() for p in
+                      record["fixture"].split(" vs ", 1)]
+        referee = referee_tool.parse_referee_answer(text)
+        injuries = core.parse_injuries_answer(text, home, away)
+        transcribed = sum(len(record.get(k) or []) for k in
+                          ("home_out", "home_doubtful",
+                           "away_out", "away_doubtful"))
+        parsed = len(injuries["home"]) + len(injuries["away"])
+        fixture = by_names.get(key(home, away))
+        row = {"fixture": record["fixture"], "home": home,
+               "away": away, "answer": text,
+               "referee": referee, "injuries": injuries,
+               "players_transcribed": transcribed,
+               "players_parsed": parsed,
+               "players_dropped_by_parser": transcribed - parsed,
+               "eventId": fixture["eventId"] if fixture else None,
+               "seeded": False}
+        if fixture is None:
+            unmatched.append(record["fixture"])
+            rows.append(row)
+            continue
+        existing = cache.get(fixture["eventId"])
+        if existing is None:
+            cache[fixture["eventId"]] = {
+                "home": fixture["home"], "away": fixture["away"],
+                "league": fixture["league"],
+                "query": core.build_query(fixture, date),
+                "answer": text[:4000], "source": SOURCE_SHARED,
+                "fetchedAt": fetched_at or utc_now_iso(),
+                "egress": CLOUD_EGRESS,
+                "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
+                "verbatim": False, "confidence": CONFIDENCE,
+            }
+            seeded += 1
+            row["seeded"] = True
+        elif existing.get("answer") != text[:4000]:
+            raise ValueError(
+                "a different cached answer already exists for %s; "
+                "refusing to overwrite" % record["fixture"])
+        rows.append(row)
+    if seeded:
+        write_json_atomic(cache_file, cache)
+    shared = collect_referee_injuries(events, date, run_dir, None,
+                                      sleep_s=0)
+    counts = {
+        "fixtures": len(rows), "seeded": seeded,
+        "unmatched": unmatched,
+        "referee_found": sum(1 for r in rows
+                             if r["referee"]["status"] == "found"),
+        "referee_unknown": sum(
+            1 for r in rows
+            if r["referee"]["status"] == "unknown"),
+        "injuries_found": sum(1 for r in rows
+                              if r["injuries"]["status"] == "found"),
+        "injuries_none_reported": sum(
+            1 for r in rows
+            if r["injuries"]["status"] == "none_reported"),
+        "injuries_unknown": sum(
+            1 for r in rows
+            if r["injuries"]["status"] == "unknown"),
+        "players_transcribed": sum(r["players_transcribed"]
+                                   for r in rows),
+        "players_parsed": sum(r["players_parsed"] for r in rows),
+        "players_dropped_by_parser": sum(
+            r["players_dropped_by_parser"] for r in rows),
+    }
+    return {"fixtures": rows, "counts": counts,
+            "cache_file": str(cache_file),
+            "egress": CLOUD_EGRESS,
+            "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
+            "verbatim": False, "confidence": CONFIDENCE,
+            "shared": shared,
             "census": census_fields(events, shared=shared)}
 
 
