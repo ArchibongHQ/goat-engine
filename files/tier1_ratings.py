@@ -262,6 +262,35 @@ def _rate_component(xg_val, goals_val, n, league_avg_xg, league_mean_total):
     return 1.0, "league_mean", False
 
 
+def _recent_goals(event, side):
+    """Validated recent-goals gap-fill row for one side, or None.
+
+    This is the shape apply_stats_cache lands after the truth gate:
+    stats.recentGoals[side] with scored_avg, conceded_avg and n.
+    Values are untrusted input at this boundary, so only finite,
+    plausible per-match rates with a real sample are returned.
+    """
+    stats = (event or {}).get("stats") or {}
+    if not isinstance(stats, dict):
+        return None
+    recent = stats.get("recentGoals") or {}
+    if not isinstance(recent, dict):
+        return None
+    row = recent.get(side) or {}
+    if not isinstance(row, dict):
+        return None
+    scored = _f(row.get("scored_avg"))
+    conceded = _f(row.get("conceded_avg"))
+    n = _f(row.get("n"))
+    if scored is None or conceded is None or n is None:
+        return None
+    if not (0.0 <= scored <= 6.0 and 0.0 <= conceded <= 6.0
+            and n >= 3):
+        return None
+    return {"scored_avg": scored, "conceded_avg": conceded,
+            "n": int(n)}
+
+
 def team_components(event, enrichment, league_mean_total, league_avg_xg):
     """Attack/defence ratings for both teams at their venues.
 
@@ -306,8 +335,6 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 fb.append("attack: fd missing for %s, enrichment "
                           "goals_scored_per_match (season, not "
                           "venue-split; assumed n=3)" % side)
-            else:
-                fb.append("attack: no xg/goals/scored for %s, league mean 1.0" % side)
         defence, d_src, d_q = _rate_component(
             tr["xg_against"] if tr else None,
             tr["goals_against"] if tr else None,
@@ -334,6 +361,21 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                       % (_f(_ai.get("xga")), _ai.get("n")))
         if n is None and "xg_gapfill" in (a_src, d_src):
             n = int(_ai_n)
+        # Recent-results stats gap-fill. Structured football-data,
+        # enrichment and expected-goals values above win. This reader
+        # only fills a component still on the league mean, carries
+        # its sample into shrinkage, and adds no source tag or
+        # confidence penalty downstream.
+        _recent = _recent_goals(event, side)
+        if a_src == "league_mean" and _recent and league_mean_total:
+            attack, a_q = shrink_rating(
+                _recent["scored_avg"] / (league_mean_total / 2.0),
+                _recent["n"])
+            a_src = "recent_goals_gapfill"
+            fb.append("attack: recent goals %.2f over %d matches"
+                      % (_recent["scored_avg"], _recent["n"]))
+        elif a_src == "league_mean":
+            fb.append("attack: no xg/goals/scored for %s, league mean 1.0" % side)
         if d_src == "league_mean":
             # Defence-only fallback: enrichment goals_conceded_per_match
             # (season overall, NOT venue-split — recorded as such).
@@ -345,8 +387,19 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 fb.append("defence: fd missing for %s — enrichment "
                           "goals_conceded_per_match (season, not "
                           "venue-split; assumed n=3)" % side)
+            elif _recent and league_mean_total:
+                defence, d_q = shrink_rating(
+                    _recent["conceded_avg"]
+                    / (league_mean_total / 2.0), _recent["n"])
+                d_src = "recent_goals_gapfill"
+                fb.append("defence: recent goals conceded %.2f over "
+                          "%d matches"
+                          % (_recent["conceded_avg"], _recent["n"]))
             else:
                 fb.append("defence: no xg/goals/conceded for %s — league mean 1.0" % side)
+        if n is None and _recent and "recent_goals_gapfill" in (
+                a_src, d_src):
+            n = _recent["n"]
         out[(side, venue)] = {
             "attack": attack, "attack_source": a_src,
             "defence": defence, "defence_source": d_src,
@@ -423,6 +476,22 @@ def expected_goals_split(event, enrichment):
         return {"home": round(h_gs, 2), "away": round(a_gs, 2),
                 "total": round(h_gs + a_gs, 2), "kind": "goals_estimate",
                 "source": "enrichment_goals_scored", "reason": None}
+    # Recent-results stats fill only after structured and enrichment
+    # rates. It is a goals estimate, never dressed as measured
+    # expected goals, and both samples travel with the split.
+    recent_home = _recent_goals(event, "home")
+    recent_away = _recent_goals(event, "away")
+    if recent_home and recent_away:
+        mu_h = (recent_home["scored_avg"]
+                + recent_away["conceded_avg"]) / 2.0
+        mu_a = (recent_away["scored_avg"]
+                + recent_home["conceded_avg"]) / 2.0
+        return {"home": round(mu_h, 2), "away": round(mu_a, 2),
+                "total": round(mu_h + mu_a, 2),
+                "kind": "goals_estimate",
+                "source": "recent_goals_gapfill", "reason": None,
+                "sample_home": recent_home["n"],
+                "sample_away": recent_away["n"]}
     missing = [name for name, v in (("home goals scored", h_gs),
                                     ("away goals scored", a_gs))
                if v is None]

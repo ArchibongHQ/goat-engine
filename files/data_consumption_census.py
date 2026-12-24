@@ -112,9 +112,13 @@ def consumption_census(verdicts, events=None):
             lambda v: "gapfill" if v.get("injuries") else None),
         "corners_statistics": _field(
             rows,
-            lambda v: _num(v.get("corners_mu"))
+            lambda v: _num(v.get("mu_corners")
+                           if v.get("mu_corners") is not None
+                           else v.get("corners_mu"))
             if v.get("corners_mu_source") in (
                 "corners_lastxextended", "season_average",
+                "corners_gapfill", "corners_gapfill_thin",
+                "last5_for_only_unverified", "last5_shrunk_thin",
                 "gapfill", "backfill")
             else None,
             lambda v: v.get("corners_mu_source")),
