@@ -455,7 +455,10 @@ def verify_booked_codes(run_dir, date):
                      _base_slip_name(entry.get("display_name")),
                      _base_slip_name(entry.get("name"))} - {None, ""}
             explicit_empty = any(
-                n in codes_map and not codes_map[n] for n in names) or (
+                n in codes_map and not codes_map[n] for n in names) or any(
+                not v and _base_slip_name(k) in
+                {_base_slip_name(n) for n in names}
+                for k, v in codes_map.items()) or (
                 entry.get("category") == "singles_basket"
                 and not codes_map.get(
                     "Singles Basket (separate codes)"))

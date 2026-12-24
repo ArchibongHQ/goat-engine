@@ -194,6 +194,32 @@ class PostBookingTrimmed(unittest.TestCase):
         self.assertLess(record["below_half"]["achieved_odds"], 5.0)
         self.assertIn("below half", record["shortfall"])
 
+    def test_achieved_name_explicit_empty_is_recorded_no_code(self):
+        # Bold 20 built at 25.46 odds, booking drops left it at
+        # 4.56 odds, below half its target, so no code minted and
+        # codes.json records the achieved name with an empty code.
+        # Verification must read that as a recorded no-code
+        # outcome, not a missing code (24 Dec 2026).
+        with tempfile.TemporaryDirectory() as run:
+            slips = {"slips": [{"category": "bold_20",
+                                "display_name": "Bold 20",
+                                "name": "Bold 20", "legs": []}]}
+            codes = {"codes": {"Bold 20 (achieved 4.56 odds)": ""},
+                     "slips": []}
+            booking = {"slips": {"Bold 20": {
+                "category": "bold_20", "code": None,
+                "display_name": "Bold 20 (achieved 4.56 odds)"}}}
+            for name, doc in (("slips.json", slips),
+                              ("codes.json", codes),
+                              ("verdicts.json", {"verdicts": []}),
+                              ("booking_2026-12-24.json", booking)):
+                with open(os.path.join(run, name), "w") as handle:
+                    json.dump(doc, handle)
+            ok, problems, _detail = engine_selfcheck.verify_booked_codes(
+                run, "2026-12-24")
+        self.assertTrue(ok, problems)
+        self.assertEqual(problems, [])
+
 
 if __name__ == "__main__":
     unittest.main()
