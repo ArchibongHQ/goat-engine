@@ -52,7 +52,7 @@ class TestSilentVanish(unittest.TestCase):
         self.assertTrue(validate_manifest(mf2))
 
     def test_unmapped_and_renamed_known_market_named_unmodeled(self):
-        for name in ("Winning Method", "Over/Under Deluxe"):
+        for name in ("Over/Under Deluxe",):
             mf = build_manifest(_event([_mkt(name, {"Home": 2.0})]))
             self.assertEqual(mf["rows"][0]["disposition"],
                              "market_unmodeled", name)
@@ -60,6 +60,14 @@ class TestSilentVanish(unittest.TestCase):
                              "new_family_unmapped", name)
             self.assertIn(name, str(board_manifest([mf])
                                     ["unmodeled_by_family_market"]))
+        # Winning Method is a known cup market. It is record-only
+        # because regular-time, overtime and penalty outcomes need
+        # an overtime and penalties model that does not exist.
+        mf = build_manifest(_event([
+            _mkt("Winning Method", {"Home in regular time": 2.0})]))
+        self.assertEqual(mf["rows"][0]["disposition"], "record_only")
+        self.assertEqual(mf["rows"][0]["family"], "winning_method")
+        self.assertIn("overtime", mf["rows"][0]["reason"])
 
     def test_variant_not_masked_by_priced_sibling(self):
         ev = _event([
@@ -103,7 +111,7 @@ class TestSilentVanish(unittest.TestCase):
         self.assertTrue(mf["rows"][0]["reason"])
 
     def test_summary_hash_unmodeled_rows_and_stamp_gate(self):
-        ev = _event([_mkt("Winning Method", {"Home": 2.0})])
+        ev = _event([_mkt("Quantum Market", {"Home": 2.0})])
         summary = manifest_summary(build_manifest(ev))
         self.assertEqual(len(summary["sha256"]), 64)
         self.assertEqual(len(summary["unmodeled"]), 1)

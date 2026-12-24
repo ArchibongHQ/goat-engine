@@ -266,6 +266,8 @@ markets_agree = _selector_market_mapping.markets_agree
 _fmt_line = _selector_market_mapping._fmt_line
 engine_market_for_leg = _selector_market_mapping.engine_market_for_leg
 outcome_for_leg = _selector_market_mapping.outcome_for_leg
+exact_identity_for_leg = _selector_market_mapping.exact_identity_for_leg
+stamp_exact_identity = _selector_market_mapping.stamp_exact_identity
 
 _selector_data_scoring = _load_selector_sibling("selector_data_scoring")
 MIN_VENUE_N = _selector_data_scoring.MIN_VENUE_N
@@ -2856,6 +2858,13 @@ def _leg_banned(leg):
     if leg.get("direction") in ("under", "no"):
         return True
     outcome = str(leg.get("outcome") or "").strip().lower()
+    market = str(leg.get("market_name") or leg.get("market") or "")
+    # Both Halves Under 1.5, outcome No, is lawful over-direction:
+    # at least one half has two or more goals. Outcome Yes is banned.
+    if "both halves under" in market.lower() and outcome == "no":
+        return False
+    if "both halves under" in market.lower() and outcome == "yes":
+        return True
     if outcome.startswith("under") or outcome == "no":
         return True
     try:
@@ -2929,7 +2938,14 @@ def market_coverage_counts(event, legs, evaluated_not_selected=None,
                                else selectable_legs)
                   if _leg_selectable(l) and l.get("story")),
               "record_only_markets": 0, "shadow_markets": 0,
-              "selectable_markets": 0}
+              "selectable_markets": 0,
+              "priced_story_legs": len(legs),
+              "evaluated_not_selected_legs": len(ens),
+              "line_guard_excluded_legs": max(
+                  0, sum(1 for l in legs if _leg_selectable(l))
+                  - sum(1 for l in (legs if selectable_legs is None
+                                    else selectable_legs)
+                        if _leg_selectable(l)))}
     for m in markets:
         if _classify_market is None:
             continue
@@ -4410,6 +4426,8 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                     {"outcome": _k_dct,
                      "p_fair_method": "six-outcome-devig"
                      if _fair_dct else "model-only"}))
+    for _leg in legs + ens:
+        stamp_exact_identity(_leg)
     return legs, ens, notes
 
 # ---------------------------------------------------------------- pivot + step-down
@@ -4637,7 +4655,7 @@ def v3_frequency_fallback(event, idx, pool, error, priced_ladders=None):
                  "fallback_error": str(error), "line_distance": pick.get("line"),
                  "line_selected": pick.get("line"), "step_down_reason": None,
                  "pivoted": False})
-    return pick
+    return stamp_exact_identity(pick)
 
 
 # ---------------------------------------------------------------- selection
@@ -5047,6 +5065,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         seen[key] = len(deduped)
         deduped.append(leg)
     legs = deduped
+    for _leg in legs + ens:
+        stamp_exact_identity(_leg)
     # Six restored families vote before scoring (owner order,
     # 21 December 2026). Each present family record moves matching
     # leg model chances toward its source probability with its named
@@ -5308,6 +5328,16 @@ def summarise_board(verdicts):
             c.get("story_aligned_legs") or 0 for c in _covs),
         "record_only_markets_total": sum(
             c.get("record_only_markets") or 0 for c in _covs),
+        "shadow_markets_total": sum(
+            c.get("shadow_markets") or 0 for c in _covs),
+        "selectable_markets_total": sum(
+            c.get("selectable_markets") or 0 for c in _covs),
+        "priced_story_legs_total": sum(
+            c.get("priced_story_legs") or 0 for c in _covs),
+        "evaluated_not_selected_legs_total": sum(
+            c.get("evaluated_not_selected_legs") or 0 for c in _covs),
+        "line_guard_excluded_legs_total": sum(
+            c.get("line_guard_excluded_legs") or 0 for c in _covs),
         "median_offered_markets": _median("offered_markets"),
         "median_offered_outcomes": _median("offered_outcomes"),
         "median_priced_legs": _median("priced_legs"),

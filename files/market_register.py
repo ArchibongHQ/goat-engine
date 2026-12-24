@@ -192,6 +192,14 @@ _FAMILY_STAGE = {
     "bookings": ("record_only", "cut family, no basis"),
     "timing": ("record_only", "no timing model"),
     "specials": ("record_only", "no data basis"),
+    "winning_method": ("record_only",
+                       "no overtime or penalties model; regular-time, "
+                       "overtime and penalty outcomes cannot be priced "
+                       "from the full-time score grid"),
+    "consecutive_goals": ("record_only",
+                          "no goal-sequence model; consecutive-goal "
+                          "runs cannot be priced from the full-time "
+                          "score grid alone"),
     "early_up": ("record_only", "path-dependent, no basis"),
     "unmapped": ("record_only", "unmapped name, counted not priced"),
 }
@@ -218,12 +226,31 @@ SHADOW_FAMILIES = frozenset(
     f for f, (s, _) in _FAMILY_STAGE.items() if s == "shadow")
 
 
+def effective_market_name(market):
+    """Offered market identity name for one raw market row.
+
+    Some offered rows carry a blank name and put the exact market
+    name in desc, for example consecutive-goals markets. Blank name
+    plus Yes or No outcome is not an identity: six different markets
+    collapse into duplicates. Use desc only when name is blank.
+    """
+    if not isinstance(market, dict):
+        return ""
+    for key in ("name", "market_name", "market", "desc"):
+        value = str(market.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _family_for(name, desc=""):
-    n = (name or "").strip()
+    n = (name or "").strip() or (desc or "").strip()
     lname = n.lower()
     ldesc = (desc or "").lower()
     if not n:
-        return "specials" if desc else "unmapped"
+        return "unmapped"
+    if "goals in a row" in lname:
+        return "consecutive_goals"
     # Player / pre-canned first: outcomes name players, no model.
     if (lname.startswith("player") or lname.startswith("h2h")
             or "pre-canned" in lname or "smart combo" in lname
@@ -311,6 +338,8 @@ def _family_for(name, desc=""):
         return "result_and_totals"
     if "half" in lname or "1st h res" in lname:
         return "halves"
+    if n == "Winning Method":
+        return "winning_method"
     if n == "To Qualify":
         return "to_qualify"
     if "home no bet" in lname or "away no bet" in lname:
