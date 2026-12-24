@@ -283,6 +283,18 @@ def fixture_coverage(markets_offered, evaluated_families,
         if candidate_families is not None and fam in candidate_families:
             candidate = True
             priced = True
+        if (fam == selected_family
+                and selected_market in FAMILY_MARKETS[fam]):
+            # The selected leg itself is a concrete candidate line
+            # for its family. The evaluated record can come from the
+            # other engine's analysis, which priced the family but
+            # recorded no best_line for the leg the Arbiter chose
+            # (24 Dec 2026: a selected Handicap leg read as
+            # asian_handicap selected with no candidate). A leg
+            # whose market is not in the stamped family stays a
+            # contradiction: that stamp is wrong, not missing.
+            candidate = True
+            priced = True
         if candidate:
             priced = True
         selectable = _selectable(
