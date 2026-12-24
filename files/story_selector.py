@@ -3607,7 +3607,7 @@ def _pair_fair(outcomes, label, devig_hook=None, devig_method=None,
 
 
 
-def _exact_arm_overlap_factor(name):
+def _exact_arm_overlap_factor(name, vectors=None):
     low = str(name or "").lower()
     if "double chance &" in low or "dc and over/under" in low \
             or low.startswith("dc &") or " - dc &" in low \
@@ -3615,6 +3615,19 @@ def _exact_arm_overlap_factor(name):
         # Each result is covered by two double-chance outcomes, so
         # fair probabilities across the book sum to two, not one.
         return 2.0
+    if low in ("1st h res or match res",
+               "1st half result or match result"):
+        # Home, Draw and Away overlap. Half-time draw and
+        # full-time home pays both Draw and Home, so fair
+        # probabilities sum to the expected number of winning
+        # outcomes: one plus the probability that the half-time
+        # and full-time results differ. That sum is fixture
+        # dependent, between one and two, and the model vectors
+        # measure it exactly. A plain de-vig to one would
+        # understate every fair probability in this book.
+        total = sum(vector["p_win"] for vector in
+                    (vectors or {}).values() if vector)
+        return total if total > 0 else 1.0
     return 1.0
 
 
@@ -3719,7 +3732,7 @@ def _add_exact_pricing_arms(event, legs, ens, tensor, devig_hook,
             [outcomes[label] for label in labels],
             "multi" if len(labels) > 2 else "two_way",
             devig_hook, devig_method, family=family)
-        factor = _exact_arm_overlap_factor(name)
+        factor = _exact_arm_overlap_factor(name, vectors)
         for position, label in enumerate(labels):
             key = (name, specifier, label)
             if key in seen:

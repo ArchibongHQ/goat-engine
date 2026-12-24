@@ -103,6 +103,8 @@ _EXACT_NAME_FAMILY = {
     # stamp carry bound name only; these names are unambiguous.
     "1st Half - Double Chance": "halves",
     "2nd Half - Double Chance": "halves",
+    "1st H Res Or Match Res": "halves",
+    "1st Half Result or Match Result": "halves",
     "Excluded Goals": "excluded_number_of_goals",
     "Excluded Number of Goals": "excluded_number_of_goals",
     "Over/Under": "totals",
@@ -176,6 +178,9 @@ def market_grade_key(pick):
                "shots_on_target", "draw_or_btts", "anytime_goalscorer"):
         return fam
     if fam == "halves":
+        if market in ("1st H Res Or Match Res",
+                      "1st Half Result or Match Result"):
+            return "halves:ht_or_ft"
         if "Win Both Halves" in market:
             return "halves:wbh"
         if "Win Either Half" in market:
@@ -570,6 +575,48 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "halves":
+            if market in ("1st H Res Or Match Res",
+                          "1st Half Result or Match Result"):
+                # Sportradar market 1179. Payload marketGuide:
+                # "Predict the winning outcome of the 1st Half
+                # or Full Time. Only one prediction has to occur
+                # for the bet to be a winner." Outcome X wins
+                # when the half-time result is X or the
+                # full-time result is X. This is not win either
+                # half: leading at half-time or full-time is the
+                # test, outscoring in the second half alone is
+                # not. A missing half-time score is
+                # not_gradeable, never graded from full time.
+                if outcome not in ("Home", "Draw", "Away"):
+                    return _not_gradeable(
+                        f"unparseable 1st Half Result or Match "
+                        f"Result outcome: {outcome!r}")
+                if mr.home_goals_ht is None or mr.away_goals_ht is None:
+                    return _not_gradeable(
+                        "1st Half Result or Match Result needs "
+                        "the half-time score")
+                if (mr.home_goals_ht < 0 or mr.away_goals_ht < 0
+                        or mr.home_goals_ht > mr.home_goals
+                        or mr.away_goals_ht > mr.away_goals):
+                    return _not_gradeable(
+                        "half-time score exceeds the full-time "
+                        "score -- corrupt data, refusing to guess")
+
+                def _res(home, away):
+                    return ("Home" if home > away else
+                            "Away" if away > home else "Draw")
+                won = (_res(mr.home_goals_ht, mr.away_goals_ht)
+                       == outcome
+                       or _res(mr.home_goals, mr.away_goals)
+                       == outcome)
+                word = "win" if won else "loss"
+                frac = STAKE_FRACTION[word]
+                return {"outcome": og.RESULT_LETTER[word],
+                        "outcome_word": word,
+                        "profit_fraction": frac,
+                        "profit_units": profit_units(frac, odds)
+                        if odds is not None else None,
+                        "reason": None}
             if "Win Both Halves" in market:
                 side = "home" if market.startswith("Home") else ("away" if market.startswith("Away") else None)
                 if side is None or outcome not in ("Yes", "No"):
