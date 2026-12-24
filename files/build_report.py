@@ -4727,6 +4727,37 @@ def _release_gate_booking_time():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _slips_envelope_flags(verdicts_data, now=None):
+    """Top level slips stamps carried from the verdicts envelope.
+
+    A slips rebuild from promoted finals must keep the Arbiter
+    promoted flag, its promotion time and source, and the pool
+    name, with a true generated time for this rebuild. The
+    24 December 2026 rebuild dropped the flag and stamped the
+    pre-promotion analysis time, so the slips file read as an
+    unpromoted board generated before promotion happened. An
+    unpromoted envelope keeps the exact old shape: the verdicts
+    generated time and no promoted stamps invented.
+    """
+    data = verdicts_data if isinstance(verdicts_data, dict) else {}
+    if data.get("arbiter_promoted") is not True:
+        return {"generated_at": (
+            data.get("generated_at_utc")
+            or datetime.now(timezone.utc).isoformat())}
+    moment = now or datetime.now(timezone.utc)
+    flags = {
+        "generated_at": moment.isoformat(),
+        "arbiter_promoted": True,
+        "pool": "arbiter_final_picks_only",
+    }
+    if data.get("arbiter_promoted_at_wat"):
+        flags["arbiter_promoted_at_wat"] = data[
+            "arbiter_promoted_at_wat"]
+    if data.get("arbiter_source"):
+        flags["arbiter_source"] = data["arbiter_source"]
+    return flags
+
+
 def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
@@ -5030,9 +5061,10 @@ def main(argv=None):
             # stale date (the 9 Dec slips.json said 2026-12-02).
             _slips_date = (verdicts_data.get("date")
                            or os.path.basename(os.getcwd()))
-            _slips_generated = (verdicts_data.get("generated_at_utc")
-                                or datetime.now(timezone.utc).isoformat())
-            json.dump({"date": _slips_date, "generated_at": _slips_generated,
+            # Promoted finals keep their top level stamps and
+            # a true rebuild time. See _slips_envelope_flags.
+            json.dump({"date": _slips_date,
+                       **_slips_envelope_flags(verdicts_data),
                        # Board flags travel with the board (16 Dec
                        # 2026): the checklist judges rank order and
                        # R22 under these, not the checker shell.

@@ -66,7 +66,7 @@ def _clean_core(raw):
             "status", "ts", "leg", "odds", "evidence_ids", "method",
             "faults") if k in audit and not SECRET_KEY.search(k)}
     for name in ("thin_data", "data_tier", "evidence_source",
-                 "market_family"):
+                 "market_family", "dc_odds"):
         if name in raw:
             out[name] = raw[name]
     return out

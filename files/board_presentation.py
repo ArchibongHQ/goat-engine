@@ -573,12 +573,29 @@ def _speculative_only(v):
 
 
 def _under_direction(v):
-    outcome = str((v or {}).get("outcome") or "").strip().lower()
-    market = str((v or {}).get("market") or "").strip().lower()
-    if outcome.startswith("under") or outcome in ("gg no", "btts no"):
-        return True
-    return ("both teams" in market or "btts" in market) \
-        and outcome == "no"
+    """Under direction by the one market register shape set.
+
+    This copy missed Or Under combos, Both Halves shapes,
+    low Goal Bounds and To Score In Both Halves No, so a
+    banned leg could read slip eligible on the board card
+    while the validator banned it. Delegate to the register
+    helper the slip builder also reads. The old local shapes
+    stand only as an import fallback, never as the rule.
+    """
+    row = v or {}
+    try:
+        from market_register import is_under_direction
+        return is_under_direction(
+            row.get("market"), row.get("outcome"),
+            row.get("market_family") or row.get("family"))
+    except Exception:
+        outcome = str(row.get("outcome") or "").strip().lower()
+        market = str(row.get("market") or "").strip().lower()
+        if outcome.startswith("under") or outcome in (
+                "gg no", "btts no"):
+            return True
+        return ("both teams" in market or "btts" in market) \
+            and outcome == "no"
 
 
 def _clean_pool_probe(v):

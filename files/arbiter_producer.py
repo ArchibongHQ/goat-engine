@@ -67,6 +67,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -455,6 +456,93 @@ def _bucket_verdict(row, pick, now_ts):
     return verdict
 
 
+_DC_KEYS = {"home or draw": "1X", "1x": "1X", "1 or x": "1X",
+            "home or away": "12", "12": "12", "1 or 2": "12",
+            "draw or away": "X2", "x2": "X2", "x or 2": "X2"}
+
+
+def _infer_family(market, outcome):
+    """Canonical family for a market and outcome, or None.
+
+    The one merge inference every board surface reads. A market
+    with no canonical family returns None. No family is invented
+    for it, because a guessed asian_handicap stamp on a Double
+    Chance or Multiscores leg priced a push split that does not
+    exist and hid the Double Chance pricing rule on the
+    24 December 2026 main board.
+    """
+    try:
+        import goat_merge
+        return goat_merge._infer_family(market, outcome)
+    except Exception:
+        return None
+
+
+def _event_dc_triple(event):
+    """Actual Double Chance odds triple from the event markets."""
+    markets = ((event or {}).get("odds") or {}).get("markets") or []
+    for market in markets:
+        if not isinstance(market, dict):
+            continue
+        name = str(market.get("desc") or market.get("name")
+                   or market.get("market_name") or "").strip().lower()
+        if name != "double chance":
+            continue
+        triple = {}
+        outcomes = market.get("outcomes") or []
+        if isinstance(outcomes, dict):
+            outcomes = [{"outcome": name, "odds": odds}
+                        for name, odds in outcomes.items()]
+        for outcome in outcomes:
+            if not isinstance(outcome, dict):
+                continue
+            key = _DC_KEYS.get(str(
+                outcome.get("desc") or outcome.get("outcome")
+                or outcome.get("name") or "").strip().lower())
+            odds = outcome.get("odds")
+            if key and isinstance(odds, (int, float)) \
+                    and not isinstance(odds, bool) and odds > 1:
+                triple[key] = float(odds)
+        if len(triple) == 3:
+            return triple
+    return None
+
+
+def _dc_cover_record(row):
+    """Double Chance triple and model split from the row record.
+
+    The evaluated family reason records every cover with its
+    odds and model probability, for example DC X2 at odds 1.10
+    with probability 85.0 percent. The three covers give the
+    home, draw and away model split by plain arithmetic. This
+    is a carry from the record that lawfully holds it, never a
+    split invented to satisfy a check. Returns a dict with any
+    of triple, home, draw and away that the record proves.
+    """
+    fams = row.get("evaluated_families") or {}
+    rec = fams.get("double_chance") if isinstance(fams, dict) \
+        else None
+    reason = str((rec or {}).get("reason") or "")
+    covers = {}
+    triple = {}
+    for key, odds, prob in re.findall(
+            r"DC (1X|12|X2) @([0-9]+(?:\.[0-9]+)?) "
+            r"P ([0-9]+(?:\.[0-9]+)?)%", reason):
+        covers[key] = float(prob) / 100.0
+        triple[key] = float(odds)
+    out = {}
+    if len(triple) == 3:
+        out["triple"] = triple
+    if len(covers) == 3:
+        home = (covers["1X"] + covers["12"] - covers["X2"]) / 2.0
+        draw = covers["1X"] - home
+        away = covers["X2"] - draw
+        if all(0.0 <= value <= 1.0
+               for value in (home, draw, away)):
+            out.update(home=home, draw=draw, away=away)
+    return out
+
+
 def _enrich_card(card, row, event, pick, now_ts):
     """Joining metadata the board surfaces read from the final pick.
 
@@ -487,23 +575,30 @@ def _enrich_card(card, row, event, pick, now_ts):
         # families. Infer the canonical family from the chosen leg
         # market and outcome, exactly as merge does for GOAT picks.
         leg = card.get("leg") or {}
-        family = None
-        try:
-            import goat_merge
-            family = goat_merge._infer_family(
-                leg.get("market"), leg.get("outcome"))
-        except Exception:
-            family = None
-        if family not in getattr(goat_merge, "WHITELIST_FAMILIES", ()):
+        # The card leg names its market market_name. Reading a
+        # plain market key here always missed, so every Oracle
+        # leg fell through to the story code guess and Double
+        # Chance, Multiscores and both halves No legs were all
+        # stamped asian_handicap on 24 December 2026. Infer
+        # from the real market name. A market with no canonical
+        # family keeps a plain None stamp. It never takes a
+        # guessed family, because the family decides push and
+        # Double Chance pricing on every later surface.
+        family = _infer_family(
+            leg.get("market_name") or leg.get("market"),
+            leg.get("outcome"))
+        if family is None:
             family = {
-                "RESULT_HANDICAP": "asian_handicap",
                 "TEAM_GOALS": "team_totals",
                 "GOALS": "totals",
                 "CORNERS": "corners",
                 "HALVES": "halves",
-            }.get(str(core.get("story_code") or "").upper(),
-                  "asian_handicap")
+            }.get(str(core.get("story_code") or "").upper())
         core["market_family"] = family
+        if family == "double_chance":
+            triple = _event_dc_triple(event)
+            if triple:
+                core["dc_odds"] = triple
         core["evidence_source"] = "oracle_imported"
     age = _odds_age(row, {}, now_ts)
     if age is not None:
@@ -769,13 +864,18 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     undecided stamp can never be read as eligible.
 
     A selection whose board stamp was decided for the exact
-    leg that stands keeps that stamp. A selection with no
-    decided stamp, or one where the Arbiter chose a different
-    leg, reads the same clean pool gate the board cards read,
-    judged at the same time, with the old stamp cleared first
-    so a stale stamp cannot judge itself or carry across legs.
-    The Arbiter record eligibility keeps its own name in the
-    arbiter stamp and never overwrites this board stamp.
+    leg that stands keeps that stamp. Every other selection
+    is slip eligible under the C-plus rule: gate labels rank
+    by penalty and never fence assignment, so the stamp is
+    true even when the clean pool fences the leg out of clean
+    slips. Reading the clean pool gate into this stamp made
+    four labelled selections read ineligible on 24 December
+    2026 and failed the eligibility coherence check. The one
+    coherent false stamp is a suppressed edge claim with its
+    reason named. Clean pool admission stays with the slip
+    builder and the board cards. The Arbiter record
+    eligibility keeps its own name in the arbiter stamp and
+    never overwrites this board stamp.
     """
     if row.get("verdict") != "SELECTION":
         if row.get("slip_eligible") is True:
@@ -796,19 +896,11 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
         if isinstance(row.get("arbiter"), dict):
             row["arbiter"]["slip_eligible"] = row["slip_eligible"]
         return row["slip_eligible"]
-    probe = dict(row)
-    probe["slip_eligible"] = None
-    nested = probe.get("one_engine")
-    if isinstance(nested, dict):
-        nested = dict(nested)
-        nested["slip_eligible"] = None
-        probe["one_engine"] = nested
-    try:
-        import board_presentation
-        eligible = board_presentation.gate_pass(probe, now)
-    except Exception:  # noqa: BLE001 - fail closed, named by gate
-        eligible = False
+    eligible = not (row.get("edge_suppressed")
+                    and row.get("edge_suppressed_reason"))
     row["slip_eligible"] = bool(eligible)
+    if eligible:
+        row["slip_ineligible_reason"] = None
     if isinstance(row.get("arbiter"), dict):
         row["arbiter"]["slip_eligible"] = bool(eligible)
     return bool(eligible)
@@ -829,8 +921,9 @@ def apply_to_verdicts(result, rows, now=None):
     keeps every board field decided for that exact leg. A
     selection where the Arbiter chose a different leg takes
     the final market, outcome, family, thin truth and audit
-    stamp, carries the regate label, and has eligibility
-    derived again by the clean pool gate. Either way the
+    stamp, carries the regate label plus every violation
+    label the chosen leg proves, and has eligibility
+    restamped under the C-plus rule. Either way the
     headline equals the Arbiter final, any written divergence
     is named, and every row carries a booking trace, so the
     report cards, the slip pool and the written headline
@@ -840,6 +933,7 @@ def apply_to_verdicts(result, rows, now=None):
     now = now or datetime.now(WAT)
     by_id = {f["event_id"]: f for f in result["fixtures"]}
     out = []
+    different_leg_ids = set()
     for row in rows:
         new = copy.deepcopy(row)
         fixture = by_id.get(str(row.get("eventId")))
@@ -906,8 +1000,6 @@ def apply_to_verdicts(result, rows, now=None):
                     and str(row.get("outcome") or "")
                     == str(final["outcome"]))
                 preserve_stamp = same_leg
-                if final.get("market_family"):
-                    new["market_family"] = final["market_family"]
                 if same_leg:
                     # The Arbiter chose the board selection
                     # itself. Every board field was decided
@@ -933,10 +1025,27 @@ def apply_to_verdicts(result, rows, now=None):
                             (int, float)):
                         new["lb_ev"] = final["lower_bound_ev"]
                 else:
+                    different_leg_ids.add(str(row.get("eventId")))
                     new["market"] = final["market"]
                     new["specifier"] = final["specifier"]
                     new["outcome"] = final["outcome"]
                     new["odds"] = final["odds"]
+                    # Family is inferred from the chosen market
+                    # by the one merge inference. The final
+                    # stamp can carry a story code guess from
+                    # an older record, and a guessed
+                    # asian_handicap family priced a push split
+                    # that does not exist while hiding Double
+                    # Chance pricing on 24 December 2026. A
+                    # market with no canonical family keeps a
+                    # plain None stamp, never a guess.
+                    family = _infer_family(final["market"],
+                                           final["outcome"])
+                    if family is None and final.get(
+                            "chosen_engine") != "oracle":
+                        family = final.get("market_family")
+                    new["market_family"] = family
+                    new["family"] = family
                     # Restamp every derived claim field from
                     # the chosen leg. Keeping the board leg
                     # c_hat, raw probability and edge fields
@@ -948,11 +1057,25 @@ def apply_to_verdicts(result, rows, now=None):
                     # stamp only makes the chosen leg coherent.
                     core = chosen_card.get("core") or {}
                     probability = float(final["probability"]) * 100
+                    odds = float(final["odds"])
                     fair = core.get("fair_probability")
-                    implied = (float(fair) * 100
-                               if isinstance(fair, (int, float))
-                               and 0 < float(fair) < 1
-                               else 100 / float(final["odds"]))
+                    # A fair stamp normalised across overlapping
+                    # outcomes is not this leg implied chance.
+                    # Goal Bounds 1-5+ at odds 1.05 carried a
+                    # 9.6 percent fair stamp on 24 December
+                    # 2026 and made an 82.9 point raw edge. A
+                    # de-vigged fair chance sits near the raw
+                    # implied chance, never a tenth of it.
+                    # Outside that band the plain implied
+                    # chance prices the leg, the same fallback
+                    # a missing fair stamp already took.
+                    implied = 100.0 / odds
+                    if isinstance(fair, (int, float)) \
+                            and not isinstance(fair, bool) \
+                            and 0 < float(fair) < 1 \
+                            and 0.5 * implied <= float(fair) * 100 \
+                            <= 1.02 * implied:
+                        implied = float(fair) * 100
                     raw = core.get("raw_probability")
                     raw_probability = (
                         float(raw) * 100
@@ -963,19 +1086,12 @@ def apply_to_verdicts(result, rows, now=None):
                     new["confidence_calibrated"] = probability
                     new["raw_prob"] = raw_probability
                     new["p_model_pct"] = probability
-                    new["p_win_pct"] = probability
-                    new["p_lose_pct"] = 100 - probability
                     new["implied_prob"] = implied
-                    new["p_fair_live"] = implied
+                    new["p_fair_live"] = implied / 100.0
                     new["value_edge"] = probability - implied
                     new["raw_edge"] = raw_probability - implied
                     new["claimed_raw_edge_pts"] = new["raw_edge"]
-                    ev_pct = core.get("ev_pct")
-                    new["ev_value"] = (
-                        float(ev_pct)
-                        if isinstance(ev_pct, (int, float))
-                        else probability * float(final["odds"])
-                        - 100)
+                    new["edge_live_pts"] = new["raw_edge"]
                     if isinstance(final.get("slip_score"),
                                   (int, float)):
                         new["slip_score"] = final["slip_score"]
@@ -983,43 +1099,194 @@ def apply_to_verdicts(result, rows, now=None):
                     age_s = core.get("odds_age_s")
                     if isinstance(age_s, (int, float)):
                         new["odds_age_hours"] = float(age_s) / 3600
-                    # Push, rederivation and ranking fields
-                    # decided for the board leg must not judge
-                    # the chosen leg. Clear them. Later stages
-                    # recompute what they need from the final.
+                    # Push, split and ranking fields decided
+                    # for the board leg must not judge the
+                    # chosen leg. Clearing them and stopping
+                    # there shipped a missing push split, a
+                    # stale printed expected value, a stale
+                    # live edge and no lower bound chance on
+                    # 24 December 2026. Every cleared stamp is
+                    # restamped below from the chosen leg or
+                    # named unknown so pricing suppresses.
                     for stale in (
-                            "p_push_pct", "p_push", "p_draw",
                             "recomputed_prob", "lb_chance",
-                            "lb_rank_score", "live_rank_score",
-                            "ranking_edge", "bound_market",
-                            "bound_outcome", "bound_odds"):
+                            "lb_ev", "lb_sd", "lb_shrink_weight",
+                            "lb_basis", "lb_rank_score",
+                            "live_rank_score", "ranking_edge",
+                            "bound_market", "bound_outcome",
+                            "bound_odds", "dc_odds", "dc_basis",
+                            "p_win_dc"):
                         new.pop(stale, None)
-                    if isinstance(final.get("lower_bound_ev"),
-                                  (int, float)):
-                        new["lb_ev"] = final["lower_bound_ev"]
+                    market_text = str(final["market"]).lower()
+                    outcome_text = str(final["outcome"]).lower()
+                    push_capable = family in (
+                        "draw_no_bet", "asian_handicap",
+                        "handicap", "asian_totals")
+                    half_line = ".5" in outcome_text or \
+                        ".5" in str(final["specifier"] or "")
+                    if family == "double_chance":
+                        # No push on a cover. The structured
+                        # split and the actual triple come from
+                        # the card stamp or the evaluated cover
+                        # record on this row. Without a triple
+                        # the canonical repair suppresses the
+                        # edge claim by name below.
+                        new["p_push_pct"] = 0.0
+                        new["p_push"] = 0.0
+                        new["push_split_known"] = True
+                        new["push_split_source"] = \
+                            "double_chance_no_push"
+                        cover = _dc_cover_record(row)
+                        triple = core.get("dc_odds") or \
+                            cover.get("triple")
+                        side = {"home or draw": "home",
+                                "1x": "home",
+                                "draw or away": "away",
+                                "x2": "away",
+                                "home or away": "home",
+                                "12": "home"}.get(outcome_text)
+                        if "home" in cover and side:
+                            new["p_win"] = cover[side]
+                            new["p_draw"] = cover["draw"]
+                        elif isinstance(row.get("p_win"),
+                                        (int, float)) \
+                                and isinstance(row.get("p_draw"),
+                                               (int, float)) \
+                                and side and side in str(
+                                    row.get("outcome") or "").lower():
+                            # The board leg named this same side
+                            # with its structured split recorded,
+                            # so the split describes this fixture
+                            # side and draw, not the old market.
+                            new["p_win"] = row["p_win"]
+                            new["p_draw"] = row["p_draw"]
+                        else:
+                            new.pop("p_win", None)
+                            new.pop("p_draw", None)
+                    elif push_capable and not half_line:
+                        # A whole line can push and no source
+                        # record here proves the split. Name it
+                        # unknown so pricing suppresses the
+                        # claim instead of inventing a value.
+                        new.pop("p_push_pct", None)
+                        new.pop("p_push", None)
+                        new.pop("p_win", None)
+                        new.pop("p_draw", None)
+                        new["push_split_known"] = False
+                        new["push_split_source"] = \
+                            "promotion_no_push_record"
+                    else:
+                        new["p_push_pct"] = 0.0
+                        new["p_push"] = 0.0
+                        new["push_split_known"] = True
+                        new["push_split_source"] = \
+                            "chosen_leg_no_push_outcome"
+                        new["p_win"] = probability / 100.0
+                        new.pop("p_draw", None)
+                    new["p_lose"] = max(
+                        0.0, 1.0 - probability / 100.0
+                        - float(new.get("p_push_pct") or 0.0)
+                        / 100.0)
+                    # One canonical pricing repair recomputes
+                    # printed and stored expected value, value
+                    # edge, raw edge and live edge on the push
+                    # aware basis, and prices Double Chance
+                    # from the actual triple margin removed.
+                    try:
+                        import goat_pricing
+                        repaired = goat_pricing.\
+                            repair_verdict_pricing(
+                                new,
+                                dc_odds=triple
+                                if family == "double_chance"
+                                else None)
+                        new.update(repaired)
+                    except Exception:
+                        # Never ship the board leg printed value
+                        # beside the chosen leg. Recompute the
+                        # plain push aware value here.
+                        push_pct = float(
+                            new.get("p_push_pct") or 0.0)
+                        ev = probability * odds + push_pct - 100.0
+                        new["ev_value"] = round(ev, 4)
+                        new["ev_printed_pts"] = round(ev, 1)
+                        new["negative_ev"] = bool(ev < 0)
+                        new["p_win_pct"] = probability
+                        new["p_push_pct"] = push_pct
+                        new["p_lose_pct"] = round(
+                            100.0 - probability - push_pct, 4)
+                    new["p_conditional_win_pct"] = probability
+                    # Lower bound proof recomputed by the one
+                    # lower bound definition. The final lower
+                    # bound stamp is the point value fraction
+                    # on Oracle cards, and stamping it as
+                    # lb_ev beside a cleared lb_chance failed
+                    # slip proof on twenty one shipped legs.
+                    try:
+                        import leg_parity
+                        scored = leg_parity.compute_lb(new)
+                    except Exception:
+                        scored = {}
+                    for key, value in scored.items():
+                        new[key] = value
+                    if scored:
+                        new["live_rank_score"] = scored.get(
+                            "lb_rank_score")
                     new["thin_data"] = bool(final.get("thin_data"))
                     new["data_tier"] = final.get("data_tier") or (
                         "thin" if final.get("thin_data") else "full")
                     # The Arbiter chose a different exact leg
-                    # than the board selection. That leg has
-                    # not passed the board gates, so the old
-                    # stamp is cleared and eligibility is
-                    # derived again below by the clean pool
-                    # gate. A stale true or false from the
-                    # other leg must never carry across.
+                    # than the board selection. The old
+                    # eligibility stamp judged the other leg,
+                    # so it is cleared and restamped below
+                    # under the C-plus rule. A stale true or
+                    # false from the other leg must never
+                    # carry across.
                     new["slip_eligible"] = None
-                    new["slip_ineligible_reason"] = None
+                    if not new.get("edge_suppressed"):
+                        new["slip_ineligible_reason"] = None
                     # Gate labels judged the board leg: story
-                    # alignment, value, audit and thin labels for
-                    # that leg must not judge a different chosen
-                    # leg. Carrying them held the 23 Dec 2026
-                    # headline pool at 2 while 19 finals passed
-                    # every fence that judged their own leg. The
-                    # chosen leg is re-gated below and by the
-                    # clean pool gate, audit stamp and coherence
-                    # check, so no fence is weakened.
+                    # alignment, value, audit and thin labels
+                    # for that leg must not judge a different
+                    # chosen leg. Carrying them held the
+                    # 23 Dec 2026 headline pool at 2 while 19
+                    # finals passed every fence that judged
+                    # their own leg. Clearing them and stopping
+                    # there shipped twenty unlabelled legs on
+                    # 24 December 2026. The regate tag stands
+                    # here and the missing label stamp after
+                    # the loop recomputes every violation on
+                    # the chosen leg into gate_labels, story
+                    # truth included, so no fence is weakened
+                    # and no label is invented.
                     new["gate_labels"] = [
                         "arbiter_chosen_leg_regate"]
+                    new["ranking_penalty_pts"] = 25.0
+                    if isinstance(new.get("combined_score"),
+                                  (int, float)):
+                        new["combined_score_labelled"] = round(
+                            new["combined_score"] - 25.0, 2)
+                        new["ranking_edge"] = \
+                            new["combined_score_labelled"]
+                    # Family reason text must name the shipped
+                    # leg. The board leg reason named the old
+                    # market on four fixtures and failed as a
+                    # structural defect. Reconcile by the one
+                    # board gate mechanism. A leg with no
+                    # canonical family clears the old selected
+                    # flag first, or reconcile stamps the board
+                    # leg family onto the chosen leg.
+                    if family is None:
+                        fams = new.get("evaluated_families")
+                        if isinstance(fams, dict):
+                            for rec in fams.values():
+                                if isinstance(rec, dict):
+                                    rec["selected"] = False
+                    try:
+                        import board_gate
+                        board_gate.reconcile_reasons(new)
+                    except Exception:
+                        pass
                 # bookAs is the booking identity early leg
                 # building reads. Restamp it to the Arbiter final
                 # so a different chosen leg can never ship the
@@ -1188,6 +1455,18 @@ def apply_to_verdicts(result, rows, now=None):
             if isinstance(new.get("arbiter"), dict):
                 new["arbiter"]["slip_eligible"] = False
         kickoff = _kickoff(new)
+        # The trace names clean pool consideration, which is
+        # a narrower fence than the C-plus eligibility stamp.
+        # A labelled leg can be eligible and still watchlist
+        # for clean slips, and the trace must say so plainly.
+        clean_pool = eligible
+        if new.get("verdict") == "SELECTION":
+            try:
+                import board_presentation
+                clean_pool = bool(
+                    board_presentation.gate_pass(new, now))
+            except Exception:
+                clean_pool = eligible
         if new.get("verdict") != "SELECTION":
             trace = {"state": "no_bet",
                      "reason": new.get("no_bet_reason_code")
@@ -1195,7 +1474,7 @@ def apply_to_verdicts(result, rows, now=None):
         elif kickoff is not None and kickoff <= now:
             trace = {"state": "started_not_bookable",
                      "reason": "kicked_off"}
-        elif eligible:
+        elif clean_pool:
             trace = {"state": "in_slip_pool",
                      "reason": "clean pool consideration; booked "
                                "state is named on the slip trace"}
@@ -1207,6 +1486,42 @@ def apply_to_verdicts(result, rows, now=None):
                      "reason": "hard gate named on the board card"}
         new["booking_trace"] = trace
         out.append(new)
+    # Stamp every violation the shipped leg actually carries
+    # into gate_labels, story truth included. The board gate
+    # stamp is the one lawful mechanism: it only adds missing
+    # labels, refreshes the ranking penalty, and leaves a
+    # clean selection byte for byte unchanged. Promotion
+    # never called it, so a different chosen leg shipped with
+    # one regate tag beside twenty unlabelled violations and
+    # a story flag judging the old board leg on 24 December
+    # 2026. The stamp runs on different leg rows and on rows
+    # carrying verifier stamps, whose audit labels the merge
+    # time gate could not have known. An ordinary same leg
+    # row with no verifier stamp keeps its board labels
+    # exactly as written.
+    try:
+        import board_gate
+        board_gate.stamp_missing_gate_labels([
+            row for row in out
+            if str(row.get("eventId")) in different_leg_ids
+            or isinstance(row.get("goal_verifier"), dict)
+            or row.get("verifier_label")])
+    except Exception:
+        pass
+    for row in out:
+        if str(row.get("eventId")) not in different_leg_ids:
+            continue
+        labels = row.get("gate_labels") or []
+        row["decision_reason"] = (
+            "Assigned %s %s @ %s; confidence %.1f%% (true win), "
+            "value edge %+.1f pts, EV %+.1f pts; labels: %s"
+            % (row.get("market"), row.get("outcome"),
+               row.get("odds"),
+               float(row.get("confidence") or 0.0),
+               float(row.get("value_edge") or 0.0),
+               float(row.get("ev_value") or 0.0),
+               ", ".join(str(label) for label in labels)
+               or "none"))
     out.sort(key=lambda r: (0 if (_kickoff(r) or now) > now else 1,
                             _kickoff(r) or now))
     return out

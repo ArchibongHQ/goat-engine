@@ -146,7 +146,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from market_register import is_gg_no  # noqa: E402
+from market_register import is_gg_no, is_under_direction as _register_under_direction  # noqa: E402
 from engine.goal_verifier_story import picks_agree  # NE25: story agreement on a
 # best-line (not the selected pick) for the three_odds totals pool.
 # goal_verifier_story lives in this same directory; its own import
@@ -2477,24 +2477,18 @@ def story_check(v):
 
 
 def is_under_direction(v):
-    """True when the selected side is Under-direction (rule 17):
-    an Under outcome on any market, an "Or Under" combo, Both Halves
-    Under Yes / Both Halves Over No, or a BTTS/GG No. The market name
-    "Over/Under" alone is not Under-direction — the side is."""
-    market = (v.get("market") or "").lower()
-    outcome = (v.get("outcome") or "").strip().lower()
-    if outcome.startswith("under"):
-        return True
-    if "or under" in market:
-        return True
-    if "both halves under" in market and outcome == "yes":
-        return True
-    if "both halves over" in market and outcome == "no":
-        return True
-    if is_gg_no(v.get("market"), v.get("outcome"),
-                v.get("market_family")):
-        return True
-    return False
+    """True when the selected side is Under direction.
+
+    One shape set in market_register, validator parity. This
+    copy drifted and let Home To Score In Both Halves No
+    reach a Bold 20 slip on 24 December 2026. Delegating
+    keeps slip admission, board presentation and the
+    validator judging the same shapes, lawful GG Yes, mixed
+    half outcomes and Goal Bounds 0-3 included.
+    """
+    return _register_under_direction(
+        v.get("market"), v.get("outcome"),
+        v.get("market_family") or v.get("family"))
 
 
 def corners_flag_on():
