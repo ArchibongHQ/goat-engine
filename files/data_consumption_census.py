@@ -99,6 +99,17 @@ def consumption_census(verdicts, events=None):
             rows, _referee,
             lambda v: (v.get("referee") or {}).get("source")
             if isinstance(v.get("referee"), dict) else None),
+        "injuries": _field(
+            rows,
+            lambda v: tuple(sorted(
+                (side, (v.get("injuries") or {}).get(side, {}).get(
+                    "status"))
+                for side in ("home", "away")
+                if isinstance((v.get("injuries") or {}).get(side), dict)
+                and (v.get("injuries") or {}).get(side, {}).get(
+                    "status") in ("listed", "found", "none_reported")))
+            or None,
+            lambda v: "gapfill" if v.get("injuries") else None),
         "elo_both_sides": _field(
             rows, lambda v: (round(float(v["elo_home"]), 1),
                              round(float(v["elo_away"]), 1))

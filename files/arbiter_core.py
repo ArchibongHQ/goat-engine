@@ -333,12 +333,23 @@ def _coverage_slots(fixture, leg, family):
                    _present(statscoverage.get("xg_present")),
                    _present(verdict.get("xg_present")))
     verdict_coverage = verdict.get("coverage") or {}
+    _oracle_stats = fixture.get("oracle_stats") or {}
+    _ref_present = max(
+        _present(_oracle_stats.get("referee")),
+        _present((fixture.get("referee") or {}).get("name")),
+        _present((verdict.get("referee") or {}).get("name")))
+    _inj_present = max(
+        _present(_oracle_stats.get("liveInjuries")),
+        _present(fixture.get("injuries")),
+        _present(verdict.get("injuries")))
     context_values = [
         max(_present(statscoverage.get("weather_present")),
             _clamp01(verdict_coverage.get("weather")) or 0.0),
         max(_present(statscoverage.get("elo_present")),
             _clamp01(verdict_coverage.get("elo")) or 0.0),
         _clamp01(verdict_coverage.get("news")) or 0.0,
+        _ref_present,
+        _inj_present,
     ]
     slots = {
         "exact_market": exact,
