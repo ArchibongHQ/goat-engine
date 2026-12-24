@@ -634,11 +634,21 @@ def assert_eligibility_agreement(built, verdicts, cfg,
                     name == "lottery_ticket"
                     and (leg.get("lottery_booking_safety_only")
                          or "booking_safety_only" in (
-                             leg.get("speculative_labels") or []))):
+                             leg.get("speculative_labels") or []))
+                    and not (
+                        name in ("single_pick", "singles_basket")
+                        and leg.get("sourced_from")
+                        == "slip_contract_short_refill"):
                 # Lottery booking-safety fallback legs are labelled
                 # speculative and deliberately outside the clean
                 # eligibility pool (Peter, 23 Dec 2026). Admission
                 # above still binds; pool membership does not.
+                # Short-family refill legs come from the contract
+                # pool, already contract-clean and ranked, after
+                # the builder take was dropped whole. Admission
+                # above still binds; category pool membership
+                # does not, because the short pool ranks lawful
+                # singles the category pool band excludes.
                 # Tier 1 legs are evaluated Over 1.5 lines from all
                 # fixtures, not board selections, so they are not in
                 # the eligibility pool by design. Admission above

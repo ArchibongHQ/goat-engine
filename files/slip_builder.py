@@ -7734,6 +7734,8 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                 if _contract.leg_contract_reason(
                         name, _cand, booking_time=booking_time):
                     continue
+                _cand = dict(_cand)
+                _cand["sourced_from"] = "slip_contract_short_refill"
                 _added.append(_cand)
                 _have.add(_eid)
             if _added:
