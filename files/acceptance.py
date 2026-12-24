@@ -942,6 +942,15 @@ def main():
     ap.add_argument("--force-suite", action="store_true",
                     help="re-run the suite even when a recorded result "
                          "matches the board+code hash")
+    ap.add_argument("--final-board", action="store_true",
+                    help="also judge final artefacts: Arbiter lock, "
+                         "booking reload, postbooking, report codes, "
+                         "support composition and exact-head suite")
+    ap.add_argument("--final-stage", default="pre_delivery",
+                    choices=("pre_delivery", "delivered", "scored"))
+    ap.add_argument("--expected-head", default=None)
+    ap.add_argument("--delivery", default=None)
+    ap.add_argument("--scoring", default=None)
     args = ap.parse_args()
 
     run = os.path.abspath(args.run_dir)
@@ -1287,8 +1296,41 @@ def main():
         results["register"] = step("7/7 register", "SKIP",
                                    ["--register not given; register not checked"])
 
+    # 8. final artefacts. Opt-in because early acceptance can run
+    # before booking; a proper-board claim must pass this step.
+    if args.final_board:
+        try:
+            import importlib.util as _ilu
+            _spec = _ilu.spec_from_file_location(
+                "board_acceptance_gate",
+                os.path.join(gate, "board_acceptance_gate.py"))
+            if _spec is None or _spec.loader is None:
+                raise ImportError("board_acceptance_gate.py missing")
+            _gate = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_gate)
+            _result = _gate.assess_run_dir(
+                run, stage=args.final_stage,
+                expected_head=args.expected_head,
+                delivery_path=args.delivery, scoring_path=args.scoring)
+            _ev = ["matrix: %s" % _result["matrix"],
+                   "metrics: %s" % _result["metrics"]]
+            _ev += _result["failures"]
+            _ev += ["warning: %s" % x for x in _result["warnings"]]
+            results["final-board"] = step(
+                "8/8 final-board",
+                "PASS" if _result["passed"] else "FAIL", _ev)
+        except Exception as exc:
+            results["final-board"] = step(
+                "8/8 final-board", "FAIL",
+                ["final-board gate failed to run: %s" % exc])
+    else:
+        results["final-board"] = step(
+            "8/8 final-board", "SKIP",
+            ["--final-board not given; no proper-board claim is proven"])
+
     blocking = ("presence", "suite", "validator-real", "mutant-red",
-                "checklist-final", "consumption-ledger", "register")
+                "checklist-final", "consumption-ledger", "register",
+                "final-board")
     print("\n--- summary ---")
     for k, v in results.items():
         print(f"  {k}: {v}")
