@@ -1121,98 +1121,64 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     xg_away_c = _first(fotmob.get("xg_away") or {}, "xg_conceded")
     played_h = _num(_first(fotmob.get("xg_home") or {}, "played"))
     played_a = _num(_first(fotmob.get("xg_away") or {}, "played"))
-    feats["xg_present"] = bool(coverage.get("xg_present")) or (
-        xg_home is not None or xg_away is not None)
-    # D-26 (E9 provenance weighting): FotMob publishes measured (real)
-    # xG unless the block records another kind (``xg_kind``). Each
-    # side blends at its own weight; the pair counts as real only
-    # when BOTH sides are real, so the single reported weight
-    # (``xg_w_used``) is the pair weight (the weaker side). An absent
-    # side weighs 0.0 and simply does not blend — the goals rate
-    # stands. The old hardcoded 0.5 (the legacy ORACLE sidecar
-    # weight) is gone: real xG now blends at 1.0.
+    # Per-side expected goals. Each side keeps its own source,
+    # sample and weight. A total is divided only by that same
+    # source sample. FotMob total with no played count is unusable
+    # and never borrows a backfill sample.
+    _side_source = {"home": "none", "away": "none"}
+    _side_sample = {"home": None, "away": None}
+    _side_cls = {"home": None, "away": None}
     _xg_kind = fotmob.get("xg_kind")
-    _home_cls = (xg_provenance.classify_xg(source="fotmob", kind=_xg_kind)
-                 if xg_home is not None else None)
-    _away_cls = (xg_provenance.classify_xg(source="fotmob", kind=_xg_kind)
-                 if xg_away is not None else None)
-    feats["xg_w_home"] = _home_cls["weight"] if _home_cls else 0.0
-    feats["xg_w_away"] = _away_cls["weight"] if _away_cls else 0.0
-    feats["xg_home_kind"] = _home_cls["kind"] if _home_cls else "none"
-    feats["xg_away_kind"] = _away_cls["kind"] if _away_cls else "none"
-    # The single reported weight is the pair weight (the weaker side)
-    # when both sides are present; when only one side has xG it is
-    # that side's weight, and xg_pair_complete says the pair is
-    # partial — the present side still blends at its own weight, the
-    # absent side simply does not blend.
-    if _home_cls is not None and _away_cls is not None:
-        _pair = xg_provenance.classify_xg_pair(_home_cls, _away_cls)
-        feats["xg_kind"] = _pair["kind"]
-        feats["xg_w_used"] = _pair["weight"]
-        feats["xg_pair_complete"] = True
-    elif _home_cls is not None or _away_cls is not None:
-        _one = _home_cls or _away_cls
-        feats["xg_kind"] = _one["kind"]
-        feats["xg_w_used"] = _one["weight"]
-        feats["xg_pair_complete"] = False
-    else:
-        feats["xg_kind"] = "none"
-        feats["xg_w_used"] = 0.0
-        feats["xg_pair_complete"] = False
-    feats["xg_source"] = "fotmob" if (_home_cls or _away_cls) else "none"
-    # Football-data HxG/AxG fallback (rule 20: FotMob first, then
-    # football-data where covered). The packet block carried these
-    # season rates for weeks while build_features read xG only from
-    # FotMob, so verdicts stamped xg_kind none on every fixture.
-    # Season rates are already per-game. Blend weight is capped at
-    # 0.5: the goals rates beside them are the same feed's season
-    # rates, so full weight would double-count one source. Missing
-    # xG stays neutral: weight 0, goals rates stand, board unblocked.
+    for _side, _total, _total_c, _played in (
+            ("home", xg_home, xg_home_c, played_h),
+            ("away", xg_away, xg_away_c, played_a)):
+        if _total is None or not _played:
+            continue
+        _cls = xg_provenance.classify_xg(
+            source="fotmob", kind=_xg_kind)
+        feats["xg_%s_pg" % _side] = _total / _played
+        feats["xg_%s_conc_pg" % _side] = (_total_c or 0.0) / _played
+        _side_source[_side] = "fotmob"
+        _side_sample[_side] = _played
+        _side_cls[_side] = _cls
+    # Football-data fills only a missing side, capped at 0.5 because
+    # its goals rates beside it come from the same feed.
     _fd_xg = None
-    if xg_home is None and xg_away is None:
+    if feats.get("xg_home_pg") is None or \
+            feats.get("xg_away_pg") is None:
         for _src in (fd_row, event.get("football_data") or {}):
             if isinstance(_src, dict) and isinstance(
                     _src.get("xg"), dict):
                 _fd_xg = _src["xg"]
                 break
     if _fd_xg:
-        _fh = _num(_fd_xg.get("home_season_xg_for"))
-        _fhc = _num(_fd_xg.get("home_season_xg_against"))
-        _fa = _num(_fd_xg.get("away_season_xg_for"))
-        _fac = _num(_fd_xg.get("away_season_xg_against"))
-        if _fh is not None or _fa is not None:
-            _cls = xg_provenance.classify_xg(
-                source=_fd_xg.get("xg_src") or "football-data",
-                kind=_fd_xg.get("xg_kind") or "real")
-            _w = min(_cls["weight"], 0.5)
-            if _fh is not None:
-                feats["xg_home_pg"] = _fh
-                feats["xg_home_conc_pg"] = _fhc
-                feats["xg_w_home"] = _w
-                feats["xg_home_kind"] = _cls["kind"]
-                played_h = played_h or _num(
-                    (fd_row.get("home") or {}).get("venue_n")) or 8
-            if _fa is not None:
-                feats["xg_away_pg"] = _fa
-                feats["xg_away_conc_pg"] = _fac
-                feats["xg_w_away"] = _w
-                feats["xg_away_kind"] = _cls["kind"]
-                played_a = played_a or _num(
-                    (fd_row.get("away") or {}).get("venue_n")) or 8
-            feats["xg_kind"] = _cls["kind"]
-            feats["xg_w_used"] = _w
-            feats["xg_pair_complete"] = bool(
-                _fh is not None and _fa is not None)
-            feats["xg_source"] = "football-data"
-            feats["xg_present"] = True
-    # Neutral backfilled expected goals (event["xg"], both teams).
-    # Structured FotMob and football-data values already set win.
-    # Backfill fills only a missing side, blends at full weight and
-    # carries no downstream acquisition tag or confidence penalty.
-    # Sample count drives shrinkage; without it the rate would be
-    # quarantined to the league mean and change nothing.
+        _cls = xg_provenance.classify_xg(
+            source=_fd_xg.get("xg_src") or "football-data",
+            kind=_fd_xg.get("xg_kind") or "real")
+        _cls = dict(_cls, weight=min(_cls["weight"], 0.5))
+        for _side in ("home", "away"):
+            if feats.get("xg_%s_pg" % _side) is not None:
+                continue
+            _value = _num(_fd_xg.get(
+                "%s_season_xg_for" % _side))
+            if _value is None:
+                continue
+            feats["xg_%s_pg" % _side] = _value
+            feats["xg_%s_conc_pg" % _side] = _num(_fd_xg.get(
+                "%s_season_xg_against" % _side))
+            _sample = _num(((fd_row.get(_side) or {}).get(
+                "venue_n"))) if isinstance(fd_row, dict) else None
+            _side_sample[_side] = _sample or 8
+            if _side == "home":
+                played_h = played_h or _side_sample[_side]
+            else:
+                played_a = played_a or _side_sample[_side]
+            _side_source[_side] = "football-data"
+            _side_cls[_side] = _cls
+    # Event xG fills only a missing side. Canonical backfill label
+    # is backfill_xg. Legacy gapfill spellings read as that label
+    # and are never written back. Structured labels stay truthful.
     _pair = event.get("xg") if isinstance(event.get("xg"), dict) else {}
-    _backfill_sides = []
     for _side in ("home", "away"):
         if feats.get("xg_%s_pg" % _side) is not None:
             continue
@@ -1223,33 +1189,53 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         _xga = _num(_row.get("xga"))
         if _xgf is None or _xga is None:
             continue
+        _raw_source = str(_row.get("src") or _row.get("source")
+                          or xg_provenance.BACKFILL_XG_LABEL).lower()
+        _source = (xg_provenance.BACKFILL_XG_LABEL
+                   if _raw_source in ("gapfill", "backfill",
+                                      "xg_gapfill", "backfill_xg")
+                   else _raw_source)
+        _cls = xg_provenance.classify_xg(source=_source, kind="real")
+        if _source == "football-data":
+            _cls = dict(_cls, weight=min(_cls["weight"], 0.5))
         feats["xg_%s_pg" % _side] = _xgf
         feats["xg_%s_conc_pg" % _side] = _xga
+        _side_sample[_side] = _num(_row.get("n"))
         if _side == "home":
-            played_h = played_h or _num(_row.get("n"))
+            played_h = played_h or _side_sample[_side]
         else:
-            played_a = played_a or _num(_row.get("n"))
-        feats["xg_w_%s" % _side] = 1.0
-        feats["xg_%s_kind" % _side] = "real"
-        _backfill_sides.append(_side)
-    if _backfill_sides:
-        feats["xg_present"] = True
-        feats["xg_kind"] = "real"
-        feats["xg_w_used"] = 1.0
-        feats["xg_pair_complete"] = bool(
-            feats.get("xg_home_pg") is not None
-            and feats.get("xg_away_pg") is not None)
-        if feats.get("xg_source") in (None, "none"):
-            feats["xg_source"] = "backfill"
+            played_a = played_a or _side_sample[_side]
+        _side_source[_side] = _source
+        _side_cls[_side] = _cls
+    for _side in ("home", "away"):
+        _cls = _side_cls[_side]
+        feats["xg_%s_source" % _side] = _side_source[_side]
+        feats["xg_%s_sample" % _side] = _side_sample[_side]
+        feats["xg_w_%s" % _side] = _cls["weight"] if _cls else 0.0
+        feats["xg_%s_kind" % _side] = _cls["kind"] if _cls else "none"
+    _present = [_side for _side in ("home", "away")
+                if _side_cls[_side] is not None]
+    feats["xg_present"] = bool(_present)
+    feats["xg_pair_complete"] = len(_present) == 2
+    if len(_present) == 2:
+        _pair_cls = xg_provenance.classify_xg_pair(
+            _side_cls["home"], _side_cls["away"])
+        feats["xg_kind"] = _pair_cls["kind"]
+        # Pair weight is the weaker side, never the stronger claim.
+        feats["xg_w_used"] = min(feats["xg_w_home"],
+                                 feats["xg_w_away"])
+    elif _present:
+        feats["xg_kind"] = _side_cls[_present[0]]["kind"]
+        feats["xg_w_used"] = feats["xg_w_%s" % _present[0]]
+    else:
+        feats["xg_kind"] = "none"
+        feats["xg_w_used"] = 0.0
+    _sources = [_side_source[_side] for _side in _present]
+    feats["xg_source"] = ("+".join(dict.fromkeys(_sources))
+                          if _sources else "none")
     feats["xg_src"] = feats["xg_source"]
-    feats["xg_share"] = (1.0 if feats.get("xg_pair_complete") else
-                         0.5 if feats["xg_source"] != "none" else 0.0)
-    if xg_home is not None and played_h:
-        feats["xg_home_pg"] = xg_home / played_h
-        feats["xg_home_conc_pg"] = (xg_home_c or 0.0) / played_h
-    if xg_away is not None and played_a:
-        feats["xg_away_pg"] = xg_away / played_a
-        feats["xg_away_conc_pg"] = (xg_away_c or 0.0) / played_a
+    feats["xg_share"] = (1.0 if feats["xg_pair_complete"] else
+                         0.5 if _present else 0.0)
     # D-25: quarantine an out-of-bounds xG rate at the point it is
     # computed. Setting it to None is the safe fallback: _blend() in
     # stats_lambdas skips a None xG, _rate() falls through to the next
@@ -1526,7 +1512,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         return v, n
 
     def _resolve_rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
-                      l5_val, l5_n, league, label):
+                      l5_val, l5_n, league, label, xg_source=None):
         for key in fd_keys:
             v = _num(fd_block.get(key))
             if v is not None:
@@ -1535,7 +1521,7 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
                     or _num(fd_block.get("venue_n"))
                     or _num(fd_block.get("matches")) or 0)
         if xg_val is not None:
-            return xg_val, "fotmob-xg", int(xg_n or 0)
+            return xg_val, xg_source or "fotmob", int(xg_n or 0)
         if gth_val is not None:
             return gth_val, "goal-timing-halves", int(gth_n or 0)
         # F-344: season attacking/defensive per-match rates already in
@@ -1564,10 +1550,10 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # falls back to the league mean exactly like a missing rate.
     def _rate(fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
               l5_val, l5_n, league, label, field="goals_for_pg",
-              league_total=None):
+              league_total=None, xg_source=None):
         value, source, n = _resolve_rate(
             fd_block, fd_keys, xg_val, xg_n, gth_val, gth_n,
-            l5_val, l5_n, league, label)
+            l5_val, l5_n, league, label, xg_source=xg_source)
         if source == "league-mean":
             return value, source, n
         if _RATE_QUARANTINE_AVAILABLE:
@@ -1584,25 +1570,29 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
         feats.get("xg_home_pg"), played_h,
         _gth_h["goals_for"], _gth_h["matches"],
         _num(l5h.get("goals_for")), _num(l5h.get("n")),
-        lg_h, "home attack", field="goals_for_pg", league_total=lg_total)
+        lg_h, "home attack", field="goals_for_pg", league_total=lg_total,
+        xg_source=feats.get("xg_home_source"))
     feats["da"], feats["da_src"], feats["n_da"] = _rate(
         fd_away, ("def_away", "defence_away", "goals_against_away", "ga_away"),
         feats.get("xg_away_conc_pg"), played_a,
         _gth_a["goals_against"], _gth_a["matches"],
         _num(l5a.get("goals_against")), _num(l5a.get("n")),
-        lg_h, "away defence", field="goals_against_pg", league_total=lg_total)
+        lg_h, "away defence", field="goals_against_pg", league_total=lg_total,
+        xg_source=feats.get("xg_away_source"))
     feats["aa"], feats["aa_src"], feats["n_aa"] = _rate(
         fd_away, ("att_away", "attack_away", "goals_for_away", "gf_away"),
         feats.get("xg_away_pg"), played_a,
         _gth_a["goals_for"], _gth_a["matches"],
         _num(l5a.get("goals_for")), _num(l5a.get("n")),
-        lg_a, "away attack", field="goals_for_pg", league_total=lg_total)
+        lg_a, "away attack", field="goals_for_pg", league_total=lg_total,
+        xg_source=feats.get("xg_away_source"))
     feats["dh"], feats["dh_src"], feats["n_dh"] = _rate(
         fd_home, ("def_home", "defence_home", "goals_against_home", "ga_home"),
         feats.get("xg_home_conc_pg"), played_h,
         _gth_h["goals_against"], _gth_h["matches"],
         _num(l5h.get("goals_against")), _num(l5h.get("n")),
-        lg_a, "home defence", field="goals_against_pg", league_total=lg_total)
+        lg_a, "home defence", field="goals_against_pg", league_total=lg_total,
+        xg_source=feats.get("xg_home_source"))
     if min(feats["n_ah"], feats["n_da"], feats["n_aa"], feats["n_dh"]) < MIN_PLAYED:
         feats["thin_data"] = True
         feats["thin_reasons"].append(
@@ -3821,8 +3811,12 @@ def pool_price(idx, feats, devig_hook=None, devig_method=None):
     out = {"markets": {}, "evidence_ok": False, "n_sources": 0,
            "1x2_fair": None}
     sources = set()
-    if feats.get("xg_present"):
-        sources.add("fotmob-xg")
+    for _side in ("home", "away"):
+        _source = feats.get("xg_%s_source" % _side)
+        if _source and _source != "none":
+            sources.add(_source)
+    if feats.get("xg_present") and not sources:
+        sources.add(feats.get("xg_source") or "xg")
     if feats.get("fd_covered"):
         sources.add("football-data")
     if feats.get("stats_present"):

@@ -53,6 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import goat_scoring as gs       # band_gap, band_label, margin_removed_implied
 import goat_pricing as gp       # halves_rate_shrunk (shrinkage form)
 import model_core as mc         # dixon_coles_tau (rho correction)
+from xg_provenance import BACKFILL_XG_LABEL
 
 # ---------------------------------------------------------------- constants
 # Plan values. "STARTING VALUE" = unvalidated, labelled, to be fitted on
@@ -320,6 +321,33 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             tr["xg_for"] if tr else None,
             tr["goals_for"] if tr else None,
             n, avg_xg, league_mean_total)
+        defence, d_src, d_q = _rate_component(
+            tr["xg_against"] if tr else None,
+            tr["goals_against"] if tr else None,
+            n, avg_xg, league_mean_total)
+        # Backfill expected goals rate attack and defence before
+        # enrichment goals and before football-data goals fallback.
+        # Football-data measured xG above still wins. Full weight,
+        # sample shrinkage by matches covered, canonical label.
+        _ai = (event.get("xg") or {}).get(side) or {}
+        _ai_n = _f(_ai.get("n")) or ENRICHMENT_ASSUMED_N
+        if a_src != "xg" and _f(_ai.get("xgf")) is not None \
+                and league_mean_total:
+            attack, a_q = shrink_rating(
+                _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
+            a_src = BACKFILL_XG_LABEL
+            fb.append("attack: backfill xgf %.2f over %s matches"
+                      % (_f(_ai.get("xgf")), _ai.get("n")))
+        if d_src != "xg" and _f(_ai.get("xga")) is not None \
+                and league_mean_total:
+            defence, d_q = shrink_rating(
+                _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
+            d_src = BACKFILL_XG_LABEL
+            fb.append("defence: backfill xga %.2f over %s matches"
+                      % (_f(_ai.get("xga")), _ai.get("n")))
+        if n is None and BACKFILL_XG_LABEL in (a_src, d_src):
+            n = int(_ai_n)
+        _recent = _recent_goals(event, side)
         if a_src == "league_mean":
             # Attack fallback, same shape as the defence fallback
             # below: enrichment goals_scored_per_match (season
@@ -337,47 +365,15 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
                 fb.append("attack: fd missing for %s, enrichment "
                           "goals_scored_per_match (season, not "
                           "venue-split; assumed n=3)" % side)
-        defence, d_src, d_q = _rate_component(
-            tr["xg_against"] if tr else None,
-            tr["goals_against"] if tr else None,
-            n, avg_xg, league_mean_total)
-        # AI Mode expected-goals gap-fill (Peter, 24 Dec 2026):
-        # per-match xgf/xga from event["xg"] rate attack and
-        # defence before any goals fallback, full weight, sample
-        # shrinkage by the matches the rates cover.
-        _ai = (event.get("xg") or {}).get(side) or {}
-        _ai_n = _f(_ai.get("n")) or ENRICHMENT_ASSUMED_N
-        if a_src == "league_mean" and _f(_ai.get("xgf")) is not None \
-                and league_mean_total:
-            attack, a_q = shrink_rating(
-                _f(_ai.get("xgf")) / (league_mean_total / 2.0), _ai_n)
-            a_src = "xg_gapfill"
-            fb.append("attack: gapfill xgf %.2f over %s matches"
-                      % (_f(_ai.get("xgf")), _ai.get("n")))
-        if d_src == "league_mean" and _f(_ai.get("xga")) is not None \
-                and league_mean_total:
-            defence, d_q = shrink_rating(
-                _f(_ai.get("xga")) / (league_mean_total / 2.0), _ai_n)
-            d_src = "xg_gapfill"
-            fb.append("defence: gapfill xga %.2f over %s matches"
-                      % (_f(_ai.get("xga")), _ai.get("n")))
-        if n is None and "xg_gapfill" in (a_src, d_src):
-            n = int(_ai_n)
-        # Recent-results stats gap-fill. Structured football-data,
-        # enrichment and expected-goals values above win. This reader
-        # only fills a component still on the league mean, carries
-        # its sample into shrinkage, and adds no source tag or
-        # confidence penalty downstream.
-        _recent = _recent_goals(event, side)
-        if a_src == "league_mean" and _recent and league_mean_total:
-            attack, a_q = shrink_rating(
-                _recent["scored_avg"] / (league_mean_total / 2.0),
-                _recent["n"])
-            a_src = "recent_goals_gapfill"
-            fb.append("attack: recent goals %.2f over %d matches"
-                      % (_recent["scored_avg"], _recent["n"]))
-        elif a_src == "league_mean":
-            fb.append("attack: no xg/goals/scored for %s, league mean 1.0" % side)
+            elif _recent and league_mean_total:
+                attack, a_q = shrink_rating(
+                    _recent["scored_avg"] / (league_mean_total / 2.0),
+                    _recent["n"])
+                a_src = "recent_goals_gapfill"
+                fb.append("attack: recent goals %.2f over %d matches"
+                          % (_recent["scored_avg"], _recent["n"]))
+            else:
+                fb.append("attack: no xg/goals/scored for %s, league mean 1.0" % side)
         if d_src == "league_mean":
             # Defence-only fallback: enrichment goals_conceded_per_match
             # (season overall, NOT venue-split — recorded as such).
@@ -422,7 +418,7 @@ def expected_goals_split(event, enrichment):
     it actually is, never as measured xG when it is goals data:
       1. football-data xg block -> kind "xg", source "fd_xg_season"
       1b. neutral backfilled event xg both teams -> kind "xg",
-         source "gapfill", used with no penalty
+         source "backfill_xg", used with no penalty
       2. football-data goals_for -> kind "goals_estimate",
          source "fd_goals_season"
       3. enrichment attacking goals_scored + defensive
@@ -440,7 +436,7 @@ def expected_goals_split(event, enrichment):
         return {"home": round(h_xg, 2), "away": round(a_xg, 2),
                 "total": round(h_xg + a_xg, 2), "kind": "xg",
                 "source": "fd_xg_season", "reason": None}
-    # Accepted gap-fill expected-goals pair: structured football-data
+    # Accepted backfill expected-goals pair: structured football-data
     # xG above still wins. Used as data at full weight, with no
     # downstream acquisition tag or confidence penalty. Oracle central
     # formula on per-match rates.
@@ -453,7 +449,7 @@ def expected_goals_split(event, enrichment):
         mu_a = (vals[2] + vals[1]) / 2.0
         return {"home": round(mu_h, 2), "away": round(mu_a, 2),
                 "total": round(mu_h + mu_a, 2), "kind": "xg",
-                "source": "gapfill", "reason": None,
+                "source": BACKFILL_XG_LABEL, "reason": None,
                 "sample_home": ph.get("n"), "sample_away": pa.get("n")}
     teams = fd.get("teams") or {}
     h = _fd_team_rates(teams.get("home"), "home", "home")

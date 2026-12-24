@@ -28,7 +28,8 @@ def event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
 
 def xg_record(team, xgf=1.6, xga=1.0, source=None, **extra):
     row = {"team": team, "xgf": xgf, "xga": xga, "matches": 12,
-           "competition": "Test League 2026/27",
+           "competition": "Test League", "season": "2026/27",
+           "as_of": "2026-12-23",
            "source": source or
            "https://footystats.org/clubs/%s-1" % team.split()[0].lower()}
     row.update(extra)
@@ -63,7 +64,7 @@ class EvidenceGateTest(unittest.TestCase):
         _out, applied, records = self.ingest(payload)
         filled = applied["events"][0]
         self.assertEqual(filled["xg"]["home"]["xgf"], 1.6)
-        self.assertEqual(filled["xg"]["home"]["src"], "gapfill")
+        self.assertEqual(filled["xg"]["home"]["src"], "backfill_xg")
         self.assertNotIn("away", filled["xg"])
         self.assertNotIn("google_ai", json.dumps(filled))
         by_field = {(r["field"], r.get("team")): r for r in records}

@@ -13,7 +13,7 @@ AI Mode tools (Oracle code itself is never edited):
   into same-page multi-query batches and parallel agent shards.
   Chunking is scheduling, not a limit: every queued entry is planned.
 - Accepted data is used as data. Downstream records carry source
-  "gapfill" for traceability and no confidence penalty is applied
+  "backfill" for traceability, "backfill_xg" for expected goals and no confidence penalty is applied
   anywhere in this module or its consumers.
 - Stats answers pass a truth gate before consumption. Shape alone
   never proves truth: rows are checked against gismo season fixtures
@@ -39,6 +39,8 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 
+from xg_provenance import BACKFILL_LABEL, BACKFILL_XG_LABEL
+
 __all__ = [
     "FIELD_SPECS", "detect_gaps", "build_queue", "plan_batches",
     "GapfillCache", "judge_stats_block", "merge_stats_rows",
@@ -47,7 +49,7 @@ __all__ = [
     "report_line", "main",
 ]
 
-SOURCE = "gapfill"
+SOURCE = BACKFILL_LABEL
 
 # field -> (scope, severity, slip relevance, query kind)
 # scope "side" queues once per team (deduped across fixtures),
@@ -786,11 +788,11 @@ def apply_gapfill(event, entries):
                 written.append("oracle_stats.liveInjuries." + str(side))
             gapfill.setdefault(field, {})[side] = block
             trace.append({"field": field, "side": side, "status": status,
-                          "written_to": written, "source": SOURCE})
+                          "written_to": written, "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
             continue
         if status not in ("accepted", "found", "listed") or value is None:
             trace.append({"field": field, "side": side, "status": status,
-                          "written_to": [], "source": SOURCE})
+                          "written_to": [], "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
             continue
         if side:
             gapfill.setdefault(field, {})[side] = value
@@ -803,7 +805,7 @@ def apply_gapfill(event, entries):
                 xg[side] = {"xgf": _num(value.get("xgf")),
                             "xga": _num(value.get("xga")),
                             "n": int(_num(value.get("n")) or 0),
-                            "src": SOURCE}
+                            "src": BACKFILL_XG_LABEL}
                 written.append("event.xg." + side)
             if all(isinstance(xg.get(s), dict)
                    and xg[s].get("xgf") is not None
@@ -867,7 +869,7 @@ def apply_gapfill(event, entries):
             written.append("oracle_stats." + field)
         written += _write_reader_shapes(event, stats, field, side, value)
         trace.append({"field": field, "side": side, "status": status,
-                      "written_to": written, "source": SOURCE})
+                      "written_to": written, "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
     event["gapfill_trace"] = trace
     return trace
 
@@ -899,7 +901,11 @@ def stamp_verdict(verdict, event):
         verdict["expected_goals_split"] = {
             "home": round(mu_h, 2), "away": round(mu_a, 2),
             "total": round(mu_h + mu_a, 2), "kind": "xg",
-            "source": SOURCE, "reason": None}
+            "source": BACKFILL_XG_LABEL
+            if home.get("src") in (BACKFILL_XG_LABEL, "gapfill",
+                                   "backfill", "xg_gapfill")
+            else home.get("src") or BACKFILL_XG_LABEL,
+            "reason": None}
         verdict["xg_present"] = True
     for field in ("corners_for_against", "halves", "clean_sheets",
                   "btts_rate", "home_away_splits", "rest_congestion",

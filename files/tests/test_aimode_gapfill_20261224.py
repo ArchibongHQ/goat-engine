@@ -205,7 +205,7 @@ class TruthGateTest(unittest.TestCase):
         merged = agf.merge_stats_rows(gismo, usable)
         self.assertEqual(merged[0]["goals_for"], 0)
         self.assertEqual(merged[0]["source"], "gismo")
-        self.assertEqual(merged[1]["source"], "gapfill")
+        self.assertEqual(merged[1]["source"], "backfill")
 
 
 class ConsumptionTest(unittest.TestCase):
@@ -278,7 +278,7 @@ class ConsumptionTest(unittest.TestCase):
         ev, _ = self._filled_event()
         split = tier1_ratings.expected_goals_split(ev, {})
         self.assertEqual(split["kind"], "xg")
-        self.assertEqual(split["source"], "gapfill")
+        self.assertEqual(split["source"], "backfill_xg")
         self.assertEqual(split["total"], 2.6)
         ev["football_data"] = {"xg": {"home_season_xg_for": 2.0,
                                       "away_season_xg_for": 0.5}}

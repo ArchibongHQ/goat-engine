@@ -182,8 +182,10 @@ class TestPair(unittest.TestCase):
     def pair(self, home_team="Goztepe Izmir", away_team="Corum FK"):
         return {
             "home": good_record(team=home_team),
-            "away": good_record(team=away_team, xg_for=1.1,
-                                xg_against=1.5),
+            "away": good_record(
+                team=away_team, xg_for=1.1, xg_against=1.5,
+                source_urls=["https://www.fotmob.com/teams/456/%s"
+                             % away_team.split()[0].lower()]),
         }
 
     def test_paired_fixture_accepted(self):

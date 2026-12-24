@@ -43,6 +43,7 @@ QUERY_TEMPLATE = (
     "\"xg_for_total\": season total or null, "
     "\"xg_against_total\": season total or null, "
     "\"xg_basis\": \"expected_goals\" or \"unavailable\", "
+    "\"as_of\": date the source data is current to, YYYY-MM-DD, "
     "\"source_urls\": [urls the figures come from]}}. "
     "Use expected goals figures only, never goals scored. "
     "If no expected goals data exists for this team, set "
@@ -261,13 +262,18 @@ def parse_answer(text, expected_team):
         reasons.append("no source url; unsourced figures never enter")
     if not str(obj.get("competition") or "").strip():
         reasons.append("competition missing")
+    # Season and data as-of are preserved here and required by
+    # aimode_validation before consumption. Fetched date never
+    # substitutes for data as-of at that gate.
     if reasons:
         return None, reasons
     return {
         "team": expected_team,
         "xgf": round(xgf, 3), "xga": round(xga, 3),
         "n": int(n), "competition": obj.get("competition"),
-        "season": obj.get("season"), "source_urls": urls,
+        "season": obj.get("season"),
+        "as_of": obj.get("as_of") or obj.get("data_as_of"),
+        "source_urls": urls,
     }, []
 
 
