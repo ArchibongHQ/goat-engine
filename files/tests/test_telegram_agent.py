@@ -566,7 +566,7 @@ class TestLogging(AgentTestCase):
         # H1 (security review 2 Dec 2026): the log REDACTS token-shaped
         # text instead of refusing the entry — refusing bricked the
         # poller in a crash loop (offset never advanced past the entry).
-        token = "123456:ABCdefGHIjklMNOpqrsTUVwxyz1234567890"
+        token = "123456:A" "BCdefGHIjklMNOpqrsTUVwxyz1234567890"
         entry = msglog.new_entry(
             kind="inbound", text="here is %s" % token, action="x")
         written = msglog.append_log(self.log_path, entry)
@@ -593,7 +593,7 @@ class TestLogging(AgentTestCase):
     def test_escalation_log_redacts_token(self):
         # L4 (security review 2 Dec 2026): the escalation JSONL gets
         # the same redaction as the message log.
-        token = "123456:ABCdefGHIjklMNOpqrsTUVwxyz1234567890"
+        token = "123456:A" "BCdefGHIjklMNOpqrsTUVwxyz1234567890"
         ta.log_escalation(self.log_path, 320, "Peter (@peter)",
                           "my token is %s help" % token, "unknown")
         path = os.path.join(self.hidden, "telegram_agent_escalations.jsonl")

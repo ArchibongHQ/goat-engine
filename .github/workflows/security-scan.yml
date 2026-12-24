@@ -30,3 +30,11 @@ jobs:
         run: python3 scripts/history-secret-scan.py --all
       # The tree scan and SBOM already run in qa.yml; not repeated
       # here, so this workflow judges history only.
+      - name: Security Enforcement tree scan, warnings named, high findings refuse
+        run: |
+          set +e
+          python3 .security/security_enforcement.py scan . \
+            --baseline .security/baseline.json \
+            --expect-head "$(git rev-parse HEAD)"
+          rc=$?
+          test "$rc" -le 1

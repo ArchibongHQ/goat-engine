@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -786,12 +787,30 @@ def triage_log(log_text):
             r["next_action"] = "treat as regression: bisect to the change, failing test first, then fix"
     return out
 
+def _run_argv_command(command, runner=subprocess.run):
+    """Run an operator command without a shell.
+
+    The command is split into argument lists on the && operator only.
+    Shell features such as pipes, redirection and substitution are not
+    interpreted, so a command string cannot smuggle a second program
+    past the argument list the operator wrote.
+    """
+    segments = [shlex.split(part) for part in str(command).split("&&")]
+    result = None
+    for argv in segments:
+        if not argv:
+            raise ValueError("empty command segment")
+        result = runner(argv, shell=False, capture_output=True, text=True)
+        if result.returncode != 0:
+            break
+    return result
+
 def verify_fix(command, setup=None, runner=subprocess.run):
     """Failing-then-passing proof: command must fail, setup applies fix, pass."""
-    before = runner(command, shell=True, capture_output=True, text=True)
+    before = _run_argv_command(command, runner=runner)
     if setup:
         setup()
-    after = runner(command, shell=True, capture_output=True, text=True)
+    after = _run_argv_command(command, runner=runner)
     return {"failed_before": before.returncode != 0,
             "passed_after": after.returncode == 0,
             "before_exit": before.returncode, "after_exit": after.returncode}
@@ -855,8 +874,8 @@ def cmd_report(args):
 def cmd_verify_fix(args):
     # Two-phase proof across a fix the caller applies between runs is the
     # skill's job; here: --before-cmd must fail, --after-cmd must pass.
-    before = subprocess.run(args.before_cmd, shell=True, capture_output=True, text=True)
-    after = subprocess.run(args.after_cmd, shell=True, capture_output=True, text=True)
+    before = _run_argv_command(args.before_cmd)
+    after = _run_argv_command(args.after_cmd)
     ok = before.returncode != 0 and after.returncode == 0
     print(f"before exit {before.returncode} (want non-zero), "
           f"after exit {after.returncode} (want 0): {'PROVEN' if ok else 'NOT PROVEN'}")

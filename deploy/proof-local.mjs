@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,7 @@ const port = await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 const email = `proof-${Date.now()}@example.com`;
-const password = 'proof-password-123';
+const password = randomBytes(18).toString('base64url') + 'Aa1';
 
 // Allowlist, never denylist: the caller shell may hold live vendor
 // keys, the live-vendor flag, a production mode or real board and
