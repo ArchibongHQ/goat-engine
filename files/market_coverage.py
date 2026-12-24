@@ -18,9 +18,11 @@ per board, the candidate-coverage funnel
               positive combined_score, or an explicit priced_families
               override from a candidate builder).
 - candidate:  a concrete candidate line exists (non-empty best_line,
-              selected, a candidate_families input, or the
+              selected, a candidate_families input, the
               priced_families override, whose contract is "a candidate
-              was built, selectable or not").
+              was built, selectable or not", or, in a partial stage
+              family only, the selected leg itself when its market
+              belongs to the stamped family).
 - selectable: candidate AND allowed to ship. Register-selectable
               families ship subject to the normal gates; shadow
               families are priced/recorded for proof and never ship,
@@ -284,15 +286,21 @@ def fixture_coverage(markets_offered, evaluated_families,
             candidate = True
             priced = True
         if (fam == selected_family
+                and FAMILY_STAGE[fam] == "partial"
                 and selected_market in FAMILY_MARKETS[fam]):
-            # The selected leg itself is a concrete candidate line
-            # for its family. The evaluated record can come from the
-            # other engine's analysis, which priced the family but
-            # recorded no best_line for the leg the Arbiter chose
+            # In a partial stage family only some lines are priced,
+            # so the evaluated record can carry no best_line for the
+            # leg the Arbiter chose from the other engine, and that
+            # selected leg itself is the concrete candidate line
             # (24 Dec 2026: a selected Handicap leg read as
             # asian_handicap selected with no candidate). A leg
             # whose market is not in the stamped family stays a
-            # contradiction: that stamp is wrong, not missing.
+            # contradiction: that stamp is wrong, not missing. A
+            # fully priced family gets no such credit: its pricing
+            # path covers the whole family, so a family scored with
+            # no best_line and no selected mark is a contradiction
+            # the selection stamp must not paper over (totals scored
+            # with no line recorded, selected as Over/Under).
             candidate = True
             priced = True
         if candidate:

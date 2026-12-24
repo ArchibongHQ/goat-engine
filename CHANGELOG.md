@@ -8,6 +8,21 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Coverage contradiction fix, 24 Dec 2026, branch
+  fix/coverage-contradiction-20261224. The selected leg
+  candidate credit added for the genuine Handicap case was
+  wider than its cause: any selected leg whose market
+  belonged to its stamped family manufactured its own
+  candidate line, so a fully priced totals family scored
+  with no best line recorded stopped contradicting the
+  checklist. The credit now applies only in partial stage
+  families, where only some lines are priced and the
+  evaluated record can honestly carry no best line for the
+  chosen leg, as asian handicap did. A wrong family stamp
+  still contradicts, and a fully priced family scored
+  without a line still fails by name. No check, floor, or
+  gate was weakened, and no existing test assertion was
+  changed.
 - Arbiter banned direction and booking identity fix, 24 Dec
   2026, branch fix/arbiter-banned-identity-20261224. The
   24 Dec main board withheld because Dodoma FC v Young
