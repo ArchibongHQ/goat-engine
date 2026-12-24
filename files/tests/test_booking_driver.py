@@ -310,11 +310,13 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
         # take on this frozen board was ten quarantined legs,
         # which the slip contract drops whole. The contract
         # pass now refills the basket from its contract-clean
-        # short-family pool, so ten lawful singles book as ten
-        # separate codes, two of them below the former floor
-        # and labelled. No quarantined leg books, and nothing
-        # pads: eleven contract-clean verdicts exist and the
-        # basket takes the ten highest confidence ones.
+        # short-family pool, so lawful senior singles book as
+        # separate codes, below-floor ones labelled. No
+        # quarantined leg books, and nothing pads: eleven
+        # contract-clean verdicts exist, but refill is
+        # senior-only and early-pass legs never leak into main
+        # slips, so nine lawful senior singles book. The
+        # nonsenior and early legs route to their own slips.
         self.assertEqual(sorted(log["slips"]),
                          sorted(["three_odds", "three_odds_enhanced", "steady_2", "steady_5", "bold_10",
                                  "bold_20", "long_50", "long_100",
@@ -327,7 +329,7 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
                                  "singles_basket_03", "singles_basket_04",
                                  "singles_basket_05", "singles_basket_06",
                                  "singles_basket_07", "singles_basket_08",
-                                 "singles_basket_09", "singles_basket_10",
+                                 "singles_basket_09",
                                  "xg_10", "nonsenior", "overnight"]))
         overnight = log["slips"]["overnight"]
         # Empty pool: skipped, delivered code stands, no new code minted.

@@ -7746,8 +7746,12 @@ def apply_slip_contract(built, cfg=None, eligible=None,
                 # fixtures; those route to NONSENIOR. The short
                 # pool ranks every lawful single, so refill must
                 # apply the seniority rule itself.
-                if str(_cand.get("level")
-                       or _verdict.get("level") or "") != "Senior":
+                if is_nonsenior_leg(_verdict or _cand):
+                    continue
+                # Early-pass legs belong to the early board and
+                # never leak into main slips through refill.
+                if _cand.get("early_pass_done") or _verdict.get(
+                        "early_pass_done"):
                     continue
                 _is_verdict_leg = (
                     str(_cand.get("market") or "")
