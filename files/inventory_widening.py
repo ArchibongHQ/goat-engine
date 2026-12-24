@@ -69,7 +69,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"
 # nothing on 24 Dec 2026 and recorded an assumption as a finding.
 # The probe set is capped and paced like the rest of widening, and
 # fixtures outside it stay no_corners_unconfirmed.
-CORNERS_PROBE_TOP_N = 5
+CORNERS_PROBE_TOP_N = 10
 THIN_RATIO = 0.5
 THIN_MIN_LISTING = 40
 

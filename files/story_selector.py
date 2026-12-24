@@ -1794,6 +1794,18 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     # --- weather / injuries / news / previews ----------------------------
     weather = external.get("weather") or {}
     wv = weather.get("value") or {}
+    if not wv:
+        # Data-parity fix (24 Dec 2026): enrichment carries MET Norway
+        # values at enrichment.match_context.weather.value (19/56
+        # fixtures) while external.weather was empty on most of the
+        # slate, so verdicts printed weather blocks with null values
+        # (54 attached, values on 17). Consume the enrichment block
+        # before declaring weather absent; provenance stays stamped.
+        _enc_wx = (((enrichment.get("enrichment") or {})
+                    .get("match_context") or {}).get("weather") or {})
+        if isinstance(_enc_wx, dict) and _enc_wx.get("value"):
+            weather = _enc_wx
+            wv = _enc_wx.get("value") or {}
     # Weather stays zero-weight for mu (1 Dec ruling, F-072): it is
     # recorded and cited with its REAL retrieved_at, never a
     # hard-coded provenance string (audit 14 Dec: rationales printed
@@ -1814,6 +1826,37 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     feats["wind_flag"] = bool(
         feats["weather"]["wind_speed_kmh"] is not None
         and feats["weather"]["wind_speed_kmh"] > 30.0)
+    # Referee identity (data-parity fix, 24 Dec 2026): verdicts carried
+    # no referee field at all while enrichment held referee blocks
+    # (gismo identity, livescore join, season averages) and Oracle
+    # prints referee with card average. Consume in order livescore
+    # prep average row, enrichment referee block, livescore name.
+    # Absent stays absent with a plain reason, never invented.
+    _enc_ref = ((enrichment.get("enrichment") or {}).get("referee")
+                or {})
+    def _ref_val(key):
+        v = _enc_ref.get(key)
+        return v.get("value") if isinstance(v, dict) else v
+    _ref_name = (_ref_val("referee") or _ref_val("referee_livescore")
+                 or _ref_val("referee_gismo"))
+    if isinstance(_ref_name, dict):
+        _ref_name = _ref_name.get("name")
+    _ref_avg_row = ((enrichment.get("livescore_prep") or {})
+                    .get("referee_avg") or {})
+    _ref_cards = _num(_ref_avg_row.get("cards_per_match")
+                      or _ref_avg_row.get("avg_cards")
+                      or _ref_avg_row.get("totalcards_per_match"))
+    feats["referee"] = {
+        "name": _ref_name or None,
+        "cards_per_match": _ref_cards,
+        "present": bool(_ref_name or _ref_cards is not None),
+        "source": ("enrichment referee block / livescore prep join"
+                   if (_ref_name or _ref_cards is not None)
+                   else "none"),
+        "reason": (None if (_ref_name or _ref_cards is not None)
+                   else "referee not publicly available in enrichment "
+                        "gismo, livescore or averages blocks"),
+    }
     feats["injuries"] = enrichment.get("injuries") or stats.get(
         "stats_season_injuries") or []
     # D24: crowd regime from the fixture date (kickoff when present,
@@ -5719,6 +5762,7 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         str(r.get("title")) for r in (feats.get("previews") or [])
         if isinstance(r, dict) and r.get("title")]
     verdict["weather"] = feats.get("weather")
+    verdict["referee"] = feats.get("referee")
     verdict["news_score"] = round(news_score(feats), 4)
     verdict["data_citations"] = data_citations(feats)
     if elo_w:
