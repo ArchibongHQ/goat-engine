@@ -3133,6 +3133,28 @@ def _parse_line_from_label(label):
     return None
 
 
+# Selectable variants priced by the all-markets C arm in build_legs.
+# Exact book names only: a similar name is a different market and stays
+# unmodeled by name in the manifest until its settlement is proven.
+_VARIANT_MARKET_NAMES = frozenset((
+    "1st Half - Handicap", "2nd Half - Handicap",
+    "1st Half - Handicap X:Y", "2nd Half - Handicap X:Y",
+    "1st Half - Home O/U", "1st Half - Away O/U",
+    "2nd Half - Home Team Total", "2nd Half - Away Team Total",
+    "1st Half - GG/NG", "2nd Half - GG/NG", "1st/2nd Half GG/NG",
+    "GG/NG 2+", "No Draw Both Teams To Score Y/N",
+    "1st Half - Home Clean Sheet", "1st Half - Away Clean Sheet",
+    "2nd Half - Home Clean Sheet", "2nd Half - Away Clean Sheet",
+    "Home Or Any Clean Sheet", "Draw Or Any Clean Sheet",
+    "Away Or Any Clean Sheet",
+    "HT Home to Win to Nil Yes/No", "HT Away to Win to Nil Yes/No",
+    "2nd Half Home to Win to Nil Y/N",
+    "2nd Half Away to Win to Nil Y/N",
+    "Home To Win Both Halves", "Away To Win Both Halves",
+    "GG in Both Halves Yes/No",
+))
+
+
 def index_inventory(event):
     """Index the live inventory into offers the selector can price.
 
@@ -3154,7 +3176,7 @@ def index_inventory(event):
            "dc_total": None, "asian_total": None,
            "rtg": None, "or_markets": [], "h2dc": None,
            "counts": {**{f.lower(): [] for f in COUNT_STORIES}, "corners_1h": []},
-           "corners_markets": []}
+           "corners_markets": [], "variant_markets": []}
     for mk in markets:
         if not isinstance(mk, dict):
             continue
@@ -3175,6 +3197,19 @@ def index_inventory(event):
             {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
              "specifier": mk.get("specifier") or "",
              "outcomes": clean})
+        # All-markets pricing arms C (24 Dec 2026): selectable variants
+        # the story arms never indexed keep their exact offered
+        # identity here (name, desc, specifier, outcomes) so build_legs
+        # can price that exact outcome. The elif chain below still runs
+        # for its existing buckets; variant names land in halves or
+        # nowhere there, never in a priced arm, so no leg duplicates.
+        if name in _VARIANT_MARKET_NAMES or (
+                name.startswith("Both Halves Over")):
+            idx["variant_markets"].append(
+                {"id": mk.get("id"), "name": name,
+                 "desc": mk.get("desc"),
+                 "specifier": str(mk.get("specifier") or ""),
+                 "outcomes": clean})
         lname = name.lower()
         if name == "1X2" and idx["1x2"] is None:
             idx["1x2"] = clean
@@ -3939,7 +3974,8 @@ def _count_fair_map(family, outcomes, devig_hook=None,
 
 def build_legs(event, feats, central, grid, half_probs, idx, pool,
                devig_hook=None, devig_method=None, priced_ladders=None,
-               ladder_refusals=None, half_tensor=None, h1_share=None):
+               ladder_refusals=None, half_tensor=None, h1_share=None,
+               tensor=None):
     """Price every adapted story leg for one fixture (design step 7).
 
     ``priced_ladders`` is the ``by_line`` dict from
@@ -3951,6 +3987,8 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
     "Under-direction - banned by rule 17". CORRECT_SCORE contributes its
     top cell as a signal only, never a leg.
     """
+    if tensor is None and isinstance(half_tensor, dict):
+        tensor = half_tensor
     legs, ens = [], []
     notes = []
     mu_total, mu_h, mu_a = central["mu_total"], central["mu_home"], central["mu_away"]
@@ -4059,6 +4097,24 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                           {"team": side, "p_fair_method": method})
             leg["line_distance"] = _dist if _dist is not None else line
             legs.append(leg)
+            if "under" in sides:
+                # Under is priced for the record with its exact offered
+                # identity, banned by rule 17, never a leg. Without
+                # this record the outcome read as unmodeled.
+                _p_u, _push_u = price_team_total(grid, line, side,
+                                                 "under")
+                ens.append({
+                    "story": "TEAM_GOALS",
+                    "market": "Home O/U" if side == "home" else "Away O/U",
+                    "market_name": "Home O/U" if side == "home"
+                    else "Away O/U",
+                    "line": line, "direction": "under",
+                    "eligible": False,
+                    "reason": "Under-direction - banned by rule 17",
+                    "outcome": "Under %g" % line,
+                    "specifier": "total=%g" % line,
+                    "p_stats": round(
+                        _p_u / max(1 - _push_u, 1e-9), 4)})
 
     # --- RESULT_HANDICAP: 1X2 favourite / DNB / AH lines.
     ph, pd_, pa = price_1x2(grid)
@@ -4639,6 +4695,20 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                  "specifier": "hcp=%d:%d" % (_hx, _ax),
                  "p_fair_method": "three-way-devig"
                  if _fair3 else "model-only"}))
+        # Draw (x:y) is a payable exact-margin outcome, priced for the
+        # record. It is not a leg: the story expresses margin through
+        # the Home and Away sides, and an exact-margin pick would be a
+        # different claim. Recording it keeps the outcome evaluated
+        # instead of unmodeled.
+        ens.append({
+            "story": "RESULT_HANDICAP", "market": "Handicap",
+            "market_name": "Handicap", "line": None,
+            "direction": "exact-margin", "eligible": False,
+            "reason": "exact-margin Draw outcome - evaluated, "
+                      "not a story leg",
+            "outcome": _keys3[1],
+            "specifier": "hcp=%d:%d" % (_hx, _ax),
+            "p_stats": round(max(0.0, 1.0 - _p_h3 - _p_a3), 4)})
     # CLEAN SHEET: grid-priced P(opponent scores 0), selectable.
     # Register stage is selectable and Peter turned the family on
     # 16 Dec 2026; the old shadow/eligible=False stamp contradicted
@@ -4788,7 +4858,314 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                     {"outcome": _k_dct,
                      "p_fair_method": "overlap-aware-devig factor 2"
                      if _fair_dct else "model-only"}))
-    _add_exact_pricing_arms(event, legs, ens, half_tensor,
+    # --- All-markets pricing arms C (24 Dec 2026) --------------------
+    # Selectable variants with no story arm before this change. Every
+    # probability is an exact cell sum of the same full-time grid or
+    # the same half tensor half_probs came from, so no new model and
+    # no invented probability enters. Half markets settle on that
+    # half's scoreline. Asian integer lines push and quarter lines
+    # split through price_ah / price_team_total. Three-way handicap
+    # adds the virtual score, Draw payable and recorded. GG-No and
+    # Under outcomes are recorded banned, never legs. Both Halves
+    # Over stays evaluated only: the batch engine prices it
+    # in_set=False and the register keeps both-halves measured-rate
+    # only (D-18), so a tensor price must not promote it to a leg.
+    _variants = idx.get("variant_markets") or []
+    if _variants:
+        _tensor = tensor if tensor is not None else \
+            _selector_grid.half_tensor(
+                grid, h1_share if h1_share is not None else H1_SHARE)
+        _n = len(grid)
+        _half_grid = {}
+        for _half in ("h1", "h2"):
+            _hg = [[0.0] * _n for _ in range(_n)]
+            for (_h1, _a1, _h2, _a2), _p in _tensor.items():
+                if _half == "h1":
+                    _hg[_h1][_a1] += _p
+                else:
+                    _hg[_h2][_a2] += _p
+            _half_grid[_half] = _hg
+
+        def _tensor_p(test):
+            return sum(_p for cell, _p in _tensor.items()
+                       if test(*cell))
+
+        def _grid_p(test):
+            return sum(grid[h][a] for h in range(_n)
+                       for a in range(_n) if test(h, a))
+
+        def _fair(outcomes, outcome, family):
+            labels = list(outcomes)
+            if len(labels) < 2 or outcome not in outcomes:
+                return None, None
+            fair = devig_market(
+                [outcomes[k] for k in labels],
+                "two_way" if len(labels) == 2 else "multi",
+                devig_hook, devig_method, family=family)
+            if not fair:
+                return None, None
+            return fair[labels.index(outcome)], (
+                "pair-devig (%s)" % family if len(labels) == 2
+                else "partition-devig (%s)" % family)
+
+        def _vleg(story, mk, outcome, p_win, p_push=0.0, line=None,
+                  family=None, extra=None):
+            outcomes = mk["outcomes"]
+            if outcome not in outcomes:
+                return None
+            p_fair, method = _fair(outcomes, outcome,
+                                   family or story.lower())
+            leg = _mk_leg(story, mk["name"], line, outcomes[outcome],
+                          p_win, p_push,
+                          p_fair if p_fair is not None else p_win,
+                          {"outcome": outcome,
+                           "market_name": mk["name"],
+                           "specifier": mk.get("specifier") or "",
+                           "source_market": mk["name"],
+                           "source_market_id": mk.get("id"),
+                           "pricing_basis": "half-tensor/grid exact "
+                                            "cell sum (arms C)",
+                           # Exact register family: a half Asian
+                           # handicap and a half three-way handicap
+                           # share one market name and one story, so
+                           # the specifier shape must carry the
+                           # family or grading routes by story alone.
+                           "family": family or story.lower(),
+                           "p_fair_method": method or "model-only"})
+            if extra:
+                leg.update(extra)
+            legs.append(leg)
+            return leg
+
+        def _vens(story, mk, outcome, p_stats, reason,
+                  direction="no"):
+            if outcome not in mk["outcomes"]:
+                return
+            ens.append({
+                "story": story, "market": mk["name"],
+                "market_name": mk["name"], "line": None,
+                "direction": direction, "eligible": False,
+                "reason": reason, "outcome": outcome,
+                "specifier": mk.get("specifier") or "",
+                "p_stats": (round(p_stats, 4)
+                            if isinstance(p_stats, (int, float))
+                            else None)})
+
+        # Half team-total distance lines need every offered line of
+        # the same market name before any leg is built.
+        _tt_offered = {}
+        for _mk in _variants:
+            if _mk["name"] in ("1st Half - Home O/U",
+                               "1st Half - Away O/U",
+                               "2nd Half - Home Team Total",
+                               "2nd Half - Away Team Total"):
+                for _label in _mk["outcomes"]:
+                    if _label.strip().lower().startswith("over"):
+                        _ln = _parse_line_from_label(_label)
+                        if _ln is not None:
+                            _tt_offered.setdefault(
+                                _mk["name"], set()).add(_ln)
+
+        for _mk in _variants:
+            _name = _mk["name"]
+            _outs = _mk["outcomes"]
+            _spec = _mk.get("specifier") or ""
+            _half = ("h1" if _name.startswith(("1st Half", "HT "))
+                     else "h2" if _name.startswith("2nd Half")
+                     else None)
+            _hg = _half_grid.get(_half) if _half else None
+            if _name in ("1st Half - Handicap", "2nd Half - Handicap",
+                         "1st Half - Handicap X:Y",
+                         "2nd Half - Handicap X:Y") and _hg:
+                if ":" in _spec:
+                    import re as _re_c
+                    _m3 = _re_c.search(r"(\d+)\s*:\s*(\d+)", _spec)
+                    if not _m3:
+                        continue
+                    _hx, _ax = int(_m3.group(1)), int(_m3.group(2))
+                    _probs = {}
+                    for _side, _test in (
+                            ("Home", lambda h, a: h + _hx > a + _ax),
+                            ("Draw", lambda h, a: h + _hx == a + _ax),
+                            ("Away", lambda h, a: h + _hx < a + _ax)):
+                        _probs[_side] = sum(
+                            _hg[h][a] for h in range(_n)
+                            for a in range(_n) if _test(h, a))
+                    for _side in ("Home", "Away"):
+                        _vleg("RESULT_HANDICAP", _mk,
+                              "%s (%d:%d)" % (_side, _hx, _ax),
+                              _probs[_side],
+                              family="handicap_3way",
+                              extra={"team": _side.lower()})
+                    _vens("RESULT_HANDICAP", _mk,
+                          "Draw (%d:%d)" % (_hx, _ax), _probs["Draw"],
+                          "exact-margin Draw outcome - evaluated, "
+                          "not a story leg", direction="exact-margin")
+                else:
+                    for _label in _outs:
+                        _side = ("home" if _label.startswith("Home")
+                                 else "away"
+                                 if _label.startswith("Away") else None)
+                        _line = _parse_line_from_label(_label)
+                        if _side is None or _line is None:
+                            continue
+                        _p_win, _p_push = price_ah(_hg, _line, _side)
+                        _vleg("RESULT_HANDICAP", _mk, _label, _p_win,
+                              _p_push,
+                              line=_line if _side == "home" else -_line,
+                              family="asian_handicap",
+                              extra={"team": _side,
+                                     "outcome_label": _label})
+            elif _name in _tt_offered and _hg:
+                _side = "home" if "Home" in _name else "away"
+                _mu_team = sum(
+                    (h if _side == "home" else a) * _hg[h][a]
+                    for h in range(_n) for a in range(_n))
+                _offered = sorted(_tt_offered[_name])
+                _dist = max([l for l in _offered if l < _mu_team],
+                            default=min(_offered) if _offered else None)
+                for _label in _outs:
+                    _line = _parse_line_from_label(_label)
+                    if _line is None:
+                        continue
+                    if _label.strip().lower().startswith("over"):
+                        _p_win, _p_push = price_team_total(
+                            _hg, _line, _side, "over")
+                        _leg = _vleg("TEAM_GOALS", _mk, _label,
+                                     _p_win, _p_push, line=_line,
+                                     family="team_totals",
+                                     extra={"team": _side})
+                        if _leg is not None and _dist is not None:
+                            _leg["line_distance"] = _dist
+                    elif _label.strip().lower().startswith("under"):
+                        _p_u, _push_u = price_team_total(
+                            _hg, _line, _side, "under")
+                        _vens("TEAM_GOALS", _mk, _label,
+                              _p_u / max(1 - _push_u, 1e-9),
+                              "Under-direction - banned by rule 17",
+                              direction="under")
+            elif _name in ("1st Half - GG/NG", "2nd Half - GG/NG") \
+                    and _hg:
+                _p_yes = sum(_hg[h][a] for h in range(1, _n)
+                             for a in range(1, _n))
+                _vleg("BTTS", _mk, "Yes", _p_yes, family="btts")
+                _vens("BTTS", _mk, "No", 1 - _p_yes,
+                      "GG-No - banned by rule 17")
+            elif _name == "1st/2nd Half GG/NG":
+                _gg = lambda x, y: x >= 1 and y >= 1
+                _combo = {
+                    "Yes/Yes": _tensor_p(
+                        lambda h1, a1, h2, a2: _gg(h1, a1)
+                        and _gg(h2, a2)),
+                    "Yes/No": _tensor_p(
+                        lambda h1, a1, h2, a2: _gg(h1, a1)
+                        and not _gg(h2, a2)),
+                    "No/Yes": _tensor_p(
+                        lambda h1, a1, h2, a2: not _gg(h1, a1)
+                        and _gg(h2, a2)),
+                    "No/No": _tensor_p(
+                        lambda h1, a1, h2, a2: not _gg(h1, a1)
+                        and not _gg(h2, a2)),
+                }
+                for _outcome in ("Yes/Yes", "Yes/No", "No/Yes"):
+                    _vleg("BTTS", _mk, _outcome, _combo[_outcome],
+                          family="btts")
+                _vens("BTTS", _mk, "No/No", _combo["No/No"],
+                      "GG-No in both halves - banned by rule 17")
+            elif _name == "GG/NG 2+":
+                # Both teams score at least twice. Pricing it as plain
+                # BTTS was the 2 Dec verifier swap defect.
+                _p_yes = _grid_p(lambda h, a: h >= 2 and a >= 2)
+                _vleg("BTTS", _mk, "Yes", _p_yes, family="btts")
+                _vens("BTTS", _mk, "No", 1 - _p_yes,
+                      "GG-No - banned by rule 17")
+            elif _name == "No Draw Both Teams To Score Y/N":
+                _p_yes = _grid_p(
+                    lambda h, a: h >= 1 and a >= 1 and h != a)
+                _vleg("BTTS", _mk, "Yes", _p_yes, family="btts")
+                _vens("BTTS", _mk, "No", 1 - _p_yes,
+                      "GG-No - banned by rule 17")
+            elif "Clean Sheet" in _name and "Or Any" not in _name \
+                    and _hg:
+                _side = "home" if "Home" in _name else "away"
+                _p_yes = (sum(_hg[h][0] for h in range(_n))
+                          if _side == "home"
+                          else sum(_hg[0][a] for a in range(_n)))
+                _vleg("CLEAN_SHEET", _mk, "Yes", _p_yes,
+                      family="clean_sheet", extra={"team": _side})
+                _vens("CLEAN_SHEET", _mk, "No", 1 - _p_yes,
+                      "No-direction - never selected")
+            elif "Or Any Clean Sheet" in _name:
+                _any_cs = lambda h, a: h == 0 or a == 0
+                if _name.startswith("Home"):
+                    _side, _test = "home", (
+                        lambda h, a: h > a or _any_cs(h, a))
+                elif _name.startswith("Away"):
+                    _side, _test = "away", (
+                        lambda h, a: a > h or _any_cs(h, a))
+                else:
+                    _side, _test = "draw", (
+                        lambda h, a: h == a or _any_cs(h, a))
+                _p_yes = _grid_p(_test)
+                _vleg("CLEAN_SHEET", _mk, "Yes", _p_yes,
+                      family="clean_sheet", extra={"team": _side})
+                _vens("CLEAN_SHEET", _mk, "No", 1 - _p_yes,
+                      "No-direction - never selected")
+            elif "Win to Nil" in _name and _hg:
+                _side = "home" if "Home" in _name else "away"
+                _p_yes = (sum(_hg[h][0] for h in range(1, _n))
+                          if _side == "home"
+                          else sum(_hg[0][a] for a in range(1, _n)))
+                _vleg("WIN_TO_NIL", _mk, "Yes", _p_yes,
+                      family="win_to_nil", extra={"team": _side})
+                _vens("WIN_TO_NIL", _mk, "No", 1 - _p_yes,
+                      "No-direction - never selected")
+            elif _name in ("Home To Win Both Halves",
+                           "Away To Win Both Halves"):
+                _side = "home" if _name.startswith("Home") else "away"
+                if _side == "home":
+                    _p_yes = _tensor_p(
+                        lambda h1, a1, h2, a2: h1 > a1 and h2 > a2)
+                else:
+                    _p_yes = _tensor_p(
+                        lambda h1, a1, h2, a2: a1 > h1 and a2 > h2)
+                _vleg("HALVES", _mk, "Yes", _p_yes, family="halves",
+                      extra={"team": _side})
+                _vens("HALVES", _mk, "No", 1 - _p_yes,
+                      "No-direction - evaluated, never selected")
+            elif _name == "GG in Both Halves Yes/No":
+                _p_yes = _tensor_p(
+                    lambda h1, a1, h2, a2: h1 >= 1 and a1 >= 1
+                    and h2 >= 1 and a2 >= 1)
+                _vleg("HALVES", _mk, "Yes", _p_yes, family="both_halves")
+                _vens("HALVES", _mk, "No", 1 - _p_yes,
+                      "GG-No shape - banned by rule 17")
+            elif _name.startswith("Both Halves Over"):
+                _line = None
+                if _spec.startswith("total="):
+                    try:
+                        _line = float(_spec.split("=", 1)[1])
+                    except ValueError:
+                        _line = None
+                if _line is None:
+                    _line = _parse_line_from_label(
+                        str(_mk.get("desc") or ""))
+                if _line is None:
+                    continue
+                _p_yes = _tensor_p(
+                    lambda h1, a1, h2, a2: h1 + a1 > _line
+                    and h2 + a2 > _line)
+                _vens("HALVES", _mk, "Yes", _p_yes,
+                      "evaluated only - both-halves measured-rate "
+                      "rule (D-18), batch in_set=False",
+                      direction="over")
+                _vens("HALVES", _mk, "No", 1 - _p_yes,
+                      "Under-direction - banned by rule 17")
+    # Lane A exact arms run last: existing exact legs from the
+    # legacy arms, lane B count arms and lane C variant arms win,
+    # and the exact arm fills only missing halves, result-and-total
+    # and combo outcomes. One canonical price per exact identity.
+    _add_exact_pricing_arms(event, legs, ens, tensor,
                             devig_hook, devig_method)
     for _leg in legs + ens:
         stamp_exact_identity(_leg)
@@ -5342,7 +5719,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
                                   idx, pool, devig_hook, devig_method,
                                   priced_ladders=priced_ladders,
                                   ladder_refusals=ladder_refusals,
-                                  half_tensor=tensor, h1_share=h1_share)
+                                  half_tensor=tensor, h1_share=h1_share,
+                                  tensor=tensor)
     verdict["notes"] = notes
     # Corners market blend is already inside build_legs (P2 cross-market
     # input); record the serial-correlation diagnostics for the count
@@ -5379,6 +5757,10 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         pivot_leg, pivot_record = unified_pivot(
             central, grid, idx, "BTTS", "GG/NG No")
         verdict["pivot_record"] = pivot_record
+        ens.extend({**l, "eligible": False,
+                    "reason": "priced, then removed by the "
+                              "BTTS No-direction pivot"}
+                   for l in legs if l["story"] == "BTTS")
         legs = [l for l in legs if l["story"] != "BTTS"]
         if pivot_leg is not None:
             pivot_leg["score"] = combined_score(pivot_leg, feats)
@@ -5401,6 +5783,10 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
         pivot_leg, pivot_record = unified_pivot(
             central, grid, idx, "DRAW_OR_BTTS", "Draw Or GG/NG No")
         verdict["pivot_record"] = pivot_record
+        ens.extend({**l, "eligible": False,
+                    "reason": "priced, then removed by the "
+                              "DRAW_OR_BTTS No-direction pivot"}
+                   for l in legs if l["story"] == "DRAW_OR_BTTS")
         legs = [l for l in legs if l["story"] != "DRAW_OR_BTTS"]
         if pivot_leg is not None:
             pivot_leg["score"] = combined_score(pivot_leg, feats)
@@ -5414,6 +5800,10 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
             pivot_leg["score"] = combined_score(pivot_leg, feats)
             verdict["pivoted"] = True
             verdict["pivot_record"] = pivot_record
+            ens.extend({**l, "eligible": False,
+                        "reason": "priced, then removed by the "
+                                  "GOALS Under-direction pivot"}
+                       for l in legs if l["story"] == "GOALS")
             legs = [pivot_leg] + [l for l in legs
                                   if l["story"] != "GOALS"]
     # NE31: the low-variance step-down is REMOVED ENTIRELY (it moved
@@ -5427,8 +5817,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     # plain first-wins duplicate protection.
     deduped, seen = [], {}
     for leg in stepped:
-        key = (leg["story"], leg["market"], leg.get("line"), leg["odds"],
-               leg.get("outcome"), leg.get("specifier"))
+        # Outcome and specifier belong in the key: Home (-1.0) and
+        # Away (+1.0) share story, market and home-signed line, and
+        # at equal odds the old key silently dropped one priced
+        # outcome (24 Dec 2026 replay, sr:match:75174784).
+        key = (leg["story"], leg.get("market_name") or leg["market"],
+               leg.get("specifier"), leg.get("outcome"),
+               leg.get("line"), leg["odds"])
         if key in seen:
             continue
         seen[key] = len(deduped)
@@ -5495,8 +5890,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     for leg in eligible:
         leg["arbitration_score"] = arbitration_score(
             leg, scores, _order_rank)
-        leg["family"] = family_of_market(leg.get("market"),
-                                         leg.get("story"))
+        leg["family"] = leg.get("family") or family_of_market(
+            leg.get("market"), leg.get("story"))
     eligible = rank_story_legs(eligible, scores, order)
     best = eligible[0]
     # Slice 8: the runner-up is the next DISTINCT pick (market +
@@ -6133,7 +6528,8 @@ def _story_markets_for_verdict(verdict):
             continue
         out.append({"story": leg.get("story"), "market": market,
                     "outcome": outcome,
-                    "family": family_of_market(market, leg.get("story")),
+                    "family": leg.get("family") or family_of_market(
+                        market, leg.get("story")),
                     "arbitration_score": arbitration_score(
                         leg, verdict.get("story_scores") or {},
                         {s: i for i, s in enumerate(order)})})

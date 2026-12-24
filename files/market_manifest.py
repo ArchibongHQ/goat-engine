@@ -100,7 +100,11 @@ def canonical_specifier(specifier):
         return spec
     key, value = spec.split("=", 1)
     try:
-        return "%s=%g" % (key.strip(), float(value))
+        # float("-0") renders "-0"; the book writes hcp=0 for level
+        # ball, so negative zero must canonicalise to plain zero or
+        # the Away (0) leg never matches its offered identity.
+        return "%s=%g" % (key.strip(), float(value) + 0.0
+                          if float(value) else 0.0)
     except (TypeError, ValueError):
         return spec
 

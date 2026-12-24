@@ -27,6 +27,10 @@ def specifier_for(market, line):
         line = float(line)
     except (TypeError, ValueError):
         return ""
+    if line == 0:
+        # Away level ball arrives as -0.0; the book specifier is
+        # hcp=0, never hcp=-0.
+        line = 0.0
     name = (market or "").lower()
     # Excluded Goals: the book specifier is "" and the excluded number
     # is the outcome itself, so "total=<k>" would break the exact
