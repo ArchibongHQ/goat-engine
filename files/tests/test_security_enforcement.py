@@ -1,0 +1,137 @@
+"""Security Enforcement scanner proof.
+
+Planted fake secrets exist only inside temporary directories created
+by these tests and are assembled at run time, so this file itself
+carries no secret shape for the scanner to find.
+"""
+import datetime
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCANNER = os.path.join(os.path.dirname(os.path.dirname(HERE)),
+                       ".security", "security_enforcement.py")
+spec = importlib.util.spec_from_file_location("security_enforcement",
+                                              SCANNER)
+se = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(se)
+TODAY = datetime.date(2026, 12, 24)
+
+
+def write(root, rel, text):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+class ScannerTest(unittest.TestCase):
+    def test_clean_fixture_ships(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "app.py",
+                  "import os\nKEY = os.environ['SERVICE_KEY']\n"
+                  "URL = 'https://example.org'\n")
+            result = se.scan(root, today=TODAY)
+            self.assertEqual(result["findings"], [])
+            # No git checkout in a temporary folder, so the honest
+            # verdict is warnings, never a bare ship.
+            self.assertEqual(result["verdict"],
+                             "ship with named warnings")
+            self.assertEqual(result["exit_code"], 1)
+            self.assertEqual(result["scope"]["files_scanned"], 1)
+
+    def test_planted_fake_secret_blocks_and_never_prints_value(self):
+        fake = "ghp_" + "A1b2C3d4" * 4
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "leak.py", "TOKEN = '" + fake + "'\n")
+            result = se.scan(root, today=TODAY)
+            self.assertEqual(result["verdict"], "do not ship")
+            self.assertEqual(result["exit_code"], 2)
+            self.assertGreaterEqual(result["by_severity"]["critical"], 1)
+            rendered = se.render_text(result) + json.dumps(result)
+            self.assertNotIn(fake, rendered)
+            finding = result["findings"][0]
+            self.assertEqual(finding["path"], "leak.py")
+            self.assertEqual(finding["line"], 1)
+
+    def test_secret_file_named_never_opened(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, ".env", "WHATEVER=not-read-by-the-scanner\n")
+            write(root, ".env.example", "WHATEVER=\n")
+            result = se.scan(root, today=TODAY)
+            rules = [f["rule"] for f in result["findings"]]
+            self.assertEqual(rules, ["SEC-ENV-FILE"])
+            self.assertEqual(
+                result["scope"]["secret_files_named_not_opened"], 1)
+            self.assertNotIn("not-read-by-the-scanner",
+                             se.render_text(result))
+
+    def test_baseline_needs_reason_expiry_reviewer(self):
+        line = "value = eval(user_text)\n"
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "run.py", line)
+            first = se.scan(root, today=TODAY)
+            finding = first["findings"][0]
+            self.assertEqual(finding["rule"], "SEC-EVAL-EXEC")
+            entry = {"rule": finding["rule"], "path": finding["path"],
+                     "fingerprint": finding["fingerprint"],
+                     "reason": "fixture parser, reviewed by hand",
+                     "expiry": "2027-01-31", "reviewer": "second pair"}
+            baseline = write(root, "baseline.json",
+                             json.dumps({"entries": [entry]}))
+            covered = se.scan(root, baseline, today=TODAY)
+            self.assertEqual(covered["findings"], [])
+            self.assertEqual(len(covered["baselined"]), 1)
+            entry["expiry"] = "2026-12-01"
+            write(root, "baseline.json", json.dumps({"entries": [entry]}))
+            expired = se.scan(root, baseline, today=TODAY)
+            self.assertEqual(expired["verdict"], "do not ship")
+            self.assertIn("SEC-BASELINE",
+                          [f["rule"] for f in expired["findings"]])
+            del entry["reviewer"]
+            entry["expiry"] = "2027-01-31"
+            write(root, "baseline.json", json.dumps({"entries": [entry]}))
+            incomplete = se.scan(root, baseline, today=TODAY)
+            self.assertEqual(incomplete["verdict"], "do not ship")
+
+    def test_inline_allow_needs_rule_and_reason(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "run.py",
+                  "value = eval(text)  # security-allow: SEC-EVAL-EXEC "
+                  "own fixture text only\n"
+                  "other = eval(text)  # security-allow: SEC-EVAL-EXEC\n")
+            result = se.scan(root, today=TODAY)
+            self.assertEqual(result["scope"]["inline_allows"], 1)
+            self.assertEqual(len(result["findings"]), 1)
+            self.assertEqual(result["findings"][0]["line"], 2)
+
+    def test_placeholder_secret_is_not_a_finding(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "config.py",
+                  "api_key = 'your-api-key-placeholder-value'\n")
+            result = se.scan(root, today=TODAY)
+            self.assertEqual(result["findings"], [])
+
+    def test_exact_head_mismatch_refuses(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "app.py", "VALUE = 1\n")
+            result = se.scan(root, expect_head="0" * 40, today=TODAY)
+            self.assertEqual(result["verdict"], "do not ship")
+            self.assertEqual(result["exit_code"], 3)
+
+    def test_medium_finding_warns_not_blocks(self):
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "client.py", "requests.get(url, verify=False)\n")
+            result = se.scan(root, today=TODAY)
+            self.assertEqual(result["by_severity"]["medium"], 1)
+            self.assertEqual(result["verdict"],
+                             "ship with named warnings")
+            self.assertEqual(result["exit_code"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
