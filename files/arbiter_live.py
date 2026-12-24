@@ -347,6 +347,58 @@ def _reason(record):
         record.get("reason") or "producer_contract_fault")
 
 
+def slip_support_composition(slips, final_picks):
+    """Exact-leg support counts for slip leg instances.
+
+    A leg inherits the Arbiter support label only when event,
+    market, specifier and outcome all match the final pick.
+    An alternative market for the same fixture is a leg
+    mismatch and reads unverifiable. It never inherits support
+    from a different leg. Missing final pick is named too.
+    """
+    picks = {}
+    for pick in final_picks or []:
+        if isinstance(pick, dict):
+            event = pick.get("event_id") or pick.get("eventId")
+            if event:
+                picks[str(event)] = pick
+    counts = {"legs": 0, "supported": 0, "weakly_supported": 0,
+              "unverifiable": 0, "not_supported": 0,
+              "missing_verdict": 0, "leg_mismatch": 0}
+    if isinstance(slips, dict):
+        slip_rows = slips.get("slips") or []
+    else:
+        slip_rows = slips or []
+    for slip in slip_rows:
+        if not isinstance(slip, dict):
+            continue
+        for leg in slip.get("legs") or []:
+            if not isinstance(leg, dict):
+                continue
+            counts["legs"] += 1
+            event = leg.get("event_id") or leg.get("eventId")
+            pick = picks.get(str(event)) if event else None
+            if pick is None:
+                counts["missing_verdict"] += 1
+                continue
+            leg_key = (leg.get("market") or leg.get("market_name"),
+                       str(leg.get("specifier") or ""),
+                       leg.get("outcome"))
+            pick_key = (pick.get("market") or pick.get("market_name"),
+                        str(pick.get("specifier") or ""),
+                        pick.get("outcome"))
+            if leg_key != pick_key:
+                counts["leg_mismatch"] += 1
+                counts["unverifiable"] += 1
+                continue
+            label = pick.get("support_label")
+            if label in counts and label != "legs":
+                counts[label] += 1
+            else:
+                counts["unverifiable"] += 1
+    return counts
+
+
 def run_live(bundle, checker=None, routes=None):
     """Run one frozen bucket through live Arbiter. Must pick one.
 
@@ -526,15 +578,8 @@ def run_live(bundle, checker=None, routes=None):
             for label in sorted({
                 pick.get("support_label") for pick in final_picks
                 if pick.get("support_label")})},
-        "slip_support_composition": {
-            label: sum(
-                1 for slip in slips for leg in slip.get("legs") or []
-                if {pick["event_id"]: pick.get("support_label")
-                    for pick in final_picks}.get(
-                        str(leg.get("event_id"))) == label)
-            for label in sorted({
-                pick.get("support_label") for pick in final_picks
-                if pick.get("support_label")})},
+        "slip_support_composition": slip_support_composition(
+            slips, final_picks),
         "withheld": board["withheld"],
     }
     result = {

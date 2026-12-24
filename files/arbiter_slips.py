@@ -127,11 +127,11 @@ def _banned(leg):
 
 def _excluded_direction(leg):
     # Banned shapes use the shared classifier. Both Halves
-    # Under outcome No is separate: excluded from slips
-    # pending owner adjudication, not silently reclassified
-    # as banned.
-    return _banned(leg) \
-        or arbiter_card.is_pending_direction_leg(leg)
+    # Under 1.5 Yes is banned there. Both Halves Under 1.5 No
+    # is allowed in general slips by owner ruling on
+    # 24 Dec 2026, subject to the normal gates. It is never
+    # a Tier 1 Over 1.5 leg for 3 odds.
+    return _banned(leg)
 
 
 def _eligible(leg, definition, cfg):

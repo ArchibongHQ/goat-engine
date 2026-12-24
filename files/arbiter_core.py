@@ -170,12 +170,6 @@ _RELATED_MARKETS = {
 }
 
 
-def is_pending_direction(leg):
-    if not leg:
-        return False
-    return arbiter_card.is_pending_direction_leg(leg)
-
-
 def _num(value):
     if isinstance(value, bool):
         return None
@@ -1114,15 +1108,6 @@ def _measure_one(fixture, card, common_age_s, now_ts, lookup):
                      "GG-No fence.",
             "evidence_id": markets_id})
         labels.append("banned_direction")
-    if is_pending_direction(leg):
-        hard_faults.append({
-            "code": "pending_direction_adjudication", "weight": 3,
-            "taxonomy": "unsupported_premise",
-            "claim": "Both Halves Under outcome No is excluded "
-                     "pending owner adjudication and is not "
-                     "counted as lawful support.",
-            "evidence_id": markets_id})
-        labels.append("pending_direction_adjudication")
 
     supported = sum(1 for row in premises
                     if row["status"] == "supported")
@@ -1254,8 +1239,6 @@ def hard_gates(card, bucket, now_ts, booking_ts, config=DEFAULT_CONFIG):
         fails.append("exact_leg_not_offered")
     if is_banned_direction(leg):
         fails.append("banned_direction")
-    if is_pending_direction(leg):
-        fails.append("pending_direction_adjudication")
     if card.get("pivot_from") and not card.get("pivot_record"):
         fails.append("pivot_record_missing")
     if score_card(card, config)["total"] < config.get("slip_evidence_floor", 35):
@@ -1632,14 +1615,6 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
             found.append(("unsupported_premise",
                           "The leg breaks the standing Under and "
                           "GG-No fence.", 3, "markets"))
-        if cand.get("verdict") == "pick" and is_pending_direction(
-                {"market_name": (cand.get("leg") or {}).get("market"),
-                 "specifier": (cand.get("leg") or {}).get("specifier"),
-                 "outcome": (cand.get("leg") or {}).get("outcome")}):
-            found.append(("unsupported_premise",
-                          "Both Halves Under outcome No is "
-                          "excluded pending owner adjudication.",
-                          3, "markets"))
         cited = set(cand.get("evidence_ids") or [])
         if not cited or not cited <= bucket_evidence:
             found.append(("unsupported_premise",
@@ -1675,12 +1650,11 @@ def deterministic_evidence_checker(packet, feedback=None, route=None):
                 if not claim or claim in seen_claims:
                     continue
                 # Structural checks above already cover exact
-                # leg, banned and pending shapes. Common hard
+                # leg and banned shapes. Common hard
                 # faults add contradicted and unsupported
                 # premises with exact bucket citations.
                 if fault.get("code") in (
-                        "exact_leg_not_offered", "banned_direction",
-                        "pending_direction_adjudication"):
+                        "exact_leg_not_offered", "banned_direction"):
                     continue
                 found.append((
                     fault.get("taxonomy") or "unsupported_premise",
@@ -1934,7 +1908,6 @@ def _rank_key(key, cards, scores, fails):
         card.get("verdict") != "pick" or leg_key(leg) is None
         or "exact_leg_not_offered" in fails[key]
         or "banned_direction" in fails[key]
-        or "pending_direction_adjudication" in fails[key]
         or any(f.startswith("identity_or_shape_fault") for f in fails[key]))
     return (
         0 if producer_fault else 1,
@@ -2059,25 +2032,10 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         return (card.get("verdict") == "pick"
                 and leg_key(card.get("leg")) in offered
                 and not is_banned_direction(card.get("leg"))
-                and not is_pending_direction(card.get("leg"))
                 and not any(f.startswith("identity_or_shape_fault")
                             for f in fails[key]))
 
     usable_keys = [k for k in ("a", "b") if usable(k)]
-    if not usable_keys:
-        # A pending direction shape is excluded while a lawful
-        # pick exists. When it is the only exact pick, it still
-        # stands as the final pick, labelled not supported and
-        # not slip eligible through its gate failure, rather
-        # than becoming a producer fault that rejects both.
-        usable_keys = [
-            k for k in ("a", "b")
-            if cards[k].get("verdict") == "pick"
-            and leg_key(cards[k].get("leg")) in offered
-            and not is_banned_direction(cards[k].get("leg"))
-            and is_pending_direction(cards[k].get("leg"))
-            and not any(f.startswith("identity_or_shape_fault")
-                        for f in fails[k])]
     if not usable_keys:
         record.update(producer_fault=True,
                       reason="producer_contract_fault_no_exact_pick")

@@ -273,20 +273,6 @@ def fair_probability_detail(fixture: dict, leg: dict):
     return {"probability": probability, "method": "unmeasured"}
 
 
-def is_pending_direction_leg(leg: dict) -> bool:
-    """Both Halves Under outcome No, pending owner adjudication.
-
-    This shape is not treated as lawful support and it is not
-    silently folded into the banned fence either. Arbiter must
-    choose the other exact pick while the adjudication is open,
-    and the record names the pending shape plainly.
-    """
-    if not isinstance(leg, dict):
-        return False
-    market = str(leg.get("market_name") or leg.get("market")
-                 or "").strip().lower()
-    outcome = str(leg.get("outcome") or "").strip().lower()
-    return "both halves under" in market and outcome == "no"
 
 
 _LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")

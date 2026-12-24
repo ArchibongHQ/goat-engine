@@ -202,7 +202,7 @@ class CommonMeasurements(unittest.TestCase):
         self.assertLess(measured["a"]["values"]["coherence"], 0.55)
         self.assertTrue(measured["a"]["coherence_references"])
 
-    def test_both_halves_under_no_pending_not_support(self):
+    def test_both_halves_under_no_is_lawful(self):
         leg = {"market": "Both Halves Under X.5",
                "specifier": "total=1.5", "outcome": "No"}
         a, b = pair(a_over={"leg": leg, "odds": 1.65,
@@ -218,13 +218,18 @@ class CommonMeasurements(unittest.TestCase):
                                          "Under X.5 total=1.5 No "
                                          "at odds 1.65. Story: GOALS."})
         measured = self.measure(a, b)
-        self.assertIn("pending_direction_adjudication",
-                      {row["code"]
-                       for row in measured["a"]["hard_faults"]})
-        self.assertTrue(arbiter_card.is_pending_direction_leg(
+        codes = {row["code"]
+                 for row in measured["a"]["hard_faults"]}
+        self.assertNotIn("pending_direction_adjudication", codes)
+        self.assertNotIn("banned_direction", codes)
+        self.assertFalse(arbiter_card.is_banned_leg(
             {"market_name": leg["market"],
              "specifier": leg["specifier"],
              "outcome": leg["outcome"]}))
+        self.assertTrue(arbiter_card.is_banned_leg(
+            {"market_name": leg["market"],
+             "specifier": leg["specifier"],
+             "outcome": "Yes"}))
 
 
 class CheckerAndScorecard(unittest.TestCase):
@@ -308,7 +313,7 @@ class CheckerAndScorecard(unittest.TestCase):
         self.assertEqual(unavailable["judge_fallback_cause"],
                          "unavailable")
 
-    def test_pending_only_pick_stands_but_not_slip_eligible(self):
+    def test_both_halves_no_only_pick_stands_lawfully(self):
         leg = {"market": "Both Halves Under X.5",
                "specifier": "total=1.5", "outcome": "No"}
         _packet, _order, a, b, bucket = self.packet(a_over={
@@ -329,10 +334,12 @@ class CheckerAndScorecard(unittest.TestCase):
             booking_ts=1798095600)
         self.assertEqual(record["chosen_engine"], "goat")
         self.assertFalse(record["producer_fault"])
-        self.assertFalse(record["slip_eligible"])
-        self.assertIn("pending_direction_adjudication",
-                      record["gate_failures"]["a"])
-        self.assertEqual(record["support_label"], "not_supported")
+        self.assertNotIn("pending_direction_adjudication",
+                         record["gate_failures"]["a"])
+        self.assertNotIn("banned_direction",
+                         record["gate_failures"]["a"])
+        self.assertNotEqual(record["support_label"],
+                            "not_supported")
 
     def test_oracle_no_pick_and_stale_odds_named(self):
         _packet, _order, a, b, bucket = self.packet(

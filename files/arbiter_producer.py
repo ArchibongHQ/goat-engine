@@ -1464,20 +1464,6 @@ def apply_to_verdicts(result, rows, now=None):
                 new["booking_identity_fault"])
             if isinstance(new.get("arbiter"), dict):
                 new["arbiter"]["slip_eligible"] = False
-        if arbiter_card.is_pending_direction_leg({
-                "market_name": new.get("market"),
-                "specifier": new.get("specifier"),
-                "outcome": new.get("outcome")}):
-            # Both Halves Under outcome No is excluded pending
-            # owner adjudication. It may stand as the recorded
-            # final when it is the only exact pick, but it must
-            # not enter slips or booking as lawful support.
-            eligible = False
-            new["slip_eligible"] = False
-            new["slip_ineligible_reason"] = (
-                "pending_direction_adjudication")
-            if isinstance(new.get("arbiter"), dict):
-                new["arbiter"]["slip_eligible"] = False
         kickoff = _kickoff(new)
         # The trace names clean pool consideration, which is
         # a narrower fence than the C-plus eligibility stamp.
