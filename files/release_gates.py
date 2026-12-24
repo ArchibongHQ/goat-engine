@@ -46,6 +46,8 @@ import math
 import os
 from datetime import datetime, timedelta, timezone
 
+import funnel_census  # conversion-health alarm, 24 Dec 2026
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.join(_HERE, "gate_config.json")
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket", "lottery"})
@@ -811,7 +813,8 @@ def release_gate(board, cfg=None):
     checks = {name: [] for name in (
         "board_content", "board_completeness", "reconciliation",
         "cutoff", "freshness", "audit_completeness",
-        "zero_threshold_violating_slip_legs", "arbiter_promotion")}
+        "zero_threshold_violating_slip_legs", "arbiter_promotion",
+        "funnel_census")}
     # Arbiter promotion (23 Dec 2026): finals lived in sidecars
     # while slips, report and booking read the pre-Arbiter board,
     # and the automatic pipeline body never ran the producer at
@@ -1083,6 +1086,16 @@ def release_gate(board, cfg=None):
             checks["audit_completeness"].append(
                 "%s: UNVERIFIABLE selection on board, "
                 "watchlist only" % label)
+    # Funnel census (24 Dec 2026): release passed every check
+    # while 3 odds, corners and xG emptied for defect reasons,
+    # because no gate measured conversion health. Alarms here
+    # are defects. A data-gap ship-with-fail reason recorded
+    # on the checklist never waives them, so this check reads
+    # no waiver field from the board.
+    census = funnel_census.build_funnel_census(board)
+    for entry in census["alarms"]:
+        checks["funnel_census"].append(
+            entry["code"] + ": " + entry["message"])
     result_checks = {name: {"passed": not failures,
                             "failures": failures}
                      for name, failures in checks.items()}
@@ -1112,6 +1125,9 @@ def release_gate(board, cfg=None):
                 "threshold_violations": result_checks[
                     "zero_threshold_violating_slip_legs"]["passed"]},
             "diagnostics": {
+                "funnel_census": census,
+                "funnel_report": funnel_census.format_funnel_census(
+                    census),
                 "quarantined": quarantined,
                 "bind_drift_flags": drift_flags,
                 "exclusions": [f for c in result_checks.values()

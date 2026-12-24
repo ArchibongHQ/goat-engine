@@ -708,8 +708,14 @@ def final_gate(out_items, final, closeout=False,
     # blocks --final unless a ship-with-fail reason is recorded.
     blocking_fails = [i for i in nonblocking_fails
                       if i != "rep-fixtures"]
-    if final and blocking_fails and not (
-            ship_with_fail_reason or "").strip():
+    # Funnel alarms are defects, not data gaps (24 Dec 2026).
+    # A ship-with-fail reason written for missing data must
+    # never waive a defect-empty category or a collapsed
+    # funnel, whatever blocking flag the item carries.
+    funnel_fails = [i for i in nonblocking_fails
+                    if i.startswith("funnel")]
+    if final and (funnel_fails or (blocking_fails and not (
+            ship_with_fail_reason or "").strip())):
         return True, nonblocking_fails
     return False, nonblocking_fails
 
