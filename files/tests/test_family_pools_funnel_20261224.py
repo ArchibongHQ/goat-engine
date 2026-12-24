@@ -253,3 +253,15 @@ def test_funnel_census_alarms_on_today_shape():
     assert census["per_category"]["clean_sheet"][
         "positive_priced_family_legs"] > 0
     assert census["withholds"] is False
+
+
+import unittest as _unittest
+class _PlainFunctionTests(_unittest.TestCase):
+    pass
+def _register_plain_tests():
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            setattr(_PlainFunctionTests, name,
+                    lambda self, f=fn: f())
+_register_plain_tests()
+del _register_plain_tests
