@@ -1164,7 +1164,14 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
 #   that leg. Clean-sheet leg: audit SUPPORTED, and an alternative
 #   (non-board) leg only with board_pick/slip_leg/alt_reason
 #   printed, else short.
-# Clean means every category except lottery_ticket. The carried
+# Clean means every category except lottery_ticket. Tier 1
+# exception (24 Dec 2026): on the two rollover categories
+# (three_odds, three_odds_enhanced) M1 and story-weak labels
+# penalty-rank inside the Tier 1 pool and print in the notes;
+# they do not fence. The Tier 1 spec makes story agreement a
+# tie-break, not a gate, and the rollover guard Peter approved
+# fences only NOT_SUPPORTED, thin data and padded filler. Every
+# other clean category keeps the fence above. The carried
 # Overnight record is already booked and is fenced by label only
 # in the final fence (it cannot be unbooked).
 LOTTERY_CATEGORY = "lottery_ticket"
@@ -1296,6 +1303,23 @@ def speculative_labels(v, cfg=None):
     return out
 
 
+def tier1_labels(v):
+    """Labels that penalty-rank a leg inside the Tier 1 pool.
+
+    M1 and story-weak disagreement (speculative_labels) plus a
+    weakly supported or unverifiable audit. NOT_SUPPORTED is not
+    a label here: it fences the Tier 1 pool outright, with thin
+    data and padded filler, under the rollover guard. Each label
+    carries the house 25 point ranking penalty."""
+    out = list(speculative_labels(v))
+    audit = audit_verdict(v)
+    if audit == "WEAKLY_SUPPORTED":
+        out.append("audit_weakly_supported")
+    elif audit == "UNVERIFIABLE":
+        out.append("audit_unverifiable")
+    return out
+
+
 def lottery_speculative_labels(v, cfg=None):
     """Printed labels on the Lottery coverage ticket.
 
@@ -1369,9 +1393,17 @@ def slip_admission(leg, cfg, category, verdict=None):
     if (v.get("thin_data") or leg.get("thin_data")) and not (
             final and category != LOTTERY_CATEGORY):
         reasons.append("thin_data")
-    if category != LOTTERY_CATEGORY and not final:
+    if category != LOTTERY_CATEGORY and not final \
+            and category not in ROLLOVER_GUARD_CATEGORIES:
         # Ranking labels on an Arbiter final rank it behind
         # cleaner legs. They do not fence clean categories.
+        # Tier 1 rollover categories are the same by the 24 Dec
+        # 2026 narrowing: M1 and story-weak labels penalty-rank
+        # inside the Tier 1 pool and print in the notes. The
+        # fences that stay on Tier 1 are NOT_SUPPORTED above,
+        # thin data above, and the rollover band and Over 1.5
+        # definition in the final fence. Other clean categories
+        # keep the speculative fence.
         reasons.extend(speculative_labels(v, cfg))
     if is_corners_leg(leg) and category != LOTTERY_CATEGORY:
         if audit_verdict(v) != "SUPPORTED":
@@ -4442,6 +4474,15 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "xg_source": r.get("xg_source"),
             "market_band": r.get("market_band"),
             "over25_odds": r.get("over25_odds"),
+            "over25_odds_source": r.get("over25_odds_source"),
+            "attack_home": r.get("attack_home"),
+            "attack_home_source": r.get("attack_home_source"),
+            "attack_away": r.get("attack_away"),
+            "attack_away_source": r.get("attack_away_source"),
+            "defence_home_source": r.get("defence_home_source"),
+            "defence_away_source": r.get("defence_away_source"),
+            "tier1_labels": list(r.get("tier1_labels") or []),
+            "tier1_penalty_pts": r.get("tier1_penalty_pts") or 0.0,
             "disagree": r.get("disagree"),
             "disagree_pts": r.get("disagree_pts"),
             "shape_pass": r.get("shape_pass"),
@@ -4457,6 +4498,15 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         "xg_band": r.get("xg_band"),
         "market_band": r.get("market_band"),
         "over25_odds": r.get("over25_odds"),
+        "over25_odds_source": r.get("over25_odds_source"),
+        "attack_home": r.get("attack_home"),
+        "attack_home_source": r.get("attack_home_source"),
+        "attack_away": r.get("attack_away"),
+        "attack_away_source": r.get("attack_away_source"),
+        "defence_home_source": r.get("defence_home_source"),
+        "defence_away_source": r.get("defence_away_source"),
+        "tier1_labels": list(r.get("tier1_labels") or []),
+        "tier1_penalty_pts": r.get("tier1_penalty_pts") or 0.0,
         "disagree": r.get("disagree"),
         "shape_pass": r.get("shape_pass"),
         "league_status": r.get("league_status"),
@@ -4618,11 +4668,17 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
         return False, "early_pass"
     band_cap = build.get("band_cap", 2.10)
     admit_c = build.get("admit_band_c", True)
+    if r.get("over25_odds") is None:
+        # No Over 2.5 price in the odds packet and none in the
+        # labelled reason-text fallback. That is unpriced, never
+        # above cap: before 24 Dec 2026 a missing prose price
+        # defaulted to band C and excluded lawful legs whose real
+        # packet prices sat inside the cap.
+        return False, "over25_unpriced"
     if r["market_band"] == "C":
         if not admit_c:
             return False, "market_band_C"
-        o25 = r.get("over25_odds")
-        if o25 is None or o25 > band_cap:
+        if r["over25_odds"] > band_cap:
             return False, "band_C_above_2.10"
     if r["xg_band"] == "reject":
         return False, "xg_reject"
@@ -4656,7 +4712,8 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
 
 
 def _tier1_rank_pool(pool):
-    """Rank a gate-passing pool: c_hat-first via tier1_ratings.rank_pool,
+    """Rank a gate-passing pool: label penalty tier first, then
+    c_hat-first via tier1_ratings.rank_pool inside the tier,
     with the dead-rubber demotion partition (demoted legs — dead
     rubbers without confirmed line-ups — below all other legs,
     preserving rank_pool order within each group). No-op when no leg
@@ -4664,10 +4721,17 @@ def _tier1_rank_pool(pool):
     re-filter an already-rated board (variants, tests)."""
     ranked = _TIER1_RATINGS.rank_pool(
         [r for r in pool if r.get("c_hat") is not None])
-    if any(r.get("dead_rubber_demoted") for r in ranked):
-        ranked = ([r for r in ranked
-                   if not r.get("dead_rubber_demoted")]
-                  + [r for r in ranked if r.get("dead_rubber_demoted")])
+    # Labels penalty-rank inside the pool (24 Dec 2026): clean
+    # legs first, then labelled legs by penalty points, keeping
+    # rank_pool order inside each tier. Dead-rubber demotion
+    # stays last overall, as before. The optimizer still searches
+    # the whole pool by joint chance, so a labelled leg can
+    # complete the band when no clean combination reaches it;
+    # it never outranks a clean leg for a pool place.
+    ranked = sorted(
+        ranked,
+        key=lambda r: (bool(r.get("dead_rubber_demoted")),
+                       r.get("tier1_penalty_pts") or 0.0))
     return ranked
 
 
@@ -4772,11 +4836,18 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             reasons["gate_false_slip_ineligible"] = reasons.get(
                 "gate_false_slip_ineligible", 0) + 1
             continue
-        if build.get("rollover_guard") and (
-                audit_verdict(v) == "NOT_SUPPORTED"
-                or speculative_labels(v)):
-            # Rollover guard: an audit-blocked or story-weak leg
-            # never enters the pool to pad the slip to 3.00.
+        if build.get("rollover_guard") and \
+                audit_verdict(v) == "NOT_SUPPORTED":
+            # Rollover guard, narrowed 24 Dec 2026 to what Peter
+            # approved on 20 Dec: NOT_SUPPORTED blocked, thin
+            # blocked (the thin gate below), no padded filler
+            # (band and Over 1.5 definition in the final fence).
+            # Story-weak disagreement, M1 and a weakly supported
+            # or unverifiable audit are labels: they penalty-rank
+            # inside the pool and print in the notes, they do not
+            # fence. The old fence kept 21 to 23 fixtures out on
+            # 24 Dec and emptied 3 odds although lawful legs
+            # existed inside the 2.10 cap.
             reasons["audit_blocked"] = reasons.get(
                 "audit_blocked", 0) + 1
             continue
@@ -4793,6 +4864,8 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
         r = _TIER1_RATINGS.rate_fixture(
             ev, nv, enrichment.get(eid), league_table)
         r["kickoff_wat"] = nv.get("kickoff_wat")
+        r["tier1_labels"] = tier1_labels(v)
+        r["tier1_penalty_pts"] = 25.0 * len(r["tier1_labels"])
         r["thin_data"] = bool(nv.get("thin_data"))
         r["early_pass_done"] = bool(nv.get("early_pass_done"))
         if was_list:
@@ -4803,9 +4876,13 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             reason = ((nv.get("evaluated_families") or {}).get("totals")
                       or {}).get("reason") or ""
             m = _OVER25_SIMPLE_RE.search(reason)
-            if m:
+            if m and r.get("over25_odds") is None:
+                # Packet price wins when present (24 Dec 2026);
+                # the 1 Dec reason price is a labelled fallback
+                # for an unpriced packet only.
                 o25 = float(m.group(1))
                 r["over25_odds"] = o25
+                r["over25_odds_source"] = "reason_over25_1dec"
                 r["market_band"] = ("A" if o25 < 1.50 else
                                     "B" if o25 < 1.70 else "C")
                 r["band_source"] = "reason_over25_1dec"
@@ -4838,6 +4915,30 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
         n_dem = sum(1 for r in ranked if r.get("dead_rubber_demoted"))
         notes.append("dead-rubber demotion: %d leg(s) without confirmed "
                      "line-ups ranked below all other legs" % n_dem)
+    labelled = [r for r in ranked if r.get("tier1_labels")]
+    if labelled:
+        notes.append(
+            "Tier 1 labels rank, never fence: %d pool leg(s) carry "
+            "labels and are penalty-ranked inside the pool (%s); "
+            "NOT_SUPPORTED, thin data and padded filler still "
+            "block" % (
+                len(labelled),
+                "; ".join("%s %s penalty %.0f" % (
+                    r.get("eventId"),
+                    "+".join(r["tier1_labels"]),
+                    r.get("tier1_penalty_pts") or 0.0)
+                    for r in labelled)))
+    if rated and all(r.get("xg_source") == "league_prior"
+                     for r in rated):
+        notes.append(
+            "Tier 1 combined expected goals was the league prior "
+            "for every rated fixture (%d fixture(s), prior %.2f); "
+            "no team expected-goals or goals total was measured, "
+            "so that number is a prior, not a measurement. "
+            "Attack and defence ratings still read enrichment "
+            "goals scored and conceded per match where present, "
+            "with the source stamped per leg" % (
+                len(rated), rated[0].get("combined_xg") or 0.0))
     if reasons:
         notes.append("three_odds calibrated-pool exclusions: " + ", ".join(
             f"{k}={n}" for k, n in sorted(reasons.items())))
