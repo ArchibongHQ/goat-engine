@@ -479,12 +479,25 @@ def category_rank_key(cat, leg, verdict=None, phase4=None):
         # goal_verifier labels likewise inflated the leg penalty
         # tier past the builder's own leg penalty and FAILed
         # thousand/match/halves/corners rank order the same day.
+        # Story and audit fields are selection-specific too: on
+        # 24 Dec 2026 the final selection's story_disagrees joined
+        # a family leg's own weak parity audit, added a story-weak
+        # penalty the builder never applied, and FAILed correctly
+        # ordered Goal Rush and Halves 10 slips.
         for _k in ("score_breakdown", "ranking_edge", "implied_prob",
                    "p_push", "p_push_pct", "p_draw", "gate_labels",
                    "p_fair_live", "p_win_pct", "p_lose_pct",
                    "ev_value", "value_edge", "c_hat", "lb_ev",
                    "goal_verifier", "ranking_penalty_pts",
-                   "combined_score_labelled", "story_conviction"):
+                   "combined_score_labelled", "story_conviction",
+                   "story_disagrees", "story_exact_match",
+                   "story_aligned_fallthrough", "story_data_100",
+                   "story_pick", "engine_selfcheck",
+                   "evidence_verdict",
+                   "evidence_audit_accepted_verdict",
+                   "evidence_audit_stale", "flag_for_review",
+                   "flag_reasons", "speculative",
+                   "speculative_labels"):
             x.pop(_k, None)
     for k, v in leg.items():
         if v is not None:
