@@ -140,6 +140,11 @@ STAGE_FILES = (
     "no_shadow_ledger.json",
     "accel_shadow.py",
     "accel_budget.py",
+    # 24 Dec 2026: AI Mode backfill scheduler. Gap scan right after
+    # acquisition, parallel shards while enrichment runs, no query cap,
+    # late merge before Arbiter and slips. Unstaged, the run folder
+    # cannot schedule backfill and gaps wait for nobody.
+    "aimode_backfill_schedule.py",
     "corners_coverage_shadow.py",
     "corners_pressure_shadow.py",
     "early_story_shadow.py",
