@@ -336,17 +336,26 @@ class CanonicalExecutingTree(unittest.TestCase):
                     == "STAGE_FILES"):
                 staged = {elt.value for elt in node.value.elts}
         cron_named = set()
+        # Board, withheld watcher, health, scoring and Feeling
+        # Lucky bodies all execute files the manifest must carry.
+        # The banned batch builders are never imported and never
+        # staged as ordinary modules, so they stay out by name.
+        banned = {"analyse_batch4.py", "analyze_batch6.py"}
         for pattern in ("daily-oracle-pipeline*",
                         "daily-oracle-early-pass*",
                         "daily-oracle-prep*",
-                        "daily-oracle-midday-refresh*"):
+                        "daily-oracle-midday-refresh*",
+                        "daily-oracle-morning-scoring*",
+                        "goat-withheld-watcher-*",
+                        "goat-pipeline-health-check*",
+                        "goat-feeling-lucky__daily*"):
             for path in glob.glob(os.path.join(
                     REPO, "crons", "daily", pattern)):
                 with open(path, encoding="utf-8") as fh:
                     cron_named.update(
                         name for name in re.findall(
                             r"([A-Za-z0-9_]+\.py)", fh.read())
-                        if name in top)
+                        if name in top and name not in banned)
         entry = {name for name in
                  set(listed) | staged | cron_named | set(self.ANALYSIS)
                  if name in top}
@@ -370,7 +379,10 @@ class CanonicalExecutingTree(unittest.TestCase):
                         and re.fullmatch(r"[A-Za-z0-9_./-]+\.py",
                                          node.value)):
                     found.add(os.path.basename(node.value)[:-3])
-            return {by_module[mod] for mod in found if mod in by_module}
+            return {by_module[mod] for mod in found
+                    if mod in by_module
+                    and by_module[mod] not in
+                    ("analyse_batch4.py", "analyze_batch6.py")}
 
         executed = set(entry)
         queue = list(entry)

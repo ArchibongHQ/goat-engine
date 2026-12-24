@@ -6,16 +6,25 @@ copies drift when a merged cron wording change is never applied.
 This syncs BODY only: the live frontmatter (device, locale,
 delivery routing) is preserved byte for byte, and a body is only
 written when name and schedule already match on both sides.
-Repo-only bodies are refused (restoring them needs a fresh
-decision, see crons/RECONCILIATION.md), as are schedule mismatches
-and unparseable frontmatter. Dry-run by default; --apply writes
-atomically and prints body hashes before and after.
+Repo-only and saved-only bodies are refused (restoring or
+retiring either side needs a fresh decision, see
+crons/RECONCILIATION.md), as are name, id and schedule mismatches
+and unparseable frontmatter. The main pipeline body must carry
+every required step in order (batch split, merge, Arbiter
+producer, validation gate, suite gate, booking, Telegram and
+WhatsApp delivery, Feeling Lucky guard); a repo body that drops
+a step the saved body carries is refused, never synced over it.
+Dry-run by default; --apply writes atomically, then re-reads the
+saved file and proves frontmatter, enabled state, schedule and
+body hash read back exactly before reporting success.
 
 Usage:
     python3 sync_saved_crons.py [--repo-crons DIR] [--saved-crons DIR]
                                 [--apply] [--json]
-Exit 0 when every repo body is in sync or was synced, 2 when a
-refusal or a pending update remains (dry-run), 1 on error.
+Exit 0 when every body is in sync or was synced and read back,
+2 when a refusal or a pending update remains (dry-run), 1 on
+error. Repo-only and saved-only refusals count: drift on either
+side is never a clean exit.
 """
 import argparse
 import hashlib
@@ -69,22 +78,84 @@ def _schedule_key(frontmatter):
 def _sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
+# Required steps for the main daily pipeline body. Each step needs
+# every marker; order is checked on the step headings where the
+# body has them, because summary prose mentions later steps early.
+MAIN_PIPELINE_PREFIX = "daily-oracle-pipeline__"
+REQUIRED_MAIN_STEPS = (
+    ("batch_split", ("BATCH SPLIT STEP", "main_split_batches.py")),
+    ("merge_main", ("merge_main.py",)),
+    ("arbiter_producer",
+     ("ARBITER PRODUCER STEP", "arbiter_producer.py")),
+    ("validation_gate", ("VALIDATION GATE", "validate_board.py")),
+    ("suite_gate", ("suite_gate.py", "--suite-gate")),
+    ("booking", ("book_slips_api.py", "--book")),
+    ("telegram_delivery", ("Telegram",)),
+    ("whatsapp_delivery", ("WhatsApp",)),
+    ("feeling_lucky_guard", ("Feeling Lucky", "WhatsApp-only")),
+)
+REQUIRED_STEP_ORDER = ("BATCH SPLIT STEP", "ARBITER PRODUCER STEP",
+                       "VALIDATION GATE")
+
+
+def missing_required_steps(name, body):
+    """Required main-pipeline steps absent from body, by step name."""
+    if not name.startswith(MAIN_PIPELINE_PREFIX) or body is None:
+        return []
+    return [step for step, markers in REQUIRED_MAIN_STEPS
+            if any(marker not in body for marker in markers)]
+
+
+def required_step_order_errors(name, body):
+    if not name.startswith(MAIN_PIPELINE_PREFIX) or body is None:
+        return []
+    positions = [(marker, body.find(marker))
+                 for marker in REQUIRED_STEP_ORDER]
+    errors = []
+    for (earlier, pos_a), (later, pos_b) in zip(positions,
+                                                positions[1:]):
+        if pos_a >= 0 and pos_b >= 0 and pos_a > pos_b:
+            errors.append("%s after %s" % (earlier, later))
+    return errors
+
+
+def _identity_mismatch(repo_fm, saved_fm):
+    for field in ("name", "id"):
+        repo_val, saved_val = _field(repo_fm, field), _field(
+            saved_fm, field)
+        if repo_val and saved_val and repo_val != saved_val:
+            return field
+    return None
+
 
 def plan_sync(repo_crons, saved_crons):
     plan = []
+    seen_saved = set()
     for section in SECTIONS:
         repo_dir = os.path.join(repo_crons, section)
-        if not os.path.isdir(repo_dir):
-            continue
-        for name in sorted(os.listdir(repo_dir)):
-            if not name.endswith(".md"):
-                continue
+        saved_dir = os.path.join(saved_crons, section)
+        repo_names = (sorted(n for n in os.listdir(repo_dir)
+                             if n.endswith(".md"))
+                      if os.path.isdir(repo_dir) else [])
+        saved_names = (sorted(n for n in os.listdir(saved_dir)
+                              if n.endswith(".md"))
+                       if os.path.isdir(saved_dir) else [])
+        for name in repo_names:
             repo_path = os.path.join(repo_dir, name)
-            saved_path = os.path.join(saved_crons, section, name)
+            saved_path = os.path.join(saved_dir, name)
+            seen_saved.add((section, name))
             row = {"section": section, "name": name,
                    "repo_path": repo_path, "saved_path": saved_path}
             with open(repo_path, encoding="utf-8") as fh:
                 repo_fm, repo_body = _split(fh.read())
+            if repo_body is not None:
+                row["repo_body_sha256"] = _sha(repo_body)
+                row["repo_enabled"] = _field(repo_fm, "enabled")
+                row["repo_schedule"] = _schedule_key(repo_fm)
+                row["missing_required_steps"] = missing_required_steps(
+                    name, repo_body)
+                row["required_step_order_errors"] = \
+                    required_step_order_errors(name, repo_body)
             if repo_body is None:
                 row["action"] = "refuse-unparseable-repo"
             elif not os.path.isfile(saved_path):
@@ -92,28 +163,65 @@ def plan_sync(repo_crons, saved_crons):
             else:
                 with open(saved_path, encoding="utf-8") as fh:
                     saved_fm, saved_body = _split(fh.read())
+                if saved_body is not None:
+                    row["saved_body_sha256"] = _sha(saved_body)
+                    row["saved_enabled"] = _field(saved_fm, "enabled")
+                    row["saved_schedule"] = _schedule_key(saved_fm)
+                    row["saved_missing_required_steps"] = \
+                        missing_required_steps(name, saved_body)
                 if saved_body is None:
                     row["action"] = "refuse-unparseable-saved"
-                elif _field(repo_fm, "name") != _field(saved_fm, "name") \
-                        and _field(repo_fm, "id") != _field(
-                            saved_fm, "id"):
+                elif _identity_mismatch(repo_fm, saved_fm):
                     row["action"] = "refuse-name-mismatch"
+                    row["mismatch_field"] = _identity_mismatch(
+                        repo_fm, saved_fm)
                 elif _schedule_key(repo_fm) != _schedule_key(saved_fm):
                     row["action"] = "refuse-schedule-mismatch"
+                elif row["missing_required_steps"] or row[
+                        "required_step_order_errors"]:
+                    # A repo body missing a required step never
+                    # syncs over the saved body, even when the
+                    # saved body is missing it too: the repo is
+                    # the reviewed source and must be fixed first.
+                    row["action"] = "refuse-required-step-regression"
                 elif repo_body == saved_body:
                     row["action"] = "in-sync"
                 else:
                     row["action"] = "update"
                     row["new_text"] = saved_fm + repo_body
-                if saved_body is not None:
-                    row["saved_body_sha256"] = _sha(saved_body)
-            if repo_body is not None:
-                row["repo_body_sha256"] = _sha(repo_body)
+                    row["_saved_frontmatter"] = saved_fm
+                    row["_repo_body"] = repo_body
+            plan.append(row)
+        for name in saved_names:
+            if (section, name) in seen_saved:
+                continue
+            saved_path = os.path.join(saved_dir, name)
+            row = {"section": section, "name": name,
+                   "repo_path": os.path.join(repo_dir, name),
+                   "saved_path": saved_path,
+                   "action": "refuse-saved-only"}
+            try:
+                with open(saved_path, encoding="utf-8") as fh:
+                    saved_fm, saved_body = _split(fh.read())
+            except OSError:
+                saved_fm, saved_body = None, None
+            if saved_body is not None:
+                row["saved_body_sha256"] = _sha(saved_body)
+                row["saved_enabled"] = _field(saved_fm, "enabled")
+                row["saved_schedule"] = _schedule_key(saved_fm)
             plan.append(row)
     return plan
 
 
 def apply_sync(plan):
+    """Write updates, then read each saved file back and prove it.
+
+    Readback proof per row: saved frontmatter byte-identical to
+    the pre-apply saved frontmatter (enabled state, schedule and
+    delivery routing preserved), body hash equal to the repo body
+    hash, and required steps still present. A failed readback
+    raises instead of reporting a sync that did not land.
+    """
     applied = []
     for row in plan:
         if row["action"] != "update":
@@ -122,6 +230,35 @@ def apply_sync(plan):
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(row["new_text"])
         os.replace(tmp, row["saved_path"])
+        with open(row["saved_path"], encoding="utf-8") as fh:
+            readback_fm, readback_body = _split(fh.read())
+        row["readback_frontmatter_preserved"] = (
+            readback_fm == row.get("_saved_frontmatter"))
+        row["readback_body_sha256"] = (
+            _sha(readback_body) if readback_body is not None else None)
+        row["readback_enabled"] = _field(readback_fm, "enabled")
+        row["readback_schedule"] = _schedule_key(readback_fm)
+        row["readback_missing_required_steps"] = \
+            missing_required_steps(row["name"], readback_body)
+        if not row["readback_frontmatter_preserved"] \
+                or row["readback_body_sha256"] != row.get(
+                    "repo_body_sha256") \
+                or row["readback_enabled"] != row.get("saved_enabled") \
+                or row["readback_schedule"] != row.get(
+                    "saved_schedule") \
+                or row["readback_missing_required_steps"]:
+            raise RuntimeError(
+                "saved cron readback failed for %s/%s: frontmatter "
+                "preserved=%s body hash match=%s enabled %s->%s "
+                "schedule match=%s missing steps=%s"
+                % (row["section"], row["name"],
+                   row["readback_frontmatter_preserved"],
+                   row["readback_body_sha256"] == row.get(
+                       "repo_body_sha256"),
+                   row.get("saved_enabled"), row["readback_enabled"],
+                   row["readback_schedule"] == row.get(
+                       "saved_schedule"),
+                   row["readback_missing_required_steps"]))
         applied.append(row["name"])
     return applied
 
@@ -136,7 +273,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     plan = plan_sync(args.repo_crons, args.saved_crons)
     applied = apply_sync(plan) if args.apply else []
-    public = [{k: v for k, v in row.items() if k != "new_text"}
+    public = [{k: v for k, v in row.items()
+               if k != "new_text" and not k.startswith("_")}
               for row in plan]
     if args.json:
         print(json.dumps({"applied": applied, "plan": public},
@@ -150,8 +288,7 @@ def main(argv=None):
                                else "none"))
     pending = [r for r in plan if r["action"] == "update"
                and r["name"] not in applied]
-    refused = [r for r in plan if r["action"].startswith("refuse-")
-               and r["action"] != "refuse-repo-only"]
+    refused = [r for r in plan if r["action"].startswith("refuse-")]
     return 2 if pending or refused else 0
 
 

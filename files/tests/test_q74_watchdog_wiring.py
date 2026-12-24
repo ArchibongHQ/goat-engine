@@ -3,6 +3,7 @@
 Semantic board check by 06:30 WAT writes a timestamped record in
 watchdog_alerts/ on OK and alert alike. Synthetic fixtures only.
 """
+import hashlib
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pipeline_watchdog as wd
+import suite_gate
 
 WAT = timezone(timedelta(hours=1))
 NOW = datetime(2026, 12, 19, 6, 25, tzinfo=WAT)
@@ -30,8 +32,33 @@ def healthy(run):
                   "Bold 10": "GHI789"},
         "slips": []})
     write(run, "checklist.json", {
-        "final_gate": {"blocked": False},
+        "generated_at_utc": "2026-12-19T04:45:00+00:00",
+        "final_gate": {"final": True, "blocked": False},
+        "items": [],
         "board_fingerprint": {"verdicts": {"sha256": "abc"}}})
+    files_dir = os.path.abspath(os.path.join(
+        os.path.dirname(__file__), ".."))
+    log_text = "Ran 10 tests in 1s\nOK (skipped=35)\n"
+    with open(os.path.join(run, "main_suite.log"), "w") as f:
+        f.write(log_text)
+    stamp = datetime(2026, 12, 19, 5, 0,
+                     tzinfo=timezone.utc).timestamp()
+    os.utime(os.path.join(run, "main_suite.log"), (stamp, stamp))
+    rec = {"status": "PASS", "exit_code": 0,
+           "run_date": "2026-12-19", "suite_dir": files_dir,
+           "log": "main_suite.log",
+           "ran_line": "Ran 10 tests in 1s",
+           "result_line": "OK (skipped=35)",
+           "recorded_at_utc": "2026-12-19T05:00:00+00:00",
+           "suite_log_sha256": hashlib.sha256(
+               log_text.encode()).hexdigest()}
+    # Exact-head provenance is prepared on its own branch.
+    # Use it when present so this fixture stays valid after
+    # that merge, and keep the older record shape valid here.
+    provenance = getattr(suite_gate, "suite_provenance", None)
+    if provenance is not None:
+        rec.update(provenance(files_dir))
+    write(run, "suite_result.json", rec)
     write(run, "bundle_ledger.jsonl", None) if False else None
     with open(os.path.join(run, "bundle_ledger.jsonl"), "w") as f:
         f.write(json.dumps({"kind": "bundle_commitment",
@@ -102,13 +129,35 @@ class SemanticWatchdogTest(unittest.TestCase):
 class SemanticSummaryArtifactTest(unittest.TestCase):
     def _ledger(self, run):
         path = os.path.join(run, "delivery_ledger.json")
-        write(run, "delivery_ledger.json", {"entries": {
-            "k1": {"run_date": "2026-12-19", "status": "SENT",
-                   "chat_id": "secret-chat", "message_id": "111"},
-            "k2": {"run_date": "2026-12-19", "status": "SENT",
-                   "chat_id": "secret-chat", "message_id": "112"},
-            "k3": {"run_date": "2026-12-18", "status": "FAILED_TERMINAL",
-                   "chat_id": "secret-chat", "message_id": "113"}}})
+        entries = {}
+        sent_at = "2026-12-19T05:05:00+00:00"
+        families = {
+            "secret-chat": ("codes_text", "report.html",
+                            "all_fixtures.html"),
+            "whatsapp:secret-chat": ("whatsapp_board",
+                                     "all_fixtures.html",
+                                     "feeling_lucky"),
+            "main:secret-chat": ("codes_text", "report.html",
+                                 "all_fixtures.html"),
+        }
+        n = 0
+        for chat_id, artifacts in families.items():
+            for artifact in artifacts:
+                n += 1
+                entries["k%d" % n] = {
+                    "run_date": "2026-12-19", "status": "SENT",
+                    "artifact": artifact, "chat_id": chat_id,
+                    "message_id": "msg-%d" % n,
+                    "evidence": "[presentation_id: pres-1]",
+                    "updated_at_utc": sent_at}
+        entries["old"] = {"run_date": "2026-12-18",
+                          "status": "FAILED_TERMINAL",
+                          "artifact": "codes_text",
+                          "chat_id": "secret-chat",
+                          "message_id": "old-msg",
+                          "updated_at_utc": sent_at}
+        write(run, "delivery_ledger.json",
+              {"version": 1, "entries": entries})
         return path
 
     def test_summary_every_run_no_alert_artifact_when_ok(self):
@@ -128,13 +177,13 @@ class SemanticSummaryArtifactTest(unittest.TestCase):
                               if a.startswith("alert_")], alerts)
             state = record["semantic_state"]
             self.assertEqual(state["board"], "shipped")
-            self.assertEqual(state["ledger"]["entries_today"], 2)
-            self.assertEqual(state["ledger"]["by_status"], {"SENT": 2})
+            self.assertEqual(state["ledger"]["entries_today"], 9)
+            self.assertEqual(state["ledger"]["by_status"], {"SENT": 9})
             self.assertEqual(state["health"]["result"], "pass")
             with open(record["summary_path"]) as f:
                 body = f.read()
             self.assertNotIn("secret-chat", body)
-            self.assertNotIn("111", body)
+            self.assertNotIn("msg-1", body)
 
     def test_health_failure_reason_and_alert_artifact(self):
         with tempfile.TemporaryDirectory() as run:
