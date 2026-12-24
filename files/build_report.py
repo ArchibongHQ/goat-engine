@@ -3740,8 +3740,14 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
     pricing coverage table, and selection family distribution.
     Every block fail-open with a plain unavailable line."""
     parts = ["<h2 id='board-honesty'>Board honesty, eligibility and coverage</h2>"]
-    parts.append("<p>%s</p>" % esc(
-        evidence_direction_monitor_line(verdicts)))
+    # The full monitor line is audit detail. Visible prose
+    # stays short and the complete line sits in a closed
+    # details element, so the rendered board never carries
+    # one scattered internal text block.
+    parts.append(
+        "<details><summary>Evidence and direction monitor"
+        "</summary><p>%s</p></details>" % esc(
+            evidence_direction_monitor_line(verdicts)))
     if data_honesty is not None:
         _r = data_honesty.board_rates(verdicts)
         parts.append(
@@ -3824,11 +3830,17 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
                 })
             table = market_coverage.render_coverage_table(
                 market_coverage.board_coverage(fixtures))
-            parts.append("<h3>Market pricing coverage</h3><pre>"
-                         + esc(table) + "</pre>")
-            parts.append("<h3>Corners coverage</h3><pre>" + esc(
-                market_coverage.corners_coverage_table(
-                    fixtures)) + "</pre>")
+            parts.append(
+                "<h3>Market pricing coverage</h3>"
+                "<details><summary>Full market pricing coverage "
+                "table</summary><pre>" + esc(table)
+                + "</pre></details>")
+            parts.append(
+                "<h3>Corners coverage</h3>"
+                "<details><summary>Full corners coverage table"
+                "</summary><pre>" + esc(
+                    market_coverage.corners_coverage_table(
+                        fixtures)) + "</pre></details>")
         except Exception as exc:
             parts.append(f"<p class='note'>Market coverage unavailable: "
                          f"{esc(str(exc))}</p>")
@@ -3859,8 +3871,10 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
             if problems:
                 text += "\nCandidate log validation FAIL: " + \
                     "; ".join(problems)
-            parts.append("<h3>Edge distribution (H3)</h3><pre>"
-                         + esc(text) + "</pre>")
+            parts.append(
+                "<h3>Edge distribution (H3)</h3>"
+                "<details><summary>Full edge distribution"
+                "</summary><pre>" + esc(text) + "</pre></details>")
         except Exception as exc:
             parts.append(f"<p class='note'>Candidate log / Edge "
                          f"distribution unavailable: "

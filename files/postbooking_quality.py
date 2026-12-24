@@ -227,7 +227,16 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
     if frozen.get("config_version") == \
             empty_majority_gate.CONFIG_VERSION:
         for category in sorted(by_category):
-            base = re.sub(r"(_part\d+|_\d+)$", "", category)
+            # Strip only a part or basket index suffix. A plain
+            # numeric suffix is part of active category names
+            # such as bold_10, corners_10 and long_100; stripping
+            # it reported every one as unknown on 24 Dec 2026.
+            base = re.sub(r"_part\d+$", "", category)
+            indexed = re.sub(r"_\d+$", "", base)
+            if indexed in empty_majority_gate.ACTIVE_CATEGORIES \
+                    or indexed in \
+                    empty_majority_gate.RETIRED_CATEGORIES:
+                base = indexed
             if base in empty_majority_gate.RETIRED_CATEGORIES:
                 failures.append(
                     "retired category %s appears in the booking "
