@@ -269,8 +269,8 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
     defence_source, quarantined, n, fallbacks[]}} for
     (home, home) and (away, away). Fallback ladder per component:
     football-data xg -> football-data goals -> enrichment
-    goals_conceded (defence only) -> league mean 1.0. Every step down
-    is recorded in fallbacks[].
+    goals_scored (attack) / goals_conceded (defence) -> league
+    mean 1.0. Every step down is recorded in fallbacks[].
     """
     enc = (enrichment or {}).get("enrichment", {}) if isinstance(enrichment, dict) else {}
     fd = event.get("football_data") or {}
@@ -290,7 +290,24 @@ def team_components(event, enrichment, league_mean_total, league_avg_xg):
             tr["goals_for"] if tr else None,
             n, avg_xg, league_mean_total)
         if a_src == "league_mean":
-            fb.append("attack: no xg/goals for %s %s — league mean 1.0" % (side, venue))
+            # Attack fallback, same shape as the defence fallback
+            # below: enrichment goals_scored_per_match (season
+            # overall, NOT venue-split), same assumed-sample
+            # shrinkage. Without it attack sat at exactly 1.0 for
+            # every fixture on football-data-empty days (24 Dec
+            # 2026, all 56 rated fixtures) although enrichment
+            # carried verified goals scored for 44 of 56.
+            gf = _gv(enc, "attacking", side,
+                     "goals_scored_per_match")
+            if gf is not None and league_mean_total:
+                raw = gf / (league_mean_total / 2.0)
+                attack, a_q = shrink_rating(raw, ENRICHMENT_ASSUMED_N)
+                a_src = "goals_scored_enrichment"
+                fb.append("attack: fd missing for %s, enrichment "
+                          "goals_scored_per_match (season, not "
+                          "venue-split; assumed n=3)" % side)
+            else:
+                fb.append("attack: no xg/goals/scored for %s, league mean 1.0" % side)
         defence, d_src, d_q = _rate_component(
             tr["xg_against"] if tr else None,
             tr["goals_against"] if tr else None,
@@ -411,9 +428,29 @@ def rate_fixture(event, verdict, enrichment, league_table):
     p_model_pct = round(p_model * 100.0, 1)
 
     # Market band (P1) + live market-implied P for Over 1.5.
-    market_band = "C"
-    if over25 is not None:
-        market_band = "A" if over25[0] < 1.50 else ("B" if over25[0] < 1.70 else "C")
+    # The Over 2.5 price comes from the odds packet, same strict
+    # ft_over_under lookup as Over 1.5. The totals reason text is
+    # only a labelled fallback when the packet pair is missing:
+    # that prose mentions the Over 2.5 line only when the story
+    # happened to pick it, so reading the price from prose marked
+    # 18 of 56 fixtures unpriced on 24 Dec 2026 and excluded three
+    # lawful legs (packet 1.66, 1.75, 1.98) as above the 2.10 cap.
+    # No packet price and no reason price is unpriced, recorded as
+    # such, never as above cap. market_band is None when unpriced.
+    live25 = ft_over_under(event, "2.5")
+    if live25 is not None:
+        over25_odds = live25[0]
+        over25_odds_source = "odds_packet"
+    elif over25 is not None:
+        over25_odds = over25[0]
+        over25_odds_source = "reason_text_fallback"
+    else:
+        over25_odds = None
+        over25_odds_source = "unpriced"
+    market_band = None
+    if over25_odds is not None:
+        market_band = ("A" if over25_odds < 1.50
+                       else ("B" if over25_odds < 1.70 else "C"))
     live = ft_over_under(event, "1.5")
     p_market_pct = None
     ft_odds = None
@@ -466,6 +503,14 @@ def rate_fixture(event, verdict, enrichment, league_table):
         fallbacks.append("combined-xg: no team xg/goals — league prior %.2f" % league_mean)
     if live is None:
         fallbacks.append("market: no live Over 1.5 pair — reason implied P used")
+    if over25_odds_source == "reason_text_fallback":
+        fallbacks.append("market: no Over 2.5 pair in odds packet "
+                         "reason text price %.2f used, labelled "
+                         "fallback" % over25_odds)
+    elif over25_odds_source == "unpriced":
+        fallbacks.append("market: Over 2.5 unpriced in odds packet "
+                         "and reason text, recorded unpriced, "
+                         "not above cap")
     if lam_book is not None:
         fallbacks.append("cross-check: lam_book %.2f vs independent lam %.2f"
                          % (lam_book, lam_h + lam_a))
@@ -498,7 +543,8 @@ def rate_fixture(event, verdict, enrichment, league_table):
         "p_model_pct": p_model_pct,
         "p_market_pct": p_market_pct,
         "ft_over15_odds": ft_odds,
-        "over25_odds": over25[0] if over25 else None,
+        "over25_odds": over25_odds,
+        "over25_odds_source": over25_odds_source,
         "market_band": market_band,
         "disagree": disagree, "disagree_pts": disagree_pts,
         "band_label": band_label, "band_gap": band_gap,
