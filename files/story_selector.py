@@ -1099,7 +1099,14 @@ def build_features(event, fd_row=None, last5=None, enrichment=None):
     coverage = event.get("statscoverage") or {}
     fd_row = fd_row or {}
     last5 = last5 or {}
-    enrichment = enrichment or {}
+    enrichment = dict(enrichment or {})
+    # Gap-fill shapes land on the event enrichment. Supplied
+    # enrichment wins key by key; gap data fills only absent keys
+    # so corners and halves readers see the backfill.
+    _event_enr = event.get("enrichment") or {}
+    if isinstance(_event_enr, dict):
+        for _k, _v in _event_enr.items():
+            enrichment.setdefault(_k, _v)
 
     feats = {"eventId": event.get("eventId"), "fallbacks": [],
              "thin_data": False, "thin_reasons": []}
@@ -5844,6 +5851,11 @@ def select_fixture(event, fd_row=None, last5=None, enrichment=None,
         if engine_final_pick is not None:
             flag_story_disagreement(result, engine_final_pick)
             stamp_story_flags(result)
+        try:
+            import aimode_gapfill as _gapfill
+            _gapfill.stamp_verdict(result, event)
+        except Exception:
+            pass  # stamp is evidence, never a selection input
         return _stamp_preview_status(result, enrichment)
     except Exception as exc:  # step 9 -- fallback, never kill the run
         verdict["fallback"] = True

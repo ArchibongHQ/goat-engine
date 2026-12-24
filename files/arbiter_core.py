@@ -334,22 +334,48 @@ def _coverage_slots(fixture, leg, family):
                    _present(verdict.get("xg_present")))
     verdict_coverage = verdict.get("coverage") or {}
     _oracle_stats = fixture.get("oracle_stats") or {}
-    _ref_present = max(
-        _present(_oracle_stats.get("referee")),
-        _present((fixture.get("referee") or {}).get("name")),
-        _present((verdict.get("referee") or {}).get("name")))
-    _inj_present = max(
-        _present(_oracle_stats.get("liveInjuries")),
-        _present(fixture.get("injuries")),
-        _present(verdict.get("injuries")))
+    _ref = {}
+    for cand in (_oracle_stats.get("referee"), fixture.get("referee"),
+                 verdict.get("referee")):
+        if isinstance(cand, dict) and cand:
+            _ref = cand; break
+    _ref_name = _ref.get("name") or _ref.get("referee")
+    _ref_avg = _ref.get("cards_per_match", _ref.get("cards_avg"))
+    _ref_n = _ref.get("cards_sample", _ref.get("cards_n"))
+    try:
+        _ref_usable = bool(_ref_name and _ref_avg is not None
+                           and float(_ref_n or 0) >= 10)
+    except (TypeError, ValueError):
+        _ref_usable = False
+    # Identity alone is half evidence. A usable cards average needs
+    # a stated sample of at least ten matches and a named scope.
+    _ref_present = 1.0 if _ref_usable else (0.5 if _ref_name else 0.0)
+    _inj = {}
+    for cand in (_oracle_stats.get("liveInjuries"), fixture.get("injuries"),
+                 verdict.get("injuries")):
+        if isinstance(cand, dict) and cand:
+            _inj = cand; break
+    def _side_usable(block):
+        if not isinstance(block, dict):
+            return False
+        if block.get("status") in ("listed", "found"):
+            return bool(block.get("players"))
+        return bool(block.get("missing_usual_starters"))
+    _inj_sides = [_side_usable(_inj.get(side)) for side in ("home", "away")]
+    # None reported is evidence of no public report. It is never
+    # confirmed zero and never raises context or evidence coverage.
+    _inj_present = sum(_inj_sides) / 2.0
+    # Context denominator is stable: weather, Elo and news, as
+    # before referee and injuries wiring. Referee and injuries are
+    # separate evidence slots so absent data cannot lower context
+    # and none-reported cannot raise it. Replay helper below names
+    # every fixture whose old five-value context would flip.
     context_values = [
         max(_present(statscoverage.get("weather_present")),
             _clamp01(verdict_coverage.get("weather")) or 0.0),
         max(_present(statscoverage.get("elo_present")),
             _clamp01(verdict_coverage.get("elo")) or 0.0),
         _clamp01(verdict_coverage.get("news")) or 0.0,
-        _ref_present,
-        _inj_present,
     ]
     slots = {
         "exact_market": exact,
@@ -360,8 +386,36 @@ def _coverage_slots(fixture, leg, family):
         "family_specific": family_value,
         "expected_goals": xg_value,
         "context": sum(context_values) / len(context_values),
+        "referee_evidence": _ref_present,
+        "injuries_evidence": _inj_present,
     }
     return slots
+
+def arbiter_context_replay(fixtures, leg=None, family="totals"):
+    """Name fixtures whose context flips under the old denominator.
+
+    Old context averaged weather, Elo, news, referee presence and
+    injuries presence over five. New context averages the first
+    three and reports referee and injuries as separate evidence.
+    A flip is any fixture where the two context values differ.
+    """
+    flips = []
+    for fixture in fixtures or []:
+        if not isinstance(fixture, dict):
+            continue
+        slots = _coverage_slots(fixture, leg, family)
+        old = (slots["context"] * 3 + slots["referee_evidence"]
+               + slots["injuries_evidence"]) / 5.0
+        if abs(old - slots["context"]) > 1e-9:
+            flips.append({"eventId": fixture.get("eventId"),
+                          "old_context": round(old, 4),
+                          "new_context": round(slots["context"], 4),
+                          "referee_evidence": slots["referee_evidence"],
+                          "injuries_evidence": slots["injuries_evidence"]})
+    return {"fixtures": len([f for f in fixtures or []
+                              if isinstance(f, dict)]),
+            "flips": flips, "flip_count": len(flips)}
+
 
 
 def _story_value(fixture, leg, family):
@@ -873,7 +927,12 @@ def _measure_one(fixture, card, common_age_s, now_ts, lookup):
     if fair_detail.get("method") == "overlapping_implied_proxy":
         labels.append("fair_price_is_implied_proxy")
     coverage_slots = _coverage_slots(fixture, leg, family)
-    coverage_value = sum(coverage_slots.values()) / 8.0
+    # Referee and injuries evidence slots report beside coverage.
+    # They do not enter the eight-slot coverage denominator, so
+    # wiring them cannot move Arbiter scoring by itself.
+    coverage_value = sum(
+        value for name, value in coverage_slots.items()
+        if name not in ("referee_evidence", "injuries_evidence")) / 8.0
     if coverage_slots["expected_goals"] == 0:
         labels.append("expected_goals_missing")
     if coverage_value < 0.4:
