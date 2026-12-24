@@ -427,10 +427,14 @@ def run_query_queue(entries, ask_routes, workers=None):
     ask_by_route = dict(routes_in)
     pages = workers or worker_count_for_queue(len(rows))
     tasks, buckets = [], {}
+    seen_queries = set()
     for index, entry in enumerate(rows):
         query = entry.get("query") if isinstance(entry, dict) else entry
-        if not query:
+        if not query or str(query) in seen_queries:
+            # One page answers each distinct query once. A duplicate
+            # entry shares the first entry's answer and status.
             continue
+        seen_queries.add(str(query))
         task = sched.GapTask(
             event_id=str((entry.get("eventId") if isinstance(entry, dict)
                           else None) or index),
@@ -454,6 +458,11 @@ def run_query_queue(entries, ask_routes, workers=None):
         except Exception as exc:
             return {"status": "error",
                     "error": "%s: %s" % (type(exc).__name__, exc)}
+        if text is not None and schedule.is_usage_limit_answer(text):
+            return {"status": "usage_limit",
+                    "error": "usage limit on route %s" % route_name,
+                    "cooldown_until": schedule.usage_limit_reset_epoch(
+                        text, schedule.time.time())}
         if text is not None and schedule.is_blocked_answer(text):
             return {"status": "captcha", "error": "route blocked"}
         if isinstance(text, str) and text.strip():
@@ -476,13 +485,16 @@ def run_query_queue(entries, ask_routes, workers=None):
         lambda task: buckets[task.task_id],
         load1=load1, sleep=lambda seconds: None,
         max_rounds=len(tasks) * (len(routes) + 2) + 5)
-    blocked = sorted(r.name for r in routes if r.captcha_count)
+    blocked = sorted(r.name for r in routes
+                     if r.captcha_count or r.usage_limit_count)
     for task in tasks:
         if task.query in answers:
             continue
         if task.status == "unavailable":
             outcome = "empty"
-        elif task.last_error and "captcha" in str(task.last_error):
+        elif task.last_error and ("captcha" in str(task.last_error)
+                                  or "usage_limit" in str(
+                                      task.last_error)):
             outcome = "route_blocked"
         elif task.last_error:
             outcome = "error"
@@ -754,6 +766,18 @@ def write_route_agent_checkpoint(path, entries, routes=None,
                 task.consumed_after_hash = old.consumed_after_hash
                 if task.status == "consumed" and not task.consumed_by:
                     task.status = "merged"
+                if task.answer is not None and (
+                        schedule.is_usage_limit_answer(task.answer)
+                        or schedule.is_blocked_answer(task.answer)):
+                    # A block notice cached as an answer is poison,
+                    # never data. Re-ask it on a healthy route.
+                    task.status = "pending"
+                    task.answer = None
+                    task.fetched_at = None
+                    task.consumed_by = None
+                    task.last_error = (
+                        "checkpoint answer was a block notice; "
+                        "purged and re-queued")
             else:
                 task.last_error = (
                     "checkpoint identity changed (kickoff, exact "

@@ -205,7 +205,7 @@ class CancelledUsageQaTest(unittest.TestCase):
         buckets = {}
         clock = FakeClock()
 
-        def launcher(route_name, task_ids, agent_id):
+        def launcher(route_name, task_ids, agent_id, nonce=None):
             launches.append((route_name, list(task_ids), agent_id))
             assigned = [t for t in tasks if t.task_id in task_ids]
             first_on_route = sum(
@@ -230,6 +230,16 @@ class CancelledUsageQaTest(unittest.TestCase):
                     task.task_id)}},
                 clock=clock)
             result["answers"] = answers
+            result["nonce"] = nonce
+            result["assigned_task_ids"] = list(task_ids)
+            result["query_hashes"] = {
+                task.task_id: sched.query_hash(task.query)
+                for task in assigned}
+            result["kickoffs"] = {
+                task.task_id: task.kickoff_utc for task in assigned}
+            result["answer_hashes"] = {
+                task_id: sched.answer_hash(answer)
+                for task_id, answer in answers.items()}
             return FakeProcess(result)
 
         result = sched.supervise_route_agents(
@@ -250,7 +260,8 @@ class CancelledUsageQaTest(unittest.TestCase):
                   sched.Route("cloud:shared", pages=1)]
         result, launches, events, _clock = self._run_usage(routes)
         self.assertEqual(result["status"], "complete", result)
-        self.assertEqual(result["census"]["consumed"], 3, result)
+        self.assertEqual(result["census"]["merged"], 3, result)
+        self.assertEqual(result["census"]["consumed"], 0, result)
         self.assertEqual([row[0] for row in launches],
                          ["vm:shared", "cloud:shared"])
         self.assertNotEqual(launches[0][2], launches[1][2])
@@ -279,7 +290,8 @@ class CancelledUsageQaTest(unittest.TestCase):
         result, launches, events, clock = self._run_usage(
             routes, wait_until=NOW.timestamp() + 1000)
         self.assertEqual(result["status"], "complete", result)
-        self.assertEqual(result["census"]["consumed"], 3, result)
+        self.assertEqual(result["census"]["merged"], 3, result)
+        self.assertEqual(result["census"]["consumed"], 0, result)
         self.assertEqual(clock.slept, [120])
         self.assertEqual(len(launches), 2)
         self.assertNotEqual(launches[0][2], launches[1][2])
@@ -327,23 +339,27 @@ class CancelledUsageQaTest(unittest.TestCase):
                       sched.Route("cloud:shared", pages=1)]
             launches = []
 
-            def launcher(route_name, task_ids, agent_id,
+            def launcher(route_name, task_ids, agent_id, nonce=None,
                          bad=bad_cooldown):
                 launches.append(route_name)
-                if route_name.startswith("vm"):
-                    return FakeProcess({
-                        "status": "complete", "exit_code": 0,
-                        "agent_id": agent_id, "route": route_name,
-                        "closed": True,
-                        "answers": {tasks[0].task_id: USAGE_TEXT},
-                        "pending_task_ids": [],
-                        "cooldown_until": bad})
-                return FakeProcess({
+                answer = (USAGE_TEXT if route_name.startswith("vm")
+                          else "real answer")
+                result = {
                     "status": "complete", "exit_code": 0,
                     "agent_id": agent_id, "route": route_name,
-                    "closed": True,
-                    "answers": {tasks[0].task_id: "real answer"},
-                    "pending_task_ids": []})
+                    "nonce": nonce, "closed": True,
+                    "assigned_task_ids": list(task_ids),
+                    "query_hashes": {tasks[0].task_id:
+                                     sched.query_hash(tasks[0].query)},
+                    "kickoffs": {tasks[0].task_id:
+                                 tasks[0].kickoff_utc},
+                    "answers": {tasks[0].task_id: answer},
+                    "answer_hashes": {tasks[0].task_id:
+                                      sched.answer_hash(answer)},
+                    "pending_task_ids": []}
+                if route_name.startswith("vm"):
+                    result["cooldown_until"] = bad
+                return FakeProcess(result)
 
             buckets = {}
             result = sched.supervise_route_agents(
@@ -400,8 +416,8 @@ class CancelledUsageQaTest(unittest.TestCase):
         self.assertEqual(result["blocked_routes"], ["vm"])
 
         # Checkpoint: poisoned answered task is re-asked, egress
-        # cooldown survives a route rename, and an orphan child
-        # result recovers its answer without asking again.
+        # cooldown survives a route rename, and an unbound orphan
+        # child result recovers nothing.
         with tempfile.TemporaryDirectory() as tmp:
             checkpoint_path = Path(tmp) / "checkpoint.json"
             entries = [{"eventId": "e1", "tier": "xg",
@@ -414,26 +430,30 @@ class CancelledUsageQaTest(unittest.TestCase):
                             hours=6)).isoformat()}]
             tasks, _routes = gam.write_route_agent_checkpoint(
                 checkpoint_path, entries,
-                routes=[sched.Route("vm:shared", egress="vm")])
+                routes=[sched.Route("vm:shared", egress="vm")],
+                metadata={"date": "2026-12-24"})
             tasks[0].status = "answered"
             tasks[0].answer = USAGE_TEXT
+            tasks[0].fetched_at = "2026-12-24T02:00:00+00:00"
             route = sched.Route(
                 "vm:shared", egress="vm",
                 cooldown_until=NOW.timestamp() + 3600,
                 usage_limit_count=1)
-            sched.Checkpoint(checkpoint_path).save(tasks, [route])
+            sched.Checkpoint(checkpoint_path).save(
+                tasks, [route], metadata={"date": "2026-12-24"})
             results_dir = Path(tmp) / "agent_results"
             results_dir.mkdir()
             (results_dir / "agent-1.json").write_text(json.dumps({
                 "answers_by_task_id": {tasks[1].task_id: "real e2"}}))
             tasks, routes = gam.write_route_agent_checkpoint(
                 checkpoint_path, entries,
-                routes=[sched.Route("vm:stats", egress="vm")])
+                routes=[sched.Route("vm:stats", egress="vm")],
+                metadata={"date": "2026-12-24"})
             by_event = {task.event_id: task for task in tasks}
             self.assertEqual(by_event["e1"].status, "pending")
             self.assertIsNone(by_event["e1"].answer)
-            self.assertEqual(by_event["e2"].status, "answered")
-            self.assertEqual(by_event["e2"].answer, "real e2")
+            self.assertEqual(by_event["e2"].status, "pending")
+            self.assertIsNone(by_event["e2"].answer)
             self.assertEqual(routes[0].cooldown_until,
                              NOW.timestamp() + 3600)
             self.assertEqual(routes[0].usage_limit_count, 1)

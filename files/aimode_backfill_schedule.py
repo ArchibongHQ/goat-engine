@@ -62,6 +62,10 @@ EXIT_OK = 0
 EXIT_CHILD_CRASH = 70       # child died; parent resumes pending work
 EXIT_CAPTCHA = 75           # route blocked; close agent, cool route, replace
 EXIT_USAGE_LIMIT = 76       # usage limit; close agent, wait or switch route
+USAGE_LIMIT_MARKERS = ("usage limit", "unlock more ai mode access",
+                       "ai mode access limit", "ai mode limit",
+                       "rate limit exceeded", "quota exceeded",
+                       "too many requests")
 BLOCKED_MARKERS = ("unusual traffic", "detected unusual",
                    "i'm not a robot", "i’m not a robot",
                    "are you a robot", "verify you are human",
@@ -272,7 +276,8 @@ _TASK_KEYS = {
     "consumed_after_hash", "consumed_readback_hash",
     "task_id", "query_hash", "answer_hash"}
 _ROUTE_KEYS = {"name", "healthy", "pages", "cooldown_until",
-               "captcha_count", "answered_count", "egress"}
+               "captcha_count", "usage_limit_count",
+               "answered_count", "egress"}
 _checkpoint_locks = {}
 _checkpoint_locks_guard = threading.Lock()
 
@@ -381,6 +386,7 @@ def _validate_route_row(row):
     _check_int(row["pages"], "route pages", 0, 1024)
     _check_number(row["cooldown_until"], "route cooldown_until")
     _check_int(row["captcha_count"], "captcha_count", 0, 100000)
+    _check_int(row["usage_limit_count"], "usage_limit_count", 0, 100000)
     _check_int(row["answered_count"], "answered_count", 0, 1000000)
     _check_str(row["egress"], "egress", 200, allow_none=True)
     return Route(**row)
@@ -1293,10 +1299,22 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                 for task_id, answer in list(answers.items()):
                     if answer is None or (isinstance(answer, str)
                                           and not answer.strip()) \
-                            or is_blocked_answer(answer):
+                            or is_blocked_answer(answer) \
+                            or is_usage_limit_answer(answer):
                         if is_blocked_answer(answer):
                             status = "captcha"
                             record["status"] = "captcha"
+                        elif is_usage_limit_answer(answer) \
+                                and status != "captcha":
+                            status = "usage_limit"
+                            record["status"] = "usage_limit"
+                            record["notice_in_answers"] = sorted(set(
+                                record.get("notice_in_answers") or []
+                                + [task_id]))
+                            if not result.get("cooldown_until"):
+                                result["cooldown_until"] = \
+                                    usage_limit_reset_epoch(
+                                        answer, clock())
                         record["rejected_task_ids"] = sorted(set(
                             record["rejected_task_ids"] + [task_id]))
                         rejected_ids.append(task_id)
@@ -1354,7 +1372,24 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                     record["status"] = "crash"
                     record["error"] = record.get("error") or (
                         "child complete with unexplained pending tasks")
-                if status == "captcha":
+                if status == "usage_limit":
+                    cooldown_until = _sane_cooldown(
+                        result.get("cooldown_until"), clock())
+                    if result.get("closed") is not True:
+                        record["close_unproven"] = True
+                    egress = route.egress_name if route else \
+                        shard["route"].split(":", 1)[0]
+                    with _ROUTE_LOCK:
+                        for candidate in routes:
+                            if candidate.egress_name == egress:
+                                candidate.usage_limit_count += 1
+                                candidate.cooldown_until = max(
+                                    candidate.cooldown_until,
+                                    cooldown_until)
+                    record["cooldown_until"] = cooldown_until
+                    record["discarded"] = True
+                    crash_streak[shard["route"]] = 0
+                elif status == "captcha":
                     # Parent clock owns cooldown. Child cooldown text
                     # can neither stall the queue nor defeat cooling.
                     cooldown_until = clock() + ROUTE_COOLDOWN_S
@@ -1411,7 +1446,8 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                             task.last_error = "empty on every route"
                         else:
                             task.next_retry_at = clock()
-                    elif status in ("captcha", "crash"):
+                    elif status in ("captcha", "crash",
+                                      "usage_limit"):
                         task.next_retry_at = clock()
                         if not task.last_error:
                             task.last_error = record.get("error") or status
@@ -1530,6 +1566,12 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                        if r.healthy and r.cooldown_until > now]
             wake = min(waiting + cooling) if (waiting or cooling) else None
             if wake is None:
+                break
+            # Waiting is bounded by the caller's named horizon. With
+            # no horizon, pending work stays named in the census for
+            # a different route agent instead of sleeping until a
+            # reset hours away, or spinning when sleep is a stub.
+            if wait_until_epoch is None or wake > wait_until_epoch:
                 break
             sleep(max(0.0, wake - now))
             continue
