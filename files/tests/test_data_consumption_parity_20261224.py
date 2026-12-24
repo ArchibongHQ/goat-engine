@@ -80,14 +80,17 @@ def ev(eid, listing, detail=100, corners=False):
 class CornerProbeTests(unittest.TestCase):
     def test_listing_203_no_corners_is_refetch_candidate(self):
         # 23 Dec corners appeared at listings 203-209; 250 gate missed.
+        # Unified with corners lane: no listing threshold, absence is
+        # unconfirmed until a probe re-fetch; widening_plan probes the
+        # largest catalogues first (test below).
         self.assertEqual(iw.classify_fixture(ev("e1", 203, detail=180))["status"],
-                         "large_no_corners")
+                         "no_corners_unconfirmed")
 
     def test_largest_no_corners_probed_below_threshold(self):
         events = [ev("e%d" % i, 150 - i) for i in range(15)]
         plan, deferred = iw.widening_plan(events, budget=80)
         probes = [c for c in plan if c["status"] == "corners_probe"]
-        self.assertEqual(len(probes), iw.CORNER_PROBE_TOP)
+        self.assertEqual(len(probes), iw.CORNERS_PROBE_TOP_N)
         self.assertEqual(probes[0]["listing_markets"], 150)
         self.assertEqual(deferred, 0)
 
