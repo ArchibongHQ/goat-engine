@@ -2007,8 +2007,12 @@ def gate_mint_pairs(name, category, pairs, requested, cfg,
                     category, kept2, requested, cfg)
             drops.extend(_gate_drop(leg, reason, name)
                          for leg, reason in removed3)
-    if not record.get("ok"):
+    if not record.get("ok") and not record.get("below_half"):
         drops.extend(_gate_drop(leg, "mint_gate_not_ok", name) for leg,_ in kept); kept=[]
+    # A below-half record alone keeps its legs: the mint step
+    # refuses the code by name. Dropping every leg here as
+    # mint_gate_not_ok misnamed the Bold 20 suppression as a
+    # kickoff-buffer drop on 24 Dec 2026.
     if kept:
         # Q12 hard assertion on the exact mint composition:
         # shorten to contract-clean legs, record every drop,
