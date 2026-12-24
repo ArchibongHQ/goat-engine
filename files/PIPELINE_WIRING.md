@@ -49,7 +49,7 @@ reads from the slim file. Remaining queue is named resumable
 state, not a reason to discard filled data.
 
 ```bash
-python3 <pipeline-dir>/slim_events.py events.json events_backfill_input.json
+python3 <pipeline-dir>/slim_events.py --backfill events.json events_backfill_input.json
 python3 <pipeline-dir>/google_ai_mode.py --run-dir <run-dir> --date <date> --mode backfill --events events_backfill_input.json --events-out events_backfilled.json --evidence-dir <evidence-dir>
 python3 <pipeline-dir>/slim_events.py events_backfilled.json events_story.json
 python3 <pipeline-dir>/pipeline_health.py preflight-story --run-dir <run-dir> --events-story events_story.json

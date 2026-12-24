@@ -298,7 +298,15 @@ class ConsumptionTest(unittest.TestCase):
         bare = arbiter_core._coverage_slots(
             {"verdict": {}}, {"market": "Total Corners",
                               "outcome": "Over"}, "corners")
-        self.assertGreater(slots["context"], bare["context"])
+        # Finding 23: context denominator stays weather, Elo and
+        # news. Referee and injuries are separate evidence slots,
+        # so filled evidence raises those slots and never moves
+        # context by denominator change alone.
+        self.assertEqual(slots["context"], bare["context"])
+        self.assertGreater(slots["referee_evidence"],
+                           bare["referee_evidence"])
+        self.assertGreater(slots["injuries_evidence"],
+                           bare["injuries_evidence"])
 
     def test_none_reported_never_confirmed_zero(self):
         ev = event()

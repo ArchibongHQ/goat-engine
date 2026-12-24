@@ -29,6 +29,11 @@ STORY_EVENT_KEYS = (
     "referee_league_baseline", "statscoverage",
     "xg", "referee", "injuries", "backfill_fields",
 )
+# Gap-fill shapes ride along only when present, so the story
+# projection stays exact for fixtures without backfill.
+GAP_EVENT_KEYS = ("oracle_stats", "oracle_xg", "gapfill",
+                  "gapfill_trace", "lineups", "thin_data",
+                  "placeholder", "marketCount_listing")
 STORY_STATS_KEYS = ("form", "h2h", "stats_season_goals",
                     "stats_season_injuries", "recentGoals",
                     "recentMatchDetails",
@@ -37,11 +42,94 @@ STORY_STATS_KEYS = ("form", "h2h", "stats_season_goals",
 _CHUNK = 1 << 20
 
 
+_ENRICH_KEYS = ("enrichment", "injuries", "non_goal_rates",
+                "goal_timing_halves", "rest_days", "lineups",
+                "availability", "clean_sheets", "btts_rate",
+                "home_away_splits", "livescore", "livescore_prep",
+                "squads")
+
+
+def _enrichment_subset(ev):
+    enr = ev.get("enrichment") or {}
+    if not isinstance(enr, dict):
+        return None
+    out = {k: enr[k] for k in _ENRICH_KEYS if k in enr}
+    return out or None
+
+
 def slim_row(ev):
     row = {k: ev[k] for k in STORY_EVENT_KEYS if k in ev}
+    row.update({k: ev[k] for k in GAP_EVENT_KEYS if k in ev})
     st = ev.get("stats") or {}
     row["stats"] = {k: st[k] for k in STORY_STATS_KEYS if k in st}
+    enr = _enrichment_subset(ev)
+    if enr:
+        row["enrichment"] = enr
     return row
+
+
+def _gismo_index(ev):
+    """Compact played-match index for the stats truth gate.
+
+    The full season-fixture documents repeat inside every fixture
+    of a league. The truth gate needs date, teams and full-time
+    goals only, so the backfill projection carries that index and
+    drops the documents.
+    """
+    st = ev.get("stats") or {}
+    docs = st.get("stats_season_fixtures") or []
+    if isinstance(docs, dict):
+        docs = [docs]
+    out, seen = [], set()
+    for doc in docs:
+        matches = ((doc or {}).get("data") or {}).get("matches") or []
+        for m in matches:
+            if not isinstance(m, dict):
+                continue
+            result = m.get("result") or {}
+            home = ((m.get("teams") or {}).get("home") or {}).get("name")
+            away = ((m.get("teams") or {}).get("away") or {}).get("name")
+            raw = str((m.get("time") or {}).get("date") or "")
+            try:
+                day, month, year = raw.split("/")
+                date = "20%s-%s-%s" % (year, month, day)
+            except ValueError:
+                continue
+            if not home or not away or result.get("home") is None:
+                continue
+            key = (date, home, away)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"date": date, "home": home, "away": away,
+                        "home_goals": result.get("home"),
+                        "away_goals": result.get("away")})
+    return out
+
+
+def backfill_row(ev):
+    """Backfill projection: story keys plus gap-detection facts.
+
+    Keeps enrichment referee and injuries so supplied values are
+    not re-asked, corners and halves blocks with samples, and a
+    compact gismo match index so the stats truth gate still has
+    evidence. Bounded: season documents never travel whole.
+    """
+    row = slim_row(ev)
+    st = ev.get("stats") or {}
+    for key in ("ids", "stats_season_injuries"):
+        if key in st:
+            row["stats"][key] = st[key]
+    index = _gismo_index(ev)
+    if index:
+        row["stats"]["gismo_matches_index"] = index
+    return row
+
+
+def slim_for_backfill(events):
+    events = events.get("events", events) if isinstance(events, dict) else events
+    return [backfill_row(ev) for ev in events or []
+            if isinstance(ev, dict)]
 
 
 def slim_for_story(events):
@@ -102,7 +190,7 @@ class _Reader:
                     raise
 
 
-def _stream_array(reader, out):
+def _stream_array(reader, out, row_fn=slim_row):
     """Parse a JSON array at the reader, writing slim rows to out.
     Returns the fixture count."""
     reader.take("[")
@@ -115,7 +203,7 @@ def _stream_array(reader, out):
         if isinstance(ev, dict):
             if count:
                 out.write(",")
-            json.dump(slim_row(ev), out, ensure_ascii=False,
+            json.dump(row_fn(ev), out, ensure_ascii=False,
                       separators=(",", ":"))
             count += 1
         nxt = reader.peek()
@@ -128,12 +216,12 @@ def _stream_array(reader, out):
             raise ValueError("expected ',' or ']' in events array")
 
 
-def _stream_events(reader, out):
+def _stream_events(reader, out, row_fn=slim_row):
     """Stream the top level, list or {date, events} dict, writing slim
     rows to out. Returns (date, count)."""
     first = reader.peek()
     if first == "[":
-        return None, _stream_array(reader, out)
+        return None, _stream_array(reader, out, row_fn)
     if first != "{":
         raise ValueError("events file must be a list or an object")
     reader.take("{")
@@ -146,7 +234,7 @@ def _stream_events(reader, out):
         key = reader.value()
         reader.take(":")
         if key == "events" and reader.peek() == "[":
-            count = _stream_array(reader, out)
+            count = _stream_array(reader, out, row_fn)
         else:
             val = reader.value()
             if key == "date":
@@ -215,15 +303,19 @@ def iter_json_items(path, key="events"):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    row_fn = slim_row
+    if argv[:1] == ["--backfill"]:
+        row_fn = backfill_row
+        argv = argv[1:]
     if len(argv) != 2:
-        raise SystemExit("usage: slim_events.py events.json events_story.json")
+        raise SystemExit("usage: slim_events.py [--backfill] events.json out.json")
     src, dst = argv
     body_tmp = dst + ".body.tmp"
     tmp = dst + ".tmp"
     try:
         with open(src, encoding="utf-8") as f, \
                 open(body_tmp, "w", encoding="utf-8") as body:
-            date, count = _stream_events(_Reader(f), body)
+            date, count = _stream_events(_Reader(f), body, row_fn)
         with open(tmp, "w", encoding="utf-8") as out:
             out.write('{"date":')
             json.dump(date, out, ensure_ascii=False)

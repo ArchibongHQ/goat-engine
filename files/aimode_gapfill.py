@@ -364,7 +364,7 @@ def detect_gaps(events, enrichment_by_id=None, verdicts_by_id=None,
         if not isinstance(event, dict):
             continue
         eid = event.get("eventId")
-        enrich = _d(enrichment_by_id.get(eid))
+        enrich = _d(enrichment_by_id.get(eid)) or _d(event.get("enrichment"))
         if not isinstance(event.get("oracle_stats"), dict):
             try:
                 import oracle_bucket_stats as _obs
@@ -648,6 +648,11 @@ def extract_gismo_matches(events):
     """
     out, seen = [], set()
     for event in events or []:
+        for m in _get(_d(event), "stats", "gismo_matches_index") or []:
+            if isinstance(m, dict) and m.get("date") and m.get("home"):
+                key = (m["date"], m["home"], m.get("away"))
+                if key not in seen:
+                    seen.add(key); out.append(dict(m))
         docs = _get(_d(event), "stats", "stats_season_fixtures") or []
         if isinstance(docs, dict):
             docs = [docs]
@@ -692,6 +697,66 @@ def _ensure_oracle_stats(event):
     if not isinstance(event.get("oracle_stats"), dict):
         event["oracle_stats"] = {}
     return event["oracle_stats"]
+
+
+def _write_reader_shapes(event, stats, field, side, value):
+    """Mirror accepted values into shapes story/Arbiter already read."""
+    written = []
+    enrich = event.setdefault("enrichment", {})
+    if not isinstance(enrich, dict):
+        enrich = event["enrichment"] = {}
+    v = value if isinstance(value, dict) else {}
+    if field == "corners_for_against" and side:
+        n = int(_num(v.get("matches") or v.get("n")) or 0)
+        block = {"for_avg": _num(v.get("for", v.get("for_avg"))),
+                 "against_avg": _num(v.get("against", v.get("against_avg"))),
+                 "for_n": n, "against_n": n, "source": SOURCE}
+        if block["for_avg"] is not None and block["against_avg"] is not None:
+            ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
+            if "corners_lastxextended" not in ngr:
+                ngr["corners_lastxextended"] = block
+                written.append("enrichment.non_goal_rates.%s.corners_lastxextended" % side)
+            stats.setdefault("recentCorners", {}).setdefault(side, {
+                "for": block["for_avg"], "against": block["against_avg"],
+                "matches": n, "source": SOURCE})
+    elif field == "halves" and side:
+        block = dict(v, source=SOURCE)
+        block.setdefault("matches", int(_num(v.get("n")) or 0))
+        enrich.setdefault("goal_timing_halves", {}).setdefault(side, block)
+        stats.setdefault("seasonHalves", {}).setdefault(side, block)
+        written += ["enrichment.goal_timing_halves." + side,
+                    "oracle_stats.seasonHalves." + side]
+    elif field in ("clean_sheets", "btts_rate", "home_away_splits") and side:
+        scoring = stats.setdefault("scoringConceding", {}).setdefault(side, {})
+        over = stats.setdefault("overunder", {}).setdefault(side, {})
+        for k, val in v.items():
+            scoring.setdefault(k, val)
+            if k in ("btts_rate", "matches"):
+                over.setdefault(k, val)
+        scoring.setdefault("source", SOURCE)
+        enrich.setdefault(field, {}).setdefault(side, dict(v, source=SOURCE))
+        written += ["oracle_stats.scoringConceding." + side,
+                    "enrichment.%s.%s" % (field, side)]
+    elif field == "rest_congestion":
+        congestion = stats.setdefault("congestion", {})
+        rest = enrich.setdefault("rest_days", {})
+        for sd in ("home", "away"):
+            blk = _d(v.get(sd)) or (v if side == sd else {})
+            if blk:
+                congestion.setdefault(sd, dict(blk, source=SOURCE))
+                if _num(blk.get("rest_days")) is not None:
+                    rest.setdefault(sd, _num(blk["rest_days"]))
+                written.append("oracle_stats.congestion." + sd)
+    elif field == "lineups_availability":
+        lineups = v.get("lineups") if isinstance(v.get("lineups"), dict) else v
+        if isinstance(lineups, dict) and lineups:
+            enrich.setdefault("lineups", lineups)
+            event.setdefault("lineups", lineups)
+            written += ["enrichment.lineups", "event.lineups"]
+        if v.get("availability") is not None:
+            enrich.setdefault("availability", v["availability"])
+            written.append("enrichment.availability")
+    return written
 
 
 def apply_gapfill(event, entries):
@@ -800,6 +865,7 @@ def apply_gapfill(event, entries):
         else:
             stats.setdefault(field, value)
             written.append("oracle_stats." + field)
+        written += _write_reader_shapes(event, stats, field, side, value)
         trace.append({"field": field, "side": side, "status": status,
                       "written_to": written, "source": SOURCE})
     event["gapfill_trace"] = trace
@@ -818,7 +884,9 @@ def stamp_verdict(verdict, event):
         verdict["referee"] = {
             "name": ref.get("name"),
             "cards_per_match": ref.get("cards_per_match"),
-            "present": True, "source": ref.get("source", SOURCE),
+            "present": True, "cards_sample": ref.get("cards_sample"),
+            "cards_scope": ref.get("cards_scope"),
+            "source": ref.get("source", SOURCE),
             "reason": None}
     inj = _d(event.get("injuries"))
     if inj:
@@ -833,6 +901,12 @@ def stamp_verdict(verdict, event):
             "total": round(mu_h + mu_a, 2), "kind": "xg",
             "source": SOURCE, "reason": None}
         verdict["xg_present"] = True
+    for field in ("corners_for_against", "halves", "clean_sheets",
+                  "btts_rate", "home_away_splits", "rest_congestion",
+                  "lineups_availability"):
+        val = _get(event, "gapfill", field)
+        if val is not None:
+            verdict.setdefault("gapfill", {})[field] = val
     verdict["gapfill_consumption"] = consumption_trace(event, verdict)
     return verdict
 
@@ -858,12 +932,36 @@ def consumption_trace(event, verdict=None):
         "recent_results": (bool(stats.get("recentMatchDetails")),
                            bool(stats.get("recentMatchDetails")),
                            bool(stats.get("recentMatchDetails"))),
-        "corners_for_against": (bool(stats.get("recentCorners")),
-                                bool(stats.get("recentCorners")),
+        "corners_for_against": (bool(stats.get("recentCorners")
+                                     or _get(event, "enrichment", "non_goal_rates")),
+                                bool(_get(verdict, "gapfill", "corners_for_against")
+                                     or stats.get("recentCorners")),
                                 bool(stats.get("recentCorners"))),
-        "halves": (bool(stats.get("seasonHalves")),
-                   bool(stats.get("seasonHalves")),
+        "halves": (bool(stats.get("seasonHalves")
+                        or _get(event, "enrichment", "goal_timing_halves")),
+                   bool(_get(verdict, "gapfill", "halves")
+                        or stats.get("seasonHalves")),
                    bool(stats.get("seasonHalves"))),
+        "clean_sheets": (bool(_get(stats, "scoringConceding", "home", "clean_sheet_rate") is not None
+                              or _get(stats, "scoringConceding", "away", "clean_sheet_rate") is not None),
+                         bool(_get(verdict, "gapfill", "clean_sheets")),
+                         bool(stats.get("scoringConceding"))),
+        "btts_rate": (bool(_get(stats, "overunder", "home", "btts_rate") is not None
+                           or _get(stats, "overunder", "away", "btts_rate") is not None),
+                      bool(_get(verdict, "gapfill", "btts_rate")),
+                      bool(stats.get("overunder"))),
+        "home_away_splits": (bool(_get(event, "enrichment", "home_away_splits")),
+                             bool(_get(verdict, "gapfill", "home_away_splits")),
+                             bool(stats.get("scoringConceding"))),
+        "rest_congestion": (bool(stats.get("congestion")
+                                 or _get(event, "enrichment", "rest_days")),
+                            bool(_get(verdict, "gapfill", "rest_congestion")),
+                            bool(stats.get("congestion"))),
+        "lineups_availability": (bool(event.get("lineups")
+                                      or _get(event, "enrichment", "lineups")
+                                      or _get(event, "enrichment", "availability")),
+                                 bool(_get(verdict, "gapfill", "lineups_availability")),
+                                 bool(event.get("lineups"))),
     }
     for field, (bucket, verdict_ok, arbiter) in checks.items():
         trace[field] = {"bucket": bucket, "verdict": verdict_ok,

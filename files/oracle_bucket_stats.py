@@ -377,6 +377,12 @@ def _backfilled_rows(stats, event, side):
     for row in rows or []:
         if not isinstance(row, dict):
             continue
+        # Truth-gated is a stamp, not a shape. Unmarked rows from
+        # another path, stale cache or manual artefact never carry
+        # the label into Arbiter evidence.
+        if not (row.get("truth_gated") or row.get("truth") == "confirmed"
+                or str(row.get("source") or "") in ("gapfill", "backfill")):
+            continue
         gf = _f(row.get("gf", row.get("goals_for")))
         ga = _f(row.get("ga", row.get("goals_against")))
         if gf is None and _f(row.get("home_goals")) is not None:
@@ -395,7 +401,8 @@ def _backfilled_rows(stats, event, side):
             "htGf": _f(row.get("ht_for", row.get("htGf"))),
             "htGa": _f(row.get("ht_against", row.get("htGa"))),
             "date": row.get("date"),
-            "opponent": row.get("opponent")})
+            "opponent": row.get("opponent"),
+            "truth_gated": True, "source": "gapfill"})
     out.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
     return out
 
@@ -429,9 +436,42 @@ def derive_oracle_stats(event):
     for side, uid in zip(("home", "away"), uids):
         played[side] = _played_rows(stats, uid, kickoff_uts)
         if not played[side]:
-            played[side] = _backfilled_rows(stats, event, side)
-            if played[side]:
-                backfilled_sides.append(side)
+            detail = _d(stats.get("recentMatchDetails")).get(side) or []
+            # Acquired detail rows carry as acquired data. Only
+            # stamped rows may be labelled truth-gated backfill;
+            # unmarked rows are never given that label, and the
+            # merge below adds stamped rows by date only.
+            seeded = []
+            for r in detail:
+                if not isinstance(r, dict):
+                    continue
+                if r.get("truth_gated") or str(r.get("source") or "") in (
+                        "gapfill", "backfill"):
+                    continue
+                gf = _f(r.get("gf", r.get("goals_for")))
+                ga = _f(r.get("ga", r.get("goals_against")))
+                if gf is None and _f(r.get("home_goals")) is not None:
+                    at_home = str(r.get("venue") or "H").upper().startswith("H")
+                    gf = _f(r.get("home_goals") if at_home else r.get("away_goals"))
+                    ga = _f(r.get("away_goals") if at_home else r.get("home_goals"))
+                if gf is None or ga is None:
+                    continue
+                seeded.append(dict(r, gf=gf, ga=ga,
+                                   venue=r.get("venue") or "home"))
+            played[side] = seeded
+        # Thin gismo sides merge truth-gated rows by date. Gismo
+        # wins a shared date. Sample travels in the row count.
+        if len(played[side]) < 5:
+            extra = _backfilled_rows(stats, event, side)
+            if extra:
+                by_date = {str(r.get("date") or "")[:10]: r
+                           for r in extra}
+                for r in played[side]:
+                    by_date[str(r.get("date") or "")[:10]] = r
+                merged = [by_date[d] for d in sorted(by_date, reverse=True) if d]
+                if len(merged) > len(played[side]):
+                    backfilled_sides.append(side)
+                played[side] = merged
     if played["home"] or played["away"]:
         blocks["recentMatchDetails"] = {
             side: played[side][:5] for side in ("home", "away")}

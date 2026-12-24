@@ -1286,6 +1286,63 @@ def collect_stats(events, date: str, run_dir,
     return aggregate
 
 
+def merge_usable_stats_rows(existing_rows, usable_rows):
+    """Merge truth-gated usable rows into existing rows by date.
+
+    Gismo or existing structured rows win a shared date. Only
+    confirmed usable rows consume: unverifiable context rows and
+    unvalidated half-time or corners values inside score-confirmed
+    rows never enter averages or recent details.
+    """
+    merged = {}
+    for row in usable_rows or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("truth") not in (None, "confirmed") or row.get("context_only"):
+            continue
+        date = str(row.get("date") or "")[:10]
+        gf = row.get("goals_for", row.get("gf"))
+        ga = row.get("goals_against", row.get("ga"))
+        if not date or gf is None or ga is None:
+            continue
+        merged[date] = {"date": date, "gf": float(gf), "ga": float(ga),
+                        "opponent": row.get("opponent"),
+                        "venue": row.get("venue"),
+                        "truth_gated": True, "source": "gapfill",
+                        "sample_status": "confirmed"}
+    for row in existing_rows or []:
+        if not isinstance(row, dict):
+            continue
+        date = str(row.get("date") or "")[:10]
+        if date:
+            merged[date] = dict(row)
+    return [merged[d] for d in sorted(merged, reverse=True)]
+
+
+def _stats_block_from_merged(merged_by_side):
+    details, goals_long, recent_goals, form = {}, {}, {}, {}
+    for side, rows in merged_by_side.items():
+        if not rows:
+            continue
+        details[side] = rows[:5]
+        goals_long[side] = rows[5:10]
+        n = len(rows)
+        recent_goals[side] = {
+            "scored_avg": round(sum(float(r["gf"]) for r in rows) / n, 3),
+            "conceded_avg": round(sum(float(r["ga"]) for r in rows) / n, 3),
+            "n": n, "sample_status": "truth_gated_confirmed"}
+        letters = "".join("W" if r["gf"] > r["ga"] else
+                          "D" if r["gf"] == r["ga"] else "L"
+                          for r in rows[:5])
+        form[side] = {"last5": letters, "w": letters.count("W"),
+                      "d": letters.count("D"), "l": letters.count("L")}
+    if not details:
+        return None
+    return {"recentMatchDetails": details,
+            "recentMatchDetails_goals_long": goals_long,
+            "recentGoals": recent_goals, "form": form}
+
+
 def apply_stats_cache(events, date: str, run_dir) -> dict:
     """Fill missing or thin stats subfields. Never overwrite data.
 
@@ -1316,14 +1373,18 @@ def apply_stats_cache(events, date: str, run_dir) -> dict:
                                 "away": row.get("away") or "",
                                 "kickoff_utc": _kickoff_utc(row, date)},
                         date)
-                block = stats_block_from_cache(entry)
-                if block:
+                # Per side: one quarantined side never blocks the
+                # other, and only judged usable rows consume.
+                merged_by_side = {}
+                if entry:
                     sides = entry.get("sides") or {}
                     existing_stats = row.get("stats") or {}
                     form_block = existing_stats.get("form") or {}
+                    details = existing_stats.get("recentMatchDetails") or {}
                     for side in ("home", "away"):
-                        rows_in = (sides.get(side) or {}).get(
-                            "rows") or []
+                        rows_in = (sides.get(side) or {}).get("rows") or []
+                        if not rows_in:
+                            continue
                         judged = gapfill.judge_stats_block(
                             rows_in, row.get(side) or "",
                             gismo_matches=gismo_matches,
@@ -1335,20 +1396,37 @@ def apply_stats_cache(events, date: str, run_dir) -> dict:
                                 "team": row.get(side),
                                 "verdict": judged["verdict"],
                                 "counts": judged["counts"]})
-                            block = None
-                            break
+                            continue
+                        existing_rows = details.get(side) or []
+                        merged = merge_usable_stats_rows(
+                            existing_rows, judged["usable_rows"])
+                        if len(merged) > len(existing_rows):
+                            merged_by_side[side] = merged
+                block = _stats_block_from_merged(merged_by_side)
                 if block:
-                    merged, changed = _fill_missing(
-                        row.get("stats") if isinstance(
-                            row.get("stats"), dict) else {}, block)
-                    if changed:
-                        row["stats"] = merged
-                        fields = row.setdefault("backfill_fields", [])
-                        if "stats" not in fields:
-                            fields.append("stats")
-                        filled += 1
-                    else:
-                        covered += 1
+                    # Merged rows replace thin lists by date; other
+                    # supplied subfields win through _fill_missing.
+                    current = copy.deepcopy(row.get("stats") or {})
+                    for key in ("recentMatchDetails",
+                                "recentMatchDetails_goals_long",
+                                "recentGoals", "form"):
+                        cur = current.get(key) or {}
+                        for side, val in (block.get(key) or {}).items():
+                            # Supplied rate with a real sample wins.
+                            # Thin or missing subfields fill.
+                            existing_side = cur.get(side) or {}
+                            if key == "recentGoals" and isinstance(
+                                    existing_side, dict) and (
+                                    existing_side.get("n") or 0) >= 5:
+                                continue
+                            cur[side] = val
+                        if cur:
+                            current[key] = cur
+                    row["stats"] = current
+                    fields = row.setdefault("backfill_fields", [])
+                    if "stats" not in fields:
+                        fields.append("stats")
+                    filled += 1
                 elif entry:
                     insufficient += 1
         out.append(row)
@@ -2238,7 +2316,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
     referee_by_id = _by_id_unique(referee_detail)
     injuries_by_id = _by_id_unique(injuries_detail)
     consumed = {"stats": stats_result["filled"], "xg": 0,
-                "xg_teams": 0, "referee": 0, "injuries": 0}
+                "xg_teams": 0, "referee": 0, "injuries": 0,
+                "corners": 0, "halves": 0, "clean_sheets": 0,
+                "btts_rate": 0, "home_away_splits": 0,
+                "rest_congestion": 0, "lineups_availability": 0}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -2363,6 +2444,7 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         "status": entry.get("home_status") or
                         ("listed" if entry.get("home_injuries")
                          else entry["status"]),
+                        "doubtful": entry.get("home_doubtful") or [],
                         "missing_usual_starters":
                             entry.get("home_missing_usual_starters"),
                         "top_scorer_out":
@@ -2372,6 +2454,7 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         "status": entry.get("away_status") or
                         ("listed" if entry.get("away_injuries")
                          else entry["status"]),
+                        "doubtful": entry.get("away_doubtful") or [],
                         "missing_usual_starters":
                             entry.get("away_missing_usual_starters"),
                         "top_scorer_out":
@@ -2386,6 +2469,77 @@ def apply_backfill_to_events(events, date: str, run_dir,
                     fields.append("injuries")
         if not fields:
             row.pop("backfill_fields", None)
+    # Gap-engine answers: corners, halves, clean sheet, BTTS,
+    # splits, rest and lineups land through apply_gapfill into
+    # enrichment and oracle_stats shapes story and Arbiter read.
+    # Entries arrive validated by ingest or the live queue; only
+    # accepted or found status writes data.
+    import aimode_gapfill as _gapfill
+    gap_answers = load_json(root / "gapfill_answers.json", {})
+    entries_by_id = {}
+    _gap_fields = {"corners_for_against", "halves", "clean_sheets",
+                   "btts_rate", "home_away_splits", "rest_congestion",
+                   "lineups_availability"}
+    def _gap_entry_ok(entry):
+        if not isinstance(entry, dict) or not entry.get("eventId"):
+            return False
+        if entry.get("field") not in _gap_fields:
+            return False
+        if entry.get("side") not in ("home", "away"):
+            return False
+        if entry.get("status") not in ("accepted", "found"):
+            return False
+        truth = entry.get("truth") or {}
+        if not (isinstance(truth, dict)
+                and isinstance(truth.get("confirmed"), int)
+                and truth["confirmed"] >= 5
+                and truth.get("conflict") == 0):
+            return False
+        value = entry.get("value")
+        if not isinstance(value, dict) or not value:
+            return False
+        stack = [value]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                if len(item) > 20:
+                    return False
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                if len(item) > 30:
+                    return False
+                stack.extend(item)
+            elif isinstance(item, bool) or item is None:
+                continue
+            elif isinstance(item, (int, float)):
+                if item != item or abs(item) > 1000:
+                    return False
+            elif isinstance(item, str):
+                if len(item) > 200 or "<" in item or ">" in item:
+                    return False
+            else:
+                return False
+        return True
+    for entry in (gap_answers.get("entries") or []):
+        if _gap_entry_ok(entry):
+            entries_by_id.setdefault(str(entry["eventId"]), []).append(entry)
+    field_label = {"corners_for_against": "corners"}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        entries = entries_by_id.get(
+            str(row.get("eventId") or row.get("event_id") or "")) or []
+        if not entries:
+            continue
+        trace = _gapfill.apply_gapfill(row, entries)
+        landed = {t["field"] for t in trace if t.get("written_to")}
+        fields = row.setdefault("backfill_fields", [])
+        for field in sorted(landed):
+            label = field_label.get(field, field)
+            if label not in fields:
+                fields.append(label)
+            if label in consumed:
+                consumed[label] += 1
     return {"events": rows, "consumed": consumed,
             "stats": stats_result}
 
@@ -3000,6 +3154,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                  inj_detail.get("entries") or []
                  if isinstance(r, dict) and r.get("eventId")}
     seen_referee_rows = set()
+    referee_quarantined = set()
     unique_referee_rows = []
     for row in referee_rows:
         event, fixture, answered = row[0], row[1], row[2]
@@ -3046,8 +3201,9 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             text = fixture["yellow_avg_text"]
             match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*", str(text))
             if match:
-                avg = float(match.group(1))
-                scope = "range %s, low end used, sample not stated" % text
+                avg = None
+                scope = ("range %s not consumed as an average, "
+                         "sample not stated" % text)
             else:
                 ref_errors.append("referee_cards_avg_text_unparseable")
         binding, bind_error = _manifest_binding(
@@ -3292,7 +3448,96 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     write_json_atomic(root / "aimode" / ("evidence_manifest_%s.json" % date),
                       manifest)
     # --- profiles and stats summaries: truth gate or quarantine
-    records.extend(profile_rows)
+    # --- profiles: rows truth-gate, summaries alone quarantine.
+    # Accepted rows derive corners, halves, clean sheet, BTTS and
+    # splits from confirmed rows only and land as gap answers the
+    # one apply path consumes. Unverifiable rows never derive.
+    import aimode_gapfill as _gapfill
+    _gismo = _gapfill.extract_gismo_matches(events)
+    _gap_path = root / "gapfill_answers.json"
+    _gap_doc = load_json(_gap_path, {"entries": []})
+    _gap_entries = _gap_doc.get("entries") or []
+    for _rec in profile_rows:
+        _rows = _rec.pop("_rows", []) or []
+        _summary = _rec.pop("_summary", {}) or {}
+        _side = _rec.pop("_side", None)
+        if not _rows or not _side or _rec.get("still_missing_reason"):
+            if _rows and not _rec.get("still_missing_reason"):
+                _rec["still_missing_reason"] = "profile_side_unmatched"
+            records.append(_rec)
+            continue
+        _judged = _gapfill.judge_stats_block(
+            _rows, _rec.get("team") or "", gismo_matches=_gismo)
+        if _judged["verdict"] != "accepted":
+            _rec["still_missing_reason"] = (
+                "profile_truth_gate_%s_confirmed_%d_conflict_%d"
+                % (_judged["verdict"], _judged["counts"]["confirmed"],
+                   _judged["counts"]["conflict"]))
+            records.append(_rec)
+            continue
+        _confirmed = [r for r in _judged["usable_rows"]
+                      if r.get("truth") == "confirmed"]
+        def _avg(key, rows=_confirmed):
+            vals = [float(r[key]) for r in rows if r.get(key) is not None]
+            return (round(sum(vals) / len(vals), 3), len(vals)) if vals else (None, 0)
+        _cf, _cn = _avg("corners_for"); _ca, _can = _avg("corners_against")
+        _derived = []
+        if _cf is not None and _ca is not None and min(_cn, _can) >= 5:
+            _derived.append(("corners_for_against",
+                             {"for": _cf, "against": _ca,
+                              "matches": min(_cn, _can)}))
+        _h1f, _hn = _avg("ht_for"); _h1a, _ = _avg("ht_against")
+        if _h1f is not None and _h1a is not None and _hn >= 5:
+            _gf, _ = _avg("goals_for"); _ga, _ = _avg("goals_against")
+            _derived.append(("halves", {
+                "avg_1h_goals_for": _h1f, "avg_1h_goals_against": _h1a,
+                "avg_2h_goals_for": round(_gf - _h1f, 3),
+                "avg_2h_goals_against": round(_ga - _h1a, 3),
+                "matches": _hn}))
+        _n = len(_confirmed)
+        if _n >= 5:
+            _derived.append(("clean_sheets", {
+                "clean_sheet_rate": round(sum(
+                    1 for r in _confirmed
+                    if float(r.get("goals_against", r.get("ga", 1))) == 0) / _n, 3),
+                "matches": _n}))
+            _derived.append(("btts_rate", {
+                "btts_rate": round(sum(
+                    1 for r in _confirmed
+                    if float(r.get("goals_for", r.get("gf", 0))) > 0
+                    and float(r.get("goals_against", r.get("ga", 0))) > 0) / _n, 3),
+                "matches": _n}))
+            _splits = {}
+            for _venue, _label in (("H", "home"), ("A", "away")):
+                _vr = [r for r in _confirmed
+                       if str(r.get("venue") or "").upper()[:1] == _venue]
+                if _vr:
+                    _splits[_label] = {
+                        "gf": round(sum(float(r.get("goals_for", r.get("gf", 0)))
+                                        for r in _vr) / len(_vr), 3),
+                        "ga": round(sum(float(r.get("goals_against", r.get("ga", 0)))
+                                        for r in _vr) / len(_vr), 3),
+                        "matches": len(_vr)}
+            if _splits:
+                _derived.append(("home_away_splits",
+                                 dict(_splits, matches=_n)))
+        for _field, _value in _derived:
+            _entry = {"eventId": _rec.get("eventId"), "field": _field,
+                      "side": _side, "value": _value,
+                      "status": "accepted",
+                      "truth": {"confirmed": _judged["counts"]["confirmed"],
+                                "conflict": 0}}
+            if _entry not in _gap_entries:
+                _gap_entries.append(_entry)
+        if _derived:
+            _rec.update({"accepted": 1, "still_missing": 0,
+                         "still_missing_reason": None,
+                         "value": _cf})
+        else:
+            _rec["still_missing_reason"] = (
+                "profile_rows_no_derivable_field_sample_below_5")
+        records.append(_rec)
+    write_json_atomic(_gap_path, {"entries": _gap_entries})
     for row in stats_rows:
         records.append({
             "field": "recent_results", "unit_id": row.get("team") or row.get("query_team") or row.get("named"),
@@ -3322,7 +3567,8 @@ def _profile_record(event, profile, fixture):
     if not isinstance(summary, dict):
         summary = {}
     team = _plain_name(profile.get("team"), max_len=100)
-    reasons = ["profile_summary_no_rows_truth_gate"]
+    rows = profile.get("matches") or profile.get("rows") or []
+    reasons = [] if rows else ["profile_summary_no_rows_truth_gate"]
     if profile.get("identity_flag") or fixture.get("identity_flag"):
         reasons.append("identity_flag_quarantine")
     if profile.get("source_flag"):
@@ -3343,7 +3589,9 @@ def _profile_record(event, profile, fixture):
             if event else None,
             "gap_before": 1, "queried": 1, "answered": 1,
             "parsed": 1, "accepted": 0, "still_missing": 1,
-            "still_missing_reason": "; ".join(reasons)}
+            "still_missing_reason": "; ".join(reasons) or None,
+            "_rows": rows, "_summary": summary,
+            "_side": _side_for_team(event, team) if event else None}
 
 
 def stamp_consumption_records(records, applied_events,
@@ -3621,7 +3869,9 @@ def merge_backfilled_into_run(events_backfilled, run_dir) -> dict:
         if not source:
             continue
         changed = False
-        for field in ("xg", "referee", "injuries", "backfill_fields"):
+        for field in ("xg", "referee", "injuries", "backfill_fields",
+                      "oracle_stats", "oracle_xg", "gapfill",
+                      "gapfill_trace", "lineups"):
             if source.get(field) and not event.get(field):
                 event[field] = copy.deepcopy(source[field])
                 changed = True
@@ -3633,6 +3883,14 @@ def merge_backfilled_into_run(events_backfilled, run_dir) -> dict:
                         event[field][side] = copy.deepcopy(
                             source[field][side])
                         changed = True
+        if isinstance(source.get("enrichment"), dict):
+            current_enr = event.get("enrichment") if isinstance(
+                event.get("enrichment"), dict) else {}
+            filled_enr, enr_changed = _fill_missing(
+                current_enr, source["enrichment"])
+            if enr_changed:
+                event["enrichment"] = filled_enr
+                changed = True
         if isinstance(source.get("stats"), dict):
             current = event.get("stats") if isinstance(
                 event.get("stats"), dict) else {}
@@ -3689,6 +3947,24 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
                               "absent": total - injuries_present,
                               "consumed": consumed["injuries"]},
     }
+    # Every gap field names its wiring state. Wired fields count
+    # consumed only where apply landed them on the event. A field
+    # with no reader would read not_implemented here, never zero
+    # consumed dressed as a data gap.
+    gap_fields = {}
+    for field, label in (("corners_for_against", "corners"),
+                         ("halves", "halves"),
+                         ("clean_sheets", "clean_sheets"),
+                         ("btts_rate", "btts_rate"),
+                         ("home_away_splits", "home_away_splits"),
+                         ("rest_congestion", "rest_congestion"),
+                         ("lineups_availability",
+                          "lineups_availability")):
+        gap_fields[field] = {
+            "status": "wired", "of": total,
+            "consumed": sum(1 for e in rows
+                            if label in (e.get("backfill_fields") or []))}
+    census["gap_fields"] = gap_fields
     if funnel:
         census["backfill_funnel"] = normalise_downstream(funnel)
     return census
@@ -3712,6 +3988,20 @@ def run_backfill_stage(events, date: str, run_dir,
     makes every later pass resumable and idempotent.
     """
     structured_xg = structured_xg or {}
+    # Gap engine production caller: detect every missing or thin
+    # field, build the complete queue and plan same-page batches.
+    # The queue file is resumable state for live and cloud agents.
+    import aimode_gapfill as _gapfill
+    _enrich_by_id = {str(e.get("eventId") or ""): e.get("enrichment") or {}
+                     for e in events or [] if isinstance(e, dict)}
+    _gaps = _gapfill.detect_gaps(events, _enrich_by_id, {})
+    _queue = _gapfill.build_queue(_gaps)
+    _batches = _gapfill.plan_batches(_queue)
+    write_json_atomic(
+        cache_root(run_dir) / ("gapfill_queue_%s.json" % date),
+        {"date": date, "gaps": len(_gaps), "queue": _queue,
+         "batches": _batches,
+         "gap_fields": sorted({g["field"] for g in _gaps})})
     evidence = {"records": [], "pending": []}
     if evidence_dir:
         evidence = ingest_evidence(events, date, run_dir,
@@ -3838,6 +4128,10 @@ def run_backfill_stage(events, date: str, run_dir,
                           census_counts=_record_stage_totals(
                               consumption_records,
                               "expected_goals")),
+               "gap_queue": {"gaps": len(_gaps), "queued": len(_queue),
+                             "batches": len(_batches),
+                             "fields": sorted({g["field"]
+                                               for g in _gaps})},
                "consumed": applied["consumed"], "census": census}
     write_json_atomic(
         cache_root(run_dir) / ("backfill_summary_%s.json" % date),

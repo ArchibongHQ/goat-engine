@@ -57,7 +57,7 @@ ORACLE_ROOT = os.path.join(FILES_DIR, "oracle_imported")
 SHIM_DIR = os.path.join(FILES_DIR, "oracle_shims")
 
 _SECRET_KEY = re.compile(
-    r"(?i)(secret|token|password|api[_-]?key|cookie|credential|auth)")
+    r"(?i)(secret|token|password|api[_-]?key|cookie|credential|auth|bearer|session|signature|signed|private[_-]?key)")
 
 # Referenced by imported Oracle code, absent from the 71 file
 # import. Each entry names the exact file the HP import must add.
@@ -168,15 +168,32 @@ def freeze_sidecar(sidecar_path, frozen_path):
     return proof
 
 
+_SIGNED_PARAM = re.compile(
+    r"(?i)(token|signature|sig|expires|key|auth|credential|session)")
+
+
+def _strip_signed_url(value):
+    if not isinstance(value, str) or "?" not in value:
+        return value
+    base, _, query = value.partition("?")
+    kept = [part for part in query.split("&") if part
+            and not _SIGNED_PARAM.search(part.split("=", 1)[0])]
+    return base + ("?" + "&".join(kept) if kept else "")
+
+
 def strip_secret_keys(obj):
-    """Drop secret named keys only. No truncation of any list,
+    """Drop secret named keys at any depth and strip signed address
+    query parameters from string values. No truncation of any list,
     string or nesting depth, because truncation is how allMarkets
-    and native blocks were silently cut before."""
+    and native blocks were silently cut before. Any omitted block
+    under a size guard must be named by the caller, never silent."""
     if isinstance(obj, dict):
         return {str(k): strip_secret_keys(v) for k, v in obj.items()
                 if not _SECRET_KEY.search(str(k))}
     if isinstance(obj, list):
         return [strip_secret_keys(v) for v in obj]
+    if isinstance(obj, str):
+        return _strip_signed_url(obj)
     return copy.deepcopy(obj)
 
 
