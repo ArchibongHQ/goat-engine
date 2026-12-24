@@ -106,9 +106,11 @@ class GapWiring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=os.path.join(d,"google_ai_mode"); os.makedirs(root)
             json.dump({"entries":[{"eventId":"e1","field":"corners_for_against","side":"home",
-                                   "value":{"for":6,"against":4,"matches":10},"status":"accepted"},
+                                   "value":{"for":6,"against":4,"matches":10},"status":"accepted",
+                                   "truth":{"confirmed":6,"conflict":0}},
                                   {"eventId":"e1","field":"corners_for_against","side":"away",
-                                   "value":{"for":5,"against":7,"matches":10},"status":"accepted"}]},
+                                   "value":{"for":5,"against":7,"matches":10},"status":"accepted",
+                                   "truth":{"confirmed":6,"conflict":0}}]},
                       open(os.path.join(root,"gapfill_answers.json"),"w"))
             out=gam.apply_backfill_to_events([ev()],"2026-12-24",d)
             row=out["events"][0]
@@ -128,9 +130,10 @@ class EvidenceValidation(unittest.TestCase):
         out=gam.ingest_evidence(events,"2026-12-24",d,evd)
         return d,events,out
     def test_doubtful_not_out_and_suspicious_quarantined(self):
-        d,events,out=self._ingest({"fixtures":[{"fixture":"Alpha vs Beta","referee":"Ref A",
+        d,events,out=self._ingest({"answered_wat":"2026-12-24T10:00:00+01:00","fixtures":[{"fixture":"Alpha vs Beta","referee":"Ref A",
             "home_out":["Out One"],"home_doubtful":["Doubt One"],
-            "away_out":[{"name":"Susp One","identity_flag":True}],"away_doubtful":[]}]})
+            "away_out":["Susp One"],"away_doubtful":[],
+            "identity_suspicious_injuries":["Susp One"]}]})
         applied=gam.apply_backfill_to_events(events,"2026-12-24",d)
         inj=applied["events"][0]["injuries"]
         self.assertEqual(inj["home"]["players"],["Out One"])
@@ -139,7 +142,7 @@ class EvidenceValidation(unittest.TestCase):
         self.assertTrue(any("suspicious" in str(r.get("still_missing_reason"))
                             for r in out["records"]))
     def test_referee_conflict_quarantines_both_and_range_not_consumed(self):
-        d,events,out=self._ingest({"fixtures":[
+        d,events,out=self._ingest({"answered_wat":"2026-12-24T10:00:00+01:00","fixtures":[
             {"fixture":"Alpha vs Beta","referee":"Ref A","yellow_avg_text":"3.00 to 3.25"},
             {"fixture":"Alpha vs Beta","referee":"Ref B","yellow_avg":4.0,"yellow_sample":20}]})
         applied=gam.apply_backfill_to_events(events,"2026-12-24",d)
@@ -159,7 +162,7 @@ class EvidenceValidation(unittest.TestCase):
             gismo.append({"date":date,"home":"Alpha","away":opp,
                           "home_goals":gf,"away_goals":ga})
         d=tempfile.mkdtemp(); evd=os.path.join(d,"ev"); os.makedirs(evd)
-        json.dump({"fixtures":[{"fixture":"Alpha vs Beta","profiles":[
+        json.dump({"answered_wat":"2026-12-24T10:00:00+01:00","fixtures":[{"fixture":"Alpha vs Beta","profiles":[
             {"team":"Alpha","matches":rows,
              "summary":{"corners_for":6,"corners_against":4,"corners_sample":6}}]}]},
             open(os.path.join(evd,"cloud-p.json"),"w"))

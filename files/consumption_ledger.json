@@ -145,7 +145,6 @@
   "referee_livescore",
   "rest_day_differential",
   "routes",
-  "scope",
   "scored_by_band",
   "scored_total",
   "season_crosscheck",
@@ -282,8 +281,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 106,
-  "display_only": 182,
+  "decision": 107,
+  "display_only": 181,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -497,6 +496,7 @@
   "story_selector.py"
  ],
  "eventId": [
+  "arbiter_core.py",
   "board_gate.py",
   "board_honesty.py",
   "board_presentation.py",
@@ -1063,7 +1063,8 @@
   "story_selector.py"
  ],
  "scope": [
-  "build_report.py"
+  "build_report.py",
+  "story_selector.py"
  ],
  "score": [
   "board_gate.py",
@@ -1293,6 +1294,7 @@
   "story_selector.py"
  ],
  "xga": [
+  "slip_builder.py",
   "story_selector.py"
  ],
  "xi_age": [],

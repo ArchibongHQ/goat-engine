@@ -98,8 +98,11 @@ class TestFreshnessGate(JoinTestBase):
         self.assertEqual(code, 0)
         self.assertEqual(report["status"], "ok")
         vs = self.read("verdicts.json")["verdicts"]
+        # Sample counts ride with the pair (atomic stamp): a
+        # numeric xG pair without its sample never counts.
         self.assertEqual(vs[0]["xg"], {"home": 1.8, "away": 1.8,
-                                       "source": "footystats"})
+                                       "source": "footystats",
+                                       "home_n": 5, "away_n": 5})
         self.assertEqual(report["coverage"]["verdicts_with_xg"], 1)
         self.assertEqual(report["coverage"]["selections_with_xg"], 1)
 
@@ -196,7 +199,8 @@ class TestJoinSemantics(JoinTestBase):
         vs = self.read("verdicts.json")["verdicts"]
         # No footystats rows exist, so both sides are None — never 9.9.
         self.assertEqual(vs[0]["xg"], {"home": None, "away": None,
-                                       "source": "footystats"})
+                                       "source": "footystats",
+                                       "home_n": 0, "away_n": 0})
 
     def test_side_with_no_rows_gets_none_never_invented(self):
         self._ok_setup([verdict()], rows_for()[:5])  # home team only

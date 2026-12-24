@@ -1620,10 +1620,18 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
             wake = min(waiting + cooling) if (waiting or cooling) else None
             if wake is None:
                 break
-            # Waiting is bounded by the caller's named horizon. With
-            # no horizon, pending work stays named in the census for
-            # a different route agent instead of sleeping until a
+            # Error backoff is seconds and always sleeps: the
+            # queue retries in this run. Route cooldown waiting
+            # (captcha or usage reset, possibly hours) is bounded
+            # by the caller's named horizon; with no horizon the
+            # pending work stays named in the census for a
+            # different route agent instead of sleeping until a
             # reset hours away, or spinning when sleep is a stub.
+            retry_wake = min(waiting) if waiting else None
+            if retry_wake is not None and wake == retry_wake \
+                    and wake - now <= BACKOFF_CAP_S:
+                sleep(max(0.0, wake - now))
+                continue
             if wait_until_epoch is None or wake > wait_until_epoch:
                 break
             sleep(max(0.0, wake - now))

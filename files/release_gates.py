@@ -333,6 +333,12 @@ def _audit_stale(v):
     stale here. No import fallback: this check is local and
     deterministic."""
     v = v or {}
+    if v.get("evidence_audit_stale") is True or \
+            v.get("audit_stale") is True:
+        # Card-level stale stamp agrees with board_presentation:
+        # a bound audit recorded later must re-normalise the card
+        # before it can read fresh here.
+        return True
     audits = []
     for block in ("goal_verifier", "engine_selfcheck"):
         holder = (v or {}).get(block) or {}
