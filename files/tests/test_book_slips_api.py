@@ -317,7 +317,12 @@ class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):
         self.assertEqual(entry["booked"], 3)
         self.assertEqual(entry["booked_legs"], early_legs)
         self.assertEqual(entry["totalOdds"], 8.00)
-        self.assertIsNone(entry["error"])
+        # Security review high 8: the stub reload returns 2 legs
+        # for a 3-leg early code, so identity is unproven and
+        # the entry ships unverified with the reason named,
+        # never trusted on the early file alone.
+        self.assertFalse(entry["verified"])
+        self.assertIn("identity unproven", entry["error"])
         self.assertIn("early pass", entry["note"])
 
     def test_overnight_carry_without_early_booking_keeps_error_shape(self):

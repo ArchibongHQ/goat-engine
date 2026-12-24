@@ -17,7 +17,7 @@ import re
 from urllib.parse import parse_qs, quote, urlparse
 
 BOOKMAKER = "SportyBet"
-_CODE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
 
 
 def canonical_market_name(market, specifier="", home="", away=""):
@@ -90,19 +90,45 @@ def split_codes(code):
     return [part.strip() for part in code.split(",") if part.strip()]
 
 
-def load_url(code, recorded=None):
-    """Verified SportyBet Nigeria load URL for one booked code."""
-    code = str(code or "").strip()
-    if not _CODE_RE.match(code):
+def validate_share_code(code):
+    """One share code from a server response or a stored file.
+
+    Known codes are short alphanumeric tokens. Anything with a
+    slash, whitespace, query or path shape is not a code and
+    must never be stored, reloaded or delivered."""
+    if not isinstance(code, str) or not _CODE_RE.match(code):
         raise ValueError(f"not a booking code: {code!r}")
+    return code
+
+
+def load_url(code, recorded=None):
+    """Verified SportyBet Nigeria load URL for one booked code.
+
+    A recorded URL is used only when it is exactly the canonical
+    shape for this code: https, the SportyBet host with no
+    credentials or port, the Nigeria path, one shareCode query
+    value and nothing else. Anything else is rebuilt locally."""
+    code = validate_share_code(code)
     if isinstance(recorded, str) and recorded:
         parsed = urlparse(recorded)
         if (parsed.scheme == "https"
                 and parsed.netloc == "www.sportybet.com"
+                and not parsed.username and not parsed.password
                 and parsed.path == "/ng/"
-                and parse_qs(parsed.query).get("shareCode") == [code]):
+                and not parsed.fragment
+                and parse_qs(parsed.query) == {"shareCode": [code]}):
             return recorded
     return "https://www.sportybet.com/ng/?shareCode=" + quote(code, safe="")
+
+
+def validated_code_info(data):
+    """(code, loadUrl) from a share response, or raise.
+
+    The server shareURL is never stored as returned. The load
+    URL is the validated recorded shape or a local rebuild."""
+    data = data if isinstance(data, dict) else {}
+    code = validate_share_code(data.get("shareCode"))
+    return code, load_url(code, data.get("shareURL"))
 
 
 def code_text(code, recorded=None):

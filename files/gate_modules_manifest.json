@@ -52,6 +52,7 @@
     "coverage_honesty.py",
     "market_coverage.py",
     "revised_board.py",
+    "booking_journal.py",
     "booking_links.py",
     "metric_definitions.py",
     "preview_search.py",
@@ -400,7 +401,8 @@
     "Batch split entrypoint, 24 Dec 2026: main_split_batches.py is a core module. It previously existed only as a run-folder copy that excluded every placeholder fixture on a stale assumption, while canonical acquire keeps priced bindable placeholder fixtures, leaving five fixtures with no analysis verdict. The repository script reuses the shared placeholder probe in board_presentation.py, already in the set, so live sync, run folder sync and preflight drift cover the split step.",
     "Delivery receipts writer, 24 Dec 2026: delivery_receipts.py is the one writer of delivery_receipts.json, the record board_acceptance_gate.py reads to prove a delivered correction on Telegram, WhatsApp and main with Feeling Lucky last on WhatsApp only. Nothing wrote that file before, so a delivered board could never prove itself. It joins the core modules so live sync, run folder sync and preflight drift cover it.",
     "Canonical automation closure, 24 Dec 2026: pipeline_watchdog.py and sync_saved_crons.py are core modules, and oracle_audit.py and settlement_slot.py are in the import closure. The withheld watcher executes the live watchdog copy and morning scoring executes the audit and settlement slot files, so a repository fix to any of them must sync live and into the run folder like every other executed file. The closure regression test now derives executed files from the withheld watcher, pipeline health, morning scoring and Feeling Lucky cron bodies as well as the board bodies, with the banned batch builders excluded by name.",
-    "Oracle deviation P0, 24 Dec 2026: oracle_native_plumbing.py and the named atomic_io shim outside the frozen tree are in the set, so live sync and run folder sync carry the verbatim Oracle invocation plumbing and its deviation table with the code that uses them."
+    "Oracle deviation P0, 24 Dec 2026: oracle_native_plumbing.py and the named atomic_io shim outside the frozen tree are in the set, so live sync and run folder sync carry the verbatim Oracle invocation plumbing and its deviation table with the code that uses them.",
+    "Booking journal integrity, 24 Dec 2026: booking_journal.py is the one journal schema, leg identity hash and atomic writer imported by all three bookers and delivery_receipts.py. It must sync with the gate set or every booker fails closed on import in the run folder."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"

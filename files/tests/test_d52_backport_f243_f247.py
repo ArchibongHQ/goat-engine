@@ -288,7 +288,11 @@ class BookSlipsApiD52Case(unittest.TestCase):
         self.assertEqual(len(entry["booked_legs"]), 2)
         self.assertEqual(entry["booked_legs"],
                          first["slips"]["Test slip"]["booked_legs"])
-        self.assertIn("kept", entry.get("note", ""))
+        # Security review 24 Dec 2026: verified survives the skip
+        # only on leg identity hash proof, named in the note.
+        self.assertIn("leg identity hash proof",
+                      entry.get("note", ""))
+        self.assertTrue(entry.get("verified"))
 
     def test_f244_never_rebook_keeps_early_legs(self):
         # Overnight is NEVER_REBOOK: the entry carries the early
@@ -302,9 +306,11 @@ class BookSlipsApiD52Case(unittest.TestCase):
              "loadUrl": "https://www.sportybet.com/ng/?shareCode=KHEXJ6"}]})
         eb_legs = [{"eventId": "sr:match:1", "match": "Home FC v Away FC",
                     "bound_market": "Over/Under", "bound_outcome": "Over 1.5",
+                    "bound_specifier": "total=1.5",
                     "bound_odds": 1.50, "analysed_odds": 1.50},
                    {"eventId": "sr:match:2", "match": "Other FC v Third FC",
                     "bound_market": "1X2", "bound_outcome": "Home",
+                    "bound_specifier": "",
                     "bound_odds": 2.00, "analysed_odds": 2.00}]
         self._write("early_booking.json", {"slips": {"Overnight": {
             "code": "KHEXJ6", "booked": 2, "totalOdds": 3.00,
@@ -316,6 +322,8 @@ class BookSlipsApiD52Case(unittest.TestCase):
         self.assertEqual(entry["booked"], 2)
         self.assertEqual(entry["booked_legs"], eb_legs)
         self.assertIsNone(entry.get("error"))
+        # Security review: early code reload-proved, not trusted.
+        self.assertTrue(entry.get("verified"))
         self.assertEqual(entry.get("note"),
                          "already booked by early pass — not re-booked")
         self.assertEqual(self.post_calls["n"], 0)  # nothing minted
