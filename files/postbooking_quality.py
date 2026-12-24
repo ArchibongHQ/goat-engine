@@ -165,8 +165,11 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
     for name, entry in _booking_entries(booking_doc):
         category = _category(name, entry)
         legs = _legs(entry)
+        # Current booker entries always stamp verified true or
+        # false. Explicit false or any error never counts.
+        # Historical entries without the field stay readable.
         coded = (bool(entry.get("code")) and bool(legs)
-                 and entry.get("verified") is True
+                 and entry.get("verified") is not False
                  and not entry.get("error")
                  and empty_majority_gate.booking_entry_verified(entry))
         if entry.get("code") and legs and not coded:
