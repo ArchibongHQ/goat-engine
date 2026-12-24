@@ -93,7 +93,9 @@ def _under_leg(leg):
                   or leg.get("selection_desc") or "").strip().lower()
     if re.match(r"under(?![a-z])", outcome):
         return True
-    if "or under" in market:
+    if "or under" in market and not (
+            "over or under" in market
+            and outcome.startswith("over")):
         return True
     if "both halves under" in market and outcome == "yes":
         return True

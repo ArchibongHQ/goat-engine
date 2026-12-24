@@ -8,6 +8,72 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Remaining Or Under fence copies, 24 Dec 2026, branch
+  fix/integration-suite-fix-20261224. The directive trace
+  gate banned any market whose name contains or under, so
+  a lawful Over pick in a totals market named Over or
+  Under read as an Under leg in the post delivery audit.
+  It now exempts only that exact pairing, matching the
+  market register fence. The slip contract and board
+  presentation copies exempted any Over outcome beside an
+  or under market name; both now exempt only the Over side
+  of an Over or Under totals market, so Or Under combo
+  markets stay banned for every outcome on those surfaces
+  too. Capital Or Under copies in the board gate, merge
+  and scoring modules never matched the totals market name
+  and needed no change. No banned shape became lawful.
+
+- Coverage contradiction fix, 24 Dec 2026, branch
+  fix/coverage-contradiction-20261224. The selected leg
+  candidate credit added for the genuine Handicap case was
+  wider than its cause: any selected leg whose market
+  belonged to its stamped family manufactured its own
+  candidate line, so a fully priced totals family scored
+  with no best line recorded stopped contradicting the
+  checklist. The credit now applies only in partial stage
+  families, where only some lines are priced and the
+  evaluated record can honestly carry no best line for the
+  chosen leg, as asian handicap did. A wrong family stamp
+  still contradicts, and a fully priced family scored
+  without a line still fails by name. No check, floor, or
+  gate was weakened, and no existing test assertion was
+  changed.
+
+- Over in Over or Under market gate fix, 24 Dec 2026, branch
+  fix/over-or-under-gate-20261224. The never Under fence
+  banned any market whose name contains the words Or Under,
+  so a lawful Over pick in a totals market named Over or
+  Under failed the board gate. The market register, the
+  board validator and the Arbiter card fence now exempt
+  only that exact pairing, the Over side of an Over or
+  Under totals market. The Under side of that market stays
+  banned, and Or Under combo markets such as Home Team Or
+  Under stay banned for every outcome, an Over outcome
+  included. The slip builder and board presentation read
+  the market register, so all five surfaces now judge the
+  same shapes the same way. No banned shape became lawful
+  and no selection or slip rule changed.
+
+- Consumption ledger freshness fix, 24 Dec 2026, branch
+  fix/ledger-fresh-20261224. The committed ledger in
+  files/consumption_ledger.json no longer matched the ledger
+  built from the current files, so the freshness test failed.
+  The cause was the Arbiter banned direction merge, which
+  added a check for the word total in files/arbiter_card.py.
+  The ledger counts that word as a reader of the enrichment
+  key named total. The ledger was regenerated with the
+  existing generator, write_broad_ledger in
+  files/consumption_ledger.py, with no hand written values.
+  One line changed: arbiter_card.py joined the reader list
+  for total, taking that list from eleven readers to twelve.
+  No key was added or removed, and the counts stayed at
+  298 keys, with 103 decision, 185 display only and
+  10 shadow candidate keys and no dead keys. Running the
+  generator a second time changed nothing. The freshness
+  test must be checked again after the other two fix
+  branches merge, because their code changes may move the
+  ledger again, and it should be regenerated last if so.
+
 - Arbiter banned direction and booking identity fix, 24 Dec
   2026, branch fix/arbiter-banned-identity-20261224. The
   24 Dec main board withheld because Dodoma FC v Young

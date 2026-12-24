@@ -37,6 +37,7 @@ import arbiter_core  # noqa: E402
 import arbiter_producer as producer  # noqa: E402
 import arbiter_producers  # noqa: E402
 import arbiter_slips  # noqa: E402
+import market_register  # noqa: E402
 import oracle_adapter  # noqa: E402
 import validate_board  # noqa: E402
 from engine import goat_verifier  # noqa: E402
@@ -52,6 +53,14 @@ BANNED_SHAPES = [
     ("Both Halves Over X.5", "No"),
     ("Both Halves Under X.5", "Yes"),
     ("Home Team Or Under X.5", "Yes"),
+    ("Draw Or Under X.5", "Yes"),
+    ("Away Team Or Under X.5", "Yes"),
+    # A combo market stays banned even with an Over outcome
+    # written on it. Only the totals market named Over or
+    # Under has a lawful Over side.
+    ("Home Team Or Under X.5", "Over 2.5"),
+    ("Over or Under", "Under 2.5"),
+    ("Over or Under", "Yes"),
     ("GG/NG", "No"),
     ("Both Teams To Score", "No"),
     ("1X2 & GG/NG", "Home & No"),
@@ -76,6 +85,9 @@ ALLOWED_SHAPES = [
     ("Goal Bounds", "0-3"),
     ("Goal Bounds", "2-3+"),
     ("Over/Under", "Over 2.5"),
+    ("Over or Under", "Over 2.5"),
+    ("Home Team Over or Under", "Over 1.5"),
+    ("1st Half Over or Under", "Over 0.5"),
     ("Double Chance", "Draw or Away"),
     ("Home Clean Sheet", "Yes"),
     ("1X2", "Away"),
@@ -179,6 +191,8 @@ class ClassifierParity(unittest.TestCase):
             with self.subTest(market=market, outcome=outcome):
                 self.assertTrue(validate_board.is_under(
                     {"market": market, "outcome": outcome}))
+                self.assertTrue(market_register.is_under_direction(
+                    market, outcome))
                 self.assertTrue(arbiter_card.is_banned_leg(
                     {"market_name": market, "specifier": "",
                      "outcome": outcome}))
@@ -203,6 +217,8 @@ class ClassifierParity(unittest.TestCase):
             with self.subTest(market=market, outcome=outcome):
                 self.assertFalse(validate_board.is_under(
                     {"market": market, "outcome": outcome}))
+                self.assertFalse(market_register.is_under_direction(
+                    market, outcome))
                 self.assertFalse(arbiter_card.is_banned_leg(
                     {"market_name": market, "specifier": "",
                      "outcome": outcome}))

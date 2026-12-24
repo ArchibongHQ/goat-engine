@@ -181,7 +181,15 @@ def is_banned_leg(leg: dict) -> bool:
                  or "").strip().lower()
     if outcome.startswith("under") or outcome == "u":
         return True
-    if "or under" in market or "or under" in outcome:
+    # Or Under combos win on the Under leg alone, so the
+    # market name bans them for every outcome. The totals
+    # market named Over or Under is not a combo: its Over
+    # side is lawful and its Under side is banned by the
+    # outcome arm above. Only that exact pairing is exempt.
+    if ("or under" in market and not (
+            "over or under" in market
+            and outcome.startswith("over"))) \
+            or "or under" in outcome:
         return True
     if "both halves under" in market and outcome == "yes":
         return True

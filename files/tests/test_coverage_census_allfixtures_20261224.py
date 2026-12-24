@@ -8,10 +8,13 @@ the coverage ledger because the evaluated family record came from
 the other engine's analysis.
 
 1. an-checklist: a selected Handicap leg is itself a concrete
-   candidate line for asian_handicap, even when the evaluated
-   family record carries no best_line. A Double Chance leg stamped
-   asian_handicap stays a contradiction: the family stamp is wrong
-   and must not be papered over here.
+   candidate line for asian_handicap, a partial stage family,
+   even when the evaluated family record carries no best_line.
+   A Double Chance leg stamped asian_handicap stays a
+   contradiction: the family stamp is wrong and must not be
+   papered over here. A fully priced family scored with no
+   best_line recorded stays a contradiction too: the selection
+   stamp does not manufacture the missing candidate line.
 2. an-scored-share: a census covering fewer fixtures than the
    board is stale and must be regenerated, not quoted.
 3. rep-fixtures: an all-fixtures file whose proof manifest counts
@@ -59,6 +62,19 @@ class AsianHandicapCandidateLine(unittest.TestCase):
         self.assertTrue(any("asian_handicap selected" in c
                             for c in board["contradictions"]),
                         board["contradictions"])
+
+    def test_fully_priced_family_scored_without_line_contradicts(self):
+        # Totals is fully priced: scored 70 with no best_line and
+        # no selected mark, then stamped selected as Over/Under.
+        # The stamp must not manufacture the missing candidate.
+        status, evidence = market_coverage.checklist_coverage_check([{
+            "markets_offered": ["Over/Under"],
+            "evaluated_families": {
+                "totals": {"combined_score": 70.0}},
+            "selected_family": "totals",
+            "selected_market": "Over/Under"}])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("no candidate", evidence)
 
 
 class StaleScoredShareCensus(unittest.TestCase):
