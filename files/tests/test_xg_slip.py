@@ -348,12 +348,18 @@ class TestXgSlipProof(unittest.TestCase):
     def test_xg_slip_fills_10_of_10_on_5_dec(self):
         # C-plus (F-350/F-351): every assigned selection is
         # slip-eligible (labels penalty-rank), and FotMob xG counts
-        # for presence (F-351), so the 5 Dec xG pool is 77. The
-        # doctrine handicap cap (14 Dec audit-live, PR #363) then
-        # caps handicap legs at 35%: 4/10 -> 3/9, dropping one leg
-        # because no story-aligned non-handicap alternative is
-        # stamped on this legacy board (story flags absent), so
-        # the slip books 9 cleanest-first.
+        # for presence (F-351), so the 5 Dec xG pool is 77.
+        # Test-change-reason: Peter discarded the clean floor
+        # fence on 24 Dec 2026 at 11:22 WAT, so the old
+        # "clean-slip lb_ev gate" note no longer explains a
+        # short xG slip. This legacy board still ships no xG
+        # leg, for a different reason that still binds: the
+        # release gate in the slip contract excludes every
+        # selected leg for a stale audit and a missing odds
+        # age, and no qualifying replacement exists in the
+        # pool. Coverage is present, so this is not the
+        # zero-coverage suspended case. The slip ships empty
+        # with the reason named. It is never padded.
         xg_slip = self.built["xg_10"]
         eligible, _ = slip_builder.eligible_legs(self.verdicts, self.cfg)
         with_xg = [v for v in eligible if slip_builder.has_xg(v)]
@@ -362,24 +368,34 @@ class TestXgSlipProof(unittest.TestCase):
         # 5 Dec board is thin, so 77 remain eligible.
         self.assertEqual(len(with_xg), 77,
                          "5 Dec board: 77 eligible legs carry xG")
-        # Clean rule softened 16 Dec 2026 (Peter, 16 Dec 09:15 WAT): xG 10
-        # is a clean slip, so legs failing the clean gate are
-        # excluded and the legacy board ships short, never padded.
-        # Every shipped leg still carries xG and push-corrected
-        # lb_ev >= -0.218. Point EV does not gate.
-        self.assertLessEqual(len(xg_slip["legs"]), 9)
-        for v in xg_slip["legs"]:
-            self.assertTrue(slip_builder.has_xg(v), v["eventId"])
-            self.assertGreaterEqual(
-                (v.get("lb_ev") or 0)
-                + (v.get("p_push") or v.get("p_draw") or 0),
-                -0.218)
-        if len(xg_slip["legs"]) < 9:
-            # Test-change-reason: builder note wording is now
-            # "clean-slip lb_ev gate: N below-floor leg(s) excluded".
-            self.assertTrue(any(
-                "clean-slip lb_ev gate" in n
-                for n in xg_slip["notes"]), xg_slip["notes"])
+        self.assertEqual(xg_slip["qualified"], 77)
+        self.assertEqual(xg_slip["legs"], [])
+        self.assertIsNone(xg_slip["combined_odds"])
+        self.assertEqual(xg_slip["display_name"], "xG 10")
+        self.assertFalse(xg_slip["renamed"])
+        self.assertIn("77 qualified leg(s) but 0 shipped",
+                      xg_slip["empty_reason"])
+        self.assertIn("slip contract excluded every leg",
+                      xg_slip["empty_reason"])
+        self.assertIn(
+            "release_gate:audit_stale,odds_age_missing=3",
+            xg_slip["empty_reason"])
+        self.assertIn(
+            "release_gate:audit_stale,quarantined,"
+            "odds_age_missing=3",
+            xg_slip["empty_reason"])
+        self.assertNotIn("suspended", xg_slip["empty_reason"])
+        self.assertFalse(any(
+            "clean-slip lb_ev gate" in note
+            for note in xg_slip["notes"]), xg_slip["notes"])
+        exclusions = xg_slip["exclusions"]
+        self.assertEqual(len(exclusions), 6)
+        for exclusion in exclusions:
+            self.assertTrue(
+                exclusion["reason"].startswith(
+                    "release_gate:audit_stale"), exclusion)
+            self.assertIn("odds_age_missing", exclusion["reason"])
+            self.assertIsNone(exclusion["replacement_quality"])
 
     def test_board_has_21_slips_in_board_order_flag_off(self):
         # Test-change-reason: Peter retired six categories on
