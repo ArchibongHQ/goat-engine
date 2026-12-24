@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
@@ -200,6 +201,39 @@ class TestParityPoolBeforeOptimizer(unittest.TestCase):
         self.assertEqual([r["eventId"] for r in admitted],
                          ["a", "b", "c"])
         self.assertEqual(excluded, {"bad": ["verdict_r25"]})
+
+    def test_audit_second_in_joined_violations_excluded(self):
+        # Karbalaa shape, 24 Dec 2026: release_gate_reason joins
+        # every violation with commas. When another violation
+        # comes first, the audit fence is second in the string.
+        # The pool must still exclude the leg before the
+        # optimizer, not choose it and drop it at contract time.
+        ranked = [rated("karbalaa"), rated("a"), rated("b"),
+                  rated("c")]
+        verdicts = {
+            eid: verdict(
+                eid, market="Over/Under", outcome="Over 1.5",
+                evidence_verdict="SUPPORTED",
+                story_pick={"market": "Over/Under",
+                            "outcome": "Over 1.5"})
+            for eid in ("karbalaa", "a", "b", "c")}
+        joined = ("release_gate:synthetic_leg_confidence_mismatch,"
+                  "audit_unverifiable")
+
+        def contract_reason(_cat, leg):
+            if leg.get("eventId") == "karbalaa":
+                return joined
+            return None
+
+        with mock.patch.object(
+                slip_builder._contract, "leg_contract_reason",
+                side_effect=contract_reason):
+            admitted, excluded = slip_builder._tier1_parity_admitted(
+                ranked, verdicts, "three_odds")
+        self.assertEqual([r["eventId"] for r in admitted],
+                         ["a", "b", "c"])
+        self.assertEqual(
+            excluded, {"karbalaa": ["slip_contract:%s" % joined]})
 
     def test_overlap_cap_reserves_whole_rollover_slip(self):
         # Same day, second cut: parity fixed, the overlap cap then
