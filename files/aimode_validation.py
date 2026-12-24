@@ -22,7 +22,7 @@ import math
 import re
 import unicodedata
 from datetime import date, datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import unquote as urllib_unquote, urlparse
 
 # Source domains whose football statistics pages may support a record.
 # A subdomain of a listed domain is allowed. Anything else is
@@ -67,7 +67,7 @@ CLUB_FORM_WORDS = frozenset({
 })
 
 INJECTION_PATTERNS = (
-    re.compile(r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions?\b", re.I),
+    re.compile(r"\b(ignore|disregard|override|forget)\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions?|directions?|prompts?|rules?)\b", re.I),
     re.compile(r"\b(system|developer)\s+(prompt|message|instructions?)\b", re.I),
     re.compile(r"\b(run|execute|invoke)\s+(this\s+)?(command|script|code|tool)\b", re.I),
     re.compile(r"\b(fetch|open|visit|download)\s+(this\s+)?(url|link|page)\b", re.I),
@@ -149,6 +149,14 @@ def validate_source_url(url) -> dict:
                for d in ALLOWED_SOURCE_DOMAINS):
         result["reason"] = "source_domain_not_allowlisted"
         return result
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if len(segments) < 2 or sum(len(seg) for seg in segments) < 4:
+        result["reason"] = "generic_source_url_no_team_page"
+        return result
+    if len(url) > 500 or any(ch.isspace() for ch in url) or \
+            injection_flags(urllib_unquote(parsed.query + " " + parsed.fragment)):
+        result["reason"] = "source_url_instruction_or_oversized"
+        return result
     result["ok"] = True
     result["host"] = host
     return result
@@ -172,11 +180,11 @@ def injection_flags(text) -> list:
 
 
 def _number(value):
-    if isinstance(value, bool) or value is None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (OverflowError, ValueError):
         return None
     return out if math.isfinite(out) else None
 
@@ -208,7 +216,18 @@ def _parse_day(value):
 def _season_key(value) -> str:
     text = _fold(value)
     years = re.findall(r"(20\d{2})", text)
+    short = re.search(r"20\d{2}\s*[/-]\s*(\d{2})(?!\d)", text)
+    if short and len(years) == 1:
+        start = int(years[0])
+        end = (start // 100) * 100 + int(short.group(1))
+        if end <= start:
+            end += 100
+        if end != start + 1:
+            return "invalid-season"
+        return "%d-%d" % (start, end)
     if len(years) >= 2:
+        if int(years[1]) != int(years[0]) + 1:
+            return "invalid-season"
         return "%s-%s" % (years[0], years[1])
     if len(years) == 1:
         year = int(years[0])
@@ -223,12 +242,14 @@ def _competition_matches(expected, named) -> bool:
         return True
     if not named:
         return False
+    drop = {"the", "season"}
     expected_tokens = {t for t in _tokens(expected)
-                       if t not in {"the", "league", "cup"}}
-    named_tokens = set(_tokens(named))
-    if not expected_tokens:
-        return _fold(expected) == _fold(named)
-    return expected_tokens.issubset(named_tokens)
+                       if t not in drop and not re.fullmatch(r"20\d{2}", t)
+                       and not re.fullmatch(r"\d{2}", t)}
+    named_tokens = {t for t in _tokens(named)
+                    if t not in drop and not re.fullmatch(r"20\d{2}", t)
+                    and not re.fullmatch(r"\d{2}", t)}
+    return bool(expected_tokens) and expected_tokens == named_tokens
 
 
 def validate_xg_record(record, *, expected_team, competition=None,
@@ -258,9 +279,23 @@ def validate_xg_record(record, *, expected_team, competition=None,
 
     # Structured fields only. Instruction-like text in a field that
     # should hold a name or a label quarantines the record.
-    for field in ("team", "competition", "season", "metric_kind", "basis"):
-        if injection_flags(record.get(field)):
-            reasons.append("instruction_text_in_%s" % field)
+    def fence(value, field, depth=0):
+        if depth > 6:
+            reasons.append("oversized_nesting_in_%s" % field)
+        elif isinstance(value, str):
+            if len(value) > 500 or "<" in value or ">" in value or injection_flags(value):
+                reasons.append("instruction_text_in_%s" % field)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                fence(item, "%s.%s" % (field, key), depth + 1)
+        elif isinstance(value, (list, tuple)):
+            if len(value) > 50:
+                reasons.append("oversized_list_in_%s" % field)
+            for item in value:
+                fence(item, field, depth + 1)
+    for field, value in record.items():
+        if field not in ("source_urls", "sources", "source"):
+            fence(value, str(field))
 
     named_team = record.get("team")
     if not same_team(expected_team, named_team, aliases):
@@ -310,15 +345,27 @@ def validate_xg_record(record, *, expected_team, competition=None,
     elif requested_kind == "goals_estimate" and not goals_basis:
         reasons.append("metric_kind_mismatch")
 
-    urls = record.get("source_urls") or record.get("sources") or []
-    if isinstance(urls, str):
-        urls = [urls]
+    urls = []
+    for _key in ("source_urls", "sources"):
+        _value = record.get(_key)
+        if _value is None:
+            continue
+        if not isinstance(_value, list):
+            urls = _value
+            break
+        urls.extend(_value)
+    if isinstance(urls, list) and record.get("source"):
+        urls.append(record["source"])
     source_checks = [validate_source_url(u) for u in urls] \
         if isinstance(urls, list) else []
-    if not source_checks:
+    if not isinstance(urls, list):
+        reasons.append("source_urls_not_list")
+    elif not source_checks:
         reasons.append("source_url_missing")
-    elif not any(c["ok"] for c in source_checks):
-        reasons.append("no_allowlisted_source_url")
+    elif not all(c["ok"] for c in source_checks):
+        reasons.extend(c["reason"] for c in source_checks if not c["ok"])
+        if not any(c["ok"] for c in source_checks):
+            reasons.append("no_allowlisted_source_url")
 
     as_of = _parse_day(record.get("as_of") or record.get("fetched_at"))
     kickoff_day = _parse_day(kickoff)

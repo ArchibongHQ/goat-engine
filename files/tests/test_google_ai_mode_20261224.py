@@ -62,6 +62,10 @@ def xg_json_answer(query, xgf=1.42, xga=1.08):
         "source_urls": ["https://footystats.org/clubs/test-1"]})
 
 
+def xg_scopes(teams):
+    return {team: ("Test League", "2026/27") for team in teams}
+
+
 def gap_event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
     return {"eventId": eid, "home": home, "away": away,
             "league": "Test League", "kickoff_wat": DATE + "T20:00:00",
@@ -113,7 +117,8 @@ class XgResidualTest(unittest.TestCase):
 
             stats = gam.collect_xg(
                 ["Arsenal", "Alpha FC", "Old Team"], structured, cache,
-                ask, sleep_s=0, sleep=lambda s: None)
+                ask, sleep_s=0, sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC"]), date=DATE)
             self.assertEqual(len(asked), 1)
             self.assertIn("Alpha FC", asked[0])
             self.assertEqual(stats["matched"], 1)
@@ -343,7 +348,8 @@ class PlumbingTest(unittest.TestCase):
                                           "src": "fotmob"}}
                 stats = gam.collect_xg(
                     ["Arsenal", "Alpha FC"], structured, cache, None,
-                    sleep_s=0, live=True)
+                    sleep_s=0, live=True,
+                    team_scopes=xg_scopes(["Alpha FC"]), date=DATE)
         finally:
             xg_tool.fetch_xg_fallback_table = original
         self.assertEqual(calls, [(["Alpha FC"], 1, 4000)])
@@ -904,7 +910,8 @@ class BackfillPolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "ai_mode_xg.json"
             stats = gam.collect_xg(teams, {}, cache, ask, sleep_s=0,
-                                   sleep=lambda s: None)
+                                   sleep=lambda s: None,
+                                   team_scopes=xg_scopes(teams), date=DATE)
             self.assertEqual(len(asked), 55)
             self.assertEqual(stats["gap"], 55)
             self.assertEqual(stats["queried"], 55)
@@ -929,7 +936,8 @@ class BackfillPolicyTest(unittest.TestCase):
             stats = gam.collect_xg(
                 ["Alpha FC", "Beta FC"], {},
                 Path(tmp) / "ai_mode_xg.json", None,
-                ask_routes=routes, sleep_s=0, sleep=lambda s: None)
+                ask_routes=routes, sleep_s=0, sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
             self.assertFalse(stats["blocked"])
             self.assertTrue(stats["route_blocked"])
             self.assertEqual(stats["blocked_routes"], ["vm"])
@@ -1049,7 +1057,8 @@ class BackfillPolicyTest(unittest.TestCase):
                 ["Alpha FC", "Beta FC"], {},
                 Path(tmp) / "google_ai_mode" / "xg" /
                 "ai_mode_xg.json", xg_ask, sleep_s=0,
-                sleep=lambda s: None)
+                sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
             applied = gam.apply_backfill_to_events([event], DATE, tmp)
             filled = applied["events"][0]
             self.assertEqual(applied["consumed"]["stats"], 1)

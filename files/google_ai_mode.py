@@ -47,6 +47,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import hashlib
+import stat as _stat
 import json
 import os
 import random
@@ -582,7 +584,121 @@ def residual_xg_teams(teams, structured_table) -> list:
     return [t for t in teams if funnel.find_record(table, t) is None]
 
 
-def validated_xg_record(record, expected_team, kickoff=None):
+def _injury_players_list(value, max_items=30):
+    """Validate cached injury players: names or name/type/reason dicts."""
+    if value is None:
+        return [], True
+    if not isinstance(value, list) or len(value) > max_items:
+        return [], False
+    out = []
+    for item in value:
+        if isinstance(item, str):
+            name = _plain_name(item)
+            if name is None:
+                return [], False
+            out.append(name)
+        elif isinstance(item, dict) and set(item) <= {
+                "name", "type", "reason", "status"}:
+            name = _plain_name(item.get("name"))
+            kind = item.get("type") or item.get("status") or "out"
+            reason = item.get("reason") or ""
+            if name is None or kind not in (
+                    "out", "doubtful", "suspended", "injured",
+                    "ruled_out", "questionable"):
+                return [], False
+            if not isinstance(reason, str) or len(reason) > 200 or \
+                    "<" in reason or ">" in reason:
+                return [], False
+            import aimode_validation as val
+            if val.injection_flags(reason):
+                return [], False
+            out.append({"name": name, "type": kind, "reason": reason})
+        else:
+            return [], False
+    return out, True
+
+
+def _canonical_hash(value) -> str:
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def _season_from_text(value):
+    match = re.search(r"(20\d{2})\s*[/-]\s*(\d{2,4})", str(value or ""))
+    if not match:
+        return None
+    start, end = int(match.group(1)), match.group(2)
+    end_year = int(end) if len(end) == 4 else (start // 100) * 100 + int(end)
+    if end_year <= start:
+        end_year += 100
+    return "%d/%02d" % (start, end_year % 100)
+
+
+def _expected_xg_scope(event, side, date, candidate_competition=None):
+    """Expected competition and season for one side, never answer-led.
+
+    Side scope fields win. Fixture league is next. A cup fixture is
+    the one named exception: expected goals scope is the team league
+    season, so a non-cup candidate competition is accepted as scope
+    only with the expected season still enforced by the validator.
+    """
+    event = event if isinstance(event, dict) else {}
+    competition = (event.get(side + "_xg_competition") or
+                   event.get(side + "_competition") or
+                   event.get("xg_competition") or
+                   event.get("competition") or event.get("league"))
+    season = (event.get(side + "_season") or event.get("season") or
+              event.get("season_name") or
+              ((event.get("stats") or {}).get("ids") or {}).get("season")
+              if isinstance(event.get("stats"), dict) else None)
+    season = _season_from_text(season) or season
+    if not season:
+        try:
+            day = datetime.strptime(str(date)[:10], "%Y-%m-%d").date()
+            start = day.year if day.month >= 8 else day.year - 1
+            season = "%d/%02d" % (start, (start + 1) % 100)
+        except ValueError:
+            season = None
+    # Cup fixtures need an explicit side scope field. The candidate
+    # competition never becomes the expected competition.
+    return competition, season
+
+
+def _plain_name(value, max_len=80):
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    if not text or len(text) > max_len or "<" in text or ">" in text:
+        return None
+    import aimode_validation as val
+    if val.injection_flags(text):
+        return None
+    tokens = text.split()
+    if any(not any(ch.isalpha() for ch in token) or
+           any(not (ch.isalpha() or ch in "'’.-") for ch in token)
+           for token in tokens):
+        return None
+    return text
+
+
+def _plain_name_list(value, max_items=30):
+    if value is None:
+        return [], True
+    if not isinstance(value, list) or len(value) > max_items:
+        return [], False
+    out = []
+    for item in value:
+        name = _plain_name(item)
+        if name is None:
+            return [], False
+        if name not in out:
+            out.append(name)
+    return out, True
+
+
+def validated_xg_record(record, expected_team, kickoff=None,
+                        expected_competition=None, expected_season=None):
     """Lane H validation at the plumbing boundary.
 
     Returns (payload, reasons). Payload is the clean downstream
@@ -609,20 +725,45 @@ def validated_xg_record(record, expected_team, kickoff=None):
         reasons.extend(rec.get("quarantine_reasons") or
                        envelope.get("quarantine_reasons") or
                        ["quarantined_in_cache"])
-    urls = rec.get("source_urls") or rec.get("sources") or []
-    if isinstance(urls, str):
-        urls = [urls]
+    urls = []
+    for _key in ("source_urls", "sources"):
+        _value = rec.get(_key)
+        if _value is None:
+            continue
+        if not isinstance(_value, list):
+            reasons.append("source_urls_not_list")
+            continue
+        urls.extend(_value)
     if rec.get("source"):
-        urls = list(urls) + [rec["source"]]
-    urls = [u if str(u).startswith("http") else "https://" + str(u)
-            for u in urls if u]
-    if urls and all(urllib.parse.urlparse(u).path in ("", "/")
-                    for u in urls):
-        reasons.append("generic_source_url_no_team_page")
+        urls.append(rec["source"])
+    if not rec.get("team"):
+        reasons.append("team_missing")
+    def _fence_extra(value, depth=0):
+        if depth > 6:
+            reasons.append("oversized_nesting_in_record")
+        elif isinstance(value, str):
+            if len(value) > 500 or "<" in value or ">" in value or val.injection_flags(value):
+                reasons.append("instruction_text_in_record_field")
+        elif isinstance(value, dict):
+            for _item in value.values():
+                _fence_extra(_item, depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for _item in value:
+                _fence_extra(_item, depth + 1)
+    for _key, _value in rec.items():
+        if _key not in ("source_urls", "sources", "source", "binding"):
+            _fence_extra(_value)
+    if not isinstance(urls, list):
+        reasons.append("source_urls_not_list")
+        urls = []
+    elif any(not isinstance(u, str) for u in urls):
+        reasons.append("source_url_not_string")
+        urls = [u for u in urls if isinstance(u, str)]
     candidate = {
-        "team": rec.get("team") or expected_team,
+        "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
-        "season": rec.get("season"),
+        "season": rec.get("season") or _season_from_text(
+            rec.get("competition") or rec.get("div")),
         "matches": rec.get("matches", rec.get("n")),
         "xgf": rec.get("xgf", rec.get("xgf_per_match")),
         "xga": rec.get("xga", rec.get("xga_per_match")),
@@ -632,8 +773,16 @@ def validated_xg_record(record, expected_team, kickoff=None):
         "metric_kind": rec.get("metric_kind") or rec.get("xg_basis"),
         "basis": rec.get("basis"),
     }
+    if not expected_competition:
+        reasons.append("expected_competition_missing")
+    if not expected_season:
+        reasons.append("expected_season_missing")
+    if not candidate.get("season"):
+        reasons.append("season_missing")
     verdict = val.validate_xg_record(
-        candidate, expected_team=expected_team, kickoff=kickoff)
+        candidate, expected_team=expected_team,
+        competition=expected_competition, season=expected_season,
+        kickoff=kickoff)
     reasons.extend(verdict.get("reasons") or [])
     if reasons or verdict.get("status") != "accepted":
         return None, sorted(set(str(r) for r in reasons)) or \
@@ -646,7 +795,9 @@ def validated_xg_record(record, expected_team, kickoff=None):
             "as_of": payload["as_of"],
             # Audit-side only: cache keeps the source page so apply
             # can revalidate; the event shape never carries it.
-            "source_urls": urls}, []
+            "source_urls": [c["url"] for c in
+                            verdict["audit"]["source_checks"]
+                            if c["ok"]]}, []
 
 
 def merge_xg_tables(structured_table, ai_table) -> dict:
@@ -669,9 +820,25 @@ def merge_xg_tables(structured_table, ai_table) -> dict:
             continue
         if funnel.find_record(merged, key) is not None:
             continue
+        _xgf, _xga = inner.get("xgf"), inner.get("xga")
+        if not all(isinstance(v, (int, float)) and
+                   not isinstance(v, bool) and 0.05 <= v <= 3.75
+                   for v in (_xgf, _xga)):
+            continue
         merged[key] = normalise_downstream(dict(inner))
     return merged
 
+
+def _team_xg_scopes(events, date):
+    scopes = {}
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        for side in ("home", "away"):
+            team = event.get(side) or event.get(side + "_team")
+            if team and team not in scopes:
+                scopes[team] = _expected_xg_scope(event, side, date)
+    return scopes
 
 def collect_xg(teams, structured_table, cache_path: Path,
                ask: Optional[Callable[[str], Optional[str]]] = None,
@@ -683,7 +850,8 @@ def collect_xg(teams, structured_table, cache_path: Path,
                live: bool = False,
                deadline_epoch: Optional[float] = None,
                ask_routes=None,
-               team_priorities=None) -> dict:
+               team_priorities=None, team_scopes=None,
+               date=None) -> dict:
     """Expected goals for every team still missing structured data.
 
     Both teams from every daily fixture enter the queue when their
@@ -708,7 +876,14 @@ def collect_xg(teams, structured_table, cache_path: Path,
     table = load_json(cache_path, {})
     residual = residual_xg_teams(teams, structured_table)
     funnel = oracle_tool("xg_funnel")
-    todo = [t for t in residual if funnel.find_record(table, t) is None]
+    def _needs_query(team):
+        found = funnel.find_record(table, team)
+        if found is None:
+            return True
+        rec = found[1] if isinstance(found[1], dict) else {}
+        return rec.get("status") == "quarantined" and not any(
+            "conflict" in str(r) for r in rec.get("quarantine_reasons") or [])
+    todo = [t for t in residual if _needs_query(t)]
     stats = {"teams": len(teams), "gap": len(residual),
              "residual": len(residual),
              "cached": len(residual) - len(todo), "queried": 0,
@@ -738,7 +913,12 @@ def collect_xg(teams, structured_table, cache_path: Path,
         for key, rec in (fetched or {}).items():
             if funnel.find_record(table, key) is not None:
                 continue
-            payload, why = validated_xg_record(rec, key)
+            _scope = ((team_scopes or {}).get(key) or
+                      (team_scopes or {}).get(rec.get("team")) or (None, None))
+            payload, why = validated_xg_record(
+                rec, key, kickoff=date,
+                expected_competition=_scope[0],
+                expected_season=_scope[1])
             stats["answered"] += 1
             stats["parsed"] += 1
             if payload:
@@ -797,10 +977,13 @@ def collect_xg(teams, structured_table, cache_path: Path,
             except Exception:
                 parsed_record = None
             if parsed_record:
-                parsed_record["as_of"] = datetime.now(
-                    tz=timezone.utc).date().isoformat()
+                parsed_record.setdefault("as_of", datetime.now(
+                    tz=timezone.utc).date().isoformat())
+                _scope = (team_scopes or {}).get(team) or (None, None)
                 payload, _why = validated_xg_record(
-                    parsed_record, team)
+                    parsed_record, team, kickoff=date,
+                    expected_competition=_scope[0],
+                    expected_season=_scope[1])
                 if payload:
                     found = payload
                     break
@@ -2040,12 +2223,20 @@ def apply_backfill_to_events(events, date: str, run_dir,
         root / "aimode" / ("referee_%s.json" % date), {})
     injuries_detail = load_json(
         root / "aimode" / ("injuries_%s.json" % date), {})
-    referee_by_id = {str(r.get("eventId")): r for r in
-                     referee_detail.get("entries") or []
-                     if isinstance(r, dict)}
-    injuries_by_id = {str(r.get("eventId")): r for r in
-                      injuries_detail.get("entries") or []
-                      if isinstance(r, dict)}
+    def _by_id_unique(detail):
+        out = {}
+        for r in detail.get("entries") or []:
+            if not isinstance(r, dict) or not r.get("eventId"):
+                continue
+            eid = str(r["eventId"])
+            if eid in out and out[eid] != r:
+                out[eid] = {"eventId": eid, "status": "quarantined",
+                            "quarantine_reasons": ["duplicate_cache_entries_conflict"]}
+            else:
+                out[eid] = r
+        return out
+    referee_by_id = _by_id_unique(referee_detail)
+    injuries_by_id = _by_id_unique(injuries_detail)
     consumed = {"stats": stats_result["filled"], "xg": 0,
                 "xg_teams": 0, "referee": 0, "injuries": 0}
     for row in rows:
@@ -2061,12 +2252,15 @@ def apply_backfill_to_events(events, date: str, run_dir,
             team = row.get(side) or row.get(side + "_team") or ""
             found = funnel.find_record(merged_xg, team)
             record = found[1] if found else None
-            if record and record.get("src") in (None, "fotmob",
-                                                "footystats",
-                                                "understat", "fbref",
-                                                "gismo") and \
-                    record.get("n") is None and \
-                    not record.get("source_urls"):
+            _in_ai_cache = funnel.find_record(ai_xg, team) is not None
+            if record and not _in_ai_cache and record.get("src") in (
+                    "fotmob", "footystats", "understat", "fbref",
+                    "gismo") and record.get("n") is None and \
+                    not record.get("source_urls") and all(
+                        isinstance(record.get(k), (int, float)) and
+                        not isinstance(record.get(k), bool) and
+                        0.05 <= record.get(k) <= 3.75
+                        for k in ("xgf", "xga")):
                 # Structured table row already supplied upstream.
                 filled_xg[side] = normalise_downstream({
                     "xgf": record.get("xgf"), "xga": record.get("xga"),
@@ -2075,9 +2269,13 @@ def apply_backfill_to_events(events, date: str, run_dir,
                     record.get("competition") or ""})
                 consumed["xg_teams"] += 1
             elif record:
+                exp_comp, exp_season = _expected_xg_scope(
+                    row, side, date, record.get("competition"))
                 payload, why = validated_xg_record(
                     record, team,
-                    kickoff=_kickoff_utc(row, date)[:10])
+                    kickoff=_kickoff_utc(row, date)[:10],
+                    expected_competition=exp_comp,
+                    expected_season=exp_season)
                 if payload:
                     filled_xg[side] = {
                         "xgf": payload["xgf"], "xga": payload["xga"],
@@ -2100,19 +2298,36 @@ def apply_backfill_to_events(events, date: str, run_dir,
         eid = str(row.get("eventId") or row.get("event_id") or "")
         if not row.get("referee"):
             entry = referee_by_id.get(eid) or {}
-            if entry.get("status") == "found" and entry.get("referee"):
+            _avg = entry.get("cards_avg")
+            if _avg is None:
+                _avg = entry.get("avgYellowCards")
+            _sample = entry.get("cards_sample")
+            if _sample is None:
+                _sample = entry.get("cards_n")
+            _pen = entry.get("penalties_avg")
+            if _pen is None:
+                _pen = entry.get("penaltiesPerMatch")
+            _scope = entry.get("cards_scope")
+            _ref_ok = (
+                _plain_name(entry.get("referee")) is not None and
+                (_avg is None or (isinstance(_avg, (int, float)) and
+                                  not isinstance(_avg, bool) and
+                                  0 <= _avg <= 10)) and
+                (_sample is None or (isinstance(_sample, int) and
+                                     not isinstance(_sample, bool) and
+                                     1 <= _sample <= 1000)) and
+                (_pen is None or (isinstance(_pen, (int, float)) and
+                                  not isinstance(_pen, bool) and
+                                  0 <= _pen <= 5)) and
+                (_scope is None or (isinstance(_scope, str) and
+                                    len(_scope) <= 300 and
+                                    "<" not in _scope and ">" not in _scope and
+                                    not __import__("aimode_validation").injection_flags(_scope))))
+            if entry.get("status") == "found" and _ref_ok:
                 row["referee"] = normalise_downstream({
-                    "name": entry["referee"],
-                    "cards_avg": entry.get("cards_avg")
-                    if entry.get("cards_avg") is not None
-                    else entry.get("avgYellowCards"),
-                    "cards_sample": entry.get("cards_sample")
-                    if entry.get("cards_sample") is not None
-                    else entry.get("cards_n"),
-                    "cards_scope": entry.get("cards_scope"),
-                    "penalties_avg": entry.get("penalties_avg")
-                    if entry.get("penalties_avg") is not None
-                    else entry.get("penaltiesPerMatch"),
+                    "name": _plain_name(entry["referee"]),
+                    "cards_avg": _avg, "cards_sample": _sample,
+                    "cards_scope": _scope, "penalties_avg": _pen,
                 })
                 consumed["referee"] += 1
                 if "referee" not in fields:
@@ -2120,7 +2335,20 @@ def apply_backfill_to_events(events, date: str, run_dir,
         current_injuries = row.get("injuries")
         if current_injuries in (None, "", [], {}):
             entry = injuries_by_id.get(eid) or {}
-            if entry.get("status") in ("found", "none_reported"):
+            _home_players, _ok_h = _injury_players_list(
+                entry.get("home_injuries"))
+            _away_players, _ok_a = _injury_players_list(
+                entry.get("away_injuries"))
+            _status_ok = all(
+                entry.get(k) in (None, "found", "none_reported", "listed",
+                                 "unknown")
+                for k in ("home_status", "away_status"))
+            _missing = [entry.get("home_missing_usual_starters"),
+                        entry.get("away_missing_usual_starters")]
+            _missing_ok = all(v is None or (isinstance(v, int) and
+                              not isinstance(v, bool) and 0 <= v <= 11)
+                              for v in _missing)
+            if entry.get("status") in ("found", "none_reported") and _ok_h and _ok_a and _status_ok and _missing_ok:
                 # Shape central availability reads: per-side block
                 # with missing_usual_starters. Top-scorer status is
                 # unknown and stays absent, never invented.
@@ -2131,7 +2359,7 @@ def apply_backfill_to_events(events, date: str, run_dir,
                 row["injuries"] = normalise_downstream({
                     "status": entry["status"],
                     "home": {
-                        "players": entry.get("home_injuries") or [],
+                        "players": _home_players,
                         "status": entry.get("home_status") or
                         ("listed" if entry.get("home_injuries")
                          else entry["status"]),
@@ -2140,7 +2368,7 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         "top_scorer_out":
                             entry.get("home_top_scorer_out")},
                     "away": {
-                        "players": entry.get("away_injuries") or [],
+                        "players": _away_players,
                         "status": entry.get("away_status") or
                         ("listed" if entry.get("away_injuries")
                          else entry["status"]),
@@ -2148,10 +2376,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
                             entry.get("away_missing_usual_starters"),
                         "top_scorer_out":
                             entry.get("away_top_scorer_out")},
-                    "home_count": entry.get("home_count")
-                    if entry.get("home_injuries") else None,
-                    "away_count": entry.get("away_count")
-                    if entry.get("away_injuries") else None,
+                    "home_count": len(_home_players)
+                    if _home_players else None,
+                    "away_count": len(_away_players)
+                    if _away_players else None,
                 })
                 consumed["injuries"] += 1
                 if "injuries" not in fields:
@@ -2227,6 +2455,72 @@ def _event_named_in_key(events, key):
     return None
 
 
+def _manifest_binding(meta, *, event_id, team, side, field, raw, query=None):
+    """Bind one unit to evidence file, event, team, side and field.
+
+    Returns (binding, error). A producer manifest, when present, must
+    carry a matching entry with a valid query hash and, when stated,
+    answer hash. Without one, ingest generates the binding from the
+    file hash and resolved fixture identity and says so plainly.
+    """
+    meta = meta or {}
+    answer_hash = _canonical_hash(raw)
+    binding = {"file": meta.get("file"),
+               "file_sha256": meta.get("file_sha256"),
+               "fetched_at": meta.get("fetched_at"),
+               "eventId": str(event_id or ""), "team": team,
+               "side": side, "field": field,
+               "answer_hash": answer_hash,
+               "query": query,
+               "query_hash": hashlib.sha256(
+                   str(query).encode("utf-8")).hexdigest() if query else None,
+               "manifest_source": "generated_at_ingest"}
+    if query:
+        import aimode_validation as _val
+        if not isinstance(query, str) or len(query) > 2000 or _val.injection_flags(query):
+            return binding, "evidence_query_instruction_text_quarantined"
+    producer = meta.get("producer_manifest")
+    if producer is None:
+        return binding, None
+    for entry in producer:
+        if str(entry.get("eventId") or "") != str(event_id or ""):
+            continue
+        if entry.get("field") != field:
+            continue
+        if not entry.get("team") or _fold_team(entry["team"]) != _fold_team(team):
+            continue
+        if entry.get("side") != side:
+            continue
+        entry_query = entry.get("query")
+        entry_qhash = entry.get("query_hash")
+        if not isinstance(entry_query, str) or len(entry_query) > 2000:
+            continue
+        import aimode_validation as _val
+        if _val.injection_flags(entry_query):
+            continue
+        if entry_qhash != hashlib.sha256(
+                entry_query.encode("utf-8")).hexdigest():
+            continue
+        folded_query = _fold_team(entry_query)
+        team_tokens = [t for t in _fold_team(team).split()
+                       if t not in ("fc", "vs")]
+        if team_tokens and not all(t in folded_query.split()
+                                   for t in team_tokens):
+            continue
+        field_words = {"expected_goals": ("expected", "xg"),
+                       "referee": ("referee",),
+                       "injuries": ("injur", "absence", "absent")}
+        if not any(w in folded_query for w in field_words.get(field, ())):
+            continue
+        binding["query"] = entry_query
+        binding["query_hash"] = entry_qhash
+        if entry.get("answer_hash") != answer_hash:
+            continue
+        binding["manifest_source"] = "producer"
+        return binding, None
+    return binding, "manifest_binding_mismatch_quarantined"
+
+
 def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     """Ingest cached cloud evidence through validator/truth gates.
 
@@ -2238,19 +2532,120 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     """
     import aimode_validation as val
     evidence_dir = Path(evidence_dir)
+    try:
+        evidence_root = evidence_dir.resolve(strict=True)
+    except OSError:
+        evidence_root = evidence_dir.absolute()
     files = sorted(evidence_dir.glob("cloud-*.json"))
     xg_candidates, referee_rows, profile_rows, stats_rows = [], [], [], []
     pending = []
+    file_records, manifest_files = [], []
+    MAX_EVIDENCE_FILES, MAX_EVIDENCE_BYTES = 512, 5_000_000
+    if len(files) > MAX_EVIDENCE_FILES:
+        file_records.append({
+            "field": "evidence", "unit_id": str(evidence_dir),
+            "answered": 0, "accepted": 0, "still_missing": 1,
+            "still_missing_reason": "evidence_file_count_bound_exceeded_%d" % len(files)})
+        files = files[:MAX_EVIDENCE_FILES]
+    _prev = {"meta": None, "xg": 0, "ref": 0}
+    def _tag_previous():
+        meta = _prev["meta"]
+        if not meta:
+            return
+        for rec in xg_candidates[_prev["xg"]:]:
+            if isinstance(rec, dict):
+                rec["_evidence"] = dict(meta)
+        for index in range(_prev["ref"], len(referee_rows)):
+            row = referee_rows[index]
+            if isinstance(row, tuple):
+                referee_rows[index] = [row[0], row[1], row[2], dict(meta)]
     for path in files:
-        data = load_json(path, {})
-        if not isinstance(data, dict):
+        _tag_previous()
+        _prev = {"meta": None, "xg": len(xg_candidates),
+                 "ref": len(referee_rows)}
+        def _file_quarantine(reason):
+            file_records.append({
+                "field": "evidence", "unit_id": path.name,
+                "answered": 1, "accepted": 0, "still_missing": 1,
+                "still_missing_reason": reason})
+            manifest_files.append({"file": path.name, "status": "quarantined",
+                                   "reason": reason})
+        try:
+            resolved = path.resolve(strict=True)
+            _st = path.stat()
+            size = _st.st_size
+            if not _stat.S_ISREG(_st.st_mode):
+                _file_quarantine("evidence_not_regular_file_quarantined")
+                continue
+        except OSError as exc:
+            _file_quarantine("evidence_unreadable_%s" % type(exc).__name__)
             continue
-        answered = str(data.get("answered_wat") or "")[:10] or date
+        if evidence_root not in resolved.parents:
+            _file_quarantine("evidence_symlink_escape_quarantined")
+            continue
+        if size > MAX_EVIDENCE_BYTES:
+            _file_quarantine("evidence_oversized_%d_bytes_quarantined" % size)
+            continue
+        try:
+            raw_bytes = path.read_bytes()
+            def _no_dupes(pairs):
+                obj = {}
+                for k, v in pairs:
+                    if k in obj:
+                        raise ValueError("duplicate_json_key")
+                    obj[k] = v
+                return obj
+            data = json.loads(raw_bytes.decode("utf-8"),
+                              object_pairs_hook=_no_dupes)
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            _file_quarantine("malformed_evidence_json_%s" % type(exc).__name__)
+            continue
+        if not isinstance(data, dict):
+            _file_quarantine("malformed_evidence_not_object")
+            continue
+        answered_raw = (data.get("answered_wat") or data.get("fetched_at")
+                        or data.get("answered_at"))
+        answered_text = str(answered_raw or "").strip()
+        answered = answered_text[:10]
+        try:
+            if "T" in answered_text:
+                datetime.fromisoformat(
+                    answered_text.replace("Z", "+00:00"))
+            elif answered_text != answered:
+                raise ValueError("bad_freshness_format")
+            answered_day = datetime.strptime(answered, "%Y-%m-%d").date()
+            run_day = datetime.strptime(str(date)[:10], "%Y-%m-%d").date()
+            age_days = (run_day - answered_day).days
+        except ValueError:
+            age_days = None
+        if age_days is None or age_days < 0 or age_days > 14:
+            _file_quarantine(
+                "evidence_freshness_missing_or_stale_quarantined")
+            continue
+        producer_manifest = data.get("manifest")
+        if producer_manifest is not None and (
+                not isinstance(producer_manifest, list) or
+                any(not isinstance(e, dict) for e in producer_manifest) or
+                len(producer_manifest) > 1000):
+            _file_quarantine("evidence_manifest_malformed_quarantined")
+            continue
+        meta = {"file": path.name,
+                "file_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "fetched_at": answered,
+                "producer_manifest": producer_manifest}
+        _prev["meta"] = meta
+        manifest_files.append({"file": path.name,
+                               "file_sha256": meta["file_sha256"],
+                               "fetched_at": answered, "status": "read",
+                               "producer_manifest": producer_manifest is not None})
         # cache envelopes: {key: {record, fetched_at, query}}
         for key, envelope in data.items():
             if isinstance(envelope, dict) and isinstance(
                     envelope.get("record"), dict):
                 rec = dict(envelope["record"])
+                rec["_raw"] = envelope["record"]
+                if envelope.get("query"):
+                    rec.setdefault("query", envelope["query"])
                 rec.setdefault("as_of", str(
                     envelope.get("fetched_at") or answered)[:10])
                 xg_candidates.append(rec)
@@ -2265,6 +2660,9 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         rec.get("xgf_per_match") is not None or
                         rec.get("xga") is not None):
                     row = dict(rec)
+                    row["_raw"] = rec
+                    if fixture.get("query"):
+                        row.setdefault("query", fixture["query"])
                     row.setdefault("as_of", answered)
                     if fixture.get("identity_flag"):
                         row.setdefault("identity_flag",
@@ -2423,7 +2821,9 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "answered": 1, "accepted": 0, "still_missing": 1,
                 "still_missing_reason":
                 "quarantine_date_conflict: %s" % data.get("note")})
-    records = []
+    _tag_previous()
+    records = list(file_records)
+    manifest_entries = []
     # --- expected goals: dedupe, conflict quarantine, validate
     by_team = {}
     for rec in xg_candidates:
@@ -2437,16 +2837,23 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     for folded, group in sorted(by_team.items()):
         numeric = [r for r in group if r.get(
             "xgf", r.get("xgf_per_match")) is not None]
-        values = {(r.get("xgf", r.get("xgf_per_match")),
-                   r.get("xga", r.get("xga_per_match")))
+        values = {(repr(r.get("xgf", r.get("xgf_per_match"))),
+                   repr(r.get("xga", r.get("xga_per_match"))))
                   for r in numeric}
         team = (numeric or group)[0].get("team")
-        event = side = None
+        matches = []
         for candidate_event in events or []:
-            side = _side_for_team(candidate_event, team)
-            if side:
-                event = candidate_event
-                break
+            found_side = _side_for_team(candidate_event, team)
+            if found_side:
+                matches.append((candidate_event, found_side))
+        bound_ids = {str((r.get("_evidence") or {}).get("eventId") or
+                         r.get("eventId") or "") for r in group}
+        bound_ids.discard("")
+        if bound_ids:
+            matches = [m for m in matches
+                       if str(m[0].get("eventId") or "") in bound_ids]
+        event, side = matches[0] if len(matches) == 1 else (None, None)
+        ambiguous = len(matches) > 1
         base = {"field": "expected_goals", "denominator_type": "teams",
                 "unit_id": team, "team": team,
                 "eventId": str(event.get("eventId") or "")
@@ -2454,11 +2861,16 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "gap_before": 1, "queried": 1, "answered": 1,
                 "parsed": 1}
         if len(values) > 1:
+            reason = ("conflicting_duplicate_answers_quarantined %s"
+                      % sorted(str(v) for v in values))
             records.append(dict(base, accepted=0, still_missing=1,
-                                still_missing_reason=
-                                "conflicting_duplicate_answers_"
-                                "quarantined %s" % sorted(
-                                    str(v) for v in values)))
+                                still_missing_reason=reason))
+            if event is not None:
+                table[_fold_team(event.get(side))] = {
+                    "status": "quarantined",
+                    "quarantine_reasons": [reason],
+                    "team": event.get(side),
+                    "conflict_values": sorted(str(v) for v in values)}
             continue
         if not numeric:
             records.append(dict(base, accepted=0, still_missing=1,
@@ -2475,16 +2887,60 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         if event is None:
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=
+                                "ambiguous_team_event_binding_quarantine"
+                                if ambiguous else
                                 "team_not_matched_to_acquired_"
                                 "fixture_identity_quarantine"))
             continue
-        payload, why = None, []
+        _existing_found = oracle_tool("xg_funnel").find_record(
+            table, event.get(side))
+        _existing_rec = _existing_found[1] if _existing_found else {}
+        if isinstance(_existing_rec, dict) and \
+                _existing_rec.get("status") == "quarantined" and any(
+                    "conflict" in str(r) for r in
+                    _existing_rec.get("quarantine_reasons") or []):
+            records.append(dict(base, accepted=0, still_missing=1,
+                                still_missing_reason=
+                                "conflicting_cache_quarantine_sticky"))
+            continue
+        payload, why, binding = None, [], None
+        _provenance = {(r.get("competition"), r.get("season"),
+                        repr(r.get("source_urls") or r.get("source")))
+                       for r in numeric}
         for rec in numeric:
+            raw = rec.get("_raw") or {k: v for k, v in rec.items()
+                                      if not k.startswith("_")}
+            binding, bind_error = _manifest_binding(
+                rec.get("_evidence"), event_id=event.get("eventId"),
+                team=event.get(side), side=side,
+                field="expected_goals", raw=raw,
+                query=rec.get("query"))
+            if bind_error:
+                why = [bind_error]
+                continue
+            exp_comp, exp_season = _expected_xg_scope(
+                event, side, date, rec.get("competition"))
+            clean = {k: v for k, v in rec.items()
+                     if not k.startswith("_")}
             payload, why = validated_xg_record(
-                rec, event.get(side),
-                kickoff=_kickoff_utc(event, date)[:10])
-            if payload:
+                clean, event.get(side),
+                kickoff=_kickoff_utc(event, date)[:10],
+                expected_competition=exp_comp,
+                expected_season=exp_season)
+            if payload and len(_provenance) <= 1:
                 break
+            if payload and len(_provenance) > 1:
+                # Same values, conflicting provenance: every candidate
+                # must validate; loop continues and last failure wins.
+                _all_payload = payload
+                payload = None
+                continue
+        if len(_provenance) > 1 and not why:
+            payload = _all_payload
+        if binding:
+            manifest_entries.append(dict(
+                binding, status="accepted" if payload else "quarantined",
+                reasons=[] if payload else why))
         if not payload:
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=
@@ -2495,18 +2951,37 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "team": event.get(side)}
             continue
         key = _fold_team(event.get(side))
-        existing = table.get(key)
+        found_existing = oracle_tool("xg_funnel").find_record(
+            table, event.get(side))
+        if found_existing:
+            key, existing = found_existing[0], found_existing[1]
+        else:
+            existing = table.get(key)
         if isinstance(existing, dict) and existing.get("xgf") is not None \
                 and existing.get("status") != "quarantined" and \
                 (existing.get("xgf"), existing.get("xga")) != \
                 (payload["xgf"], payload["xga"]):
+            reason = "conflicting_existing_cache_quarantined"
+            table[key] = {
+                "status": "quarantined", "quarantine_reasons": [reason],
+                "team": event.get(side),
+                "conflict": {
+                    "existing": {k: existing.get(k) for k in
+                                 ("xgf", "xga", "competition", "season",
+                                  "as_of", "source_urls", "binding")},
+                    "new": {k: payload.get(k) for k in
+                            ("xgf", "xga", "competition", "season",
+                             "as_of", "source_urls")},
+                    "new_binding": binding}}
             records.append(dict(base, accepted=0, still_missing=1,
-                                still_missing_reason=
-                                "different_existing_cache_record_"
-                                "refused_overwrite"))
+                                still_missing_reason=reason))
+            if manifest_entries:
+                manifest_entries[-1]["status"] = "quarantined"
+                manifest_entries[-1]["reasons"] = [reason]
             continue
         table[key] = dict(payload, src=SOURCE_XG,
-                          fetched_at=payload.get("as_of"))
+                          fetched_at=payload.get("as_of"),
+                          binding=binding)
         accepted_xg[key] = payload
         records.append(dict(base, accepted=1, value=payload["xgf"],
                             provenance={"competition":
@@ -2519,110 +2994,168 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     ref_detail = load_json(ref_path, {"entries": []})
     inj_detail = load_json(inj_path, {"entries": []})
     ref_by_id = {str(r.get("eventId")): r for r in
-                 ref_detail.get("entries") or []}
+                 ref_detail.get("entries") or []
+                 if isinstance(r, dict) and r.get("eventId")}
     inj_by_id = {str(r.get("eventId")): r for r in
-                 inj_detail.get("entries") or []}
+                 inj_detail.get("entries") or []
+                 if isinstance(r, dict) and r.get("eventId")}
     seen_referee_rows = set()
     unique_referee_rows = []
-    for event, fixture, answered in referee_rows:
-        marker = (str((event or {}).get("eventId") or
-                      fixture.get("fixture")),
-                  str(fixture.get("referee")),
-                  tuple(fixture.get("home_out") or []),
-                  tuple(fixture.get("away_out") or []),
-                  str(fixture.get("absences")))
+    for row in referee_rows:
+        event, fixture, answered = row[0], row[1], row[2]
+        meta = row[3] if len(row) > 3 else {}
+        if not isinstance(fixture, dict):
+            continue
+        marker = (str((event or {}).get("eventId") or fixture.get("fixture")),
+                  _canonical_hash(fixture))
         if marker in seen_referee_rows:
             continue
         seen_referee_rows.add(marker)
-        unique_referee_rows.append((event, fixture, answered))
-    for event, fixture, answered in unique_referee_rows:
+        unique_referee_rows.append((event, fixture, answered, meta))
+    for event, fixture, answered, meta in unique_referee_rows:
         if event is None:
             records.append({
                 "field": "referee", "unit_id": fixture.get("fixture"),
                 "answered": 1, "accepted": 0, "still_missing": 1,
-                "still_missing_reason":
-                "fixture_not_matched_to_acquired_list"})
+                "still_missing_reason": "fixture_not_matched_to_acquired_list"})
             continue
         eid = str(event.get("eventId") or "")
-        name = fixture.get("referee")
-        if name and "not" not in str(name).lower() and \
-                "unknown" not in str(name).lower():
-            avg = fixture.get("yellow_avg")
-            scope = None
-            if avg is None and fixture.get("yellow_avg_text"):
-                match = re.search(r"([0-9.]+)", str(
-                    fixture["yellow_avg_text"]))
-                avg = float(match.group(1)) if match else None
-                scope = ("range %s, low end used, sample not stated"
-                         % fixture["yellow_avg_text"])
-            existing = ref_by_id.get(eid) or {}
-            if existing.get("status") == "found" and \
-                    existing.get("referee") != name:
-                records.append({
-                    "field": "referee", "eventId": eid, "answered": 1,
-                    "accepted": 0, "still_missing": 1,
-                    "still_missing_reason":
-                    "conflicting_referee_answers_quarantined"})
+        # Referee: strict name, numeric average and sample, bounded scope.
+        raw_name = fixture.get("referee")
+        not_announced = isinstance(raw_name, str) and (
+            "not publicly announced" in raw_name.lower() or
+            raw_name.strip().lower() in ("unknown", "none", ""))
+        name = None if not_announced else _plain_name(raw_name)
+        avg = fixture.get("yellow_avg")
+        sample = fixture.get("yellow_sample")
+        scope = fixture.get("yellow_scope")
+        ref_errors = []
+        if raw_name is not None and not not_announced and name is None:
+            ref_errors.append("referee_name_invalid_or_instruction_text")
+        if avg is not None and (isinstance(avg, bool) or
+                not isinstance(avg, (int, float)) or not 0 <= avg <= 10):
+            ref_errors.append("referee_cards_avg_invalid_type_or_bounds")
+        if sample is not None and (isinstance(sample, bool) or
+                not isinstance(sample, int) or not 1 <= sample <= 1000):
+            ref_errors.append("referee_cards_sample_invalid_type_or_bounds")
+        if scope is not None and (not isinstance(scope, str) or
+                len(scope) > 300 or "<" in scope or ">" in scope or
+                val.injection_flags(scope)):
+            ref_errors.append("referee_cards_scope_invalid_or_instruction_text")
+        if avg is None and fixture.get("yellow_avg_text") and not ref_errors:
+            text = fixture["yellow_avg_text"]
+            match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*", str(text))
+            if match:
+                avg = float(match.group(1))
+                scope = "range %s, low end used, sample not stated" % text
             else:
-                ref_by_id[eid] = {
-                    "eventId": eid, "status": "found",
-                    "referee": name, "cards_avg": avg,
-                    "cards_sample": fixture.get("yellow_sample"),
-                    "cards_scope": scope or fixture.get(
-                        "yellow_scope")}
-                records.append({
-                    "field": "referee", "eventId": eid,
+                ref_errors.append("referee_cards_avg_text_unparseable")
+        binding, bind_error = _manifest_binding(
+            meta, event_id=eid,
+            team="%s vs %s" % (event.get("home"), event.get("away")),
+            side="fixture", field="referee",
+            raw=fixture, query=fixture.get("query"))
+        if bind_error:
+            ref_errors.append(bind_error)
+        if name and not ref_errors:
+            existing = ref_by_id.get(eid) or {}
+            if existing.get("status") == "quarantined":
+                records.append({"field": "referee", "eventId": eid,
                     "unit_id": eid, "gap_before": 1, "queried": 1,
-                    "answered": 1, "parsed": 1, "accepted": 1,
-                    "value": name})
+                    "answered": 1, "parsed": 1, "accepted": 0,
+                    "still_missing": 1,
+                    "still_missing_reason": "conflicting_referee_answers_quarantined"})
+                manifest_entries.append(dict(binding, status="quarantined",
+                    reasons=["conflicting_referee_answers_quarantined"]))
+            elif existing.get("status") == "found" and (
+                    existing.get("referee") != name or
+                    (avg is not None and existing.get("cards_avg") is not None
+                     and existing.get("cards_avg") != avg) or
+                    (sample is not None and existing.get("cards_sample") is not None
+                     and existing.get("cards_sample") != sample)):
+                ref_by_id[eid] = {"eventId": eid, "status": "quarantined",
+                    "quarantine_reasons": ["conflicting_referee_answers_quarantined"],
+                    "conflict": {"existing": existing,
+                                 "new": {"referee": name, "cards_avg": avg,
+                                         "cards_sample": sample,
+                                         "binding": binding}}}
+                records.append({"field": "referee", "eventId": eid,
+                    "unit_id": eid, "gap_before": 1, "queried": 1,
+                    "answered": 1, "parsed": 1, "accepted": 0,
+                    "still_missing": 1,
+                    "still_missing_reason": "conflicting_referee_answers_quarantined"})
+                manifest_entries.append(dict(binding, status="quarantined",
+                    reasons=["conflicting_referee_answers_quarantined"]))
+            else:
+                ref_by_id[eid] = {"eventId": eid, "status": "found",
+                    "referee": name, "cards_avg": avg,
+                    "cards_sample": sample, "cards_scope": scope,
+                    "binding": binding}
+                records.append({"field": "referee", "eventId": eid,
+                    "unit_id": eid, "gap_before": 1, "queried": 1,
+                    "answered": 1, "parsed": 1, "accepted": 1, "value": name})
+                manifest_entries.append(dict(binding, status="accepted", reasons=[]))
         else:
-            records.append({
-                "field": "referee", "eventId": eid, "unit_id": eid,
-                "gap_before": 1, "queried": 1, "answered": 1,
-                "parsed": 1, "accepted": 0, "still_missing": 1,
-                "still_missing_reason":
-                "referee_not_publicly_announced"})
-        def _absence_names(rows):
-            if isinstance(rows, str):
-                rows = [rows]
-            names, flagged = [], []
-            for row in rows or []:
-                if isinstance(row, dict):
-                    name = row.get("name") or row.get("player")
-                    if row.get("identity_flag") or \
-                            row.get("identity_suspicious"):
-                        flagged.append(str(name))
-                        continue
-                else:
-                    name = row
-                if name:
-                    names.append(str(name))
-            return names, flagged
-        def _rows(value):
+            reason = ("; ".join(ref_errors) if ref_errors else
+                      "referee_not_publicly_announced")
+            if ref_errors:
+                _old = ref_by_id.get(eid)
+                if _old and _old.get("status") != "quarantined":
+                    ref_by_id[eid] = {"eventId": eid, "status": "quarantined",
+                        "quarantine_reasons": ref_errors,
+                        "conflict": {"existing": _old, "new_status": "invalid"}}
+            records.append({"field": "referee", "eventId": eid,
+                "unit_id": eid, "gap_before": 1, "queried": 1,
+                "answered": 1, "parsed": 1, "accepted": 0,
+                "still_missing": 1, "still_missing_reason": reason})
+            manifest_entries.append(dict(binding, status="quarantined",
+                                         reasons=[reason]))
+        # Injuries: strict lists, doubtful separate, conflict quarantine.
+        home_out, ok_home = _plain_name_list(fixture.get("home_out"))
+        away_out, ok_away = _plain_name_list(fixture.get("away_out"))
+        home_doubt, ok_hd = _plain_name_list(fixture.get("home_doubtful"))
+        away_doubt, ok_ad = _plain_name_list(fixture.get("away_doubtful"))
+        inj_errors = []
+        if not (ok_home and ok_away and ok_hd and ok_ad):
+            inj_errors.append("injuries_list_invalid_type_or_instruction_text")
+        for note_key in ("absences", "home_note", "away_note", "note"):
+            note = fixture.get(note_key)
+            if isinstance(note, str) and (len(note) > 500 or
+                    "<" in note or ">" in note or val.injection_flags(note)):
+                inj_errors.append("injuries_note_instruction_text")
+            elif note is not None and not isinstance(note, (str, dict)):
+                inj_errors.append("injuries_note_invalid_type")
+        binding, bind_error = _manifest_binding(
+            meta, event_id=eid,
+            team="%s vs %s" % (event.get("home"), event.get("away")),
+            side="fixture", field="injuries",
+            raw=fixture, query=fixture.get("query"))
+        if bind_error:
+            inj_errors.append(bind_error)
+        # Identity-suspicious absence names quarantine by name only;
+        # the remaining listed names still travel. Doubtful stays
+        # separate from confirmed out.
+        def _suspicious_names(value):
             if isinstance(value, str):
                 return [value]
-            return list(value or [])
-        home_out, home_flagged = _absence_names(
-            _rows(fixture.get("home_out")) +
-            _rows(fixture.get("home_doubtful")))
-        away_out, away_flagged = _absence_names(
-            _rows(fixture.get("away_out")) +
-            _rows(fixture.get("away_doubtful")))
-        suspicious = {str(x) for x in _rows(
-            fixture.get("suspicious_injuries") or
-            fixture.get("quarantined_injuries") or
-            fixture.get("identity_suspicious_injuries"))}
+            return [str(x) for x in (value or [])]
+        suspicious = {str(x) for key in (
+            "suspicious_injuries", "quarantined_injuries",
+            "identity_suspicious_injuries")
+            for x in _suspicious_names(fixture.get(key))}
         quarantined_names = sorted(
-            (set(home_out) | set(away_out)) & suspicious |
-            set(home_flagged) | set(away_flagged))
+            (set(home_out) | set(away_out) | set(home_doubt)
+             | set(away_doubt)) & suspicious)
         quarantine_reason = None
         if quarantined_names:
             home_out = [x for x in home_out
                         if x not in quarantined_names]
             away_out = [x for x in away_out
                         if x not in quarantined_names]
-            # Reason rides the one fixture record. A second
-            # record would inflate the census denominator.
+            home_doubt = [x for x in home_doubt
+                          if x not in quarantined_names]
+            away_doubt = [x for x in away_doubt
+                          if x not in quarantined_names]
             quarantine_reason = (
                 "identity_quarantine: suspicious absence identity "
                 "not consumed: " + ", ".join(quarantined_names))
@@ -2630,21 +3163,25 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         none_reported = bool(
             (isinstance(absences, str) and "none" in absences.lower())
             or (isinstance(absences, dict) and absences and all(
-                "none" in str(v).lower() for v in absences.values()))
+                isinstance(v, str) and "none" in v.lower()
+                for v in absences.values()))
             or "none" in str(fixture.get("home_note") or "").lower()
             or "none" in str(fixture.get("away_note") or "").lower())
         unknown = "unknown" in str(fixture.get("note") or "").lower()
-        if home_out or away_out:
+        if inj_errors:
+            status = "quarantined"
+        elif home_out or away_out:
             status = "found"
         elif none_reported and not unknown:
             status = "none_reported"
         else:
             status = "unknown"
-        if status != "unknown" and eid not in inj_by_id:
-            inj_by_id[eid] = {
-                "eventId": eid, "status": status,
-                "home_injuries": home_out,
-                "away_injuries": away_out,
+        accepted = 0
+        reason = None
+        if status in ("found", "none_reported"):
+            new_entry = {"eventId": eid, "status": status,
+                "home_injuries": home_out, "away_injuries": away_out,
+                "home_doubtful": home_doubt, "away_doubtful": away_doubt,
                 "home_status": "listed" if home_out else status,
                 "away_status": "listed" if away_out else status,
                 "home_count": len(home_out) if home_out else None,
@@ -2669,22 +3206,91 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "away_top_scorer_out":
                     fixture.get("away_top_scorer_out")
                     if fixture.get("away_top_scorer_out_proven")
-                    else None}
-        records.append({
-            "field": "injuries", "eventId": eid, "unit_id": eid,
-            "gap_before": 1, "queried": 1, "answered": 1, "parsed": 1,
-            "accepted": 1 if status != "unknown" else 0,
-            "still_missing": 0 if status != "unknown" else 1,
-            "still_missing_reason": quarantine_reason or (
-                None if status != "unknown"
-                else "injuries_unknown_not_none_reported"),
-            "value": status if status != "unknown" else None})
+                    else None,
+                "binding": binding}
+            existing = inj_by_id.get(eid)
+            if not existing:
+                inj_by_id[eid] = new_entry; accepted = 1
+            elif existing.get("status") == "quarantined":
+                reason = "conflicting_injuries_answers_quarantined"
+            else:
+                conflict = False
+                merged = dict(existing)
+                for side_key in ("home_injuries", "away_injuries"):
+                    old, new = existing.get(side_key) or [], new_entry[side_key]
+                    if old and new and set(old) != set(new):
+                        conflict = True
+                    elif new and not old:
+                        merged[side_key] = new
+                if existing.get("status") == "found" and status == "found" and \
+                        bool(existing.get("home_injuries")) != bool(home_out) and \
+                        bool(existing.get("away_injuries")) != bool(away_out) and \
+                        (existing.get("home_injuries") or existing.get("away_injuries")) and \
+                        (home_out or away_out):
+                    conflict = True
+                if (existing.get("status") == "none_reported") != (status == "none_reported"):
+                    # none reported against a listed absence is a conflict;
+                    # found with one empty side merging is handled above.
+                    if status == "found" and (home_out or away_out):
+                        conflict = True
+                    elif existing.get("status") == "found":
+                        conflict = True
+                if conflict:
+                    inj_by_id[eid] = {"eventId": eid, "status": "quarantined",
+                        "quarantine_reasons": ["conflicting_injuries_answers_quarantined"],
+                        "conflict": {"existing": existing, "new": new_entry}}
+                    reason = "conflicting_injuries_answers_quarantined"
+                else:
+                    merged["status"] = "found" if (merged.get("home_injuries") or merged.get("away_injuries")) else status
+                    merged["home_status"] = "listed" if merged.get("home_injuries") else merged["status"]
+                    merged["away_status"] = "listed" if merged.get("away_injuries") else merged["status"]
+                    merged["home_count"] = len(merged["home_injuries"]) if merged.get("home_injuries") else None
+                    merged["away_count"] = len(merged["away_injuries"]) if merged.get("away_injuries") else None
+                    for _pk in ("home_missing_usual_starters",
+                                "away_missing_usual_starters",
+                                "home_top_scorer_out",
+                                "away_top_scorer_out"):
+                        if merged.get(_pk) is None:
+                            merged[_pk] = new_entry.get(_pk)
+                    merged["home_doubtful"] = sorted(set((existing.get("home_doubtful") or []) + home_doubt))
+                    merged["away_doubtful"] = sorted(set((existing.get("away_doubtful") or []) + away_doubt))
+                    inj_by_id[eid] = merged; accepted = 1
+        elif status == "quarantined":
+            reason = "; ".join(inj_errors)
+            existing = inj_by_id.get(eid)
+            if existing and existing.get("status") != "quarantined":
+                inj_by_id[eid] = {"eventId": eid, "status": "quarantined",
+                    "quarantine_reasons": inj_errors,
+                    "conflict": {"existing": existing, "new_status": status}}
+        else:
+            reason = ("injuries_doubtful_only_not_confirmed_out"
+                      if (home_doubt or away_doubt) else
+                      "injuries_unknown_not_none_reported")
+        records.append({"field": "injuries", "eventId": eid,
+            "unit_id": eid, "gap_before": 1, "queried": 1, "answered": 1,
+            "parsed": 1, "accepted": accepted,
+            "still_missing": 0 if accepted else 1,
+            "still_missing_reason": (quarantine_reason if accepted
+                                     else reason),
+            "value": status if accepted else None})
+        manifest_entries.append(dict(binding,
+            status="accepted" if accepted else "quarantined",
+            reasons=[] if accepted else [reason]))
     write_json_atomic(ref_path, {"date": date, "source": SOURCE_SHARED,
                                  "generatedAt": utc_now_iso(),
                                  "entries": list(ref_by_id.values())})
     write_json_atomic(inj_path, {"date": date, "source": SOURCE_SHARED,
                                  "generatedAt": utc_now_iso(),
                                  "entries": list(inj_by_id.values())})
+    manifest = {"date": date, "generatedAt": utc_now_iso(),
+                "files": manifest_files,
+                "entries": manifest_entries + [
+                    {"field": "evidence", "file": f["file"],
+                     "status": "quarantined", "reasons": [f["reason"]]}
+                    for f in manifest_files
+                    if f.get("status") == "quarantined"]}
+    write_json_atomic(root / "aimode" / ("evidence_manifest_%s.json" % date),
+                      manifest)
     # --- profiles and stats summaries: truth gate or quarantine
     records.extend(profile_rows)
     for row in stats_rows:
@@ -2707,12 +3313,15 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         deduped.append(record)
     return {"records": deduped, "pending": pending,
             "files": [str(p) for p in files],
+            "manifest": manifest,
             "accepted_xg_teams": len(accepted_xg)}
 
 
 def _profile_record(event, profile, fixture):
     summary = profile.get("summary") or profile
-    team = profile.get("team")
+    if not isinstance(summary, dict):
+        summary = {}
+    team = _plain_name(profile.get("team"), max_len=100)
     reasons = ["profile_summary_no_rows_truth_gate"]
     if profile.get("identity_flag") or fixture.get("identity_flag"):
         reasons.append("identity_flag_quarantine")
@@ -2949,7 +3558,8 @@ def run_backfill_stage(events, date: str, run_dir,
         list(team_priorities), structured_xg,
         cache_root(run_dir) / "xg" / "ai_mode_xg.json",
         ask_routes=xg_routes, live=live and not xg_routes,
-        deadline_epoch=deadline, team_priorities=team_priorities)
+        deadline_epoch=deadline, team_priorities=team_priorities,
+        team_scopes=_team_xg_scopes(events, date), date=date)
     applied = apply_backfill_to_events(
         events, date, run_dir, structured_xg=structured_xg)
     funnel = {
@@ -3221,7 +3831,9 @@ def main(argv=None) -> int:
                 cache_root(run_dir) / "xg" / "ai_mode_xg.json",
                 ask_routes=routes, max_queries=args.max_queries,
                 deadline_epoch=deadline, sleep_s=args.sleep_s,
-                live=not args.offline and not routes)
+                live=not args.offline and not routes,
+                team_scopes=_team_xg_scopes(events, args.date),
+                date=args.date)
             summary["xg"] = {k: v for k, v in result.items()
                              if k not in ("table", "merged")}
             write_json_atomic(
