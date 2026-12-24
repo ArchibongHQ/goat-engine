@@ -6,7 +6,7 @@
   "build_report.py"
  ],
  "3.5": [],
- "_bars_loaded": 35,
+ "_bars_loaded": 41,
  "_display_only": [
   "1.5",
   "2.5",
@@ -75,7 +75,6 @@
   "goals_conceded_total",
   "goals_scored_by_band",
   "goals_scored_total",
-  "halftime",
   "has_non_goal_market",
   "highest_win",
   "ht_venue_splits",
@@ -285,8 +284,8 @@
   "travel_distance": "slice5-travel"
  },
  "_status_counts": {
-  "decision": 103,
-  "display_only": 185,
+  "decision": 104,
+  "display_only": 184,
   "shadow_candidate": 10
  },
  "_unexplained_dead": [],
@@ -477,6 +476,7 @@
   "build_report.py"
  ],
  "elo": [
+  "arbiter_core.py",
   "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
@@ -637,7 +637,9 @@
   "run_checklist.py",
   "story_selector.py"
  ],
- "halftime": [],
+ "halftime": [
+  "selector_grid.py"
+ ],
  "has_non_goal_market": [],
  "highest_win": [],
  "home": [
@@ -667,6 +669,7 @@
  ],
  "ht_venue_splits": [],
  "id": [
+  "arbiter_core.py",
   "build_batch5.py",
   "build_early_analysis.py",
   "build_report.py",
@@ -699,6 +702,7 @@
   "validate_board.py"
  ],
  "kind": [
+  "arbiter_core.py",
   "build_report.py",
   "goat_scoring.py",
   "ladder.py",
@@ -722,6 +726,7 @@
  "last_goal_count": [],
  "last_odds_change_time": [],
  "league": [
+  "arbiter_core.py",
   "board_gate.py",
   "board_presentation.py",
   "build_batch5.py",
@@ -869,6 +874,7 @@
  ],
  "nationality": [],
  "news": [
+  "arbiter_core.py",
   "board_presentation.py",
   "build_batch5.py",
   "build_early_analysis.py",
@@ -913,6 +919,7 @@
  "opening_odds": [],
  "outcomes": [
   "arbiter_card.py",
+  "arbiter_core.py",
   "board_presentation.py",
   "build_batch5.py",
   "build_early_analysis.py",
@@ -1036,6 +1043,7 @@
   "story_selector.py"
  ],
  "retrieved_at": [
+  "arbiter_core.py",
   "board_honesty.py",
   "build_batch5.py",
   "build_fixtures_file.py",
@@ -1139,6 +1147,7 @@
  "stale_summaries": [],
  "start": [],
  "statscoverage": [
+  "arbiter_core.py",
   "run_checklist.py",
   "story_selector.py"
  ],
@@ -1245,6 +1254,7 @@
  ],
  "usual_lineup": [],
  "value": [
+  "arbiter_core.py",
   "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",
@@ -1259,6 +1269,7 @@
   "story_selector.py"
  ],
  "weather": [
+  "arbiter_core.py",
   "board_presentation.py",
   "build_batch5.py",
   "build_fixtures_file.py",

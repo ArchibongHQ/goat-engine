@@ -98,7 +98,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_story_selector.py:1173 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1295 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1316 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_suite_gate_red_log_20261224.py:151 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
-| files/tests/test_suite_gate_red_log_20261224.py:246 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
-| files/tests/test_suite_gate_red_log_20261224.py:260 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:159 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:254 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:268 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
 | files/tests/test_validate_board.py:577 | 1 Dec corrected board not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |

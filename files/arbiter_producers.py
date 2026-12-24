@@ -53,7 +53,8 @@ import arbiter_card
 import oracle_adapter
 import oracle_bucket_stats
 from market_manifest import canonical_specifier
-from market_register import classify_market, effective_market_name
+from market_register import (classify_market, display_market_name,
+                             effective_market_name)
 from selector_market_mapping import stamp_exact_identity
 
 SCHEMA = "arbiter-producers-v1"
@@ -265,6 +266,19 @@ def _normalise_markets(event):
         name = effective_market_name(market)
         specifier = market.get("specifier")
         specifier = "" if specifier is None else str(specifier).strip()
+        if "X.5" in name and not specifier:
+            # Template market, no specifier in the payload: the
+            # description carries the line ("Both Halves Under
+            # X.5" described as "Both Halves Under 1.5" is
+            # total=1.5), so the exact leg identity resolves.
+            _desc = str(market.get("desc") or "")
+            _tail = _desc.rsplit(" ", 1)[-1] if _desc else ""
+            try:
+                float(_tail)
+            except ValueError:
+                pass
+            else:
+                specifier = "total=%s" % _tail
         outcomes_raw = market.get("outcomes") or {}
         pairs = []
         if isinstance(outcomes_raw, dict):
@@ -929,6 +943,21 @@ def _resolve_goat_leg(fixture, pick):
     if not market or not outcome:
         raise ProducerError("GOAT verdict pick missing market or outcome")
     names = _MARKET_ALIASES.get(market.lower(), (market,))
+    # Template and display spellings are one identity: a pick
+    # recorded as "Both Halves Under X.5" at total=1.5 is the
+    # offered "Both Halves Under 1.5" at total=1.5, and the
+    # reverse spelling resolves the same way. Specifier and
+    # outcome still match exactly below.
+    _display = display_market_name(market, specifier or "")
+    if _display not in names:
+        names = tuple(names) + (_display,)
+    if "X.5" not in market and specifier:
+        _template = market
+        for _num in _line_numbers(specifier):
+            _template = _template.replace(
+                ("%g" % _num), "X.5", 1)
+        if _template != market and _template not in names:
+            names = tuple(names) + (_template,)
     line = pick.get("line")
     line = float(line) if _is_number(line) else None
     outcome_numbers = _line_numbers(outcome)

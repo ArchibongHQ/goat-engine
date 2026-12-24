@@ -95,11 +95,12 @@ MUTATIONS = [
      'in ("1", "true", "yes")', 'in ("1", "true")',
      "import os; os.environ['GOAT_MUT_PROBE'] = 'yes';"
      "import run_checklist as rc; assert rc._env_flag('GOAT_MUT_PROBE')"),
-    ("telegram_under_blind", "build_telegram_codes_message.py",
-     'if "under" in outcome:', 'if "underx" in outcome:',
+    ("telegram_under_blind", "market_register.py",
+     'if o.startswith("under") or o == "u":',
+     'if o.startswith("underx") or o == "ux":',
      "import build_telegram_codes_message as t;"
      "assert t.is_under_direction({'market': 'Over/Under',"
-     " 'outcome': 'Under 2.5'})"),
+     " 'outcome': 'U'})"),
     ("combined_news_sign", "goat_scoring.py",
      "+ w_n * float(news))", "- w_n * float(news))",
      "import goat_scoring as gs;"
