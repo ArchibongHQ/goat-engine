@@ -13,7 +13,7 @@ plan §16.
 
 `<date>` is the run date (`2026-12-02`); `<run-dir>` is the dated run
 folder; `<pipeline-dir>` is the pipeline files dir. Full order:
-acquire → enrich → analyse (merge) → **§1a story → §1b consensus →
+acquire → enrich → AI Mode backfill → analyse (merge) → **§1a story → §1b consensus →
 slip-build → §1c Goal Verifier → §1d promotion → §1e report → §1f book
 → §1g checklist**. The slip-build and promotion steps were added by the
 2 Dec 2026 review (M4, B1); the report and book steps were missing from
@@ -21,8 +21,27 @@ this section and are now stated (B1).
 
 ### 1a. Story engine — `run_board` (new step, first)
 
+AI Mode backfill stage (Peter policy 24 Dec 2026, before analysis):
+after acquisition and enrichment, fill only gaps Sportradar, gismo or
+SportyBet does not supply. Expected goals is queued for both teams on
+every daily fixture where structured expected goals are absent.
+Missing or thin recent-results stats, referee and injuries are queued
+the same way. No query cap and no fixed budget cap. The queue is sized
+from actual gaps, prioritised by future kickoff, market count and
+severity, and resumable from cache. One browser page answers many
+queries in sequence. Cloud workers run parallel same-page batches. A
+captcha blocks that route only and the queue switches route where a
+lawful route exists. Provenance stays in cache and audit metadata.
+Downstream fields are source-neutral and used with no confidence
+penalty. The stage writes events_backfilled.json plus a census naming
+gap, queried, answered, parsed and consumed by tier. Analysis reads
+the backfilled output. Remaining queue is named resumable state, not
+a reason to discard filled data.
+
 ```bash
-python3 <pipeline-dir>/slim_events.py events.json events_story.json
+python3 <pipeline-dir>/slim_events.py events.json events_backfill_input.json
+python3 <pipeline-dir>/google_ai_mode.py --run-dir <run-dir> --date <date> --mode backfill --events events_backfill_input.json --events-out events_backfilled.json
+python3 <pipeline-dir>/slim_events.py events_backfilled.json events_story.json
 python3 <pipeline-dir>/pipeline_health.py preflight-story --run-dir <run-dir> --events-story events_story.json
 python3 <pipeline-dir>/one_engine.py events_story.json \
     --football-data football_data.json \

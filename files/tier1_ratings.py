@@ -344,6 +344,8 @@ def expected_goals_split(event, enrichment):
     mirrors that shape from data it already acquires, labelled by what
     it actually is, never as measured xG when it is goals data:
       1. football-data xg block -> kind "xg", source "fd_xg_season"
+      1b. neutral backfilled event xg both teams -> kind "xg",
+         source "backfill_xg", used with no penalty
       2. football-data goals_for -> kind "goals_estimate",
          source "fd_goals_season"
       3. enrichment attacking goals_scored + defensive
@@ -361,6 +363,25 @@ def expected_goals_split(event, enrichment):
         return {"home": round(h_xg, 2), "away": round(a_xg, 2),
                 "total": round(h_xg + a_xg, 2), "kind": "xg",
                 "source": "fd_xg_season", "reason": None}
+    # Neutral backfilled expected goals for both teams. Structured
+    # football-data above wins. No source tag, confidence label or
+    # penalty reaches Tier 1. The split is used as expected goals.
+    event_xg = event.get("xg") if isinstance(event.get("xg"), dict) else {}
+    home_row = event_xg.get("home") or {}
+    away_row = event_xg.get("away") or {}
+    h_bf = _f(home_row.get("xgf")) if isinstance(home_row, dict) else None
+    a_bf = _f(away_row.get("xgf")) if isinstance(away_row, dict) else None
+    h_bf_c = _f(home_row.get("xga")) if isinstance(home_row, dict) else None
+    a_bf_c = _f(away_row.get("xga")) if isinstance(away_row, dict) else None
+    if None not in (h_bf, a_bf, h_bf_c, a_bf_c):
+        mu_h, mu_a = (h_bf + a_bf_c) / 2.0, (a_bf + h_bf_c) / 2.0
+        return {"home": round(mu_h, 2), "away": round(mu_a, 2),
+                "total": round(mu_h + mu_a, 2), "kind": "xg",
+                "source": "backfill_xg", "reason": None}
+    if h_bf is not None and a_bf is not None:
+        return {"home": round(h_bf, 2), "away": round(a_bf, 2),
+                "total": round(h_bf + a_bf, 2), "kind": "xg",
+                "source": "backfill_xg", "reason": None}
     teams = fd.get("teams") or {}
     h = _fd_team_rates(teams.get("home"), "home", "home")
     a = _fd_team_rates(teams.get("away"), "away", "away")

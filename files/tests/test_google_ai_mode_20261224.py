@@ -3,9 +3,10 @@
 
 Offline only. A fake asker stands in for the browser. The copied
 Oracle parsers and validators do the real work, so these tests
-prove the GOAT plumbing around them: residual order, cache
-preservation, captcha stop, gap-only stats, remerge transform,
-shared referee and injuries cache, census labels.
+prove the GOAT plumbing around them: all-fixture expected-goals
+queue, cache preservation, route switching after captcha, missing
+or thin stats, remerge transform, shared referee and injuries
+cache, source-neutral census and analysis consumption.
 """
 import json
 import sys
@@ -39,8 +40,14 @@ def gap_event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
 
 def covered_event(eid="sr:match:2"):
     ev = gap_event(eid, "Gamma FC", "Delta FC")
-    ev["stats"] = {"stats_season_tables": {"home": {"pos": 1}},
-                   "stats_season_goals": {"home": {"gf": 20}}}
+    ev["stats"] = {
+        "stats_season_tables": {"home": {"pos": 1}},
+        "stats_season_goals": {"home": {"gf": 20}},
+        "recentGoals": {
+            "home": {"scored_avg": 1.8, "conceded_avg": 1.1, "n": 10},
+            "away": {"scored_avg": 1.4, "conceded_avg": 1.3, "n": 10}},
+        "form": {"home": {"last5": "WDWLW"},
+                 "away": {"last5": "LDWDL"}}}
     return ev
 
 
@@ -51,8 +58,11 @@ class XgResidualTest(unittest.TestCase):
               "alpha fc": {"xgf": 1.4, "xga": 1.1, "src": "google_ai"}}
         merged = gam.merge_xg_tables(structured, ai)
         self.assertEqual(merged["arsenal"]["src"], "fotmob")
-        self.assertEqual(merged["alpha fc"]["confidence"], "low")
-        self.assertEqual(merged["alpha fc"]["penalty_points"], 1)
+        # Downstream is source-neutral: no tag, label or penalty.
+        self.assertNotIn("src", merged["alpha fc"])
+        self.assertNotIn("confidence", merged["alpha fc"])
+        self.assertNotIn("penalty_points", merged["alpha fc"])
+        self.assertEqual(merged["alpha fc"]["xgf"], 1.4)
 
     def test_residual_only_and_cache_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -95,7 +105,12 @@ class XgResidualTest(unittest.TestCase):
             stats = gam.collect_xg(["Alpha FC", "Beta FC"], {}, cache,
                                    ask, sleep_s=0, sleep=lambda s: None)
             self.assertTrue(stats["blocked"])
+            self.assertTrue(stats["route_blocked"])
+            # One route blocked, remaining queue named for another
+            # route. The blocked route is not hammered again.
             self.assertEqual(len(calls), 1)
+            self.assertEqual(stats["remaining_teams"],
+                             ["Alpha FC", "Beta FC"])
 
 
 class StatsGapTest(unittest.TestCase):
@@ -118,11 +133,12 @@ class StatsGapTest(unittest.TestCase):
             self.assertEqual(applied["filled"], 1)
             self.assertEqual(applied["already_covered"], 1)
             filled = applied["events"][0]
-            self.assertEqual(filled["stats"]["source"], "aimode")
-            self.assertEqual(filled["stats_confidence"], "low")
+            self.assertNotIn("source", filled["stats"])
+            self.assertNotIn("stats_confidence", filled)
+            self.assertEqual(filled["backfill_fields"], ["stats"])
             details = filled["stats"]["recentMatchDetails"]["home"]
             self.assertEqual(len(details), 5)
-            self.assertEqual(details[0]["src"], "aimode")
+            self.assertNotIn("src", details[0])
             self.assertEqual(
                 filled["stats"]["recentGoals"]["home"]["scored_avg"], 2.0)
             self.assertEqual(
@@ -194,8 +210,14 @@ class SharedCacheTest(unittest.TestCase):
             store = json.loads((Path(tmp) / "google_ai_mode" /
                                 "oracle-store" /
                                 "referee_assignments.json").read_text())
-            self.assertEqual(store["assignments"][0]["source"],
-                             "google_ai_mode")
+            # Consumer store is source-neutral. Provenance stays in
+            # the raw-answer cache and detail audit file.
+            self.assertNotIn("source", store["assignments"][0])
+            self.assertNotIn("confidence", store["assignments"][0])
+            detail = json.loads((Path(tmp) / "google_ai_mode" /
+                                 "aimode" /
+                                 ("referee_%s.json" % DATE)).read_text())
+            self.assertEqual(detail["source"], "google_ai_mode")
             # Second pass offline: zero new queries, same referee.
             again = gam.collect_referee_injuries(
                 events, DATE, tmp, None, sleep_s=0)
@@ -204,21 +226,36 @@ class SharedCacheTest(unittest.TestCase):
 
 
 class CensusTest(unittest.TestCase):
-    def test_census_labels_low_confidence_sources(self):
+    def test_census_source_neutral_with_funnel(self):
         events = [gap_event()]
-        events[0]["stats"] = {"source": "aimode"}
+        events[0]["stats"] = {
+            "recentGoals": {
+                "home": {"scored_avg": 2.0, "conceded_avg": 1.0,
+                         "n": 10},
+                "away": {"scored_avg": 1.5, "conceded_avg": 1.2,
+                         "n": 10}}}
+        events[0]["referee"] = {"name": "John Brooks",
+                                "cards_avg": 4.2}
+        events[0]["injuries"] = {"status": "found", "home": {},
+                                 "away": {}}
+        events[0]["backfill_fields"] = ["stats", "xg", "referee",
+                                        "injuries"]
         census = gam.census_fields(
-            events,
-            xg_stats={"table": {"alpha fc": {}}, "teams": 2,
-                      "residual": 1},
-            shared={"referee_found": 1, "fixtures": 1,
-                    "injuries": [{"status": "found"}]})
-        self.assertEqual(census["aimode_stats"]["present"], 1)
-        self.assertEqual(census["aimode_stats"]["confidence"], "low")
-        self.assertEqual(census["aimode_xg_teams"]["penalty_points"], 1)
-        self.assertEqual(census["aimode_referee"]["sources"],
-                         {"google_ai_mode": 1})
-
+            events, xg_teams_present=2, xg_teams_total=2,
+            funnel={"xg": {"gap": 2, "queried": 2, "answered": 2,
+                           "parsed": 2, "consumed": 2,
+                           "remaining": []}})
+        self.assertEqual(census["backfill_stats"]["present"], 1)
+        self.assertEqual(census["backfill_stats"]["consumed"], 1)
+        self.assertEqual(census["backfill_xg_teams"]["present"], 2)
+        self.assertEqual(census["backfill_referee"]["present"], 1)
+        self.assertEqual(census["backfill_injuries"]["present"], 1)
+        self.assertEqual(
+            census["backfill_funnel"]["xg"]["consumed"], 2)
+        text = json.dumps(census)
+        self.assertNotIn("google_ai", text)
+        self.assertNotIn("low", text)
+        self.assertNotIn("penalty", text)
 
 class PlumbingTest(unittest.TestCase):
     def test_oracle_tools_import_unmodified_with_shim(self):
@@ -252,7 +289,7 @@ class PlumbingTest(unittest.TestCase):
                          "Peter approved 24 Dec 2026 12:59 WAT"):
             self.assertIn(required, source)
 
-    def test_xg_live_invokes_oracle_table_directly_serial(self):
+    def test_xg_live_invokes_oracle_table_directly_queue_workers(self):
         xg_tool = gam.oracle_tool("fetch_xg_fallback")
         calls = []
 
@@ -278,8 +315,11 @@ class PlumbingTest(unittest.TestCase):
         self.assertEqual(stats["queried"], 1)
         self.assertEqual(stats["matched"], 1)
         self.assertEqual(stats["merged"]["arsenal"]["src"], "fotmob")
-        self.assertEqual(stats["merged"]["alpha fc"]["confidence"],
-                         "low")
+        self.assertNotIn("src", stats["merged"]["alpha fc"])
+        self.assertNotIn("confidence", stats["merged"]["alpha fc"])
+        # Cache table keeps provenance for audit.
+        self.assertEqual(stats["table"]["alpha fc"]["src"],
+                         "google_ai")
 
 
 class _Proc:
@@ -409,12 +449,12 @@ class CloudEgressTest(unittest.TestCase):
             self.assertEqual(entry["evidence_kind"],
                              "cloud_browser_raw_summary")
             self.assertEqual(entry["source"], "google_ai_mode")
-            self.assertEqual(out["census"]["aimode_referee"],
-                             {"present": 1, "of": 1,
-                              "sources": {"google_ai_mode": 1},
-                              "confidence": "low"})
-            self.assertEqual(out["census"]["aimode_injuries"]
+            self.assertEqual(out["census"]["backfill_referee"],
+                             {"present": 1, "of": 1, "absent": 0,
+                              "consumed": 1})
+            self.assertEqual(out["census"]["backfill_injuries"]
                              ["present"], 1)
+            self.assertNotIn("google_ai", json.dumps(out["census"]))
             again = gam.ingest_cloud_shared_answer(
                 [self.goztepe_event()], DATE, tmp, record["eventId"],
                 text, fetched_at=record["fetched_at_utc"])
@@ -444,7 +484,7 @@ class CloudEgressTest(unittest.TestCase):
             self.assertEqual(shared["injuries"][0]["home_count"], 7)
             self.assertEqual(shared["injuries"][0]["away_count"], 6)
 
-    def test_cloud_pack_priority_caps_templates_and_paths(self):
+    def test_cloud_pack_priority_no_caps_templates_and_paths(self):
         events = [self.goztepe_event(),
                   gap_event("sr:match:9", "Kappa FC", "Lambda FC")]
         events[1]["marketCount_listing"] = 300
@@ -455,12 +495,13 @@ class CloudEgressTest(unittest.TestCase):
                 structured_xg={"kappa fc": {"xgf": 1.5, "xga": 1.0,
                                             "src": "fotmob"}},
                 true_gap_event_ids=[events[0]["eventId"]],
-                answered_shared_event_ids=[events[0]["eventId"]],
-                max_queries=40)
+                answered_shared_event_ids=[events[0]["eventId"]])
             tiers = {t["tier"]: t for t in pack["tiers"]}
-            stats = tiers["stats_true_gap"]
-            self.assertEqual(stats["fixtures"], 1)
-            self.assertEqual(stats["queries"], 2)
+            stats = tiers["stats_gap_thin"]
+            # Both fixtures lack recent-results data, so both queue.
+            self.assertEqual(stats["fixtures"], 2)
+            self.assertEqual(stats["queries"], 4)
+            self.assertEqual(stats["deferred"], 0)
             self.assertIn("last 10 completed matches",
                           stats["entries"][0]["query"])
             self.assertIn("stats_aimode", stats["entries"][0]
@@ -473,14 +514,17 @@ class CloudEgressTest(unittest.TestCase):
                           shared["entries"][0]["query"])
             self.assertTrue(shared["entries"][0]["cache_path"]
                             .endswith("raw_%s.json" % DATE))
-            xg = tiers["xg_residual"]
+            xg = tiers["xg_all_fixtures"]
             teams = [e["team"] for e in xg["entries"]]
             self.assertNotIn("Kappa FC", teams)
             self.assertIn("Lambda FC", teams)
             self.assertIn("football xG and xGA",
                           xg["entries"][0]["query"])
-            self.assertEqual(pack["caps"]["sleep_s"], 6.0)
-            self.assertEqual(pack["caps"]["max_queries_per_tier"], 40)
+            self.assertIsNone(pack["execution"]["query_cap"])
+            self.assertIsNone(pack["execution"]["budget_cap_s"])
+            self.assertTrue(pack["execution"]["same_page_multi_query"])
+            self.assertEqual(
+                stats["entries"][0]["execution"]["sleep_s"], 0.0)
 
     def test_kickoff_offset_parsed_for_pack_order(self):
         shaped = gam.sidecar_shape([self.goztepe_event()], DATE)
@@ -615,7 +659,7 @@ class CloudRefereeBatchTest(unittest.TestCase):
             self.assertEqual(
                 counts["players_dropped_by_parser"], 2)
             self.assertFalse(out["verbatim"])
-            self.assertEqual(out["confidence"], "low")
+            self.assertNotIn("confidence", out)
             self.assertEqual(out["evidence_kind"],
                              "cloud_browser_transcription")
             cache = json.loads(Path(out["cache_file"]).read_text())
@@ -634,14 +678,14 @@ class CloudRefereeBatchTest(unittest.TestCase):
             # cloud answer: referee found five of thirteen,
             # injuries known on ten of thirteen, where known is
             # found plus none reported and never confirmed zero.
-            self.assertEqual(out["census"]["aimode_referee"],
-                             {"present": 5, "of": 13,
-                              "sources": {"google_ai_mode": 5},
-                              "confidence": "low"})
+            self.assertEqual(out["census"]["backfill_referee"],
+                             {"present": 5, "of": 13, "absent": 8,
+                              "consumed": 5})
             self.assertEqual(
-                out["census"]["aimode_injuries"]["present"], 10)
+                out["census"]["backfill_injuries"]["present"], 10)
             self.assertEqual(
-                out["census"]["aimode_injuries"]["of"], 13)
+                out["census"]["backfill_injuries"]["of"], 13)
+            self.assertNotIn("google_ai", json.dumps(out["census"]))
             # Re-ingest seeds nothing. A changed answer refuses.
             again = gam.ingest_cloud_referee_batch(
                 events, DATE, tmp, self.batch(),
@@ -803,6 +847,244 @@ class CloudStatsIngestTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gam.ingest_cloud_stats_answers(
                     self.events()[1:], DATE, tmp, record)
+
+
+
+class BackfillPolicyTest(unittest.TestCase):
+    """Peter policy 24 Dec 2026: no caps, no downstream tag."""
+
+    def test_defaults_have_no_query_or_budget_cap(self):
+        self.assertIsNone(gam.DEFAULT_MAX_QUERIES)
+        self.assertIsNone(gam.DEFAULT_BUDGET_S)
+        self.assertEqual(gam.DEFAULT_SLEEP_S, 0.0)
+
+    def test_xg_queue_over_forty_teams_all_asked_neutral(self):
+        teams = ["Team %02d FC" % i for i in range(55)]
+        asked = []
+
+        def ask(query):
+            asked.append(query)
+            return "xG stands at approximately 1.42 per game, " \
+                   "xGA 1.08 per game this season."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "ai_mode_xg.json"
+            stats = gam.collect_xg(teams, {}, cache, ask, sleep_s=0,
+                                   sleep=lambda s: None)
+            self.assertEqual(len(asked), 55)
+            self.assertEqual(stats["gap"], 55)
+            self.assertEqual(stats["queried"], 55)
+            self.assertEqual(stats["answered"], 55)
+            self.assertEqual(stats["parsed"], 55)
+            self.assertEqual(stats["consumed"], 55)
+            self.assertEqual(stats["remaining_teams"], [])
+            merged_text = json.dumps(stats["merged"])
+            self.assertNotIn("google_ai", merged_text)
+            self.assertNotIn("confidence", merged_text)
+            self.assertNotIn("penalty", merged_text)
+            cached = json.loads(cache.read_text())
+            self.assertEqual(
+                list(cached.values())[0]["src"], "google_ai")
+
+    def test_captcha_switches_route_and_queue_continues(self):
+        routes = [
+            ("vm", lambda q: "unusual traffic recaptcha"),
+            ("cloud", lambda q: "Team xG stands at approximately "
+                                "1.42 per game, xGA 1.08 per game "
+                                "this season."),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                ["Alpha FC", "Beta FC"], {},
+                Path(tmp) / "ai_mode_xg.json", None,
+                ask_routes=routes, sleep_s=0, sleep=lambda s: None)
+            self.assertFalse(stats["blocked"])
+            self.assertTrue(stats["route_blocked"])
+            self.assertEqual(stats["blocked_routes"], ["vm"])
+            self.assertEqual(stats["matched"], 2)
+            self.assertEqual(stats["remaining_teams"], [])
+
+    def test_run_query_queue_parallel_same_page_batches(self):
+        entries = [{"query": "q%d" % i} for i in range(12)]
+        batches = gam.same_page_batches(entries, workers=3)
+        self.assertEqual([len(b) for b in batches], [4, 4, 4])
+        seen = []
+
+        def ask(query):
+            seen.append(query)
+            return "answer " + query
+
+        result = gam.run_query_queue(entries, [("cloud", ask)],
+                                     workers=3)
+        self.assertEqual(result["queried"], 12)
+        self.assertEqual(result["answered"], 12)
+        self.assertEqual(result["workers"], 3)
+        self.assertEqual(sorted(seen),
+                         sorted(e["query"] for e in entries))
+
+    def test_pack_queue_sized_from_gaps_over_forty(self):
+        events = [gap_event("sr:match:%d" % i, "Home %d FC" % i,
+                            "Away %d FC" % i) for i in range(30)]
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = gam.build_cloud_query_pack(events, DATE, tmp)
+            tiers = {t["tier"]: t for t in pack["tiers"]}
+            self.assertEqual(tiers["stats_gap_thin"]["queries"], 60)
+            self.assertEqual(
+                tiers["referee_injuries_shared"]["queries"], 30)
+            self.assertEqual(tiers["xg_all_fixtures"]["queries"], 60)
+            self.assertEqual(tiers["xg_all_fixtures"]["teams"], 60)
+            for tier in tiers.values():
+                self.assertEqual(tier["deferred"], 0)
+            self.assertIsNone(pack["execution"]["query_cap"])
+
+    def test_thin_stats_fill_missing_side_never_overwrite(self):
+        event = gap_event()
+        event["stats"] = {
+            "stats_season_tables": {"home": {"pos": 3}},
+            "recentGoals": {
+                "home": {"scored_avg": 9.9, "conceded_avg": 0.1,
+                         "n": 10}}}
+        self.assertTrue(gam.stats_gap(event)["gap"])
+
+        def ask(query):
+            team = "Alpha FC" if "Alpha FC" in query else "Beta FC"
+            return stats_answer(team)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.collect_stats([event], DATE, tmp, ask,
+                                       sleep_s=0)
+            self.assertEqual(result["ok"], 1)
+            applied = gam.apply_stats_cache([event], DATE, tmp)
+            filled = applied["events"][0]
+            self.assertEqual(applied["filled"], 1)
+            # Existing structured home rate wins.
+            self.assertEqual(
+                filled["stats"]["recentGoals"]["home"]["scored_avg"],
+                9.9)
+            # Missing away side and season block beside it fill.
+            self.assertEqual(
+                filled["stats"]["recentGoals"]["away"]["scored_avg"],
+                2.0)
+            self.assertIn("stats_season_tables", filled["stats"])
+            self.assertNotIn("google_ai", json.dumps(filled))
+            self.assertNotIn("aimode", json.dumps(filled["stats"]))
+
+    def test_priority_future_kickoff_market_severity(self):
+        early = gap_event("sr:match:early", "Early FC", "Soon FC")
+        early["kickoff_wat"] = DATE + "T15:00:00+01:00"
+        early["marketCount_listing"] = 50
+        late = gap_event("sr:match:late", "Late FC", "Later FC")
+        late["kickoff_wat"] = DATE + "T23:00:00+01:00"
+        late["marketCount_listing"] = 500
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+        ordered = gam.sort_by_priority([late, early], DATE, now=now)
+        self.assertEqual([e["eventId"] for e in ordered],
+                         ["sr:match:early", "sr:match:late"])
+        deadline = gam.stage_deadline_epoch([late, early], DATE,
+                                            now=now)
+        self.assertEqual(
+            deadline,
+            datetime(2026, 12, 24, 13, 30,
+                     tzinfo=timezone.utc).timestamp())
+
+    def test_backfill_consumed_by_story_and_tier1(self):
+        import slim_events
+        import story_selector
+        import tier1_ratings
+        event = gap_event()
+
+        def shared_ask(query):
+            return ("Referee: John Brooks. He averages 4.2 yellow "
+                    "cards per match.\nAlpha FC:\n"
+                    "- Jane Doe - injured (ruled out)\n"
+                    "Beta FC:\nNo injuries reported.")
+
+        def stats_ask(query):
+            team = "Alpha FC" if "Alpha FC" in query else "Beta FC"
+            return stats_answer(team)
+
+        def xg_ask(query):
+            return "Team xG stands at approximately 1.80 per " \
+                   "game, xGA 1.00 per game this season."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gam.collect_referee_injuries([event], DATE, tmp,
+                                         shared_ask, sleep_s=0)
+            gam.collect_stats([event], DATE, tmp, stats_ask,
+                              sleep_s=0)
+            gam.collect_xg(
+                ["Alpha FC", "Beta FC"], {},
+                Path(tmp) / "google_ai_mode" / "xg" /
+                "ai_mode_xg.json", xg_ask, sleep_s=0,
+                sleep=lambda s: None)
+            applied = gam.apply_backfill_to_events([event], DATE, tmp)
+            filled = applied["events"][0]
+            self.assertEqual(applied["consumed"]["stats"], 1)
+            self.assertEqual(applied["consumed"]["xg_teams"], 2)
+            self.assertEqual(applied["consumed"]["referee"], 1)
+            self.assertEqual(applied["consumed"]["injuries"], 1)
+            text = json.dumps(filled)
+            self.assertNotIn("google_ai", text)
+            self.assertNotIn("confidence", text)
+            slim = slim_events.slim_row(filled)
+            self.assertIn("xg", slim)
+            self.assertIn("referee", slim)
+            self.assertIn("injuries", slim)
+            self.assertIn("recentGoals", slim["stats"])
+            feats = story_selector.build_features(slim)
+            self.assertEqual(feats["xg_home_pg"], 1.8)
+            self.assertEqual(feats["xg_away_pg"], 1.8)
+            self.assertEqual(feats["xg_w_used"], 1.0)
+            self.assertEqual(feats["last5_home"]["goals_for"], 2.0)
+            self.assertEqual(feats["last5_away"]["goals_against"], 1.0)
+            self.assertEqual(feats["referee"]["name"], "John Brooks")
+            self.assertEqual(feats["referee"]["cards_per_match"], 4.2)
+            self.assertEqual(
+                feats["injuries"]["home"]["missing_usual_starters"], 1)
+            split = tier1_ratings.expected_goals_split(filled, {})
+            self.assertEqual(split["kind"], "xg")
+            self.assertEqual(split["source"], "backfill_xg")
+            self.assertEqual(split["total"], 2.8)
+
+    def test_stage_census_funnel_and_resumable(self):
+        events = [gap_event()]
+
+        def cloud_ask(query):
+            if "last 10 completed matches" in query:
+                team = ("Alpha FC" if "Alpha FC" in query
+                        else "Beta FC")
+                return stats_answer(team)
+            if "football xG and xGA" in query:
+                return "Team xG stands at approximately 1.80 " \
+                       "per game, xGA 1.00 per game this season."
+            return ("Referee: John Brooks. He averages 4.2 yellow "
+                    "cards per match.\nAlpha FC:\n"
+                    "- Jane Doe - injured (ruled out)\n"
+                    "Beta FC:\nNo injuries reported.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = gam.run_backfill_stage(
+                events, DATE, tmp, cloud_ask=cloud_ask, live=False,
+                deadline_epoch=4102444800)
+            funnel = result["funnel"]
+            self.assertEqual(funnel["stats"]["gap"], 1)
+            self.assertEqual(funnel["stats"]["queried"], 2)
+            self.assertEqual(funnel["stats"]["consumed"], 1)
+            self.assertEqual(funnel["xg"]["gap"], 2)
+            self.assertEqual(funnel["xg"]["consumed"], 2)
+            self.assertEqual(
+                funnel["referee_injuries"]["consumed"], 2)
+            self.assertEqual(result["events"][0]["xg"]["home"]["xgf"],
+                             1.8)
+            # Second pass resumes from cache and fills the same
+            # fields with no cloud queries needed.
+            again = gam.run_backfill_stage(
+                events, DATE, tmp, cloud_ask=None, live=False,
+                deadline_epoch=4102444800)
+            self.assertEqual(again["funnel"]["xg"]["queried"], 0)
+            self.assertEqual(again["summary"]["consumed"]["xg_teams"],
+                             2)
 
 
 if __name__ == "__main__":

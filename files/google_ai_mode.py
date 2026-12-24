@@ -1,115 +1,46 @@
-#!/usr/bin/env python3
-"""Google AI Mode wiring for GOAT, the way Oracle wired it (24 Dec 2026).
+"""Google AI Mode backfill plumbing for GOAT (Peter policy 24 Dec 2026).
 
-Peter order: wire Google AI Mode in the way Oracle had it set up,
-because most residual data was acquired that way and it was working.
+Imported Oracle tools in oracle_imported/tools stay unmodified. Their
+query templates, parsers and validators judge every answer. GOAT
+plumbing owns queueing, caches, route choice and downstream shape.
 
-This module is plumbing only. It imports the copied Oracle tools in
-oracle_imported/tools unmodified and reuses their parsers, validators,
-query templates, caps and captcha stop:
+Policy, superseding the earlier residual-tier limits:
+- Fill only data gaps Sportradar, gismo or SportyBet does not supply
+  but analysis needs: expected goals for both teams on every daily
+  fixture where structured expected goals are absent, recent-results
+  stats for missing or thin fixtures, and referee or injuries where
+  those fields are missing. Structured, gismo and SportyBet values
+  are never overwritten.
+- No GOAT query cap and no fixed budget cap. The work queue is sized
+  from the actual gap count. A stage deadline can come from the
+  acquisition window or the next kickoff outside the thirty-minute
+  buffer. Work not reached stays in the resumable cache queue for
+  the next pass or another route. It is deferred, never discarded
+  as over a cap.
+- Priority is earliest future kickoff outside the buffer, then
+  market count, then missing or thin severity.
+- One browser page answers many queries in sequence. Cloud workers
+  each own one sequential same-page batch and batches run in
+  parallel. The virtual-machine route invokes Oracle askers
+  verbatim. A captcha blocks that route only. The queue switches
+  to another lawful route when one exists. No solver is added.
+- Provenance stays in acquisition cache and audit metadata only.
+  Downstream events, stores, census and analysis fields are
+  source-neutral: no google_ai tag, no low-confidence label and no
+  confidence penalty or gate from this tier. The data is used.
+- Backfill runs after acquisition and enrichment and before
+  analysis. apply_backfill_to_events fills only missing fields in
+  the exact shapes story analysis and Tier 1 read, and the census
+  counts gap, queried, answered, parsed and consumed separately.
 
-- scrape_google_ai: udm=50 surface, one headless Chromium context,
-  consent dismiss, webdriver mask, text plus links plus JSON-LD.
-- fetch_xg_fallback: residual xG only after the structured
-  Understat, FotMob, Sofascore and FBref merge. AI Mode merges LAST,
-  tagged src google_ai, low confidence, one point penalty instead of
-  the two point missing penalty. Prior cache records are preserved.
-- fetch_stats_aimode: last ten results as JSON for fixtures with no
-  usable stats only, every row validated in plain code, minimum five
-  rows a side, cache per date and event, flags ORACLE_STATS_AIMODE
-  on, max 40 live queries, 600 second budget, 45 second timeout,
-  captcha stops the run with return code 3 and is never bypassed,
-  one browser page at a time.
-- fetch_injuries_aimode and fetch_referee_aimode: one shared query
-  per fixture serves both. The referee pass runs offline from the
-  shared cache, so the injuries budget is the only budget. That is
-  how the Oracle orchestrators ran it.
-
-What GOAT plumbing adds, because the import is incomplete and this
-machine differs from the HP machine:
-
-- atomic_io was referenced by the copied tools but absent from the
-  import. A small shim with the same function is placed in
-  sys.modules before the copied tools load. No copied file changes.
-- remerge_sidecar_gaps was absent from the import. The transform
-  from an ok stats cache entry to the sidecar stats block
-  (recentMatchDetails, recentMatchDetails_goals_long, recentGoals,
-  form, provenance source aimode) is rebuilt here as plumbing.
-- Durable caches live under the run folder google_ai_mode tree, not
-  the repo .tmp tree, so a run keeps its evidence and a kill keeps
-  progress.
-- The browser layer is Oracle code invoked directly, never mirrored:
-  fetch_injuries_aimode.LiveAsker for referee and injuries,
-  fetch_stats_aimode.StatsAsker for stats, and
-  fetch_xg_fallback.fetch_xg_fallback_table for residual xG. Each
-  launches headless Chromium with scrape_google_ai._launch_args(),
-  the copied Windows user agent, viewport, locale, webdriver mask
-  and direct udm=50 navigation. No proxy argument, no executable
-  path, no certificate pin, no persistent profile in GOAT code.
-  Peter ruling 24 Dec 2026: wired verbatim as Oracle wired it.
-  Peter approval 24 Dec 2026 12:59 WAT, escalated 13:00 WAT
-  "plumb around this and make it work": explicit VM egress
-  plumbing around the verbatim code is approved knowing Google
-  captcha-blocks this egress address. Preflight plumbing outside
-  Oracle code ensures the local relay on 127.0.0.1:18080 is
-  healthy, trusts the VM egress CA in the Chromium NSS database
-  under a named entry, and sets the process proxy environment to
-  the relay before any Oracle asker starts. Oracle launch calls
-  stay byte verbatim. No captcha solver or bypass is added; that
-  is not in Oracle code and adding it would be deviation. The
-  fetchers own captcha abort applies as designed: collect breaks
-  blocked and the CLI exits return code 3. Live sequence run
-  24 Dec 2026 through this plumbing: preflight passed, referee
-  and injuries tier queried one of 55 selected fixtures, Google
-  served unusual-traffic captcha for this VM egress address,
-  Oracle abort fired, exit 3, census honest zero. Reachability
-  is fixed by the plumbing; Google trust of this egress address
-  is not something plumbing around verbatim code can change.
-  Alternative egress (HP machine or cloud browser) runs the
-  identical sequence; pack for the coordinator is recorded in
-  the lane report. Cloud browser egress answered 24 Dec 2026
-  13:03 WAT with no captcha. The cloud seam below accepts raw
-  answer text keyed by the exact Oracle query, seeds the shared
-  cache in Oracle shape with egress provenance, and builds the
-  prioritised remaining query pack in Oracle priority order.
-  A cloud summary is recorded as a summary, never as verbatim
-  page text.
-
-Deviation table, Oracle line against GOAT line, reason each:
-  Oracle LiveAsker._start launch(headless, _launch_args) |
-  GOAT identical imported call | none, verbatim.
-  Oracle StatsAsker(core.LiveAsker) settle loader |
-  GOAT identical imported class | none, verbatim.
-  Oracle fetch_xg_fallback_table swarm cap concurrency |
-  GOAT max_workers=1 | one browser page at a time budget rule;
-  same Oracle function, serial cap only.
-  Oracle caches under repo .tmp trees |
-  GOAT caches under run folder google_ai_mode tree |
-  durable run evidence, kill keeps progress.
-  Oracle atomic_io present in Oracle repo |
-  GOAT sys.modules shim same function | absent from import.
-  Oracle remerge_sidecar_gaps present |
-  GOAT stats_block_from_cache plumbing | absent from import.
-  Oracle sidecar events input shape |
-  GOAT sidecar_shape adapts GOAT events | input plumbing only.
-  Oracle separate tool budgets |
-  GOAT shared cap shrinks later tiers | one live pass budget.
-  Oracle system Playwright install |
-  GOAT durable workspace venv interpreter | package absent here;
-  Playwright own Chromium discovery, no executable path.
-  Oracle HP machine direct residential egress, no proxy |
-  GOAT VM preflight: relay 127.0.0.1:18080 health ensured,
-  egress CA trusted in Chromium NSS db named hatch-egress,
-  process proxy environment set to relay | Peter approved
-  24 Dec 2026 12:59 WAT explicit VM egress plumbing around
-  verbatim Oracle code, knowing Google captcha-blocks this
-  egress address; plumbing only, Oracle launch unchanged.
-
-Merge order is a rule, not a preference: structured FotMob,
-Sofascore, Understat and FBref records first, AI Mode residual
-last, never overwriting a structured record. Every AI Mode value
-carries source aimode or google_ai, confidence low and a penalty
-label, so no board can present it as measured structured data.
+Deviation table: Oracle browser and parser code is invoked verbatim.
+GOAT differences are run-folder caches, queue sizing from gaps,
+per-fixture collector calls so Oracle empty-answer streaks cannot
+stop later fixtures, route switching after a route captcha,
+approved virtual-machine egress plumbing, cloud raw-text seam, and
+source-neutral downstream normalization at the plumbing boundary.
+The atomic_io shim and stats remerge transform remain because those
+Oracle files were absent from the import.
 """
 from __future__ import annotations
 
@@ -132,17 +63,19 @@ from typing import Any, Callable, Optional
 HERE = Path(__file__).resolve().parent
 ORACLE_TOOLS = HERE / "oracle_imported" / "tools"
 
+# Cache and audit provenance only. These values must not reach
+# downstream events, stores, census or analysis.
 SOURCE_STATS = "aimode"
 SOURCE_XG = "google_ai"
 SOURCE_SHARED = "google_ai_mode"
 CONFIDENCE = "low"
-XG_PENALTY_POINTS = 1        # Oracle: estimated xG haircut, missing is 2
-MISSING_XG_PENALTY_POINTS = 2
-DEFAULT_MAX_QUERIES = 40
-DEFAULT_BUDGET_S = 600.0
+AI_SOURCE_TAGS = {SOURCE_STATS, SOURCE_XG, SOURCE_SHARED}
+# No query or budget cap by default. None means queue-sized work.
+DEFAULT_MAX_QUERIES = None
+DEFAULT_BUDGET_S = None
 DEFAULT_TIMEOUT_S = 45.0
-DEFAULT_SLEEP_S = 6.0
-MAX_EMPTY_STREAK = 3
+DEFAULT_SLEEP_S = 0.0
+KICKOFF_BUFFER_MINUTES = 30
 VENV_PYTHON = Path.home() / "workspace" / "tools" / "google-ai-mode-venv" / "bin" / "python"
 
 _tools: dict[str, Any] = {}
@@ -202,6 +135,192 @@ def write_json_atomic(path: Path, payload) -> None:
 def cache_root(run_dir) -> Path:
     """Durable cache tree under the run folder, never repo .tmp."""
     return Path(run_dir) / "google_ai_mode"
+
+
+def normalise_downstream(value):
+    """Strip AI provenance and penalties at the plumbing boundary.
+
+    Cache and audit records keep provenance. Anything analysis,
+    stores or census reads gets plain usable data with no google_ai
+    tag, no low-confidence label and no penalty field.
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if key in ("confidence", "penalty_points", "label"):
+                continue
+            if key in ("src", "source") and item in AI_SOURCE_TAGS:
+                continue
+            out[key] = normalise_downstream(item)
+        return out
+    if isinstance(value, list):
+        return [normalise_downstream(item) for item in value]
+    return value
+
+
+def _parse_kickoff(event, date):
+    raw = _kickoff_utc(event, date) if "_kickoff_utc" in globals() else None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _priority_key(event, date, severity=0, now=None):
+    """Future kickoff first, then market count, then severity."""
+    now = now or datetime.now(tz=timezone.utc)
+    kickoff = _parse_kickoff(event, date)
+    buffer = timedelta(minutes=KICKOFF_BUFFER_MINUTES)
+    usable = bool(kickoff and kickoff - buffer > now)
+    market = event.get("marketCount") or event.get(
+        "marketCount_listing") or 0
+    try:
+        market = float(market)
+    except (TypeError, ValueError):
+        market = 0.0
+    stamp = kickoff.timestamp() if kickoff else float("inf")
+    return (0 if usable else 1, stamp, -market, -float(severity or 0),
+            str(event.get("eventId") or ""))
+
+
+def sort_by_priority(events, date, severity_by_id=None, now=None):
+    severity_by_id = severity_by_id or {}
+    return sorted(
+        [e for e in events or [] if isinstance(e, dict)],
+        key=lambda e: _priority_key(
+            e, date, severity_by_id.get(str(e.get("eventId") or ""), 0),
+            now=now))
+
+
+def stage_deadline_epoch(events, date, now=None,
+                         explicit_deadline_epoch=None):
+    """Acquisition deadline from explicit window or next kickoff.
+
+    The explicit stage deadline wins. Otherwise the first kickoff
+    still outside the thirty-minute buffer bounds this pass. Queue
+    priority spends that window on the fixtures that need data
+    first. Remaining work stays cached and resumable.
+    """
+    if explicit_deadline_epoch:
+        return float(explicit_deadline_epoch)
+    now = now or datetime.now(tz=timezone.utc)
+    buffer = timedelta(minutes=KICKOFF_BUFFER_MINUTES)
+    deadlines = []
+    for event in events or []:
+        kickoff = _parse_kickoff(event, date)
+        if kickoff and kickoff - buffer > now:
+            deadlines.append((kickoff - buffer).timestamp())
+    return min(deadlines) if deadlines else None
+
+
+def _budget_seconds(deadline_epoch=None, budget_s=None, clock=None):
+    if deadline_epoch:
+        clock = clock or time.time
+        return max(0.0, float(deadline_epoch) - clock())
+    if budget_s is not None:
+        return max(0.0, float(budget_s))
+    return None
+
+
+def _oracle_budget(deadline_epoch=None, budget_s=None):
+    seconds = _budget_seconds(deadline_epoch, budget_s)
+    # Oracle collectors take a numeric budget. Queue-sized work with
+    # no stage deadline gets a horizon far beyond one acquisition
+    # pass. The queue itself, not this number, bounds the work.
+    return 10 ** 9 if seconds is None else seconds
+
+
+def worker_count_for_queue(queue_size, workers=None):
+    """Parallel same-page workers sized to queue and machine.
+
+    This is resource scheduling, not a data cap. Every queued item
+    is assigned to a worker batch and batches drain fully.
+    """
+    if queue_size <= 0:
+        return 0
+    if workers:
+        return max(1, min(int(workers), queue_size))
+    return max(1, min(queue_size, (os.cpu_count() or 4) * 2))
+
+
+def same_page_batches(entries, workers=None):
+    """Partition a queue into sequential same-page worker batches."""
+    rows = list(entries or [])
+    count = worker_count_for_queue(len(rows), workers)
+    batches = [[] for _ in range(count)]
+    for index, entry in enumerate(rows):
+        batches[index % count].append(entry)
+    return [batch for batch in batches if batch]
+
+
+def run_query_queue(entries, ask_routes, workers=None):
+    """Run cloud or agent ask routes over a full query queue.
+
+    Each worker runs one batch in sequence, modelling one browser
+    page answering many queries. Batches run in parallel. A captcha
+    answer blocks that route for later items in the batch and the
+    item is retried on the next lawful route. No solver is used.
+    Returns answers by query plus per-query route status. Cache
+    writing stays with the Oracle collectors that parse answers.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    rows = list(entries or [])
+    routes = [(str(name), ask) for name, ask in (ask_routes or [])
+              if callable(ask)]
+    core = oracle_tool("fetch_injuries_aimode")
+    answers, status = {}, {}
+    if not rows or not routes:
+        return {"answers": answers, "status": status,
+                "queried": 0, "answered": 0, "blocked_routes": []}
+    blocked_routes = set()
+    lock = __import__("threading").Lock()
+
+    def run_batch(batch):
+        local_blocked = set()
+        for entry in batch:
+            query = entry.get("query") if isinstance(entry, dict) else entry
+            if not query:
+                continue
+            outcome = "empty"
+            for route_name, ask in routes:
+                if route_name in local_blocked:
+                    continue
+                try:
+                    text = ask(query)
+                except Exception as exc:  # route failure, try next
+                    outcome = "error:%s" % type(exc).__name__
+                    continue
+                if text is not None and core.is_blocked_page(text):
+                    local_blocked.add(route_name)
+                    with lock:
+                        blocked_routes.add(route_name)
+                    outcome = "route_blocked"
+                    continue
+                if isinstance(text, str) and text.strip():
+                    with lock:
+                        answers[query] = text
+                        status[query] = {"status": "answered",
+                                         "route": route_name}
+                    outcome = "answered"
+                    break
+                outcome = "empty"
+            if outcome != "answered":
+                with lock:
+                    status.setdefault(query, {"status": outcome,
+                                              "route": None})
+
+    batches = same_page_batches(rows, workers)
+    if len(batches) == 1:
+        run_batch(batches[0])
+    else:
+        with ThreadPoolExecutor(max_workers=len(batches)) as pool:
+            list(pool.map(run_batch, batches))
+    return {"answers": answers, "status": status,
+            "queried": len(status), "answered": len(answers),
+            "blocked_routes": sorted(blocked_routes),
+            "workers": len(batches)}
 
 
 # ------------------------------------------------------- VM egress plumbing
@@ -393,7 +512,7 @@ def residual_xg_teams(teams, structured_table) -> list:
     """Teams still missing xG after the structured merge.
 
     Structured means Understat, FotMob, Sofascore or FBref already
-    covered the team. AI Mode only ever sees the residual gap.
+    covered the team. Backfill queries every team without a structured record.
     """
     funnel = oracle_tool("xg_funnel")
     table = structured_table if isinstance(structured_table, dict) else {}
@@ -401,155 +520,206 @@ def residual_xg_teams(teams, structured_table) -> list:
 
 
 def merge_xg_tables(structured_table, ai_table) -> dict:
-    """Structured first, AI Mode last, structured always wins."""
+    """Structured first, backfill last, structured always wins.
+
+    Backfill rows are normalised downstream: usable expected-goals
+    values only, no google_ai tag, confidence label or penalty.
+    """
     merged = dict(structured_table or {})
     funnel = oracle_tool("xg_funnel")
     for key, rec in (ai_table or {}).items():
         if funnel.find_record(merged, key) is not None:
             continue
-        row = dict(rec)
-        row.setdefault("src", SOURCE_XG)
-        row["confidence"] = CONFIDENCE
-        row["penalty_points"] = XG_PENALTY_POINTS
-        row["label"] = "google_ai low confidence estimate, not measured xG"
-        merged[key] = row
+        merged[key] = normalise_downstream(dict(rec))
     return merged
 
 
 def collect_xg(teams, structured_table, cache_path: Path,
-               ask: Optional[Callable[[str], Optional[str]]],
-               max_queries: int = DEFAULT_MAX_QUERIES,
-               budget_s: float = DEFAULT_BUDGET_S,
+               ask: Optional[Callable[[str], Optional[str]]] = None,
+               max_queries: Optional[int] = None,
+               budget_s: Optional[float] = None,
                sleep_s: float = DEFAULT_SLEEP_S,
                sleep: Callable[[float], None] = time.sleep,
                clock: Callable[[], float] = time.monotonic,
-               live: bool = False) -> dict:
-    """Residual xG through AI Mode prose, Oracle parser, cache kept.
+               live: bool = False,
+               deadline_epoch: Optional[float] = None,
+               ask_routes=None,
+               team_priorities=None) -> dict:
+    """Expected goals for every team still missing structured data.
 
-    Prior cache records are preserved: a run that matches nothing is
-    a failed run, not a deletion signal. Captcha stops the run.
-    ask=None with live=False is offline, preserved cache only.
-    live=True invokes imported fetch_xg_fallback_table directly,
-    verbatim Oracle browser code, serial cap max_workers=1.
-    An injected ask is a test seam only, never production wiring.
+    Both teams from every daily fixture enter the queue when their
+    structured record is absent. No query cap and no fixed budget
+    cap apply by default. max_queries and budget_s remain explicit
+    caller controls for tests or a named stage window, never the
+    default policy. Cached teams are not re-queried. Empty answers
+    do not stop later teams. A captcha blocks that route and the
+    remaining queue switches route when another route is supplied.
     """
     xg_tool = oracle_tool("fetch_xg_fallback")
     core = oracle_tool("fetch_injuries_aimode")
     try:
         from scrape_fixtures import normalise
-    except Exception:  # copied scraper deps absent: plain key fallback
+    except Exception:
         def normalise(name):
             return " ".join(str(name or "").lower().split())
+    teams = list(dict.fromkeys([t for t in teams or [] if t]))
+    priorities = team_priorities or {}
+    teams.sort(key=lambda t: priorities.get(t, (0, 0, t)))
     cache_path = Path(cache_path)
     table = load_json(cache_path, {})
-    residual = residual_xg_teams(list(teams), structured_table)
-    # Teams already in the AI cache are not re-queried.
+    residual = residual_xg_teams(teams, structured_table)
     funnel = oracle_tool("xg_funnel")
     todo = [t for t in residual if funnel.find_record(table, t) is None]
-    stats = {"teams": len(list(teams)), "residual": len(residual),
+    stats = {"teams": len(teams), "gap": len(residual),
+             "residual": len(residual),
              "cached": len(residual) - len(todo), "queried": 0,
-             "matched": 0, "over_cap": 0, "blocked": False,
-             "deadline": False, "offline": ask is None}
-    deadline = clock() + budget_s
-    if live and ask is None and todo:
-        capped = todo[:max(0, max_queries)]
-        stats["over_cap"] += len(todo) - len(capped)
+             "answered": 0, "parsed": 0, "matched": 0,
+             "consumed": 0, "deferred": 0,
+             "blocked": False, "route_blocked": False,
+             "blocked_routes": [], "deadline": False,
+             "offline": ask is None and not ask_routes and not live,
+             "remaining_teams": []}
+    budget = _budget_seconds(deadline_epoch, budget_s, clock=time.time)
+    deadline = None if budget is None else clock() + budget
+    if max_queries is not None:
+        stats["deferred"] += max(0, len(todo) - max(0, max_queries))
+        todo = todo[:max(0, max_queries)]
+    if deadline is not None and clock() >= deadline and todo:
+        stats["deadline"] = True
+        stats["deferred"] += len(todo)
+        stats["remaining_teams"] = list(todo)
+        todo = []
+    if live and ask is None and not ask_routes and todo:
+        workers = worker_count_for_queue(len(todo))
         stats["offline"] = False
-        if capped and clock() < deadline:
-            stats["queried"] = len(capped)
-            fetched = asyncio.run(xg_tool.fetch_xg_fallback_table(
-                capped, max_workers=1, wait_ms=4000))
-            for key, rec in (fetched or {}).items():
-                if funnel.find_record(table, key) is not None:
-                    continue
-                row = dict(rec)
-                row.setdefault("src", SOURCE_XG)
-                row["confidence"] = CONFIDENCE
-                row["penalty_points"] = XG_PENALTY_POINTS
-                row["label"] = ("google_ai low confidence estimate, "
-                                "not measured xG")
-                table[key] = row
-                stats["matched"] += 1
-            if fetched:
-                write_json_atomic(cache_path, table)
-        elif capped:
-            stats["deadline"] = True
-            stats["over_cap"] += len(capped)
-            stats["queried"] = 0
+        stats["queried"] = len(todo)
+        stats["workers"] = workers
+        fetched = asyncio.run(xg_tool.fetch_xg_fallback_table(
+            todo, max_workers=workers, wait_ms=4000))
+        for key, rec in (fetched or {}).items():
+            if funnel.find_record(table, key) is not None:
+                continue
+            table[key] = dict(rec)  # cache provenance retained here
+            stats["answered"] += 1
+            stats["parsed"] += 1
+            stats["matched"] += 1
+        if fetched:
+            write_json_atomic(cache_path, table)
+        stats["remaining_teams"] = [
+            t for t in todo if funnel.find_record(table, t) is None]
         stats["table"] = table
         stats["merged"] = merge_xg_tables(structured_table, table)
+        stats["consumed"] = sum(
+            1 for t in residual
+            if funnel.find_record(stats["merged"], t) is not None)
         return stats
-    empty_streak = 0
+    routes = list(ask_routes or [])
+    if ask is not None:
+        routes.insert(0, ("primary", ask))
+    blocked_routes = set()
     for team in todo:
-        if ask is None:
-            continue
-        if stats["queried"] >= max_queries:
-            stats["over_cap"] += 1
-            continue
-        if clock() >= deadline:
+        if deadline is not None and clock() >= deadline:
             stats["deadline"] = True
-            stats["over_cap"] += 1
+            stats["deferred"] += 1
+            stats["remaining_teams"].append(team)
             continue
-        if stats["queried"]:
-            sleep(max(0.0, sleep_s) + random.uniform(0, 2))
         query = xg_tool._QUERY_TMPL.format(team=team)
-        text = ask(query)
-        stats["queried"] += 1
-        if text is not None and core.is_blocked_page(text):
-            stats["blocked"] = True
-            print("[google-ai-mode] Google served a captcha or unusual "
-                  "traffic page. Stopping. Not bypassed.",
-                  file=sys.stderr)
-            break
-        answer = core.extract_answer(text or "", query) if text else ""
-        found = xg_tool._extract_xg_from_text(answer or text or "")
-        if not found:
-            empty_streak += 1
-            if empty_streak >= MAX_EMPTY_STREAK:
+        found = None
+        answered = False
+        for route_name, route_ask in routes:
+            if route_name in blocked_routes:
+                continue
+            if stats["queried"] and sleep_s:
+                sleep(max(0.0, sleep_s))
+            text = route_ask(query)
+            stats["queried"] += 1
+            if text is not None and core.is_blocked_page(text):
+                blocked_routes.add(route_name)
+                stats["route_blocked"] = True
+                continue
+            if not text:
+                continue
+            answered = True
+            answer = core.extract_answer(text, query)
+            found = xg_tool._extract_xg_from_text(answer or text)
+            if found:
                 break
+        if answered:
+            stats["answered"] += 1
+        if not found:
+            stats["remaining_teams"].append(team)
             continue
-        empty_streak = 0
         key = normalise(team) or team.lower()
         table[key] = {
             "xgf": found["xgf"], "xga": found["xga"], "n": None,
             "div": "", "src": SOURCE_XG, "confidence": CONFIDENCE,
-            "penalty_points": XG_PENALTY_POINTS,
-            "label": "google_ai low confidence estimate, not measured xG",
             "fetched_at": datetime.now(tz=timezone.utc).date().isoformat(),
         }
+        stats["parsed"] += 1
         stats["matched"] += 1
         write_json_atomic(cache_path, table)
+    stats["blocked_routes"] = sorted(blocked_routes)
+    stats["blocked"] = bool(todo and routes and
+                             len(blocked_routes) >= len(routes) and
+                             not stats["matched"])
     if table and not cache_path.exists():
         write_json_atomic(cache_path, table)
     stats["table"] = table
     stats["merged"] = merge_xg_tables(structured_table, table)
+    stats["consumed"] = sum(
+        1 for t in residual
+        if funnel.find_record(stats["merged"], t) is not None)
     return stats
 
 
 # ----------------------------------------------------------------- stats
 
-def _usable_stats(event) -> bool:
-    """True when structured stats already cover this fixture.
+def _stats_side_sample(stats, side):
+    for key in ("recentMatchDetails", "recentMatchDetails_long",
+                "recentMatchDetails_goals_long"):
+        block = stats.get(key)
+        rows = block.get(side) if isinstance(block, dict) else None
+        if isinstance(rows, list) and rows:
+            return len(rows)
+    recent = stats.get("recentGoals")
+    row = recent.get(side) if isinstance(recent, dict) else None
+    if isinstance(row, dict):
+        try:
+            return int(row.get("n") or 0)
+        except (TypeError, ValueError):
+            return 0
+    return 0
 
-    GOAT events carry gismo season blocks. Oracle sidecar events
-    carry recentMatchDetails and recentGoals. Either usable shape
-    means AI Mode stats must not run for the fixture. AI Mode stats
-    is gap fill only, exactly as Oracle ran it.
+
+def stats_gap(event) -> dict:
+    """Missing or thin recent-results gap for one fixture.
+
+    Season tables alone do not prove recent form is present. A
+    fixture is a gap when either side lacks at least five recent
+    rows or a recent-goals sample. Existing structured blocks stay
+    in place and are only filled where a subfield is missing.
     """
     stats = event.get("stats") if isinstance(event, dict) else None
-    if not isinstance(stats, dict) or not stats:
-        return False
-    if stats.get("error") and len(stats) <= 3:
-        return False
-    for key in ("recentMatchDetails", "recentGoals",
-                "stats_season_tables", "stats_season_goals",
-                "scoringConceding", "standings"):
-        block = stats.get(key)
-        if isinstance(block, dict) and block:
-            return True
-        if isinstance(block, list) and block:
-            return True
-    return False
+    if not isinstance(stats, dict) or not stats or (
+            stats.get("error") and len(stats) <= 3):
+        return {"gap": True, "severity": 3,
+                "reasons": ["stats_missing"],
+                "samples": {"home": 0, "away": 0}}
+    samples = {side: _stats_side_sample(stats, side)
+               for side in ("home", "away")}
+    reasons = ["%s_recent_sample_%d" % (side, samples[side])
+               for side in ("home", "away") if samples[side] < 5]
+    if reasons:
+        return {"gap": True,
+                "severity": 3 if min(samples.values()) == 0 else 2,
+                "reasons": reasons, "samples": samples}
+    return {"gap": False, "severity": 0, "reasons": [],
+            "samples": samples}
+
+
+def _usable_stats(event) -> bool:
+    """True only when recent-results data is not missing or thin."""
+    return not stats_gap(event)["gap"]
 
 
 def _kickoff_utc(event, date: str) -> str:
@@ -575,18 +745,18 @@ def _kickoff_utc(event, date: str) -> str:
 
 
 def sidecar_shape(events, date: str) -> list:
-    """Adapt GOAT events to the shape Oracle select_fixtures reads.
+    """Adapt GOAT events to the shape Oracle selectors read.
 
-    Gap fixtures get an empty stats block so the copied selector
-    picks them. Covered fixtures keep their stats, so the selector
-    skips them. Simulated fixtures stay skipped by the copied
-    selector rule.
+    Missing or thin stats fixtures get an empty stats block so the
+    copied selector picks them. Covered fixtures keep their stats.
+    Original event fields ride along for gap checks and priority.
     """
     out = []
     for ev in events or []:
         if not isinstance(ev, dict):
             continue
-        out.append({
+        row = dict(ev)
+        row.update({
             "eventId": str(ev.get("eventId") or ev.get("event_id") or ""),
             "home": ev.get("home") or "", "away": ev.get("away") or "",
             "league": ev.get("league") or ev.get("tournament_name") or "",
@@ -595,18 +765,16 @@ def sidecar_shape(events, date: str) -> list:
             or ev.get("marketCount_listing") or 0,
             "stats": ev.get("stats") if _usable_stats(ev) else {},
         })
+        out.append(row)
     return out
 
 
 def stats_block_from_cache(entry: dict) -> Optional[dict]:
-    """Remerge replacement: ok cache entry to sidecar stats block.
+    """Ok cache entry to source-neutral sidecar stats block.
 
-    remerge_sidecar_gaps was absent from the import. This rebuilds
-    the minimal block the engine reads, provenance on every row.
     Returns None unless both sides validated ok in the copied
-    Oracle validator. Nothing is invented: unknown half-time stays
-    null, averages are plain means of validated rows with the
-    sample count beside them.
+    Oracle validator. Unknown half-time stays null. Averages are
+    plain means of validated rows with sample counts beside them.
     """
     if not isinstance(entry, dict) or entry.get("status") != "ok":
         return None
@@ -616,19 +784,14 @@ def stats_block_from_cache(entry: dict) -> Optional[dict]:
         rows = (sides.get(side) or {}).get("rows") or []
         if len(rows) < 5:
             return None
-        stamped = []
-        for row in rows:
-            item = dict(row)
-            item["src"] = SOURCE_STATS
-            item["confidence"] = CONFIDENCE
-            stamped.append(item)
+        stamped = [normalise_downstream(dict(row)) for row in rows]
         details[side] = stamped[:5]
         goals_long[side] = stamped[5:10]
         n = len(stamped)
         recent_goals[side] = {
             "scored_avg": round(sum(r["gf"] for r in stamped) / n, 3),
             "conceded_avg": round(sum(r["ga"] for r in stamped) / n, 3),
-            "n": n, "src": SOURCE_STATS, "confidence": CONFIDENCE,
+            "n": n,
         }
         letters = "".join(
             "W" if r["gf"] > r["ga"] else "D" if r["gf"] == r["ga"] else "L"
@@ -636,11 +799,8 @@ def stats_block_from_cache(entry: dict) -> Optional[dict]:
         form[side] = {
             "last5": letters, "w": letters.count("W"),
             "d": letters.count("D"), "l": letters.count("L"),
-            "src": SOURCE_STATS, "confidence": CONFIDENCE,
         }
     return {
-        "source": SOURCE_STATS, "confidence": CONFIDENCE,
-        "label": "aimode low confidence last-ten results, validated rows only",
         "recentMatchDetails": details,
         "recentMatchDetails_goals_long": goals_long,
         "recentGoals": recent_goals, "form": form,
@@ -648,46 +808,135 @@ def stats_block_from_cache(entry: dict) -> Optional[dict]:
     }
 
 
-def collect_stats(events, date: str, run_dir,
-                  ask: Optional[Callable[[str], Optional[str]]],
-                  max_queries: int = DEFAULT_MAX_QUERIES,
-                  budget_s: float = DEFAULT_BUDGET_S,
-                  timeout_s: float = DEFAULT_TIMEOUT_S,
-                  sleep_s: float = DEFAULT_SLEEP_S) -> dict:
-    """Gap-fixture stats through the copied Oracle collector.
+def _fill_missing(existing, incoming):
+    """Fill absent or empty subfields only. Existing data wins."""
+    if not isinstance(existing, dict) or not existing:
+        return copy.deepcopy(incoming), True
+    out = copy.deepcopy(existing)
+    changed = False
+    for key, value in (incoming or {}).items():
+        current = out.get(key)
+        if current in (None, "", [], {}):
+            out[key] = copy.deepcopy(value)
+            changed = True
+        elif isinstance(current, dict) and isinstance(value, dict):
+            merged, sub_changed = _fill_missing(current, value)
+            if sub_changed:
+                out[key] = merged
+                changed = True
+    return out, changed
 
-    Flags mirror Oracle: ORACLE_STATS_AIMODE on by default, max 40,
-    budget 600, timeout 45. Captcha returns blocked True; the CLI
-    maps that to return code 3. One page at a time through ask.
+
+def collect_stats(events, date: str, run_dir,
+                  ask: Optional[Callable[[str], Optional[str]]] = None,
+                  max_queries: Optional[int] = None,
+                  budget_s: Optional[float] = None,
+                  timeout_s: float = DEFAULT_TIMEOUT_S,
+                  sleep_s: float = DEFAULT_SLEEP_S,
+                  deadline_epoch: Optional[float] = None,
+                  ask_routes=None, now=None) -> dict:
+    """Missing or thin stats through the copied Oracle collector.
+
+    The queue is every gap fixture in priority order. Oracle collect
+    runs per fixture, so its three-empty streak cannot stop later
+    fixtures and a captcha switches route for the remaining queue.
+    No query or budget cap applies unless a caller names a stage
+    deadline. Cache writes after every answer keep the queue
+    resumable.
     """
     stats_tool = oracle_tool("fetch_stats_aimode")
     if not stats_tool.env_on():
         return {"skipped": "ORACLE_STATS_AIMODE=off", "fixtures": 0,
-                "ok": 0, "blocked": False}
+                "gap": 0, "queried": 0, "answered": 0, "parsed": 0,
+                "ok": 0, "blocked": False, "remaining_fixtures": []}
     shaped = sidecar_shape(events, date)
-    fixtures = stats_tool.select_fixtures(shaped, date, now=None)
+    gaps = {f["eventId"]: stats_gap(
+        next((e for e in events or []
+              if str(e.get("eventId") or e.get("event_id") or "") ==
+              f["eventId"]), f)) for f in shaped}
+    fixtures = [f for f in shaped if gaps[f["eventId"]]["gap"]]
+    fixtures = sort_by_priority(
+        fixtures, date,
+        {eid: gap["severity"] for eid, gap in gaps.items()}, now=now)
+    # Copied selector still decides simulated and date eligibility.
+    eligible_ids = {f["eventId"] for f in stats_tool.select_fixtures(
+        fixtures, date, now=None)}
+    fixtures = [f for f in fixtures if f["eventId"] in eligible_ids]
     cache_dir = cache_root(run_dir) / "stats_aimode"
-    result = stats_tool.collect(
-        fixtures, date, cache_dir, ask, max_queries=max_queries,
-        budget_s=budget_s, sleep_s=sleep_s, query_cost_s=timeout_s)
-    result["gap_fixtures"] = [f["eventId"] for f in fixtures]
-    result["cache_dir"] = str(cache_dir)
-    return result
+    routes = list(ask_routes or [])
+    if ask is not None:
+        routes.insert(0, ("primary", ask))
+    aggregate = {"events": len(fixtures), "fixtures": len(fixtures),
+                 "gap": len(fixtures), "queried": 0, "cached_sides": 0,
+                 "answered": 0, "parsed": 0, "ok": 0,
+                 "insufficient": 0, "deferred": 0,
+                 "deadline": False, "blocked": False,
+                 "route_blocked": False, "blocked_routes": [],
+                 "errors": 0, "no_json": 0,
+                 "gap_fixtures": [f["eventId"] for f in fixtures],
+                 "gap_reasons": {f["eventId"]: gaps[f["eventId"]]["reasons"]
+                                 for f in fixtures},
+                 "remaining_fixtures": [], "cache_dir": str(cache_dir)}
+    blocked_routes = set()
+    queries_left = max_queries
+    for fixture in fixtures:
+        if deadline_epoch and time.time() >= deadline_epoch:
+            aggregate["deadline"] = True
+            aggregate["deferred"] += 1
+            aggregate["remaining_fixtures"].append(fixture["eventId"])
+            continue
+        if queries_left is not None and queries_left <= 0:
+            aggregate["deferred"] += 1
+            aggregate["remaining_fixtures"].append(fixture["eventId"])
+            continue
+        result = None
+        route_options = [(name, route_ask) for name, route_ask in routes
+                         if name not in blocked_routes] or [(None, None)]
+        for route_name, route_ask in route_options:
+            per_fixture_cap = 2 if queries_left is None else min(
+                2, queries_left)
+            result = stats_tool.collect(
+                [fixture], date, cache_dir, route_ask,
+                max_queries=per_fixture_cap,
+                budget_s=_oracle_budget(deadline_epoch, budget_s),
+                sleep_s=sleep_s, query_cost_s=timeout_s)
+            aggregate["queried"] += result.get("queried", 0)
+            if queries_left is not None:
+                queries_left -= result.get("queried", 0)
+            if result.get("blocked") and route_name:
+                blocked_routes.add(route_name)
+                aggregate["route_blocked"] = True
+                continue
+            break
+        result = result or {}
+        for key in ("cached_sides", "ok", "insufficient", "errors",
+                    "no_json"):
+            aggregate[key] += result.get(key, 0)
+        if result.get("deadline"):
+            aggregate["deadline"] = True
+        entry = load_json(stats_tool.cache_file(
+            cache_dir, date, fixture["eventId"]), {})
+        if entry.get("status") == "ok":
+            aggregate["answered"] += 1
+            aggregate["parsed"] += 1
+        else:
+            aggregate["remaining_fixtures"].append(fixture["eventId"])
+    aggregate["blocked_routes"] = sorted(blocked_routes)
+    aggregate["blocked"] = bool(
+        routes and len(blocked_routes) >= len(routes) and
+        aggregate["remaining_fixtures"] and not aggregate["ok"])
+    return aggregate
 
 
 def apply_stats_cache(events, date: str, run_dir) -> dict:
-    """Fill gap events from ok cache entries. Never overwrite stats.
-
-    Returns counts and mutates copies in the returned events list.
-    The input list is left alone so callers keep the raw acquire.
-    """
+    """Fill missing or thin stats subfields. Never overwrite data."""
     stats_tool = oracle_tool("fetch_stats_aimode")
     cache_dir = cache_root(run_dir) / "stats_aimode"
     out, filled, insufficient, covered = [], 0, 0, 0
     for ev in events or []:
         row = copy.deepcopy(ev) if isinstance(ev, dict) else ev
         if isinstance(row, dict):
-            if _usable_stats(row):
+            if not stats_gap(row)["gap"]:
                 covered += 1
             else:
                 eid = str(row.get("eventId") or row.get("event_id") or "")
@@ -701,61 +950,189 @@ def apply_stats_cache(events, date: str, run_dir) -> dict:
                         date)
                 block = stats_block_from_cache(entry)
                 if block:
-                    row["stats"] = block
-                    row["stats_source"] = SOURCE_STATS
-                    row["stats_confidence"] = CONFIDENCE
-                    filled += 1
+                    merged, changed = _fill_missing(
+                        row.get("stats") if isinstance(
+                            row.get("stats"), dict) else {}, block)
+                    if changed:
+                        row["stats"] = merged
+                        fields = row.setdefault("backfill_fields", [])
+                        if "stats" not in fields:
+                            fields.append("stats")
+                        filled += 1
+                    else:
+                        covered += 1
                 elif entry:
                     insufficient += 1
         out.append(row)
-    return {"events": out, "filled": filled,
+    return {"events": out, "filled": filled, "consumed": filled,
             "insufficient": insufficient, "already_covered": covered}
 
 
 # ------------------------------------------------- referee and injuries
 
-def collect_referee_injuries(events, date: str, run_dir,
-                             ask: Optional[Callable[[str], Optional[str]]],
-                             max_queries: int = DEFAULT_MAX_QUERIES,
-                             budget_s: float = DEFAULT_BUDGET_S,
-                             sleep_s: float = DEFAULT_SLEEP_S) -> dict:
-    """One shared query per fixture serves injuries and referee.
+def _nested_value(value):
+    if isinstance(value, dict) and "value" in value:
+        return value.get("value")
+    return value
 
-    Exactly the Oracle orchestrator shape: the live pass fills the
-    shared raw-answer cache under the injuries budget, then referee
-    entries parse offline from the same cache with zero new queries.
-    Referee store and detail files land in the run folder tree.
+
+def referee_injuries_gap(event) -> dict:
+    """Referee or injuries fields missing from acquired data."""
+    event = event if isinstance(event, dict) else {}
+    enrichment = event.get("enrichment") or {}
+    inner = enrichment.get("enrichment") or {} if isinstance(
+        enrichment, dict) else {}
+    referee = event.get("referee")
+    if not referee and isinstance(inner, dict):
+        block = inner.get("referee") or {}
+        if isinstance(block, dict):
+            referee = (_nested_value(block.get("referee")) or
+                       _nested_value(block.get("referee_livescore")) or
+                       _nested_value(block.get("referee_gismo")))
+    injuries = event.get("injuries")
+    if injuries in (None, "", [], {}):
+        injuries = enrichment.get("injuries") if isinstance(
+            enrichment, dict) else None
+    if injuries in (None, "", [], {}):
+        stats = event.get("stats") or {}
+        injuries = stats.get("stats_season_injuries") if isinstance(
+            stats, dict) else None
+    reasons = []
+    if not referee:
+        reasons.append("referee_missing")
+    if injuries in (None, "", [], {}):
+        reasons.append("injuries_missing")
+    return {"gap": bool(reasons), "severity": len(reasons),
+            "reasons": reasons}
+
+
+def _normalise_store_file(path: Path, list_key: str) -> None:
+    """Strip provenance from a downstream consumer store in place."""
+    payload = load_json(path, {})
+    rows = payload.get(list_key) if isinstance(payload, dict) else None
+    if isinstance(rows, list):
+        payload[list_key] = [normalise_downstream(row) for row in rows]
+        write_json_atomic(path, payload)
+
+
+def collect_referee_injuries(events, date: str, run_dir,
+                             ask: Optional[Callable[[str], Optional[str]]] = None,
+                             max_queries: Optional[int] = None,
+                             budget_s: Optional[float] = None,
+                             sleep_s: float = DEFAULT_SLEEP_S,
+                             deadline_epoch: Optional[float] = None,
+                             ask_routes=None, now=None) -> dict:
+    """Shared referee and injuries backfill for gap fixtures only.
+
+    One Oracle query per fixture fills the shared raw-answer cache.
+    Referee and injury entries parse offline from that cache. The
+    queue has no query or budget cap by default, runs in priority
+    order, resumes from cache, and switches route after a captcha.
+    Detail files keep audit provenance. Consumer stores and returned
+    rows are source-neutral.
     """
     core = oracle_tool("fetch_injuries_aimode")
     referee_tool = oracle_tool("fetch_referee_aimode")
     shaped = sidecar_shape(events, date)
-    fixtures = core.select_fixtures(shaped, date)
+    originals = {str(e.get("eventId") or e.get("event_id") or ""): e
+                 for e in events or [] if isinstance(e, dict)}
+    gaps = {f["eventId"]: referee_injuries_gap(
+        originals.get(f["eventId"], f)) for f in shaped}
+    fixtures = [f for f in shaped if gaps[f["eventId"]]["gap"]]
+    fixtures = sort_by_priority(
+        fixtures, date,
+        {eid: gap["severity"] for eid, gap in gaps.items()}, now=now)
+    eligible_ids = {f["eventId"] for f in core.select_fixtures(
+        fixtures, date)}
+    fixtures = [f for f in fixtures if f["eventId"] in eligible_ids]
     root = cache_root(run_dir)
     cache_file = root / "aimode" / ("raw_%s.json" % date)
-    deadline = time.monotonic() + budget_s if ask else None
-    stats = core.collect_answers(
-        fixtures, date, cache_file, ask, max_queries=max_queries,
-        sleep_s=sleep_s, deadline=deadline)
+    routes = list(ask_routes or [])
+    if ask is not None:
+        routes.insert(0, ("primary", ask))
+    aggregate = {"cached": 0, "queried": 0, "empty": 0,
+                 "deferred": 0, "blocked": False,
+                 "route_blocked": False, "blocked_routes": [],
+                 "offline": not routes, "deadline": False}
+    blocked_routes = set()
+    queries_left = max_queries
+    deadline = None
+    budget = _budget_seconds(deadline_epoch, budget_s, clock=time.time)
+    if budget is not None:
+        deadline = time.monotonic() + budget
+    for fixture in fixtures:
+        if deadline is not None and time.monotonic() >= deadline:
+            aggregate["deadline"] = True
+            aggregate["deferred"] += 1
+            continue
+        if queries_left is not None and queries_left <= 0:
+            aggregate["deferred"] += 1
+            continue
+        result = None
+        route_options = [(name, route_ask) for name, route_ask in routes
+                         if name not in blocked_routes] or [(None, None)]
+        for route_name, route_ask in route_options:
+            result = core.collect_answers(
+                [fixture], date, cache_file, route_ask,
+                max_queries=1 if queries_left is None else min(
+                    1, queries_left),
+                sleep_s=sleep_s, deadline=deadline)
+            aggregate["queried"] += result.get("queried", 0)
+            if queries_left is not None:
+                queries_left -= result.get("queried", 0)
+            if result.get("blocked") and route_name:
+                blocked_routes.add(route_name)
+                aggregate["route_blocked"] = True
+                continue
+            break
+        result = result or {}
+        for key in ("cached", "empty"):
+            aggregate[key] += result.get(key, 0)
+        if result.get("deadline"):
+            aggregate["deadline"] = True
     cache = core.load_json(cache_file, {})
-    injury_rows = core.build_entries(fixtures, cache)
-    referee_rows = referee_tool.build_entries(fixtures, cache)
+    injury_rows_audit = core.build_entries(fixtures, cache)
+    referee_rows_audit = referee_tool.build_entries(fixtures, cache)
     store_path = root / "oracle-store" / "referee_assignments.json"
-    merged = referee_tool.merge_into_store(referee_rows, date, store_path)
+    merged = referee_tool.merge_into_store(
+        referee_rows_audit, date, store_path)
     injury_store = root / "oracle-store" / "injuries.json"
-    core.merge_into_store(injury_rows, injury_store)
+    core.merge_into_store(injury_rows_audit, injury_store)
+    _normalise_store_file(store_path, "assignments")
+    _normalise_store_file(injury_store, "injuries")
     write_json_atomic(root / "aimode" / ("referee_%s.json" % date),
                       {"date": date, "source": SOURCE_SHARED,
                        "generatedAt": utc_now_iso(),
-                       "entries": referee_rows})
+                       "entries": referee_rows_audit})
     write_json_atomic(root / "aimode" / ("injuries_%s.json" % date),
                       {"date": date, "source": SOURCE_SHARED,
                        "generatedAt": utc_now_iso(),
-                       "entries": injury_rows})
-    return {"fixtures": len(fixtures), "collect": stats,
+                       "entries": injury_rows_audit})
+    injury_rows = [normalise_downstream(row)
+                   for row in injury_rows_audit]
+    referee_rows = [normalise_downstream(row)
+                    for row in referee_rows_audit]
+    answered = sum(1 for f in fixtures if f["eventId"] in cache)
+    aggregate["blocked_routes"] = sorted(blocked_routes)
+    aggregate["blocked"] = bool(
+        routes and len(blocked_routes) >= len(routes) and
+        answered < len(fixtures) and not aggregate["cached"])
+    return {"fixtures": len(fixtures), "gap": len(fixtures),
+            "gap_reasons": {f["eventId"]: gaps[f["eventId"]]["reasons"]
+                            for f in fixtures},
+            "collect": aggregate, "queried": aggregate["queried"],
+            "answered": answered,
+            "parsed": sum(1 for r in referee_rows
+                          if r.get("status") == "found") +
+            sum(1 for r in injury_rows if r.get("status") != "unknown"),
             "injuries": injury_rows, "referee": referee_rows,
             "referee_found": sum(1 for r in referee_rows
                                  if r.get("status") == "found"),
-            "referee_merged": merged, "blocked": bool(stats.get("blocked")),
+            "referee_merged": merged,
+            "blocked": aggregate["blocked"],
+            "route_blocked": aggregate["route_blocked"],
+            "remaining_fixtures": [f["eventId"] for f in fixtures
+                                   if f["eventId"] not in cache],
             "cache_file": str(cache_file)}
 
 
@@ -889,11 +1266,20 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
                          "for %s; refusing to overwrite" % event_id)
     shared = collect_referee_injuries(events, date, run_dir, None,
                                       sleep_s=0)
+    applied = apply_backfill_to_events(events, date, run_dir)
     return {"seeded": seeded, "eventId": fixture["eventId"],
             "query": query, "cache_file": str(cache_file),
             "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
             "verbatim": bool(verbatim), "shared": shared,
-            "census": census_fields(events, shared=shared)}
+            "consumed": applied["consumed"],
+            "census": census_fields(applied["events"], funnel={
+                "referee_injuries": {
+                    "gap": shared["gap"], "queried": shared["queried"],
+                    "answered": shared["answered"],
+                    "parsed": shared["parsed"],
+                    "consumed": applied["consumed"]["referee"] +
+                    applied["consumed"]["injuries"],
+                    "remaining": shared["remaining_fixtures"]}})}
 
 
 _CLOUD_PLAYER_STATUS_RE = re.compile(
@@ -1039,6 +1425,7 @@ def ingest_cloud_referee_batch(events, date: str, run_dir,
         write_json_atomic(cache_file, cache)
     shared = collect_referee_injuries(events, date, run_dir, None,
                                       sleep_s=0)
+    applied = apply_backfill_to_events(events, date, run_dir)
     counts = {
         "fixtures": len(rows), "seeded": seeded,
         "unmatched": unmatched,
@@ -1065,9 +1452,16 @@ def ingest_cloud_referee_batch(events, date: str, run_dir,
             "cache_file": str(cache_file),
             "egress": CLOUD_EGRESS,
             "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
-            "verbatim": False, "confidence": CONFIDENCE,
-            "shared": shared,
-            "census": census_fields(events, shared=shared)}
+            "verbatim": False, "shared": shared,
+            "consumed": applied["consumed"],
+            "census": census_fields(applied["events"], funnel={
+                "referee_injuries": {
+                    "gap": shared["gap"], "queried": shared["queried"],
+                    "answered": shared["answered"],
+                    "parsed": shared["parsed"],
+                    "consumed": applied["consumed"]["referee"] +
+                    applied["consumed"]["injuries"],
+                    "remaining": shared["remaining_fixtures"]}})}
 
 
 def render_cloud_stats_answer(team_record: dict) -> str:
@@ -1183,7 +1577,7 @@ def ingest_cloud_stats_answers(events, date: str, run_dir,
     census = {"cache_entries": 0, "cache_ok": 0,
               "cache_insufficient": 0, "sides": 0, "sides_ok": 0,
               "valid_rows": 0, "rejected_rows": 0,
-              "seeded_sides": 0, "confidence": CONFIDENCE,
+              "seeded_sides": 0,
               "egress": CLOUD_EGRESS,
               "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
               "verbatim": False, "source_urls_omitted": True}
@@ -1238,18 +1632,19 @@ def ingest_cloud_stats_answers(events, date: str, run_dir,
 
 
 def _pack_entry(rank, tier, fixture, query, cache_path, validation,
-                side=None, team=None):
+                side=None, team=None, severity=0, gap_reasons=None):
     entry = {"rank": rank, "tier": tier,
              "eventId": fixture.get("eventId"),
              "home": fixture.get("home"), "away": fixture.get("away"),
              "league": fixture.get("league"),
              "kickoff_utc": fixture.get("kickoff_utc"),
              "marketCount": fixture.get("marketCount"),
+             "severity": severity,
+             "gap_reasons": list(gap_reasons or []),
              "query": query, "cache_path": str(cache_path),
              "validation": validation,
-             "pacing": {"sleep_s": DEFAULT_SLEEP_S,
-                        "jitter_s": "0-2", "one_page_at_a_time": True},
-             "confidence": CONFIDENCE}
+             "execution": {"same_page_sequential": True,
+                           "sleep_s": DEFAULT_SLEEP_S}}
     if side:
         entry["side"] = side
     if team:
@@ -1261,206 +1656,436 @@ def build_cloud_query_pack(events, date: str, run_dir,
                            structured_xg=None,
                            true_gap_event_ids=(),
                            answered_shared_event_ids=(),
-                           max_queries: int = DEFAULT_MAX_QUERIES) -> dict:
-    """Prioritised remaining cloud query pack, Oracle order kept.
+                           max_queries: Optional[int] = None,
+                           now=None) -> dict:
+    """Full remaining backfill queue, sized from actual gaps.
 
-    Tier 1 stats: the named true-gap fixtures only, Oracle stats
-    selector priority (senior first, marketCount descending), two
-    exact Oracle queries per fixture, one per team, because that is
-    how fetch_stats_aimode asks. Validation is the imported stats
-    validator: same team, minimum five rows a side, dates before
-    kickoff inside 365 days, whole scores, half-time inside
-    full-time. Note the named deviation: these fixtures carry gismo
-    blocks, so the normal gap-only selector would skip them. They
-    are queried because the lineage probe proved a missing side,
-    and the pack names that reason instead of hiding it.
-
-    Tier 2 referee and injuries: Oracle shared selector priority,
-    marketCount descending, one exact shared query per fixture,
-    cap 40, already answered fixtures excluded. Validation is the
-    imported injury and referee parsers on the shared cache.
-
-    Tier 3 residual expected goals: teams still missing after the
-    structured table, ordered by their fixture marketCount so the
-    cap spends on fixtures that can reach a slip, one exact Oracle
-    query per team, cap 40. Validation is the imported prose
-    extractor with figures bounded 0 to 6. Structured records are
-    never queried and never overwritten.
-
-    Every entry carries its cache path under the run folder tree.
-    Captcha on any route stops that route. Nothing is bypassed.
+    No tier is truncated by a query cap. Stats covers missing or
+    thin fixtures. Referee and injuries cover fixtures missing
+    either field. Expected goals covers both teams on every daily
+    fixture where that team has no structured record. Priority is
+    future kickoff, market count, then severity. Entries can be
+    partitioned with same_page_batches for parallel cloud workers,
+    each worker answering its batch in sequence on one page.
     """
     core = oracle_tool("fetch_injuries_aimode")
     stats_tool = oracle_tool("fetch_stats_aimode")
     xg_tool = oracle_tool("fetch_xg_fallback")
     root = cache_root(run_dir)
     shaped = sidecar_shape(events, date)
+    originals = {str(e.get("eventId") or e.get("event_id") or ""): e
+                 for e in events or [] if isinstance(e, dict)}
     by_id = {f["eventId"]: f for f in shaped}
+    true_gap_ids = {str(e) for e in true_gap_event_ids}
 
-    # Tier 1: true-gap stats, Oracle selector priority.
-    gap_ids = [str(e) for e in true_gap_event_ids]
-    gap_shaped = []
-    for row in shaped:
-        if row["eventId"] in gap_ids:
-            blanked = dict(row)
-            blanked["stats"] = {}
-            gap_shaped.append(blanked)
-    gap_fixtures = stats_tool.select_fixtures(
-        gap_shaped, date, now=None, event_ids=set(gap_ids))
+    stats_gaps = {}
+    for fixture in shaped:
+        gap = stats_gap(originals.get(fixture["eventId"], fixture))
+        if fixture["eventId"] in true_gap_ids and gap["gap"]:
+            gap = dict(gap, severity=gap["severity"] + 1,
+                       reasons=gap["reasons"] + ["named_true_gap"])
+        stats_gaps[fixture["eventId"]] = gap
+    gap_fixtures = [f for f in shaped if stats_gaps[f["eventId"]]["gap"]]
+    gap_fixtures = sort_by_priority(
+        gap_fixtures, date,
+        {eid: gap["severity"] for eid, gap in stats_gaps.items()},
+        now=now)
+    eligible_stats = {f["eventId"] for f in stats_tool.select_fixtures(
+        gap_fixtures, date, now=None)}
+    gap_fixtures = [f for f in gap_fixtures
+                    if f["eventId"] in eligible_stats]
     stats_entries = []
     rank = 0
     for fixture in gap_fixtures:
+        gap = stats_gaps[fixture["eventId"]]
         for side in ("home", "away"):
             rank += 1
             stats_entries.append(_pack_entry(
-                rank, "stats_true_gap", fixture,
+                rank, "stats_gap_thin", fixture,
                 stats_tool.build_query(fixture[side],
                                        fixture["league"], date),
                 stats_tool.cache_file(root / "stats_aimode", date,
                                       fixture["eventId"]),
-                "fetch_stats_aimode.parse_side and validate_rows: "
-                "same team, minimum 5 rows, dates before kickoff "
-                "inside 365 days, whole scores, half-time inside "
-                "full-time; both sides ok before any fill",
-                side=side, team=fixture[side]))
+                "Oracle stats validator: same team, minimum 5 rows, "
+                "dates before kickoff inside 365 days, whole scores, "
+                "half-time inside full-time; both sides ok before fill",
+                side=side, team=fixture[side],
+                severity=gap["severity"], gap_reasons=gap["reasons"]))
 
-    # Tier 2: shared referee and injuries, marketCount priority.
     answered = {str(e) for e in answered_shared_event_ids}
-    shared_fixtures = [f for f in core.select_fixtures(shaped, date)
-                       if f["eventId"] not in answered]
+    shared_gaps = {f["eventId"]: referee_injuries_gap(
+        originals.get(f["eventId"], f)) for f in shaped}
+    shared_fixtures = [f for f in shaped
+                       if shared_gaps[f["eventId"]]["gap"]
+                       and f["eventId"] not in answered]
+    shared_fixtures = sort_by_priority(
+        shared_fixtures, date,
+        {eid: gap["severity"] for eid, gap in shared_gaps.items()},
+        now=now)
+    eligible_shared = {f["eventId"] for f in core.select_fixtures(
+        shared_fixtures, date)}
+    shared_fixtures = [f for f in shared_fixtures
+                       if f["eventId"] in eligible_shared]
     shared_entries = []
-    for rank, fixture in enumerate(shared_fixtures[:max_queries], 1):
+    for rank, fixture in enumerate(shared_fixtures, 1):
+        gap = shared_gaps[fixture["eventId"]]
         shared_entries.append(_pack_entry(
             rank, "referee_injuries_shared", fixture,
             core.build_query(fixture, date),
             root / "aimode" / ("raw_%s.json" % date),
-            "fetch_injuries_aimode.parse_injuries_answer and "
-            "fetch_referee_aimode.parse_referee_answer on the one "
-            "shared cached answer; unknown stays unknown, averages "
-            "only when explicit and believable"))
+            "Oracle injury and referee parsers on one shared cached "
+            "answer; unknown stays unknown, averages only when "
+            "explicit and believable",
+            severity=gap["severity"], gap_reasons=gap["reasons"]))
 
-    # Tier 3: residual expected goals, fixture liquidity order.
-    team_priority = {}
-    for fixture in core.select_fixtures(shaped, date):
+    # Every team on every fixture, deduplicated, priority from the
+    # earliest and richest fixture that team appears in.
+    team_fixture = {}
+    team_key = {}
+    for fixture in sort_by_priority(shaped, date, now=now):
         for side in ("home", "away"):
             team = fixture[side]
-            team_priority[team] = max(team_priority.get(team, 0),
-                                      fixture["marketCount"] or 0)
-    for row in shaped:
-        for side in ("home", "away"):
-            team_priority.setdefault(row[side], row["marketCount"] or 0)
-    ordered_teams = sorted(team_priority,
-                           key=lambda t: (-team_priority[t], t))
+            if team and team not in team_fixture:
+                team_fixture[team] = fixture
+                team_key[team] = _priority_key(fixture, date, 2, now=now)
+    ordered_teams = sorted(team_fixture, key=lambda t: team_key[t])
     residual = residual_xg_teams(ordered_teams, structured_xg or {})
     xg_entries = []
-    for rank, team in enumerate(residual[:max_queries], 1):
-        fixture = next((by_id[f["eventId"]] for f in shaped
-                        if team in (f["home"], f["away"])), {})
-        entry = _pack_entry(
-            rank, "xg_residual", fixture,
+    for rank, team in enumerate(residual, 1):
+        fixture = team_fixture[team]
+        side = "home" if fixture.get("home") == team else "away"
+        xg_entries.append(_pack_entry(
+            rank, "xg_all_fixtures", fixture,
             xg_tool._QUERY_TMPL.format(team=team),
             root / "xg" / "ai_mode_xg.json",
-            "fetch_xg_fallback._extract_xg_from_text: xG and xGA "
-            "per game bounded 0 to 6, tagged google_ai low "
-            "confidence, structured record always wins",
-            team=team)
-        entry["marketCount"] = team_priority[team]
-        xg_entries.append(entry)
+            "Oracle expected-goals prose extractor, figures bounded "
+            "0 to 6; structured record always wins and is not queried",
+            side=side, team=team, severity=2,
+            gap_reasons=["structured_xg_missing"]))
 
+    tiers = [
+        {"tier": "stats_gap_thin", "fixtures": len(gap_fixtures),
+         "queries": len(stats_entries), "deferred": 0,
+         "note": "missing or thin recent-results data only; two "
+                 "Oracle queries per fixture, one per team",
+         "entries": stats_entries},
+        {"tier": "referee_injuries_shared",
+         "fixtures": len(shared_fixtures),
+         "queries": len(shared_entries), "deferred": 0,
+         "answered_excluded": sorted(answered),
+         "note": "one shared Oracle query per gap fixture serves "
+                 "referee and injuries",
+         "entries": shared_entries},
+        {"tier": "xg_all_fixtures", "teams": len(ordered_teams),
+         "gap": len(residual), "residual": len(residual),
+         "queries": len(xg_entries), "deferred": 0,
+         "structured_supplied": bool(structured_xg),
+         "note": "both teams on every daily fixture where the "
+                 "team has no structured expected-goals record",
+         "entries": xg_entries},
+    ]
+    if max_queries is not None:
+        # Explicit caller window only. Default policy never truncates.
+        for tier in tiers:
+            tier["deferred"] = max(
+                0, len(tier["entries"]) - max(0, max_queries))
+            tier["entries"] = tier["entries"][:max(0, max_queries)]
+            tier["queries"] = len(tier["entries"])
     return {
         "date": date, "egress": CLOUD_EGRESS,
-        "generatedAt": utc_now_iso(), "confidence": CONFIDENCE,
-        "caps": {"max_queries_per_tier": max_queries,
-                 "budget_s": DEFAULT_BUDGET_S,
-                 "timeout_s": DEFAULT_TIMEOUT_S,
-                 "sleep_s": DEFAULT_SLEEP_S, "jitter_s": "0-2",
-                 "one_page_at_a_time": True,
-                 "captcha": "stop that route, never bypass"},
-        "tiers": [
-            {"tier": "stats_true_gap",
-             "fixtures": len(gap_fixtures),
-             "queries": len(stats_entries),
-             "note": "two Oracle queries per fixture, one per "
-                     "team; fixtures carry gismo blocks and are "
-                     "queried only because the lineage probe "
-                     "proved a missing side",
-             "entries": stats_entries},
-            {"tier": "referee_injuries_shared",
-             "fixtures": len(shared_fixtures),
-             "queries": len(shared_entries),
-             "over_cap": max(0, len(shared_fixtures) - max_queries),
-             "answered_excluded": sorted(answered),
-             "note": "one shared Oracle query per fixture serves "
-                     "referee and injuries; marketCount priority",
-             "entries": shared_entries},
-            {"tier": "xg_residual",
-             "teams": len(ordered_teams),
-             "residual": len(residual),
-             "queries": len(xg_entries),
-             "over_cap": max(0, len(residual) - max_queries),
-             "structured_supplied": bool(structured_xg),
-             "note": "residual only after structured merge; when "
-                     "no structured table is supplied every team "
-                     "is residual and the pack says so",
-             "entries": xg_entries},
-        ],
+        "generatedAt": utc_now_iso(),
+        "execution": {
+            "query_cap": max_queries,
+            "budget_cap_s": None,
+            "queue_sized_from_gaps": True,
+            "same_page_multi_query": True,
+            "parallel_workers": "queue-sized same-page batches",
+            "routes": ["cloud", "vm"],
+            "captcha": "block that route, switch route and resume "
+                       "the queue; never bypass",
+            "deadline": "acquisition stage deadline or next kickoff "
+                        "outside the thirty-minute buffer; remaining "
+                        "work stays resumable",
+        },
+        "tiers": tiers,
     }
 
 
 
 # ---------------------------------------------------------------- census
 
-def census_fields(events, xg_stats=None, shared=None,
-                  stats_result=None) -> dict:
-    """Consumption census fields for the AI Mode tier.
+def apply_backfill_to_events(events, date: str, run_dir,
+                             structured_xg=None) -> dict:
+    """Fill neutral analysis fields from backfill caches and stores.
 
-    Present counts consumed values with source and confidence.
-    Attachment alone never counts. These fields join the board
-    data consumption census beside expected goals and referee.
+    Only missing fields fill. Existing Sportradar, gismo and
+    SportyBet values win. Shapes match consumers: event xg home and
+    away, event referee name and cards average, event injuries
+    sides, and stats recentGoals, form and recentMatchDetails.
+    Returns events plus consumed counts. Attachment in a cache is
+    not counted here. A field counts only when it lands on the
+    event analysis will read.
     """
-    rows = [e for e in (events or []) if isinstance(e, dict)]
-    aimode_stats = [e for e in rows
-                    if (e.get("stats") or {}).get("source") == SOURCE_STATS]
+    stats_result = apply_stats_cache(events, date, run_dir)
+    rows = stats_result["events"]
+    root = cache_root(run_dir)
+    ai_xg = load_json(root / "xg" / "ai_mode_xg.json", {})
+    merged_xg = merge_xg_tables(structured_xg or {}, ai_xg)
+    funnel = oracle_tool("xg_funnel")
+    referee_detail = load_json(
+        root / "aimode" / ("referee_%s.json" % date), {})
+    injuries_detail = load_json(
+        root / "aimode" / ("injuries_%s.json" % date), {})
+    referee_by_id = {str(r.get("eventId")): r for r in
+                     referee_detail.get("entries") or []
+                     if isinstance(r, dict)}
+    injuries_by_id = {str(r.get("eventId")): r for r in
+                      injuries_detail.get("entries") or []
+                      if isinstance(r, dict)}
+    consumed = {"stats": stats_result["filled"], "xg": 0,
+                "xg_teams": 0, "referee": 0, "injuries": 0}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        fields = row.setdefault("backfill_fields", [])
+        current_xg = row.get("xg") if isinstance(row.get("xg"), dict) else {}
+        filled_xg = dict(current_xg)
+        for side in ("home", "away"):
+            if isinstance(filled_xg.get(side), dict) and (
+                    filled_xg[side].get("xgf") is not None):
+                continue
+            team = row.get(side) or row.get(side + "_team") or ""
+            found = funnel.find_record(merged_xg, team)
+            record = found[1] if found else None
+            if record:
+                filled_xg[side] = normalise_downstream({
+                    "xgf": record.get("xgf"), "xga": record.get("xga"),
+                    "n": record.get("n"), "div": record.get("div") or "",
+                })
+                consumed["xg_teams"] += 1
+        if filled_xg and filled_xg != current_xg:
+            row["xg"] = filled_xg
+            consumed["xg"] += 1
+            if "xg" not in fields:
+                fields.append("xg")
+        eid = str(row.get("eventId") or row.get("event_id") or "")
+        if not row.get("referee"):
+            entry = referee_by_id.get(eid) or {}
+            if entry.get("status") == "found" and entry.get("referee"):
+                row["referee"] = normalise_downstream({
+                    "name": entry["referee"],
+                    "cards_avg": entry.get("cards_avg")
+                    if entry.get("cards_avg") is not None
+                    else entry.get("avgYellowCards"),
+                    "penalties_avg": entry.get("penalties_avg")
+                    if entry.get("penalties_avg") is not None
+                    else entry.get("penaltiesPerMatch"),
+                })
+                consumed["referee"] += 1
+                if "referee" not in fields:
+                    fields.append("referee")
+        current_injuries = row.get("injuries")
+        if current_injuries in (None, "", [], {}):
+            entry = injuries_by_id.get(eid) or {}
+            if entry.get("status") in ("found", "none_reported"):
+                # Shape central availability reads: per-side block
+                # with missing_usual_starters. Top-scorer status is
+                # unknown and stays absent, never invented.
+                row["injuries"] = normalise_downstream({
+                    "status": entry["status"],
+                    "home": {
+                        "players": entry.get("home_injuries") or [],
+                        "missing_usual_starters":
+                            entry.get("home_count") or 0},
+                    "away": {
+                        "players": entry.get("away_injuries") or [],
+                        "missing_usual_starters":
+                            entry.get("away_count") or 0},
+                    "home_count": entry.get("home_count") or 0,
+                    "away_count": entry.get("away_count") or 0,
+                })
+                consumed["injuries"] += 1
+                if "injuries" not in fields:
+                    fields.append("injuries")
+        if not fields:
+            row.pop("backfill_fields", None)
+    return {"events": rows, "consumed": consumed,
+            "stats": stats_result}
+
+
+def census_fields(events, xg_teams_present=0, xg_teams_total=0,
+                  funnel=None) -> dict:
+    """Source-neutral present, absent and consumed census fields.
+
+    Present counts fields analysis can read on the event. Consumed
+    counts fields backfill filled into those shapes. The optional
+    funnel carries gap, queried, answered, parsed and consumed by
+    tier from the collectors. No source tag, confidence label or
+    penalty is reported downstream.
+    """
+    rows = [e for e in events or [] if isinstance(e, dict)]
+    total = len(rows)
+    stats_present = sum(1 for e in rows if not stats_gap(e)["gap"])
+    referee_present = sum(
+        1 for e in rows
+        if e.get("referee") or not referee_injuries_gap(e)["reasons"]
+        or "referee_missing" not in referee_injuries_gap(e)["reasons"])
+    injuries_present = sum(
+        1 for e in rows
+        if "injuries_missing" not in referee_injuries_gap(e)["reasons"])
+    consumed = {"stats": 0, "xg": 0, "referee": 0, "injuries": 0}
+    for row in rows:
+        for field in row.get("backfill_fields") or []:
+            if field in consumed:
+                consumed[field] += 1
     census = {
-        "aimode_stats": {
-            "present": len(aimode_stats), "of": len(rows),
-            "absent": len(rows) - len(aimode_stats),
-            "sources": {SOURCE_STATS: len(aimode_stats)}
-            if aimode_stats else {},
-            "confidence": CONFIDENCE},
+        "backfill_stats": {"present": stats_present, "of": total,
+                           "absent": total - stats_present,
+                           "consumed": consumed["stats"]},
+        "backfill_xg_teams": {"present": xg_teams_present,
+                              "of": xg_teams_total,
+                              "absent": max(0, xg_teams_total -
+                                            xg_teams_present),
+                              "consumed_fixtures": consumed["xg"]},
+        "backfill_referee": {"present": referee_present, "of": total,
+                             "absent": total - referee_present,
+                             "consumed": consumed["referee"]},
+        "backfill_injuries": {"present": injuries_present, "of": total,
+                              "absent": total - injuries_present,
+                              "consumed": consumed["injuries"]},
     }
-    if xg_stats is not None:
-        table = xg_stats.get("table") or {}
-        census["aimode_xg_teams"] = {
-            "present": len(table), "of": xg_stats.get("teams", 0),
-            "residual": xg_stats.get("residual", 0),
-            "sources": {SOURCE_XG: len(table)} if table else {},
-            "confidence": CONFIDENCE,
-            "penalty_points": XG_PENALTY_POINTS}
-    if shared is not None:
-        census["aimode_referee"] = {
-            "present": shared.get("referee_found", 0),
-            "of": shared.get("fixtures", 0),
-            "sources": {SOURCE_SHARED: shared.get("referee_found", 0)}
-            if shared.get("referee_found") else {},
-            "confidence": CONFIDENCE}
-        known = sum(1 for r in shared.get("injuries") or []
-                    if r.get("status") != "unknown")
-        census["aimode_injuries"] = {
-            "present": known, "of": shared.get("fixtures", 0),
-            "sources": {SOURCE_SHARED: known} if known else {},
-            "confidence": CONFIDENCE}
-    if stats_result is not None:
-        census["aimode_stats_run"] = {
-            "gap_fixtures": len(stats_result.get("gap_fixtures") or []),
-            "ok": stats_result.get("ok", 0),
-            "queried": stats_result.get("queried", 0),
-            "blocked": bool(stats_result.get("blocked")),
-            "confidence": CONFIDENCE}
+    if funnel:
+        census["backfill_funnel"] = normalise_downstream(funnel)
     return census
 
 
-# -------------------------------------------------------------------- CLI
+def run_backfill_stage(events, date: str, run_dir,
+                       structured_xg=None,
+                       cloud_ask=None,
+                       live: bool = False,
+                       deadline_epoch=None,
+                       workers=None, now=None) -> dict:
+    """Acquisition and enrichment backfill stage before analysis.
+
+    Order is shared referee and injuries, missing or thin stats,
+    then expected goals for both teams where structured data is
+    absent. Cloud answers prefetch in parallel same-page batches.
+    The virtual-machine route invokes Oracle askers verbatim. A
+    route captcha leaves the remaining queue named for the other
+    route. The stage deadline bounds this pass only. Cache state
+    makes every later pass resumable and idempotent.
+    """
+    structured_xg = structured_xg or {}
+    deadline = stage_deadline_epoch(
+        events, date, now=now,
+        explicit_deadline_epoch=deadline_epoch)
+    cloud_answers = {}
+    cloud_queue = {"queried": 0, "answered": 0, "blocked_routes": []}
+    if cloud_ask is not None:
+        pack = build_cloud_query_pack(
+            events, date, run_dir, structured_xg=structured_xg, now=now)
+        entries = [entry for tier in pack["tiers"]
+                   for entry in tier["entries"]]
+        cloud_queue = run_query_queue(
+            entries, [("cloud", cloud_ask)], workers=workers)
+        cloud_answers = cloud_queue["answers"]
+
+    def cloud_route(query):
+        return cloud_answers.get(query)
+
+    shared_routes = []
+    stats_routes = []
+    xg_routes = []
+    if cloud_answers:
+        shared_routes.append(("cloud", cloud_route))
+        stats_routes.append(("cloud", cloud_route))
+        xg_routes.append(("cloud", cloud_route))
+    askers = []
+    if live:
+        egress = vm_egress_preflight()
+        if egress.get("ok"):
+            for kind, routes in (("shared", shared_routes),
+                                 ("stats", stats_routes)):
+                try:
+                    asker = start_asker(kind, DEFAULT_TIMEOUT_S)
+                except Exception:
+                    continue
+                askers.append(asker)
+                routes.append(("vm", asker.ask))
+    try:
+        shared = collect_referee_injuries(
+            events, date, run_dir, ask_routes=shared_routes,
+            deadline_epoch=deadline, now=now)
+        stats = collect_stats(
+            events, date, run_dir, ask_routes=stats_routes,
+            deadline_epoch=deadline, now=now)
+    finally:
+        for asker in askers:
+            try:
+                asker.close()
+            except Exception:
+                pass
+    shaped = sidecar_shape(events, date)
+    team_priorities = {}
+    for fixture in shaped:
+        key = _priority_key(fixture, date, 2, now=now)
+        for side in ("home", "away"):
+            team = fixture.get(side)
+            if team and (team not in team_priorities or
+                         key < team_priorities[team]):
+                team_priorities[team] = key
+    xg = collect_xg(
+        list(team_priorities), structured_xg,
+        cache_root(run_dir) / "xg" / "ai_mode_xg.json",
+        ask_routes=xg_routes, live=live and not xg_routes,
+        deadline_epoch=deadline, team_priorities=team_priorities)
+    applied = apply_backfill_to_events(
+        events, date, run_dir, structured_xg=structured_xg)
+    funnel = {
+        "referee_injuries": {
+            "gap": shared["gap"], "queried": shared["queried"],
+            "answered": shared["answered"], "parsed": shared["parsed"],
+            "consumed": applied["consumed"]["referee"] +
+            applied["consumed"]["injuries"],
+            "remaining": shared["remaining_fixtures"],
+            "route_blocked": shared["route_blocked"]},
+        "stats": {"gap": stats.get("gap", 0),
+                  "queried": stats.get("queried", 0),
+                  "answered": stats.get("answered", 0),
+                  "parsed": stats.get("parsed", 0),
+                  "consumed": applied["consumed"]["stats"],
+                  "remaining": stats.get("remaining_fixtures", []),
+                  "route_blocked": stats.get("route_blocked", False)},
+        "xg": {"gap": xg["gap"], "queried": xg["queried"],
+               "answered": xg["answered"], "parsed": xg["parsed"],
+               "consumed": applied["consumed"]["xg_teams"],
+               "remaining": xg["remaining_teams"],
+               "route_blocked": xg["route_blocked"]},
+        "cloud_queue": {"queried": cloud_queue.get("queried", 0),
+                        "answered": cloud_queue.get("answered", 0),
+                        "blocked_routes": cloud_queue.get(
+                            "blocked_routes", []),
+                        "workers": cloud_queue.get("workers", 0)},
+        "deadline_epoch": deadline,
+    }
+    teams_total = len(team_priorities)
+    teams_present = teams_total - len(residual_xg_teams(
+        list(team_priorities), xg["merged"]))
+    census = census_fields(applied["events"], teams_present,
+                           teams_total, funnel=funnel)
+    summary = {"date": date, "deadline_epoch": deadline,
+               "shared": {k: v for k, v in shared.items()
+                          if k not in ("injuries", "referee")},
+               "stats": stats,
+               "xg": {k: v for k, v in xg.items()
+                      if k not in ("table", "merged")},
+               "consumed": applied["consumed"], "census": census}
+    write_json_atomic(
+        cache_root(run_dir) / ("backfill_summary_%s.json" % date),
+        summary)
+    return {"events": applied["events"], "summary": summary,
+            "census": census, "funnel": funnel}
+
 
 def _teams_from_events(events) -> list:
     teams = []
@@ -1475,52 +2100,69 @@ def _teams_from_events(events) -> list:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="Google AI Mode gap fill, Oracle wiring, GOAT plumbing.")
+        description="Google AI Mode backfill stage. Oracle parsers "
+                    "and askers verbatim, GOAT queue plumbing around "
+                    "them. No query or budget cap by default.")
     ap.add_argument("--run-dir", required=True,
-                    help="Run folder. Caches land in run-dir/google_ai_mode.")
+                    help="Run folder. Caches land in "
+                         "run-dir/google_ai_mode.")
     ap.add_argument("--date", required=True, help="Run date YYYY-MM-DD.")
-    ap.add_argument("--events", help="Events JSON list to gap fill.")
+    ap.add_argument("--events", help="Events JSON to backfill.")
+    ap.add_argument("--events-out",
+                    help="Write backfilled events JSON here. Analysis "
+                         "reads this file. Default "
+                         "run-dir/events_backfilled.json.")
     ap.add_argument("--structured-xg",
-                    help="Structured xG table JSON merged before AI Mode.")
-    ap.add_argument("--mode", default="all",
-                    choices=("all", "stats", "xg", "referee-injuries"))
-    ap.add_argument("--max-queries", type=int,
-                    default=DEFAULT_MAX_QUERIES)
-    ap.add_argument("--budget-s", type=float, default=DEFAULT_BUDGET_S)
+                    help="Structured expected-goals table JSON. "
+                         "Covered teams are not queried.")
+    ap.add_argument("--mode", default="backfill",
+                    choices=("backfill", "all", "stats", "xg",
+                             "referee-injuries"))
+    ap.add_argument("--max-queries", type=int, default=None,
+                    help="Explicit caller window only. Default "
+                         "queue-sized with no cap.")
+    ap.add_argument("--budget-s", type=float, default=None,
+                    help="Explicit stage window in seconds. Default "
+                         "deadline from acquisition window or next "
+                         "kickoff outside the buffer.")
+    ap.add_argument("--deadline-epoch", type=float, default=None,
+                    help="Explicit acquisition stage deadline.")
+    ap.add_argument("--workers", type=int, default=None,
+                    help="Cloud same-page worker batches. Default "
+                         "sized from queue and machine.")
     ap.add_argument("--timeout-s", type=float, default=DEFAULT_TIMEOUT_S)
     ap.add_argument("--sleep-s", type=float, default=DEFAULT_SLEEP_S)
     ap.add_argument("--offline", action="store_true",
-                    help="Cache only. No browser, no queries.")
+                    help="Cache and cloud answers only. No browser.")
+    ap.add_argument("--cloud-answers",
+                    help="JSON map of exact Oracle query to raw cloud "
+                         "answer text. Prefetched answers parse "
+                         "through Oracle collectors.")
     ap.add_argument("--cloud-shared-answer",
-                    help="Cloud egress evidence JSON: either an "
-                         "evidence record with home_players and "
-                         "away_players, or {eventId, answer}. "
-                         "Seeded into the Oracle shared cache, "
-                         "parsed offline, zero new queries.")
+                    help="Cloud evidence JSON for one shared fixture.")
     ap.add_argument("--cloud-stats-answers",
-                    help="Cloud egress stats transcription JSON "
-                         "with a teams list. Each team renders "
-                         "as named-plus-matches JSON text, seeds "
-                         "the Oracle stats cache, and the "
-                         "imported finalize judges every side. "
-                         "Zero new queries.")
+                    help="Cloud stats transcription JSON.")
     ap.add_argument("--cloud-pack-out",
-                    help="Write the prioritised remaining cloud "
-                         "query pack JSON to this path and exit.")
+                    help="Write the full remaining query pack JSON "
+                         "and exit. The pack is never truncated by "
+                         "a default cap.")
     args = ap.parse_args(argv)
 
     run_dir = Path(args.run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
     events = load_json(Path(args.events), []) if args.events else []
     if isinstance(events, dict):
         events = events.get("events") or []
     structured = (load_json(Path(args.structured_xg), {})
                   if args.structured_xg else {})
+    deadline = args.deadline_epoch
+    if deadline is None and args.budget_s is not None:
+        deadline = time.time() + max(0.0, args.budget_s)
 
     if (args.cloud_shared_answer or args.cloud_stats_answers
             or args.cloud_pack_out):
         answered = []
         cloud_summary = {"date": args.date, "egress": CLOUD_EGRESS,
-                         "confidence": CONFIDENCE,
                          "generatedAt": utc_now_iso(),
                          "queries_spent": 0, "blocked": False}
         if args.cloud_shared_answer:
@@ -1539,7 +2181,7 @@ def main(argv=None) -> int:
             cloud_summary["cloud_shared"] = {
                 k: ingested[k] for k in
                 ("seeded", "eventId", "query", "cache_file",
-                 "evidence_kind", "verbatim")}
+                 "evidence_kind", "verbatim", "consumed")}
             cloud_summary["census"] = ingested["census"]
             cloud_summary["referee_found"] = ingested["shared"][
                 "referee_found"]
@@ -1547,9 +2189,18 @@ def main(argv=None) -> int:
             record = load_json(Path(args.cloud_stats_answers), {})
             ingested = ingest_cloud_stats_answers(
                 events, args.date, run_dir, record)
+            applied = apply_backfill_to_events(
+                events, args.date, run_dir, structured_xg=structured)
             cloud_summary["cloud_stats"] = ingested
-            cloud_summary["census"] = {
-                "aimode_stats_cache": ingested["census"]}
+            cloud_summary["consumed"] = applied["consumed"]
+            cloud_summary["census"] = census_fields(
+                applied["events"], funnel={
+                    "stats_cache": ingested["census"],
+                    "consumed": applied["consumed"]})
+            events_out = Path(args.events_out) if args.events_out else (
+                run_dir / "events_backfilled.json")
+            write_json_atomic(events_out, applied["events"])
+            cloud_summary["events_out"] = str(events_out)
         if args.cloud_pack_out:
             pack = build_cloud_query_pack(
                 events, args.date, run_dir, structured_xg=structured,
@@ -1560,123 +2211,110 @@ def main(argv=None) -> int:
             cloud_summary["cloud_pack"] = {
                 "path": str(args.cloud_pack_out),
                 "tiers": [{"tier": t["tier"],
-                           "queries": t["queries"]}
+                           "queries": t["queries"],
+                           "deferred": t["deferred"]}
                           for t in pack["tiers"]]}
-        write_json_atomic(run_dir / "google_ai_mode.json",
-                          cloud_summary)
+        write_json_atomic(run_dir / "google_ai_mode.json", cloud_summary)
         print("[google-ai-mode] %s cloud egress queries=0 -> %s"
               % (args.date, run_dir / "google_ai_mode.json"))
         return 0
 
-    summary = {"date": args.date, "source": SOURCE_SHARED,
-               "confidence": CONFIDENCE, "generatedAt": utc_now_iso(),
-               "browser_error": None,
-               "browser": "oracle verbatim LiveAsker, StatsAsker and "
-                          "fetch_xg_fallback_table; VM egress "
-                          "plumbing around it (relay health, NSS CA "
-                          "trust, process proxy environment), Peter "
-                          "approved 24 Dec 2026 12:59 WAT"}
-    live_ok = not args.offline
-    if live_ok:
+    if args.mode in ("backfill", "all"):
+        cloud_ask = None
+        if args.cloud_answers:
+            answers = load_json(Path(args.cloud_answers), {})
+            cloud_ask = cloud_raw_text_ask(answers)
+        result = run_backfill_stage(
+            events, args.date, run_dir, structured_xg=structured,
+            cloud_ask=cloud_ask, live=not args.offline,
+            deadline_epoch=deadline, workers=args.workers)
+        events_out = Path(args.events_out) if args.events_out else (
+            run_dir / "events_backfilled.json")
+        write_json_atomic(events_out, result["events"])
+        summary = dict(result["summary"])
+        summary["events_out"] = str(events_out)
+        summary["generatedAt"] = utc_now_iso()
+        write_json_atomic(run_dir / "google_ai_mode.json", summary)
+        funnel = result["funnel"]
+        queried = sum(funnel[t]["queried"] for t in
+                      ("referee_injuries", "stats", "xg"))
+        remaining = sum(len(funnel[t]["remaining"]) for t in
+                        ("referee_injuries", "stats", "xg"))
+        print("[google-ai-mode] %s backfill queried=%d remaining=%d "
+              "consumed=%s -> %s"
+              % (args.date, queried, remaining,
+                 result["summary"]["consumed"], events_out))
+        # Remaining queue is resumable state for another route or
+        # pass, not a global stop. Exit zero so analysis proceeds
+        # with filled data and the census names the remainder.
+        return 0
+
+    # Single-tier modes keep the same no-cap defaults and deadline.
+    summary = {"date": args.date, "generatedAt": utc_now_iso(),
+               "mode": args.mode}
+    cloud_ask = None
+    if args.cloud_answers:
+        cloud_ask = cloud_raw_text_ask(
+            load_json(Path(args.cloud_answers), {}))
+    routes = [("cloud", cloud_ask)] if cloud_ask else []
+    askers = []
+    if not args.offline:
         egress = vm_egress_preflight()
         summary["egress_plumbing"] = egress
-        if not egress["ok"]:
-            live_ok = False
-            summary["browser_error"] = ("VM egress preflight failed: "
-                                        + egress["error"])
-            print("[google-ai-mode] WARN: %s. Cache only."
-                  % summary["browser_error"], file=sys.stderr)
-    blocked = False
-    spent = [0]
-    shared = stats_result = xg_stats = None
-
-    def counted(ask):
-        def wrapper(query):
-            spent[0] += 1
-            return ask(query)
-        return wrapper
-
-    def tier_ask(kind):
-        """Start the verbatim Oracle asker for one tier, or offline."""
-        if not live_ok:
-            return None, None
-        try:
-            asker = start_asker(kind, args.timeout_s)
-            return asker, counted(asker.ask)
-        except Exception as exc:
-            summary["browser_error"] = "%s: %s" % (
-                type(exc).__name__, exc)
-            print("[google-ai-mode] WARN: cannot start %s asker (%s). "
-                  "Cache only." % (kind, summary["browser_error"]),
-                  file=sys.stderr)
-            return None, None
-
-    if args.mode in ("all", "referee-injuries") and events:
-        asker, live_ask = tier_ask("shared")
-        try:
-            shared = collect_referee_injuries(
-                events, args.date, run_dir, live_ask,
-                max_queries=args.max_queries, budget_s=args.budget_s,
+        if egress.get("ok") and args.mode in ("stats",
+                                              "referee-injuries"):
+            kind = "stats" if args.mode == "stats" else "shared"
+            try:
+                asker = start_asker(kind, args.timeout_s)
+                askers.append(asker)
+                routes.append(("vm", asker.ask))
+            except Exception as exc:
+                summary["browser_error"] = "%s: %s" % (
+                    type(exc).__name__, exc)
+    try:
+        if args.mode == "referee-injuries":
+            result = collect_referee_injuries(
+                events, args.date, run_dir, ask_routes=routes,
+                max_queries=args.max_queries, deadline_epoch=deadline,
                 sleep_s=args.sleep_s)
-        finally:
-            if asker:
-                asker.close()
-        summary["referee_injuries"] = {
-            k: shared[k] for k in
-            ("fixtures", "collect", "referee_found",
-             "referee_merged", "blocked")}
-        blocked = blocked or shared["blocked"]
-    remaining = max(0, args.max_queries - spent[0])
-    if args.mode in ("all", "stats") and events and not blocked:
-        asker, live_ask = tier_ask("stats") if remaining else (None, None)
-        try:
-            stats_result = collect_stats(
-                events, args.date, run_dir, live_ask,
-                max_queries=remaining, budget_s=args.budget_s,
+            summary["referee_injuries"] = {
+                k: v for k, v in result.items()
+                if k not in ("injuries", "referee")}
+        elif args.mode == "stats":
+            result = collect_stats(
+                events, args.date, run_dir, ask_routes=routes,
+                max_queries=args.max_queries, deadline_epoch=deadline,
                 timeout_s=args.timeout_s, sleep_s=args.sleep_s)
-        finally:
-            if asker:
+            summary["stats"] = result
+        else:
+            result = collect_xg(
+                _teams_from_events(events), structured,
+                cache_root(run_dir) / "xg" / "ai_mode_xg.json",
+                ask_routes=routes, max_queries=args.max_queries,
+                deadline_epoch=deadline, sleep_s=args.sleep_s,
+                live=not args.offline and not routes)
+            summary["xg"] = {k: v for k, v in result.items()
+                             if k not in ("table", "merged")}
+            write_json_atomic(
+                cache_root(run_dir) / "xg" / "team_xg_table_merged.json",
+                result["merged"])
+    finally:
+        for asker in askers:
+            try:
                 asker.close()
-        applied = apply_stats_cache(events, args.date, run_dir)
-        events = applied["events"]
-        summary["stats"] = {k: v for k, v in stats_result.items()
-                            if k != "gap_fixtures"}
-        summary["stats"]["gap_fixtures"] = len(
-            stats_result.get("gap_fixtures") or [])
-        summary["stats_applied"] = {
-            k: applied[k] for k in
-            ("filled", "insufficient", "already_covered")}
-        blocked = blocked or bool(stats_result.get("blocked"))
-        write_json_atomic(run_dir / "events_aimode.json", events)
-    remaining = max(0, args.max_queries - spent[0])
-    if args.mode in ("all", "xg") and events and not blocked:
-        xg_stats = collect_xg(
-            _teams_from_events(events), structured,
-            cache_root(run_dir) / "xg" / "ai_mode_xg.json", None,
-            max_queries=remaining, budget_s=args.budget_s,
-            sleep_s=args.sleep_s,
-            live=bool(live_ok and remaining))
-        spent[0] += xg_stats.get("queried", 0)
-        summary["xg"] = {k: v for k, v in xg_stats.items()
-                         if k not in ("table", "merged")}
-        write_json_atomic(cache_root(run_dir) / "xg" /
-                          "team_xg_table_merged.json",
-                          xg_stats["merged"])
-        blocked = blocked or bool(xg_stats.get("blocked"))
-    summary["queries_spent"] = spent[0]
-    summary["blocked"] = blocked
-    summary["census"] = census_fields(events, xg_stats, shared,
-                                      stats_result)
+            except Exception:
+                pass
+    applied = apply_backfill_to_events(
+        events, args.date, run_dir, structured_xg=structured)
+    events_out = Path(args.events_out) if args.events_out else (
+        run_dir / "events_backfilled.json")
+    write_json_atomic(events_out, applied["events"])
+    summary["events_out"] = str(events_out)
+    summary["consumed"] = applied["consumed"]
+    summary["census"] = census_fields(applied["events"])
     write_json_atomic(run_dir / "google_ai_mode.json", summary)
-    print("[google-ai-mode] %s mode=%s queries=%d blocked=%s -> %s"
-          % (args.date, args.mode, summary.get("queries_spent", 0),
-             blocked, run_dir / "google_ai_mode.json"))
-    if blocked:
-        print("[google-ai-mode] BLOCKED by Google captcha or unusual "
-              "traffic page. Not bypassed.", file=sys.stderr)
-        return 3
-    if summary.get("browser_error") and not args.offline:
-        return 2
+    print("[google-ai-mode] %s mode=%s consumed=%s -> %s"
+          % (args.date, args.mode, applied["consumed"], events_out))
     return 0
 
 
