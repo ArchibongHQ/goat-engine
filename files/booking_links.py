@@ -49,6 +49,20 @@ def canonical_market_name(market, specifier="", home="", away=""):
         return "%s%s Team Clean Sheet" % (
             half_clean_sheet.group(1) or "",
             half_clean_sheet.group(2))
+    half_win_to_nil = re.fullmatch(
+        r"(HT|1st Half|2nd Half) (Home|Away)(?: Team)? "
+        r"[Tt]o Win to Nil(?: Yes/No| Y/N)?", name)
+    if half_win_to_nil:
+        half = ("1st Half" if half_win_to_nil.group(1) == "HT"
+                else half_win_to_nil.group(1))
+        return "%s %s Team to Win to Nil" % (
+            half, half_win_to_nil.group(2))
+    win_halves = re.fullmatch(
+        r"(Home|Away)(?: Team)? [Tt]o Win (Both Halves|Either Half)",
+        name)
+    if win_halves:
+        return "%s Team to Win %s" % (
+            win_halves.group(1), win_halves.group(2))
     total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
     if name.endswith(" & Total") and total:
         return name[:-len(" & Total")] + \
