@@ -79,6 +79,7 @@ LAST_EMPTY_MAJORITY_GATE = None
 LAST_FIXTURE_COVERAGE = None
 LAST_EMPTY_SLIPS = None
 LAST_FIXTURE_APPEARANCES = None
+LAST_FUNNEL_CENSUS = None
 
 
 def _remember_slip_board_records(built):
@@ -91,6 +92,7 @@ def _remember_slip_board_records(built):
     """
     global LAST_EMPTY_MAJORITY_GATE, LAST_FIXTURE_COVERAGE
     global LAST_EMPTY_SLIPS, LAST_FIXTURE_APPEARANCES
+    global LAST_FUNNEL_CENSUS
     built = built or {}
     LAST_EMPTY_MAJORITY_GATE = next(
         (info.get("empty_majority_gate") for info in built.values()
@@ -98,6 +100,10 @@ def _remember_slip_board_records(built):
          and info.get("empty_majority_gate")), None)
     LAST_FIXTURE_COVERAGE = (
         (built.get("lottery_ticket") or {}).get("fixture_coverage"))
+    LAST_FUNNEL_CENSUS = next(
+        (info.get("funnel_census") for info in built.values()
+         if isinstance(info, dict)
+         and info.get("funnel_census")), None)
     try:
         LAST_EMPTY_SLIPS = slip_builder.empty_slip_summary(built)
     except Exception:
@@ -3624,6 +3630,7 @@ def _load_gated_slips():
     # carried it (24 Dec 2026).
     global LAST_EMPTY_MAJORITY_GATE, LAST_FIXTURE_COVERAGE
     global LAST_EMPTY_SLIPS, LAST_FIXTURE_APPEARANCES
+    global LAST_FUNNEL_CENSUS
     LAST_FIXTURE_COVERAGE = doc.get("fixture_coverage")
     LAST_EMPTY_MAJORITY_GATE = doc.get("empty_majority_gate")
     LAST_EMPTY_SLIPS = doc.get("empty_slips")
@@ -5399,6 +5406,7 @@ def main(argv=None):
                        "empty_slips": LAST_EMPTY_SLIPS,
                        "fixture_appearances":
                            LAST_FIXTURE_APPEARANCES,
+                       "funnel_census": LAST_FUNNEL_CENSUS,
                        "note": "Leg lists for booking. Re-read live odds at booking; book at whatever live odds for the chosen market; drop a leg only if its market is no longer offered or its kickoff is inside 30 minutes. "
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}

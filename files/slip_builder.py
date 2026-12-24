@@ -3028,11 +3028,19 @@ def xg_coverage_gate(verdicts, eligible):
               "xg_min_eligible_threshold": XG_10_MIN_ELIGIBLE}
     if elig_xg >= XG_10_MIN_ELIGIBLE:
         return True, None, counts
-    return False, (
+    reason = (
         "%d/%d fixtures with xG values; %d eligible leg(s) with xG "
-        "data, below the %d-leg coverage threshold — xG slip empty "
+        "data, below the %d-leg coverage threshold, xG slip empty "
         "rather than padding or booking a token slip"
-        % (with_xg, len(verdicts), elig_xg, XG_10_MIN_ELIGIBLE)), counts
+        % (with_xg, len(verdicts), elig_xg, XG_10_MIN_ELIGIBLE))
+    if with_xg == 0:
+        # A dead defining feed suspends the category with the
+        # failure printed and named as a gap. The funnel alarm
+        # downgrades to a warning on exactly this wording, so
+        # silence stays the defect and a named gap ships.
+        reason += ("; category suspended with feed failure "
+                   "printed, expected goals unavailable named gap")
+    return False, reason, counts
 
 
 # ------------------------------------------------- non-senior routing (D-17)

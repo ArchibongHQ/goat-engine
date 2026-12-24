@@ -49,6 +49,7 @@ LAWFUL_EMPTY_MARKERS = (
     "zero candidate", "0 candidate", "no positive-edge",
     "short:", "achieved", "early selection", "no standing",
     "below the", "unreachable", "no code today",
+    "identical leg set", "not booked separately",
 )
 
 # Reason text that admits a wiring or fence defect. A category
@@ -300,7 +301,15 @@ def build_funnel_census(board):
         # reading them as the reason false-alarms lawful
         # below-half and band-unreachable empties.
         defect_text = reason.lower()
-        if oracle_fill > 0:
+        lawful = any(marker in text
+                     for marker in LAWFUL_EMPTY_MARKERS)
+        # An identical leg set already booked under another
+        # category is a duplicate, not a funnel collapse: the
+        # legs shipped. Every other lawful reason still alarms
+        # when Oracle fills the family, because band
+        # unreachable with qualified legs was the 24 Dec defect.
+        duplicate = "identical leg set" in text
+        if oracle_fill > 0 and not duplicate:
             alarm(
                 "oracle_fills_goat_empty",
                 "%s ships empty while the Oracle card fills "
@@ -315,8 +324,7 @@ def build_funnel_census(board):
                 "%s ships empty for a defect reason: %s"
                 % (category, reason or "named in slip note"),
                 category=category)
-        elif not any(
-                marker in text for marker in LAWFUL_EMPTY_MARKERS):
+        elif not lawful:
             alarm(
                 "empty_without_lawful_reason",
                 "%s ships empty with no named lawful reason"

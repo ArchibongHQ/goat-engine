@@ -194,6 +194,29 @@ class FunnelAlarmTests(unittest.TestCase):
             entry["code"] == "oracle_fills_goat_empty"
             for entry in census["alarms"]))
 
+    def test_identical_duplicate_and_suspended_xg_do_not_alarm(self):
+        # Regression 24 Dec 2026 release gate: Enhanced empty as
+        # an identical leg set already booked as Three Odds is a
+        # duplicate, not a collapse. An xG category suspended
+        # with its feed failure printed is a named gap warning.
+        board = healthy_board()
+        board["slips"][0] = {
+            "category": "three_odds_enhanced", "legs": [],
+            "qualified": 13,
+            "empty_reason": "13 qualified leg(s) but 0 shipped: "
+                            "identical leg set to three_odds, not "
+                            "booked separately"}
+        board["slips"].append({
+            "category": "xg_10", "legs": [], "qualified": 0,
+            "empty_reason": "0/56 fixtures with xG values; "
+                            "category suspended with feed failure "
+                            "printed, expected goals unavailable "
+                            "named gap"})
+        census = fc.build_funnel_census(board)
+        codes = [entry["code"] for entry in census["alarms"]]
+        self.assertNotIn("oracle_fills_goat_empty", codes)
+        self.assertNotIn("defect_empty_category", codes)
+
     def test_small_board_measured_not_alarmed(self):
         board = {"cards": cards(4, 2, 2), "clean_qualified": 0,
                  "slips": [{"category": "three_odds", "legs": []}]}
