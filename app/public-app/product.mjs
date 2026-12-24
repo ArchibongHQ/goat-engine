@@ -176,12 +176,19 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
 }
 
 export function createProduct({ db, prices, now = () => Date.now(), getBoard, tierPolicy, liveScoreProvider = null, trackingSender = null, supportWindowHours = null, externalEntitlementFor = null, extendExternalEntitlement = null,
-  revokeExternalExtension = null, hasExternalPaidPassHistory = null,
+  revokeExternalExtension = null, restoreExternalExtension = null,
+  referralEmailSender = null, hasExternalPaidPassHistory = null,
   externalPaidPassEvidence = null }) {
   const trackingAlerts = createTrackingAlerts({ db, now, provider: liveScoreProvider, sender: trackingSender });
-  for (const key of ['trials', 'referrals', 'founding', 'supportThreads', 'guestConversions']) {
+  for (const key of ['trials', 'referrals', 'referralEmails', 'founding', 'supportThreads', 'guestConversions']) {
     db.data[key] = db.data[key] || [];
   }
+  // A row left in sending state by a crashed process is retryable.
+  // The stable idempotency key protects the provider send.
+  for (const row of db.data.referralEmails) {
+    if (row.status === 'sending') row.status = 'pending';
+  }
+  let referralEmailFlush = null;
   const audit = (action, detail) => db.audit(action, detail, now());
 
   // Referral days extend the stronger live pass in place, whichever
@@ -192,31 +199,59 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   const TIER_RANK = { 'free-trial': 0, jjc: 1, 'obong-owo': 2, odogwu: 3 };
   const keyHash = (key) => createHash('sha256').update(String(key)).digest('hex');
   const grantKeyMatches = (stored, key) => stored === key || stored === keyHash(key);
-  function grantDays(userId, days, source, idempotencyKey = null) {
+  const transact = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn());
+  function planGrant(userId, days, source, idempotencyKey = null) {
     const t = now();
     const reference = idempotencyKey
-      ? `${source}_${createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 24)}`
+      ? `${source}_${createHash('sha256').update(`${idempotencyKey}:${userId}`).digest('hex').slice(0, 24)}`
       : `${source}_${randomBytes(6).toString('hex')}`;
+    if (String(userId).startsWith('deleted-')) {
+      return { userId, days, source, idempotencyKey, reference: null, store: 'deleted_referrer', tier: null };
+    }
     const live = db.data.entitlements.find((e) => e.userId === userId && !e.revoked
       && (t < e.expiresAt
         || (['webhook', 'paystack_webhook_verified'].includes(e.source)
           && !e.noGrace && t < e.expiresAt + 7 * DAY)));
     const external = externalEntitlementFor?.(userId) || null;
-    const externalWins = external && (!live
+    const externalWins = external && extendExternalEntitlement && (!live
       || (TIER_RANK[external.tier] ?? 0) > (TIER_RANK[live.tier] ?? 0)
       || ((TIER_RANK[external.tier] ?? 0) === (TIER_RANK[live.tier] ?? 0)
-        && external.expiresAt > live.expiresAt));
-    if (externalWins && extendExternalEntitlement) {
+        && external.expiresAt >= live.expiresAt));
+    return { userId, days, source, idempotencyKey, reference,
+      store: externalWins ? 'billing' : 'local',
+      tier: externalWins ? external.tier : (live?.tier || 'jjc') };
+  }
+  function executeGrant(plan) {
+    const { userId, days, source, idempotencyKey, reference } = plan;
+    if (plan.store === 'deleted_referrer' || String(userId).startsWith('deleted-')) {
+      return { ok: true, tier: null, expiresAt: null, extended: false,
+        reference: null, deduped: false, store: 'deleted_referrer' };
+    }
+    const t = now();
+    if (plan.store === 'billing') {
+      if (!extendExternalEntitlement) {
+        return { ok: false, reason: 'referral_extension_failed' };
+      }
       const extended = extendExternalEntitlement({
         userId, days, reference, source, idempotencyKey,
       });
       if (extended?.ok) {
-        return { ok: true, tier: extended.tier || external.tier,
+        return { ok: true, tier: extended.tier || plan.tier,
           expiresAt: extended.expiresAt, extended: true, reference,
           deduped: Boolean(extended.deduped), store: 'billing' };
       }
       return { ok: false, reason: extended?.reason || 'referral_extension_failed' };
     }
+    const priorGrant = idempotencyKey && db.data.entitlements.find((e) => e.userId === userId
+      && (e.referralGrantKeys || []).some((stored) => grantKeyMatches(stored, idempotencyKey)));
+    if (priorGrant) {
+      return { ok: true, tier: priorGrant.tier, expiresAt: priorGrant.expiresAt,
+        extended: true, reference, deduped: true, store: 'local' };
+    }
+    const live = db.data.entitlements.find((e) => e.userId === userId && !e.revoked
+      && (t < e.expiresAt
+        || (['webhook', 'paystack_webhook_verified'].includes(e.source)
+          && !e.noGrace && t < e.expiresAt + 7 * DAY)));
     if (live) {
       live.referralGrantKeys = live.referralGrantKeys || [];
       if (idempotencyKey && live.referralGrantKeys.some((stored) => grantKeyMatches(stored, idempotencyKey))) {
@@ -230,26 +265,149 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       }
       live.expiresAt += days * DAY;
       if (idempotencyKey) live.referralGrantKeys.push(keyHash(idempotencyKey));
-      db.save();
       return { ok: true, tier: live.tier, expiresAt: live.expiresAt,
         extended: true, reference, deduped: false, store: 'local' };
-    }
-    const priorGrant = idempotencyKey && db.data.entitlements.find((e) => e.userId === userId
-      && (e.referralGrantKeys || []).some((stored) => grantKeyMatches(stored, idempotencyKey)));
-    if (priorGrant) {
-      return { ok: true, tier: priorGrant.tier, expiresAt: priorGrant.expiresAt,
-        extended: false, reference, deduped: true, store: 'local' };
     }
     const entitlement = { userId, tier: 'jjc', reference,
       provider: 'local', grantedAt: t, expiresAt: t + days * DAY, source,
       referralGrantKeys: idempotencyKey ? [keyHash(idempotencyKey)] : [] };
     db.data.entitlements = db.data.entitlements.filter((e) => e.userId !== userId);
     db.data.entitlements.push(entitlement);
-    db.save();
     return { ok: true, tier: 'jjc', expiresAt: entitlement.expiresAt,
       extended: false, reference, deduped: false, store: 'local' };
   }
+  function grantDays(userId, days, source, idempotencyKey = null) {
+    const plan = planGrant(userId, days, source, idempotencyKey);
+    return plan.store === 'billing'
+      ? executeGrant(plan)
+      : transact(() => executeGrant(plan));
+  }
 
+  function queueReferralEmails(owner, refereeId, key, netDays = REFERRAL_DAYS) {
+    db.data.referralEmails = db.data.referralEmails || [];
+    for (const userId of [refereeId, owner.userId]) {
+      if (String(userId).startsWith('deleted-')) continue;
+      const user = (db.data.users || []).find((entry) => entry.id === userId);
+      if (!user?.email) continue;
+      const id = keyHash(`referral-email:${key}:${userId}`);
+      if (db.data.referralEmails.some((row) => row.id === id)) continue;
+      db.data.referralEmails.push({ id, userId, to: user.email, referralKey: key,
+        template: 'referral_credit', days: netDays,
+        idempotencyKey: `referral-credit:${id}`, status: 'pending',
+        attempts: 0, createdAt: now(), sentAt: null, lastError: null });
+    }
+  }
+  async function flushReferralEmails(options = {}) {
+    if (referralEmailFlush) {
+      await referralEmailFlush;
+      return flushReferralEmails(options);
+    }
+    referralEmailFlush = flushReferralEmailsOnce(options)
+      .finally(() => { referralEmailFlush = null; });
+    return referralEmailFlush;
+  }
+  async function flushReferralEmailsOnce({ limit = 20, userIds = null } = {}) {
+    db.data.referralEmails = db.data.referralEmails || [];
+    const pruneBefore = now() - 30 * DAY;
+    const keptEmails = db.data.referralEmails.filter((row) =>
+      !((['sent', 'cancelled'].includes(row.status)
+        && (row.sentAt || row.createdAt || 0) < pruneBefore)
+        || (row.status === 'failed'
+          && (row.failedAt || row.createdAt || 0) < pruneBefore)));
+    if (keptEmails.length !== db.data.referralEmails.length) {
+      transact(() => { db.data.referralEmails = keptEmails; });
+    }
+    const exhausted = db.data.referralEmails.filter((row) =>
+      ['pending', 'sending'].includes(row.status) && row.attempts >= 5);
+    if (exhausted.length) {
+      transact(() => {
+        for (const row of db.data.referralEmails) {
+          if (!['pending', 'sending'].includes(row.status) || row.attempts < 5) continue;
+          row.status = 'failed';
+          row.failedAt = now();
+          row.nextAttemptAt = null;
+          row.lastError = row.lastError || 'attempts_exhausted';
+          audit('referral.email_dead_letter', { userId: row.userId,
+            referralEmailId: row.id, attempts: row.attempts });
+        }
+      });
+    }
+    if (!referralEmailSender) {
+      return { ok: false, status: 'sender_not_configured',
+        pending: db.data.referralEmails
+          .filter((row) => ['pending', 'sending'].includes(row.status)).length,
+        dead: db.data.referralEmails.filter((row) => row.status === 'failed').length };
+    }
+    let sent = 0;
+    let failed = 0;
+    let attempted = 0;
+    for (const queued of [...db.data.referralEmails]) {
+      if (attempted >= limit) break;
+      if (userIds && !userIds.includes(queued.userId)) continue;
+      if (queued.status === 'sent' || queued.status === 'failed'
+        || queued.attempts >= 5 || (queued.nextAttemptAt || 0) > now()) continue;
+      const row = transact(() => {
+        const current = db.data.referralEmails.find((entry) => entry.id === queued.id);
+        if (!current || current.status === 'sent' || current.status === 'failed'
+          || current.status === 'cancelled'
+          || current.attempts >= 5 || (current.nextAttemptAt || 0) > now()) return null;
+        const hashedReferralKey = current.referralKey
+          ? createHash('sha256').update(current.referralKey).digest('hex') : null;
+        const claimEntry = current.referralKey
+          ? db.data.referrals.flatMap((owner) => owner.claimLog || [])
+            .find((entry) => entry.idempotencyKey === current.referralKey
+              || entry.idempotencyKey === hashedReferralKey)
+          : null;
+        if (claimEntry) {
+          if (claimEntry.revokedAt
+            || (claimEntry.partialRevokedMs || 0) >= REFERRAL_DAYS * DAY) {
+            current.status = 'cancelled';
+            current.to = null;
+            return null;
+          }
+          current.days = REFERRAL_DAYS
+            - (claimEntry.partialRevokedMs || 0) / DAY;
+        }
+        current.status = 'sending';
+        current.attempts += 1;
+        current.lastAttemptAt = now();
+        return { ...current };
+      });
+      if (!row) continue;
+      attempted += 1;
+      let result;
+      try {
+        result = await referralEmailSender({ to: row.to, template: row.template,
+          vars: { days: row.days }, idempotencyKey: row.idempotencyKey });
+      } catch {
+        result = { ok: false, reason: 'sender_failed' };
+      }
+      const delivered = result?.ok === true || result?.status === 'queued';
+      transact(() => {
+        const current = db.data.referralEmails.find((entry) => entry.id === row.id);
+        if (!current) return;
+        current.status = delivered ? 'sent'
+          : (current.attempts >= 5 ? 'failed' : 'pending');
+        if (current.status === 'failed') current.failedAt = now();
+        current.sentAt = delivered ? now() : null;
+        if (delivered) current.to = null;
+        current.nextAttemptAt = delivered || current.status === 'failed' ? null
+          : now() + Math.min(60 * 60e3, 60e3 * (2 ** (current.attempts - 1)));
+        current.lastError = delivered ? null : (result?.reason || 'sender_failed');
+        current.providerMode = result?.mode || null;
+        if (current.status === 'failed') {
+          audit('referral.email_dead_letter', { userId: current.userId,
+            referralEmailId: current.id, attempts: current.attempts });
+        }
+      });
+      if (delivered) sent += 1; else failed += 1;
+    }
+    const pending = db.data.referralEmails.filter((row) => ['pending', 'sending'].includes(row.status)).length;
+    const dead = db.data.referralEmails.filter((row) => row.status === 'failed').length;
+    return { ok: failed === 0 && dead === 0,
+      status: dead ? 'dead_letter' : (failed ? 'partial_failure' : 'flushed'),
+      sent, failed, pending, dead };
+  }
   const trialRow = (userId) => db.data.trials.find((x) => x.userId === userId) || null;
   const trialView = (row) => {
     if (!row) return row;
@@ -329,12 +487,13 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     const rows = [];
     for (const checkout of db.data.checkouts || []) {
       if (checkout.userId !== userId
-        || !['paid', 'refunded', 'disputed'].includes(checkout.status)) continue;
+        || !['paid', 'partially_refunded', 'refunded', 'disputed'].includes(checkout.status)) continue;
       const entitlement = db.data.entitlements.find((e) => e.userId === userId
         && e.reference === checkout.reference);
       rows.push({ reference: checkout.reference, status: checkout.status,
         paidAt: checkout.paidAt || entitlement?.grantedAt || checkout.createdAt,
-        tier: checkout.tier, days: checkout.days, store: 'local' });
+        tier: checkout.tier, days: checkout.days, store: 'local',
+        amountMinor: checkout.amountMinor, refundedMinor: checkout.refundedMinor || 0 });
     }
     for (const entitlement of db.data.entitlements) {
       if (entitlement.userId !== userId
@@ -358,10 +517,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const kept = [];
       for (const pending of owner.pendingBy) {
         const evidence = paidPassEvidence(pending.userId);
-        const qualifying = evidence && evidence.status === 'paid'
+        const qualifying = evidence && ['paid', 'partially_refunded'].includes(evidence.status)
           && evidence.paidAt >= pending.claimedAt
           && evidence.paidAt <= pending.expiresAt;
-        const reversedFirstPass = evidence && evidence.status !== 'paid'
+        const reversedFirstPass = evidence && !['paid', 'partially_refunded'].includes(evidence.status)
           && evidence.paidAt >= pending.claimedAt
           && evidence.paidAt <= pending.expiresAt;
         if (!qualifying && (reversedFirstPass
@@ -378,15 +537,26 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             kept.push(pending);
             continue;
           }
+          if (evidence?.status === 'disputed') {
+            owner.referralReversals = owner.referralReversals || [];
+            if (!owner.referralReversals.some((row) => row.paidReference === evidence.reference
+              && row.pending?.userId === pending.userId && !row.restoredAt)) {
+              owner.referralReversals.push({ paidReference: evidence.reference,
+                action: 'payment.disputed', pending: structuredClone(pending),
+                at: now(), restoredAt: null });
+            }
+          }
           const referee = db.data.referrals.find((row) => row.userId === pending.userId);
           if (referee && referee.claimStatus === 'pending'
             && (referee.claimedReferrerId === owner.userId
               || !referee.claimedReferrerId)) {
-            referee.claimStatus = 'expired';
-            referee.claimedCode = null;
-            referee.claimedReferrerId = null;
-            referee.claimedAt = null;
-            referee.claimExpiresAt = null;
+            referee.claimStatus = evidence?.status === 'disputed' ? 'disputed' : 'expired';
+            if (evidence?.status !== 'disputed') {
+              referee.claimedCode = null;
+              referee.claimedReferrerId = null;
+              referee.claimedAt = null;
+              referee.claimExpiresAt = null;
+            }
           }
           audit('referral.expired', { userId: pending.userId, refereeId: pending.userId, referrerId: owner.userId,
             idempotencyKey: keyHash(pending.idempotencyKey
@@ -423,7 +593,16 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // paid pass calls it with forcePaid. A later referral read calls
   // it without force, so a reward deferred by the daily cap lands
   // when the rolling window opens and paid history proves the pass.
-  function settleReferral(refereeId, { reference = null, source = null, forcePaid = false } = {}) {
+  // Deferred paid rewards are first in first out by paid time, then
+  // claim time. Reading a newer friend first settles the older
+  // friend first when a daily slot is open.
+  const pendingOrder = (a, b) =>
+    ((a.paidPassStartedAt || Number.MAX_SAFE_INTEGER)
+      - (b.paidPassStartedAt || Number.MAX_SAFE_INTEGER))
+    || (a.claimedAt - b.claimedAt)
+    || ((a.claimSeq || 0) - (b.claimSeq || 0))
+    || String(a.userId).localeCompare(String(b.userId));
+  function settleReferral(refereeId, { reference = null, source = null, forcePaid = false } = {}, seen = new Set()) {
     expirePendingReferrals();
     const found = pendingReferralFor(refereeId);
     if (!found) {
@@ -434,15 +613,16 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     const { owner, pending } = found;
     const refereeUser = (db.data.users || []).find((entry) => entry.id === refereeId);
     if (refereeUser?.referralClaimUsedBeforeDeletion) {
-      owner.pendingBy = owner.pendingBy.filter((entry) => entry.userId !== refereeId);
-      const mine = referralRow(refereeId);
-      mine.claimStatus = 'rewarded';
-      audit('referral.reward_refused_prior_identity', {
-        userId: refereeId, refereeId, referrerId: owner.userId,
-        idempotencyKey: keyHash(pending.idempotencyKey || ''),
+      return transact(() => {
+        owner.pendingBy = owner.pendingBy.filter((entry) => entry.userId !== refereeId);
+        const mine = referralRow(refereeId);
+        mine.claimStatus = 'rewarded';
+        audit('referral.reward_refused_prior_identity', {
+          userId: refereeId, refereeId, referrerId: owner.userId,
+          idempotencyKey: keyHash(pending.idempotencyKey || ''),
+        });
+        return { ok: false, status: 'already_rewarded', giveDays: 0, getDays: 0, cash: 0 };
       });
-      db.save();
-      return { ok: false, status: 'already_rewarded', giveDays: 0, getDays: 0, cash: 0 };
     }
     if (!pending.paidPassStartedAt) {
       const evidence = paidPassEvidence(refereeId);
@@ -450,7 +630,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         return { ok: true, status: 'pending_first_paid_pass', giveDays: 0, getDays: 0, cash: 0,
           claimedAt: pending.claimedAt, expiresAt: pending.expiresAt };
       }
-      if (evidence && (evidence.status !== 'paid' || evidence.paidAt < pending.claimedAt
+      if (evidence && (!['paid', 'partially_refunded'].includes(evidence.status)
+        || evidence.paidAt < pending.claimedAt
         || evidence.paidAt > pending.expiresAt)) {
         expirePendingReferrals();
         return { ok: true, status: 'expired', giveDays: 0, getDays: 0, cash: 0,
@@ -459,145 +640,557 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       if (evidence) {
         pending.paidPassStartedAt = evidence.paidAt;
         pending.paidReference = evidence.reference;
+        if (evidence.status === 'partially_refunded') {
+          pending.partialRefundMinor = evidence.refundedMinor || pending.partialRefundMinor || 0;
+          pending.paidAmountMinor = evidence.amountMinor || pending.paidAmountMinor || null;
+        }
       }
     }
     pending.paidPassStartedAt = pending.paidPassStartedAt || now();
     pending.paidReference = pending.paidReference || reference;
     owner.claimLog = owner.claimLog || [];
-    if (rewardedTodayCount(owner) >= REFERRAL_DAILY_CAP) {
-      if (!pending.deferredAt || now() - pending.deferredAt >= DAY) {
-        pending.deferredAt = now();
-        audit('referral.reward_deferred_daily_limit', {
-          userId: refereeId, refereeId, referrerId: owner.userId,
-          idempotencyKey: keyHash(pending.idempotencyKey || ''),
+
+    for (const entry of owner.pendingBy) {
+      if (entry.paidPassStartedAt) continue;
+      const evidence = paidPassEvidence(entry.userId);
+      if (evidence && ['paid', 'partially_refunded'].includes(evidence.status)
+        && evidence.paidAt >= entry.claimedAt && evidence.paidAt <= entry.expiresAt) {
+        entry.paidPassStartedAt = evidence.paidAt;
+        entry.paidReference = evidence.reference;
+        if (evidence.status === 'partially_refunded') {
+          entry.partialRefundMinor = evidence.refundedMinor || entry.partialRefundMinor || 0;
+          entry.paidAmountMinor = evidence.amountMinor || entry.paidAmountMinor || null;
+        }
+      }
+    }
+    const paidQueue = [...owner.pendingBy]
+      .filter((entry) => entry.paidPassStartedAt)
+      .sort(pendingOrder);
+    const earlier = paidQueue.filter((entry) => entry.userId !== refereeId
+      && pendingOrder(entry, pending) < 0 && !seen.has(entry.userId));
+    if (earlier.length && rewardedTodayCount(owner) < REFERRAL_DAILY_CAP) {
+      seen.add(refereeId);
+      seen.add(earlier[0].userId);
+      const olderResult = settleReferral(earlier[0].userId, {}, seen);
+      if (pendingReferralFor(earlier[0].userId)
+        && olderResult.status !== 'rewarded') {
+        return { ok: olderResult.ok !== false, status: 'pending_fifo',
+          giveDays: 0, getDays: 0, cash: 0,
+          claimedAt: pending.claimedAt, expiresAt: pending.expiresAt,
+          paidPassStartedAt: pending.paidPassStartedAt,
+          blockedBy: earlier[0].userId, olderStatus: olderResult.status };
+      }
+      if (!pendingReferralFor(refereeId)) {
+        return { ok: true, status: 'already_rewarded', giveDays: 0, getDays: 0, cash: 0 };
+      }
+      if (rewardedTodayCount(owner) >= REFERRAL_DAILY_CAP) {
+        return transact(() => {
+          pending.deferredAt = pending.deferredAt || now();
+          return { ok: true, status: 'pending_daily_limit', giveDays: 0, getDays: 0, cash: 0,
+            claimedAt: pending.claimedAt, expiresAt: pending.expiresAt,
+            paidPassStartedAt: pending.paidPassStartedAt, queuePosition: paidQueue.indexOf(pending) + 1 };
         });
       }
-      db.save();
-      return { ok: true, status: 'pending_daily_limit', giveDays: 0, getDays: 0, cash: 0,
-        claimedAt: pending.claimedAt, expiresAt: pending.expiresAt,
-        paidPassStartedAt: pending.paidPassStartedAt };
+      return settleReferral(refereeId, { reference, source, forcePaid }, seen);
     }
+    if (rewardedTodayCount(owner) >= REFERRAL_DAILY_CAP) {
+      return transact(() => {
+        if (!pending.deferredAt || now() - pending.deferredAt >= DAY) {
+          pending.deferredAt = now();
+          audit('referral.reward_deferred_daily_limit', {
+            userId: refereeId, refereeId, referrerId: owner.userId,
+            idempotencyKey: keyHash(pending.idempotencyKey || ''),
+          });
+        }
+        return { ok: true, status: 'pending_daily_limit', giveDays: 0, getDays: 0, cash: 0,
+          claimedAt: pending.claimedAt, expiresAt: pending.expiresAt,
+          paidPassStartedAt: pending.paidPassStartedAt };
+      });
+    }
+
     const key = pending.idempotencyKey || keyHash(referralKey(owner.userId, refereeId));
-    const friend = pending.friendGrant
-      || grantDays(refereeId, REFERRAL_DAYS, 'referral', key);
-    if (!friend.ok) return { ok: false, status: 'pending_grant_failed', reason: friend.reason };
-    if (!pending.friendGrant) { pending.friendGrant = friend; db.save(); }
-    const referrer = pending.referrerGrant
-      || (String(owner.userId).startsWith('deleted-')
-        ? { ok: true, tier: null, expiresAt: null, extended: false,
-            reference: null, deduped: false, store: 'deleted_referrer' }
-        : grantDays(owner.userId, REFERRAL_DAYS, 'referral', key));
-    if (!referrer.ok) return { ok: false, status: 'pending_grant_failed', reason: referrer.reason };
-    if (!pending.referrerGrant) { pending.referrerGrant = referrer; db.save(); }
-    owner.pendingBy = owner.pendingBy.filter((entry) => entry.userId !== refereeId);
-    if (!owner.claimedBy.includes(refereeId)) owner.claimedBy.push(refereeId);
-    owner.claimLog.push({ userId: refereeId, at: now(),
-      paidReference: pending.paidReference || reference,
-      idempotencyKey: key, friendGrant: friend, referrerGrant: referrer });
-    const mine = referralRow(refereeId);
-    mine.claimStatus = 'rewarded';
-    mine.rewardedAt = now();
-    mine.rewardedReferrerId = owner.userId;
-    mine.rewardedPaidReference = pending.paidReference || reference;
-    mine.rewardedIdempotencyKey = key;
-    audit('referral.rewarded', { userId: refereeId, refereeId, referrerId: owner.userId,
-      giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cash: 0,
-      idempotencyKey: keyHash(key), paidReference: pending.paidReference || reference, source });
-    db.save();
+    // Grant intent is durable before any billing-store extension.
+    // The reference is deterministic, so a crash after the billing
+    // extension and before the local record retries into the same
+    // contribution and dedupes instead of granting twice.
+    if (!pending.grantIntent) {
+      transact(() => {
+        pending.idempotencyKey = key;
+        pending.grantIntent = {
+          friend: planGrant(refereeId, REFERRAL_DAYS, 'referral', key),
+          referrer: planGrant(owner.userId, REFERRAL_DAYS, 'referral', key),
+          recordedAt: now(),
+        };
+      });
+    }
+    const friendPlan = pending.grantIntent.friend;
+    let referrerPlan = pending.grantIntent.referrer;
+    if (referrerPlan.userId !== owner.userId) {
+      referrerPlan = planGrant(owner.userId, REFERRAL_DAYS, 'referral', key);
+      transact(() => { pending.grantIntent.referrer = referrerPlan; });
+    }
+    const finalise = (friend, referrer) => {
+      owner.pendingBy = owner.pendingBy.filter((entry) => entry.userId !== refereeId);
+      if (!owner.claimedBy.includes(refereeId)) owner.claimedBy.push(refereeId);
+      const entry = { userId: refereeId, at: now(), claimSeq: pending.claimSeq || null,
+        paidReference: pending.paidReference || reference,
+        idempotencyKey: key, friendGrant: friend, referrerGrant: referrer,
+        partialRevokedMs: Math.max(pending.friendPartialRevokedMs || 0,
+          pending.referrerPartialRevokedMs || 0),
+        friendPartialRevokedMs: pending.friendPartialRevokedMs || 0,
+        referrerPartialRevokedMs: pending.referrerPartialRevokedMs || 0,
+        partialRefundMinor: pending.partialRefundMinor || 0,
+        paidAmountMinor: pending.paidAmountMinor || null };
+      owner.claimLog.push(entry);
+      const mine = referralRow(refereeId);
+      mine.claimStatus = 'rewarded';
+      mine.rewardedAt = now();
+      mine.rewardedReferrerId = owner.userId;
+      mine.rewardedPaidReference = pending.paidReference || reference;
+      mine.rewardedIdempotencyKey = key;
+      const netDays = pending.partialRefundMinor > 0 && pending.paidAmountMinor > 0
+        ? REFERRAL_DAYS * (1 - pending.partialRefundMinor / pending.paidAmountMinor)
+        : REFERRAL_DAYS;
+      queueReferralEmails(owner, refereeId, key, netDays);
+      audit('referral.rewarded', { userId: refereeId, refereeId, referrerId: owner.userId,
+        giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cash: 0,
+        idempotencyKey: keyHash(key), paidReference: pending.paidReference || reference, source });
+      return entry;
+    };
+
+    let friend = pending.friendGrant || null;
+    let referrer = pending.referrerGrant || null;
+    if (!friend && !referrer && friendPlan.store !== 'billing' && referrerPlan.store !== 'billing') {
+      // Both grants, pending removal, reward ledger, claim state,
+      // email queue and audit land in one atomic local commit.
+      const result = transact(() => {
+        const friendGrant = executeGrant(friendPlan);
+        if (!friendGrant.ok) return { ok: false, status: 'pending_grant_failed', reason: friendGrant.reason };
+        const referrerGrant = executeGrant(referrerPlan);
+        if (!referrerGrant.ok) return { ok: false, status: 'pending_grant_failed', reason: referrerGrant.reason };
+        pending.friendGrant = friendGrant;
+        pending.referrerGrant = referrerGrant;
+        finalise(friendGrant, referrerGrant);
+        return { ok: true, status: 'rewarded', giveDays: REFERRAL_DAYS,
+          getDays: REFERRAL_DAYS, cash: 0, friend: friendGrant,
+          referrer: referrerGrant, idempotencyKey: key, userIds: [refereeId, owner.userId] };
+      });
+      if (result.ok && pending.partialRefundMinor > 0 && pending.paidAmountMinor > 0) {
+        revokeReferralForPaidReference(pending.paidReference || reference,
+          'payment.partially_refunded', { refundMinor: pending.partialRefundMinor,
+            amountMinor: pending.paidAmountMinor,
+            cumulativeRefundMinor: pending.partialRefundMinor,
+            eventId: `pending-partial:${key}` });
+      }
+      return result;
+    }
+    if (!friend) {
+      friend = friendPlan.store === 'billing'
+        ? executeGrant(friendPlan)
+        : transact(() => {
+          const grant = executeGrant(friendPlan);
+          if (grant.ok) pending.friendGrant = grant;
+          return grant;
+        });
+      if (!friend.ok) return { ok: false, status: 'pending_grant_failed', reason: friend.reason };
+      if (!pending.friendGrant) transact(() => { pending.friendGrant = friend; });
+    }
+    if (!referrer) {
+      referrer = referrerPlan.store === 'billing'
+        ? executeGrant(referrerPlan)
+        : transact(() => {
+          const grant = executeGrant(referrerPlan);
+          if (grant.ok) pending.referrerGrant = grant;
+          return grant;
+        });
+      if (!referrer.ok) return { ok: false, status: 'pending_grant_failed', reason: referrer.reason };
+      if (!pending.referrerGrant) transact(() => { pending.referrerGrant = referrer; });
+    }
+    transact(() => finalise(friend, referrer));
+    if (pending.partialRefundMinor > 0 && pending.paidAmountMinor > 0) {
+      revokeReferralForPaidReference(pending.paidReference || reference,
+        'payment.partially_refunded', { refundMinor: pending.partialRefundMinor,
+          amountMinor: pending.paidAmountMinor,
+          cumulativeRefundMinor: pending.partialRefundMinor,
+          eventId: `pending-partial:${key}` });
+    }
     return { ok: true, status: 'rewarded', giveDays: REFERRAL_DAYS,
-      getDays: REFERRAL_DAYS, cash: 0, friend, referrer, idempotencyKey: key };
+      getDays: REFERRAL_DAYS, cash: 0, friend, referrer, idempotencyKey: key,
+      userIds: [refereeId, owner.userId] };
   }
 
-  function revokeGrant(userId, grant, key) {
+  function revokeGrantAmount(userId, grant, key, ms, eventKey) {
+    const targetMs = Math.max(0, Math.min(REFERRAL_DAYS * DAY, Math.round(ms || 0)));
+    if (!targetMs || grant?.store === 'deleted_referrer'
+      || String(userId).startsWith('deleted-')) {
+      return { ok: true, revoked: false, clawedBackMs: 0, deduped: true };
+    }
     if (grant?.store === 'billing' && revokeExternalExtension) {
-      return revokeExternalExtension({ userId, reference: grant.reference });
+      return revokeExternalExtension({ userId, reference: grant.reference,
+        ms: targetMs, eventKey });
     }
     const entitlement = db.data.entitlements.find((entry) => entry.userId === userId
       && ((entry.referralGrantKeys || []).some((stored) => grantKeyMatches(stored, key))
         || (grant?.reference && entry.reference === grant.reference
           && entry.source === 'referral')));
-    if (!entitlement) return { ok: true, revoked: false, deduped: true };
-    entitlement.referralRevokedKeys = entitlement.referralRevokedKeys || [];
-    if (entitlement.referralRevokedKeys.some((stored) => grantKeyMatches(stored, key))) {
-      return { ok: true, revoked: false, deduped: true, expiresAt: entitlement.expiresAt };
+    if (!entitlement) return { ok: true, revoked: false, clawedBackMs: 0, deduped: true };
+    entitlement.referralPartialRevokedByKey = entitlement.referralPartialRevokedByKey || {};
+    const state = entitlement.referralPartialRevokedByKey[keyHash(key)]
+      || { ms: 0, events: [] };
+    if (eventKey && state.events.includes(eventKey)) {
+      return { ok: true, revoked: false, clawedBackMs: 0, deduped: true,
+        expiresAt: entitlement.expiresAt };
     }
-    entitlement.expiresAt -= REFERRAL_DAYS * DAY;
+    const delta = Math.max(0, Math.min(targetMs, REFERRAL_DAYS * DAY - state.ms));
+    entitlement.expiresAt -= delta;
+    state.ms += delta;
+    if (eventKey) state.events.push(eventKey);
+    entitlement.referralPartialRevokedByKey[keyHash(key)] = state;
+    entitlement.referralRevokedKeys = entitlement.referralRevokedKeys || [];
+    if (state.ms >= REFERRAL_DAYS * DAY
+      && !entitlement.referralRevokedKeys.some((stored) => grantKeyMatches(stored, key))) {
+      entitlement.referralRevokedKeys.push(keyHash(key));
+    }
     const graceRestoreUntil = entitlement.referralGraceRestoreByKey?.[keyHash(key)]
       || entitlement.referralGraceRestoreByKey?.[key]
       || entitlement.referralGraceRestoreUntil || 0;
-    if (entitlement.source === 'referral' || entitlement.revoked
-      || (entitlement.expiresAt <= now() && !(graceRestoreUntil > now()))) {
+    if (delta > 0 && (entitlement.source === 'referral' || entitlement.revoked
+      || (entitlement.expiresAt <= now() && !(graceRestoreUntil > now())))) {
       entitlement.noGrace = true;
     }
-    entitlement.referralRevokedKeys.push(keyHash(key));
-    return { ok: true, revoked: true, expiresAt: entitlement.expiresAt };
+    return { ok: true, revoked: delta > 0, clawedBackMs: delta,
+      deduped: delta === 0, expiresAt: entitlement.expiresAt };
+  }
+  function revokeGrant(userId, grant, key, eventKey = `full:${keyHash(key)}`) {
+    return revokeGrantAmount(userId, grant, key, REFERRAL_DAYS * DAY, eventKey);
+  }
+  function restoreGrantAmount(userId, grant, key, ms, eventKey) {
+    const targetMs = Math.max(0, Math.min(REFERRAL_DAYS * DAY, Math.round(ms || 0)));
+    if (!targetMs || grant?.store === 'deleted_referrer'
+      || String(userId).startsWith('deleted-')) {
+      return { ok: true, restored: false, restoredMs: 0, deduped: true };
+    }
+    if (grant?.store === 'billing' && restoreExternalExtension) {
+      return restoreExternalExtension({ userId, reference: grant.reference,
+        ms: targetMs, eventKey, tier: grant.tier || null });
+    }
+    const entitlement = db.data.entitlements.find((entry) => entry.userId === userId
+      && ((entry.referralGrantKeys || []).some((stored) => grantKeyMatches(stored, key))
+        || (grant?.reference && entry.reference === grant.reference
+          && entry.source === 'referral')));
+    if (!entitlement) return { ok: false, restored: false, restoredMs: 0,
+      reason: 'referral_grant_missing' };
+    entitlement.referralPartialRevokedByKey = entitlement.referralPartialRevokedByKey || {};
+    const state = entitlement.referralPartialRevokedByKey[keyHash(key)]
+      || { ms: REFERRAL_DAYS * DAY, events: [] };
+    state.restoreEvents = state.restoreEvents || [];
+    if (eventKey && state.restoreEvents.includes(eventKey)) {
+      return { ok: true, restored: false, restoredMs: 0, deduped: true,
+        expiresAt: entitlement.expiresAt };
+    }
+    const delta = Math.max(0, Math.min(targetMs, state.ms));
+    entitlement.expiresAt += delta;
+    state.ms -= delta;
+    if (eventKey) state.restoreEvents.push(eventKey);
+    entitlement.referralPartialRevokedByKey[keyHash(key)] = state;
+    if (state.ms < REFERRAL_DAYS * DAY) {
+      entitlement.referralRevokedKeys = (entitlement.referralRevokedKeys || [])
+        .filter((stored) => !grantKeyMatches(stored, key));
+    }
+    if (entitlement.expiresAt > now()) entitlement.noGrace = false;
+    return { ok: true, restored: delta > 0, restoredMs: delta,
+      deduped: delta === 0, expiresAt: entitlement.expiresAt };
   }
 
-  function revokeReferralForPaidReference(reference, action = 'payment.refunded') {
+  function revokeReferralForPaidReference(reference, action = 'payment.refunded', detail = {}) {
     if (!reference) return { ok: true, status: 'none', giveDays: 0, getDays: 0, cash: 0 };
+    const amountMinor = Number(detail.amountMinor) || null;
+    const cumulativeRefundMinor = Number(detail.cumulativeRefundMinor ?? detail.refundMinor) || null;
+    const partial = action === 'payment.partially_refunded'
+      || (action === 'payment.refunded' && amountMinor > 0
+        && cumulativeRefundMinor > 0 && cumulativeRefundMinor < amountMinor);
+    const targetMs = partial && amountMinor > 0 && cumulativeRefundMinor > 0
+      ? Math.round(REFERRAL_DAYS * DAY * Math.min(1, cumulativeRefundMinor / amountMinor))
+      : REFERRAL_DAYS * DAY;
+    const eventKey = detail.eventId ? `provider:${detail.eventId}`
+      : `provider:${action}:${reference}:${cumulativeRefundMinor || 0}`;
     for (const owner of db.data.referrals) {
       const pending = (owner.pendingBy || []).find((entry) => entry.paidReference === reference);
       if (pending) {
         const pendingKey = pending.idempotencyKey
           || keyHash(referralKey(owner.userId, pending.userId));
+        if (partial) {
+          const friend = pending.friendGrant
+            ? revokeGrantAmount(pending.userId, pending.friendGrant, pendingKey,
+              targetMs - (pending.friendPartialRevokedMs || 0), eventKey)
+            : { ok: true, revoked: false, clawedBackMs: 0 };
+          const referrer = pending.referrerGrant
+            ? revokeGrantAmount(owner.userId, pending.referrerGrant, pendingKey,
+              targetMs - (pending.referrerPartialRevokedMs || 0), eventKey)
+            : { ok: true, revoked: false, clawedBackMs: 0 };
+          if (!friend.ok || !referrer.ok) {
+            return { ok: false, status: 'pending_clawback_failed',
+              giveDays: 0, getDays: 0, cash: 0, friend, referrer };
+          }
+          return transact(() => {
+            if (pending.friendGrant) {
+              pending.friendPartialRevokedMs = Math.max(
+                pending.friendPartialRevokedMs || 0, targetMs);
+            }
+            if (pending.referrerGrant) {
+              pending.referrerPartialRevokedMs = Math.max(
+                pending.referrerPartialRevokedMs || 0, targetMs);
+            }
+            pending.partialRevokedMs = Math.max(
+              pending.friendPartialRevokedMs || 0,
+              pending.referrerPartialRevokedMs || 0);
+            pending.partialRefundMinor = cumulativeRefundMinor;
+            pending.paidAmountMinor = amountMinor;
+            audit('referral.reward_partially_revoked', {
+              userId: pending.userId, refereeId: pending.userId,
+              referrerId: owner.userId, paidReference: reference, action,
+              clawedBackMs: targetMs,
+            });
+            return { ok: true, status: 'partially_revoked',
+              giveDays: -targetMs / DAY, getDays: -targetMs / DAY, cash: 0,
+              clawedBackMs: targetMs, friend, referrer };
+          });
+        }
         const friend = pending.friendGrant
-          ? revokeGrant(pending.userId, pending.friendGrant, pendingKey)
+          ? revokeGrant(pending.userId, pending.friendGrant, pendingKey, eventKey)
           : { ok: true, revoked: false };
         const referrer = pending.referrerGrant
-          ? revokeGrant(owner.userId, pending.referrerGrant, pendingKey)
+          ? revokeGrant(owner.userId, pending.referrerGrant, pendingKey, eventKey)
           : { ok: true, revoked: false };
         if (!friend.ok || !referrer.ok) {
-          db.save();
           return { ok: false, status: 'pending_clawback_failed',
             giveDays: 0, getDays: 0, cash: 0, friend, referrer };
         }
-        owner.pendingBy = owner.pendingBy.filter((entry) => entry !== pending);
-        const mine = referralRow(pending.userId);
-        mine.claimStatus = 'expired';
-        mine.claimedCode = null;
-        mine.claimedReferrerId = null;
-        mine.claimedAt = null;
-        mine.claimExpiresAt = null;
-        audit('referral.reward_cancelled_paid_pass_reversed', {
-          userId: pending.userId, refereeId: pending.userId,
-          referrerId: owner.userId, paidReference: reference, action,
+        return transact(() => {
+          owner.pendingBy = owner.pendingBy.filter((entry) => entry !== pending);
+          if (action === 'payment.disputed') {
+            owner.referralReversals = owner.referralReversals || [];
+            if (!owner.referralReversals.some((row) => row.paidReference === reference
+              && row.pending?.userId === pending.userId && !row.restoredAt)) {
+              owner.referralReversals.push({ paidReference: reference, action,
+                pending: structuredClone(pending), at: now(), restoredAt: null });
+            }
+          }
+          const mine = referralRow(pending.userId);
+          mine.claimStatus = action === 'payment.disputed' ? 'disputed' : 'expired';
+          if (action !== 'payment.disputed') {
+            mine.claimedCode = null;
+            mine.claimedReferrerId = null;
+            mine.claimedAt = null;
+            mine.claimExpiresAt = null;
+          }
+          audit('referral.reward_cancelled_paid_pass_reversed', {
+            userId: pending.userId, refereeId: pending.userId,
+            referrerId: owner.userId, paidReference: reference, action,
+          });
+          return { ok: true, status: 'cancelled_before_reward', giveDays: 0, getDays: 0, cash: 0,
+            friend, referrer };
         });
-        db.save();
-        return { ok: true, status: 'cancelled_before_reward', giveDays: 0, getDays: 0, cash: 0,
-          friend, referrer };
+      }
+      const reversal = (owner.referralReversals || []).find((row) =>
+        row.paidReference === reference && !row.restoredAt);
+      if (reversal && action !== 'payment.disputed') {
+        return transact(() => {
+          reversal.pending.partialRefundMinor = cumulativeRefundMinor;
+          reversal.pending.paidAmountMinor = amountMinor;
+          if (!partial) {
+            reversal.restoredAt = now();
+            reversal.cancelledByRefundAt = now();
+            const mine = referralRow(reversal.pending.userId);
+            mine.claimStatus = 'expired';
+            mine.claimedCode = null;
+            mine.claimedReferrerId = null;
+            mine.claimedAt = null;
+            mine.claimExpiresAt = null;
+          }
+          audit(partial ? 'referral.reward_partially_revoked' : 'referral.reward_revoked', {
+            userId: reversal.pending.userId, refereeId: reversal.pending.userId,
+            referrerId: owner.userId, paidReference: reference, action,
+            clawedBackMs: targetMs,
+          });
+          return { ok: true, status: partial ? 'partially_revoked' : 'revoked',
+            giveDays: -targetMs / DAY, getDays: -targetMs / DAY, cash: 0,
+            clawedBackMs: targetMs };
+        });
       }
       const entry = (owner.claimLog || []).find((row) => row.paidReference === reference);
       if (!entry) continue;
-      if (entry.revokedAt) {
+      if (entry.revokedAt && partial && entry.revokedAction === 'payment.disputed') {
+        return transact(() => {
+          entry.partialRefundMinor = cumulativeRefundMinor;
+          entry.paidAmountMinor = amountMinor;
+          entry.refundRevokedMs = targetMs;
+          entry.disputeRevokedMs = Math.max(0, REFERRAL_DAYS * DAY - targetMs);
+          audit('referral.reward_partially_revoked', {
+            userId: entry.userId, refereeId: entry.userId, referrerId: owner.userId,
+            paidReference: reference, action, clawedBackMs: targetMs,
+          });
+          return { ok: true, status: 'partially_revoked',
+            giveDays: -targetMs / DAY, getDays: -targetMs / DAY, cash: 0,
+            clawedBackMs: targetMs };
+        });
+      }
+      if (entry.revokedAt && !partial && action !== 'payment.disputed') {
         return { ok: true, status: 'already_revoked', giveDays: 0, getDays: 0, cash: 0 };
       }
+      const alreadyMs = entry.partialRevokedMs || (entry.revokedAt ? REFERRAL_DAYS * DAY : 0);
+      const friendAlreadyMs = entry.friendPartialRevokedMs ?? alreadyMs;
+      const referrerAlreadyMs = entry.referrerPartialRevokedMs ?? alreadyMs;
+      const friendDeltaMs = Math.max(0, targetMs - friendAlreadyMs);
+      const referrerDeltaMs = Math.max(0, targetMs - referrerAlreadyMs);
+      const deltaMs = Math.max(friendDeltaMs, referrerDeltaMs);
+      if (deltaMs === 0) {
+        return { ok: true, status: partial ? 'already_partially_revoked' : 'already_revoked',
+          giveDays: 0, getDays: 0, cash: 0, clawedBackMs: alreadyMs };
+      }
       const key = entry.idempotencyKey || keyHash(referralKey(owner.userId, entry.userId));
-      const friend = revokeGrant(entry.userId, entry.friendGrant, key);
-      const referrer = revokeGrant(owner.userId, entry.referrerGrant, key);
-      entry.revokedAt = now();
-      entry.revokedAction = action;
-      audit('referral.reward_revoked', {
-        userId: entry.userId, refereeId: entry.userId, referrerId: owner.userId,
-        paidReference: reference, action, idempotencyKey: keyHash(key),
-        giveDays: -REFERRAL_DAYS, getDays: -REFERRAL_DAYS, cash: 0,
+      const friend = revokeGrantAmount(entry.userId, entry.friendGrant, key, friendDeltaMs, eventKey);
+      const referrer = revokeGrantAmount(owner.userId, entry.referrerGrant, key, referrerDeltaMs, eventKey);
+      if (!friend.ok || !referrer.ok) {
+        return { ok: false, status: 'clawback_failed', giveDays: 0, getDays: 0,
+          cash: 0, friend, referrer };
+      }
+      return transact(() => {
+        entry.friendPartialRevokedMs = friendAlreadyMs + friendDeltaMs;
+        entry.referrerPartialRevokedMs = referrerAlreadyMs + referrerDeltaMs;
+        entry.partialRevokedMs = Math.max(entry.friendPartialRevokedMs,
+          entry.referrerPartialRevokedMs);
+        entry.partialRefundMinor = cumulativeRefundMinor || entry.partialRefundMinor || 0;
+        entry.paidAmountMinor = amountMinor || entry.paidAmountMinor || null;
+        if (action === 'payment.disputed') {
+          entry.disputeRevokedMs = deltaMs;
+          entry.restoredAt = null;
+        }
+        if (!partial || entry.partialRevokedMs >= REFERRAL_DAYS * DAY) {
+          entry.revokedAt = now();
+          entry.revokedAction = action;
+        }
+        audit(partial ? 'referral.reward_partially_revoked' : 'referral.reward_revoked', {
+          userId: entry.userId, refereeId: entry.userId, referrerId: owner.userId,
+          paidReference: reference, action, idempotencyKey: keyHash(key),
+          giveDays: -deltaMs / DAY, getDays: -deltaMs / DAY, cash: 0,
+          clawedBackMs: entry.partialRevokedMs,
+        });
+        return { ok: true, status: partial ? 'partially_revoked' : 'revoked',
+          giveDays: -deltaMs / DAY, getDays: -deltaMs / DAY, cash: 0,
+          clawedBackMs: entry.partialRevokedMs, friend, referrer };
       });
-      db.save();
-      return { ok: true, status: 'revoked', giveDays: -REFERRAL_DAYS,
-        getDays: -REFERRAL_DAYS, cash: 0, friend, referrer };
+    }
+    return { ok: true, status: 'none', giveDays: 0, getDays: 0, cash: 0 };
+  }
+
+  function restoreReferralForPaidReference(reference, detail = {}) {
+    if (!reference) return { ok: true, status: 'none', giveDays: 0, getDays: 0, cash: 0 };
+    const eventKey = detail.eventId ? `provider:${detail.eventId}` : `dispute-won:${reference}`;
+    for (const owner of db.data.referrals) {
+      const reversal = (owner.referralReversals || []).find((row) =>
+        row.paidReference === reference && row.action === 'payment.disputed' && !row.restoredAt);
+      if (reversal) {
+        const pending = structuredClone(reversal.pending);
+        const key = pending.idempotencyKey
+          || keyHash(referralKey(owner.userId, pending.userId));
+        const refundTargetMs = pending.partialRefundMinor > 0 && pending.paidAmountMinor > 0
+          ? Math.round(REFERRAL_DAYS * DAY
+            * Math.min(1, pending.partialRefundMinor / pending.paidAmountMinor)) : 0;
+        const restoreMs = pending.friendGrant || pending.referrerGrant
+          ? Math.max(0, REFERRAL_DAYS * DAY
+            - Math.max(pending.partialRevokedMs || 0, refundTargetMs)) : 0;
+        const friend = pending.friendGrant
+          ? restoreGrantAmount(pending.userId, pending.friendGrant, key, restoreMs, eventKey)
+          : { ok: true, restored: false, restoredMs: 0 };
+        const referrer = pending.referrerGrant
+          ? restoreGrantAmount(owner.userId, pending.referrerGrant, key, restoreMs, eventKey)
+          : { ok: true, restored: false, restoredMs: 0 };
+        if (!friend.ok || !referrer.ok) {
+          return { ok: false, status: 'restore_failed', giveDays: 0, getDays: 0,
+            cash: 0, friend, referrer };
+        }
+        transact(() => {
+          reversal.restoredAt = now();
+          if (pending.friendGrant) {
+            pending.friendPartialRevokedMs = Math.max(
+              pending.friendPartialRevokedMs || 0, refundTargetMs);
+          }
+          if (pending.referrerGrant) {
+            pending.referrerPartialRevokedMs = Math.max(
+              pending.referrerPartialRevokedMs || 0, refundTargetMs);
+          }
+          if (!owner.pendingBy.some((entry) => entry.userId === pending.userId)) {
+            owner.pendingBy.push(pending);
+          }
+          const mine = referralRow(pending.userId);
+          mine.claimStatus = 'pending';
+          audit('referral.dispute_won_pending_restored', {
+            userId: pending.userId, refereeId: pending.userId,
+            referrerId: owner.userId, paidReference: reference,
+          });
+        });
+        if (detail.checkoutStatus === 'pending') {
+          return { ok: true, status: 'restored', giveDays: 0, getDays: 0,
+            cash: 0, friend, referrer, pendingRestored: true };
+        }
+        const settled = settleReferral(pending.userId,
+          { reference, source: 'payment.dispute_won', forcePaid: true });
+        return { ok: settled.ok, status: settled.status === 'rewarded' ? 'restored' : settled.status,
+          giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cash: 0,
+          friend, referrer, settlement: settled };
+      }
+      const entry = (owner.claimLog || []).find((row) => row.paidReference === reference);
+      if (!entry) continue;
+      if (entry.revokedAction !== 'payment.disputed' || entry.restoredAt) {
+        return { ok: true, status: entry.restoredAt ? 'already_restored' : 'none',
+          giveDays: 0, getDays: 0, cash: 0 };
+      }
+      const restoreMs = Number.isFinite(entry.disputeRevokedMs)
+        ? entry.disputeRevokedMs
+        : Math.max(0, REFERRAL_DAYS * DAY - (entry.partialRevokedMs || 0));
+      const key = entry.idempotencyKey || keyHash(referralKey(owner.userId, entry.userId));
+      const friend = restoreGrantAmount(entry.userId, entry.friendGrant, key, restoreMs, eventKey);
+      const referrer = restoreGrantAmount(owner.userId, entry.referrerGrant, key, restoreMs, eventKey);
+      if (!friend.ok || !referrer.ok) {
+        return { ok: false, status: 'restore_failed', giveDays: 0, getDays: 0,
+          cash: 0, friend, referrer };
+      }
+      return transact(() => {
+        entry.friendPartialRevokedMs = Math.max(0,
+          (entry.friendPartialRevokedMs ?? entry.partialRevokedMs ?? 0) - restoreMs);
+        entry.referrerPartialRevokedMs = Math.max(0,
+          (entry.referrerPartialRevokedMs ?? entry.partialRevokedMs ?? 0) - restoreMs);
+        entry.partialRevokedMs = Math.max(entry.friendPartialRevokedMs,
+          entry.referrerPartialRevokedMs);
+        entry.disputeRevokedMs = 0;
+        entry.revokedAt = null;
+        entry.revokedAction = null;
+        entry.restoredAt = now();
+        audit('referral.dispute_won_restored', {
+          userId: entry.userId, refereeId: entry.userId, referrerId: owner.userId,
+          paidReference: reference, idempotencyKey: keyHash(key),
+          giveDays: restoreMs / DAY, getDays: restoreMs / DAY, cash: 0,
+        });
+        return { ok: true, status: 'restored', giveDays: restoreMs / DAY,
+          getDays: restoreMs / DAY, cash: 0, restoredMs: restoreMs, friend, referrer };
+      });
     }
     return { ok: true, status: 'none', giveDays: 0, getDays: 0, cash: 0 };
   }
 
   function settleOwnedPendingReferrals(referrerId) {
     const owner = referralRow(referrerId);
-    for (const pending of [...owner.pendingBy]) {
+    for (const pending of [...owner.pendingBy].sort(pendingOrder)) {
       settleReferral(pending.userId);
     }
   }
 
   function settleAllPendingReferrals() {
-    const refereeIds = [...new Set(db.data.referrals
-      .flatMap((owner) => (owner.pendingBy || []).map((entry) => entry.userId)))];
+    const pending = db.data.referrals
+      .flatMap((owner) => (owner.pendingBy || []).map((entry) => entry))
+      .sort(pendingOrder);
+    const refereeIds = [...new Set(pending.map((entry) => entry.userId))];
     return refereeIds.map((refereeId) => settleReferral(refereeId));
   }
 
@@ -1742,8 +2335,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         giveDays: REFERRAL_DAYS, getDays: REFERRAL_DAYS, cap: REFERRAL_CAP,
         joined: row.claimedBy.length, pending: row.pendingBy.length,
         lifetimeJoined: (row.priorRewardedCount || 0) + row.claimedBy.length,
-        daysEarned: Math.max(0, (row.priorRewardedCount || 0) + row.claimedBy.length
-          - (row.claimLog || []).filter((entry) => entry.revokedAt).length) * REFERRAL_DAYS,
+        daysEarned: Math.max(0, ((row.priorRewardedCount || 0) + row.claimedBy.length) * REFERRAL_DAYS
+          - (row.claimLog || []).reduce((sum, entry) => sum + (entry.partialRevokedMs || 0), 0) / DAY),
         maxReferrerDays: REFERRAL_MAX_REFERRER_DAYS,
         maxTotalAccessDaysPerReferrer: REFERRAL_MAX_TOTAL_ACCESS_DAYS,
         cash: 0,
@@ -1791,7 +2384,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       }
       const claimedAt = now();
       const expiresAt = claimedAt + REFERRAL_PENDING_DAYS * DAY;
-      const pending = { userId, claimedAt, expiresAt,
+      const claimSeq = Math.max(0, ...db.data.referrals.flatMap((row) =>
+        [...(row.pendingBy || []), ...(row.claimLog || [])]
+          .map((entry) => entry.claimSeq || 0))) + 1;
+      const pending = { userId, claimedAt, expiresAt, claimSeq,
         idempotencyKey: keyHash(referralKey(owner.userId, userId)) };
       owner.pendingBy.push(pending);
       mine.claimedCode = owner.code;
@@ -1810,7 +2406,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     settleReferralPaidPass(userId, evidence = {}) {
       return settleReferral(userId, { ...evidence, forcePaid: true });
     },
-    revokeReferralForPaidReference,
+    revokeReferralForPaidReference, restoreReferralForPaidReference, flushReferralEmails,
     settleAllPendingReferrals,
     assignFoundingForPaidPass: assignFounding,
     foundingFor,
