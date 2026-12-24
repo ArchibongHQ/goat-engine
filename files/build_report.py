@@ -171,37 +171,78 @@ def _fixture_coverage_line(coverage):
            coverage.get("no_bet")))
 
 
+_REPORT_NON_CODE_FIELDS = {
+    "category", "display_name", "reason", "status", "eventid",
+    "event_id", "market", "outcome", "specifier", "bound_market",
+    "bound_specifier", "bound_outcome", "name", "note", "text",
+    "reissued_code", "new_code", "verified", "legs", "booked_legs"}
+
+
 def _cancelled_entries(codes_doc):
     """Cancelled rows as (name, code, legs), precise shapes only.
 
-    Only a code field, a plain string in a cancelled list, or a
-    category-to-code map value counts. Nested leg fields are data,
-    never codes, so they never print in the do-not-use line.
+    A code or old_code field, plain and comma joined strings in a
+    cancelled list, category-to-code map values, code-as-key rows
+    saying cancelled in any shape, a supersedes sentence, and
+    superseded entry records count. Nested leg fields and other
+    named data are never codes and never print in the line.
     """
     found = []
 
     def add(name, code, legs=None):
-        code = str(code or "").strip()
-        if code and all(row[1] != code for row in found):
-            found.append((str(name or "Cancelled slip"), code,
-                          legs if isinstance(legs, list) else []))
+        parts = []
+        if isinstance(code, (list, tuple)):
+            for item in code:
+                parts.extend(str(item or "").split(","))
+        else:
+            parts = str(code or "").split(",")
+        for part in parts:
+            part = part.strip()
+            if part and all(row[1].upper() != part.upper()
+                            for row in found):
+                found.append((str(name or "Cancelled slip"), part,
+                              legs if isinstance(legs, list) else []))
 
     def walk(name, value, depth=0):
-        if depth > 8:
+        if depth > 12:
             return
         if isinstance(value, str):
             add(name, value)
         elif isinstance(value, dict):
-            if value.get("code"):
+            if value.get("code") or value.get("old_code"):
                 add(value.get("display_name") or value.get("category")
-                    or name, value.get("code"),
+                    or name,
+                    value.get("code") or value.get("old_code"),
                     value.get("legs") or value.get("booked_legs"))
                 return
             for key, item in value.items():
-                if isinstance(item, str):
-                    add(key, item)
+                key_text = str(key)
+                if re.fullmatch(r"[A-Za-z0-9]{5,10}", key_text) and (
+                        item is True
+                        or (isinstance(item, str) and item.strip(
+                        ).lower() in ("cancelled", "canceled",
+                                      "superseded"))
+                        or (isinstance(item, dict) and (
+                            item.get("cancelled")
+                            or str(item.get("status") or ""
+                                   ).strip().lower() in (
+                                       "cancelled", "canceled",
+                                       "superseded")))):
+                    add(name, key_text,
+                        item.get("legs") or item.get("booked_legs")
+                        if isinstance(item, dict) else None)
+                elif isinstance(item, str):
+                    if key_text.lower() not in \
+                            _REPORT_NON_CODE_FIELDS and all(
+                            re.fullmatch(r"[A-Za-z0-9]{5,10}",
+                                         part.strip())
+                            for part in item.split(",")
+                            if part.strip()):
+                        add(key_text, item)
                 elif isinstance(item, (dict, list, tuple)):
-                    walk(key, item, depth + 1)
+                    if key_text.lower() not in \
+                            _REPORT_NON_CODE_FIELDS:
+                        walk(key_text, item, depth + 1)
         elif isinstance(value, (list, tuple)):
             for item in value:
                 walk(name, item, depth + 1)
@@ -209,6 +250,12 @@ def _cancelled_entries(codes_doc):
     if isinstance(codes_doc, dict):
         walk("Cancelled slip", codes_doc.get("cancelled_codes"))
         walk("Superseded slip", codes_doc.get("superseded_codes"))
+        supersedes = codes_doc.get("supersedes")
+        if isinstance(supersedes, str):
+            for code in re.findall(r"\b[A-Z0-9]{6}\b", supersedes):
+                add("Superseded slip", code)
+        elif supersedes is not None:
+            walk("Superseded slip", supersedes)
         slips = codes_doc.get("slips") or []
         if isinstance(slips, dict):
             slips = [dict(v or {}, category=k)
@@ -219,10 +266,12 @@ def _cancelled_entries(codes_doc):
             name = (entry.get("display_name")
                     or entry.get("category") or "Cancelled slip")
             walk(name, entry.get("superseded"))
+            walk(name, entry.get("superseded_entry"))
+            walk(name, entry.get("superseded_entries"))
             walk(name, entry.get("cancelled_codes"))
             if entry.get("cancelled") or str(
-                    entry.get("status") or "").lower() in (
-                        "cancelled", "canceled", "superseded"):
+                    entry.get("status") or "").strip().lower() in (
+                    "cancelled", "canceled", "superseded"):
                 add(name, entry.get("code"),
                     entry.get("legs") or entry.get("booked_legs"))
     return found
@@ -273,7 +322,7 @@ def _reissued_codes(codes_doc):
     found = []
     if not isinstance(codes_doc, dict):
         return found
-    cancelled = {code: legs for _name, code, legs
+    cancelled = {code.upper(): legs for _name, code, legs
                  in _cancelled_entries(codes_doc)}
     rows = codes_doc.get("reissued_codes") or []
     if isinstance(rows, dict):
@@ -288,11 +337,12 @@ def _reissued_codes(codes_doc):
         code = str(entry["code"]).strip()
         source = str(entry.get("reissued_from")
                      or entry.get("reissue_of") or "").strip()
-        if not source or code == source or source not in cancelled:
+        if not source or code.upper() == source.upper() \
+                or source.upper() not in cancelled:
             continue
         new_key = _leg_set_key(entry.get("legs")
                                or entry.get("booked_legs"))
-        old_key = _leg_set_key(cancelled[source])
+        old_key = _leg_set_key(cancelled[source.upper()])
         if new_key is None or old_key is None or new_key != old_key:
             continue
         name = (entry.get("display_name") or entry.get("category")

@@ -138,6 +138,66 @@ class CancelledUsageQaTest(unittest.TestCase):
                                 for x in result["failures"]),
                             result["failures"])
 
+        # Current-code universe: comma joined booking code, codes
+        # map, codes slip entry and receipt code field all count.
+        board = good_board()
+        board["booking"]["slips"]["three_odds"]["code"] = \
+            "CODE00,OLD123"
+        board["codes"]["cancelled_codes"] = ["OLD123"]
+        board["report_html"] += " OLD123 do not use."
+        self.assertFalse(gate.assess_final_board(**board)["passed"])
+        for mutate in (
+                lambda b: b["codes"].update(
+                    codes={"three_odds": "OLD123"},
+                    cancelled_codes=["OLD123"]),
+                lambda b: b["codes"].update(
+                    slips=[{"category": "3 odds", "code": "OLD123"}],
+                    cancelled_codes=["OLD123"])):
+            board = good_board()
+            mutate(board)
+            board["report_html"] += " OLD123 do not use."
+            result = gate.assess_final_board(**board)
+            self.assertFalse(result["passed"], result["failures"])
+        board = good_board()
+        board["codes"]["cancelled_codes"] = ["OLD123"]
+        board["report_html"] += " OLD123 do not use."
+        board["delivery"] = {"receipts": [
+            {"channel": "telegram", "kind": "board",
+             "status": "sent", "code": "OLD123",
+             "text": "board OLD123 do not use"}]}
+        self.assertFalse(gate.assess_final_board(**board)["passed"])
+
+        # Declaration universe: supersedes sentence, superseded
+        # entry, code-as-key variants, comma joined declaration.
+        for mutate in (
+                lambda b: b["booking"].update(
+                    supersedes="supersedes CODE00 from earlier"),
+                lambda b: b["booking"]["slips"]["three_odds"].update(
+                    superseded_entry={"code": "CODE00"}),
+                lambda b: b["codes"].update(
+                    cancelled_codes={"CODE00": "cancelled"}),
+                lambda b: b["codes"].update(
+                    cancelled_codes={"CODE00": True}),
+                lambda b: b["codes"].update(cancelled_codes={
+                    "CODE00": {"cancelled": True}}),
+                lambda b: b["codes"].update(cancelled_codes={
+                    "CODE00": {"status": "cancelled "}}),
+                lambda b: b["codes"].update(
+                    cancelled_codes=["CODE00,OLD123"])):
+            board = good_board()
+            mutate(board)
+            board["report_html"] += " CODE00 do not use."
+            result = gate.assess_final_board(**board)
+            self.assertFalse(result["passed"], result["failures"])
+
+        # Malformed artefact roots fail by name, never crash.
+        board = good_board()
+        board["codes"] = ["CODE00"]
+        result = gate.assess_final_board(**board)
+        self.assertFalse(result["passed"])
+        self.assertTrue(any("codes artefact" in x
+                            for x in result["failures"]))
+
         # Identical reissue: same booked legs, new verified code. The
         # old code stays cancelled and do-not-use, and the new code is
         # named separately as the reissue, never as the old code back
@@ -197,6 +257,45 @@ class CancelledUsageQaTest(unittest.TestCase):
                "reissued_codes": {"3 odds": "NEW999"}}
         self.assertNotIn("NEW999",
                          build_report._cancelled_codes_line(doc))
+        # Case folded identity: old123 cannot reissue as OLD123.
+        doc = {"cancelled_codes": [
+                   {"category": "3 odds", "code": "old123",
+                    "legs": legs}],
+               "reissued_codes": [
+                   {"category": "3 odds", "code": "OLD123",
+                    "reissued_from": "old123", "verified": True,
+                    "legs": legs}]}
+        self.assertNotIn("Reissued and reload-verified",
+                         build_report._cancelled_codes_line(doc))
+        # Gate: cancelled legs differ, category differs, and a
+        # malformed reissue row all fail by name.
+        wrong_legs = copy.deepcopy(legs)
+        wrong_legs[0]["eventId"] = "different-event"
+        for cancelled_row, reissue_row in (
+                ({"category": "3 odds", "code": "OLD123",
+                  "legs": wrong_legs},
+                 {"category": "3 odds", "code": "CODE00",
+                  "reissued_from": "OLD123", "verified": True,
+                  "legs": legs}),
+                ({"category": "3 odds", "code": "OLD123",
+                  "legs": legs},
+                 {"category": "Steady 5", "code": "CODE00",
+                  "reissued_from": "OLD123", "verified": True,
+                  "legs": legs}),
+                ({"category": "3 odds", "code": "OLD123",
+                  "legs": legs},
+                 "CODE00")):
+            board = good_board()
+            board["codes"] = {
+                "codes": board["codes"]["codes"],
+                "cancelled_codes": [cancelled_row],
+                "reissued_codes": [reissue_row]}
+            board["report_html"] += " OLD123 do not use."
+            result = gate.assess_final_board(**board)
+            self.assertFalse(result["passed"], result["failures"])
+            self.assertTrue(any("reissued" in x
+                                for x in result["failures"]),
+                            result["failures"])
 
     def _run_usage(self, routes, wait_until=None):
         tasks = sched.build_queue([gap("e1"), gap("e2"), gap("e3")])
@@ -330,6 +429,49 @@ class CancelledUsageQaTest(unittest.TestCase):
             now_1400_wat + 299)
         self.assertIsNone(sched.usage_limit_reset_epoch(
             "usage limit resets in 0 minutes", now_1400_wat))
+        self.assertTrue(sched.is_usage_limit_answer(
+            "Rate limited. Try again later."))
+        self.assertTrue(sched.is_usage_limit_answer(
+            {"text": USAGE_TEXT}))
+        self.assertTrue(sched.is_usage_limit_answer({"code": "429"}))
+        self.assertTrue(sched.is_usage_limit_answer(
+            {"error_code": 429}))
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets in 2 days", now_1400_wat),
+            now_1400_wat + 172800)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets in 1h30m", now_1400_wat),
+            now_1400_wat + 5400)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets on 25 Dec at 09:00 WAT",
+                now_1400_wat),
+            now_1400_wat + 19 * 3600)
+
+        # A lambda wrapping a live asker cannot hide it: the owner
+        # closes on the block and the same wrapper is refused in a
+        # later queue call without asking again.
+        class LiveAsker:
+            def __init__(self):
+                self.calls = 0
+                self.closed = False
+
+            def ask(self, query):
+                self.calls += 1
+                return USAGE_TEXT
+
+            def close(self):
+                self.closed = True
+
+        live = LiveAsker()
+        wrapper = lambda query: live.ask(query)  # noqa: E731
+        gam.run_query_queue([{"query": "w1"}], [("vm", wrapper)])
+        self.assertTrue(live.closed)
+        self.assertEqual(live.calls, 1)
+        gam.run_query_queue([{"query": "w2"}], [("vm", wrapper)])
+        self.assertEqual(live.calls, 1)
 
         # A notice inside child answers is never merged, and a past
         # or non-numeric child cooldown never relaunches at once.

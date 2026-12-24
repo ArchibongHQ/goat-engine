@@ -43,24 +43,38 @@ def _rows(doc, key):
     return [v for v in value if isinstance(v, dict)]
 
 
+_NON_CODE_FIELDS = {
+    "category", "display_name", "reason", "status", "eventid",
+    "event_id", "market", "outcome", "specifier", "bound_market",
+    "bound_specifier", "bound_outcome", "name", "note", "text",
+    "reissued_code", "new_code", "verified", "legs", "booked_legs"}
+
+
+def _split_code_value(value):
+    """Codes from one value, comma joined parts split."""
+    if isinstance(value, (list, tuple)):
+        found = []
+        for item in value:
+            found.extend(_split_code_value(item))
+        return found
+    return [part.strip() for part in str(value or "").split(",")
+            if part.strip()]
+
+
 def _declared_codes(value):
     """Code strings from a cancelled-code declaration, precise only.
 
-    Plain strings in a cancelled list, structured rows with a code
-    field, and category-to-code map values count. Nested leg fields
-    are data, never codes. A code-as-key map counts only when the
-    key is code-shaped and its row says cancelled or superseded.
+    Plain and comma joined strings, structured rows with a code or
+    old_code field, category-to-code map values, and code-as-key
+    rows whose value says cancelled in any shape count. Nested leg
+    fields and other named data are never codes.
     """
     found = []
 
     def add(code):
-        if isinstance(code, (list, tuple)):
-            for item in code:
-                add(item)
-            return
-        code = str(code or "").strip()
-        if code and code not in found:
-            found.append(code)
+        for part in _split_code_value(code):
+            if part not in found:
+                found.append(part)
 
     def walk(item, depth=0):
         if depth > 12:
@@ -68,19 +82,31 @@ def _declared_codes(value):
         if isinstance(item, str):
             add(item)
         elif isinstance(item, dict):
-            if item.get("code"):
-                add(item.get("code"))
+            if item.get("code") or item.get("old_code"):
+                add(item.get("code") or item.get("old_code"))
                 return
             for key, nested in item.items():
-                if isinstance(nested, str):
-                    add(nested)
-                elif isinstance(nested, dict) and re.fullmatch(
-                        r"[A-Za-z0-9]{5,10}", str(key)) and str(
-                        nested.get("status") or "").lower() in (
-                        "cancelled", "canceled", "superseded"):
-                    add(key)
+                key_text = str(key)
+                if re.fullmatch(r"[A-Za-z0-9]{5,10}", key_text) and (
+                        nested is True
+                        or (isinstance(nested, str) and nested.strip(
+                        ).lower() in ("cancelled", "canceled",
+                                      "superseded"))
+                        or (isinstance(nested, dict) and (
+                            nested.get("cancelled")
+                            or str(nested.get("status") or ""
+                                   ).strip().lower() in (
+                                       "cancelled", "canceled",
+                                       "superseded")))):
+                    add(key_text)
+                elif isinstance(nested, str):
+                    if key_text.lower() not in _NON_CODE_FIELDS and all(
+                            re.fullmatch(r"[A-Za-z0-9]{5,10}", part)
+                            for part in _split_code_value(nested)):
+                        add(nested)
                 elif isinstance(nested, (dict, list, tuple)):
-                    walk(nested, depth + 1)
+                    if key_text.lower() not in _NON_CODE_FIELDS:
+                        walk(nested, depth + 1)
         elif isinstance(item, (list, tuple)):
             for nested in item:
                 walk(nested, depth + 1)
@@ -92,28 +118,100 @@ def _declared_codes(value):
 def _cancelled_declared(delivery, codes, booking):
     """Every cancelled code declared anywhere in the artefacts."""
     found = []
-    for doc in (delivery, codes):
+
+    def add_all(codes_found):
+        for code in codes_found:
+            if code not in found:
+                found.append(code)
+
+    for doc in (delivery, codes, booking):
+        if not isinstance(doc, dict):
+            continue
         for key in ("cancelled_codes", "superseded_codes"):
-            for code in _declared_codes((doc or {}).get(key)):
-                if code not in found:
-                    found.append(code)
+            add_all(_declared_codes(doc.get(key)))
+        supersedes = doc.get("supersedes")
+        if isinstance(supersedes, str):
+            add_all(re.findall(r"\b[A-Z0-9]{6}\b", supersedes))
+        elif supersedes is not None:
+            add_all(_declared_codes(supersedes))
     for doc in (codes, booking):
-        slips = (doc or {}).get("slips") or []
+        if not isinstance(doc, dict):
+            continue
+        slips = doc.get("slips") or []
         if isinstance(slips, dict):
             slips = [v for v in slips.values() if isinstance(v, dict)]
         for entry in slips:
             if not isinstance(entry, dict):
                 continue
-            for key in ("cancelled_codes", "superseded"):
-                for code in _declared_codes(entry.get(key)):
-                    if code not in found:
-                        found.append(code)
+            for key in ("cancelled_codes", "superseded",
+                        "superseded_entry", "superseded_entries"):
+                add_all(_declared_codes(entry.get(key)))
             if entry.get("cancelled") or str(
-                    entry.get("status") or "").lower() in (
+                    entry.get("status") or "").strip().lower() in (
                     "cancelled", "canceled", "superseded"):
-                code = str(entry.get("code") or "").strip()
-                if code and code not in found:
-                    found.append(code)
+                add_all(_split_code_value(entry.get("code")))
+    return found
+
+
+def _cancelled_legs(delivery, codes, booking):
+    """Leg sets declared with cancelled codes, by folded code."""
+    legs_by_code = {}
+
+    def scan(value, depth=0):
+        if depth > 12:
+            return
+        if isinstance(value, dict):
+            code = value.get("code") or value.get("old_code")
+            legs = value.get("legs") or value.get("booked_legs")
+            if code and isinstance(legs, list) and legs:
+                for part in _split_code_value(code):
+                    legs_by_code.setdefault(part.upper(), legs)
+            for key, nested in value.items():
+                if str(key).lower() not in ("legs", "booked_legs"):
+                    scan(nested, depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for nested in value:
+                scan(nested, depth + 1)
+
+    for doc in (delivery, codes, booking):
+        scan(doc)
+    return legs_by_code
+
+
+def _current_codes(codes, delivery, entries):
+    """Every code presented as current, folded, comma parts split."""
+    found = set()
+
+    def add(value):
+        for part in _split_code_value(value):
+            found.add(part.upper())
+
+    for _name, entry in entries:
+        add(entry.get("code"))
+    if isinstance(codes, dict):
+        codes_map = codes.get("codes")
+        if isinstance(codes_map, dict):
+            for value in codes_map.values():
+                if isinstance(value, dict):
+                    if str(value.get("status") or "").strip(
+                    ).lower() not in ("cancelled", "canceled",
+                                      "superseded"):
+                        add(value.get("code"))
+                else:
+                    add(value)
+        slips = codes.get("slips") or []
+        if isinstance(slips, dict):
+            slips = [v for v in slips.values() if isinstance(v, dict)]
+        for entry in slips:
+            if isinstance(entry, dict) and not entry.get(
+                    "cancelled") and str(
+                    entry.get("status") or "").strip().lower() not in (
+                    "cancelled", "canceled", "superseded"):
+                add(entry.get("code"))
+    if isinstance(delivery, dict):
+        for receipt in delivery.get("receipts") or []:
+            if isinstance(receipt, dict):
+                add(receipt.get("code"))
     return found
 
 
@@ -253,6 +351,21 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
 
     def ok(stage_name):
         matrix.setdefault(stage_name, "PASS")
+
+    for artefact_name, artefact in (
+            ("booking", booking), ("codes", codes),
+            ("delivery", delivery)):
+        if artefact is not None and not isinstance(artefact, dict):
+            fail("artefacts",
+                 "%s artefact is a %s, not an object; its codes "
+                 "cannot be proven" % (artefact_name,
+                                       type(artefact).__name__))
+    if not isinstance(booking, dict):
+        booking = {}
+    if not isinstance(codes, dict):
+        codes = {}
+    if not isinstance(delivery, dict):
+        delivery = {}
 
     required = {
         "acquisition": verdicts, "arbiter": arbiter, "slips": slips,
@@ -431,12 +544,13 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         if not code:
             continue
         coded_categories.add(category)
-        if code in code_owners and {code_owners[code], category} != {
-                "single_pick", "singles_basket"}:
-            fail("booking_reload",
-                 "duplicate code %s spans %s and %s"
-                 % (code, code_owners[code], category))
-        code_owners.setdefault(code, category)
+        for part in _split_code_value(code):
+            if part in code_owners and {code_owners[part], category} != {
+                    "single_pick", "singles_basket"}:
+                fail("booking_reload",
+                     "duplicate code %s spans %s and %s"
+                     % (part, code_owners[part], category))
+            code_owners.setdefault(part, category)
         if not legs:
             fail("booking_reload", "%s has a code but no booked legs" % category)
         if entry.get("verified") is not True:
@@ -550,7 +664,7 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
     # A pre-delivery board carrying a cancelled code as current is
     # already wrong; delivery receipts are checked again below.
     cancelled = _cancelled_declared(delivery, codes, booking)
-    owners_upper = {str(code).upper() for code in code_owners}
+    owners_upper = _current_codes(codes, delivery, entries)
     for code in sorted(set(cancelled)):
         if code.upper() in owners_upper:
             fail("delivery",
@@ -560,39 +674,66 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             fail("delivery",
                  "cancelled code %s is not labelled do not use "
                  "in the report" % code)
-    # A declared reissue must prove itself against the booking: new
-    # code, cancelled source, reload verified, identical leg set.
-    reissued_rows = (codes or {}).get("reissued_codes") or []
+    # A declared reissue must prove itself against the booking and
+    # the cancelled source: new code, cancelled source with its leg
+    # set, reload verified, one identical counted leg identity set
+    # across cancelled, reissue row and booked legs, same category.
+    reissued_rows = codes.get("reissued_codes") or []
     if isinstance(reissued_rows, dict):
         reissued_rows = [dict(v, category=k) if isinstance(v, dict)
                          else {"category": k, "code": v}
                          for k, v in reissued_rows.items()]
+    elif isinstance(reissued_rows, str):
+        reissued_rows = [reissued_rows]
     booking_by_code = {}
-    for _name, entry in entries:
-        entry_code = str(entry.get("code") or "").strip()
-        if entry_code:
-            booking_by_code[entry_code.upper()] = entry
+    for entry_name, entry in entries:
+        for part in _split_code_value(entry.get("code")):
+            booking_by_code[part.upper()] = (entry_name, entry)
     cancelled_upper = {code.upper() for code in cancelled}
+    cancelled_legs = _cancelled_legs(delivery, codes, booking)
+
+    def leg_key(legs):
+        rows = [leg for leg in legs or [] if isinstance(leg, dict)]
+        if not rows or len(rows) != len(legs or []):
+            return None
+        return Counter((_leg_identity(leg)[0],)
+                       + _canonical_identity(leg) for leg in rows)
+
     for row in reissued_rows:
         if not isinstance(row, dict):
+            fail("delivery",
+                 "reissued code declaration %r is malformed; a "
+                 "reissue needs code, source, verified flag and "
+                 "identical legs" % (row,))
             continue
         new_code = str(row.get("code") or "").strip()
         source = str(row.get("reissued_from")
                      or row.get("reissue_of") or "").strip()
-        booked = booking_by_code.get(new_code.upper()) or {}
-        declared_legs = row.get("legs") or row.get("booked_legs") or []
-        booked_legs = booked.get("booked_legs") or []
-        identical = bool(declared_legs) and Counter(
-            (_leg_identity(leg)[0],) + _canonical_identity(leg)
-            for leg in declared_legs if isinstance(leg, dict)) == Counter(
-            (_leg_identity(leg)[0],) + _canonical_identity(leg)
-            for leg in booked_legs if isinstance(leg, dict))
+        booked_name, booked = booking_by_code.get(
+            new_code.upper(), (None, {}))
+        declared_key = leg_key(row.get("legs")
+                               or row.get("booked_legs"))
+        booked_key = leg_key(booked.get("booked_legs"))
+        source_key = leg_key(cancelled_legs.get(source.upper()))
+        def folded_category(value, row_):
+            folded = _category(str(value or ""), row_).lower()
+            folded = re.sub(r"[\s-]+", "_", folded)
+            return {"3_odds": "three_odds"}.get(folded, folded)
+
+        row_category = folded_category(
+            row.get("category") or row.get("display_name"), row)
+        booked_category = folded_category(booked_name, booked)
         if (not new_code or not source
                 or new_code.upper() == source.upper()
                 or source.upper() not in cancelled_upper
                 or row.get("verified") is not True
                 or booked.get("verified") is not True
-                or not identical):
+                or declared_key is None
+                or declared_key != booked_key
+                or source_key is None
+                or source_key != declared_key
+                or (row.get("category") or row.get("display_name"))
+                and row_category != booked_category):
             fail("delivery",
                  "reissued code %s is not proven as a reload-verified "
                  "identical reissue of cancelled code %s"
