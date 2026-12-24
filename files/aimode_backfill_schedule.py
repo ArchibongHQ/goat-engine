@@ -65,7 +65,7 @@ EXIT_USAGE_LIMIT = 76       # usage limit; close agent, wait or switch route
 USAGE_LIMIT_MARKERS = ("usage limit", "unlock more ai mode access",
                        "ai mode access limit", "ai mode limit",
                        "rate limit exceeded", "quota exceeded",
-                       "too many requests")
+                       "too many requests", "rate limited")
 BLOCKED_MARKERS = ("unusual traffic", "detected unusual",
                    "i'm not a robot", "i’m not a robot",
                    "are you a robot", "verify you are human",
@@ -654,27 +654,31 @@ def _normalise_notice_text(value):
     return " ".join(text.split())
 
 
-def is_usage_limit_answer(value):
+def is_usage_limit_answer(value, _depth=0):
     """True when AI Mode refused for usage limit, not with data.
 
     The 24 Dec 2026 answer was "Unlock more AI Mode access. Your
     usage limit resets at 14:04 WAT." That text must never be parsed
-    or consumed as fixture data. Wording variants, nested error
-    rows and a 429 code count too. A genuine answer that merely
-    mentions a usage limit is discarded with its route: fail closed,
-    named here so nobody mistakes it for proof the route was limited.
+    or consumed as fixture data. Wording variants, nested rows, any
+    text-bearing field and a 429 code in any shape count too. A
+    genuine answer that merely mentions a usage limit is discarded
+    with its route: fail closed, named here so nobody mistakes it
+    for proof the route was limited.
     """
+    if _depth > 6:
+        return False
     if isinstance(value, dict):
         status = _normalise_notice_text(value.get("status"))
         if status in ("usage limit", "rate limited", "rate limit"):
             return True
-        if value.get("code") == 429 or value.get("status_code") == 429:
-            return True
-        for key in ("answer", "error", "message"):
-            nested = value.get(key)
-            if nested is not None and is_usage_limit_answer(nested):
+        for key in ("code", "status_code", "error_code"):
+            if str(value.get(key) or "").strip() == "429":
                 return True
-        return False
+        return any(is_usage_limit_answer(nested, _depth + 1)
+                   for nested in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(is_usage_limit_answer(item, _depth + 1)
+                   for item in value)
     text = _normalise_notice_text(value)
     return any(marker in text for marker in USAGE_LIMIT_MARKERS)
 
@@ -682,10 +686,10 @@ def is_usage_limit_answer(value):
 def usage_limit_reset_epoch(value, now_epoch):
     """Reset epoch stated by a usage-limit answer, or None.
 
-    Reads "resets at HH:MM WAT" with optional am or pm and seconds
-    (West Africa Time is UTC+1), the same clock time in UTC or GMT,
-    "resets tomorrow at ...", and compound "resets in 1 hour 30
-    minutes". A stated clock time already past today means its next
+    Reads clock times with optional am or pm, seconds, tomorrow and
+    a stated date, plus compound and compact durations such as
+    "1 hour 30 minutes", "1h30m" and "2 days". West Africa Time is
+    UTC+1. A stated clock time already past today means its next
     occurrence, so a route is never retried before its reset. Zero
     or unparseable durations return None and the caller applies the
     standard route cooldown instead of retrying at once.
@@ -700,43 +704,69 @@ def usage_limit_reset_epoch(value, now_epoch):
                     stated = None
             if isinstance(stated, (int, float)) and stated > now_epoch:
                 return float(stated)
-        for key in ("answer", "error", "message"):
-            nested = value.get(key)
-            if nested is not None:
-                found = usage_limit_reset_epoch(nested, now_epoch)
-                if found is not None:
-                    return found
+        for nested in value.values():
+            found = usage_limit_reset_epoch(nested, now_epoch)
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, (list, tuple)):
+        for nested in value:
+            found = usage_limit_reset_epoch(nested, now_epoch)
+            if found is not None:
+                return found
         return None
     text = _normalise_notice_text(value)
     match = re.search(r"resets? in (.+?)(?:\.|$)", text)
     if match:
         total = 0.0
         for amount, unit in re.findall(
-                r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?|"
-                r"seconds?|secs?)", match.group(1)):
-            scale = 3600 if unit.startswith(("hour", "hr")) else \
-                60 if unit.startswith(("minute", "min")) else 1
+                r"(\d+(?:\.\d+)?)\s*(days?|hours?|hrs?|h|minutes?|"
+                r"mins?|m|seconds?|secs?|s)(?![a-z])", match.group(1)):
+            scale = 86400 if unit.startswith("day") else \
+                3600 if unit.startswith(("hour", "hr")) or unit == "h" \
+                else 60 if unit.startswith(("minute", "min")) \
+                or unit == "m" else 1
             total += float(amount) * scale
         return now_epoch + total if total > 0 else None
     match = re.search(
-        r"resets? (tomorrow )?at (\d{1,2}):(\d{2})"
+        r"resets? (?:on )?(?:(\d{1,2}) "
+        r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+        r"(?: (\d{4}))? )?"
+        r"(tomorrow )?(?:at )?(\d{1,2}):(\d{2})"
         r"(?::(\d{2}))?\s*(am|pm)?\s*(wat|utc|gmt)?", text)
     if not match:
         return None
-    hour, minute = int(match.group(2)), int(match.group(3))
-    second = int(match.group(4) or 0)
-    meridiem = match.group(5)
+    hour, minute = int(match.group(5)), int(match.group(6))
+    second = int(match.group(7) or 0)
+    meridiem = match.group(8)
     if meridiem:
         if not 1 <= hour <= 12:
             return None
         hour = hour % 12 + (12 if meridiem == "pm" else 0)
     if hour > 23 or minute > 59 or second > 59:
         return None
-    offset = 3600 if (match.group(6) or "wat") == "wat" else 0
+    offset = 3600 if (match.group(9) or "wat") == "wat" else 0
     now_dt = datetime.fromtimestamp(now_epoch, tz=timezone.utc)
-    reset = now_dt.replace(hour=hour, minute=minute, second=second,
-                           microsecond=0).timestamp() - offset
+    reset_dt = now_dt.replace(hour=hour, minute=minute, second=second,
+                              microsecond=0)
     if match.group(1):
+        month = ("jan feb mar apr may jun jul aug sep oct nov dec"
+                 .split().index(match.group(2)) + 1)
+        try:
+            reset_dt = reset_dt.replace(
+                month=month, day=int(match.group(1)),
+                year=int(match.group(3)) if match.group(3)
+                else reset_dt.year)
+        except ValueError:
+            return None
+        if not match.group(3) and \
+                reset_dt.timestamp() - offset <= now_epoch:
+            try:
+                reset_dt = reset_dt.replace(year=reset_dt.year + 1)
+            except ValueError:
+                return None
+    reset = reset_dt.timestamp() - offset
+    if match.group(4):
         reset += 86400
     while reset <= now_epoch:
         reset += 86400
@@ -1146,7 +1176,8 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                 launch_failures[shard["route"]] = 0
             handles.append((shard, record, handle))
         try:
-            for shard, record, handle in handles:
+            for handle_index, (shard, record, handle) in \
+                    enumerate(handles):
                 if handle is None:
                     continue
                 try:
@@ -1372,6 +1403,27 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                     record["status"] = "crash"
                     record["error"] = record.get("error") or (
                         "child complete with unexplained pending tasks")
+                if status in ("usage_limit", "captcha"):
+                    # Sibling shards still asking on the same blocked
+                    # egress stop now. Their unanswered work stays
+                    # pending for a different agent or the reset.
+                    _egress = route.egress_name if route else \
+                        shard["route"].split(":", 1)[0]
+                    for _sib_shard, _sib_record, _sib_handle in \
+                            handles[handle_index + 1:]:
+                        if _sib_handle is None:
+                            continue
+                        _sib_route = route_by_name.get(_sib_shard["route"])
+                        _sib_egress = (_sib_route.egress_name
+                                       if _sib_route else
+                                       _sib_shard["route"].split(
+                                           ":", 1)[0])
+                        if _sib_egress == _egress:
+                            try:
+                                _sib_handle.terminate()
+                                _sib_record["terminated_sibling"] = True
+                            except Exception:
+                                pass
                 if status == "usage_limit":
                     cooldown_until = _sane_cooldown(
                         result.get("cooldown_until"), clock())

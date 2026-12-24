@@ -353,7 +353,45 @@ def same_page_batches(entries, workers=None):
     return [batch for batch in batches if batch]
 
 
-_DEAD_ASK_OWNERS = set()
+_DEAD_ASK_REFS = []
+
+
+def _ask_owners(ask):
+    """Objects that own the browser behind an ask callable.
+
+    A bound method owner, a close method on the callable itself,
+    and closure-captured objects with a close method all count, so
+    wrapping a live asker in a lambda cannot hide it from closing.
+    """
+    owners = []
+    owner = getattr(ask, "__self__", None)
+    if owner is not None:
+        owners.append(owner)
+    if callable(getattr(ask, "close", None)):
+        owners.append(ask)
+    for cell in getattr(ask, "__closure__", None) or ():
+        try:
+            captured = cell.cell_contents
+        except ValueError:
+            continue
+        if captured is None:
+            continue
+        if callable(getattr(captured, "close", None)):
+            owners.append(captured)
+        captured_owner = getattr(captured, "__self__", None)
+        if captured_owner is not None:
+            owners.append(captured_owner)
+    # functools.partial wrappers carry the wrapped callable.
+    wrapped = getattr(ask, "func", None)
+    if wrapped is not None and wrapped is not ask:
+        owners.extend(_ask_owners(wrapped))
+    for arg in getattr(ask, "args", None) or ():
+        if callable(getattr(arg, "close", None)):
+            owners.append(arg)
+        arg_owner = getattr(arg, "__self__", None)
+        if arg_owner is not None:
+            owners.append(arg_owner)
+    return owners
 
 
 class _RouteBlocked(Exception):
@@ -361,16 +399,21 @@ class _RouteBlocked(Exception):
 
 
 def _close_dead_owner(ask):
-    owner = getattr(ask, "__self__", None)
-    if owner is not None:
+    owners = _ask_owners(ask)
+    for owner in owners:
         schedule.close_asker(owner)
-        _DEAD_ASK_OWNERS.add(id(owner))
-    return owner
+        if not any(owner is dead for dead in _DEAD_ASK_REFS):
+            _DEAD_ASK_REFS.append(owner)
+    if not any(ask is dead for dead in _DEAD_ASK_REFS):
+        _DEAD_ASK_REFS.append(ask)
+    return owners[0] if owners else None
 
 
 def _owner_dead(ask):
-    owner = getattr(ask, "__self__", None)
-    return owner is not None and id(owner) in _DEAD_ASK_OWNERS
+    if any(ask is dead for dead in _DEAD_ASK_REFS):
+        return True
+    return any(owner is dead for owner in _ask_owners(ask)
+               for dead in _DEAD_ASK_REFS)
 
 
 def _guarded_route_ask(route_ask, state):
@@ -452,6 +495,10 @@ def run_query_queue(entries, ask_routes, workers=None):
     queried = [0]
 
     def ask(route_name, task):
+        if _owner_dead(ask_by_route[route_name]):
+            return {"status": "usage_limit",
+                    "error": "usage_limit on route %s: asker closed "
+                             "after an earlier block" % route_name}
         queried[0] += 1
         try:
             text = ask_by_route[route_name](task.query)
@@ -459,11 +506,13 @@ def run_query_queue(entries, ask_routes, workers=None):
             return {"status": "error",
                     "error": "%s: %s" % (type(exc).__name__, exc)}
         if text is not None and schedule.is_usage_limit_answer(text):
+            _close_dead_owner(ask_by_route[route_name])
             return {"status": "usage_limit",
                     "error": "usage limit on route %s" % route_name,
                     "cooldown_until": schedule.usage_limit_reset_epoch(
                         text, schedule.time.time())}
         if text is not None and schedule.is_blocked_answer(text):
+            _close_dead_owner(ask_by_route[route_name])
             return {"status": "captcha", "error": "route blocked"}
         if isinstance(text, str) and text.strip():
             return {"status": "answered", "answer": text,
