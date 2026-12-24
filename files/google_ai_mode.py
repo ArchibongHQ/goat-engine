@@ -60,6 +60,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from xg_provenance import BACKFILL_XG_LABEL
+
 HERE = Path(__file__).resolve().parent
 ORACLE_TOOLS = HERE / "oracle_imported" / "tools"
 
@@ -582,7 +584,81 @@ def residual_xg_teams(teams, structured_table) -> list:
     return [t for t in teams if funnel.find_record(table, t) is None]
 
 
-def validated_xg_record(record, expected_team, kickoff=None):
+def _xg_validation_context(event, side):
+    """Fixture facts the strict validator needs, from supplied data.
+
+    Competition is the team league scope when the fixture record
+    names it. The day fixture league is not forced, because a cup
+    fixture correctly uses league-season expected goals. Season,
+    aliases, supplied value and gismo or enrichment goals reference
+    travel when present. Missing facts stay missing and the record
+    must still name team, competition, season, source and as-of.
+    """
+    event = event if isinstance(event, dict) else {}
+    aliases = []
+    for key in (side + "_aliases", side + "_team_aliases",
+                "team_aliases", "aliases"):
+        value = event.get(key)
+        if isinstance(value, dict):
+            value = value.get(side) or value.get(event.get(side))
+        if isinstance(value, (list, tuple)):
+            aliases.extend(str(v) for v in value if v)
+        elif value:
+            aliases.append(str(value))
+    existing = None
+    current = (event.get("xg") or {}).get(side) or {}
+    if isinstance(current, dict) and current.get("xgf") is not None:
+        existing = current
+    if existing is None:
+        fotmob = ((event.get("external") or {}).get("fotmob") or {})
+        row = fotmob.get("xg_" + side) or {}
+        if isinstance(row, dict) and row.get("xg") is not None:
+            existing = row
+    if existing is None:
+        fd_xg = ((event.get("football_data") or {}).get("xg") or {})
+        if fd_xg.get(side + "_season_xg_for") is not None:
+            existing = {"xgf": fd_xg.get(side + "_season_xg_for"),
+                        "xga": fd_xg.get(
+                            side + "_season_xg_against")}
+    reference = {}
+    recent = ((event.get("stats") or {}).get("recentGoals") or {})
+    row = recent.get(side) or {}
+    if isinstance(row, dict):
+        if row.get("scored_avg") is not None:
+            reference["goals_for"] = row.get("scored_avg")
+        if row.get("conceded_avg") is not None:
+            reference["goals_against"] = row.get("conceded_avg")
+    enrichment = ((event.get("enrichment") or {}).get(
+        "enrichment") or event.get("enrichment") or {})
+    if isinstance(enrichment, dict):
+        for section, key, ref_key in (
+                ("attacking", "goals_scored_per_match", "goals_for"),
+                ("defensive", "goals_conceded_per_match",
+                 "goals_against")):
+            if ref_key in reference:
+                continue
+            block = ((enrichment.get(section) or {}).get(side) or {})
+            value = block.get(key) if isinstance(block, dict) else None
+            if isinstance(value, dict):
+                value = value.get("value")
+            if value is not None:
+                reference[ref_key] = value
+    return {
+        "competition": (event.get("xg_competition") or
+                        event.get("league_scope") or
+                        event.get(side + "_league") or
+                        event.get("team_league")),
+        "season": event.get("season") or event.get("xg_season"),
+        "existing": existing,
+        "reference": reference or None,
+        "aliases": tuple(dict.fromkeys(aliases)),
+    }
+
+
+def validated_xg_record(record, expected_team, kickoff=None,
+                        competition=None, season=None,
+                        existing=None, reference=None,
+                        aliases=()):
     """Lane H validation at the plumbing boundary.
 
     Returns (payload, reasons). Payload is the clean downstream
@@ -620,21 +696,30 @@ def validated_xg_record(record, expected_team, kickoff=None):
                     for u in urls):
         reasons.append("generic_source_url_no_team_page")
     candidate = {
-        "team": rec.get("team") or expected_team,
+        "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
         "season": rec.get("season"),
         "matches": rec.get("matches", rec.get("n")),
         "xgf": rec.get("xgf", rec.get("xgf_per_match")),
         "xga": rec.get("xga", rec.get("xga_per_match")),
         "source_urls": urls,
-        "as_of": rec.get("as_of") or rec.get("fetched_at") or
-        envelope.get("fetched_at") or envelope.get("as_of"),
+        # Data as-of stays separate from fetched-at. Answered or
+        # fetched date never substitutes for the data date.
+        "as_of": rec.get("as_of") or rec.get("data_as_of") or
+        envelope.get("as_of") or envelope.get("data_as_of"),
+        "source_team_match": bool(
+            rec.get("source_team_match") or
+            envelope.get("source_team_match")),
         "metric_kind": rec.get("metric_kind") or rec.get("xg_basis"),
         "basis": rec.get("basis"),
     }
     verdict = val.validate_xg_record(
-        candidate, expected_team=expected_team, kickoff=kickoff)
+        candidate, expected_team=expected_team, kickoff=kickoff,
+        competition=competition, season=season, existing=existing,
+        reference=reference, aliases=aliases)
     reasons.extend(verdict.get("reasons") or [])
+    if verdict.get("status") == "not_needed_existing" and not reasons:
+        return None, ["not_needed_existing"]
     if reasons or verdict.get("status") != "accepted":
         return None, sorted(set(str(r) for r in reasons)) or \
             [str(verdict.get("status"))]
@@ -646,7 +731,9 @@ def validated_xg_record(record, expected_team, kickoff=None):
             "as_of": payload["as_of"],
             # Audit-side only: cache keeps the source page so apply
             # can revalidate; the event shape never carries it.
-            "source_urls": urls}, []
+            "source_urls": urls,
+            "fetched_at": rec.get("fetched_at") or
+            envelope.get("fetched_at")}, []
 
 
 def merge_xg_tables(structured_table, ai_table) -> dict:
@@ -743,7 +830,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["parsed"] += 1
             if payload:
                 table[key] = dict(payload, src=SOURCE_XG,
-                                  fetched_at=payload.get("as_of"))
+                                  fetched_at=payload.get("fetched_at") or utc_now_iso())
                 stats["matched"] += 1
             else:
                 table[key] = dict(rec, status="quarantined",
@@ -797,8 +884,6 @@ def collect_xg(teams, structured_table, cache_path: Path,
             except Exception:
                 parsed_record = None
             if parsed_record:
-                parsed_record["as_of"] = datetime.now(
-                    tz=timezone.utc).date().isoformat()
                 payload, _why = validated_xg_record(
                     parsed_record, team)
                 if payload:
@@ -830,7 +915,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             write_json_atomic(cache_path, table)
             continue
         table[key] = dict(found, src=SOURCE_XG,
-                          fetched_at=found.get("as_of"))
+                          fetched_at=found.get("fetched_at") or utc_now_iso())
         stats["parsed"] += 1
         stats["matched"] += 1
         write_json_atomic(cache_path, table)
@@ -1435,11 +1520,11 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
     """
     core = oracle_tool("fetch_injuries_aimode")
     shaped = sidecar_shape(events, date)
-    fixtures = core.select_fixtures(shaped, date)
+    fixtures, _excluded = eligible_fixtures(shaped)
     fixture = next((f for f in fixtures
                     if f["eventId"] == str(event_id)), None)
     if fixture is None:
-        raise ValueError("event %s is not in the Oracle shared "
+        raise ValueError("event %s is not in the acquired eligible "
                          "selection for %s" % (event_id, date))
     if not isinstance(answer_text, str) or not answer_text.strip():
         raise ValueError("cloud answer text is empty")
@@ -1572,7 +1657,7 @@ def ingest_cloud_referee_batch(events, date: str, run_dir,
     if not records:
         raise ValueError("cloud referee batch carries no fixtures")
     shaped = sidecar_shape(events, date)
-    fixtures = core.select_fixtures(shaped, date)
+    fixtures, _excluded = eligible_fixtures(shaped)
 
     def key(home, away):
         return (re.sub(r"[^a-z0-9]+", "", (home or "").lower()),
@@ -1894,10 +1979,7 @@ def build_cloud_query_pack(events, date: str, run_dir,
         gap_fixtures, date,
         {eid: gap["severity"] for eid, gap in stats_gaps.items()},
         now=now)
-    eligible_stats = {f["eventId"] for f in stats_tool.select_fixtures(
-        gap_fixtures, date, now=None)}
-    gap_fixtures = [f for f in gap_fixtures
-                    if f["eventId"] in eligible_stats]
+    gap_fixtures, excluded_stats = eligible_fixtures(gap_fixtures)
     stats_entries = []
     rank = 0
     for fixture in gap_fixtures:
@@ -1926,10 +2008,8 @@ def build_cloud_query_pack(events, date: str, run_dir,
         shared_fixtures, date,
         {eid: gap["severity"] for eid, gap in shared_gaps.items()},
         now=now)
-    eligible_shared = {f["eventId"] for f in core.select_fixtures(
-        shared_fixtures, date)}
-    shared_fixtures = [f for f in shared_fixtures
-                       if f["eventId"] in eligible_shared]
+    shared_fixtures, excluded_shared = eligible_fixtures(
+        shared_fixtures)
     shared_entries = []
     for rank, fixture in enumerate(shared_fixtures, 1):
         gap = shared_gaps[fixture["eventId"]]
@@ -1944,9 +2024,10 @@ def build_cloud_query_pack(events, date: str, run_dir,
 
     # Every team on every fixture, deduplicated, priority from the
     # earliest and richest fixture that team appears in.
+    eligible_shaped, excluded_xg = eligible_fixtures(shaped)
     team_fixture = {}
     team_key = {}
-    for fixture in sort_by_priority(shaped, date, now=now):
+    for fixture in sort_by_priority(eligible_shaped, date, now=now):
         for side in ("home", "away"):
             team = fixture[side]
             if team and team not in team_fixture:
@@ -2012,6 +2093,9 @@ def build_cloud_query_pack(events, date: str, run_dir,
                         "work stays resumable",
         },
         "tiers": tiers,
+        "excluded_fixtures": list({
+            row["eventId"]: row for row in
+            excluded_stats + excluded_shared + excluded_xg}.values()),
     }
 
 
@@ -2034,7 +2118,6 @@ def apply_backfill_to_events(events, date: str, run_dir,
     rows = stats_result["events"]
     root = cache_root(run_dir)
     ai_xg = load_json(root / "xg" / "ai_mode_xg.json", {})
-    merged_xg = merge_xg_tables(structured_xg or {}, ai_xg)
     funnel = oracle_tool("xg_funnel")
     referee_detail = load_json(
         root / "aimode" / ("referee_%s.json" % date), {})
@@ -2054,30 +2137,39 @@ def apply_backfill_to_events(events, date: str, run_dir,
         fields = row.setdefault("backfill_fields", [])
         current_xg = row.get("xg") if isinstance(row.get("xg"), dict) else {}
         filled_xg = dict(current_xg)
+        backfill_xg_filled = False
         for side in ("home", "away"):
             if isinstance(filled_xg.get(side), dict) and (
                     filled_xg[side].get("xgf") is not None):
                 continue
             team = row.get(side) or row.get(side + "_team") or ""
-            found = funnel.find_record(merged_xg, team)
-            record = found[1] if found else None
-            if record and record.get("src") in (None, "fotmob",
-                                                "footystats",
-                                                "understat", "fbref",
-                                                "gismo") and \
-                    record.get("n") is None and \
-                    not record.get("source_urls"):
-                # Structured table row already supplied upstream.
+            # Supplied structured table wins and may land on the
+            # event, but it is not backfill and never increments
+            # backfill consumed or backfill_fields.
+            supplied = funnel.find_record(structured_xg or {}, team)
+            supplied_record = supplied[1] if supplied else None
+            if isinstance(supplied_record, dict) and \
+                    supplied_record.get("xgf") is not None:
                 filled_xg[side] = normalise_downstream({
-                    "xgf": record.get("xgf"), "xga": record.get("xga"),
-                    "n": record.get("n"),
-                    "div": record.get("div") or
-                    record.get("competition") or ""})
-                consumed["xg_teams"] += 1
-            elif record:
+                    "xgf": supplied_record.get("xgf"),
+                    "xga": supplied_record.get("xga"),
+                    "n": supplied_record.get("n"),
+                    "competition": supplied_record.get(
+                        "competition") or supplied_record.get("div"),
+                    "season": supplied_record.get("season"),
+                    "src": supplied_record.get("src") or
+                    supplied_record.get("source") or "structured"})
+                continue
+            # Cache rows always validate, whatever source label they
+            # claim. A fotmob label in the AI cache is not a trusted
+            # structured loader and bypasses nothing.
+            found = funnel.find_record(ai_xg, team)
+            record = found[1] if found else None
+            if record:
                 payload, why = validated_xg_record(
                     record, team,
-                    kickoff=_kickoff_utc(row, date)[:10])
+                    kickoff=_kickoff_utc(row, date)[:10],
+                    **_xg_validation_context(row, side))
                 if payload:
                     filled_xg[side] = {
                         "xgf": payload["xgf"], "xga": payload["xga"],
@@ -2085,15 +2177,17 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         "competition": payload["competition"],
                         "season": payload["season"],
                         "as_of": payload["as_of"],
-                        "src": "gapfill"}
+                        "src": BACKFILL_XG_LABEL}
                     consumed["xg_teams"] += 1
-                else:
+                    backfill_xg_filled = True
+                elif why != ["not_needed_existing"]:
                     consumed.setdefault("xg_quarantined", []).append(
                         {"eventId": str(row.get("eventId") or ""),
                          "side": side, "team": team,
                          "reasons": why})
         if filled_xg and filled_xg != current_xg:
             row["xg"] = filled_xg
+        if backfill_xg_filled:
             consumed["xg"] += 1
             if "xg" not in fields:
                 fields.append("xg")
@@ -2247,7 +2341,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if isinstance(envelope, dict) and isinstance(
                     envelope.get("record"), dict):
                 rec = dict(envelope["record"])
-                rec.setdefault("as_of", str(
+                rec.setdefault("fetched_at", str(
                     envelope.get("fetched_at") or answered)[:10])
                 xg_candidates.append(rec)
         for fixture in (data.get("fixtures") if isinstance(data.get("fixtures"), list) else []):
@@ -2261,7 +2355,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         rec.get("xgf_per_match") is not None or
                         rec.get("xga") is not None):
                     row = dict(rec)
-                    row.setdefault("as_of", answered)
+                    row.setdefault("fetched_at", answered)
                     if fixture.get("identity_flag"):
                         row.setdefault("identity_flag",
                                        fixture["identity_flag"])
@@ -2287,7 +2381,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 if isinstance(value, (list, tuple)) and len(value) >= 3:
                     xg_candidates.append({
                         "team": team, "xgf": value[0], "xga": value[1],
-                        "n": value[2], "as_of": answered})
+                        "n": value[2], "fetched_at": answered})
                 elif isinstance(value, dict):
                     xg_candidates.append({
                         "team": team,
@@ -2301,7 +2395,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         "source_urls": value.get("source_urls") or
                         value.get("sources"),
                         "source_flag": value.get("flag"),
-                        "as_of": answered})
+                        "fetched_at": answered})
         if isinstance(data.get("profiles"), list):
             for profile in data["profiles"]:
                 if isinstance(profile, dict):
@@ -2338,7 +2432,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         "source_flag": value.get("flag") or
                         value.get("note") if value.get("xg_for")
                         is None else value.get("flag"),
-                        "as_of": answered})
+                        "fetched_at": answered})
             elif "_profile_" in lowered:
                 team = _team_named_in_key(events, key)
                 profile_rows.append(_profile_record(
@@ -2406,7 +2500,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             elif isinstance(team_row, dict) and (
                     team_row.get("xgf") is not None or
                     team_row.get("xgf_per_match") is not None):
-                xg_candidates.append(dict(team_row, as_of=answered))
+                xg_candidates.append(dict(team_row, fetched_at=answered))
         if data.get("rows") and data.get("team"):
             stats_rows.append({"team": data["team"],
                                "rows": data["rows"]})
@@ -2478,7 +2572,8 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         for rec in numeric:
             payload, why = validated_xg_record(
                 rec, event.get(side),
-                kickoff=_kickoff_utc(event, date)[:10])
+                kickoff=_kickoff_utc(event, date)[:10],
+                **_xg_validation_context(event, side))
             if payload:
                 break
         if not payload:
@@ -2502,7 +2597,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                                 "refused_overwrite"))
             continue
         table[key] = dict(payload, src=SOURCE_XG,
-                          fetched_at=payload.get("as_of"))
+                          fetched_at=payload.get("fetched_at") or utc_now_iso())
         accepted_xg[key] = payload
         records.append(dict(base, accepted=1, value=payload["xgf"],
                             provenance={"competition":

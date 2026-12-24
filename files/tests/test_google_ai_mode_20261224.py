@@ -58,8 +58,9 @@ def xg_json_answer(query, xgf=1.42, xga=1.08):
         "team": team, "competition": "Test League 2026/27",
         "season": "2026/27", "matches_sample": 11,
         "xg_for_per_match": xgf, "xg_against_per_match": xga,
-        "xg_basis": "expected_goals",
-        "source_urls": ["https://footystats.org/clubs/test-1"]})
+        "xg_basis": "expected_goals", "as_of": "2026-12-23",
+        "source_urls": ["https://footystats.org/clubs/%s-1"
+                        % team.split()[0].lower()]})
 
 
 def gap_event(eid="sr:match:1", home="Alpha FC", away="Beta FC"):
@@ -330,8 +331,9 @@ class PlumbingTest(unittest.TestCase):
             calls.append((list(teams), max_workers, wait_ms))
             return {"alpha fc": {
                 "team": "Alpha FC", "xgf": 1.4, "xga": 1.1, "n": 11,
-                "competition": "Test League 2026/27",
-                "source_urls": ["https://footystats.org/clubs/a-1"],
+                "competition": "Test League", "season": "2026/27",
+                "as_of": "2026-12-23",
+                "source_urls": ["https://footystats.org/clubs/alpha-1"],
                 "src": "google_ai", "fetched_at": DATE}}
 
         original = xg_tool.fetch_xg_fallback_table
@@ -1078,7 +1080,7 @@ class BackfillPolicyTest(unittest.TestCase):
             self.assertIsNone(filled["injuries"]["away_count"])
             split = tier1_ratings.expected_goals_split(filled, {})
             self.assertEqual(split["kind"], "xg")
-            self.assertEqual(split["source"], "gapfill")
+            self.assertEqual(split["source"], "backfill_xg")
             self.assertEqual(split["total"], 2.8)
 
     def test_stage_census_funnel_and_resumable(self):

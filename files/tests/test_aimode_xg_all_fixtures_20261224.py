@@ -34,7 +34,7 @@ def answer(team="Alpha FC", xgf=1.8, xga=0.9, n=12, **over):
     obj = {"team": team, "competition": "Premier League",
            "season": "2026/27", "matches_sample": n,
            "xg_for_per_match": xgf, "xg_against_per_match": xga,
-           "xg_basis": "expected_goals",
+           "xg_basis": "expected_goals", "as_of": "2026-12-23",
            "source_urls": ["https://footystats.org/clubs/alpha"]}
     obj.update(over)
     return obj
@@ -182,12 +182,12 @@ class ApplyAndConsume(unittest.TestCase):
         split_low = t1.expected_goals_split(low, None)
         split_high = t1.expected_goals_split(high, None)
         self.assertEqual(split_low["kind"], "xg")
-        self.assertEqual(split_low["source"], "gapfill")
+        self.assertEqual(split_low["source"], "backfill_xg")
         self.assertLess(split_low["total"], split_high["total"])
         rate_low = t1.rate_fixture(low, {}, None, None)
         rate_high = t1.rate_fixture(high, {}, None, None)
-        self.assertEqual(rate_low["attack_home_source"], "xg_gapfill")
-        self.assertEqual(rate_low["xg_source"], "gapfill")
+        self.assertEqual(rate_low["attack_home_source"], "backfill_xg")
+        self.assertEqual(rate_low["xg_source"], "backfill_xg")
         self.assertLess(rate_low["lam_total"], rate_high["lam_total"])
         self.assertLess(rate_low["p_model_pct"],
                         rate_high["p_model_pct"])

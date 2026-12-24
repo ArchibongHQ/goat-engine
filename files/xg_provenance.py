@@ -40,6 +40,10 @@ so the numbers cannot drift apart again.
 import os
 
 REAL = "real"
+# Canonical neutral downstream labels, defined once. Legacy
+# gapfill spellings are read aliases only and are never written.
+BACKFILL_XG_LABEL = "backfill_xg"
+BACKFILL_LABEL = "backfill"
 PROXY = "proxy"
 MIRRORED = "mirrored"
 NONE = "none"
@@ -59,7 +63,7 @@ _REAL_SOURCES = {
     "football-data", "football_data", "football-data.co.uk", "gismo",
     # Validated gap-fill measured expected goals (Peter 24 Dec 2026):
     # accepted data is used at full weight, no tag penalty downstream.
-    "gapfill", "backfill",
+    "gapfill", "backfill", BACKFILL_XG_LABEL,
 }
 # Source / kind spellings that mean a shots-derived estimate.
 _PROXY_SOURCES = {"proxy", "proxy_shots", "shots-proxy", "shots_proxy"}
@@ -70,6 +74,7 @@ _KIND_ALIASES = {
     "real": REAL,
     "gapfill": REAL,
     "backfill": REAL,
+    BACKFILL_XG_LABEL: REAL,
     "proxy": PROXY,
     "proxy_shots": PROXY,
     "shots-proxy": PROXY,

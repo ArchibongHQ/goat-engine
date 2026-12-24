@@ -601,7 +601,11 @@ def derive_oracle_xg(event):
         if xgf is not None and xga is not None:
             pair[side] = {
                 "xgf": xgf, "xga": xga,
-                "src": row.get("src") or row.get("source") or "fotmob",
+                "src": ("backfill_xg"
+                        if (row.get("src") or row.get("source"))
+                        in ("gapfill", "backfill", "xg_gapfill")
+                        else row.get("src") or row.get("source")
+                        or "fotmob"),
                 "n": int(sample or 0)}
     if len(pair) == 2:
         return pair, []

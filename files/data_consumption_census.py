@@ -109,7 +109,10 @@ def consumption_census(verdicts, events=None):
                 and (v.get("injuries") or {}).get(side, {}).get(
                     "status") in ("listed", "found", "none_reported")))
             or None,
-            lambda v: "gapfill" if v.get("injuries") else None),
+            lambda v: "backfill"
+            if "injuries" in (v.get("backfill_fields") or [])
+            or (v.get("injuries") or {}).get("source") == "backfill"
+            else None),
         "corners_statistics": _field(
             rows,
             lambda v: _num(v.get("corners_mu"))

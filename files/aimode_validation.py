@@ -265,9 +265,14 @@ def validate_xg_record(record, *, expected_team, competition=None,
     named_team = record.get("team")
     if not same_team(expected_team, named_team, aliases):
         reasons.append("wrong_team")
-    if not _competition_matches(competition, record.get("competition")):
+    if not str(record.get("competition") or "").strip():
+        reasons.append("competition_missing")
+    elif not _competition_matches(competition,
+                                  record.get("competition")):
         reasons.append("competition_mismatch")
-    if season and _season_key(record.get("season")) != _season_key(season):
+    if not str(record.get("season") or "").strip():
+        reasons.append("season_missing")
+    elif season and _season_key(record.get("season")) != _season_key(season):
         reasons.append("season_mismatch")
 
     matches = _integer(record.get("matches", record.get("n")))
@@ -319,8 +324,34 @@ def validate_xg_record(record, *, expected_team, competition=None,
         reasons.append("source_url_missing")
     elif not any(c["ok"] for c in source_checks):
         reasons.append("no_allowlisted_source_url")
+    elif not record.get("source_team_match"):
+        # Source page identity: path must name the team or alias, or
+        # the competition table the record claims. A wrong-team slug
+        # such as fc-masr for Zed FC quarantines without a manual flag.
+        team_tokens = set()
+        for name in [expected_team, named_team] + list(aliases or ()):
+            team_tokens.update(t for t in _tokens(name)
+                               if t not in CLUB_FORM_WORDS)
+        competition_tokens = {t for t in _tokens(
+            record.get("competition"))
+            if t not in {"the", "league", "cup", "division"}}
+        identity_ok = False
+        for check in source_checks:
+            if not check["ok"]:
+                continue
+            path_tokens = set(_tokens(urlparse(check["url"]).path))
+            if team_tokens & path_tokens:
+                identity_ok = True
+            elif competition_tokens and len(
+                    competition_tokens & path_tokens) >= min(
+                        2, len(competition_tokens)):
+                identity_ok = True
+        if not identity_ok:
+            reasons.append("source_identity_mismatch")
 
-    as_of = _parse_day(record.get("as_of") or record.get("fetched_at"))
+    # Data as-of is separate from fetched-at. Fetching stale
+    # season data today never makes it fresh.
+    as_of = _parse_day(record.get("as_of") or record.get("data_as_of"))
     kickoff_day = _parse_day(kickoff)
     if as_of is None:
         reasons.append("as_of_missing")
