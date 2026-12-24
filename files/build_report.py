@@ -23,6 +23,7 @@ import html
 import json
 import math
 import os
+import re
 import sys
 from collections import Counter
 from datetime import datetime, timezone
@@ -170,35 +171,49 @@ def _fixture_coverage_line(coverage):
            coverage.get("no_bet")))
 
 
-def _cancelled_codes(codes_doc):
-    """Cancelled or superseded codes recorded with the booking.
+def _cancelled_entries(codes_doc):
+    """Cancelled rows as (name, code, legs), precise shapes only.
 
-    Current codes are never relabelled here. A code recorded as
-    both current and cancelled stays in this list so the reader
-    sees the conflict and the checklist can fail it.
+    Only a code field, a plain string in a cancelled list, or a
+    category-to-code map value counts. Nested leg fields are data,
+    never codes, so they never print in the do-not-use line.
     """
     found = []
-    def add(name, code):
+
+    def add(name, code, legs=None):
         code = str(code or "").strip()
-        if code and (name, code) not in found:
-            found.append((str(name or "Cancelled slip"), code))
-    def walk(name, value):
+        if code and all(row[1] != code for row in found):
+            found.append((str(name or "Cancelled slip"), code,
+                          legs if isinstance(legs, list) else []))
+
+    def walk(name, value, depth=0):
+        if depth > 8:
+            return
         if isinstance(value, str):
             add(name, value)
         elif isinstance(value, dict):
             if value.get("code"):
                 add(value.get("display_name") or value.get("category")
-                    or name, value.get("code"))
+                    or name, value.get("code"),
+                    value.get("legs") or value.get("booked_legs"))
+                return
             for key, item in value.items():
-                if key != "code":
-                    walk(key, item)
+                if isinstance(item, str):
+                    add(key, item)
+                elif isinstance(item, (dict, list, tuple)):
+                    walk(key, item, depth + 1)
         elif isinstance(value, (list, tuple)):
             for item in value:
-                walk(name, item)
+                walk(name, item, depth + 1)
+
     if isinstance(codes_doc, dict):
         walk("Cancelled slip", codes_doc.get("cancelled_codes"))
         walk("Superseded slip", codes_doc.get("superseded_codes"))
-        for entry in codes_doc.get("slips") or []:
+        slips = codes_doc.get("slips") or []
+        if isinstance(slips, dict):
+            slips = [dict(v or {}, category=k)
+                     for k, v in slips.items() if isinstance(v, dict)]
+        for entry in slips:
             if not isinstance(entry, dict):
                 continue
             name = (entry.get("display_name")
@@ -208,34 +223,81 @@ def _cancelled_codes(codes_doc):
             if entry.get("cancelled") or str(
                     entry.get("status") or "").lower() in (
                         "cancelled", "canceled", "superseded"):
-                add(name, entry.get("code"))
+                add(name, entry.get("code"),
+                    entry.get("legs") or entry.get("booked_legs"))
     return found
 
 
-def _reissued_codes(codes_doc):
-    """Verified reissues named separately from cancelled codes.
+def _cancelled_codes(codes_doc):
+    """Cancelled or superseded (name, code) pairs for the report."""
+    return [(name, code)
+            for name, code, _legs in _cancelled_entries(codes_doc)]
 
-    A reissue is a new reload-verified code for an identical leg
-    set. It never revives the cancelled code it replaces, so the
-    report names both: old code do not use, new code reissue of it.
-    Unverified rows are not named as reissues.
+
+def _leg_set_key(legs):
+    """Counted leg identity set, specifier spelling folded."""
+    from collections import Counter
+    keys = []
+    for leg in legs or []:
+        if not isinstance(leg, dict):
+            return None
+        specifier = leg.get("bound_specifier", leg.get("specifier"))
+        if specifier is not None:
+            specifier = re.sub(
+                r"(\d+)\.(\d*?)0+(?=&|$)",
+                lambda m: m.group(1) + (
+                    "." + m.group(2) if m.group(2) else ""),
+                str(specifier).strip().lower())
+        keys.append((
+            str(leg.get("eventId") or leg.get("event_id") or ""),
+            " ".join(str(leg.get("bound_market")
+                         or leg.get("market") or "").split()).lower(),
+            specifier,
+            str(leg.get("bound_outcome")
+                or leg.get("outcome") or "").strip().lower()))
+    if not keys or any(not row[0] or not row[1] or row[2] is None
+                       or not row[3] for row in keys):
+        return None
+    return Counter(keys)
+
+
+def _reissued_codes(codes_doc):
+    """Proven reissues named separately from cancelled codes.
+
+    Named only when every proof is in the document: the new code
+    differs from the cancelled code, the cancelled code is actually
+    declared cancelled, the row is reload-verified, and both leg
+    sets are present and identical. Anything less is not named as
+    a reissue, so the report never claims proof it does not hold.
     """
     found = []
     if not isinstance(codes_doc, dict):
         return found
+    cancelled = {code: legs for _name, code, legs
+                 in _cancelled_entries(codes_doc)}
     rows = codes_doc.get("reissued_codes") or []
     if isinstance(rows, dict):
-        rows = [dict(v or {}, category=k) for k, v in rows.items()]
+        rows = [dict(v, category=k) if isinstance(v, dict)
+                else {"category": k, "code": v}
+                for k, v in rows.items()]
     for entry in rows:
         if not isinstance(entry, dict) or not entry.get("code"):
             continue
         if entry.get("verified") is not True:
             continue
+        code = str(entry["code"]).strip()
+        source = str(entry.get("reissued_from")
+                     or entry.get("reissue_of") or "").strip()
+        if not source or code == source or source not in cancelled:
+            continue
+        new_key = _leg_set_key(entry.get("legs")
+                               or entry.get("booked_legs"))
+        old_key = _leg_set_key(cancelled[source])
+        if new_key is None or old_key is None or new_key != old_key:
+            continue
         name = (entry.get("display_name") or entry.get("category")
                 or "Reissued slip")
-        found.append((str(name), str(entry["code"]).strip(),
-                      str(entry.get("reissued_from")
-                          or entry.get("reissue_of") or "").strip()))
+        found.append((str(name), code, source))
     return found
 
 
@@ -255,9 +317,8 @@ def _cancelled_codes_line(codes_doc):
     if reissued:
         parts.append(
             "Reissued and reload-verified separately: "
-            + "; ".join(
-                "%s %s (reissue of %s)" % row if row[2]
-                else "%s %s" % row[:2] for row in reissued)
+            + "; ".join("%s %s (reissue of %s)" % row
+                        for row in reissued)
             + ". A reissue is a new code for the identical leg set. "
               "The cancelled code it replaces stays do not use.")
     parts.append(

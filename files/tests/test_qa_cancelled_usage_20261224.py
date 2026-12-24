@@ -1,8 +1,11 @@
 import copy
+import json
+import tempfile
 import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -10,6 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import aimode_backfill_schedule as sched
 import board_acceptance_gate as gate
 import build_report
+import google_ai_mode as gam
 from test_board_acceptance_gate_20261224 import good_board
 
 NOW = datetime(2026, 12, 24, 2, 0, tzinfo=timezone.utc)  # 03:00 WAT
@@ -108,6 +112,32 @@ class CancelledUsageQaTest(unittest.TestCase):
             any("cancelled code CODE00 is booked as a current code" in x
                 for x in result["failures"]), result["failures"])
 
+        # Every stage and every declaration shape the report reads
+        # refuses reuse, not only delivered structured rows.
+        for mutate in (
+                lambda b: b["codes"].update(
+                    superseded_codes={"3 odds": "CODE00"}),
+                lambda b: b["codes"].update(slips=[
+                    {"code": "CODE00", "status": "cancelled"}]),
+                lambda b: b["codes"].update(slips=[
+                    {"category": "3 odds",
+                     "cancelled_codes": ["CODE00"]}]),
+                lambda b: b["codes"].update(cancelled_codes=[
+                    {"CODE00": {"status": "cancelled"}}]),
+                lambda b: b["codes"].update(
+                    cancelled_codes=[{"code": ["CODE00"]}]),
+                lambda b: b["codes"].update(
+                    cancelled_codes=["code00"])):
+            board = good_board()
+            mutate(board)
+            board["report_html"] += " Cancelled code CODE00: do not use."
+            result = gate.assess_final_board(**board)
+            self.assertFalse(result["passed"], result)
+            self.assertTrue(any("cancelled code" in x
+                                and "current code" in x
+                                for x in result["failures"]),
+                            result["failures"])
+
         # Identical reissue: same booked legs, new verified code. The
         # old code stays cancelled and do-not-use, and the new code is
         # named separately as the reissue, never as the old code back
@@ -130,12 +160,43 @@ class CancelledUsageQaTest(unittest.TestCase):
         self.assertIn("3 odds CODE00 (reissue of OLD123)", line)
         self.assertNotIn("OLD123 (reissue", line)
 
+        # The do-not-use line names codes only, never leg fields.
+        self.assertNotIn("eventId", line)
+        self.assertNotIn("bound_market", line)
+        self.assertNotIn("category 3 odds", line)
+
         board["codes"] = codes_doc
         board["report_html"] += " " + line
         result = gate.assess_final_board(
             **dict(board, stage="delivered",
                    delivery=delivery(codes_doc["cancelled_codes"])))
         self.assertTrue(result["passed"], result)
+
+        # Unproven reissues are never named as verified identical:
+        # same code back, different legs, source never cancelled,
+        # unverified row, and a plain map value.
+        for row in (
+                {"category": "3 odds", "code": "OLD123",
+                 "reissued_from": "OLD123", "verified": True,
+                 "legs": legs},
+                {"category": "3 odds", "code": "CODE00",
+                 "reissued_from": "OLD123", "verified": True,
+                 "legs": legs[:1]},
+                {"category": "3 odds", "code": "CODE00",
+                 "reissued_from": "NEVER1", "verified": True,
+                 "legs": legs},
+                {"category": "3 odds", "code": "CODE00",
+                 "reissued_from": "OLD123", "verified": False,
+                 "legs": legs}):
+            doc = {"cancelled_codes": codes_doc["cancelled_codes"],
+                   "reissued_codes": [row]}
+            self.assertNotIn(
+                "Reissued and reload-verified",
+                build_report._cancelled_codes_line(doc), row)
+        doc = {"cancelled_codes": codes_doc["cancelled_codes"],
+               "reissued_codes": {"3 odds": "NEW999"}}
+        self.assertNotIn("NEW999",
+                         build_report._cancelled_codes_line(doc))
 
     def _run_usage(self, routes, wait_until=None):
         tasks = sched.build_queue([gap("e1"), gap("e2"), gap("e3")])
@@ -226,6 +287,156 @@ class CancelledUsageQaTest(unittest.TestCase):
                        if row[0] == "ask" and row[1] == launches[1][2]]
         self.assertFalse(any("e1" in q for q in second_asks))
         self.assertTrue(any("e2" in q for q in second_asks))
+
+        # Detection and reset wording variants.
+        for text in ("Usage-limit reached",
+                     "Your usage\nlimit  resets at 03:02 WAT",
+                     "You have reached your AI Mode limit",
+                     "Too many requests. Quota exceeded"):
+            self.assertTrue(sched.is_usage_limit_answer(text), text)
+        self.assertTrue(sched.is_usage_limit_answer(
+            {"status": "rate-limited"}))
+        self.assertTrue(sched.is_usage_limit_answer({"code": 429}))
+        self.assertTrue(sched.is_usage_limit_answer(
+            {"error": {"status": "usage_limit"}}))
+        # 14:00 WAT is 13:00 UTC. Reset 2:04 PM WAT is four
+        # minutes later, not the next morning.
+        now_1400_wat = datetime(2026, 12, 24, 13, 0,
+                                tzinfo=timezone.utc).timestamp()
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets at 2:04 PM WAT", now_1400_wat),
+            now_1400_wat + 240)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets in 1 hour 30 minutes",
+                now_1400_wat),
+            now_1400_wat + 5400)
+        self.assertEqual(
+            sched.usage_limit_reset_epoch(
+                "usage limit resets at 14:04:59 WAT", now_1400_wat),
+            now_1400_wat + 299)
+        self.assertIsNone(sched.usage_limit_reset_epoch(
+            "usage limit resets in 0 minutes", now_1400_wat))
+
+        # A notice inside child answers is never merged, and a past
+        # or non-numeric child cooldown never relaunches at once.
+        for bad_cooldown in (NOW.timestamp() - 10, "soon"):
+            tasks = sched.build_queue([gap("e1")])
+            routes = [sched.Route("vm:shared", pages=1),
+                      sched.Route("cloud:shared", pages=1)]
+            launches = []
+
+            def launcher(route_name, task_ids, agent_id,
+                         bad=bad_cooldown):
+                launches.append(route_name)
+                if route_name.startswith("vm"):
+                    return FakeProcess({
+                        "status": "complete", "exit_code": 0,
+                        "agent_id": agent_id, "route": route_name,
+                        "closed": True,
+                        "answers": {tasks[0].task_id: USAGE_TEXT},
+                        "pending_task_ids": [],
+                        "cooldown_until": bad})
+                return FakeProcess({
+                    "status": "complete", "exit_code": 0,
+                    "agent_id": agent_id, "route": route_name,
+                    "closed": True,
+                    "answers": {tasks[0].task_id: "real answer"},
+                    "pending_task_ids": []})
+
+            buckets = {}
+            result = sched.supervise_route_agents(
+                tasks, routes, launcher,
+                lambda task, answer: buckets.update(
+                    {task.event_id: {"xg": {"home": answer}}}),
+                lambda task: buckets.get(task.event_id, {}),
+                load1=7.5, clock=FakeClock(), sleep=lambda s: None)
+            self.assertEqual(launches, ["vm:shared", "cloud:shared"])
+            self.assertEqual(buckets["e1"]["xg"]["home"], "real answer")
+            self.assertGreater(routes[0].cooldown_until,
+                               NOW.timestamp())
+
+        # Legacy path: a notice labelled answered is not consumed,
+        # and the closed bound owner is never called again.
+        class BoundAsker:
+            def __init__(self):
+                self.calls = 0
+                self.closed = False
+
+            def ask(self, route_name, task):
+                self.calls += 1
+                return {"status": "answered", "answer": USAGE_TEXT}
+
+            def close(self):
+                self.closed = True
+
+        bound = BoundAsker()
+        tasks = sched.build_queue([gap("e1"), gap("e2")])
+        routes = [sched.Route("vm:shared", pages=1)]
+        clock = FakeClock()
+        census = sched.run_backfill(
+            tasks, routes, bound.ask,
+            lambda task, answer: self.fail("notice merged"),
+            lambda task: {}, clock=clock, sleep=clock.sleep)
+        self.assertTrue(bound.closed)
+        self.assertEqual(bound.calls, 1)
+        self.assertEqual(census["consumed"], 0)
+        self.assertEqual(census["pending"], 2)
+
+        # Queue path: duplicate entries ask once, and a route
+        # blocked in one batch is not asked again in another.
+        asked = []
+
+        def queue_ask(query):
+            asked.append(query)
+            return USAGE_TEXT if query == "q1" else "answer:" + query
+
+        result = gam.run_query_queue(
+            [{"query": "q1"}, {"query": "q1"}, {"query": "q2"}],
+            [("vm", queue_ask)], workers=2)
+        self.assertEqual(asked.count("q1"), 1)
+        self.assertNotIn("q1", result["answers"])
+        self.assertEqual(result["blocked_routes"], ["vm"])
+
+        # Checkpoint: poisoned answered task is re-asked, egress
+        # cooldown survives a route rename, and an orphan child
+        # result recovers its answer without asking again.
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint_path = Path(tmp) / "checkpoint.json"
+            entries = [{"eventId": "e1", "tier": "xg",
+                        "field": "xg.home", "query": "e1 xg",
+                        "kickoff_utc": (NOW + timedelta(
+                            hours=6)).isoformat()},
+                       {"eventId": "e2", "tier": "xg",
+                        "field": "xg.home", "query": "e2 xg",
+                        "kickoff_utc": (NOW + timedelta(
+                            hours=6)).isoformat()}]
+            tasks, _routes = gam.write_route_agent_checkpoint(
+                checkpoint_path, entries,
+                routes=[sched.Route("vm:shared", egress="vm")])
+            tasks[0].status = "answered"
+            tasks[0].answer = USAGE_TEXT
+            route = sched.Route(
+                "vm:shared", egress="vm",
+                cooldown_until=NOW.timestamp() + 3600,
+                usage_limit_count=1)
+            sched.Checkpoint(checkpoint_path).save(tasks, [route])
+            results_dir = Path(tmp) / "agent_results"
+            results_dir.mkdir()
+            (results_dir / "agent-1.json").write_text(json.dumps({
+                "answers_by_task_id": {tasks[1].task_id: "real e2"}}))
+            tasks, routes = gam.write_route_agent_checkpoint(
+                checkpoint_path, entries,
+                routes=[sched.Route("vm:stats", egress="vm")])
+            by_event = {task.event_id: task for task in tasks}
+            self.assertEqual(by_event["e1"].status, "pending")
+            self.assertIsNone(by_event["e1"].answer)
+            self.assertEqual(by_event["e2"].status, "answered")
+            self.assertEqual(by_event["e2"].answer, "real e2")
+            self.assertEqual(routes[0].cooldown_until,
+                             NOW.timestamp() + 3600)
+            self.assertEqual(routes[0].usage_limit_count, 1)
 
 
 if __name__ == "__main__":

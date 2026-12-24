@@ -44,36 +44,76 @@ def _rows(doc, key):
 
 
 def _declared_codes(value):
-    """Code strings from a cancelled-code declaration in any shape.
+    """Code strings from a cancelled-code declaration, precise only.
 
-    Declarations arrive as plain strings, as structured rows with a
-    code field, as a category-to-code map, or nested lists of those.
-    Reading only plain strings let a structured cancelled code pass
-    as current, so every shape build_report accepts is read here.
+    Plain strings in a cancelled list, structured rows with a code
+    field, and category-to-code map values count. Nested leg fields
+    are data, never codes. A code-as-key map counts only when the
+    key is code-shaped and its row says cancelled or superseded.
     """
     found = []
 
     def add(code):
+        if isinstance(code, (list, tuple)):
+            for item in code:
+                add(item)
+            return
         code = str(code or "").strip()
         if code and code not in found:
             found.append(code)
 
     def walk(item, depth=0):
-        if depth > 8:
+        if depth > 12:
             return
         if isinstance(item, str):
             add(item)
         elif isinstance(item, dict):
             if item.get("code"):
                 add(item.get("code"))
+                return
             for key, nested in item.items():
-                if key != "code":
+                if isinstance(nested, str):
+                    add(nested)
+                elif isinstance(nested, dict) and re.fullmatch(
+                        r"[A-Za-z0-9]{5,10}", str(key)) and str(
+                        nested.get("status") or "").lower() in (
+                        "cancelled", "canceled", "superseded"):
+                    add(key)
+                elif isinstance(nested, (dict, list, tuple)):
                     walk(nested, depth + 1)
         elif isinstance(item, (list, tuple)):
             for nested in item:
                 walk(nested, depth + 1)
 
     walk(value)
+    return found
+
+
+def _cancelled_declared(delivery, codes, booking):
+    """Every cancelled code declared anywhere in the artefacts."""
+    found = []
+    for doc in (delivery, codes):
+        for key in ("cancelled_codes", "superseded_codes"):
+            for code in _declared_codes((doc or {}).get(key)):
+                if code not in found:
+                    found.append(code)
+    for doc in (codes, booking):
+        slips = (doc or {}).get("slips") or []
+        if isinstance(slips, dict):
+            slips = [v for v in slips.values() if isinstance(v, dict)]
+        for entry in slips:
+            if not isinstance(entry, dict):
+                continue
+            for key in ("cancelled_codes", "superseded"):
+                for code in _declared_codes(entry.get(key)):
+                    if code not in found:
+                        found.append(code)
+            if entry.get("cancelled") or str(
+                    entry.get("status") or "").lower() in (
+                    "cancelled", "canceled", "superseded"):
+                code = str(entry.get("code") or "").strip()
+                if code and code not in found:
+                    found.append(code)
     return found
 
 
@@ -387,7 +427,7 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             fail("booking_reload", "unknown category %s was booked" % category)
         legs = [x for x in entry.get("booked_legs") or []
                 if isinstance(x, dict)]
-        code = entry.get("code")
+        code = str(entry.get("code") or "").strip()
         if not code:
             continue
         coded_categories.add(category)
@@ -506,6 +546,58 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             if key == "xg" and covered == 0 and "xg_10" in coded_categories:
                 fail("data", "xG slip coded with zero expected-goals coverage")
 
+    # Cancelled codes are do-not-use, never current, at every stage.
+    # A pre-delivery board carrying a cancelled code as current is
+    # already wrong; delivery receipts are checked again below.
+    cancelled = _cancelled_declared(delivery, codes, booking)
+    owners_upper = {str(code).upper() for code in code_owners}
+    for code in sorted(set(cancelled)):
+        if code.upper() in owners_upper:
+            fail("delivery",
+                 "cancelled code %s is booked as a current code; "
+                 "cancelled codes are do not use" % code)
+        if code.lower() not in report_l or "do not use" not in report_l:
+            fail("delivery",
+                 "cancelled code %s is not labelled do not use "
+                 "in the report" % code)
+    # A declared reissue must prove itself against the booking: new
+    # code, cancelled source, reload verified, identical leg set.
+    reissued_rows = (codes or {}).get("reissued_codes") or []
+    if isinstance(reissued_rows, dict):
+        reissued_rows = [dict(v, category=k) if isinstance(v, dict)
+                         else {"category": k, "code": v}
+                         for k, v in reissued_rows.items()]
+    booking_by_code = {}
+    for _name, entry in entries:
+        entry_code = str(entry.get("code") or "").strip()
+        if entry_code:
+            booking_by_code[entry_code.upper()] = entry
+    cancelled_upper = {code.upper() for code in cancelled}
+    for row in reissued_rows:
+        if not isinstance(row, dict):
+            continue
+        new_code = str(row.get("code") or "").strip()
+        source = str(row.get("reissued_from")
+                     or row.get("reissue_of") or "").strip()
+        booked = booking_by_code.get(new_code.upper()) or {}
+        declared_legs = row.get("legs") or row.get("booked_legs") or []
+        booked_legs = booked.get("booked_legs") or []
+        identical = bool(declared_legs) and Counter(
+            (_leg_identity(leg)[0],) + _canonical_identity(leg)
+            for leg in declared_legs if isinstance(leg, dict)) == Counter(
+            (_leg_identity(leg)[0],) + _canonical_identity(leg)
+            for leg in booked_legs if isinstance(leg, dict))
+        if (not new_code or not source
+                or new_code.upper() == source.upper()
+                or source.upper() not in cancelled_upper
+                or row.get("verified") is not True
+                or booked.get("verified") is not True
+                or not identical):
+            fail("delivery",
+                 "reissued code %s is not proven as a reload-verified "
+                 "identical reissue of cancelled code %s"
+                 % (new_code or "?", source or "?"))
+
     if stage in ("delivered", "scored"):
         receipts = [r for r in (delivery or {}).get("receipts") or []
                     if isinstance(r, dict)]
@@ -572,25 +664,13 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                     fail("delivery",
                          "%s correction does not supersede the withheld "
                          "notice in words" % channel)
-        # Cancelled codes are do-not-use, never current.
-        cancelled = _declared_codes(
-            (delivery or {}).get("cancelled_codes"))
-        cancelled += _declared_codes(
-            (codes or {}).get("cancelled_codes"))
-        for code in sorted(set(cancelled)):
-            if code in code_owners:
-                fail("delivery",
-                     "cancelled code %s is booked as a current code; "
-                     "cancelled codes are do not use" % code)
-            if code not in str(report_html or "") \
-                    or "do not use" not in report_l:
-                fail("delivery",
-                     "cancelled code %s is not labelled do not use "
-                     "in the report" % code)
+        # Cancelled codes in a sent receipt need the label there too.
+        for code in cancelled:
             for receipt in sent:
                 if receipt.get("kind") in ("board", "correction", None) \
-                        and code in str(receipt.get("text")
-                                        or receipt.get("message") or "") \
+                        and code.lower() in str(
+                            receipt.get("text")
+                            or receipt.get("message") or "").lower() \
                         and "do not use" not in str(
                             receipt.get("text")
                             or receipt.get("message") or "").lower():

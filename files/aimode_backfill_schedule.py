@@ -643,56 +643,115 @@ def is_blocked_answer(value):
     return False
 
 
+def _normalise_notice_text(value):
+    text = str(value or "").lower().replace("-", " ").replace("_", " ")
+    return " ".join(text.split())
+
+
 def is_usage_limit_answer(value):
     """True when AI Mode refused for usage limit, not with data.
 
     The 24 Dec 2026 answer was "Unlock more AI Mode access. Your
     usage limit resets at 14:04 WAT." That text must never be parsed
-    or consumed as fixture data.
+    or consumed as fixture data. Wording variants, nested error
+    rows and a 429 code count too. A genuine answer that merely
+    mentions a usage limit is discarded with its route: fail closed,
+    named here so nobody mistakes it for proof the route was limited.
     """
     if isinstance(value, dict):
-        if value.get("status") in ("usage_limit", "rate_limited",
-                                   "usage-limit"):
+        status = _normalise_notice_text(value.get("status"))
+        if status in ("usage limit", "rate limited", "rate limit"):
             return True
-        value = value.get("answer") or value.get("error") or ""
-    text = str(value or "").lower()
+        if value.get("code") == 429 or value.get("status_code") == 429:
+            return True
+        for key in ("answer", "error", "message"):
+            nested = value.get(key)
+            if nested is not None and is_usage_limit_answer(nested):
+                return True
+        return False
+    text = _normalise_notice_text(value)
     return any(marker in text for marker in USAGE_LIMIT_MARKERS)
 
 
 def usage_limit_reset_epoch(value, now_epoch):
     """Reset epoch stated by a usage-limit answer, or None.
 
-    Reads "resets at HH:MM WAT" (West Africa Time is UTC+1), the
-    same clock time in UTC or GMT, and "resets in N seconds, minutes
-    or hours". A stated clock time already past today means its next
-    occurrence, so a route is never retried before its reset.
+    Reads "resets at HH:MM WAT" with optional am or pm and seconds
+    (West Africa Time is UTC+1), the same clock time in UTC or GMT,
+    "resets tomorrow at ...", and compound "resets in 1 hour 30
+    minutes". A stated clock time already past today means its next
+    occurrence, so a route is never retried before its reset. Zero
+    or unparseable durations return None and the caller applies the
+    standard route cooldown instead of retrying at once.
     """
     if isinstance(value, dict):
         for key in ("cooldown_until", "reset_at_epoch", "reset_epoch"):
             stated = value.get(key)
+            if isinstance(stated, str):
+                try:
+                    stated = float(stated)
+                except ValueError:
+                    stated = None
             if isinstance(stated, (int, float)) and stated > now_epoch:
                 return float(stated)
-        value = value.get("answer") or value.get("error") or ""
-    text = str(value or "").lower()
-    match = re.search(
-        r"resets? in (\d+(?:\.\d+)?) (second|minute|hour)s?", text)
+        for key in ("answer", "error", "message"):
+            nested = value.get(key)
+            if nested is not None:
+                found = usage_limit_reset_epoch(nested, now_epoch)
+                if found is not None:
+                    return found
+        return None
+    text = _normalise_notice_text(value)
+    match = re.search(r"resets? in (.+?)(?:\.|$)", text)
     if match:
-        scale = {"second": 1, "minute": 60, "hour": 3600}[match.group(2)]
-        return now_epoch + float(match.group(1)) * scale
+        total = 0.0
+        for amount, unit in re.findall(
+                r"(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?|"
+                r"seconds?|secs?)", match.group(1)):
+            scale = 3600 if unit.startswith(("hour", "hr")) else \
+                60 if unit.startswith(("minute", "min")) else 1
+            total += float(amount) * scale
+        return now_epoch + total if total > 0 else None
     match = re.search(
-        r"resets? at (\d{1,2}):(\d{2})\s*(wat|utc|gmt)?", text)
+        r"resets? (tomorrow )?at (\d{1,2}):(\d{2})"
+        r"(?::(\d{2}))?\s*(am|pm)?\s*(wat|utc|gmt)?", text)
     if not match:
         return None
-    hour, minute = int(match.group(1)), int(match.group(2))
-    if hour > 23 or minute > 59:
+    hour, minute = int(match.group(2)), int(match.group(3))
+    second = int(match.group(4) or 0)
+    meridiem = match.group(5)
+    if meridiem:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    if hour > 23 or minute > 59 or second > 59:
         return None
-    offset = 3600 if (match.group(3) or "wat") == "wat" else 0
+    offset = 3600 if (match.group(6) or "wat") == "wat" else 0
     now_dt = datetime.fromtimestamp(now_epoch, tz=timezone.utc)
-    reset = now_dt.replace(hour=hour, minute=minute, second=0,
+    reset = now_dt.replace(hour=hour, minute=minute, second=second,
                            microsecond=0).timestamp() - offset
+    if match.group(1):
+        reset += 86400
     while reset <= now_epoch:
         reset += 86400
     return reset
+
+
+def _sane_cooldown(value, now_epoch):
+    """Child-stated cooldown checked before the parent trusts it.
+
+    Past, non-numeric or absurd values become the standard route
+    cooldown from now. A route is never relaunched at once because
+    a child result said so, and never parked for years either.
+    """
+    try:
+        stated = float(value)
+    except (TypeError, ValueError):
+        stated = None
+    if stated is None or stated != stated or stated in (
+            float("inf"), float("-inf")) or stated <= now_epoch:
+        return now_epoch + ROUTE_COOLDOWN_S
+    return min(stated, now_epoch + 86400)
 
 
 def close_asker(asker):
@@ -707,6 +766,7 @@ def close_asker(asker):
         return {"closed": False, "close_failed": True,
                 "errors": ["no asker to close"]}
     errors = []
+    closed_any = False
     seen = set()
     targets = []
     for attr in ("page", "context", "browser"):
@@ -727,6 +787,7 @@ def close_asker(asker):
             if inspect.isawaitable(result):
                 import asyncio
                 asyncio.run(result)
+            closed_any = True
         except Exception as exc:  # close failure never reuses agent
             errors.append("%s: %s" % (type(exc).__name__, exc))
     if attempted == 0:
@@ -1442,6 +1503,7 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
             child_timeout_s=child_timeout_s)
     route_by_name = {r.name: r for r in routes}
     rounds = 0
+    dead_owner_ids = set()
     while True:
         now = clock()
         now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
@@ -1454,6 +1516,11 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                     task.status = "pending"
                     live.append(task)
         if not live:
+            break
+        if dead_owner_ids:
+            # The only asker was closed after a block and this path
+            # cannot spawn a replacement. Pending work stays named
+            # in the census instead of looping or reusing it.
             break
         shards = shard_queue(tasks, routes, load1, now)
         if not shards:
@@ -1471,6 +1538,13 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
         def run_shard(shard):
             route = route_by_name[shard["route"]]
             for task in shard["tasks"]:
+                owner = getattr(ask, "__self__", None)
+                if owner is not None and id(owner) in dead_owner_ids:
+                    # Closed after a block. This path has no
+                    # replacement agent, so it stops instead of
+                    # reusing the closed browser. Pending work is
+                    # named in the census for the child-agent path.
+                    break
                 if not route.available(clock()):
                     break
                 task.status = "in_progress"
@@ -1481,6 +1555,10 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                 except Exception as exc:  # one bad query never kills the run
                     result = {"status": "error", "error": str(exc)}
                 status = result.get("status")
+                if is_usage_limit_answer(result):
+                    status = "usage_limit"
+                elif is_blocked_answer(result):
+                    status = "captcha"
                 if status == "answered":
                     route.answered_count += 1
                     task.answer_ref = result.get("answer_ref")
@@ -1502,9 +1580,11 @@ def run_backfill(tasks, routes, ask, merge, bucket_for, *,
                     owner = getattr(ask, "__self__", None)
                     if owner is not None:
                         close_asker(owner)
-                    cooldown_until = result.get("cooldown_until") or \
-                        usage_limit_reset_epoch(result, clock()) or \
-                        clock() + ROUTE_COOLDOWN_S
+                        dead_owner_ids.add(id(owner))
+                    cooldown_until = _sane_cooldown(
+                        result.get("cooldown_until")
+                        or usage_limit_reset_epoch(result, clock()),
+                        clock())
                     for candidate in routes:
                         if candidate.egress_name == route.egress_name:
                             if status == "usage_limit":

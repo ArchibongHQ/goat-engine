@@ -353,6 +353,57 @@ def same_page_batches(entries, workers=None):
     return [batch for batch in batches if batch]
 
 
+_DEAD_ASK_OWNERS = set()
+
+
+class _RouteBlocked(Exception):
+    """A route returned captcha or usage limit; stop that route."""
+
+
+def _close_dead_owner(ask):
+    owner = getattr(ask, "__self__", None)
+    if owner is not None:
+        schedule.close_asker(owner)
+        _DEAD_ASK_OWNERS.add(id(owner))
+    return owner
+
+
+def _owner_dead(ask):
+    owner = getattr(ask, "__self__", None)
+    return owner is not None and id(owner) in _DEAD_ASK_OWNERS
+
+
+def _guarded_route_ask(route_ask, state):
+    """Ask seam that keeps block notices out of Oracle collectors.
+
+    A captcha or usage-limit answer closes the bound asker, marks
+    the route state blocked, and raises instead of handing the
+    notice to a collector that would cache it as data. Later calls
+    on the same route raise without touching the closed browser.
+    """
+    if route_ask is None:
+        return None
+
+    def ask(query):
+        if state.get("blocked") or _owner_dead(route_ask):
+            state["blocked"] = True
+            raise _RouteBlocked(state.get("kind") or "route_blocked")
+        state["calls"] = state.get("calls", 0) + 1
+        text = route_ask(query)
+        core = oracle_tool("fetch_injuries_aimode")
+        if text is not None and schedule.is_usage_limit_answer(text):
+            state.update(blocked=True, kind="usage_limit")
+            _close_dead_owner(route_ask)
+            raise _RouteBlocked("usage_limit")
+        if text is not None and core.is_blocked_page(text):
+            state.update(blocked=True, kind="captcha")
+            _close_dead_owner(route_ask)
+            raise _RouteBlocked("captcha")
+        return text
+
+    return ask
+
+
 def run_query_queue(entries, ask_routes, workers=None):
     """Run ask routes over a full query queue through one scheduler.
 
@@ -716,14 +767,26 @@ def write_route_agent_checkpoint(path, entries, routes=None,
         old_by_name = {route.name: route for route in old_routes}
         merged_routes = []
         for route in route_rows:
+            # Cooldown belongs to the egress, not the route name.
+            # Renaming vm:shared to vm:stats must not evade a usage
+            # limit on the same limited egress.
+            same_egress = [old for old in old_routes
+                           if old.egress_name == route.egress_name]
             old = old_by_name.get(route.name)
             if old is not None:
                 route.healthy = old.healthy
-                route.cooldown_until = old.cooldown_until
-                route.captcha_count = old.captcha_count
-                route.usage_limit_count = getattr(
-                    old, "usage_limit_count", 0)
                 route.answered_count = old.answered_count
+            if same_egress:
+                route.cooldown_until = max(
+                    [route.cooldown_until]
+                    + [row.cooldown_until for row in same_egress])
+                route.captcha_count = max(
+                    [route.captcha_count]
+                    + [row.captcha_count for row in same_egress])
+                route.usage_limit_count = max(
+                    [route.usage_limit_count]
+                    + [getattr(row, "usage_limit_count", 0)
+                       for row in same_egress])
             merged_routes.append(route)
         route_rows = merged_routes or old_routes
     checkpoint.save(tasks, route_rows, metadata=metadata)
@@ -1697,7 +1760,8 @@ def collect_xg(teams, structured_table, cache_path: Path,
         found = None
         answered = False
         for route_name, route_ask in routes:
-            if route_name in blocked_routes:
+            if route_name in blocked_routes or _owner_dead(route_ask):
+                blocked_routes.add(route_name)
                 continue
             if stats["queried"] and sleep_s:
                 sleep(max(0.0, sleep_s))
@@ -1978,6 +2042,30 @@ def collect_stats(events, date: str, run_dir,
                                  for f in fixtures},
                  "remaining_fixtures": [], "cache_dir": str(cache_dir)}
     blocked_routes = set()
+    guard_states = {}
+    # Purge block notices cached as answers before this guard.
+    for fixture in fixtures:
+        entry_path = stats_tool.cache_file(
+            cache_dir, date, fixture["eventId"])
+        entry = load_json(entry_path, {})
+        if not isinstance(entry, dict):
+            continue
+        changed = False
+        for side, row in list((entry.get("sides") or {}).items()):
+            if isinstance(row, dict) and (
+                    schedule.is_usage_limit_answer(row.get("answer"))
+                    or schedule.is_blocked_answer(row.get("answer"))):
+                del entry["sides"][side]
+                changed = True
+        for side, row in list((entry.get("misses") or {}).items()):
+            if isinstance(row, dict) and (
+                    schedule.is_usage_limit_answer(row.get("excerpt"))
+                    or schedule.is_blocked_answer(row.get("excerpt"))):
+                del entry["misses"][side]
+                changed = True
+        if changed:
+            entry["status"] = "insufficient"
+            write_json_atomic(entry_path, entry)
     queries_left = max_queries
     for fixture in fixtures:
         if deadline_epoch and time.time() >= deadline_epoch:
@@ -1995,14 +2083,24 @@ def collect_stats(events, date: str, run_dir,
         for route_name, route_ask in route_options:
             per_fixture_cap = 2 if queries_left is None else min(
                 2, queries_left)
-            result = stats_tool.collect(
-                [fixture], date, cache_dir, route_ask,
-                max_queries=per_fixture_cap,
-                budget_s=_oracle_budget(deadline_epoch, budget_s),
-                sleep_s=sleep_s, query_cost_s=timeout_s)
-            aggregate["queried"] += result.get("queried", 0)
+            state = guard_states.setdefault(route_name, {})
+            calls_before = state.get("calls", 0)
+            try:
+                result = stats_tool.collect(
+                    [fixture], date, cache_dir,
+                    _guarded_route_ask(route_ask, state),
+                    max_queries=per_fixture_cap,
+                    budget_s=_oracle_budget(deadline_epoch, budget_s),
+                    sleep_s=sleep_s, query_cost_s=timeout_s)
+            except _RouteBlocked:
+                result = {"queried": 0, "blocked": True}
+            queried = max(result.get("queried", 0),
+                          state.get("calls", 0) - calls_before)
+            aggregate["queried"] += queried
             if queries_left is not None:
-                queries_left -= result.get("queried", 0)
+                queries_left -= queried
+            if state.get("blocked"):
+                result["blocked"] = True
             if result.get("blocked") and route_name:
                 blocked_routes.add(route_name)
                 aggregate["route_blocked"] = True
@@ -2262,6 +2360,18 @@ def collect_referee_injuries(events, date: str, run_dir,
                  "route_blocked": False, "blocked_routes": [],
                  "offline": not routes, "deadline": False}
     blocked_routes = set()
+    guard_states = {}
+    cached = load_json(cache_file, {})
+    if isinstance(cached, dict):
+        poisoned = [key for key, row in cached.items()
+                    if isinstance(row, dict) and (
+                        schedule.is_usage_limit_answer(row.get("answer"))
+                        or schedule.is_blocked_answer(
+                            row.get("answer")))]
+        if poisoned:
+            for key in poisoned:
+                del cached[key]
+            write_json_atomic(cache_file, cached)
     queries_left = max_queries
     deadline = None
     budget = _budget_seconds(deadline_epoch, budget_s, clock=time.time)
@@ -2279,14 +2389,24 @@ def collect_referee_injuries(events, date: str, run_dir,
         route_options = [(name, route_ask) for name, route_ask in routes
                          if name not in blocked_routes] or [(None, None)]
         for route_name, route_ask in route_options:
-            result = core.collect_answers(
-                [fixture], date, cache_file, route_ask,
-                max_queries=1 if queries_left is None else min(
-                    1, queries_left),
-                sleep_s=sleep_s, deadline=deadline)
-            aggregate["queried"] += result.get("queried", 0)
+            state = guard_states.setdefault(route_name, {})
+            calls_before = state.get("calls", 0)
+            try:
+                result = core.collect_answers(
+                    [fixture], date, cache_file,
+                    _guarded_route_ask(route_ask, state),
+                    max_queries=1 if queries_left is None else min(
+                        1, queries_left),
+                    sleep_s=sleep_s, deadline=deadline)
+            except _RouteBlocked:
+                result = {"queried": 0, "blocked": True}
+            queried = max(result.get("queried", 0),
+                          state.get("calls", 0) - calls_before)
+            aggregate["queried"] += queried
             if queries_left is not None:
-                queries_left -= result.get("queried", 0)
+                queries_left -= queried
+            if state.get("blocked"):
+                result["blocked"] = True
             if result.get("blocked") and route_name:
                 blocked_routes.add(route_name)
                 aggregate["route_blocked"] = True
