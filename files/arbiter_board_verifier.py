@@ -89,14 +89,17 @@ _LEGACY_SCORE_KEYS = ("verdict_data_score", "data_score")
 # The repetition ratio binds only the categories the cap
 # binds, or a lawful optional halves slip and the overlap
 # exempt Lottery read as a collapse.
-# The four family categories whose builder stamps a family
-# best line alternative leg: Goal Rush, Corners Rush 10,
-# Halves 10 and Clean Sheet. The corners display alias maps
-# to corners_10 in empty_majority_gate, so it names the same
-# category, never a fifth one.
+# The categories whose builder stamps a family best line or
+# priced evaluated alternative leg: Goal Rush, Corners Rush
+# 10, Halves 10, Clean Sheet, and from 24 Dec 2026 EV+ Six,
+# Lottery ticket and Value Picks, whose pools draw priced
+# evaluated legs from every family. The corners display alias
+# maps to corners_10 in empty_majority_gate, so it names the
+# same category, never a fifth family one.
 FAMILY_ALT_CATEGORIES = frozenset({
     "goal_rush", "corners_10", "corners_rush_10",
-    "halves_10", "clean_sheet"})
+    "halves_10", "clean_sheet", "ev_plus_six",
+    "lottery_ticket", "value_picks"})
 # Claim fields the shared Lottery admission definition reads.
 # The board row is the final record for the same leg identity,
 # so a claim field the row carries always wins over the leg
@@ -708,7 +711,8 @@ def verify_board(rows, arbiter_record=None, slips=None,
             # empty name after the colon proves nothing.
             sourced_from = str(leg.get("sourced_from") or "")
             family_source = (
-                sourced_from.startswith("family_best_line:")
+                sourced_from.startswith(("family_best_line:",
+                                         "family_priced_line:"))
                 and bool(sourced_from.split(":", 1)[1].strip()))
             alt_proof = (
                 name in FAMILY_ALT_CATEGORIES

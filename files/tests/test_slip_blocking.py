@@ -91,9 +91,15 @@ def test_family_alt_fields_and_clean_sheet():
     bare = dict(leg); bare.pop("board_pick"); bare.pop("slip_leg"); bare.pop("alt_reason")
     ok, r = sb.slip_admission(bare, CFG, "clean_sheet", verdict=v)
     assert not ok and "clean_sheet_alt_undisclosed" in r
+    # Test-change-reason: supported-only nowhere (24 Dec 2026).
+    # A weakly supported clean sheet leg ranks with its label;
+    # NOT_SUPPORTED still fences every category.
     weak = verdict(audit="WEAKLY_SUPPORTED")
     ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=weak)
-    assert not ok and "clean_sheet_audit_not_supported" in r
+    assert ok and "clean_sheet_audit_not_supported" not in r
+    bad = verdict(audit="NOT_SUPPORTED")
+    ok, r = sb.slip_admission(leg, CFG, "clean_sheet", verdict=bad)
+    assert not ok and "audit_not_supported" in r
 
 def test_overlap_counts_alt_and_appearances():
     def board(third):

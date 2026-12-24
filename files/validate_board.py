@@ -1720,17 +1720,38 @@ def _check_slip_leg(name, leg, byid, fail):
     sourced = leg.get("sourced_from") if isinstance(leg, dict) else None
     is_best_line_leg = sourced == "totals_best_line" or (
         isinstance(sourced, str)
-        and sourced.startswith("family_best_line:"))
+        and sourced.startswith(("family_best_line:",
+                                "family_priced_line:")))
     best_line = None
     best_line_family = "totals"
     if is_best_line_leg:
         if isinstance(sourced, str) and sourced.startswith(
-                "family_best_line:"):
+                ("family_best_line:", "family_priced_line:")):
             best_line_family = sourced.split(":", 1)[1]
-        bl = ((x.get("evaluated_families") or {}).get(best_line_family)
-              or {}).get("best_line")
-        if isinstance(bl, dict):
-            best_line = bl
+        entry = ((x.get("evaluated_families") or {})
+                 .get(best_line_family) or {})
+        if isinstance(sourced, str) and sourced.startswith(
+                "family_priced_line:"):
+            # Priced evaluated leg: reconcile against the
+            # recorded priced line of the same exact identity.
+            for slot in ("lines", "priced_lines",
+                         "evaluated_lines", "candidates"):
+                for row in entry.get(slot) or []:
+                    if isinstance(row, dict) and (
+                            str(row.get("market_id") or "")
+                            == str(leg.get("market_id") or "")
+                            and str(row.get("specifier") or "")
+                            == str(leg.get("specifier") or "")
+                            and str(row.get("outcome") or "")
+                            == str(leg.get("outcome") or "")):
+                        best_line = row
+                        break
+                if best_line is not None:
+                    break
+        else:
+            bl = entry.get("best_line")
+            if isinstance(bl, dict):
+                best_line = bl
     if isinstance(leg, dict):
         if is_tier1_leg:
             # R26 for a Tier 1 leg: the triple is fixed — Over/Under

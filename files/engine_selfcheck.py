@@ -571,10 +571,30 @@ def verify_booked_codes(run_dir, date):
             # verdict's final selection — verify them against their
             # recorded source, not the final market.
             sourced = str(leg.get("sourced_from") or "")
-            if sourced.startswith("family_best_line:"):
+            if sourced.startswith(("family_best_line:",
+                                    "family_priced_line:")):
                 fam = sourced.split(":", 1)[1]
-                line = ((verdict.get("evaluated_families") or {})
-                        .get(fam) or {}).get("best_line") or {}
+                entry = ((verdict.get("evaluated_families") or {})
+                         .get(fam) or {})
+                line = entry.get("best_line") or {}
+                if sourced.startswith("family_priced_line:"):
+                    line = {}
+                    for slot in ("lines", "priced_lines",
+                                 "evaluated_lines", "candidates"):
+                        for row in entry.get(slot) or []:
+                            if isinstance(row, dict) and (
+                                    row.get("market")
+                                    == leg.get("market")
+                                    and str(row.get("specifier")
+                                            or "")
+                                    == str(leg.get("specifier")
+                                           or "")
+                                    and row.get("outcome")
+                                    == leg.get("outcome")):
+                                line = row
+                                break
+                        if line:
+                            break
                 for key in ("market", "outcome"):
                     want, got = leg.get(key), line.get(key)
                     if want is not None and got is not None and want != got:
