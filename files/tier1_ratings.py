@@ -366,6 +366,8 @@ def expected_goals_split(event, enrichment):
     mirrors that shape from data it already acquires, labelled by what
     it actually is, never as measured xG when it is goals data:
       1. football-data xg block -> kind "xg", source "fd_xg_season"
+      1b. neutral backfilled event xg both teams -> kind "xg",
+         source "backfill_xg", used with no penalty
       2. football-data goals_for -> kind "goals_estimate",
          source "fd_goals_season"
       3. enrichment attacking goals_scored + defensive
