@@ -33,6 +33,8 @@ import os
 import re
 import sys
 
+import board_generation
+
 TRIM_MIN_LEGS = 5
 TRIM_MAX_CHANCE_PCT = 25
 BG02_MARKER = "## Slip trimmer check (BG-02)"
@@ -436,12 +438,22 @@ def stamp_run_dir(run_dir):
     """
     summary = {"verdicts_stamped": 0, "pivots": 0, "slips_stamped": 0,
                "text_files": [], "missing": []}
+    try:
+        generation_id = board_generation.resolve_from_files(
+            run_dir, ("verdicts.json", "slips.json", "codes.json"))
+    except board_generation.GenerationConflict as exc:
+        generation_id = None
+        summary["generation_conflict"] = str(exc)
+    if generation_id:
+        summary["generation_id"] = generation_id
     verdicts_path = os.path.join(run_dir, "verdicts.json")
     if os.path.exists(verdicts_path):
         doc = _load_json(verdicts_path)
         vs = doc.get("verdicts") if isinstance(doc, dict) else doc
         if isinstance(vs, list):
             before = json.dumps(doc, sort_keys=True)
+            if generation_id and isinstance(doc, dict):
+                board_generation.stamp_document(doc, generation_id)
             summary["pivots"] = normalize_verdicts(vs)
             summary["verdicts_stamped"] = len(vs)
             # Write only on a real change: verdicts.json is hashed
@@ -459,6 +471,8 @@ def stamp_run_dir(run_dir):
         slips = doc.get("slips") if isinstance(doc, dict) else doc
         if isinstance(slips, list):
             before = json.dumps(doc, sort_keys=True)
+            if generation_id and isinstance(doc, dict):
+                board_generation.stamp_document(doc, generation_id)
             stamp_slips(slips)
             summary["slips_stamped"] = len(slips)
             if json.dumps(doc, sort_keys=True) != before:

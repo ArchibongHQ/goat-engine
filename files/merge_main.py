@@ -18,6 +18,7 @@ scores, proxy-priced note, negative-EV labels). See goat_merge.py.
 import itertools
 import json, os, re, sys
 from datetime import datetime, timezone
+import board_generation
 
 # NE6 promotion: the merge normalisation lives in the canonical live
 # module goat_merge (~/workspace/goals/daily-oracle-report-pipeline/files/
@@ -859,6 +860,9 @@ def main():
                             if (v.get('confidence') or 0) >= 60 and _edge(v) >= 0][:10]
     out["top_best_20"] = [v['eventId'] for v in ranked[:20]]
     out["forty_best"] = [v['eventId'] for v in ranked[:40]]
+    out["generation_id"] = board_generation.begin_generation(
+        RUN, run_date=run_date, reason="main merge",
+        rotate_if_promoted=True)
     with open(os.path.join(RUN, 'verdicts.json'), 'w') as f:
         json.dump(out, f, indent=2)
     _measurement = run_live_measurement_sidecars(RUN, run_date)
@@ -871,7 +875,8 @@ def main():
     print("live_measurement_sidecars: %s" % {
         name: row.get('status')
         for name, row in _measurement.items()})
-    json.dump({"problems": problems, "corrections": corrections,
+    json.dump({"generation_id": out["generation_id"],
+               "problems": problems, "corrections": corrections,
                "ne6": nrep["counts"],
                "story": story_report,
                "board_gate": board_gate_report,

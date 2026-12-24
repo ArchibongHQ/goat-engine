@@ -121,6 +121,7 @@ import run_date as _run_date  # one calendar date from any run label
 import postbooking_quality  # booked and rendered board quality gate
 import booking_links  # one proven market alias table
 import empty_majority_gate
+import board_generation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -5104,6 +5105,29 @@ def main():
     blocked_bad, nonblocking_fails = final_gate(
         out_items, final, closeout=closeout,
         ship_with_fail_reason=ship_with_fail_reason)
+    # The checklist carries the one generation its loaded final
+    # artefacts prove. A conflict is recorded and blocks the final
+    # gate. It is never resolved by silently choosing one side.
+    generation_id = None
+    generation_conflict = None
+    try:
+        if isinstance(verifier, dict) \
+                and verifier.get("generation_conflict"):
+            raise board_generation.GenerationConflict(
+                "verifier generation identity conflicts: %s"
+                % verifier["generation_conflict"])
+        generation_id = board_generation.resolve_generation(
+            vdata, sdata, booking, codes,
+            verifier if isinstance(verifier, dict) else None,
+            run_dir=run, early=_early_board)
+    except board_generation.GenerationConflict as exc:
+        generation_conflict = str(exc)
+        # Record the conflict on every run. Block only a final
+        # run, so an interim checklist beside stale codes does
+        # not stop the build pipeline. Servy and acceptance still
+        # refuse the conflicted checklist as final proof.
+        if final:
+            blocked_bad = True
     gate_record = {
         "final": final,
         "blocked": blocked_bad,
@@ -5112,6 +5136,8 @@ def main():
         "shipped_with_fail_disclosure": bool(
             final and nonblocking_fails and not blocked_bad),
     }
+    if generation_conflict:
+        gate_record["generation_conflict"] = generation_conflict
     fp["verdicts_count"] = len(vs)
     fp["slips_count"] = len(slip_legs)
     result = {"run_dir": run, "version": tpl.get("version"),
@@ -5125,6 +5151,10 @@ def main():
               "board_fingerprint": fp,
               "badge_colours": BADGE,
               "items": out_items}
+    if generation_id:
+        result["generation_id"] = generation_id
+    if generation_conflict:
+        result["generation_conflict"] = generation_conflict
     atomic_write_json(os.path.join(run, "checklist.json"), result)
     # HTML fragment (every field escaped — evidence can contain team names,
     # market names and quotes that must never become markup).

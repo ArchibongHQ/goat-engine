@@ -128,6 +128,7 @@ from zoneinfo import ZoneInfo
 from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
 import booking_journal  # journal schema, leg hashes, atomic writes
 import booking_links  # shared proven market aliases
+import board_generation
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -1914,7 +1915,13 @@ def codes_slip_entry(entry, internal, disp):
             "alias_disclosure": entry.get("alias_disclosure"),
             "code_claim": entry.get("code_claim"),
             "shared_identical_leg_set": bool(
-                entry.get("shared_identical_leg_set"))}
+                entry.get("shared_identical_leg_set")),
+            "generation_id": (
+                None if board_generation.find_generation_conflict(entry)
+                else entry.get("generation_id")),
+            "generation_conflict": (
+                board_generation.find_generation_conflict(entry)
+                or entry.get("generation_conflict"))}
 
 
 def slip_target(category, slip, cfg):
@@ -4072,6 +4079,44 @@ def main():
               and not args.verify_codes and not args.lock_hold_secs)
     if _mints and not suite_gate_or_stop(run_dir):
         return 2
+    generation_id = None
+    if (args.book or args.dry_run) and not args.verify_codes \
+            and not args.lock_hold_secs:
+        # Resolve one board generation before output folder,
+        # journal, listing, binding or minting. A mixed board
+        # must mint nothing, never mint first and fail while
+        # writing booking or codes records.
+        try:
+            generation_id = board_generation.resolve_from_files(
+                run_dir, ("verdicts.json", "slips.json",
+                          "arbiter_record.json", "release_gate.json",
+                          "suite_result.json"))
+            _out_dir = args.out_dir or run_dir
+            _journal = args.journal or \
+                _run_date.default_journal_path(run_dir)
+            _carried_paths = [_journal]
+            for _folder in (run_dir, _out_dir):
+                if not os.path.isdir(_folder):
+                    continue
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in ("codes.json", "early_codes.json",
+                                 "early_booking.json"))
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in sorted(os.listdir(_folder))
+                    if name.startswith("booking_")
+                    and name.endswith(".json"))
+            carried = board_generation.conflict_in_paths(
+                _carried_paths)
+            if carried:
+                raise board_generation.GenerationConflict(
+                    "carried booking record records a generation "
+                    "conflict: %s" % carried)
+        except board_generation.GenerationConflict as exc:
+            print("FATAL: generation identity conflict, "
+                  "booking refused: %s" % exc)
+            return 2
     if args.book or args.dry_run:
         try:
             require_slip_gate()
@@ -4730,6 +4775,8 @@ def main():
                 _proof, _why = journal_skip_proof(
                     j, _chunk, prev_legs, category=_category)
                 _base = {
+                    "generation_id": j.get("generation_id"),
+                    "_preserve_generation": True,
                     "code": j["code"],
                     "loadUrl": booking_links.load_url(
                         j["code"], j.get("loadUrl")),
@@ -4748,7 +4795,9 @@ def main():
                 }
                 if _proof:
                     log["slips"][name] = dict(
-                        _base, booked_legs=prev_legs, verified=True,
+                        _base, generation_id=None,
+                        _preserve_generation=False,
+                        booked_legs=prev_legs, verified=True,
                         reload=j.get("reload") or prev.get("reload"),
                         error=None,
                         note="skipped: already journaled "
@@ -4788,7 +4837,8 @@ def main():
                         except ValueError:
                             _keep_prev = False
                         log["slips"][name] = dict(
-                            _base,
+                            _base, generation_id=None,
+                            _preserve_generation=False,
                             booked_legs=(prev_legs if _keep_prev
                                          else _records),
                             verified=True, reload=_detail, error=None,
@@ -5532,13 +5582,23 @@ def main():
                   "drop_summary": drop_summary(all_drop_instances),
                   "drops": all_drop_instances,
                   "slips": {}}
+        if generation_id:
+            merged["generation_id"] = generation_id
         if existing_booking:
             for k, v in existing_booking.items():
                 # bind_audit is this run's audit, never the old file's.
-                if k not in ("date", "booked_at_utc", "slips", "booker",
-                             "bind_audit", "drop_summary", "drops"):
+                if k not in ("date", "booked_at_utc", "slips",
+                             "booker", "bind_audit", "drop_summary",
+                             "drops") \
+                        and k not in \
+                        board_generation.GENERATION_KEYS:
                     merged[k] = v
-            merged["slips"].update(existing_booking.get("slips") or {})
+            for _name, _entry in (
+                    existing_booking.get("slips") or {}).items():
+                # Preserved entries keep only identity they
+                # already carry. An unstamped entry in a mixed
+                # file must not inherit the top level generation.
+                merged["slips"][_name] = _entry
         # D-77 (F-252): a re-book REPLACES the old entries for the same
         # slips — including entries keyed under the other name form.
         # Without this the 9 Dec 20-entry merge recurs (10 display-name
@@ -5549,6 +5609,16 @@ def main():
         for name, entry in log["slips"].items():
             if name in NEVER_REBOOK and name in merged["slips"]:
                 continue
+            if isinstance(entry, dict) and entry.pop(
+                    "_preserve_generation", False):
+                if entry.get("generation_id") != generation_id:
+                    entry["generation_conflict"] = (
+                        "journaled code generation %s is not "
+                        "proven for current generation %s"
+                        % (entry.get("generation_id"),
+                           generation_id))
+            elif generation_id and isinstance(entry, dict):
+                board_generation.stamp_document(entry, generation_id)
             merged["slips"][name] = entry
         for _name, _entry in log["slips"].items():
             if isinstance(_entry, dict):
@@ -5570,6 +5640,21 @@ def main():
                         _merged_drops.append(dict(_u, slip=_mn))
         merged["drops"] = _merged_drops
         merged["drop_summary"] = drop_summary(_merged_drops)
+        _booking_conflict = \
+            board_generation.find_generation_conflict(
+                merged, "booking document")
+        if not _booking_conflict:
+            _stale = board_generation.stale_preserved_entries(
+                merged["slips"], generation_id,
+                exempt=NEVER_REBOOK)
+            if _stale:
+                _booking_conflict = (
+                    "preserved booking entry generation is not "
+                    "proven for current generation in: %s"
+                    % ", ".join(sorted(_stale)))
+        if _booking_conflict:
+            board_generation.strip_generation_keys(merged)
+            merged["generation_conflict"] = _booking_conflict
         # Manifest failure must never strand a completed booking:
         # codes and booking writes below still land, the failure
         # is recorded in both files and the run exits loud.
@@ -5608,7 +5693,12 @@ def main():
                     "Singles Basket (separate codes)", "singles_basket"):
                 if _aggregate:
                     merged_codes.pop(_aggregate, None)
-        slips_arr = list((existing_codes or {}).get("slips") or [])
+        slips_arr = []
+        for _entry in (existing_codes or {}).get("slips") or []:
+            # Preserved entries keep only identity they already
+            # carry. An unstamped entry in a mixed file must not
+            # inherit the top level generation.
+            slips_arr.append(_entry)
         # D-21 (F-286): slips[] is indexed by the INTERNAL name
         # ("category") from this change on; pre-D-21 entries carry
         # the display name there, so index by both fields and by the
@@ -5684,6 +5774,23 @@ def main():
                      "drops": dropped_leg_ledger(
                          merged.get("drops") or all_drop_instances),
                      "codes": merged_codes, "slips": slips_arr}
+        _codes_conflict = board_generation.find_generation_conflict(
+            codes_doc, "codes document")
+        if not _codes_conflict:
+            _stale = board_generation.stale_preserved_entries(
+                slips_arr, generation_id, exempt=NEVER_REBOOK)
+            _stale += board_generation.stale_codes_map(
+                merged_codes, slips_arr, generation_id,
+                exempt=NEVER_REBOOK)
+            if _stale:
+                _codes_conflict = (
+                    "preserved codes entry generation is not "
+                    "proven for current generation in: %s"
+                    % ", ".join(sorted(set(_stale))))
+        if _codes_conflict:
+            codes_doc["generation_conflict"] = _codes_conflict
+        elif generation_id:
+            codes_doc["generation_id"] = generation_id
         # CP-19/B30: carry the fixture universe in codes.json too, so
         # the board coverage audit can prove every fixture was
         # accounted for even if verdicts.json is later rewritten

@@ -37,6 +37,26 @@ SUPPORT_LABELS = (
 )
 
 
+def _find_generation_conflict(value, path="document"):
+    """First truthy generation_conflict anywhere inside a record."""
+    stack = [(value, path)]
+    while stack:
+        current, current_path = stack.pop()
+        if isinstance(current, dict):
+            conflict = current.get("generation_conflict")
+            if conflict:
+                return "%s.generation_conflict: %s" % (
+                    current_path, conflict)
+            for key in sorted(current, key=str, reverse=True):
+                stack.append((current[key],
+                              "%s.%s" % (current_path, key)))
+        elif isinstance(current, (list, tuple)):
+            for index in range(len(current) - 1, -1, -1):
+                stack.append((current[index],
+                              "%s[%d]" % (current_path, index)))
+    return None
+
+
 def _rows(doc, key):
     value = (doc or {}).get(key) or []
     if isinstance(value, dict):
@@ -434,11 +454,33 @@ TIME_KEYS = ("generated_at_wat", "generated_at_utc", "generated_at",
 def _generation_id(doc):
     if not isinstance(doc, dict):
         return None
+    values = []
     for key in GENERATION_KEYS:
         value = doc.get(key)
         if value not in (None, ""):
-            return str(value)
-    return None
+            values.append(str(value))
+    if len(set(values)) > 1:
+        return "conflicting:" + ",".join(sorted(set(values)))
+    return values[0] if values else None
+
+
+def _report_generation_id(report_html):
+    """Machine readable generation identity from report HTML."""
+    text = str(report_html or "")
+    patterns = (
+        r'<meta[^>]+name=["\']board-generation-id["\'][^>]+'
+        r'content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+'
+        r'name=["\']board-generation-id["\']',
+        r'data-board-generation-id=["\']([^"\']+)["\']',
+    )
+    values = []
+    for pattern in patterns:
+        values.extend(re.findall(pattern, text, flags=re.I))
+    values = [value.strip() for value in values if value.strip()]
+    if len(set(values)) > 1:
+        return "conflicting:" + ",".join(sorted(set(values)))
+    return values[0] if values else None
 
 
 def _artefact_time(doc):
@@ -523,13 +565,30 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         "verdicts": verdicts, "arbiter": arbiter, "slips": slips,
         "booking": booking, "codes": codes, "checklist": checklist,
         "release": release_gate, "suite": suite, "delivery": delivery,
-        "enrichment": enrichment,
+        "enrichment": enrichment, "scoring": scoring,
     }
     generation_ids = {}
+    generation_conflicts = []
     for name, doc in artefact_docs.items():
+        if _find_generation_conflict(doc, name):
+            generation_conflicts.append(name)
         value = _generation_id(doc)
         if value:
             generation_ids[name] = value
+    if generation_conflicts:
+        fail("artefacts",
+             "generation conflict is recorded in %s; a conflicted "
+             "artefact cannot prove one board generation"
+             % ", ".join(sorted(generation_conflicts)))
+    report_generation = _report_generation_id(report_html)
+    if report_generation:
+        generation_ids["report"] = report_generation
+    generation_required = [
+        "verdicts", "arbiter", "slips", "booking", "codes",
+        "checklist", "release", "report", "suite", "enrichment"]
+    if stage in ("delivered", "scored") or (
+            isinstance(delivery, dict) and delivery.get("receipts")):
+        generation_required.append("delivery")
     if len(set(generation_ids.values())) > 1:
         fail("artefacts",
              "generation identity mismatch across final artefacts: %s; "
@@ -542,15 +601,14 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
             "freshness is time evidence only and generation "
             "identity is not proven")
     elif generation_ids:
-        missing_generation = [name for name in (
-            "verdicts", "arbiter", "slips", "booking", "codes",
-            "checklist", "release") if name not in generation_ids]
+        missing_generation = [name for name in generation_required
+                              if name not in generation_ids]
         if missing_generation:
-            warnings.append(
-                "generation identity is absent from %s; freshness "
-                "for those artefacts is time evidence only and "
-                "generation identity is not proven for them"
-                % ", ".join(missing_generation))
+            fail("artefacts",
+                 "generation identity is absent from %s beside "
+                 "stamped final artefacts; a partly stamped board "
+                 "cannot prove one board generation"
+                 % ", ".join(missing_generation))
     artefact_times = {}
     for name, doc in artefact_docs.items():
         candidates = []
@@ -1579,10 +1637,12 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         "duplicate_code_claims": duplicate_code_claims,
         "generation_ids": generation_ids,
         "generation_identity_proven": (
-            len(set(generation_ids.values())) == 1
-            and all(name in generation_ids for name in (
-                "verdicts", "arbiter", "slips", "booking", "codes",
-                "checklist", "release"))),
+            not generation_conflicts
+            and len(set(generation_ids.values())) == 1
+            and all(name in generation_ids
+                    for name in generation_required)),
+        "generation_conflicts": sorted(generation_conflicts),
+        "generation_required_artefacts": generation_required,
     }
     return {"passed": not failures, "failures": failures,
             "warnings": warnings, "metrics": metrics, "matrix": matrix}

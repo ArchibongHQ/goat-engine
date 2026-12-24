@@ -40,6 +40,7 @@ Modes:
 """
 import json, math, os, re, subprocess, sys
 from datetime import datetime, timezone
+import board_generation
 
 # D-63 (11 Dec 2026): early-pass selections are gated at early-merge
 # time, before booking, with the same Batch A rules as the main
@@ -730,8 +731,12 @@ def main():
         # D-63: gate BEFORE slips are built or anything is booked.
         gate_report = _gate_early_or_die(verdicts)
         print(f"board_gate (early): {gate_report['counts']}")
+        _generation_id = board_generation.begin_generation(
+            RUN, early=True, run_date=DATE, reason="early merge",
+            rotate_if_promoted=True)
         atomic_write(os.path.join(RUN, "early_verdicts.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                      "generation_id": _generation_id,
                       "verdicts": verdicts,
                       "longshot_watch": gate_report.get("longshot_watch", []),
                       "quarantined": gate_report.get("quarantined", []),
@@ -765,6 +770,8 @@ def main():
                                     "supported legs only. Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                      "generation_id": board_generation.resolve_generation(
+                          promoted, run_dir=RUN, early=True),
                       "board_type": "early",
                       "arbiter_promoted": True,
                       "arbiter_promoted_at_wat": promoted.get(
@@ -804,8 +811,14 @@ def main():
         # early_verdicts.json and the final validator failed the
         # 24 Dec 2026 early board as unlabelled. The envelope is
         # preserved exactly, with only the verdicts replaced.
+        _generation_id = board_generation.resolve_generation(
+            doc, run_dir=RUN, early=True)
+        _envelope = {key: value for key, value in doc.items()
+                     if key not in board_generation.GENERATION_KEYS}
+        _envelope["generation_id"] = _generation_id
+        _envelope["verdicts"] = verdicts
         atomic_write(os.path.join(RUN, "early_verdicts.json"),
-                     {**doc, "verdicts": verdicts})
+                     _envelope)
         VERDICTS_BY_ID = {v["eventId"]: v for v in verdicts}
         elig, inelig = [], []
         for v in verdicts:
@@ -845,6 +858,7 @@ def main():
                                     "Cap 40, never a quota.")
         atomic_write(os.path.join(RUN, "early_slips.json"),
                      {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                      "generation_id": _generation_id,
                       "board_type": "early",
                       "arbiter_promoted": True,
                       "arbiter_promoted_at_wat": doc.get(
@@ -856,6 +870,7 @@ def main():
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
         report = {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
+                  "generation_id": _generation_id,
                   "board_gate": gate_report,
                   "eligible": [{"eventId": v["eventId"], "match": f"{v['home']} v {v['away']}",
                                 "market": (v.get("bookAs") or {}).get("market_name") or v.get("market"),

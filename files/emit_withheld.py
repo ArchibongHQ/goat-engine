@@ -62,6 +62,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import delivery_ledger as dl  # noqa: E402
+import board_generation  # noqa: E402
 def _load_withheld_page():
     """Load the withheld_page.py beside this file, by path.
 
@@ -793,6 +794,28 @@ def _print_no_code(run_date, verifier_name, summary):
           % (run_date, verifier_name, summary))
 
 
+def _generation_state(run_dir, run_date, verdict_file=None):
+    """Resolve board generation for a withheld event.
+
+    Returns (generation_id, generation_conflict). A conflict is
+    recorded on the event instead of choosing one side, because
+    the withheld page must still be emitted naming the failure.
+    """
+    early = _slips_early(run_dir, verdict_file)
+    prefix = "early_" if early else ""
+    names = (
+        prefix + "verdicts.json", prefix + "slips.json",
+        prefix + "arbiter_record.json", "checklist.json",
+        "release_gate.json", "suite_result.json",
+        prefix + "engine_selfcheck_result_%s.json" % run_date,
+        prefix + "verifier_result_%s.json" % run_date)
+    try:
+        return board_generation.resolve_from_files(
+            run_dir, names, early=early), None
+    except board_generation.GenerationConflict as exc:
+        return None, str(exc)
+
+
 def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              chat_id="chat"):
     verdict_file = "checklist.json"
@@ -940,10 +963,14 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     if not failing:
         print("no gate failure in %s; nothing withheld" % run_dir)
         return 2
+    generation_id, generation_conflict = _generation_state(
+        run_dir, run_date, verdict_file)
     event_file = _event_path(run_dir, run_date)
     attempts = []
     previously_fixed = False
     old_failing_ids = None
+    old_generation_id = None
+    old_generation_conflict = None
     if os.path.exists(event_file):
         try:
             old = _load_event(event_file)
@@ -953,6 +980,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             old_failing_ids = sorted(
                 str(it.get("id")) if isinstance(it, dict) else str(it)
                 for it in old.get("failing_checks") or [])
+            old_generation_id = old.get("generation_id")
+            old_generation_conflict = old.get("generation_conflict")
         except (ValueError, OSError):
             attempts = []
     # Duplicate guard, fail closed: the same failing set with the
@@ -963,6 +992,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     if not previously_fixed and old_failing_ids is not None and \
             old_failing_ids == sorted(str(it.get("id"))
                                       for it in failing) and \
+            old_generation_id == generation_id and \
+            old_generation_conflict == generation_conflict and \
             os.path.isfile(os.path.join(run_dir, "withheld.html")):
         print("ALREADY EMITTED: %s board: this exact WITHHELD "
               "failure already has its event and page; do not send "
@@ -991,6 +1022,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              "status": it.get("status"), "evidence": it.get("evidence")}
             for it in failing],
         "checklist_summary": checklist_summary,
+        "generation_id": generation_id,
+        "generation_conflict": generation_conflict,
         "fix_attempts": attempts,
         "fixed": False,
         "fixed_at_utc": None,
@@ -1012,7 +1045,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
                 os.path.abspath(run_dir)),
             artifact=artifact, failing=failing,
             summary=checklist_summary,
-            checklist_path=verdict_file, fix_note=fix_note)
+            checklist_path=verdict_file, fix_note=fix_note,
+            generation_id=generation_id)
         with open(page_path, "w", encoding="utf-8") as f:
             f.write(page_html)
         n_named = len(failing)
@@ -1033,6 +1067,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             dedupe_content={"event_type": "WITHHELD_PAGE_UNSAFE",
                             "artifact": artifact,
                             "tokens": sorted(exc.tokens),
+                            "generation_id": generation_id,
+                            "generation_conflict": generation_conflict,
                             "failing": [it.get("id") for it in failing]})
         _atomic_write_json(event_file, event)
         print("ESCALATION: WITHHELD_PAGE_UNSAFE — the WITHHELD page for "
@@ -1051,6 +1087,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         "WITHHELD page emitted for delivery (chat + Telegram when "
         "wired)", chat_id=chat_id, source_file=page_path,
         dedupe_content={"event_type": "WITHHELD", "artifact": artifact,
+                        "generation_id": generation_id,
+                        "generation_conflict": generation_conflict,
                         "failing": [it.get("id") for it in failing]})
     _atomic_write_json(event_file, event)
     if event["ledger_notice"] == "deduplicated":

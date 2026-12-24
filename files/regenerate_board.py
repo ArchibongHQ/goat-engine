@@ -106,6 +106,7 @@ sys.path.insert(0, os.path.expanduser(
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+import board_generation
 try:
     import slip_eligibility
 except ImportError:  # F-311 layer absent: base eligibility stands
@@ -295,6 +296,23 @@ def place_regen_codes(run_dir, regen_dir, date):
             regen_data = json.load(f)
     except Exception as e:
         raise RegenError(f"regen codes unreadable ({regen_codes}): {e}")
+    try:
+        generation_id = board_generation.resolve_generation(
+            regen_data,
+            board_generation.load_json_doc(
+                os.path.join(regen_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(regen_dir, "slips.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "slips.json")),
+            run_dir=run_dir)
+    except board_generation.GenerationConflict as e:
+        raise RegenError(
+            "regen codes generation identity conflict: %s" % e)
+    if generation_id and isinstance(regen_data, dict):
+        board_generation.stamp_document(regen_data, generation_id)
     root_codes = os.path.join(run_dir, "codes.json")
     archive = None
     if os.path.exists(root_codes):

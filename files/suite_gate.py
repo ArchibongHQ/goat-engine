@@ -40,6 +40,8 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+import board_generation
+
 SUITE_RECORD_NAME = "suite_result.json"
 # Both passes write their suite log into the same dated run folder,
 # and the main regression run writes main_regression_suite.log
@@ -484,6 +486,27 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
            "repo_head": provenance.get("repo_head"),
            "manifest_digest": provenance.get("manifest_digest"),
            "suite_log_sha256": log_hash}
+    # One suite record file serves both passes in a dated folder.
+    # The log name names the pass when it can. Otherwise the main
+    # board is the final artefact acceptance judges. The recorder
+    # only carries an existing generation. It never invents one,
+    # and a conflict records FAIL rather than a false green stamp.
+    log_name = os.path.basename(str(log_path)).lower()
+    early = log_name.startswith("early") or "_early" in log_name
+    source_names = (("early_verdicts.json", "early_slips.json",
+                     "early_arbiter_record.json") if early else
+                    ("verdicts.json", "slips.json",
+                     "arbiter_record.json"))
+    try:
+        generation_id = board_generation.resolve_from_files(
+            run_dir, source_names, early=early)
+    except board_generation.GenerationConflict as exc:
+        rec["generation_conflict"] = str(exc)
+        if rec["status"] == "PASS":
+            rec["status"] = "FAIL"
+    else:
+        if generation_id:
+            rec["generation_id"] = generation_id
     os.makedirs(run_dir, exist_ok=True)
     path = os.path.join(run_dir, SUITE_RECORD_NAME)
     tmp = path + ".tmp"

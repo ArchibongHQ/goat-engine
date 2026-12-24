@@ -124,6 +124,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import booking_journal  # journal schema, leg hashes, atomic writes
 import booking_links  # validated share code and load URL
 import slip_builder
+import board_generation
 import empty_majority_gate as _empty_gate
 import run_date as _run_date  # one calendar date from any run label
 # Suite stop gate (23 Dec 2026), shared with the early booker: the
@@ -598,6 +599,13 @@ def _reprice_reason(category, leg, bound_odds):
     return out["dropped"][0]["reason"] if out["dropped"] else None
 
 
+def _main_generation_id(run_dir):
+    return board_generation.resolve_from_files(
+        run_dir, ("verdicts.json", "slips.json",
+                  "arbiter_record.json", "release_gate.json",
+                  "suite_result.json"))
+
+
 def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
                       internal_by_name=None):
     """Merge this run's slips into the existing booking file (if any).
@@ -618,9 +626,12 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
     booking_path = os.path.join(out_dir, f"booking_{date}.json")
     existing = _load_existing_json(
         booking_path, os.path.join(run_dir, f"booking_{date}.json"))
+    generation_id = _main_generation_id(run_dir)
     merged = {"date": date,
               "booked_at_utc": datetime.now(timezone.utc).isoformat(),
               "slips": {}}
+    if generation_id:
+        merged["generation_id"] = generation_id
     # F-252 canonical map: the config-derived map when given, else the
     # built-in fallback (standalone / test calls pass none).
     _canon_map = (internal_by_name if internal_by_name is not None
@@ -633,9 +644,14 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
                   for n in never_rebook}
     if existing:
         for k, v in existing.items():
-            if k not in ("date", "booked_at_utc", "slips"):
+            if k not in ("date", "booked_at_utc", "slips") \
+                    and k not in board_generation.GENERATION_KEYS:
                 merged[k] = v
-        merged["slips"].update(existing.get("slips") or {})
+        for _name, _entry in (existing.get("slips") or {}).items():
+            # Preserved entries keep only identity they already
+            # carry. An unstamped entry in a mixed file must not
+            # inherit the top level generation.
+            merged["slips"][_name] = _entry
         merged["slips"] = _drop_superseded_aliases(
             merged["slips"], log["slips"], _canon_map,
             protected_canons=_protected)
@@ -647,7 +663,29 @@ def merge_booking_log(log, date, out_dir, run_dir, never_rebook,
                 _canonical_slip_key(k, _canon_map) == _canon
                 for k in merged["slips"]):
             continue  # keep the existing (early-pass) record verbatim
+        if isinstance(entry, dict) and entry.pop(
+                "_preserve_generation", False):
+            if entry.get("generation_id") != generation_id:
+                entry["generation_conflict"] = (
+                    "journaled code generation %s is not proven "
+                    "for current generation %s"
+                    % (entry.get("generation_id"), generation_id))
+        elif generation_id and isinstance(entry, dict):
+            board_generation.stamp_document(entry, generation_id)
         merged["slips"][name] = entry
+    conflict = board_generation.find_generation_conflict(
+        merged, "booking document")
+    if not conflict:
+        stale = board_generation.stale_preserved_entries(
+            merged["slips"], generation_id, exempt=never_rebook)
+        if stale:
+            conflict = (
+                "preserved booking entry generation is not "
+                "proven for current generation in: %s"
+                % ", ".join(sorted(stale)))
+    if conflict:
+        board_generation.strip_generation_keys(merged)
+        merged["generation_conflict"] = conflict
     return merged, booking_path, bool(existing)
 
 
@@ -667,6 +705,7 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
     codes_path = os.path.join(out_dir, "codes.json")
     existing = _load_existing_json(
         codes_path, os.path.join(run_dir, "codes.json"))
+    generation_id = _main_generation_id(run_dir)
     merged_codes = dict((existing or {}).get("codes") or {})
     for name in order:
         entry = log["slips"].get(name) or {}
@@ -721,7 +760,12 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
     for i in range(1, 7):
         if early_by_cat.get(f"single_{i}"):
             merged_codes[f"Early single {i}"] = early_by_cat[f"single_{i}"]
-    slips_arr = list((existing or {}).get("slips") or [])
+    slips_arr = []
+    for _entry in (existing or {}).get("slips") or []:
+        # Preserved entries keep only identity they already
+        # carry. An unstamped entry in a mixed file must not
+        # inherit the top level generation.
+        slips_arr.append(_entry)
     # D-21: slips[] entries are keyed by the INTERNAL name
     # ("category") from this change on; pre-D-21 entries carry the
     # display name there, so index by both fields and by the entry's
@@ -763,7 +807,15 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
                  "alias_disclosure": s.get("alias_disclosure"),
                  "code_claim": s.get("code_claim"),
                  "shared_identical_leg_set": bool(
-                     s.get("shared_identical_leg_set"))}
+                     s.get("shared_identical_leg_set")),
+                 "generation_id": (
+                     None if board_generation.find_generation_conflict(s)
+                     else s["generation_id"]
+                     if "generation_id" in s
+                     else generation_id),
+                 "generation_conflict": (
+                     board_generation.find_generation_conflict(s)
+                     or s.get("generation_conflict"))}
         if category in by_cat:
             slips_arr[by_cat[category]] = entry
         elif name in by_cat:
@@ -782,6 +834,23 @@ def merge_codes_doc(log, order, display, early_by_cat, singles_label,
     doc = {"date": date,
            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
            "codes": merged_codes, "slips": slips_arr}
+    conflict = board_generation.find_generation_conflict(
+        doc, "codes document")
+    if not conflict:
+        stale = board_generation.stale_preserved_entries(
+            slips_arr, generation_id, exempt=never_rebook)
+        stale += board_generation.stale_codes_map(
+            merged_codes, slips_arr, generation_id,
+            exempt=never_rebook)
+        if stale:
+            conflict = (
+                "preserved codes entry generation is not proven "
+                "for current generation in: %s"
+                % ", ".join(sorted(set(stale))))
+    if conflict:
+        doc["generation_conflict"] = conflict
+    elif generation_id:
+        doc["generation_id"] = generation_id
     return doc, codes_path, bool(existing)
 
 
@@ -1500,6 +1569,38 @@ def _main():
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")
         return 2
+    if args.book or args.dry_run:
+        # Resolve one board generation before output folder,
+        # journal, binding or minting. A mixed board must mint
+        # nothing, never mint first and fail in the merge step.
+        try:
+            _main_generation_id(args.run_dir)
+            _out_dir = args.out_dir or args.run_dir
+            _journal = args.journal or \
+                _run_date.default_journal_path(args.run_dir)
+            _carried_paths = [_journal]
+            for _folder in (args.run_dir, _out_dir):
+                if not os.path.isdir(_folder):
+                    continue
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in ("codes.json", "early_codes.json",
+                                 "early_booking.json"))
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in sorted(os.listdir(_folder))
+                    if name.startswith("booking_")
+                    and name.endswith(".json"))
+            carried = board_generation.conflict_in_paths(
+                _carried_paths)
+            if carried:
+                raise board_generation.GenerationConflict(
+                    "carried booking record records a generation "
+                    "conflict: %s" % carried)
+        except board_generation.GenerationConflict as exc:
+            print("REFUSED: generation identity conflict, "
+                  "booking refused: %s" % exc)
+            return 2
     RUN = args.run_dir
     # The run date comes from the run folder name, never a hardcoded
     # value (merge_main.py does the same). All outputs/journal/log
@@ -1812,6 +1913,8 @@ def _main():
                 "ambiguous", "intent", "pending"):
             log["slips"][name] = {
                 "code": None, "requested": len(legs), "booked": 0,
+                "generation_id": _j.get("generation_id"),
+                "_preserve_generation": True,
                 "totalOdds": None, "booked_legs": [],
                 "unmatched": [], "verified": False,
                 "error": "%s booking entry journaled; NOT retried "
@@ -1835,7 +1938,13 @@ def _main():
             if prev_legs:
                 # F-244 legs kept for audit, verified only on leg
                 # identity hash proof (security review high 8).
-                log["slips"][name] = {"code": j["code"],
+                log["slips"][name] = {
+                                      "generation_id": (
+                                          None if _proof else
+                                          j.get("generation_id")),
+                                      "_preserve_generation":
+                                          not _proof,
+                                      "code": j["code"],
                                       "loadUrl": booking_links.load_url(
                                           j["code"], j.get("loadUrl")),
                                       "requested": len(legs), "booked": j["booked"],
@@ -1858,6 +1967,9 @@ def _main():
                 print(f"{name}: SKIPPED (already journaled {j['code']})")
                 return
             log["slips"][name] = {"code": j["code"],
+                                  "generation_id":
+                                      j.get("generation_id"),
+                                  "_preserve_generation": True,
                                   "loadUrl": booking_links.load_url(
                                       j["code"], j.get("loadUrl")),
                                   "requested": len(legs), "booked": j["booked"],

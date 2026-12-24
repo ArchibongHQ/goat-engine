@@ -57,6 +57,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import booking_journal
+import board_generation
 
 SCHEMA = "delivery-receipts-v1"
 FILENAME = "delivery_receipts.json"
@@ -97,6 +98,8 @@ def correction_declarations(doc):
             "prior_withheld_message_id":
                 doc.get("prior_withheld_message_id"),
             "cancelled_codes": list(doc.get("cancelled_codes") or []),
+            "generation_id": doc.get("generation_id"),
+            "generation_conflict": doc.get("generation_conflict"),
         }]
     return []
 
@@ -127,6 +130,10 @@ def _validate_doc(doc, path):
     if not isinstance(cancelled, list) or not all(
             isinstance(code, str) and code for code in cancelled):
         bad("cancelled_codes is not a list of codes")
+    top_generation = doc.get("generation_id")
+    if top_generation is not None and not \
+            board_generation.valid_generation_id(top_generation):
+        bad("generation_id is not a valid board generation identity")
     corrections = doc.get("corrections")
     declarations = {}
     if corrections is not None:
@@ -155,6 +162,11 @@ def _validate_doc(doc, path):
             if not set(row_cancelled).issubset(set(cancelled)):
                 bad("%s cancelled codes are missing from the "
                     "top level union" % where)
+            row_generation = row.get("generation_id")
+            if row_generation is not None and not \
+                    board_generation.valid_generation_id(row_generation):
+                bad("%s generation_id is not a valid board "
+                    "generation identity" % where)
             declarations[name] = row
         if corrections:
             latest = corrections[-1]
@@ -164,11 +176,15 @@ def _validate_doc(doc, path):
             if prior != latest.get("prior_withheld_message_id"):
                 bad("top level prior withheld message is not the "
                     "latest declared correction prior")
+            if top_generation != latest.get("generation_id"):
+                bad("top level generation_id is not the latest "
+                    "declared correction generation")
     if not declarations and correction:
         declarations[correction] = {
             "correction_id": correction,
             "prior_withheld_message_id": prior,
             "cancelled_codes": cancelled,
+            "generation_id": top_generation,
         }
     receipts = doc.get("receipts")
     if not isinstance(receipts, list):
@@ -288,12 +304,17 @@ def load_delivery_receipts_set(path_or_run_dir):
         return None
     declarations = []
     declaration_by_id = {}
+    generation_conflicts = []
     cancelled = []
     receipts = []
     seen_receipts = {}
     explicit_declaration_ids = set()
     for path in paths:
         doc = load_delivery_receipts(path)
+        conflict = board_generation.find_generation_conflict(
+            doc, os.path.basename(path))
+        if conflict:
+            generation_conflicts.append(conflict)
         explicit_rows = {
             row.get("correction_id"): row
             for row in (doc.get("corrections") or [])
@@ -319,6 +340,16 @@ def load_delivery_receipts_set(path_or_run_dir):
                         % (name, path))
                 if prior is None and incoming_prior is not None:
                     existing["prior_withheld_message_id"] = incoming_prior
+                existing_generation = existing.get("generation_id")
+                incoming_generation = row.get("generation_id")
+                if existing_generation and incoming_generation and \
+                        existing_generation != incoming_generation:
+                    raise ReceiptError(
+                        "delivery receipts declare correction %s "
+                        "with different board generations in %s"
+                        % (name, path))
+                if not existing_generation and incoming_generation:
+                    existing["generation_id"] = incoming_generation
                 # A legacy sibling file carries the cancelled code
                 # union at top level, so its declaration for a later
                 # correction appears to cancel older codes again.
@@ -433,6 +464,10 @@ def load_delivery_receipts_set(path_or_run_dir):
         "correction_id": latest.get("correction_id"),
         "prior_withheld_message_id":
             latest.get("prior_withheld_message_id"),
+        "generation_id": latest.get("generation_id"),
+        "generation_conflict": (
+            "; ".join(generation_conflicts)
+            if generation_conflicts else None),
         "cancelled_codes": cancelled,
         "corrections": declarations,
         "receipts": receipts,
@@ -444,6 +479,7 @@ def load_delivery_receipts_set(path_or_run_dir):
 def empty_doc():
     return {"schema": SCHEMA, "correction_id": None,
             "prior_withheld_message_id": None,
+            "generation_id": None,
             "cancelled_codes": [], "corrections": [],
             "receipts": []}
 
@@ -474,9 +510,66 @@ def _write(path, doc):
     return doc
 
 
+def _alternate_identity_problem(doc, target_generation=None):
+    """Differing generation identities retained in one document.
+
+    Alternate identity keys are lawful only when they agree with
+    the generation_id in the same record. A top level alternate
+    value must also agree with the top level generation_id.
+    """
+    top = doc.get("generation_id") if isinstance(doc, dict) else None
+    stack = [doc]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            values = {str(current[key]) for key in
+                      board_generation.GENERATION_KEYS
+                      if current.get(key) not in (None, "")}
+            if len(values) > 1:
+                return ("one delivery record carries conflicting "
+                        "generation identities: %s"
+                        % ", ".join(sorted(values)))
+            if current.get("generation_id") in (None, ""):
+                for key in board_generation.GENERATION_KEYS[1:]:
+                    value = current.get(key)
+                    if value not in (None, "") and (
+                            target_generation in (None, "")
+                            or str(value)
+                            != str(target_generation)):
+                        return (
+                            "delivery record alternate generation "
+                            "identity %s differs from generation "
+                            "%s" % (value, target_generation))
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    if isinstance(doc, dict):
+        for key in board_generation.GENERATION_KEYS[1:]:
+            value = doc.get(key)
+            if value not in (None, "") and top not in (None, "") \
+                    and str(value) != str(top):
+                return ("delivery document alternate generation "
+                        "identity %s differs from generation %s"
+                        % (value, top))
+    return None
+
+
+def _strip_alternate_identity_keys(value):
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key in board_generation.GENERATION_KEYS[1:]:
+                current.pop(key, None)
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return value
+
+
 def declare_correction(path_or_run_dir, *, correction_id,
                        prior_withheld_message_id=None,
-                       cancelled_codes=()):
+                       cancelled_codes=(), generation_id=None):
     """Declare one correction every channel must carry.
 
     A second correction may be declared after the first sends.
@@ -498,9 +591,40 @@ def declare_correction(path_or_run_dir, *, correction_id,
                for code in cancelled):
         raise ReceiptError(
             "cancelled codes must be non-empty code text")
+    if generation_id is not None and not \
+            board_generation.valid_generation_id(generation_id):
+        raise ReceiptError(
+            "generation_id is not a valid board generation identity")
     path = _path(path_or_run_dir)
+    run_dir = os.path.dirname(os.path.abspath(path))
+    try:
+        source_generation = board_generation.resolve_from_files(
+            run_dir,
+            ("verdicts.json", "slips.json", "arbiter_record.json"))
+    except board_generation.GenerationConflict as exc:
+        raise ReceiptError(str(exc))
+    if generation_id and source_generation and \
+            generation_id != source_generation:
+        raise ReceiptError(
+            "declared generation %s does not match the current "
+            "board generation %s" % (generation_id, source_generation))
+    resolved_generation = generation_id or source_generation
     with _locked(path):
         doc = _load_or_new(path)
+        conflict = board_generation.find_generation_conflict(doc)
+        if conflict:
+            raise ReceiptError(
+                "delivery record records a generation conflict; "
+                "refusing to declare a correction beside it: %s"
+                % conflict)
+        alternate = _alternate_identity_problem(
+            doc, resolved_generation or doc.get("generation_id"))
+        if alternate:
+            raise ReceiptError(
+                "delivery record generation identity is not "
+                "proven; refusing to declare beside it: %s"
+                % alternate)
+        _strip_alternate_identity_keys(doc)
         declarations = correction_declarations(doc)
         existing = _declaration_for(doc, correction_id)
         sent_for_existing = [r for r in doc["receipts"]
@@ -519,6 +643,11 @@ def declare_correction(path_or_run_dir, *, correction_id,
                     raise ReceiptError(
                         "declaration is frozen by sent receipts; "
                         "cancelled codes cannot change")
+                if generation_id is not None and generation_id != \
+                        existing.get("generation_id"):
+                    raise ReceiptError(
+                        "declaration is frozen by sent receipts; "
+                        "board generation cannot change")
                 return doc
             if prior_withheld_message_id is not None:
                 existing["prior_withheld_message_id"] = \
@@ -528,6 +657,8 @@ def declare_correction(path_or_run_dir, *, correction_id,
                 if code not in merged_codes:
                     merged_codes.append(code)
             existing["cancelled_codes"] = merged_codes
+            if resolved_generation:
+                existing["generation_id"] = resolved_generation
             declarations = [existing if row.get("correction_id") ==
                             correction_id else row
                             for row in declarations]
@@ -540,12 +671,14 @@ def declare_correction(path_or_run_dir, *, correction_id,
                 "correction_id": correction_id,
                 "prior_withheld_message_id": prior_withheld_message_id,
                 "cancelled_codes": list(cancelled),
+                "generation_id": resolved_generation,
             })
         latest = declarations[-1]
         doc["corrections"] = declarations
         doc["correction_id"] = latest["correction_id"]
         doc["prior_withheld_message_id"] = latest.get(
             "prior_withheld_message_id")
+        doc["generation_id"] = latest.get("generation_id")
         merged = []
         for row in declarations:
             for code in row.get("cancelled_codes") or []:
@@ -627,6 +760,24 @@ def record_receipt(path_or_run_dir, *, channel, kind,
     path = _path(path_or_run_dir)
     with _locked(path):
         doc = _load_or_new(path)
+        conflict = board_generation.find_generation_conflict(doc)
+        if conflict:
+            raise ReceiptError(
+                "delivery record records a generation conflict; "
+                "refusing to record a receipt beside it: %s"
+                % conflict)
+        _declaration = _declaration_for(
+            doc, str(correction_id) if correction_id
+            else doc.get("correction_id"))
+        alternate = _alternate_identity_problem(
+            doc, doc.get("generation_id")
+            or (_declaration or {}).get("generation_id"))
+        if alternate:
+            raise ReceiptError(
+                "delivery record generation identity is not "
+                "proven; refusing to record a receipt beside "
+                "it: %s" % alternate)
+        _strip_alternate_identity_keys(doc)
         declared = doc.get("correction_id")
         correction_id = str(correction_id) if correction_id \
             else declared
@@ -747,6 +898,7 @@ def main(argv=None):
     declare.add_argument("--prior-withheld-message-id", type=int)
     declare.add_argument("--cancelled-code", action="append",
                          default=[])
+    declare.add_argument("--generation-id")
     record = sub.add_parser("record")
     record.add_argument("--run-dir", required=True)
     record.add_argument("--channel", required=True, choices=CHANNELS)
@@ -765,11 +917,13 @@ def main(argv=None):
                 args.run_dir, correction_id=args.correction_id,
                 prior_withheld_message_id=
                 args.prior_withheld_message_id,
-                cancelled_codes=args.cancelled_code)
+                cancelled_codes=args.cancelled_code,
+                generation_id=args.generation_id)
             print(json.dumps(
                 {k: doc.get(k) for k in
                  ("schema", "correction_id",
-                  "prior_withheld_message_id", "cancelled_codes")},
+                  "prior_withheld_message_id", "generation_id",
+                  "cancelled_codes")},
                 indent=2, sort_keys=True))
         else:
             text = None
