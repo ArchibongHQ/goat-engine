@@ -740,10 +740,22 @@ def scored_share_for_run(run, board_fixtures=None, verdicts=None,
     if err:
         return ("FAIL", "scored_share.json corrupt (%s): the board "
                 "header carries no scored-share figure" % err)
-    if not isinstance(census, dict) or census.get("unavailable"):
+    analysed = census.get("fixtures_analysed") \
+        if isinstance(census, dict) else None
+    stale = (board_fixtures is not None
+             and isinstance(analysed, int)
+             and analysed != board_fixtures)
+    if not isinstance(census, dict) or census.get("unavailable") \
+            or stale:
         # Rederive an unavailable census and never write one: an
         # early derivation before candidate files exist must not
-        # poison every later checklist run.
+        # poison every later checklist run. A stale census is the
+        # same defect with numbers attached: the 24 Dec 2026 early
+        # census covered 2 fixtures and was quoted against the 56
+        # fixture main board because only a missing census was
+        # rederived. Regenerate it for this board; if the fresh
+        # census still covers a different total, the status check
+        # below fails it as stale with the fresh counts.
         try:
             import scored_share as _ss
             census = _ss.compute_scored_share(
@@ -811,6 +823,55 @@ def scored_share_status(census, board_fixtures=None):
         return "PASS", ev
     return ("WARN", ev + ": below floor, published in board header "
             "(D-20 flag, not a gate)")
+
+
+def rebuild_stale_all_fixtures(run, fx_date, board_fixtures,
+                               builder_path=None):
+    """Rebuild a stale all-fixtures file; return (rebuilt, note).
+
+    The early pass builds all_fixtures_<date>.html from the early
+    inputs under the same name the main board uses. When the main
+    build step never reran, the checklist verified the early file
+    (2 fixtures on 24 Dec 2026) against the main inputs (56
+    fixtures) and checks 1, 2, 4, 5 and 9 failed on a file that
+    was never this board's. The builder proof manifest counts the
+    fixtures rendered, so a manifest total that differs from the
+    board is proof of staleness: rebuild from the main inputs
+    once, then verify as usual. A matching or missing manifest is
+    left alone; missing-manifest files keep failing check 9 by
+    name instead of being silently rebuilt over.
+    """
+    if not board_fixtures:
+        return False, "no board fixture total to compare"
+    manifest_path = os.path.join(
+        run, "all_fixtures_%s.manifest.json" % fx_date)
+    manifest, err = safe_load(manifest_path, None)
+    if err or not isinstance(manifest, dict):
+        return False, "no readable proof manifest"
+    rendered = manifest.get("fixtures")
+    if not isinstance(rendered, int) or rendered == board_fixtures:
+        return False, "manifest fixtures %r matches board" % rendered
+    builder = builder_path or os.path.join(
+        HERE, "build_fixtures_file.py")
+    try:
+        r = subprocess.run(
+            [sys.executable, builder, "--run-dir", run,
+             "--date", fx_date],
+            capture_output=True, text=True, timeout=600)
+    except Exception as exc:  # named, never silent
+        return False, ("stale all-fixtures file (%d fixtures in "
+                       "manifest, board has %d) and rebuild failed: "
+                       "%s" % (rendered, board_fixtures, exc))
+    if r.returncode != 0:
+        return False, ("stale all-fixtures file (%d fixtures in "
+                       "manifest, board has %d) and rebuild exit "
+                       "%d: %s" % (rendered, board_fixtures,
+                                   r.returncode,
+                                   (r.stderr or r.stdout or "")
+                                   .strip()[-300:]))
+    return True, ("rebuilt stale all-fixtures file: manifest "
+                  "counted %d fixtures, board has %d"
+                  % (rendered, board_fixtures))
 
 
 def preview_retry_note(vs):
@@ -3907,6 +3968,16 @@ def main():
                  "WITHHELD (step 9B failure rule: board unaffected)")
     else:
         fx_path = os.path.join(run, fx_name)
+        _fx_prefix = ""
+        if not os.path.basename(opt["verdicts"]).startswith("early_"):
+            # A stale early file under the main name is rebuilt
+            # from the main inputs before verification (24 Dec
+            # 2026). The note rides in the evidence either way.
+            _fx_rebuilt, _fx_note = rebuild_stale_all_fixtures(
+                run, fx_date, len(vs) or None)
+            if _fx_rebuilt or "rebuild" in _fx_note:
+                print("rep-fixtures: %s" % _fx_note)
+                _fx_prefix = _fx_note + "; "
         fx_lines, fx_exit, fx_stderr = [], None, ""
         try:
             # Early board: verify against the early_* inputs the
@@ -3937,7 +4008,8 @@ def main():
             fx_18_failed = [n for n in fx_failed if n != 9]
             if fx_18_failed:
                 failed_line = next((ln for ln in fx_lines if ln.startswith("FAILED:")), "")
-                ev = (f"{fx_name}: verify_fixtures_file.py checks "
+                ev = (_fx_prefix
+                      + f"{fx_name}: verify_fixtures_file.py checks "
                       f"{fx_18_failed} FAILED"
                       + (f"; {failed_line}" if failed_line else ""))
                 set_("rep-fixtures", "FAIL", ev[:400])
@@ -3957,7 +4029,8 @@ def main():
                      + (f"; {_fx_detail}" if _fx_detail else ""))
             else:
                 set_("rep-fixtures", "PASS",
-                     f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
+                     _fx_prefix
+                     + f"{fx_name} ({os.path.getsize(fx_path) / 1024 / 1024:.1f} MB): "
                      "verify_fixtures_file.py checks 1-9 PASS "
                      "(determinism by proof manifest, F-337)")
     # results / calibration: yesterday's run folder

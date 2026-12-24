@@ -64,6 +64,25 @@ Commits and prints a dry run. It never tags or publishes by itself.
   lane fence when the two branches meet. Booking identity
   failures remain with their own lane. Booking stays held
   until a fresh full suite passes on the final merged head.
+
+- Coverage, census and all-fixtures stale artefact fix,
+  24 Dec 2026, branch
+  fix/coverage-census-allfixtures-20261224. The early pass
+  writes the scored-share census and the all-fixtures file
+  under the main board names, so when the main build steps
+  never reran, the checklist read the early two fixture
+  artefacts against the fifty six fixture main board. A
+  census covering a different fixture total than the board
+  is now regenerated for that board instead of quoted, and
+  an all-fixtures file whose proof manifest counts a
+  different fixture total is rebuilt from the main inputs
+  before verification, with the rebuild named in the
+  checklist evidence. A selected Handicap leg now counts as
+  the concrete candidate line for the asian handicap family
+  even when the evaluated family record carries no best
+  line, while a Double Chance leg stamped asian handicap
+  stays a named contradiction. No check, floor, or gate was
+  weakened.
 - Skip register rows fix, 24 Dec 2026, branch
   fix/skip-register-rows-20261224. The skipped test register
   now carries rows for the five scanned skip sites that had
