@@ -127,8 +127,10 @@ from datetime import datetime, timezone
 from goat_scoring import edge_component
 try:
     from market_register import classify_market as _classify_market
+    from market_register import is_under_direction as _is_under_direction
 except ImportError:  # pragma: no cover - register lands with this file
     _classify_market = None
+    _is_under_direction = None
 import xg_provenance
 import goat_pricing as gp  # D-18: measured Both Halves rate (never the Poisson tensor)
 
@@ -288,6 +290,9 @@ _is_half_total_market = _selector_leg_identity._is_half_total_market
 _is_both_halves_under_market = (
     _selector_leg_identity._is_both_halves_under_market)
 
+_market_pricing_arms = _load_selector_sibling("market_pricing_arms")
+price_exact_outcome = _market_pricing_arms.price_exact_outcome
+
 _ONE_ENGINE = None
 
 
@@ -327,7 +332,8 @@ try:
     from formation_input import formation_from_lineups
     from shots_input import (split_shots, attack_shots_rate,
                              shots_attack_adjustment, shots_story_signals)
-    from game_state_priors import state_adjusted_half_probs
+    from game_state_priors import (state_adjusted_half_probs,
+                                   state_adjusted_half_tensor)
     _SLICE_C_AVAILABLE = True
 except ImportError:  # pragma: no cover - new modules land with this file
     _SLICE_C_AVAILABLE = False
@@ -3155,6 +3161,7 @@ def index_inventory(event):
             continue
         idx["markets_by_name"].setdefault(name, []).append(
             {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+             "specifier": mk.get("specifier") or "",
              "outcomes": clean})
         lname = name.lower()
         if name == "1X2" and idx["1x2"] is None:
@@ -3200,8 +3207,10 @@ def index_inventory(event):
             # §3(a) arm: cup-tie qualification.
             idx["to_qualify"] = clean
         elif name == "1X2 & Over/Under":
-            # §3(a) arm: Result & Total Goals AND-combos.
-            idx["rtg"] = clean
+            # Result & Total Goals arrives as one market row per
+            # total line. Merge outcome labels across rows. Keeping
+            # only the last row silently dropped every other line.
+            idx["rtg"] = {**(idx.get("rtg") or {}), **clean}
         elif name == "2nd Half - Double Chance":
             # §3(a) arm: 2nd Half Double Chance. BEFORE the generic
             # "2nd half" bucket below — this is a DC market, not a
@@ -3227,7 +3236,8 @@ def index_inventory(event):
         elif name == "Excluded Goals":
             idx["excluded"] = clean
         elif name == "Double Chance & Total":
-            idx["dc_total"] = clean
+            # One market row per total line, as with 1X2 & Over/Under.
+            idx["dc_total"] = {**(idx.get("dc_total") or {}), **clean}
         elif "corner" in lname:
             # F-327/audit-06: corner markets (handicap/1X2/range/1H)
             # must never fall into the goals-handicap or halves
@@ -3255,6 +3265,7 @@ def index_inventory(event):
             # line lives in the market DESC, parsed by the RTG arm.
             idx["or_markets"].append({"id": mk.get("id"), "name": name,
                                       "desc": mk.get("desc"),
+                                      "specifier": mk.get("specifier") or "",
                                       "outcomes": clean})
         elif "win either half" in lname or "to win either half" in lname:
             # Win Either Half, normalised to {side: {"Yes": o, "No": o}}.
@@ -3287,7 +3298,9 @@ def index_inventory(event):
             if "half" in lname:
                 idx["halves"].setdefault(
                     "h1" if "1st" in lname else "h2", []).append(
-                    {"id": mk.get("id"), "name": name, "outcomes": clean})
+                    {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                     "specifier": mk.get("specifier") or "",
+                     "outcomes": clean})
             elif "asian" in lname or "asian" in _desc.lower():
                 idx["ah_asian"].append(
                     {"id": mk.get("id"), "desc": mk.get("desc"),
@@ -3300,13 +3313,19 @@ def index_inventory(event):
             idx["team_totals"].append({"name": name, "outcomes": clean})
         elif "1st half" in lname or "first half" in lname:
             idx["halves"].setdefault("h1", []).append(
-                {"id": mk.get("id"), "name": name, "outcomes": clean})
+                {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                     "specifier": mk.get("specifier") or "",
+                     "outcomes": clean})
         elif "2nd half" in lname or "second half" in lname:
             idx["halves"].setdefault("h2", []).append(
-                {"id": mk.get("id"), "name": name, "outcomes": clean})
+                {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                     "specifier": mk.get("specifier") or "",
+                     "outcomes": clean})
         elif "both halves" in lname:
             idx["halves"].setdefault("bh", []).append(
-                {"id": mk.get("id"), "name": name, "outcomes": clean})
+                {"id": mk.get("id"), "name": name, "desc": mk.get("desc"),
+                     "specifier": mk.get("specifier") or "",
+                     "outcomes": clean})
         else:
             for fam, keys in (("corners", ("corner",)), ("cards", ("card", "booking")),
                               ("shots", ("shot",)), ("fouls", ("foul",)),
@@ -3588,9 +3607,185 @@ def _pair_fair(outcomes, label, devig_hook=None, devig_method=None,
 
 
 
+def _exact_arm_overlap_factor(name):
+    low = str(name or "").lower()
+    if "double chance &" in low or "dc and over/under" in low \
+            or low.startswith("dc &") or " - dc &" in low \
+            or low.endswith("- double chance"):
+        # Each result is covered by two double-chance outcomes, so
+        # fair probabilities across the book sum to two, not one.
+        return 2.0
+    return 1.0
+
+
+def _add_exact_pricing_arms(event, legs, ens, tensor, devig_hook,
+                            devig_method):
+    """Price missing halves, result-and-totals and combo outcomes.
+
+    Raw market rows are the identity source. Name, description,
+    specifier, outcome and odds stay together, so a sibling line can
+    never supply the price or probability for another line. Existing
+    exact legs win. Banned directions go to the evaluated record.
+    Combo family legs stay shadow and ineligible. A variant whose
+    settlement meaning is unproved returns no price from the arm and
+    remains market_unmodeled in the manifest.
+    """
+    if not tensor or _classify_market is None:
+        return
+    # Cells below one billionth carry under three ten-millionths of
+    # total mass on a normal grid. Dropping them halves exact-arm
+    # run time. The pricing module renormalises the kept mass, so
+    # every settlement vector still sums to one.
+    tensor = {cell: p for cell, p in tensor.items() if p >= 1e-9}
+    if not tensor:
+        return
+    for record in legs + ens:
+        stamp_exact_identity(record)
+    seen = {(r.get("market_name"), r.get("specifier") or "",
+             r.get("outcome")) for r in legs + ens if r.get("outcome")}
+    expected = {"ft": 0.0, "1h": 0.0, "2h": 0.0}
+    total_p = sum(p for p in tensor.values() if p > 0)
+    if total_p <= 0:
+        return
+    for (h1, a1, h2, a2), p in tensor.items():
+        expected["1h"] += p * (h1 + a1) / total_p
+        expected["2h"] += p * (h2 + a2) / total_p
+        expected["ft"] += p * (h1 + a1 + h2 + a2) / total_p
+
+    def scope_of(name):
+        low = str(name or "").lower()
+        if low.startswith("ht ") or "1st half" in low:
+            return "1h"
+        if "2nd half" in low:
+            return "2h"
+        return "ft"
+
+    offered_lines = {}
+    rows = []
+    raw_markets = (event or {}).get("markets") or \
+        ((event or {}).get("odds") or {}).get("markets") or []
+    for mk in raw_markets:
+        if mk.get("status") not in (0, None):
+            continue
+        name = mk.get("name") or mk.get("desc") or ""
+        _cls = _classify_market(name, mk.get("desc") or "")
+        family, stage = _cls["family"], _cls["stage"]
+        if family not in _market_pricing_arms.PRICING_ARM_FAMILIES:
+            continue
+        outcomes = {}
+        for label, odds in (mk.get("outcomes") or {}).items():
+            value = _num(odds)
+            if value is not None and value > 1.0:
+                outcomes[str(label)] = value
+        if not outcomes:
+            continue
+        vectors = {}
+        for label in outcomes:
+            vector = price_exact_outcome(
+                tensor, name, label,
+                specifier=mk.get("specifier") or "",
+                desc=mk.get("desc") or "")
+            vectors[label] = vector
+            if vector and vector.get("line") is not None:
+                offered_lines.setdefault(
+                    (name, scope_of(name)), set()).add(vector["line"])
+        rows.append((mk, name, family, stage, outcomes, vectors))
+
+    def distance_line(name, line):
+        if line is None:
+            return None
+        lines = sorted(offered_lines.get((name, scope_of(name))) or [line])
+        below = [value for value in lines
+                 if value < expected[scope_of(name)]]
+        return max(below) if below else min(lines)
+
+    # Existing result-and-total and half-total legs used their own
+    # line as the distance line. That let a trivial low line compete
+    # as if it were the central line. Apply the same central-line
+    # distance rule the plain totals arm already uses.
+    for leg in legs:
+        family = _classify_market(
+            leg.get("market_name") or "")["family"]
+        if family in _market_pricing_arms.PRICING_ARM_FAMILIES \
+                and leg.get("line") is not None:
+            leg["line_distance"] = distance_line(
+                leg.get("market_name"), leg.get("line"))
+
+    for mk, name, family, stage, outcomes, vectors in rows:
+        specifier = mk.get("specifier") or ""
+        desc = mk.get("desc") or ""
+        labels = list(outcomes)
+        fair = devig_market(
+            [outcomes[label] for label in labels],
+            "multi" if len(labels) > 2 else "two_way",
+            devig_hook, devig_method, family=family)
+        factor = _exact_arm_overlap_factor(name)
+        for position, label in enumerate(labels):
+            key = (name, specifier, label)
+            if key in seen:
+                continue
+            vector = vectors.get(label)
+            if vector is None:
+                continue
+            seen.add(key)
+            banned = bool(_is_under_direction
+                          and _is_under_direction(name, label, family))
+            p_win = vector["p_win"] + 0.5 * vector["p_half_win"]
+            p_push = (vector["p_push"] + 0.5 * vector["p_half_win"]
+                      + 0.5 * vector["p_half_loss"])
+            if banned:
+                ens.append({
+                    "story": "HALVES" if family == "halves"
+                    else "RESULT_TOTALS",
+                    "market": name, "market_name": name,
+                    "specifier": specifier, "outcome": label,
+                    "line": vector.get("line"), "eligible": False,
+                    "family": family, "register_stage": stage,
+                    "model_p": p_win,
+                    "settlement_vector": {
+                        k: vector[k] for k in
+                        ("p_win", "p_half_win", "p_push",
+                         "p_half_loss", "p_loss")},
+                    "reason": "Banned direction - recorded, never "
+                              "selected"})
+                continue
+            if fair and position < len(fair):
+                p_fair = min(0.999, factor * fair[position])
+                fair_method = (
+                    "overlap-aware-devig factor %.0f" % factor
+                    if factor != 1.0 else "exact-book-devig")
+            else:
+                p_fair = p_win
+                fair_method = "model-only"
+            story = "HALVES" if family == "halves" else "RESULT_TOTALS"
+            leg = _mk_leg(
+                story, name, vector.get("line"), outcomes[label],
+                p_win, p_push, p_fair,
+                {"outcome": label, "market_name": name,
+                 "specifier": specifier, "family": family,
+                 "register_stage": stage,
+                 "pricing_arm": "exact-half-tensor",
+                 "p_fair_method": fair_method,
+                 "settlement_vector": {
+                     k: vector[k] for k in
+                     ("p_win", "p_half_win", "p_push",
+                      "p_half_loss", "p_loss")}})
+            leg["line_distance"] = distance_line(name, vector.get("line"))
+            if " or over " in name.lower() or \
+                    name.lower().endswith(" or gg/ng"):
+                leg["or_market"] = True
+            if stage == "shadow":
+                leg["eligible"] = False
+                leg["shadow"] = True
+                leg["shadow_reason"] = (
+                    "Combo family priced for proof only. It stays "
+                    "ineligible until the family promotion bar passes.")
+            legs.append(leg)
+
+
 def build_legs(event, feats, central, grid, half_probs, idx, pool,
                devig_hook=None, devig_method=None, priced_ladders=None,
-               ladder_refusals=None):
+               ladder_refusals=None, half_tensor=None):
     """Price every adapted story leg for one fixture (design step 7).
 
     ``priced_ladders`` is the ``by_line`` dict from
@@ -4421,11 +4616,13 @@ def build_legs(event, feats, central, grid, half_probs, idx, pool,
                 legs.append(_mk_leg(
                     "RESULT_TOTALS", "Double Chance & Total", _line,
                     _dct[_k_dct], _p_dct, 0.0,
-                    _fair_dct[_keys_dct.index(_k_dct)]
+                    min(0.999, 2.0 * _fair_dct[_keys_dct.index(_k_dct)])
                     if _fair_dct else _p_dct,
                     {"outcome": _k_dct,
-                     "p_fair_method": "six-outcome-devig"
+                     "p_fair_method": "overlap-aware-devig factor 2"
                      if _fair_dct else "model-only"}))
+    _add_exact_pricing_arms(event, legs, ens, half_tensor,
+                            devig_hook, devig_method)
     for _leg in legs + ens:
         stamp_exact_identity(_leg)
     return legs, ens, notes
@@ -4915,10 +5112,13 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
             "state_inputs": feats.get("d19_state_inputs") or [],
             "lambda_source": feats.get("lambda_source")}
         if _tilt_ok:
-            _adj_hp, _gs_info = state_adjusted_half_probs(
-                tensor, grid, feats.get("red_card_rates"))
+            _adj_hp, _gs_info, _tilted_tensor = \
+                state_adjusted_half_tensor(
+                    tensor, grid, feats.get("red_card_rates"))
             if _adj_hp:
                 half_probs = _adj_hp
+                if _tilted_tensor:
+                    tensor = _tilted_tensor
                 verdict["half_probs"] = {k: round(v, 4)
                                          for k, v in half_probs.items()}
             verdict["halves_state_priors"] = _gs_info
@@ -4974,7 +5174,8 @@ def _select_fixture_inner(event, verdict, fd_row, last5, enrichment,
     legs, ens, notes = build_legs(event, feats, central, grid, half_probs,
                                   idx, pool, devig_hook, devig_method,
                                   priced_ladders=priced_ladders,
-                                  ladder_refusals=ladder_refusals)
+                                  ladder_refusals=ladder_refusals,
+                                  half_tensor=tensor)
     verdict["notes"] = notes
     # Corners market blend is already inside build_legs (P2 cross-market
     # input); record the serial-correlation diagnostics for the count

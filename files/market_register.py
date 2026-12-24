@@ -101,6 +101,12 @@ def is_under_direction(market, outcome, family=None):
     if "or under" in m and not (
             "over or under" in m and o.startswith("over")):
         return True
+    # The No complement of an Or Over market wins only when the
+    # result part fails and the total stays Under. The No complement
+    # of an Or GG market wins only when the result part fails and
+    # GG-No holds. Both are banned direction, not lawful No sides.
+    if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+        return True
     if is_gg_no(market, outcome, family):
         return True
     if fam in ("totals", "asian_totals", "team_totals") \
