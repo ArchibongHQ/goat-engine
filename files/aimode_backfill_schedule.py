@@ -152,6 +152,7 @@ class GapTask:
     consumed_by: str = None
     consumed_before_hash: str = None
     consumed_after_hash: str = None
+    consumed_readback_hash: str = None
 
     @property
     def task_id(self):
@@ -265,7 +266,8 @@ _TASK_KEYS = {
     "severity", "status", "attempts", "routes_tried", "empty_routes",
     "next_retry_at", "answer_ref", "answer", "agent_id", "last_error",
     "fetched_at", "consumed_by", "consumed_before_hash",
-    "consumed_after_hash", "task_id", "query_hash", "answer_hash"}
+    "consumed_after_hash", "consumed_readback_hash",
+    "task_id", "query_hash", "answer_hash"}
 _ROUTE_KEYS = {"name", "healthy", "pages", "cooldown_until",
                "captcha_count", "answered_count", "egress"}
 _checkpoint_locks = {}
@@ -276,6 +278,16 @@ def _checkpoint_lock(path):
     key = str(Path(path).resolve())
     with _checkpoint_locks_guard:
         return _checkpoint_locks.setdefault(key, threading.RLock())
+
+
+def _valid_date(value):
+    if not isinstance(value, str) or not _DATE_RE.match(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
 
 
 def _bad(message):
@@ -340,14 +352,20 @@ def _validate_task_row(row):
         _bad("query_hash mismatch for %s" % row["task_id"])
     if row["answer_hash"] != answer_hash(row["answer"]):
         _bad("answer_hash mismatch for %s" % row["task_id"])
+    if row["fetched_at"] is not None:
+        try:
+            _parse_time(row["fetched_at"])
+        except Exception:
+            _bad("fetched_at is not a time")
     if row["answer"] is not None and not row["fetched_at"]:
         _bad("answered task %s has no fetched_at" % row["task_id"])
     if row["status"] == "consumed":
-        if not row["consumed_by"] \
+        if row["answer"] is None or not row["consumed_by"] \
                 or not _HASH_RE.match(row["consumed_before_hash"] or "") \
-                or not _HASH_RE.match(row["consumed_after_hash"] or ""):
-            _bad("consumed task %s has no reader proof"
-                 % row["task_id"])
+                or not _HASH_RE.match(row["consumed_after_hash"] or "") \
+                or row["consumed_readback_hash"] != row["answer_hash"]:
+            _bad("consumed task %s has no reader proof bound to "
+                 "its answer" % row["task_id"])
     return task
 
 
@@ -365,7 +383,8 @@ def _validate_route_row(row):
     return Route(**row)
 
 
-def stamp_consumed_by_reader(task, reader, before, after):
+def stamp_consumed_by_reader(task, reader, before, after,
+                             readback=None):
     """Stamp consumed only from a real reader readback.
 
     The scheduler wrapping its own answer in a bucket is attachment,
@@ -377,12 +396,21 @@ def stamp_consumed_by_reader(task, reader, before, after):
         return False
     if not isinstance(reader, str) or not reader.strip():
         return False
+    if task.answer is None:
+        return False
     if after is None or _canonical_hash(before) == _canonical_hash(after):
+        return False
+    # The value the reader actually read must be this task answer.
+    # Derived after values are fine only with that readback named.
+    seen = task.answer if readback is None and after == task.answer \
+        else readback
+    if seen is None or _canonical_hash(seen) != answer_hash(task.answer):
         return False
     task.status = "consumed"
     task.consumed_by = reader.strip()
     task.consumed_before_hash = _canonical_hash(before)
     task.consumed_after_hash = _canonical_hash(after)
+    task.consumed_readback_hash = answer_hash(task.answer)
     return True
 
 
@@ -402,7 +430,7 @@ class Checkpoint:
     def save(self, tasks, routes, metadata=None):
         metadata = dict(metadata or {})
         if "date" in metadata and metadata["date"] is not None \
-                and not _DATE_RE.match(str(metadata["date"])):
+                and not _valid_date(metadata["date"]):
             _bad("metadata date must be YYYY-MM-DD")
         rows = []
         for task in tasks:
@@ -482,7 +510,7 @@ class Checkpoint:
             _bad("tasks, routes and metadata have wrong types")
         metadata = payload["metadata"]
         date = metadata.get("date")
-        if date is not None and not _DATE_RE.match(str(date)):
+        if date is not None and not _valid_date(date):
             _bad("metadata date must be YYYY-MM-DD")
         if expected_date is not None and date != expected_date:
             _bad("stale checkpoint date %r, expected %r"
@@ -591,14 +619,19 @@ def is_blocked_answer(value):
         return value.get("status") in ("captcha", "blocked",
                                        "route_blocked")
     raw = str(value or "").strip()
+    text = raw.lower()
     if raw[:1] in ("{", "["):
         try:
             parsed = json.loads(raw)
         except ValueError:
             parsed = None
+        if isinstance(parsed, dict) and parsed.get("status") in (
+                "captcha", "blocked", "route_blocked"):
+            return True
         if isinstance(parsed, (dict, list)):
-            return False
-    text = raw.lower()
+            # Bare captcha word in lawful JSON is data. Strong
+            # challenge phrases are a block payload, not data.
+            return any(marker in text for marker in BLOCKED_MARKERS)
     if any(marker in text for marker in BLOCKED_MARKERS):
         return True
     if ("captcha" in text or "recaptcha" in text) \
@@ -921,7 +954,23 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
                       "nonce": nonce, "started_at": clock(),
                       "rejected_task_ids": []}
             agents.append(record)
-            save_checkpoint()
+            try:
+                save_checkpoint()
+            except Exception:
+                for _shard, _record, _handle in handles:
+                    if _handle is not None:
+                        try:
+                            _handle.terminate()
+                        except Exception:
+                            pass
+                        try:
+                            _handle.wait(timeout=5)
+                        except Exception:
+                            try:
+                                _handle.kill()
+                            except Exception:
+                                pass
+                raise
             try:
                 params = inspect.signature(child_launcher).parameters
                 if "nonce" in params or any(
@@ -956,229 +1005,313 @@ def supervise_route_agents(tasks, routes, child_launcher, merge,
             if handle is not None:
                 launch_failures[shard["route"]] = 0
             handles.append((shard, record, handle))
-        for shard, record, handle in handles:
-            if handle is None:
-                continue
-            try:
-                timeout = child_timeout_s
-                if deadline_epoch is not None:
-                    remaining = deadline_epoch - clock()
-                    timeout = remaining if timeout is None else min(
-                        timeout, remaining)
-                if timeout is None:
-                    exit_code = handle.wait()
-                elif timeout <= 0:
-                    raise subprocess.TimeoutExpired(
-                        cmd=record["agent_id"], timeout=timeout)
-                else:
-                    exit_code = handle.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                record["timeout"] = True
+        try:
+            for shard, record, handle in handles:
+                if handle is None:
+                    continue
                 try:
-                    handle.terminate()
-                    exit_code = handle.wait(timeout=5)
-                except Exception:
+                    timeout = child_timeout_s
+                    if deadline_epoch is not None:
+                        remaining = deadline_epoch - clock()
+                        timeout = remaining if timeout is None else min(
+                            timeout, remaining)
+                    if timeout is None:
+                        exit_code = handle.wait()
+                    elif timeout <= 0:
+                        raise subprocess.TimeoutExpired(
+                            cmd=record["agent_id"], timeout=timeout)
+                    else:
+                        exit_code = handle.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    record["timeout"] = True
                     try:
-                        handle.kill()
-                    except Exception:
-                        pass
-                    try:
+                        handle.terminate()
                         exit_code = handle.wait(timeout=5)
                     except Exception:
+                        try:
+                            handle.kill()
+                        except Exception:
+                            pass
+                        try:
+                            exit_code = handle.wait(timeout=5)
+                        except Exception:
+                            exit_code = EXIT_CHILD_CRASH
+                    if exit_code == 0:
                         exit_code = EXIT_CHILD_CRASH
-                if exit_code == 0:
-                    exit_code = EXIT_CHILD_CRASH
-                poll = getattr(handle, "poll", None)
-                if callable(poll) and poll() is None:
-                    record["surviving_pid"] = getattr(handle, "pid",
-                                                      None)
-            except Exception as exc:
-                exit_code = EXIT_CHILD_CRASH
-                record["error"] = "%s: %s" % (type(exc).__name__, exc)
-            result = {}
-            result_fn = getattr(handle, "result", None)
-            if callable(result_fn):
-                try:
-                    result = result_fn() or {}
+                    poll = getattr(handle, "poll", None)
+                    if callable(poll) and poll() is None:
+                        record["surviving_pid"] = getattr(handle, "pid",
+                                                          None)
                 except Exception as exc:
-                    result = {"error": "%s: %s" %
-                              (type(exc).__name__, exc)}
-            if not isinstance(result, dict):
-                result = {"error": "child result is not an object"}
-            if exit_code is None:
-                exit_code = EXIT_CHILD_CRASH
-            # Exit code from the operating system outranks any
-            # status text the child wrote about itself.
-            status = ("captcha" if exit_code == EXIT_CAPTCHA else
-                      "complete" if exit_code == 0 else "crash")
-            binding_errors = []
-            if result.get("agent_id") != record["agent_id"]:
-                binding_errors.append("agent_id mismatch")
-            if result.get("route") != shard["route"]:
-                binding_errors.append("route mismatch")
-            if result.get("nonce") != record["nonce"]:
-                binding_errors.append("nonce mismatch")
-            handle_pid = getattr(handle, "pid", None)
-            if handle_pid is not None and result.get("pid") is not None \
-                    and result.get("pid") != handle_pid:
-                binding_errors.append("pid mismatch")
-            if result.get("binding_error"):
-                binding_errors.append(str(result["binding_error"]))
-            assigned_claim = result.get("assigned_task_ids")
-            if not isinstance(assigned_claim, list) \
-                    or len(assigned_claim) != len(record["task_ids"]) \
-                    or set(assigned_claim) != set(record["task_ids"]):
-                binding_errors.append("assigned_task_ids mismatch")
-            answers_claim = result.get("answers") \
-                if isinstance(result.get("answers"), dict) else {}
-            query_hashes = result.get("query_hashes")
-            if not isinstance(query_hashes, dict):
-                binding_errors.append("query_hashes missing")
-                query_hashes = {}
-            else:
-                by_task = {task.task_id: task
-                           for task in shard["tasks"]}
-                for task_id, answer in (result.get("answers")
-                                        or {}).items() \
-                        if isinstance(result.get("answers"), dict) \
-                        else []:
-                    task = by_task.get(task_id)
-                    if task is not None and query_hashes.get(
-                            task_id) != query_hash(task.query):
-                        binding_errors.append(
-                            "query_hash mismatch for %s" % task_id)
-                answer_hashes = result.get("answer_hashes")
-                if answers_claim and not isinstance(answer_hashes, dict):
-                    binding_errors.append("answer_hashes missing")
-                elif isinstance(answer_hashes, dict):
-                    for task_id, answer in answers_claim.items():
-                        if task_id in by_task and answer_hashes.get(
-                                task_id) != answer_hash(answer):
+                    exit_code = EXIT_CHILD_CRASH
+                    record["error"] = "%s: %s" % (type(exc).__name__, exc)
+                result = {}
+                result_fn = getattr(handle, "result", None)
+                if callable(result_fn):
+                    try:
+                        result = result_fn() or {}
+                    except Exception as exc:
+                        result = {"error": "%s: %s" %
+                                  (type(exc).__name__, exc)}
+                if not isinstance(result, dict):
+                    result = {"error": "child result is not an object"}
+                if exit_code is None:
+                    exit_code = EXIT_CHILD_CRASH
+                # Exit code from the operating system outranks any
+                # status text the child wrote about itself.
+                status = ("captcha" if exit_code == EXIT_CAPTCHA else
+                          "complete" if exit_code == 0 else "crash")
+                binding_errors = []
+                if result.get("agent_id") != record["agent_id"]:
+                    binding_errors.append("agent_id mismatch")
+                if result.get("route") != shard["route"]:
+                    binding_errors.append("route mismatch")
+                if result.get("nonce") != record["nonce"]:
+                    binding_errors.append("nonce mismatch")
+                handle_pid = getattr(handle, "pid", None)
+                if handle_pid is not None \
+                        and result.get("pid") != handle_pid:
+                    binding_errors.append("pid mismatch")
+                if result.get("binding_error"):
+                    binding_errors.append(str(result["binding_error"]))
+                for list_key in ("pending_task_ids", "empty_task_ids",
+                                 "rejected_task_ids", "expired_task_ids"):
+                    value = result.get(list_key)
+                    if value is not None and (
+                            not isinstance(value, list)
+                            or any(not isinstance(item, str)
+                                   for item in value)):
+                        binding_errors.append("%s malformed" % list_key)
+                        result[list_key] = []
+                assigned_claim = result.get("assigned_task_ids")
+                if not isinstance(assigned_claim, list) \
+                        or any(not isinstance(item, str)
+                               for item in assigned_claim) \
+                        or len(assigned_claim) != len(record["task_ids"]) \
+                        or set(assigned_claim) != set(record["task_ids"]):
+                    binding_errors.append("assigned_task_ids mismatch")
+                answers_claim = result.get("answers") \
+                    if isinstance(result.get("answers"), dict) else {}
+                query_hashes = result.get("query_hashes")
+                if not isinstance(query_hashes, dict):
+                    binding_errors.append("query_hashes missing")
+                    query_hashes = {}
+                else:
+                    by_task = {task.task_id: task
+                               for task in shard["tasks"]}
+                    for task in shard["tasks"]:
+                        if query_hashes.get(task.task_id) != \
+                                query_hash(task.query):
                             binding_errors.append(
-                                "answer_hash mismatch for %s" % task_id)
-            answers = result.get("answers") or {}
-            if not isinstance(answers, dict):
-                binding_errors.append("answers is not an object")
-                answers = {}
-            assigned_ids = set(record["task_ids"])
-            rejected = [str(task_id) for task_id in answers
-                        if task_id not in assigned_ids]
-            rejected += [str(task_id) for task_id in
-                         (result.get("rejected_task_ids") or [])]
-            if binding_errors:
-                rejected += [str(task_id) for task_id in answers
-                             if task_id in assigned_ids]
-                answers = {}
-                if status == "complete":
-                    status = "crash"
-            record.update(
-                status=status, exit_code=exit_code,
-                pid=handle_pid if handle_pid is not None
-                else result.get("pid"),
-                closed=result.get("closed"),
-                close_failed=result.get("close_failed"),
-                close_errors=result.get("close_errors"),
-                pending_task_ids=[task_id for task_id in
-                                  (result.get("pending_task_ids") or [])
-                                  if task_id in assigned_ids],
-                rejected_task_ids=sorted(set(rejected)),
-                binding_error="; ".join(binding_errors) or None,
-                error=result.get("error") or record.get("error"))
-            rejected_ids.extend(record["rejected_task_ids"])
-            by_id = {t.task_id: t for t in shard["tasks"]}
-            answered_now = 0
-            for task_id, answer in answers.items():
-                task = by_id.get(task_id)
-                if task is None or task.status in DONE_STATUSES:
-                    continue
-                if answer_size(answer) > MAX_ANSWER_BYTES:
-                    task.status = "quarantined"
-                    task.agent_id = None
-                    task.last_error = "answer_too_large"
-                    record["rejected_task_ids"] = sorted(set(
-                        record["rejected_task_ids"] + [task_id]))
-                    rejected_ids.append(task_id)
-                    continue
-                task.answer = answer
-                # Parent clock owns fetched time. Child time text
-                # is not trusted for freshness.
-                task.fetched_at = _iso(datetime.fromtimestamp(
-                    clock(), tz=timezone.utc))
-                merge(task, answer)
-                # Merged only. Bucket readback by the scheduler
-                # itself is attachment, never consumption proof.
-                task.status = "merged"
-                task.agent_id = None
-                task.last_error = None
-                answered_now += 1
-            route = route_by_name.get(shard["route"])
-            if status == "captcha":
-                # Parent clock owns cooldown. Child cooldown text
-                # can neither stall the queue nor defeat cooling.
-                cooldown_until = clock() + ROUTE_COOLDOWN_S
-                egress = route.egress_name if route else \
-                    shard["route"].split(":", 1)[0]
-                with _ROUTE_LOCK:
-                    for candidate in routes:
-                        if candidate.egress_name == egress:
-                            candidate.captcha_count += 1
-                            candidate.cooldown_until = max(
-                                candidate.cooldown_until, cooldown_until)
-                record["cooldown_until"] = cooldown_until
-                record["discarded"] = True
-            elif status == "crash":
-                streak = crash_streak.get(shard["route"], 0) + 1
-                if answered_now:
-                    streak = 0
-                crash_streak[shard["route"]] = streak
-                record["discarded"] = True
-                if streak >= 2 and route is not None:
-                    with _ROUTE_LOCK:
-                        route.cooldown_until = max(
-                            route.cooldown_until,
-                            clock() + min(BACKOFF_CAP_S,
-                                          BACKOFF_BASE_S
-                                          * (2 ** streak)))
-                    record["cooldown_until"] = route.cooldown_until
-            else:
-                crash_streak[shard["route"]] = 0
-            empty_ids = {task_id for task_id in
-                         (result.get("empty_task_ids") or [])
-                         if task_id in assigned_ids} \
-                if not binding_errors else set()
-            for task in shard["tasks"]:
-                if task.status in DONE_STATUSES:
-                    continue
-                task.status = "pending"
-                task.agent_id = None
-                if task.task_id in empty_ids:
-                    if shard["route"] not in task.empty_routes:
-                        task.empty_routes.append(shard["route"])
-                    tried_egress = {name.split(":", 1)[0]
-                                    for name in task.empty_routes}
-                    all_egress = {r.egress_name for r in routes}
-                    if tried_egress >= all_egress:
-                        task.status = "unavailable"
-                        task.last_error = "empty on every route"
+                                "query_hash mismatch for %s" % task.task_id)
+                    kickoffs = result.get("kickoffs")
+                    if not isinstance(kickoffs, dict):
+                        binding_errors.append("kickoffs missing")
                     else:
-                        task.next_retry_at = clock()
-                elif status in ("captcha", "crash"):
-                    task.next_retry_at = clock()
-                    if not task.last_error:
-                        task.last_error = record.get("error") or status
-            # Expiry is parent-owned: assigned tasks only, and
-            # only when the kickoff deadline has really passed.
-            now_dt = datetime.fromtimestamp(clock(), tz=timezone.utc)
-            for task in shard["tasks"]:
-                if task.status in ("pending", "in_progress") \
-                        and task.deadline is not None \
-                        and task.deadline <= now_dt:
-                    task.status = "late_unmerged"
+                        for task in shard["tasks"]:
+                            if kickoffs.get(task.task_id) != \
+                                    task.kickoff_utc:
+                                binding_errors.append(
+                                    "kickoff mismatch for %s"
+                                    % task.task_id)
+                    answer_hashes = result.get("answer_hashes")
+                    if answers_claim and not isinstance(answer_hashes, dict):
+                        binding_errors.append("answer_hashes missing")
+                    elif isinstance(answer_hashes, dict):
+                        for task_id, answer in answers_claim.items():
+                            if task_id in by_task and answer_hashes.get(
+                                    task_id) != answer_hash(answer):
+                                binding_errors.append(
+                                    "answer_hash mismatch for %s" % task_id)
+                answers = result.get("answers") or {}
+                if not isinstance(answers, dict):
+                    binding_errors.append("answers is not an object")
+                    answers = {}
+                assigned_ids = set(record["task_ids"])
+                rejected = [str(task_id) for task_id in answers
+                            if task_id not in assigned_ids]
+                rejected += [str(task_id) for task_id in
+                             (result.get("rejected_task_ids") or [])]
+                if binding_errors:
+                    rejected += [str(task_id) for task_id in answers
+                                 if task_id in assigned_ids]
+                    answers = {}
+                    if status == "complete":
+                        status = "crash"
+                record.update(
+                    status=status, exit_code=exit_code,
+                    pid=handle_pid if handle_pid is not None
+                    else result.get("pid"),
+                    closed=result.get("closed"),
+                    close_failed=result.get("close_failed"),
+                    close_errors=result.get("close_errors"),
+                    pending_task_ids=[task_id for task_id in
+                                      (result.get("pending_task_ids") or [])
+                                      if task_id in assigned_ids],
+                    rejected_task_ids=sorted(set(rejected)),
+                    binding_error="; ".join(binding_errors) or None,
+                    error=result.get("error") or record.get("error"))
+                rejected_ids.extend(record["rejected_task_ids"])
+                by_id = {t.task_id: t for t in shard["tasks"]}
+                answered_now = 0
+                for task_id, answer in list(answers.items()):
+                    if answer is None or (isinstance(answer, str)
+                                          and not answer.strip()) \
+                            or is_blocked_answer(answer):
+                        if is_blocked_answer(answer):
+                            status = "captcha"
+                            record["status"] = "captcha"
+                        record["rejected_task_ids"] = sorted(set(
+                            record["rejected_task_ids"] + [task_id]))
+                        rejected_ids.append(task_id)
+                        del answers[task_id]
+                for task_id, answer in answers.items():
+                    task = by_id.get(task_id)
+                    if task is None or task.status in DONE_STATUSES:
+                        continue
+                    if answer_size(answer) > MAX_ANSWER_BYTES:
+                        task.status = "quarantined"
+                        task.agent_id = None
+                        task.last_error = "answer_too_large"
+                        record["rejected_task_ids"] = sorted(set(
+                            record["rejected_task_ids"] + [task_id]))
+                        rejected_ids.append(task_id)
+                        continue
+                    task.answer = answer
+                    # Parent clock owns fetched time. Child time text
+                    # is not trusted for freshness.
+                    task.fetched_at = _iso(datetime.fromtimestamp(
+                        clock(), tz=timezone.utc))
+                    try:
+                        merge(task, answer)
+                    except Exception as exc:
+                        task.answer = None
+                        task.fetched_at = None
+                        task.status = "pending"
+                        task.agent_id = None
+                        task.last_error = "merge failed: %s: %s" % (
+                            type(exc).__name__, exc)
+                        record["error"] = task.last_error
+                        if status == "complete":
+                            status = "crash"
+                            record["status"] = "crash"
+                        continue
+                    # Merged only. Bucket readback by the scheduler
+                    # itself is attachment, never consumption proof.
+                    task.status = "merged"
                     task.agent_id = None
-                    task.last_error = (
-                        "expired inside thirty-minute kickoff buffer")
-                    expired_ids.append(task.task_id)
-            save_checkpoint()
+                    task.last_error = None
+                    answered_now += 1
+                route = route_by_name.get(shard["route"])
+                unexplained = [task for task in shard["tasks"]
+                               if task.status not in DONE_STATUSES
+                               and task.task_id not in {
+                                   item for item in
+                                   (result.get("empty_task_ids") or [])
+                                   if isinstance(item, str)}]
+                if status == "complete" and unexplained \
+                        and not binding_errors:
+                    # Complete with unexplained pending is no progress.
+                    # Treat as crash so backoff and the unhealthy stop
+                    # bound child spawning.
+                    status = "crash"
+                    record["status"] = "crash"
+                    record["error"] = record.get("error") or (
+                        "child complete with unexplained pending tasks")
+                if status == "captcha":
+                    # Parent clock owns cooldown. Child cooldown text
+                    # can neither stall the queue nor defeat cooling.
+                    cooldown_until = clock() + ROUTE_COOLDOWN_S
+                    egress = route.egress_name if route else \
+                        shard["route"].split(":", 1)[0]
+                    with _ROUTE_LOCK:
+                        for candidate in routes:
+                            if candidate.egress_name == egress:
+                                candidate.captcha_count += 1
+                                candidate.cooldown_until = max(
+                                    candidate.cooldown_until, cooldown_until)
+                    record["cooldown_until"] = cooldown_until
+                    record["discarded"] = True
+                elif status == "crash":
+                    streak = crash_streak.get(shard["route"], 0) + 1
+                    if answered_now:
+                        streak = 0
+                    crash_streak[shard["route"]] = streak
+                    record["discarded"] = True
+                    if streak >= 3 and route is not None or (
+                            streak >= 2 and route is not None
+                            and "unexplained pending" in str(
+                                record.get("error") or "")):
+                        with _ROUTE_LOCK:
+                            route.healthy = False
+                        record["route_unhealthy"] = True
+                    elif streak >= 2 and route is not None:
+                        with _ROUTE_LOCK:
+                            route.cooldown_until = max(
+                                route.cooldown_until,
+                                clock() + min(BACKOFF_CAP_S,
+                                              BACKOFF_BASE_S
+                                              * (2 ** streak)))
+                        record["cooldown_until"] = route.cooldown_until
+                else:
+                    crash_streak[shard["route"]] = 0
+                empty_ids = {task_id for task_id in
+                             (result.get("empty_task_ids") or [])
+                             if task_id in assigned_ids} \
+                    if not binding_errors else set()
+                for task in shard["tasks"]:
+                    if task.status in DONE_STATUSES:
+                        continue
+                    task.status = "pending"
+                    task.agent_id = None
+                    if task.task_id in empty_ids:
+                        if shard["route"] not in task.empty_routes:
+                            task.empty_routes.append(shard["route"])
+                        tried_egress = {name.split(":", 1)[0]
+                                        for name in task.empty_routes}
+                        all_egress = {r.egress_name for r in routes}
+                        if tried_egress >= all_egress:
+                            task.status = "unavailable"
+                            task.last_error = "empty on every route"
+                        else:
+                            task.next_retry_at = clock()
+                    elif status in ("captcha", "crash"):
+                        task.next_retry_at = clock()
+                        if not task.last_error:
+                            task.last_error = record.get("error") or status
+                # Expiry is parent-owned: assigned tasks only, and
+                # only when the kickoff deadline has really passed.
+                now_dt = datetime.fromtimestamp(clock(), tz=timezone.utc)
+                for task in shard["tasks"]:
+                    if task.status in ("pending", "in_progress") \
+                            and task.deadline is not None \
+                            and task.deadline <= now_dt:
+                        task.status = "late_unmerged"
+                        task.agent_id = None
+                        task.last_error = (
+                            "expired inside thirty-minute kickoff buffer")
+                        expired_ids.append(task.task_id)
+                save_checkpoint()
+        except Exception:
+            # Never orphan launched siblings on a supervisor error.
+            for _shard, _record, _handle in handles:
+                if _handle is None:
+                    continue
+                poll = getattr(_handle, "poll", None)
+                if callable(poll) and poll() is not None:
+                    continue
+                try:
+                    _handle.terminate()
+                except Exception:
+                    pass
+                try:
+                    _handle.wait(timeout=5)
+                except Exception:
+                    try:
+                        _handle.kill()
+                    except Exception:
+                        pass
+            raise
         rounds += 1
         if max_rounds is not None and rounds >= max_rounds:
             pending = [t for t in tasks

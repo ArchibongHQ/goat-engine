@@ -83,7 +83,8 @@ def bind(row, agent_id, route, nonce, tasks, task_ids):
                              for t in assigned},
                answer_hashes={tid: sched.answer_hash(answer)
                               for tid, answer
-                              in (row.get("answers") or {}).items()})
+                              in (row.get("answers") or {}).items()},
+               kickoffs={t.task_id: t.kickoff_utc for t in assigned})
     return row
 
 
@@ -302,7 +303,8 @@ class GoogleWorkerModeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             checkpoint = Path(tmp) / "checkpoint.json"
             result_path = Path(tmp) / "agent-result.json"
-            gam.write_route_agent_checkpoint(checkpoint, entries)
+            gam.write_route_agent_checkpoint(
+                checkpoint, entries, metadata={"date": "2026-12-24"})
             task_ids = [row["task_id"] for row in
                         json.loads(checkpoint.read_text())["tasks"]]
             code = gam.run_route_agent_worker(
@@ -330,7 +332,7 @@ class GoogleWorkerModeTest(unittest.TestCase):
         ]
         launches = []
 
-        def launcher(command, agent_id, route, task_ids, result_path):
+        def launcher(command, agent_id, route, task_ids, result_path, nonce=None):
             launches.append((command, agent_id, route, list(task_ids)))
             checkpoint = json.loads(Path(command[
                 command.index("--agent-checkpoint") + 1]).read_text())
@@ -340,10 +342,12 @@ class GoogleWorkerModeTest(unittest.TestCase):
             gam.write_json_atomic(Path(result_path), {
                 "status": "complete", "exit_code": 0,
                 "agent_id": agent_id, "route": route, "pid": 4242,
-                "nonce": command[command.index("--agent-nonce") + 1],
+                "nonce": nonce,
                 "assigned_task_ids": list(task_ids),
                 "query_hashes": {tid: sched.query_hash(
                     by_id[tid]["query"]) for tid in task_ids},
+                "kickoffs": {tid: by_id[tid]["kickoff_utc"]
+                             for tid in task_ids},
                 "answer_hashes": {tid: sched.answer_hash(
                     answers[by_id[tid]["query"]]) for tid in task_ids},
                 "answers": answers, "pending_queries": []})
@@ -376,7 +380,7 @@ class GoogleWorkerModeTest(unittest.TestCase):
         gam.start_asker = lambda *args: self.fail(
             "parent started a browser asker")
         try:
-            def launcher(command, agent_id, route, task_ids, result_path):
+            def launcher(command, agent_id, route, task_ids, result_path, nonce=None):
                 launches.append((agent_id, route, list(task_ids)))
                 checkpoint = json.loads(Path(command[
                     command.index("--agent-checkpoint") + 1]).read_text())
@@ -387,11 +391,12 @@ class GoogleWorkerModeTest(unittest.TestCase):
                 gam.write_json_atomic(Path(result_path), {
                     "status": "complete", "exit_code": 0,
                     "agent_id": agent_id, "route": route, "pid": 99,
-                    "nonce": command[
-                        command.index("--agent-nonce") + 1],
+                    "nonce": nonce,
                     "assigned_task_ids": list(task_ids),
                     "query_hashes": {tid: sched.query_hash(
                         by_id[tid]["query"]) for tid in task_ids},
+                    "kickoffs": {tid: by_id[tid]["kickoff_utc"]
+                                 for tid in task_ids},
                     "answer_hashes": {tid: sched.answer_hash(
                     answers[by_id[tid]["query"]]) for tid in task_ids},
                 "answers": answers, "pending_queries": []})

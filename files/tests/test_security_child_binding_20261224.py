@@ -67,6 +67,8 @@ def bound_result(agent_id, route, nonce, answers, tasks=None, **extra):
                             for t in (tasks or [])},
            "answer_hashes": {tid: sched.answer_hash(answer)
                              for tid, answer in answers.items()},
+           "kickoffs": {t.task_id: t.kickoff_utc
+                        for t in (tasks or [])},
            "pending_task_ids": []}
     row.update(extra)
     return row
@@ -563,6 +565,132 @@ class ReviewFindings1721Test(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(
             sum(1 for t in loaded if t.status == "merged"), 8)
+
+
+class IndependentReviewFixTest(unittest.TestCase):
+    def test_complete_no_progress_stops_unhealthy(self):
+        tasks = sched.build_queue([gap("e1")])
+        routes = [sched.Route("vm:shared", pages=1)]
+        launches = []
+
+        def launcher(route, task_ids, agent_id, nonce=None):
+            launches.append(agent_id)
+            return FakeProcess(bound_result(
+                agent_id, route, nonce, {}, tasks=tasks,
+                pending_task_ids=task_ids), 0)
+
+        result = sched.supervise_route_agents(
+            tasks, routes, launcher, lambda t, a: None, lambda t: {},
+            clock=FakeClock(), sleep=lambda s: None)
+        self.assertEqual(result["status"], "all_routes_unhealthy")
+        self.assertLessEqual(len(launches), 3)
+
+    def test_malformed_result_types_are_binding_errors(self):
+        for field, bad in (("pending_task_ids", 5),
+                           ("empty_task_ids", [[1]]),
+                           ("assigned_task_ids", [[1]]),
+                           ("rejected_task_ids", 5)):
+            with self.subTest(field=field):
+                tasks = sched.build_queue([gap("e1")])
+                routes = [sched.Route("vm:shared", pages=1)]
+
+                def launcher(route, task_ids, agent_id, nonce=None):
+                    row = bound_result(agent_id, route, nonce, {},
+                                       tasks=tasks)
+                    row[field] = bad
+                    return FakeProcess(row, 0)
+
+                result = sched.supervise_route_agents(
+                    tasks, routes, launcher, lambda t, a: None,
+                    lambda t: {}, clock=FakeClock(),
+                    sleep=lambda s: None, max_rounds=1)
+                self.assertTrue(result["agents"][0]["binding_error"])
+
+    def test_missing_pid_and_empty_only_wrong_query_hash_reject(self):
+        tasks = sched.build_queue([gap("e1")])
+        routes = [sched.Route("vm:shared", pages=1)]
+
+        def launcher(route, task_ids, agent_id, nonce=None):
+            row = bound_result(agent_id, route, nonce, {}, tasks=tasks)
+            row["empty_task_ids"] = task_ids
+            row["query_hashes"][tasks[0].task_id] = "0" * 64
+            return FakeProcess(row, 0, pid=4242)
+
+        result = sched.supervise_route_agents(
+            tasks, routes, launcher, lambda t, a: None, lambda t: {},
+            clock=FakeClock(), sleep=lambda s: None, max_rounds=1)
+        self.assertTrue(result["agents"][0]["binding_error"])
+        self.assertEqual(tasks[0].status, "pending")
+
+    def test_empty_null_blocked_answers_do_not_merge(self):
+        for answer in ("", None,
+                       "detected unusual traffic, complete the captcha"):
+            with self.subTest(answer=answer):
+                tasks = sched.build_queue([gap("e1")])
+                routes = [sched.Route("vm:shared", pages=1)]
+
+                def launcher(route, task_ids, agent_id, nonce=None):
+                    return FakeProcess(bound_result(
+                        agent_id, route, nonce,
+                        {tasks[0].task_id: answer}, tasks=tasks), 0)
+
+                merged = {}
+                result = sched.supervise_route_agents(
+                    tasks, routes, launcher,
+                    lambda t, a: merged.update({t.task_id: a}),
+                    lambda t: {}, clock=FakeClock(),
+                    sleep=lambda s: None, max_rounds=1)
+                self.assertEqual(merged, {})
+                self.assertNotEqual(tasks[0].status, "merged")
+                self.assertIn(tasks[0].task_id,
+                              result["rejected_task_ids"])
+
+    def test_json_strong_captcha_markers_block(self):
+        self.assertTrue(sched.is_blocked_answer(
+            '{"status":"captcha","error":"detected unusual traffic"}'))
+        self.assertTrue(sched.is_blocked_answer(
+            '[{"note":"complete the captcha"}]'))
+        self.assertFalse(sched.is_blocked_answer(
+            '{"note":"captcha mentioned in passing"}'))
+
+    def test_consumed_bound_to_answer(self):
+        task = sched.build_queue([gap("e1")])[0]
+        task.status = "merged"
+        self.assertFalse(sched.stamp_consumed_by_reader(
+            task, "story", None, "unrelated"))
+        task.answer = 1.4
+        self.assertFalse(sched.stamp_consumed_by_reader(
+            task, "story", None, "unrelated"))
+        self.assertTrue(sched.stamp_consumed_by_reader(
+            task, "story", None, 2.8, readback=1.4))
+        self.assertEqual(task.consumed_readback_hash,
+                         sched.answer_hash(1.4))
+
+    def test_invalid_calendar_date_and_fetched_at_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "checkpoint.json"
+            tasks = sched.build_queue([gap("e1")])
+            with self.assertRaises(ValueError):
+                sched.Checkpoint(path).save(
+                    tasks, [], metadata={"date": "2026-99-99"})
+            tasks[0].status = "merged"
+            tasks[0].answer = "x"
+            tasks[0].fetched_at = "banana"
+            with self.assertRaises(ValueError):
+                sched.Checkpoint(path).save(
+                    tasks, [], metadata={"date": "2026-12-24"})
+
+    def test_oversized_result_file_refused(self):
+        task = sched.build_queue([gap("e1")])[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "result.json"
+            path.write_text('{"pad":"' + "x" * (9 * 1024 * 1024) + '"}')
+            handle = gam._ResultProcess(
+                FakeProcess({}, 0), path, [task], agent_id="a",
+                route="vm:shared", nonce="n")
+            result = handle.result()
+        self.assertEqual(result["answers"], {})
+        self.assertIn("too large", result["binding_error"])
 
 
 if __name__ == "__main__":
