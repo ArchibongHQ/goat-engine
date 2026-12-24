@@ -8,6 +8,21 @@ Commits and prints a dry run. It never tags or publishes by itself.
 
 ## Unreleased
 
+- Remaining Or Under fence copies, 24 Dec 2026, branch
+  fix/integration-suite-fix-20261224. The directive trace
+  gate banned any market whose name contains or under, so
+  a lawful Over pick in a totals market named Over or
+  Under read as an Under leg in the post delivery audit.
+  It now exempts only that exact pairing, matching the
+  market register fence. The slip contract and board
+  presentation copies exempted any Over outcome beside an
+  or under market name; both now exempt only the Over side
+  of an Over or Under totals market, so Or Under combo
+  markets stay banned for every outcome on those surfaces
+  too. Capital Or Under copies in the board gate, merge
+  and scoring modules never matched the totals market name
+  and needed no change. No banned shape became lawful.
+
 - Coverage contradiction fix, 24 Dec 2026, branch
   fix/coverage-contradiction-20261224. The selected leg
   candidate credit added for the genuine Handicap case was

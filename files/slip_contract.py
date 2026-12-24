@@ -251,7 +251,9 @@ def is_under_direction(leg):
     low = outcome.lower()
     if low.startswith("under"):
         return True
-    if "or under" in market and not low.startswith("over"):
+    if "or under" in market and not (
+            "over or under" in market
+            and low.startswith("over")):
         return True
     if "both halves under" in market and low == "yes":
         return True

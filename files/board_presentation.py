@@ -780,8 +780,9 @@ def headline_pass(v, booking_time=None):
     outcome = str(v.get("outcome") or "").strip().lower()
     market = str(v.get("market") or "").lower()
     if outcome.startswith("under") or (
-            "or under" in market
-            and not outcome.startswith("over")) or (
+            "or under" in market and not (
+                "over or under" in market
+                and outcome.startswith("over"))) or (
             ("gg" in market or "btts" in market
              or "both teams" in market) and outcome == "no"):
         return False
