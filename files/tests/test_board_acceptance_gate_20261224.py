@@ -25,7 +25,8 @@ def good_board():
     verdicts = {"fixture_universe_event_ids": ["e1", "e2", "e3", "e4"],
                 "arbiter_promoted": True, "verdicts": [
                     {"eventId": "e%d" % i, "verdict": "SELECTION",
-                     "market": "Over/Under", "outcome": "Over 2.5",
+                     "market": "Over/Under", "specifier": "total=2.5",
+                     "outcome": "Over 2.5",
                      "slip_eligible": True} for i in range(1, 5)]}
     slips = {"slips": []}
     for category in empty_majority_gate.ACTIVE_CATEGORIES:
@@ -64,7 +65,11 @@ def good_board():
                                 "deterministic_fallbacks": 0},
                     "final_picks": [
                         {"event_id": "e%d" % i, "market": "Over/Under",
-                         "specifier": "total=2.5", "outcome": "Over 2.5"}
+                         "specifier": "total=2.5", "outcome": "Over 2.5",
+                         "odds": 1.8,
+                         "chosen_engine": "goat" if i < 4 else "oracle",
+                         "odds_retrieved_at": "2026-12-24T02:24:24+01:00",
+                         "odds_snapshot_id": "snap-test"}
                         for i in range(1, 5)]},
         "suite": {"status": "PASS", "exit_code": 0, "head": "abc123"},
         "enrichment": {"coverage": {"xg": [4, 4], "weather": [4, 4],
@@ -177,6 +182,134 @@ class FinalBoardGateTests(unittest.TestCase):
                              delivery={"receipts": receipts})
         self.assertTrue(any("Feeling Lucky receipt is not WhatsApp only" in x
                             for x in result["failures"]))
+
+    def test_shared_banned_classifier_both_halves_yes_banned_no_allowed(self):
+        board = good_board()
+        board["verdicts"]["verdicts"][0].update(
+            market="Both Halves Under 1.5", specifier="total=1.5",
+            outcome="No")
+        board["arbiter"]["final_picks"][0].update(
+            market="Both Halves Under X.5", specifier="total=1.50",
+            outcome="No")
+        result = self.assess(board)
+        self.assertTrue(result["passed"], result)
+
+        board["arbiter"]["final_picks"][0]["outcome"] = "Yes"
+        board["verdicts"]["verdicts"][0]["outcome"] = "Yes"
+        self.assert_fails(board, "banned final leg")
+
+        board = good_board()
+        board["arbiter"]["final_picks"][0].update(
+            market="GG/NG", specifier="", outcome="No")
+        board["verdicts"]["verdicts"][0].update(
+            market="GG/NG", specifier="", outcome="No")
+        self.assert_fails(board, "banned final leg")
+
+    def test_below_half_scope_only_named_four(self):
+        for category in ("steady_5", "three_odds", "steady_2",
+                         "three_odds_enhanced"):
+            board = good_board()
+            entry = board["booking"]["slips"].pop("banker_treble")
+            entry.update(category=category, totalOdds=2.0,
+                         booked_legs=[booked_leg("e1", 1.42),
+                                      booked_leg("e2", 1.42)])
+            board["booking"]["slips"][category] = entry
+            result = self.assess(board)
+            self.assertFalse(
+                any("below half" in x for x in result["failures"]),
+                (category, result["failures"]))
+        for category in ("bold_10", "bold_20", "long_50", "long_100"):
+            board = good_board()
+            entry = board["booking"]["slips"].pop("banker_treble")
+            entry.update(category=category, totalOdds=2.0,
+                         booked_legs=[booked_leg("e1", 1.42),
+                                      booked_leg("e2", 1.42)])
+            board["booking"]["slips"][category] = entry
+            self.assert_fails(board, "below half")
+
+    def test_arbiter_identity_provenance_required(self):
+        for mutate, text in (
+                (lambda p: p.pop("chosen_engine"), "chosen engine"),
+                (lambda p: p.update(chosen_engine="house"), "chosen engine"),
+                (lambda p: p.pop("specifier"), "specifier"),
+                (lambda p: p.pop("odds"), "odds"),
+                (lambda p: (p.pop("odds_retrieved_at"),
+                            p.pop("odds_snapshot_id")), "odds provenance")):
+            board = good_board()
+            mutate(board["arbiter"]["final_picks"][0])
+            with self.subTest(text=text):
+                self.assert_fails(board, text)
+
+        board = good_board()
+        board["verdicts"]["verdicts"][0]["specifier"] = "total=3.5"
+        self.assert_fails(board, "locked Arbiter final")
+
+    def _delivery(self, **changes):
+        receipts = [
+            {"channel": channel, "kind": "board", "status": "sent",
+             "correction_id": "corr-24dec", "sequence": index + 1,
+             "text": "Corrected board supersedes withheld message 205. "
+                     "Cancelled code OLDCODE1 do not use."}
+            for index, channel in enumerate(
+                ("telegram", "whatsapp", "main"))]
+        receipts[0]["supersedes_message_id"] = 205
+        receipts.append({"channel": "whatsapp", "kind": "feeling_lucky",
+                         "status": "sent", "sequence": 4,
+                         "code": "LUCKY1"})
+        delivery = {"receipts": receipts, "correction_id": "corr-24dec",
+                    "prior_withheld_message_id": 205,
+                    "cancelled_codes": ["OLDCODE1"]}
+        delivery.update(changes)
+        return delivery
+
+    def test_delivery_correction_supersede_cancelled_and_lucky_last(self):
+        board = good_board()
+        board["report_html"] += " Cancelled code OLDCODE1: do not use."
+        result = self.assess(board, stage="delivered",
+                             delivery=self._delivery())
+        self.assertTrue(result["passed"], result)
+
+        delivery = self._delivery()
+        del delivery["receipts"][0]["supersedes_message_id"]
+        delivery["receipts"][0]["text"] = "Corrected board."
+        result = self.assess(board, stage="delivered", delivery=delivery)
+        self.assertTrue(any("supersede" in x and "205" in x
+                            for x in result["failures"]), result)
+
+        delivery = self._delivery()
+        delivery["receipts"][1]["correction_id"] = "other-correction"
+        result = self.assess(board, stage="delivered", delivery=delivery)
+        self.assertTrue(any("same correction" in x
+                            for x in result["failures"]), result)
+
+        delivery = self._delivery(cancelled_codes=["CODE00"])
+        result = self.assess(board, stage="delivered", delivery=delivery)
+        self.assertTrue(any("cancelled code" in x
+                            for x in result["failures"]), result)
+
+        board2 = good_board()
+        result = self.assess(board2, stage="delivered",
+                             delivery=self._delivery())
+        self.assertTrue(any("do not use" in x
+                            for x in result["failures"]), result)
+
+        delivery = self._delivery()
+        delivery["receipts"][-1]["sequence"] = 2
+        result = self.assess(board, stage="delivered", delivery=delivery)
+        self.assertTrue(any("Feeling Lucky" in x and "last" in x
+                            for x in result["failures"]), result)
+
+    def test_final_board_invocation_not_opt_in_for_final_artefacts(self):
+        import acceptance
+        self.assertTrue(acceptance.final_board_required(
+            claim_proper_board=False, final_board=False,
+            artefact_names={"booking_2026-12-24.json", "codes.json"}))
+        self.assertTrue(acceptance.final_board_required(
+            claim_proper_board=True, final_board=False,
+            artefact_names=set()))
+        self.assertFalse(acceptance.final_board_required(
+            claim_proper_board=False, final_board=False,
+            artefact_names={"verdicts.json"}))
 
     def test_scored_stage_reconciles_settlement_counts(self):
         receipts = [

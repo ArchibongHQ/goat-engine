@@ -20,9 +20,16 @@ import sys
 from collections import Counter
 
 import empty_majority_gate
+import market_register
 
-TARGET_ODDS = dict(empty_majority_gate.TARGET_ODDS)
-TARGET_ODDS["three_odds_enhanced"] = 3.0
+# Below-half suppression is Peter's named-slip rule only. It must
+# never widen to 3 odds, Double Pick, Steady 5 or Enhanced.
+BELOW_HALF_TARGETS = {"bold_10": 10.0, "bold_20": 20.0,
+                      "long_50": 50.0, "long_100": 100.0}
+CHOSEN_ENGINES = ("goat", "oracle")
+ODDS_PROVENANCE_KEYS = ("odds_retrieved_at", "odds_snapshot_id",
+                        "snapshot_id", "odds_source",
+                        "odds_provenance")
 SUPPORT_LABELS = (
     "audit_not_supported", "audit_weakly_supported",
     "weakly_supported", "unverifiable", "audit_unverifiable",
@@ -65,20 +72,67 @@ def _leg_identity(leg):
     )
 
 
+def _canonical_specifier(specifier):
+    """Canonical specifier: pair order and numeric spelling folded.
+
+    total=2.50 and total=2.5 are one identity. A missing specifier
+    stays None so absence is never read as an empty specifier."""
+    if specifier is None:
+        return None
+    text = str(specifier).strip()
+    if not text:
+        return ""
+    pairs = []
+    for part in re.split(r"[&;]", text):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            key, value = part.split("=", 1)
+            value = value.strip()
+            try:
+                number = float(value)
+            except ValueError:
+                pass
+            else:
+                value = ("%g" % number)
+            pairs.append("%s=%s" % (key.strip().lower(), value))
+        else:
+            pairs.append(part.lower())
+    return "&".join(sorted(pairs))
+
+
+def _canonical_market(market, specifier):
+    """Display-canonical market name for identity comparison.
+
+    The raw template Both Halves Under X.5 with specifier total=1.5
+    is the same market as Both Halves Under 1.5. The line comes
+    only from the specifier, never invented."""
+    name = " ".join(str(market or "").split())
+    match = re.search(r"total=([0-9]+(?:\.[0-9]+)?)",
+                      str(specifier or ""))
+    if match and "x.5" in name.lower():
+        line = "%g" % float(match.group(1))
+        name = re.sub(r"X\.5", line, name, flags=re.I)
+    return name.lower()
+
+
+def _canonical_identity(leg):
+    _event, market, specifier, outcome = _leg_identity(leg)
+    return (_canonical_market(market, specifier),
+            _canonical_specifier(specifier),
+            str(outcome or "").strip().lower())
+
+
 def _banned_leg(leg):
+    """Shared classifier only, no local copy to drift.
+
+    Both Halves Under 1.5 Yes is banned and No is allowed (Peter,
+    24 Dec 2026). GG-No and Under direction stay banned."""
     _event, market, _specifier, outcome = _leg_identity(leg)
-    market_l = market.lower()
-    outcome_l = outcome.lower().strip()
-    if outcome_l.startswith("under"):
-        return "Under outcome"
-    if "under" in market_l and outcome_l not in ("over",) \
-            and not outcome_l.startswith("over "):
-        return "Under-direction market shape"
-    if outcome_l == "no" and (
-            "both teams to score" in market_l or market_l == "gg"
-            or "score in both halves" in market_l
-            or "win either half" in market_l or "under" in market_l):
-        return "banned No shape"
+    family = leg.get("family") or leg.get("market_family")
+    if market_register.is_under_direction(market, outcome, family):
+        return "banned direction (%s %s)" % (market, outcome)
     return None
 
 
@@ -183,15 +237,45 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
         if event in final_by_event:
             fail("arbiter", "duplicate Arbiter final for %s" % event)
         final_by_event[event] = pick
+        if not event or not str(pick.get("market") or "").strip() \
+                or not str(pick.get("outcome") or "").strip():
+            fail("arbiter",
+                 "Arbiter final for %s lacks event, market or outcome"
+                 % (event or "unknown fixture"))
+        if "specifier" not in pick and "bound_specifier" not in pick:
+            fail("arbiter",
+                 "Arbiter final for %s carries no specifier; market "
+                 "identity is incomplete" % event)
+        elif "x.5" in str(pick.get("market") or "").lower() and \
+                "total=" not in str(pick.get("specifier") or ""):
+            fail("arbiter",
+                 "Arbiter final for %s is an X.5 template with no "
+                 "total line in its specifier" % event)
+        if str(pick.get("chosen_engine") or "").lower() \
+                not in CHOSEN_ENGINES:
+            fail("arbiter",
+                 "Arbiter final for %s names no lawful chosen engine "
+                 "(GOAT or Oracle)" % event)
+        pick_odds = pick.get("odds", pick.get("bound_odds"))
+        if not isinstance(pick_odds, (int, float)) or pick_odds <= 1:
+            fail("arbiter",
+                 "Arbiter final for %s carries no lawful odds" % event)
+        provenance = [pick.get(k) for k in ODDS_PROVENANCE_KEYS]
+        record_provenance = [(arbiter or {}).get(k)
+                             for k in ODDS_PROVENANCE_KEYS]
+        record_provenance += [summary.get(k)
+                              for k in ODDS_PROVENANCE_KEYS]
+        if not any(provenance) and not any(record_provenance):
+            fail("arbiter",
+                 "Arbiter final for %s carries no odds provenance "
+                 "(retrieval time or snapshot)" % event)
         banned = _banned_leg(pick)
         if banned:
             fail("arbiter", "banned final leg (%s) for %s" % (banned, event))
     for row in selections:
         event = str(row.get("eventId") or row.get("event_id") or "")
         pick = final_by_event.get(event)
-        if pick and (str(pick.get("market") or "") != str(row.get("market") or "")
-                     or str(pick.get("outcome") or "")
-                     != str(row.get("outcome") or "")):
+        if pick and _canonical_identity(pick) != _canonical_identity(row):
             fail("verifier",
                  "shipped selection differs from locked Arbiter final for %s"
                  % event)
@@ -318,7 +402,7 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                 fail("booking_reload",
                      "%s total odds %.2f do not reconcile with leg product %.2f"
                      % (category, total, product))
-            target = TARGET_ODDS.get(category)
+            target = BELOW_HALF_TARGETS.get(category)
             if target and float(total) < target * 0.5:
                 fail("postbooking",
                      "%s coded at %.2f, below half its %.0f odds target"
@@ -382,27 +466,132 @@ def assess_final_board(*, verdicts=None, slips=None, booking=None,
                 fail("data", "xG slip coded with zero expected-goals coverage")
 
     if stage in ("delivered", "scored"):
-        receipts = (delivery or {}).get("receipts") or []
+        receipts = [r for r in (delivery or {}).get("receipts") or []
+                    if isinstance(r, dict)]
+        sent = [r for r in receipts if r.get("status") == "sent"]
         by_channel = {}
-        for receipt in receipts:
-            if not isinstance(receipt, dict):
-                continue
+        for receipt in sent:
             key = (receipt.get("channel"), receipt.get("kind"))
-            if receipt.get("status") == "sent":
-                if key in by_channel and not receipt.get("supersedes"):
-                    fail("delivery", "duplicate sent receipt for %s" % (key,))
-                by_channel[key] = receipt
+            if key in by_channel and not (
+                    receipt.get("supersedes")
+                    or receipt.get("supersedes_message_id")):
+                fail("delivery", "duplicate sent receipt for %s" % (key,))
+            by_channel[key] = receipt
+        board_receipts = {}
         for channel in ("telegram", "whatsapp", "main"):
-            if not any(k[0] == channel for k in by_channel):
+            found = [r for r in sent if r.get("channel") == channel
+                     and r.get("kind") in ("board", "correction", None)]
+            if not found:
                 fail("delivery", "no sent %s receipt" % channel)
-        lucky = [r for r in receipts if isinstance(r, dict)
-                 and r.get("kind") == "feeling_lucky"]
+            else:
+                board_receipts[channel] = found[-1]
+        # One correction on every channel. A declared correction
+        # identity must match on Telegram, WhatsApp and main, and
+        # receipts must not disagree with each other.
+        declared = (delivery or {}).get("correction_id") or \
+            (delivery or {}).get("board_hash")
+        seen_corrections = {str(r.get("correction_id")
+                                or r.get("board_hash"))
+                            for r in board_receipts.values()
+                            if r.get("correction_id")
+                            or r.get("board_hash")}
+        if len(seen_corrections) > 1 or (
+                declared and seen_corrections
+                and seen_corrections != {str(declared)}):
+            fail("delivery",
+                 "Telegram, WhatsApp and main do not carry the "
+                 "same correction")
+        if declared and board_receipts and not seen_corrections:
+            fail("delivery",
+                 "board receipts carry no correction identity, so "
+                 "the same correction on every channel is unproven")
+        # A correction supersedes the withheld notice in words.
+        # On 24 Dec 2026 that is Telegram withheld message 205,
+        # declared by the delivery record as the prior message.
+        prior = (delivery or {}).get("prior_withheld_message_id")
+        if prior is None:
+            prior = (delivery or {}).get("supersede_message_id")
+        if prior is not None or (delivery or {}).get("supersede_required"):
+            telegram = board_receipts.get("telegram") or {}
+            supersedes = telegram.get("supersedes_message_id",
+                                      telegram.get("supersedes"))
+            text = str(telegram.get("text")
+                       or telegram.get("message") or "")
+            in_words = "supersed" in text.lower() and \
+                (prior is None or str(prior) in text)
+            if not (str(supersedes) == str(prior) or in_words):
+                fail("delivery",
+                     "Telegram correction does not supersede withheld "
+                     "message %s in words" % prior)
+            for channel in ("whatsapp", "main"):
+                receipt = board_receipts.get(channel) or {}
+                channel_text = str(receipt.get("text")
+                                   or receipt.get("message") or "")
+                if channel_text and "supersed" not in channel_text.lower():
+                    fail("delivery",
+                         "%s correction does not supersede the withheld "
+                         "notice in words" % channel)
+        # Cancelled codes are do-not-use, never current.
+        cancelled = [str(c) for c in
+                     (delivery or {}).get("cancelled_codes") or []]
+        cancelled += [str(c) for c in
+                      (codes or {}).get("cancelled_codes") or []]
+        for code in sorted(set(cancelled)):
+            if code in code_owners:
+                fail("delivery",
+                     "cancelled code %s is booked as a current code; "
+                     "cancelled codes are do not use" % code)
+            if code not in str(report_html or "") \
+                    or "do not use" not in report_l:
+                fail("delivery",
+                     "cancelled code %s is not labelled do not use "
+                     "in the report" % code)
+            for receipt in sent:
+                if receipt.get("kind") in ("board", "correction", None) \
+                        and code in str(receipt.get("text")
+                                        or receipt.get("message") or "") \
+                        and "do not use" not in str(
+                            receipt.get("text")
+                            or receipt.get("message") or "").lower():
+                    fail("delivery",
+                         "cancelled code %s appears in the %s delivery "
+                         "without a do not use label"
+                         % (code, receipt.get("channel")))
+        # Feeling Lucky: WhatsApp only, once, last, code nowhere else.
+        lucky = [r for r in sent if r.get("kind") == "feeling_lucky"]
+        if len(lucky) > 1:
+            fail("delivery",
+                 "Feeling Lucky was sent %d times; once only"
+                 % len(lucky))
         for receipt in lucky:
             if receipt.get("channel") != "whatsapp":
                 fail("delivery", "Feeling Lucky receipt is not WhatsApp only")
             code = receipt.get("code")
             if code and code in str(report_html or ""):
                 fail("delivery", "Feeling Lucky code appears in the report")
+            if code:
+                for other in sent:
+                    if other is receipt:
+                        continue
+                    if code in str(other.get("text")
+                                   or other.get("message") or ""):
+                        fail("delivery",
+                             "Feeling Lucky code appears in the %s "
+                             "delivery" % other.get("channel"))
+            order = receipt.get("sequence", receipt.get("sent_at"))
+            board_orders = [r.get("sequence", r.get("sent_at"))
+                            for r in board_receipts.values()]
+            board_orders = [o for o in board_orders if o is not None]
+            def _after(a, b):
+                try:
+                    return float(a) > float(b)
+                except (TypeError, ValueError):
+                    return str(a) > str(b)
+            if order is None or not board_orders \
+                    or not all(_after(order, o) for o in board_orders):
+                fail("delivery",
+                     "Feeling Lucky is not proven last after the board "
+                     "correction on every channel")
         if by_channel:
             ok("delivery")
     if stage == "scored":
@@ -462,7 +651,9 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         arbiter=_load(os.path.join(run_dir, "arbiter_record.json")),
         suite=_load(os.path.join(run_dir, "suite_result.json")),
         enrichment=_load(os.path.join(run_dir, "enrichment_summary.json")),
-        delivery=_load(delivery_path), scoring=_load(scoring_path),
+        delivery=_load(delivery_path or os.path.join(
+            run_dir, "delivery_receipts.json")),
+        scoring=_load(scoring_path),
         stage=stage, file_times=times, expected_head=expected_head)
 
 
