@@ -769,6 +769,7 @@ def collect_referee_injuries(events, date: str, run_dir,
 
 CLOUD_EGRESS = "cloud_browser"
 CLOUD_EVIDENCE_KIND = "cloud_browser_raw_summary"
+CLOUD_STATS_EVIDENCE_KIND = "cloud_browser_transcription"
 
 # Six true-gap fixtures named by the expected-goals lineage probe:
 # Oracle printed a split, GOAT missed a side. Event ids are the
@@ -892,6 +893,173 @@ def ingest_cloud_shared_answer(events, date: str, run_dir, event_id: str,
             "egress": CLOUD_EGRESS, "evidence_kind": evidence_kind,
             "verbatim": bool(verbatim), "shared": shared,
             "census": census_fields(events, shared=shared)}
+
+
+def render_cloud_stats_answer(team_record: dict) -> str:
+    """Render one transcribed cloud stats answer as Oracle JSON text.
+
+    The team field is the name the answer itself gave, exactly as
+    transcribed, never the query name substituted in. That keeps
+    the imported same-team check honest: if the answer named a
+    shorter club name than the fixture listing, parse_side says
+    wrong_team and the gap stays named instead of being papered
+    over here. Rows render in the Oracle query shape. Half-time
+    figures render only when transcribed; unknown stays absent
+    and the validator records it null. Source urls were omitted
+    in the transcription, so no source key is rendered and no
+    url is invented.
+    """
+    matches = []
+    for row in team_record.get("rows") or []:
+        if isinstance(row, dict):
+            item = {"date": row.get("date"),
+                    "opponent": row.get("opponent"),
+                    "venue": row.get("venue"),
+                    "goals_for": row.get("goals_for"),
+                    "goals_against": row.get("goals_against")}
+            ht_for, ht_against = row.get("ht_for"), row.get("ht_against")
+        else:
+            item = {"date": row[0], "opponent": row[1],
+                    "venue": row[2], "goals_for": row[3],
+                    "goals_against": row[4]}
+            ht_for = row[5] if len(row) > 5 else None
+            ht_against = row[6] if len(row) > 6 else None
+        if ht_for is not None:
+            item["ht_for"] = ht_for
+        if ht_against is not None:
+            item["ht_against"] = ht_against
+        matches.append(item)
+    return json.dumps({"team": team_record.get("named"),
+                       "matches": matches}, ensure_ascii=False)
+
+
+def ingest_cloud_stats_answers(events, date: str, run_dir,
+                               record: dict,
+                               fetched_at: Optional[str] = None) -> dict:
+    """Seed transcribed cloud stats answers into the Oracle cache.
+
+    Each team record is matched to a fixture side by its exact
+    query team name, rendered as named-plus-matches JSON text,
+    and stored in the per-event cache shape fetch_stats_aimode
+    collect writes: team, query, answer, fetchedAt per side.
+    Provenance keys sit beside them: egress cloud_browser,
+    evidence kind transcription, verbatim false, source urls
+    omitted flag. Then the imported finalize re-runs parse_side
+    and validate_rows on every side, so status, rows and
+    rejected reasons are Oracle judgements, not ours. A cached
+    different answer is never overwritten; the whole ingest
+    refuses before writing anything in that case.
+    """
+    stats_tool = oracle_tool("fetch_stats_aimode")
+    shaped = sidecar_shape(events, date)
+    by_team = {}
+    for fixture in shaped:
+        for side in ("home", "away"):
+            by_team.setdefault(fixture[side], []).append(
+                (fixture, side))
+    teams = record.get("teams") or []
+    if not teams:
+        raise ValueError("cloud stats record carries no teams")
+    planned = {}
+    for team_record in teams:
+        query_team = team_record.get("query_team") or ""
+        hits = by_team.get(query_team) or []
+        if len(hits) != 1:
+            raise ValueError(
+                "query team %r matches %d fixture sides, need "
+                "exactly one" % (query_team, len(hits)))
+        fixture, side = hits[0]
+        slot = planned.setdefault(fixture["eventId"],
+                                  {"fixture": fixture, "sides": {}})
+        if side in slot["sides"]:
+            raise ValueError("duplicate %s answer for %s"
+                             % (side, fixture["eventId"]))
+        slot["sides"][side] = {
+            "team": fixture[side],
+            "query": stats_tool.build_query(
+                fixture[side], fixture["league"], date),
+            "answer": render_cloud_stats_answer(team_record),
+            "fetchedAt": fetched_at or utc_now_iso(),
+            "egress": CLOUD_EGRESS,
+            "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
+            "verbatim": False,
+            "source_urls_omitted": True,
+            "confidence": CONFIDENCE,
+        }
+    cache_dir = cache_root(run_dir) / "stats_aimode"
+    # Precheck every cache file before writing any of them.
+    prepared = []
+    for event_id, slot in planned.items():
+        fixture = slot["fixture"]
+        path = stats_tool.cache_file(cache_dir, date, event_id)
+        entry = load_json(path, {})
+        existing_sides = entry.get("sides") or {}
+        for side, seeded_side in slot["sides"].items():
+            current = existing_sides.get(side)
+            if (isinstance(current, dict)
+                    and isinstance(current.get("answer"), str)
+                    and current["answer"] != seeded_side["answer"]):
+                raise ValueError(
+                    "a different cached %s answer already exists "
+                    "for %s; refusing to overwrite"
+                    % (side, event_id))
+        prepared.append((event_id, fixture, slot, path, entry))
+    fixtures_out = []
+    census = {"cache_entries": 0, "cache_ok": 0,
+              "cache_insufficient": 0, "sides": 0, "sides_ok": 0,
+              "valid_rows": 0, "rejected_rows": 0,
+              "seeded_sides": 0, "confidence": CONFIDENCE,
+              "egress": CLOUD_EGRESS,
+              "evidence_kind": CLOUD_STATS_EVIDENCE_KIND,
+              "verbatim": False, "source_urls_omitted": True}
+    for event_id, fixture, slot, path, entry in prepared:
+        entry.update({k: fixture[k] for k in
+                      ("eventId", "home", "away", "league",
+                       "kickoff_utc")})
+        entry.update(date=date, source=SOURCE_STATS)
+        entry.setdefault("sides", {})
+        for side, seeded_side in slot["sides"].items():
+            current = entry["sides"].get(side)
+            if not (isinstance(current, dict)
+                    and current.get("answer")
+                    == seeded_side["answer"]):
+                entry["sides"][side] = seeded_side
+                census["seeded_sides"] += 1
+        entry["fetchedAt"] = fetched_at or utc_now_iso()
+        entry["egress"] = CLOUD_EGRESS
+        entry["evidence_kind"] = CLOUD_STATS_EVIDENCE_KIND
+        entry["verbatim"] = False
+        stats_tool.finalize(entry, fixture, date)
+        write_json_atomic(path, entry)
+        sides_out = {}
+        for side in ("home", "away"):
+            judged = (entry.get("sides") or {}).get(side) or {}
+            sides_out[side] = {
+                "team": fixture[side],
+                "status": judged.get("status", "missing"),
+                "team_named": judged.get("team_named"),
+                "rows": len(judged.get("rows") or []),
+                "rejected": len(judged.get("rejected") or []),
+                "rejected_reasons": [
+                    r.get("reason")
+                    for r in judged.get("rejected") or []],
+            }
+            census["sides"] += 1
+            census["sides_ok"] += (
+                1 if judged.get("status") == "ok" else 0)
+            census["valid_rows"] += len(judged.get("rows") or [])
+            census["rejected_rows"] += len(
+                judged.get("rejected") or [])
+        census["cache_entries"] += 1
+        census["cache_ok" if entry.get("status") == "ok"
+               else "cache_insufficient"] += 1
+        fixtures_out.append({
+            "eventId": event_id, "home": fixture["home"],
+            "away": fixture["away"], "league": fixture["league"],
+            "status": entry.get("status"),
+            "cache_file": str(path), "sides": sides_out})
+    return {"fixtures": fixtures_out, "census": census,
+            "cache_dir": str(cache_dir)}
 
 
 def _pack_entry(rank, tier, fixture, query, cache_path, validation,
@@ -1154,6 +1322,13 @@ def main(argv=None) -> int:
                          "away_players, or {eventId, answer}. "
                          "Seeded into the Oracle shared cache, "
                          "parsed offline, zero new queries.")
+    ap.add_argument("--cloud-stats-answers",
+                    help="Cloud egress stats transcription JSON "
+                         "with a teams list. Each team renders "
+                         "as named-plus-matches JSON text, seeds "
+                         "the Oracle stats cache, and the "
+                         "imported finalize judges every side. "
+                         "Zero new queries.")
     ap.add_argument("--cloud-pack-out",
                     help="Write the prioritised remaining cloud "
                          "query pack JSON to this path and exit.")
@@ -1166,7 +1341,8 @@ def main(argv=None) -> int:
     structured = (load_json(Path(args.structured_xg), {})
                   if args.structured_xg else {})
 
-    if args.cloud_shared_answer or args.cloud_pack_out:
+    if (args.cloud_shared_answer or args.cloud_stats_answers
+            or args.cloud_pack_out):
         answered = []
         cloud_summary = {"date": args.date, "egress": CLOUD_EGRESS,
                          "confidence": CONFIDENCE,
@@ -1192,6 +1368,13 @@ def main(argv=None) -> int:
             cloud_summary["census"] = ingested["census"]
             cloud_summary["referee_found"] = ingested["shared"][
                 "referee_found"]
+        if args.cloud_stats_answers:
+            record = load_json(Path(args.cloud_stats_answers), {})
+            ingested = ingest_cloud_stats_answers(
+                events, args.date, run_dir, record)
+            cloud_summary["cloud_stats"] = ingested
+            cloud_summary["census"] = {
+                "aimode_stats_cache": ingested["census"]}
         if args.cloud_pack_out:
             pack = build_cloud_query_pack(
                 events, args.date, run_dir, structured_xg=structured,

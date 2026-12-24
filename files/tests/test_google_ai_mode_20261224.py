@@ -488,5 +488,142 @@ class CloudEgressTest(unittest.TestCase):
                          DATE + "T14:00:00Z")
 
 
+class CloudStatsIngestTest(unittest.TestCase):
+    """Transcribed cloud stats answers, 24 Dec 2026 true gaps.
+
+    Evidence fixture is the main agent transcription of the cloud
+    browser handoff, source urls omitted and noted in the file.
+    The imported Oracle parse_side, validate_rows and finalize
+    judge every side. Nine sides validate ok with ten rows each.
+    Goztepe is the honest exception: the answer named the club
+    Göztepe S.K. while the fixture listing says Goztepe Izmir,
+    and the imported same-team check wants every distinctive
+    listing token in the answer name, so it returns wrong_team.
+    The render keeps the transcribed name; nobody substitutes
+    the query name to force a pass.
+    """
+
+    PAIRS = [
+        ("sr:match:77951350", "Goztepe Izmir", "Corum FK",
+         "Turkiye Kupasi", "15:00"),
+        ("sr:match:76911514", "Shenavar Sazi Qeshm",
+         "Ario Eslamshahr", "Azadegan League", "13:45"),
+        ("sr:match:77499754", "Trabzonspor", "Sebat Genclik Spor",
+         "Turkiye Kupasi", "17:00"),
+        ("sr:match:76511120", "Maccabi Holon FC",
+         "Maccabi Kishronot Hadera", "Liga Al, Women", "17:00"),
+        ("sr:match:76511122", "Maccabi Tel Aviv WFC",
+         "Bnot Netanya FC", "Liga Al, Women", "17:00"),
+    ]
+
+    def record(self):
+        path = (Path(__file__).resolve().parent / "fixtures" /
+                "cloud_stats_answers_2026-12-24.json")
+        return json.loads(path.read_text())
+
+    def events(self):
+        return [{"eventId": eid, "home": home, "away": away,
+                 "league": league,
+                 "kickoff_wat": "%sT%s:00+01:00" % (DATE, ko),
+                 "marketCount_listing": 200, "stats": {}}
+                for eid, home, away, league, ko in self.PAIRS]
+
+    def test_render_named_plus_matches_no_invented_url(self):
+        record = self.record()
+        self.assertEqual(len(record["teams"]), 10)
+        for team in record["teams"]:
+            rendered = json.loads(
+                gam.render_cloud_stats_answer(team))
+            self.assertEqual(rendered["team"], team["named"])
+            self.assertEqual(len(rendered["matches"]), 10)
+            for match in rendered["matches"]:
+                self.assertNotIn("source", match)
+        goztepe = json.loads(gam.render_cloud_stats_answer(
+            record["teams"][0]))
+        # Half-time was not transcribed for this side, so the
+        # keys stay absent and the validator records null.
+        self.assertNotIn("ht_for", goztepe["matches"][0])
+        shenavar = json.loads(gam.render_cloud_stats_answer(
+            record["teams"][2]))
+        self.assertEqual(shenavar["matches"][0]["ht_for"], 0)
+        self.assertEqual(shenavar["matches"][0]["ht_against"], 1)
+
+    def test_ingest_finalize_status_rows_rejected_and_census(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = gam.ingest_cloud_stats_answers(
+                self.events(), DATE, tmp, self.record(),
+                fetched_at="2026-12-24T12:11:00Z")
+            by_id = {f["eventId"]: f for f in out["fixtures"]}
+            self.assertEqual(len(by_id), 5)
+            goztepe = by_id["sr:match:77951350"]
+            self.assertEqual(goztepe["status"], "insufficient")
+            self.assertEqual(goztepe["sides"]["home"]["status"],
+                             "wrong_team")
+            self.assertEqual(
+                goztepe["sides"]["home"]["team_named"],
+                "Göztepe S.K.")
+            self.assertEqual(goztepe["sides"]["home"]["rows"], 0)
+            self.assertEqual(
+                goztepe["sides"]["home"]["rejected"], 0)
+            self.assertEqual(goztepe["sides"]["away"]["status"],
+                             "ok")
+            self.assertEqual(goztepe["sides"]["away"]["rows"], 10)
+            for eid, fixture in by_id.items():
+                if eid == "sr:match:77951350":
+                    continue
+                self.assertEqual(fixture["status"], "ok", eid)
+                for side in ("home", "away"):
+                    judged = fixture["sides"][side]
+                    self.assertEqual(judged["status"], "ok", eid)
+                    self.assertEqual(judged["rows"], 10, eid)
+                    self.assertEqual(judged["rejected"], 0, eid)
+            census = out["census"]
+            self.assertEqual(census["cache_entries"], 5)
+            self.assertEqual(census["cache_ok"], 4)
+            self.assertEqual(census["cache_insufficient"], 1)
+            self.assertEqual(census["sides"], 10)
+            self.assertEqual(census["sides_ok"], 9)
+            self.assertEqual(census["valid_rows"], 90)
+            self.assertEqual(census["rejected_rows"], 0)
+            self.assertEqual(census["seeded_sides"], 10)
+            self.assertFalse(census["verbatim"])
+            self.assertTrue(census["source_urls_omitted"])
+            # Cache entry shape matches the Oracle collector.
+            entry = json.loads(
+                Path(goztepe["cache_file"]).read_text())
+            self.assertEqual(entry["source"], "aimode")
+            self.assertEqual(entry["egress"], "cloud_browser")
+            self.assertEqual(entry["evidence_kind"],
+                             "cloud_browser_transcription")
+            corum_rows = entry["sides"]["away"]["rows"]
+            self.assertEqual(len(corum_rows), 10)
+            self.assertIsNone(corum_rows[0]["htGf"])
+            self.assertIsNone(corum_rows[0]["url"])
+            # Re-ingest of the same transcription seeds nothing.
+            again = gam.ingest_cloud_stats_answers(
+                self.events(), DATE, tmp, self.record(),
+                fetched_at="2026-12-24T12:11:00Z")
+            self.assertEqual(again["census"]["seeded_sides"], 0)
+            self.assertEqual(again["census"]["cache_ok"], 4)
+
+    def test_ingest_refuses_different_cached_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gam.ingest_cloud_stats_answers(
+                self.events(), DATE, tmp, self.record())
+            changed = self.record()
+            changed["teams"][1]["rows"][0][3] = 9
+            with self.assertRaises(ValueError):
+                gam.ingest_cloud_stats_answers(
+                    self.events(), DATE, tmp, changed)
+
+    def test_ingest_unmatched_team_refused(self):
+        record = self.record()
+        record["teams"] = record["teams"][:1]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                gam.ingest_cloud_stats_answers(
+                    self.events()[1:], DATE, tmp, record)
+
+
 if __name__ == "__main__":
     unittest.main()
