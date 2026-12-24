@@ -279,13 +279,15 @@ def _recent_goals(event, side):
     row = recent.get(side) or {}
     if not isinstance(row, dict):
         return None
-    scored = _f(row.get("scored_avg"))
-    conceded = _f(row.get("conceded_avg"))
-    n = _f(row.get("n"))
+    raw = (row.get("scored_avg"), row.get("conceded_avg"), row.get("n"))
+    if any(isinstance(value, bool)
+           or not isinstance(value, (int, float)) for value in raw):
+        return None
+    scored, conceded, n = (_f(raw[0]), _f(raw[1]), _f(raw[2]))
     if scored is None or conceded is None or n is None:
         return None
     if not (0.0 <= scored <= 6.0 and 0.0 <= conceded <= 6.0
-            and n >= 3):
+            and float(n).is_integer() and 3 <= int(n) <= 100):
         return None
     return {"scored_avg": scored, "conceded_avg": conceded,
             "n": int(n)}
@@ -495,6 +497,14 @@ def expected_goals_split(event, enrichment):
     missing = [name for name, v in (("home goals scored", h_gs),
                                     ("away goals scored", a_gs))
                if v is None]
+    if bool(recent_home) != bool(recent_away):
+        _missing_side = "away" if recent_home else "home"
+        return {"home": None, "away": None, "total": None,
+                "kind": "none", "source": "none",
+                "reason": (
+                    "recent goals held for %s only; %s recent goals "
+                    "not publicly available yet, split needs both teams"
+                    % ("home" if recent_home else "away", _missing_side))}
     partial = [side for side in ("home", "away")
                if _f((pair.get(side) or {}).get("xgf")) is not None]
     if partial:

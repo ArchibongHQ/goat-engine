@@ -209,6 +209,18 @@ class StatsConsumptionTest(unittest.TestCase):
         invalid = self.recent_goals_event(99.0, -1.0, 1.5, 1.0)
         invalid_split = tier1.expected_goals_split(invalid, {})
         self.assertEqual(invalid_split["kind"], "none")
+        invalid_story = story.build_features(invalid)
+        self.assertNotEqual(
+            invalid_story.get("last5_home", {}).get("goals_for"), 99.0)
+        malformed = base_event()
+        malformed["stats"] = "not-a-block"
+        malformed["oracle_stats"] = ["not-a-block"]
+        self.assertIsNone(
+            story.build_features(malformed)["corners_mu_source"])
+        partial_stats = self.recent_goals_event(2.0, 1.0, 1.5, 1.0)
+        del partial_stats["stats"]["recentGoals"]["away"]
+        partial_split = tier1.expected_goals_split(partial_stats, {})
+        self.assertIn("away recent goals", partial_split["reason"])
 
         blob = repr((high_feats, high_tier1)).lower()
         self.assertNotIn("google_ai", blob)
@@ -300,7 +312,8 @@ class CornersConsumptionTest(unittest.TestCase):
             "against"]
         partial = story.build_features(partial_event)
         self.assertEqual(partial["corners_mu_source"],
-                         "corners_gapfill_thin")
+                         "corners_gapfill_partial_thin")
+        self.assertTrue(partial["corners_partial"])
         self.assertEqual(partial["corners_sample"],
                          {"home": 1, "away": 0})
         self.assertIn("away", partial["corners_gap"].lower())
@@ -309,6 +322,56 @@ class CornersConsumptionTest(unittest.TestCase):
             self.corners_event(99.0, -1.0, 99.0, -1.0, n=1))
         self.assertIsNone(invalid["corners_mu_source"])
         self.assertTrue(invalid["corners_gap"])
+
+        one_row_event = self.corners_event(8.0, 2.0, 8.0, 2.0, n=10)
+        del one_row_event["oracle_stats"]["recentCorners"]["away"]
+        one_row = story.build_features(one_row_event)
+        self.assertEqual(one_row["corners_mu_source"],
+                         "corners_gapfill_partial")
+        self.assertTrue(one_row["corners_partial"])
+        self.assertFalse(one_row["corners_thin"])
+        self.assertIn("partial", one_row["corners_gap"].lower())
+
+        fallthrough = self.corners_event(8.0, 2.0, 8.0, 2.0, n=10)
+        fallthrough["corners"] = {
+            "home": {"for": 99.0, "against": -1.0, "n": 10},
+            "away": {"for": 99.0, "against": -1.0, "n": 10}}
+        fallthrough_feats = story.build_features(fallthrough)
+        self.assertEqual(fallthrough_feats["corners_mu_source"],
+                         "corners_gapfill")
+        self.assertEqual(fallthrough_feats["corners_sample"],
+                         {"home": 10, "away": 10})
+
+        season_zero_enrichment = {"non_goal_rates": {
+            side: {"season_average_fallback": {
+                "corner_kicks": {"avg": 6.0, "matches": 0}}}
+            for side in ("home", "away")}}
+        season_zero = story.build_features(
+            self.corners_event(8.0, 2.0, 8.0, 2.0, n=10),
+            enrichment=season_zero_enrichment)
+        self.assertEqual(season_zero["corners_mu_source"],
+                         "corners_gapfill")
+        zero_census = census.consumption_census([{
+            "mu_corners": 9.5,
+            "corners_mu_source": "season_average",
+            "corners_sample": {"home": 0, "away": 0}}])
+        self.assertEqual(
+            zero_census["corners_statistics"]["present"], 0)
+
+        huge = story.build_features(
+            self.corners_event(8.0, 2.0, 8.0, 2.0, n=1000000000))
+        self.assertIsNone(huge["corners_mu_source"])
+        boolean = self.corners_event(True, 2.0, 8.0, 2.0, n=10)
+        boolean_feats = story.build_features(boolean)
+        self.assertTrue(boolean_feats["corners_partial"])
+
+        no_markets = self.corners_event(8.0, 2.0, 8.0, 2.0, n=1)
+        no_markets["odds"] = {"markets": []}
+        verdict = story.select_fixture(no_markets)
+        self.assertEqual(verdict["corners_sample"],
+                         {"home": 1, "away": 1})
+        self.assertTrue(verdict["corners_thin"])
+        self.assertIn("mu_corners", verdict)
 
         blob = repr(high).lower()
         self.assertNotIn("google_ai", blob)
