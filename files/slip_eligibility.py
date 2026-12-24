@@ -623,22 +623,26 @@ def assert_eligibility_agreement(built, verdicts, cfg,
             v = by_id.get(eid)
             ok, reasons = slip_builder.slip_admission(
                 leg, cfg, name, verdict=v)
+            tier1_leg = (
+                cat["build"].get("pool_source")
+                == "tier1_calibrated_pool"
+                and leg.get("sourced_from")
+                == "tier1_calibrated_pool")
+            lottery_safety_leg = (
+                name == "lottery_ticket"
+                and (leg.get("lottery_booking_safety_only")
+                     or "booking_safety_only" in (
+                         leg.get("speculative_labels") or [])))
+            short_refill_leg = (
+                name in ("single_pick", "singles_basket")
+                and leg.get("sourced_from")
+                == "slip_contract_short_refill")
             if not ok:
                 problems.append("%s leg %s blocked: %s"
                                 % (name, eid, ",".join(reasons)))
-            elif eid not in pool_ids and not (
-                    cat["build"].get("pool_source")
-                    == "tier1_calibrated_pool"
-                    and leg.get("sourced_from")
-                    == "tier1_calibrated_pool") and not (
-                    name == "lottery_ticket"
-                    and (leg.get("lottery_booking_safety_only")
-                         or "booking_safety_only" in (
-                             leg.get("speculative_labels") or []))
-                    and not (
-                        name in ("single_pick", "singles_basket")
-                        and leg.get("sourced_from")
-                        == "slip_contract_short_refill"):
+            elif (eid not in pool_ids and not tier1_leg
+                    and not lottery_safety_leg
+                    and not short_refill_leg):
                 # Lottery booking-safety fallback legs are labelled
                 # speculative and deliberately outside the clean
                 # eligibility pool (Peter, 23 Dec 2026). Admission
