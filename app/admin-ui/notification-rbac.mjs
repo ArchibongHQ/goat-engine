@@ -184,13 +184,18 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const existing = [...alerts.values()].find((a) => a.dedupeKey === key
       && !a.acknowledgedAt && at - a.createdMs < 3600000);
     if (existing) {
-      existing.occurrences += 1;
+      if (existing.occurrences < Number.MAX_SAFE_INTEGER - 1) {
+        existing.occurrences += 1;
+      }
       return { ok: true, deduplicated: true, alert: existing, receipts: [] };
     }
     if (existingAlert) {
       const alert = existingAlert;
       alert.quietReleaseAt = null;
       return deliver(alert, at, false);
+    }
+    if (seq >= Number.MAX_SAFE_INTEGER - 1) {
+      return { ok: false, error: 'alert_sequence_exhausted' };
     }
     seq += 1;
     const alert = { id: `alert-${seq}`, severity, source,
@@ -307,7 +312,9 @@ export function createNotificationRouter({ registry = defaultToolRegistry(),
     const escalated = [];
     for (const alert of alerts.values()) {
       if (alert.acknowledgedAt || Date.parse(alert.ackDeadlineAt) > at) continue;
-      alert.escalations += 1;
+      if (alert.escalations < Number.MAX_SAFE_INTEGER - 1) {
+        alert.escalations += 1;
+      }
       alert.ackDeadlineAt = new Date(at + ACK_DEADLINE_MINUTES[alert.severity] * 60000).toISOString();
       for (const channel of SEVERITY_ROUTES.board_blocking
         .filter((name) => ACTIVE_PUSH_CHANNELS.includes(name))) {
@@ -430,11 +437,15 @@ export function checkPermission({ role, grants = [], section, action,
     return { ok: false, error: 'unknown_permission', permission };
   }
   const rolePerms = ROLE_PERMISSIONS[role] || [];
+  // Missing or unparseable grant dates fail closed. Every
+  // legitimate grant carries an expiry and a recertification
+  // date, so a grant without them is malformed, never live
+  // indefinitely.
   const grantRows = grants.filter((g) => g.permission === permission
     && !g.revokedAt
-    && (!g.expiresAt || Date.parse(g.expiresAt) > now));
+    && g.expiresAt && Date.parse(g.expiresAt) > now);
   const suspended = grantRows.filter((g) => g.suspendedAt
-    || (g.recertifyBy && Date.parse(g.recertifyBy) <= now
+    || (!(g.recertifyBy && Date.parse(g.recertifyBy) > now)
       && !(g.recertifiedAt && Date.parse(g.recertifiedAt) > now - 30 * 86400000)));
   const liveGrants = grantRows.filter((g) => !suspended.includes(g));
   if (!rolePerms.includes(permission) && !liveGrants.length

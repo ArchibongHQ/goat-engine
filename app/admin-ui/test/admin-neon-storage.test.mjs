@@ -187,10 +187,21 @@ test('health names Neon mode, cutover counts and the single writer limit', async
       users: 1,
       paymentsCheckouts: 1,
       paymentsEntitlements: 0,
+      accessGrants: 0,
+      agentRepairQueue: 0,
+      incidentQueue: 0,
+      autonomousTasks: 0,
+      paperclipMappings: 0,
     });
     assert.deepEqual(health.body.storage.currentCounts, health.body.storage.cutoverCounts);
-    assert.ok(health.body.storage.remainingLocalOrMemoryStores
-      .some((store) => store.name === 'access'));
+    assert.ok(health.body.storage.snapshotStores
+      .some((store) => store.name === 'access'
+        && store.status === 'neon'));
+    assert.equal(health.body.storage.durableMemoryStoreCount, 0);
+    assert.deepEqual(
+      health.body.storage.remainingLocalOrMemoryStores
+        .map((store) => store.name),
+      ['administratorSessions']);
     assert.equal(health.body.auditStore.store, 'neon');
     assert.equal(health.body.auditStore.durable, true);
     assert.equal(health.body.counts.supportPending, 1);
@@ -301,23 +312,37 @@ test('administrator composition root refuses synchronous Neon boot and loads loc
     assert.equal(health.status, 200, JSON.stringify(health.body));
     assert.equal(health.body.storage.mode, 'local-development-memory');
     assert.equal(health.body.storage.label, 'Local development memory only');
+    assert.equal(health.body.storage.durableMemoryStoreCount, 5);
   } finally { server.close(); }
 });
 
 
 test('remaining corrupt store fails health closed in Neon mode', async () => {
-  const { server, base } = await boot({
+  // An injected mapping store beside snapshot storage refuses at
+  // boot, because it would bypass and overwrite stored mappings.
+  assert.throws(() => createApp({
     env: deployedEnv({
-      paperclipMappingStore: { corrupt: true, list: () => [] },
+      paperclipMappingStore: { corrupt: true, list: () => [],
+        snapshot: () => ({ version: 1, mappings: [] }) },
     }),
     adminStorage: fakeStorage(),
+  }), /admin_storage_paperclip_store_conflict/);
+  const storage = fakeStorage();
+  storage.state.adminState.adminPaperclipMappings = {
+    version: 1, mappings: [{ incidentId: 'incident-1',
+      status: 'bogus', attempts: 1, trigger: 'seed',
+      breakClass: 'seed' }],
+  };
+  const { server, base } = await boot({
+    env: deployedEnv(),
+    adminStorage: storage,
   });
   try {
     const health = await call(base, '/health');
     assert.equal(health.status, 503, JSON.stringify(health.body));
     assert.equal(health.body.ok, false);
     assert.equal(health.body.storage.healthy, false);
-    assert.ok(health.body.storage.remainingLocalOrMemoryStores.some(
+    assert.ok(health.body.storage.snapshotStores.some(
       (store) => store.name === 'paperclipMappings' && store.status === 'corrupt',
     ));
     assert.ok(health.body.storage.remainingLocalOrMemoryStores.some(
