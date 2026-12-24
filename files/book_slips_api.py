@@ -1512,6 +1512,31 @@ def backfill_leg_record(leg):
         "lb_chance", "evidence_verdict", "parity")}
 
 
+
+def booked_leg_records(chunk):
+    """Audit records for bound selections, verified or not.
+
+    An unverified alias-only code still booked real legs; leaving
+    booked_legs empty made slip-merge and book-verify read the
+    Lottery ticket as zero legs and recomputed odds 1.0 on
+    24 Dec 2026. The audit trail rides every coded entry.
+    """
+    return [{"eventId": s["eventId"], "match": s["_match"],
+             "bound_market": s["_market"],
+             "bound_market_id": s["_market_id"],
+             "bound_specifier": s["specifier"],
+             "bound_outcome": s["_outcome"],
+             "bound_outcome_id": s["outcomeId"],
+             "bound_odds": s["odds"],
+             "analysed_odds": s["_analysed_odds"],
+             "confidence": s.get("_confidence"),
+             "drift_flag": s.get("_drift_flag"),
+             "kickoff_wat": s.get("_kickoff_wat"),
+             "kickoff_minutes_from_booking":
+                 s.get("_minutes_to_kickoff"),
+             "market_family": s.get("_market_family")}
+            for s in chunk]
+
 def exact_legs_for(category, cfg):
     """Fixed leg count for a category, or None.
 
@@ -2549,6 +2574,16 @@ def _canonical_market_name(market, specifier="", home="", away=""):
         r"(Home|Away)(?: Team)? [Oo]r Any Clean Sheet", name)
     if clean_sheet:
         return "%s Team or Any Clean Sheet" % clean_sheet.group(1)
+    # 24 Dec 2026 final booking: the listing name "2nd Half -
+    # Away Clean Sheet" reloads as "2nd Half - Away Team Clean
+    # Sheet". Same Team-insertion shape, half prefix kept.
+    half_clean_sheet = re.fullmatch(
+        r"((?:1st|2nd) Half - )?(Home|Away)(?: Team)? Clean Sheet",
+        name)
+    if half_clean_sheet:
+        return "%s%s Team Clean Sheet" % (
+            half_clean_sheet.group(1) or "",
+            half_clean_sheet.group(2))
     total = re.search(r"(?:^|&)total=([0-9]+(?:\.[0-9]+)?)", spec)
     if name.endswith(" & Total") and total:
         return name[:-len(" & Total")] + \
@@ -4128,6 +4163,44 @@ def main():
                                 f"{j['code']} — kept"}
                     print(f"{name}: SKIPPED (already journaled {j['code']})")
                     return
+                # A journalled code whose entry is unverified or
+                # carries no booked legs is re-verified against
+                # the bound legs, never re-minted: once the alias
+                # shape is canonicalised the same code can prove
+                # itself, and the audit legs are recorded either
+                # way (24 Dec 2026 Lottery ticket).
+                _chunk = []
+                for _leg in legs:
+                    _sel = bound.get(_leg_key(_leg), (None,))[0]
+                    if _sel is not None:
+                        _chunk.append(_sel)
+                if _chunk and len(_chunk) == j.get("booked"):
+                    _ok, _detail = verify_code(
+                        j["code"], len(_chunk), j["totalOdds"],
+                        want_selections=_chunk)
+                    log["slips"][name] = {
+                        "code": j["code"], "loadUrl": j["loadUrl"],
+                        "requested": _requested,
+                        "booked": j["booked"],
+                        "totalOdds": j["totalOdds"],
+                        "booked_legs": booked_leg_records(_chunk),
+                        "unmatched": prev_unmatched,
+                        "backfill_added":
+                            prev.get("backfill_added") or [],
+                        "backfill_candidates_dropped":
+                            prev.get("backfill_candidates_dropped"),
+                        "verified": bool(_ok),
+                        "reload": _detail,
+                        "error": (None if _ok else
+                                  "reload market-name alias "
+                                  "unproven; not re-booked, "
+                                  "duplicate mint refused"),
+                        "note": "already journaled; re-verified "
+                                "without re-minting"}
+                    print(f"{name}: {j['code']} already journaled; "
+                          f"re-verify {'PASS' if _ok else 'FAIL'} "
+                          "(no re-mint)")
+                    return
                 log["slips"][name] = {
                     "code": j["code"], "loadUrl": j["loadUrl"],
                     "requested": _requested, "booked": j["booked"],
@@ -4385,6 +4458,37 @@ def main():
                                               "buffer at mint — no code"}
                 print(f"{name}: NO CODE (kickoff buffer at mint)")
                 return
+            if isinstance(_mint_gate_record, dict) and \
+                    _mint_gate_record.get("below_half"):
+                _bh = _mint_gate_record["below_half"]
+                _bh_drops = [{
+                    "eventId": _leg.get("eventId"),
+                    "match": f"{_leg.get('home')} v {_leg.get('away')}",
+                    "market": _leg.get("market"),
+                    "outcome": _leg.get("outcome"),
+                    "market_id": _leg.get("market_id"),
+                    "specifier": _leg.get("specifier"),
+                    "reason": "below_half_target",
+                    "stage": "post_backfill_gate", "slip": name}
+                    for _leg, _sel in pairs]
+                log["slips"][name] = {
+                    "code": None, "requested": _requested,
+                    "booked": 0, "totalOdds": None,
+                    "booked_legs": [],
+                    "unmatched": unmatched + _bh_drops,
+                    "backfill_added": [
+                        backfill_leg_record(l)
+                        for l in _backfill_added],
+                    "backfill_candidates_dropped":
+                        _candidates_dropped,
+                    "shortfall": _mint_gate_record.get("shortfall"),
+                    "error": None,
+                    "note": "below half its named target after "
+                            "booking drops; no code minted"}
+                print(f"{name}: NO CODE (below half target: "
+                      f"{_bh.get('achieved_odds')} odds against "
+                      f"{_bh.get('target_odds')} target)")
+                return
             # Split above the 50-leg site cap into sequential parts.
             parts = [sels[i:i + MAX_LEGS_PER_SLIP]
                      for i in range(0, len(sels), MAX_LEGS_PER_SLIP)]
@@ -4515,7 +4619,8 @@ def main():
                         "error": ("reload market-name alias unproven; "
                                   "not re-booked, duplicate mint "
                                   "refused"),
-                        "verified": False, "reload": detail}
+                        "verified": False, "reload": detail,
+                        "booked_legs": booked_leg_records(chunk)}
                     print(f"{part_name}: {code_info['code']} reload "
                           "alias-only mismatch — not re-booking, "
                           "code UNVERIFIED")

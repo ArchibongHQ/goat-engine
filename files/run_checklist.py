@@ -1451,6 +1451,7 @@ def drop_reason_allowed(reason):
                   "bind_drift", "coherence_quarantine",
                   "lottery_fence", "thin_data", "audit_blocked",
                   "rollover_below_target", "rollover_guard",
+                  "below_half_target",
                   "mint_gate_not_ok"):
         return True
     if isinstance(reason, str) and (reason.startswith("fetch_failed:")
