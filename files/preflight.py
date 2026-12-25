@@ -837,8 +837,179 @@ _INTERPRETER = re.compile(r"^python(3(\.\d+)?)?$")
 _RUN_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _segments(line):
-    """Split one saved line into simple commands of shell tokens.
+_SUBSTITUTION_DEPTH_CAP = 8
+_PREFLIGHT_WORD = re.compile(
+    r"(?<![\w.-])preflight\.py(?![\w.-])", re.I)
+
+
+def _single_quote_opens(text, i):
+    """A single quote opens a quoted span only at a token boundary
+    shape shell uses: start of line or after a character that is
+    not a word character. An apostrophe inside or after a word, as
+    in It's or users', is prose punctuation, never a quote opener,
+    so it can never swallow the command after it (lane743)."""
+    return i == 0 or not (text[i - 1].isalnum()
+                          or text[i - 1] == "_")
+
+
+def _matching_paren(text, i):
+    """Index just past the close paren matching the open paren at
+    i, respecting quotes, escapes, backticks, and nesting, or
+    None when the line ends first."""
+    depth = 0
+    quote = None
+    backtick = False
+    j = i
+    while j < len(text):
+        ch = text[j]
+        if backtick:
+            if ch == "\\":
+                j += 1
+            elif ch == "`":
+                backtick = False
+        elif quote == "'":
+            if ch == "'":
+                quote = None
+        elif quote == '"':
+            if ch == "\\" and j + 1 < len(text) \
+                    and text[j + 1] in '"\\$`':
+                j += 1
+            elif ch == '"':
+                quote = None
+            elif ch == "`":
+                backtick = True
+            elif ch == "$" and text[j + 1:j + 2] == "(":
+                # A nested substitution inside double quotes still
+                # opens a paren level; a plain paren inside double
+                # quotes is literal text and never closes one.
+                depth += 1
+                j += 1
+            elif ch == ")" and depth > 1:
+                depth -= 1
+        elif ch == "\\":
+            j += 1
+        elif ch == "'" and _single_quote_opens(text, j):
+            quote = "'"
+        elif ch == '"':
+            quote = '"'
+        elif ch == "`":
+            backtick = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return None
+
+
+def _extract_substitutions(line):
+    """Pull command substitutions out of one logical line.
+
+    Shell executes dollar-parentheses and backtick substitution
+    unquoted and inside double quotes, in assignment and argument
+    positions alike, so their content segments as commands of its
+    own (lane743). Inside single quotes substitution executes
+    nothing and stays prose. Arithmetic expansion is not a
+    command; only a substitution nested inside it is pulled out.
+    Returns the outer line with each substitution replaced by a
+    marker character inside its token, the inner texts, and a
+    malformed flag for an unclosed substitution or quote."""
+    outer = []
+    inners = []
+    malformed = False
+    quote = None
+    started = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote == "'":
+            outer.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(line) and (
+                quote is None or line[i + 1] in '"\\$`'):
+            outer.append(line[i:i + 2])
+            started = True
+            i += 2
+            continue
+        if quote is None and ch == "#" and not started:
+            outer.append(line[i:])
+            break
+        if ch == "'" and quote is None \
+                and _single_quote_opens(line, i):
+            quote = "'"
+            outer.append(ch)
+            started = True
+            i += 1
+            continue
+        if ch == '"':
+            quote = None if quote == '"' else '"'
+            outer.append(ch)
+            started = True
+            i += 1
+            continue
+        if ch == "$" and line[i + 1:i + 2] == "(":
+            end = _matching_paren(line, i + 1)
+            if end is None:
+                malformed = True
+                inner = line[i + 2:]
+                i = len(line)
+            else:
+                inner = line[i + 2:end - 1]
+                i = end
+            if inner.startswith("(") and inner.endswith(")"):
+                _, nested, bad = _extract_substitutions(inner[1:-1])
+                inners.extend(nested)
+                malformed = malformed or bad
+            else:
+                inners.append(inner)
+            outer.append("\x00")
+            started = True
+            continue
+        if ch == "`":
+            j = i + 1
+            while j < len(line):
+                if line[j] == "\\":
+                    j += 1
+                elif line[j] == "`":
+                    break
+                j += 1
+            if j >= len(line):
+                malformed = True
+                inners.append(line[i + 1:])
+                i = len(line)
+            else:
+                inners.append(line[i + 1:j])
+                i = j + 1
+            outer.append("\x00")
+            started = True
+            continue
+        outer.append(ch)
+        if ch in " \t;|&()<>":
+            started = False
+        else:
+            started = True
+        i += 1
+    if quote is not None:
+        malformed = True
+    return "".join(outer), inners, malformed
+
+
+def _flat_segments(line):
+    """Fail-closed rescan of a malformed line with quote marks
+    read as plain separators, so a command an unbalanced quote
+    tried to swallow still classifies."""
+    tokens = [t for t in re.split(r"[ \t;|&()<>\"\'`]+", line)
+              if t]
+    return [tokens] if tokens else []
+
+
+def _segments(line, depth=0):
+    """Split one logical line into simple commands of shell tokens.
 
     Separators and comment markers count only outside quotes.
     Quoted spans unquote into the token they belong to, so a quoted
@@ -846,30 +1017,41 @@ def _segments(line):
     shell spelling it is (lane725). Quoted prose holding spaces
     stays one token and is never a command. A token inside a
     comment is gone before classification, so it never cures a hit
-    and never counts as an occurrence."""
+    and never counts as an occurrence. Command substitution
+    content segments recursively to a named depth cap; past the
+    cap, and on any unbalanced quote or substitution, the line is
+    malformed and rescans flat so nothing hides (lane743).
+    Returns (segments, malformed)."""
+    if depth > _SUBSTITUTION_DEPTH_CAP:
+        return _flat_segments(line), True
+    outer, inners, malformed = _extract_substitutions(line)
     segments = []
     tokens = []
     token = []
     started = False
     quote = None
     i = 0
-    while i < len(line):
-        ch = line[i]
+    while i < len(outer):
+        ch = outer[i]
         if quote:
             if ch == quote:
                 quote = None
-            elif ch == "\\" and quote == '"' and i + 1 < len(line) \
-                    and line[i + 1] in '"\\$`':
-                token.append(line[i + 1])
+            elif ch == "\\" and quote == '"' \
+                    and i + 1 < len(outer) \
+                    and outer[i + 1] in '"\\$`':
+                token.append(outer[i + 1])
                 i += 1
             else:
                 token.append(ch)
             started = True
-        elif ch in "\"'":
-            quote = ch
+        elif ch == "'" and _single_quote_opens(outer, i):
+            quote = "'"
             started = True
-        elif ch == "\\" and i + 1 < len(line):
-            token.append(line[i + 1])
+        elif ch == '"':
+            quote = '"'
+            started = True
+        elif ch == "\\" and i + 1 < len(outer):
+            token.append(outer[i + 1])
             started = True
             i += 1
         elif ch == "#" and not started:
@@ -889,26 +1071,43 @@ def _segments(line):
             token.append(ch)
             started = True
         i += 1
+    if quote is not None:
+        malformed = True
     if started:
         tokens.append("".join(token))
     if tokens:
         segments.append(tokens)
-    return segments
+    if malformed:
+        segments.extend(_flat_segments(outer))
+    for inner in inners:
+        sub, bad = _segments(inner, depth + 1)
+        segments.extend(sub)
+        malformed = malformed or bad
+    return segments, malformed
 
 
 def _comment_text(line):
     """Comment portion of a line: a hash at a token boundary
     outside quotes starts it. Lane554 entries carry comment_hits
     true, so a preflight mention inside a comment is still a
-    mention, never the lawful invocation."""
+    mention, never the lawful invocation. A prose apostrophe is
+    not a quote opener here either (lane743)."""
     quote = None
     started = False
-    for i, ch in enumerate(line):
+    i = 0
+    while i < len(line):
+        ch = line[i]
         if quote:
             if ch == quote:
                 quote = None
-        elif ch in "\"'":
-            quote = ch
+        elif ch == "\\":
+            i += 1
+            started = True
+        elif ch == "'" and _single_quote_opens(line, i):
+            quote = "'"
+            started = True
+        elif ch == '"':
+            quote = '"'
             started = True
         elif ch == "#" and not started:
             return line[i:]
@@ -916,6 +1115,7 @@ def _comment_text(line):
             started = False
         else:
             started = True
+        i += 1
     return ""
 
 
@@ -1042,7 +1242,14 @@ def scan_body_bytes(data):
                 hits.append((rule, number))
         if re.search(r"preflight\.py", _comment_text(line), re.I):
             mention_lines.append(number)
-        for tokens in _segments(line):
+        line_segments, malformed = _segments(line)
+        if malformed:
+            # An unbalanced quote or substitution, or nesting past
+            # the depth cap, is a malformed shape and fails closed
+            # under F10; the flat rescan in _segments still
+            # classifies any command it tried to swallow.
+            hits.append(("F10", number))
+        for tokens in line_segments:
             ci = _command_index(tokens)
             verb = _basename(tokens[ci]).lower() \
                 if ci < len(tokens) else ""
@@ -1085,6 +1292,14 @@ def scan_body_bytes(data):
                             hits.append(("F6", number))
                     else:
                         hits.append(("F6", number))
+                elif _PREFLIGHT_WORD.search(token):
+                    # Lane554 F6b: a preflight.py word inside a
+                    # prose sentence token, quoted or not, is a
+                    # mention. An argument token is one shell word
+                    # with no spaces and settles above; a token
+                    # holding a sentence never counts as the
+                    # lawful invocation (lane743).
+                    mention_lines.append(number)
             if copy_at and not _is_prep_script_copy(tokens):
                 # Lane554 F9.1 classifier settled by destination
                 # path segments, quoted or not. Check-only cures
