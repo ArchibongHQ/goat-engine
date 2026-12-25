@@ -742,6 +742,33 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         const r = auth.unlinkTelegram(user.id);
         return json(res, r.ok ? 200 : 422, r);
       }
+      if (path === '/api/internal/board-identity' && req.method === 'POST') {
+        // Lane841 producer identity entry. Server-to-server only:
+        // generation completion posts identity only, hashes and leg
+        // tuples, never the code or the whole board, after the
+        // bundle is signed and before the serving pointer flips.
+        // Secret from the vault through env at deploy; deployed
+        // mode has no placeholder, so an unset secret refuses
+        // every call. The app loads its own signed board and
+        // validates the identity against it; the payload alone is
+        // never trusted. Failure blocks only the trial reveal
+        // through the publish result; the board stays readable
+        // and paid tiers are unaffected. Downside: a new
+        // authenticated surface and app store availability coupled
+        // to generation, named in the lane packet.
+        const expected = env.GOAT_BOARD_IDENTITY_SECRET
+          || (deployed ? null : 'local-placeholder-board-identity-secret');
+        if (!secretMatches(req.headers['x-board-identity-secret'],
+          expected)) {
+          return json(res, 401,
+            { ok: false, error: 'board_identity_auth_required' });
+        }
+        const body = await readBody(req);
+        if (!body) return json(res, 400, { error: 'invalid_json' });
+        const published = product.publishBoardIdentity(body,
+          loadCurrentBoard());
+        return json(res, published.ok ? 200 : 422, published);
+      }
       if (path === '/api/telegram/parity' && req.method === 'GET') {
         // Bot server-to-server only. Secret from env at deploy; the
         // local placeholder secret never works in production.

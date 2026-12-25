@@ -640,16 +640,13 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     return rows.some((r) => r.boardDate === obs.boardDate
       && r.status === obs.status);
   };
-  const publishBoardDay = (board) => {
-    let obs;
-    try {
-      obs = observeBoard(board);
-    } catch {
-      return { ok: false, recorded: false, status: 'malformed',
-        reason: 'board_malformed',
-        boardDate: validDate(board?.date) ? board.date : null,
-        mismatch: false };
-    }
+  // Lane841: one publish observation path. The serving entry
+  // observes the loaded board; the producer identity entry below
+  // validates an identity-only payload against that same loaded
+  // board and hands the agreed observation here. Order, future
+  // date, exact republication, unavailable recording, corrupt
+  // store, and record failure rules stay one rule, never a copy.
+  const publishObservation = (obs) => {
     if (obs.status === 'malformed') {
       return { ok: false, recorded: false, status: obs.status,
         reason: 'board_malformed', boardDate: obs.boardDate,
@@ -719,6 +716,224 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         boardDate: obs.boardDate, mismatch: false };
     }
     return outcome;
+  };
+  const publishBoardDay = (board) => {
+    let obs;
+    try {
+      obs = observeBoard(board);
+    } catch {
+      return { ok: false, recorded: false, status: 'malformed',
+        reason: 'board_malformed',
+        boardDate: validDate(board?.date) ? board.date : null,
+        mismatch: false };
+    }
+    return publishObservation(obs);
+  };
+  // Lane841 producer identity entry, the lane758 option one design.
+  // The producer calls this at generation completion, after the
+  // board bundle is signed and before the serving pointer flips,
+  // once per board date and generation in date order, retry
+  // idempotent. The wire payload is identity only: board date,
+  // generation, status, category, code hash, leg identity hash or
+  // its named limit, leg count, combined odds, and optionally the
+  // generation leg tuples. The code itself and the whole board
+  // never cross the boundary; a code field refuses by name. The
+  // app validates every field against its own loaded signed board
+  // and never trusts the payload alone, so a producer asserting a
+  // different slip than the board the app serves records nothing.
+  // Leg tuples are recomputed here; a tuple hash that agrees with
+  // the stated leg hash and with any bound or recomputed proof is
+  // proven leg identity even when the served slip strips legs to a
+  // count, which ends null leg hash journalling for stamped days.
+  // Failure blocks only the trial reveal path through the existing
+  // publish result; the board stays readable and paid tiers are
+  // unaffected. Downside named plainly: a new authenticated
+  // surface, secret handling in the vault, and app store
+  // availability coupled to generation. An intent file was
+  // rejected because unviewed days would still wait for app
+  // startup, and direct registry writes from the producer were
+  // rejected because order and identity logic would drift across
+  // languages. Days nobody views are recorded by this entry, which
+  // is the gap the serving publish could not close.
+  const IDENTITY_FIELDS = ['boardDate', 'status', 'generationId',
+    'category', 'codeHash', 'legIdentityHash', 'legIdentityHashLimit',
+    'legCount', 'combinedOdds', 'legTuples'];
+  const IDENTITY_STATUSES = ['coded', 'withheld', 'empty', 'unknown',
+    'identity_unbound'];
+  const LEG_HASH_LIMITS = ['leg_hash_unproven_stripped_slip',
+    'registry_leg_hash_absent'];
+  const identityRefusal = (reason, boardDate = null, status = null) =>
+    ({ ok: false, recorded: false, status, reason, boardDate,
+      mismatch: reason === 'board_identity_mismatch' });
+  const tupleLegHash = (tuples) => {
+    if (!Array.isArray(tuples) || !tuples.length || tuples.length > 50) {
+      return null;
+    }
+    const clean = [];
+    for (const tuple of tuples) {
+      if (!Array.isArray(tuple) || tuple.length !== 4
+        || tuple.some((v) => typeof v !== 'string'
+          || v.length > 500)) return null;
+      if (!tuple[0] || !tuple[1] || !tuple[3]) return null;
+      clean.push([...tuple]);
+    }
+    clean.sort((a, b) => JSON.stringify(a)
+      .localeCompare(JSON.stringify(b)));
+    return b8Hash('legs', JSON.stringify(clean));
+  };
+  const publishBoardIdentity = (identity, boardArg) => {
+    let board = boardArg;
+    if (board === undefined) {
+      try { board = getBoard(); } catch {
+        return identityRefusal('board_malformed',
+          validDate(identity?.boardDate) ? identity.boardDate : null,
+          typeof identity?.status === 'string' ? identity.status : null);
+      }
+    }
+    if (!identity || typeof identity !== 'object'
+      || Array.isArray(identity)) {
+      return identityRefusal('board_identity_malformed');
+    }
+    if ('code' in identity || 'shareCode' in identity
+      || 'loadUrl' in identity) {
+      return identityRefusal('board_identity_code_forbidden',
+        validDate(identity.boardDate) ? identity.boardDate : null,
+        typeof identity.status === 'string' ? identity.status : null);
+    }
+    const extra = Object.keys(identity)
+      .filter((k) => !IDENTITY_FIELDS.includes(k));
+    if (extra.length || !validDate(identity.boardDate)
+      || !IDENTITY_STATUSES.includes(identity.status)
+      || identity.category !== 'three_odds'
+      || !(identity.generationId === null
+        || (typeof identity.generationId === 'string'
+          && identity.generationId.length > 0
+          && identity.generationId.length <= 200))) {
+      return identityRefusal('board_identity_malformed',
+        validDate(identity.boardDate) ? identity.boardDate : null,
+        typeof identity.status === 'string' ? identity.status : null);
+    }
+    let obs;
+    try {
+      obs = observeBoard(board);
+    } catch {
+      return identityRefusal('board_malformed',
+        identity.boardDate, identity.status);
+    }
+    if (obs.status === 'malformed') {
+      return identityRefusal('board_malformed',
+        identity.boardDate, identity.status);
+    }
+    const mismatch = () => identityRefusal('board_identity_mismatch',
+      identity.boardDate, identity.status);
+    if (identity.boardDate !== obs.boardDate) return mismatch();
+    const statedGenerations = [board?.generationId, board?.generation_id,
+      boardSlip(board)?.generationId, boardSlip(board)?.generation_id,
+      board?.freeTrialClaim?.generationId]
+      .filter((g) => g != null && g !== '').map(String);
+    if (identity.generationId !== null
+      && statedGenerations.length
+      && !statedGenerations.includes(identity.generationId)) {
+      return mismatch();
+    }
+    if (identity.status !== 'coded') {
+      // Unavailable identity carries no hashes, counts, or odds. A
+      // coded board behind an unavailable claim, or the reverse,
+      // is a mismatch and records nothing.
+      if (identity.codeHash !== null
+        || identity.legIdentityHash !== null
+        || identity.legIdentityHashLimit !== null
+        || identity.legCount !== null
+        || identity.combinedOdds !== null
+        || (identity.legTuples != null)) {
+        return identityRefusal('board_identity_malformed',
+          identity.boardDate, identity.status);
+      }
+      if (identity.status !== obs.status) return mismatch();
+      return publishObservation(obs);
+    }
+    // Coded identity is judged against the slip on the loaded
+    // board itself, so a stripped slip the serving observe calls
+    // identity-unbound can still be stamped by generation leg
+    // tuples. Every stated proof on the board must agree.
+    const slip = boardSlip(board);
+    if (obs.status !== 'coded' && obs.status !== 'identity_unbound') {
+      return mismatch();
+    }
+    if (!slip?.code || slip.category !== 'three_odds'
+      || typeof identity.generationId !== 'string'
+      || !/^[0-9a-f]{64}$/.test(identity.codeHash || '')
+      || identity.codeHash !== b8Hash('code', String(slip.code))
+      || !Number.isInteger(identity.legCount)
+      || identity.legCount <= 0 || identity.legCount > 50
+      || !(identity.combinedOdds === null
+        || (typeof identity.combinedOdds === 'number'
+          && Number.isFinite(identity.combinedOdds)
+          && identity.combinedOdds > 0))
+      || !oddsAgree(identity.combinedOdds ?? null,
+        slip.combinedOdds ?? slip.combined_odds ?? null)) {
+      return mismatch();
+    }
+    const slipLegCount = Array.isArray(slip.legs) ? slip.legs.length
+      : (Number.isInteger(slip.legs) ? slip.legs : null);
+    if (identity.legCount !== slipLegCount) return mismatch();
+    const recomputed = Array.isArray(slip.legs)
+      ? legIdentityHash(slip) : null;
+    const boundHash = board?.freeTrialClaim?.legIdentityHash ?? null;
+    if (board?.freeTrialClaim
+      && (board.freeTrialClaim.category !== 'three_odds'
+        || board.freeTrialClaim.boardDate !== identity.boardDate
+        || String(board.freeTrialClaim.generationId)
+          !== identity.generationId
+        || board.freeTrialClaim.codeHash !== identity.codeHash
+        || board.freeTrialClaim.legCount !== identity.legCount
+        || !oddsAgree(board.freeTrialClaim.combinedOdds ?? null,
+          identity.combinedOdds ?? null))) {
+      return mismatch();
+    }
+    let provenLegHash = recomputed;
+    if (identity.legTuples != null) {
+      const fromTuples = tupleLegHash(identity.legTuples);
+      if (!fromTuples || identity.legTuples.length !== identity.legCount
+        || identity.legIdentityHash !== fromTuples) {
+        return mismatch();
+      }
+      provenLegHash = fromTuples;
+    }
+    if (identity.legIdentityHash === null) {
+      if (!LEG_HASH_LIMITS.includes(identity.legIdentityHashLimit)
+        || provenLegHash || boundHash) return mismatch();
+    } else {
+      if (!/^[0-9a-f]{64}$/.test(identity.legIdentityHash)
+        || identity.legIdentityHashLimit !== null
+        || (recomputed && identity.legIdentityHash !== recomputed)
+        || (boundHash && identity.legIdentityHash !== boundHash)
+        || (provenLegHash
+          && identity.legIdentityHash !== provenLegHash)) {
+        return mismatch();
+      }
+      // A stated leg hash with no tuple, bound, or recomputed
+      // proof behind it is producer assertion only. It is kept as
+      // the bound value recordObservation drops, never stored as
+      // proven, and the registry row journals null with its limit
+      // until a corroborating proof arrives.
+      if (!provenLegHash && !boundHash) {
+        provenLegHash = null;
+      }
+    }
+    const codedObs = { boardDate: identity.boardDate, status: 'coded',
+      reason: null,
+      identity: { category: 'three_odds',
+        boardDate: identity.boardDate,
+        generationId: identity.generationId,
+        legIdentityHash: provenLegHash,
+        boundLegIdentityHash: boundHash ?? identity.legIdentityHash,
+        legIdentityHashLimit: provenLegHash ? null
+          : 'leg_hash_unproven_stripped_slip',
+        codeHash: identity.codeHash,
+        legCount: identity.legCount,
+        combinedOdds: identity.combinedOdds ?? null } };
+    return publishObservation(codedObs);
   };
   const firstCodedDate = (data, fromDate) => {
     if (!validDate(fromDate)) return null;
@@ -817,6 +1032,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     // consumes nothing, and a late record cannot cure it.
     recordBoardDay(board) { return publishBoardDay(board); },
     publishBoardDay,
+    // Lane841 producer identity entry. Identity only, validated
+    // against the loaded board; see publishBoardIdentity above.
+    publishBoardIdentity,
     migrateFreeTrials({ dryRun = false } = {}) {
       const today = lagosDateOf(now());
       const counts = { legacyRevealed: 0, expiredPassedCoded: 0,
