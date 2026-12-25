@@ -1811,8 +1811,16 @@ def canonical_xg_names(rec):
     xg_name_conflict, never first-wins. Totals spellings are
     conflict-judged the same way, and the collapsed total still
     reaches the validator, which judges it against the per-match
-    rate and sample. Missing basis quarantines
-    metric_kind_missing and unknown basis metric_kind_mismatch;
+    rate and sample. A stated total that is not a finite number,
+    boolean, string, list, object, NaN or infinity under any
+    spelling, quarantines by name as xg_for_total_not_numeric or
+    xg_against_total_not_numeric, never coerced and never carried
+    raw into an accepted payload. A lone null total stays lawful
+    absence, because the query template asks for a season total
+    or null; a null stated beside a numeric spelling disagrees
+    with that spelling and conflicts by name. Missing basis
+    quarantines metric_kind_missing and unknown basis
+    metric_kind_mismatch;
     legacy rows without metric proof flip on replay, named.
     Unavailable short-circuits and never becomes zero.
     """
@@ -1822,14 +1830,28 @@ def canonical_xg_names(rec):
     for canonical, spellings in _XG_NAME_SPELLINGS.items():
         present = [rec[name] for name in spellings
                    if rec.get(name) is not None]
-        if not present:
-            mapped[canonical] = None
-        elif all(_xg_spellings_equal(present[0], value)
-                 for value in present[1:]):
-            mapped[canonical] = present[0]
-        else:
-            mapped[canonical] = None
+        bad_total = False
+        if canonical in ("xg_for_total", "xg_against_total"):
+            if present and any(name in rec and rec[name] is None
+                               for name in spellings):
+                reasons.append("xg_name_conflict")
+                bad_total = True
+            if any(isinstance(value, bool) or
+                   not isinstance(value, (int, float)) or
+                   value != value or
+                   value in (float("inf"), float("-inf"))
+                   for value in present):
+                reasons.append("%s_not_numeric" % canonical)
+                bad_total = True
+        conflict = bool(present) and not all(
+            _xg_spellings_equal(present[0], value)
+            for value in present[1:])
+        if conflict and "xg_name_conflict" not in reasons:
             reasons.append("xg_name_conflict")
+        if not present or bad_total or conflict:
+            mapped[canonical] = None
+        else:
+            mapped[canonical] = present[0]
     kinds = []
     for name in ("xg_basis", "metric_kind", "basis"):
         token = _xg_kind_token(rec.get(name))
