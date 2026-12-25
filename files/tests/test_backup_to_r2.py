@@ -788,6 +788,30 @@ class DbSnapshotSkip(unittest.TestCase):
             self.assertFalse(skip)
 
 
+class LfsDiffExcludes(unittest.TestCase):
+    def test_lfs_patterns_excluded_from_dirty_diff(self):
+        # 25 Dec 2026: git diff HEAD died on the 176MB LFS corpus
+        # file because git-lfs is not installed, failing the whole
+        # repo bundle. LFS paths are excluded from the dirty patch
+        # and named in it instead.
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / ".gitattributes").write_text(
+                "# comment\n"
+                "files/golden_master/corpus/inputs/events.json "
+                "filter=lfs diff=lfs merge=lfs -text\n"
+                "*.bin filter=lfs diff=lfs merge=lfs -text\n"
+                "*.md text\n")
+            self.assertEqual(
+                r2._lfs_diff_excludes(repo),
+                [":(exclude)files/golden_master/corpus/inputs/"
+                 "events.json", ":(exclude,glob)*.bin"])
+
+    def test_no_gitattributes_no_excludes(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(r2._lfs_diff_excludes(Path(td)), [])
+
+
 class PreflightAndLock(unittest.TestCase):
     def main_patches(self, td, order, list_side=None):
         td = Path(td)

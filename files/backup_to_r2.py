@@ -774,6 +774,34 @@ def repo_bundle_key(day, head):
     return f"goat-backup/repo/{day}-{head[:12]}.tar.xz"
 
 
+def _lfs_diff_excludes(repo):
+    """Pathspec excludes for git-lfs paths in .gitattributes.
+
+    git diff invokes the lfs clean filter on those paths. Where
+    git-lfs is not installed that kills the whole repo bundle
+    (25 Dec 2026, the 176MB golden-master corpus file), and
+    where it is installed the patch would carry the full binary
+    content. LFS content restores from the git bundle refs and
+    the LFS store, so the dirty patch excludes those paths and
+    names the exclusion in its header.
+    """
+    excludes = []
+    try:
+        lines = (Path(repo) / ".gitattributes").read_text().splitlines()
+    except OSError:
+        return excludes
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 2 or parts[0].startswith("#"):
+            continue
+        if "filter=lfs" in parts[1:]:
+            pattern = parts[0]
+            magic = "exclude,glob" if any(
+                c in pattern for c in "*?[") else "exclude"
+            excludes.append(f":({magic}){pattern}")
+    return excludes
+
+
 def repo_bundle(repo, day):
     """Daily repo plus live-data bundle, uploaded to R2.
 
@@ -800,7 +828,12 @@ def repo_bundle(repo, day):
     bundle = stage / "goat-engine.bundle"
     git("bundle", "create", str(bundle), "--all")
     (stage / "HEAD.txt").write_text(head + "\n")
-    (stage / "dirty.patch").write_text(git("diff", "HEAD"))
+    excludes = _lfs_diff_excludes(repo)
+    patch = git("diff", "HEAD", "--", ".", *excludes)
+    if excludes:
+        patch = ("# git-lfs paths excluded from this dirty patch: "
+                 + ", ".join(excludes) + "\n" + patch)
+    (stage / "dirty.patch").write_text(patch)
     untracked = [p for p in git(
         "ls-files", "--others", "--exclude-standard").splitlines()
         if p and not _backup_excluded(p)]
