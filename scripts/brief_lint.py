@@ -81,6 +81,27 @@ validator edit. Any registry byte change moves the registry file
 hash; the merge record names the new hash and the S4 pin re-pins
 in its own slot after S1, serial order preserved.
 
+Attestation boundary, lane 823. This validator proves internal
+consistency only, never source attestation. Changing exact words
+together with their recomputed hash, or changing the authority
+rule text to any other non-empty text, passes here by design.
+Source truth rests on the reviewed registry file hash named in
+the merge record, the S4 re-pin after S1, and dispatch hash
+recording. A caller that lints against an unpinned registry copy
+proves nothing about Peter words. Pass lines therefore claim
+internal consistency only, source attestation not claimed, beside
+dispatch proof not claimed. Unknown rows must carry exact words
+null exactly: empty or whitespace wording refuses, because the
+recorded claim is null, not blank. Resource caps are named local
+checker bounds, not directive rules: text fields at most 100000
+characters, recovery places at most 128 distinct entries of at
+most 2048 characters each, recovery priority at most 1000000.
+Duplicate recovery priorities are lawful ties and pass. The
+generated stamp must start with a real YYYY-MM-DD date. The free
+text date field and date_iso agreement beyond non-empty text and
+a real date_iso is not validated here; that agreement is a named
+limit owned by the registry reader and the merge record.
+
 Dispatch wiring: the coordinator writes each brief to a file in the
 lane plan folder before spawn, runs this lint, records the pass line
 plus brief and registry hashes with Nigerian time in the plan
@@ -143,6 +164,13 @@ GSTACK_FIELDS = (
     "Gstack closing telemetry",
 )
 MISSING_VALUES = {"", "missing", "owed", "none", "unknown", "n/a", "tbd"}
+# Named local checker resource bounds, lane 823. These caps refuse
+# absurd inputs by name; they are not directive rules and no shipped
+# row sits near them. Duplicate recovery priorities are lawful ties.
+MAX_TEXT_FIELD_CHARS = 100000
+MAX_RECOVERY_PLACES = 128
+MAX_RECOVERY_PLACE_CHARS = 2048
+MAX_RECOVERY_PRIORITY = 1000000
 PETER_MENTION = re.compile(r"\b(?:peter(?:archibong)?|archibong)\b",
                            re.IGNORECASE)
 _NUMBER_WORD = (
@@ -322,6 +350,24 @@ def check_registry(registry: dict) -> list[str]:
         value = registry.get(field)
         if not isinstance(value, str) or not value.strip():
             failures.append(f"registry: field {field} must be non-empty text")
+        elif len(value) > MAX_TEXT_FIELD_CHARS:
+            failures.append(
+                f"registry: field {field} exceeds the named local "
+                f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
+    stamp = registry.get("generated_at_wat")
+    if isinstance(stamp, str) and stamp.strip():
+        match = re.match(r"^(\d{4}-\d{2}-\d{2})(?:\s|$)", stamp)
+        stamp_date = match.group(1) if match else None
+        try:
+            valid_stamp = stamp_date is not None and \
+                datetime.date.fromisoformat(stamp_date).isoformat() \
+                == stamp_date
+        except ValueError:
+            valid_stamp = False
+        if not valid_stamp:
+            failures.append(
+                "registry: field generated_at_wat must start with a "
+                "real YYYY-MM-DD date")
     rows = registry.get("rows")
     if not isinstance(rows, list) or not rows:
         return failures + ["registry has no rows"]
@@ -353,6 +399,10 @@ def check_registry(registry: dict) -> list[str]:
             value = row.get(field)
             if not isinstance(value, str) or not value.strip():
                 failures.append(f"{rid}: field {field} must be non-empty text")
+            elif len(value) > MAX_TEXT_FIELD_CHARS:
+                failures.append(
+                    f"{rid}: field {field} exceeds the named local "
+                    f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
         if row.get("summary_authoritative") is not False:
             failures.append(f"{rid}: summary_authoritative must be false, a summary never governs")
         status = row.get("verbatim_status")
@@ -361,6 +411,10 @@ def check_registry(registry: dict) -> list[str]:
         if words is not None and not isinstance(words, str):
             failures.append(f"{rid}: exact_peter_words must be text or null")
             words = None
+        if isinstance(words, str) and len(words) > MAX_TEXT_FIELD_CHARS:
+            failures.append(
+                f"{rid}: exact_peter_words exceeds the named local "
+                f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
         if status in ("exact", "partial"):
             if not words or not words.strip():
                 failures.append(
@@ -379,8 +433,8 @@ def check_registry(registry: dict) -> list[str]:
                         or covers == "whole recorded directive":
                     failures.append(f"{rid}: partial row must name in quote_covers what the fragment does not cover")
         elif status == "unknown":
-            if words:
-                failures.append(f"{rid}: verbatim unknown but exact_peter_words carries wording, that wording would be presented as Peter words without proof")
+            if words is not None:
+                failures.append(f"{rid}: verbatim unknown but exact_peter_words is not null; exact_peter_words must be null, empty or whitespace wording would be presented as Peter words without proof")
             if digest is not None:
                 failures.append(
                     f"{rid}: verbatim unknown but verbatim_sha256 is set; "
@@ -410,15 +464,32 @@ def check_registry(registry: dict) -> list[str]:
         priority = row.get("recovery_priority")
         if priority is not None and (
                 isinstance(priority, bool)
-                or not isinstance(priority, int) or priority < 1):
+                or not isinstance(priority, int) or priority < 1
+                or priority > MAX_RECOVERY_PRIORITY):
             failures.append(
-                f"{rid}: recovery_priority must be null or a positive integer")
+                f"{rid}: recovery_priority must be null or a positive "
+                f"integer at most {MAX_RECOVERY_PRIORITY}, the named "
+                "local checker cap; duplicate priorities are lawful ties")
         places = row.get("recovery_places_checked")
         if not isinstance(places, list) or not all(
                 isinstance(place, str) and place.strip() for place in places):
             failures.append(
                 f"{rid}: recovery_places_checked must be a list of "
                 "non-empty text")
+        elif len(places) > MAX_RECOVERY_PLACES:
+            failures.append(
+                f"{rid}: recovery_places_checked exceeds the named "
+                f"local checker cap of {MAX_RECOVERY_PLACES} entries")
+        elif len(set(places)) != len(places):
+            failures.append(
+                f"{rid}: recovery_places_checked entries must be "
+                "distinct, a duplicated place checks nothing twice")
+        elif any(len(place) > MAX_RECOVERY_PLACE_CHARS
+                 for place in places):
+            failures.append(
+                f"{rid}: recovery_places_checked entry exceeds the "
+                f"named local checker cap of "
+                f"{MAX_RECOVERY_PLACE_CHARS} characters")
         supersedes = row.get("supersedes")
         if not isinstance(supersedes, list) or not all(
                 isinstance(old, str) for old in supersedes) \
@@ -850,7 +921,9 @@ def main(argv: list[str] | None = None) -> int:
                   for s in ("exact", "partial", "unknown")}
         print(f"PASS registry rows {len(registry['rows'])} exact {counts['exact']} "
               f"partial {counts['partial']} unknown {counts['unknown']}; "
-              "isolated checker, dispatch proof not claimed")
+              "isolated checker, internal consistency only, "
+              "source attestation not claimed, "
+              "dispatch proof not claimed")
         return 0
     if not args.brief:
         parser.print_usage(sys.stderr)
@@ -869,7 +942,8 @@ def main(argv: list[str] | None = None) -> int:
     ids = re.findall(r"D\d+", " ".join(cited))
     print(f"PASS brief cites {', '.join(ids)} with exact quotes, substance lines, "
           "artefact fields, plan path and Gstack proof fields; "
-          "isolated checker, dispatch proof not claimed")
+          "isolated checker, internal consistency only, "
+          "source attestation not claimed, dispatch proof not claimed")
     return 0
 
 
