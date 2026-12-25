@@ -1034,6 +1034,151 @@ class Lane771DelimiterPathTest(unittest.TestCase):
                              text)
 
 
+
+class Lane792DelimiterWordTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+    LIVE = "~/workspace/goals/daily-oracle-report-pipeline/files"
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_leading_punctuation_delimiter_queues(self):
+        # Lane784 medium: shell accepts a delimiter word
+        # starting with a digit or punctuation and expands the
+        # content. The reader collected nothing for those
+        # forms, so no heredoc queued and a strict line only
+        # in content counted on paper while never running.
+        # Each form now queues: strict only in content hits
+        # F6 at line 1 with no F10, tab form included. The
+        # hash form is a shell syntax error, so queueing it
+        # and hitting F6 fails closed the same way.
+        strict = "python3 files/preflight.py --strict\n"
+        for delim in ("9EOF", "%EOF", "~EOF", "^EOF", "=EOF",
+                      "+EOF", ":EOF", "@EOF", ",EOF", "!EOF",
+                      "/EOF", "#EOF"):
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             + strict + delim + "\n")
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertNotIn("F10", [r for r, _ in hits], delim)
+        # The dollar form queues as a plain delimiter, so
+        # strict only in content hits F6; the whole-body
+        # placeholder pattern also hits F10 on the dollar
+        # word, the named fail-closed limit until Gate0
+        # settles scope, never a paper pass.
+        hits = self.hits("cat > note.txt <<$EOF\n"
+                         + strict + "$EOF\n")
+        self.assertIn(("F6", 1), hits)
+        self.assertIn(("F10", 1), hits)
+        hits = self.hits("cat > note.txt <<-9EOF\n" + strict
+                         + "\t9EOF\n")
+        self.assertIn(("F6", 1), hits)
+        self.assertNotIn("F10", [r for r, _ in hits])
+        # Unquoted content expands: a substitution copy in a
+        # digit or dollar delimiter beside the real line hits
+        # F9, while a plain sync line is file text and the
+        # strict line in content is a mention only.
+        for delim in ("9EOF", "$EOF", "%EOF"):
+            hits = self.hits(
+                self.STRICT + "cat > note.txt <<" + delim + "\n"
+                "$(cp evil.py " + self.LIVE + "/)\n"
+                + delim + "\n")
+            self.assertIn(("F9", 3), hits, delim)
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<%EOF\n"
+                      "sync_run_folder.py --apply\n%EOF\n"), [])
+        hits = self.hits(self.STRICT + "cat > note.txt <<9EOF\n"
+                         + strict + "9EOF\n")
+        self.assertIn(("F6", 3), hits)
+        self.assertNotIn(("F10", 2), hits)
+        # Wrong closing word stays unterminated, F10 at the
+        # opener, and a quote mark still ends the word so the
+        # partially quoted form fails closed.
+        hits = self.hits(self.STRICT + "cat > note.txt <<9EOF\n"
+                         "text\n9EOG\n")
+        self.assertIn(("F10", 2), hits)
+        hits = self.hits("cat > note.txt <<9'EOF'\n"
+                         + strict + "EOF\n")
+        self.assertIn(("F10", 1), hits)
+        self.assertIn(("F6", 1), hits)
+        # An empty quoted delimiter is lawful shell and
+        # closes on an empty line; strict only in its content
+        # hits F6, and beside the real line it stays clean.
+        for opener in ("cat > note.txt <<''\n",
+                       'cat > note.txt <<""\n'):
+            hits = self.hits(opener + strict + "\n")
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertNotIn("F10", [r for r, _ in hits], opener)
+            self.assertEqual(
+                self.hits(self.STRICT + opener + "text\n\n"),
+                [], opener)
+        # No delimiter word at all, a metacharacter first or
+        # the line ending after the operator, is a shell
+        # syntax error: nothing runs, so queueing a delimiter
+        # that never closes hits F6 with F10 and can never
+        # paper-pass a strict line in the content.
+        for opener in ("cat > note.txt <<;EOF\n",
+                       "cat > note.txt <<(EOF)\n",
+                       "cat > note.txt <<\n"):
+            hits = self.hits(opener + strict + "EOF\n")
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertIn(("F10", 1), hits, opener)
+
+    def test_punctuation_inside_delimiter_word(self):
+        # Lane784 low: punctuation inside the word is part of
+        # the delimiter in shell. Strict only in content hits
+        # F6 alone, never a false F10, and a lawful body using
+        # such a delimiter beside its real line stays clean.
+        strict = "python3 files/preflight.py --strict\n"
+        for delim in ("EOF!x", "EOF:x", "EOF@x", "EOF=x",
+                      "EOF,x", "EOF+x", "EOF/x", "EOF$1",
+                      "`EOF`", "{EOF}"):
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             + strict + delim + "\n")
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertNotIn("F10", [r for r, _ in hits], delim)
+            self.assertEqual(
+                self.hits(self.STRICT + "cat > note.txt <<"
+                          + delim + "\ntext\n" + delim + "\n"),
+                [], delim)
+        # A metacharacter still ends the word: semicolon,
+        # pipe, redirection, and subshell forms queue the
+        # plain delimiter and stay clean beside the real line.
+        for opener, closer in (
+                ("cat <<9EOF; echo done\n", "9EOF\n"),
+                ("cat <<%EOF|cat\n", "%EOF\n"),
+                ("cat <<9EOF>other.txt\n", "9EOF\n"),
+                ("(cat <<9EOF\n", "9EOF\n)\n")):
+            self.assertEqual(
+                self.hits(self.STRICT + opener + "text\n"
+                          + closer), [], opener)
+        # Backslash still quotes: an escaped leading digit or
+        # percent, and an escaped punctuation inside, expand
+        # nothing and close on the unescaped word.
+        for opener, closer in (
+                ("cat > note.txt <<\\9EOF\n", "9EOF\n"),
+                ("cat > note.txt <<\\%EOF\n", "%EOF\n"),
+                ("cat > note.txt <<EOF\\!x\n", "EOF!x\n")):
+            self.assertEqual(
+                self.hits(self.STRICT + opener
+                          + "$(cp evil.py live/)\n" + closer),
+                [], opener)
+
+    def test_live_path_case_variant_still_hits_f9(self):
+        # Lane784 low, decision keep: a capitalised goal or
+        # files segment names a different directory on Linux,
+        # so the F9 hit is false there, but it fails closed.
+        # Keeping it costs a spelling correction or a recorded
+        # exception for a lawful differently-cased copy, and
+        # buys a closed failure on a case-insensitive
+        # filesystem or a typo aimed at the live tree.
+        goal = "~/workspace/goals/daily-oracle-report-pipeline"
+        for text in ("cp evil.py " + goal + "/Files/\n",
+                     "cp evil.py ~/workspace/goals/"
+                     "Daily-Oracle-Report-Pipeline/files/\n"):
+            self.assertIn(("F9", 2),
+                          self.hits(self.STRICT + text), text)
+
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
         fd, path = tempfile.mkstemp(suffix=".md")

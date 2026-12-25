@@ -1310,20 +1310,37 @@ def _heredoc_delimiters(line):
             mark = line[j:j + 1]
             if mark in ("'", '"'):
                 close = line.find(mark, j + 1)
-                if close > j + 1:
+                if close >= j + 1:
+                    # An empty quoted delimiter is lawful shell
+                    # and closes on an empty line.
                     found.append((line[j + 1:close], strip_tabs, True))
                     i = close + 1
                     started = True
                     continue
+                # An unterminated quote is a shell syntax
+                # error; queue a delimiter no line can close
+                # so the content can never paper-pass.
+                found.append(("\n", strip_tabs, True))
+                i = len(line)
+                started = True
+                continue
             else:
-                # Bare or backslash-quoted delimiter word. An
-                # escaped character joins the word literally and
-                # quotes the whole delimiter, leading, mid-word,
-                # or doubled backslash alike; the closing word
-                # is the unescaped text, matched exactly. A
-                # quote mark still ends the word, so the
-                # partially quoted form keeps failing closed as
-                # unterminated (lane764).
+                # Bare or backslash-quoted delimiter word, read
+                # as one shell word: a run of characters up to
+                # whitespace or a shell metacharacter. Shell
+                # accepts a digit or punctuation leading or
+                # inside the word and expands the content, so a
+                # narrow character class queues nothing and a
+                # strict line in content counts on paper while
+                # never running (lane784). A hash word is a
+                # shell syntax error; queueing it fails closed
+                # the same way. An escaped character joins the
+                # word literally and quotes the whole delimiter,
+                # leading, mid-word, or doubled backslash alike;
+                # the closing word is the unescaped text,
+                # matched exactly. A quote mark still ends the
+                # word, so the partially quoted form keeps
+                # failing closed as unterminated (lane764).
                 chars = []
                 quoted = False
                 k = j
@@ -1333,9 +1350,7 @@ def _heredoc_delimiters(line):
                         chars.append(line[k + 1])
                         quoted = True
                         k += 2
-                    elif ch.isalnum() or ch in "_.-":
-                        if not chars and ch.isdigit():
-                            break
+                    elif ch not in " \t;|&<>()'\"":
                         chars.append(ch)
                         k += 1
                     else:
@@ -1346,6 +1361,14 @@ def _heredoc_delimiters(line):
                     i = k
                     started = True
                     continue
+                # No word at all, a metacharacter first or the
+                # line ending after the operator, is a shell
+                # syntax error; queue a delimiter no line can
+                # close so the content can never paper-pass.
+                found.append(("\n", strip_tabs, False))
+                i = j
+                started = True
+                continue
             i += 2
             started = True
             continue
