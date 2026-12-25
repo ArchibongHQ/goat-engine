@@ -84,3 +84,27 @@ class FootymetricsQuarantineTest(unittest.TestCase):
             rows = json.load(open(os.path.join(tmp, "events.json")))
             self.assertIsNone(
                 rows[0]["external"]["footymetrics_league"])
+
+
+class UniverseRefreshManifestTest(unittest.TestCase):
+    def test_fixture_list_additions_join_universe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = [
+                {"eventId": "sr:match:1", "home": "A", "away": "B",
+                 "ko": "2026-12-25 15:00:00+01:00"},
+                {"eventId": "sr:match:2", "home": "C", "away": "D",
+                 "ko": "2026-12-25 16:00:00+01:00"}]
+            events = [{"eventId": "sr:match:1", "home": "A",
+                       "away": "B",
+                       "kickoff_wat": "2026-12-25T15:00:00+01:00"}]
+            with open(os.path.join(tmp, "fixtures.json"), "w") as fh:
+                json.dump(fixtures, fh)
+            with open(os.path.join(tmp, "events.json"), "w") as fh:
+                json.dump(events, fh)
+            rows = list(rb.iter_universe(tmp))
+            self.assertEqual(
+                [r["eventId"] for r in rows],
+                ["sr:match:1", "sr:match:2"])
+            self.assertEqual(
+                rows[1]["kickoff_wat"],
+                "2026-12-25T16:00:00+01:00")
