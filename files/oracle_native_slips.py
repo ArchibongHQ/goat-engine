@@ -346,6 +346,7 @@ def _entry(kind, legs, reason, booked=True, population=None):
         "combined_odds": round(combined, 4) if legs else None,
         "empty_reason": reason or None,
         "booked_surface": bool(booked and legs),
+        "booking_eligible": False,
         "population": population or
         "imported Oracle builder invoked verbatim",
         "repetition_warning": None,
@@ -394,98 +395,13 @@ def _pool_exclusions(senior, cfg, band):
             for r in _pool_exclusion_records(senior, cfg, band)]
 
 
-_PLACEHOLDER_TOKENS = frozenset({
-    "no", "not", "none", "tbd", "tba", "pending", "unknown",
-    "missing", "todo", "placeholder", "x", "xx", "false",
-    "na", "n/a", "unproven", "absent", "awaiting"})
-
-_POINTER_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9_.\-]*"
-    r"(?:[:/#][A-Za-z0-9][A-Za-z0-9_.\-/]*)+$")
-
-
-def _pointer_ok(text):
-    """Structured evidence pointer, never a bare claim word.
-
-    A pointer names where the evidence sits, with a separator
-    and an identifier, for example
-    "journal:2026-12-25/STATS_GOALS" or
-    "runs/2026-12-25/journal.json#STATS_GOALS". Negation and
-    placeholder segments refuse wherever they sit, so
-    "journal:TBD" and "reload:none" are not proof. A forged
-    well-shaped pointer remains a shape limit: the coordinator
-    verifies the pointed evidence exists before any booking
-    claim, and the merge record must say so."""
-    if not isinstance(text, str) or not _POINTER_RE.match(
-            text.strip()):
-        return False
-    segments = re.split(r"[:/#\-_.\s]+", text.strip().lower())
-    return not any(seg in _PLACEHOLDER_TOKENS for seg in segments)
-
-
-def _proof_ok(value):
-    """Journal or reload proof (decision A4, lane 393).
-
-    True, a structured evidence pointer string, or a pointer
-    record carrying a structured path, pointer or ref, or a
-    sha256 hex digest. Any other nonempty string, including
-    "no", "not done", "TBD", "none", "done" and "yes", is a
-    claim, not proof, and refuses."""
-    if value is True:
-        return True
-    if isinstance(value, str):
-        return _pointer_ok(value)
-    if isinstance(value, dict):
-        digest = value.get("sha256")
-        if isinstance(digest, str) and re.fullmatch(
-                r"[0-9a-fA-F]{64}", digest.strip()):
-            return True
-        return any(_pointer_ok(value.get(key))
-                   for key in ("path", "pointer", "ref"))
-    return False
-
-
-def _source_ok(source):
-    """Ruling source: a named record, never a placeholder.
-
-    "recorded ruling" passes. A single placeholder token such
-    as "x" or "TBD", or any negation or placeholder token in
-    the source, refuses: a story books only on a sourced
-    ruling, and the source must be answerable."""
-    if not isinstance(source, str) or not source.strip():
-        return False
-    tokens = re.split(r"[^a-z0-9/]+", source.strip().lower())
-    tokens = [t for t in tokens if t]
-    if tokens[:2] == ["explicit", "live"]:
-        # The live_stories compatibility input stamps this
-        # source itself; it is not a recorded ruling and
-        # never books, proof pointers beside it included.
-        return False
-    if not tokens or any(t in _PLACEHOLDER_TOKENS for t in tokens):
-        return False
-    return len(source.strip()) >= 4
-
-
-def _proven_stories(ruling, live):
-    """Stories that may book: sourced ruling, live, and journal
-    plus reload proof recorded per family (decision A4). A live
-    list alone, an explicit live_stories input, or a ruling with
-    no source books nothing (lane 361)."""
-    if not _source_ok(ruling.get("source")):
-        return set()
-    proof = ruling.get("family_proof")
-    if not isinstance(proof, dict):
-        return set()
-    proven = set()
-    for story in live:
-        entry = proof.get(story)
-        if not isinstance(entry, dict):
-            continue
-        journal = entry.get("journal", entry.get("journal_proof"))
-        reload_ = entry.get("reload", entry.get("reload_proof"))
-        if _proof_ok(journal) and _proof_ok(reload_):
-            proven.add(story)
-    return proven
+# Shape-authority disable (lane 501, lane 511 step 3): true,
+# pointer, path plus digest, digest-only, live-list and source
+# string shapes grant no native booking authority. The former
+# _proof_ok and _proven_stories helpers are removed, not kept
+# beside a resolver. Every native entry prints unbooked until
+# journal and reload evidence is resolved per family by a
+# resolver that does not exist yet.
 
 
 def _identity(legs):
@@ -525,9 +441,10 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     confidence for population proof, stamped on every entry,
     and is never a booking ruling.
 
-    Booking is narrower. A story entry books only when a
-    sourced ruling names the family live and records journal
-    plus reload proof for that family. Mapped non-story
+    Booking is disabled for every native entry. A ruling,
+    live list, true proof, pointer or digest shape grants
+    nothing: journal and reload evidence has not been
+    resolved for any family. Mapped non-story
     entries never book from mapped confidence until the native
     chosen population runs. Nonsenior never books under A5,
     whatever a caller passes. The price benchmark never books.
@@ -542,11 +459,13 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         ruling.setdefault("source", "explicit live_stories input")
     live = [s for s in (ruling.get("live_stories") or [])
             if s in STORIES]
-    proven = _proven_stories(ruling, live)
+    # Ruling and live inputs are accepted for caller shape
+    # only and grant nothing (shape-authority disable).
     populate = list(STORIES)
     cfg = dict(cfg or {})
     cfg_override_keys = sorted(cfg)
-    ruling_source = ruling.get("source")
+    ruling_source = ("redacted: ruling input supplied, "
+                     "grants nothing" if ruling else None)
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
     band = dict(DEFAULT_BAND, **(cfg.pop("band", None) or {}))
     chosen = list(chosen or [])
@@ -583,21 +502,11 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         legs, reason = _stats.build_story(
             senior, story, cfg=cfg, band=band)
         entry = _entry("STATS_" + story, legs, reason,
-                       booked=story in proven)
-        if story in proven:
-            entry["booking_proof_reason"] = (
-                "sourced ruling names this family live with "
-                "journal and reload proof recorded for the family")
-        elif story in live:
-            entry["booking_proof_reason"] = (
-                "family named live but no journal and reload "
-                "proof recorded for the family; prints unbooked "
-                "under decision A4")
-        else:
-            entry["booking_proof_reason"] = (
-                "family not named live in a sourced ruling with "
-                "journal and reload proof; prints unbooked "
-                "under decision A4")
+                       booked=False)
+        entry["booking_proof_reason"] = (
+            "prints unbooked: journal and reload evidence has "
+            "not been resolved for the family; shape-only "
+            "proof grants nothing")
         entries.append(entry)
     for kind in _stats.GOALS_LADDER_KINDS:
         if legs_all is None:
@@ -742,6 +651,7 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
         chosen, cfg=cfg, legs_all=legs_all, ruling=ruling)
     for entry in entries:
         entry["booked_surface"] = False
+        entry["booking_eligible"] = False
         entry["held_status"] = (
             "held artefact prints only; booking needs its own "
             "journal path and Peter lift")
@@ -818,7 +728,13 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
                    "live wiring and a fresh board reflection "
                    "close it"),
         "booked_surface": False,
-        "ruling_input": ruling,
+        "booking_eligible": False,
+        "ruling_status": {
+            "supplied": bool(ruling),
+            "grants_booking": False,
+            "reason": ("ruling input redacted and grants "
+                       "nothing; journal and reload evidence "
+                       "has not been resolved")},
         "cfg_override_keys": sorted(cfg or {}),
         "categories": entries,
         "excluded_finals": excluded,

@@ -184,13 +184,17 @@ class OverrideProvenanceTest(unittest.TestCase):
         self.assertIn("journal", by["STATS_GOALS"]
                       ["booking_proof_reason"])
 
-    def test_proven_story_books_nonstory_and_nonsenior_never(self):
+    def test_true_proof_refuses_story_nonstory_and_nonsenior_never(self):
         by = self.entries(ruling={
             "live_stories": ["GOALS"], "source": "recorded ruling",
             "nonsenior_booked": True,
             "family_proof": {"GOALS": {"journal": True,
                                        "reload": True}}})
-        self.assertTrue(by["STATS_GOALS"]["booked_surface"])
+        # Shape-authority disable: true proof grants nothing.
+        self.assertFalse(by["STATS_GOALS"]["booked_surface"])
+        self.assertFalse(by["STATS_GOALS"]["booking_eligible"])
+        self.assertIn("not been resolved",
+                      by["STATS_GOALS"]["booking_proof_reason"])
         self.assertFalse(by["STATS_BEST"]["booked_surface"])
         self.assertIn("mapped", by["STATS_BEST"]
                       ["booking_proof_reason"])
