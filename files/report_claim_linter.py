@@ -2,8 +2,8 @@
 
 Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
 independent review, in lane 283 after the lane 272 re-review, in
-lane 304 after the lane 299 re-review and in lane 328 after the
-lane 321 re-review. A
+lane 304 after the lane 299 re-review, in lane 328 after the
+lane 321 re-review and in lane 372 after the lane 346 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -90,31 +90,54 @@ CLAIM_WORDS = (
 
 # Possession, result and in-main state shapes, lane 328 after lane
 # 321 showed ordinary assertions passing behind a negative stage
-# start and standalone against false facts. One list feeds the
-# standalone claim check, the stage clause check and the
+# start and standalone against false facts. Lane 372 added the
+# ordinary synonyms lane 346 probed: landed or sitting on main,
+# every test and checks all passed, board access for subscribers,
+# codes with Peter and subscribers holding the board. One list
+# feeds the standalone claim check, the stage clause check and the
 # contradiction mapping, so the paths cannot drift. Shapes stay
-# bound to board, codes, checks and main nouns: users have the
-# draft record and a report sitting in main chat stay clean, and
-# checks passed on a named branch is evidence-bound by design.
+# bound to board, codes, checks, tests, audience and main nouns:
+# users have the draft record, a draft available to reviewers,
+# codes with the booker pending journal and a report sitting in
+# main chat stay clean. Tests passed on a named branch at a named
+# head stays a scoped result, while checks passed on a named
+# branch remains evidence-bound by the earlier design.
 _STATE_CLAIM_PHRASES = (
     ("board possession",
      r"\b(?:users?|customers?|subscribers?|peter)\s+"
-     r"(?:have|has|received|got|now\s+have|now\s+has)\s+"
-     r"(?:the\s+|their\s+)?board\b"),
+     r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
+     r"(?:the\s+|their\s+)?board\b"
+     r"|\bboard\s+(?:is\s+)?available\s+(?:to|for)\s+(?:the\s+)?"
+     r"(?:public|subscribers?|users?|customers?|everyone)\b"
+     r"|\b(?:users?|customers?|subscribers?|everyone|everybody|anyone)\s+"
+     r"can\s+(?:use|open)\s+(?:the\s+|this\s+)?board\b"
+     r"|\bboard\s+reached\s+(?:the\s+)?"
+     r"(?:subscribers?|users?|customers?|peter)\b"),
     ("code possession",
      r"\b(?:users?|customers?|subscribers?|peter)\s+"
      r"(?:have|has|received|got|now\s+have|now\s+has)\s+"
-     r"(?:the\s+|their\s+)?codes?\b"),
+     r"(?:the\s+|their\s+)?codes?\b"
+     r"|\bcodes?\s+(?:is|are)\s+with\s+"
+     r"(?:peter|users?|customers?|subscribers?)\b"),
     ("using the board",
      r"\b(?:users?|customers?|subscribers?)\s+(?:are\s+|is\s+)?"
      r"using\s+(?:it|the\s+board|this\s+board)\b"),
     ("checks passed",
-     r"\b(?:every\s+|all\s+|the\s+)?checks?\s+(?:passed|pass)\b"),
+     r"\b(?:every\s+|all\s+|the\s+)?checks?\s+(?:all\s+)?"
+     r"(?:passed|pass)\b"
+     r"|\b(?:every|all)\s+tests?\s+(?:all\s+)?(?:passed|pass)\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\btests?\s+all\s+(?:passed|pass)\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\bthe\s+tests?\s+(?:passed|pass)\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"),
     ("result stands",
      r"\bresult\s+stands\b|\bstands\s+as\s+(?:proven|verified)\b"),
     ("in main",
      r"\b(?:sits|is|are|was|were|landed|now)\s+in\s+main\b"
-     r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"),
+     r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"
+     r"|\b(?:landed|sits|is|are|was|were|now)\s+on\s+(?:the\s+)?main"
+     r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"),
     ("open to the public",
      r"\bboard\s+is\s+open\s+to\s+(?:the\s+)?"
      r"(?:public|subscribers|users|customers)\b"
@@ -306,19 +329,47 @@ def _mask_quoted(sentence):
     narrowed it again after lane 321 showed a talk word directly
     before the span masking an applied predicate: the term "live"
     applies to the board and the word live describes the board both
+    stay visible. Lane 372 narrowed it once more after lane 346
+    showed the talk predicate shielding what followed it: the term
+    "live" is a word that applies to the board, and the label
+    "delivered" is a claim word for Peter receiving codes, both
     stay visible. A span is masked only where the text after the
     span is a talk predicate, needs evidence, is banned, is a claim
-    word, must not appear and their kin, whatever stands before the
-    span. The unquoted the-word mention follows the same rule.
-    Evidence checks still read the original sentence.
+    word, must not appear and their kin, and that predicate
+    completes the mention clause with no applied predicate or
+    board, codes or audience possession wording after it in the
+    sentence. Genuine discussion ending in needs evidence, must
+    not appear, is a claim word or is banned still masks. The
+    unquoted the-word mention follows the same rule. Evidence
+    checks still read the original sentence.
     """
-    talk_predicate = (
+    talk_predicate = re.compile(
         r"\s+(?:(?:is|was)\s+(?:a|the)\s+"
         r"(?:claim|word|term|label|phrase)(?:\s+word)?\b"
         r"|needs\s+(?:an\s+)?evidence\b"
         r"|is\s+banned\b"
-        r"|must\s+not\s+(?:appear|be\s+used)\b)"
+        r"|must\s+not\s+(?:appear|be\s+used)\b)",
+        re.IGNORECASE,
     )
+    applied_remainder = re.compile(
+        r"\b(?:applies|applying|describes|describing|fits|fitting|"
+        r"refers|referring|receiving|received|holds?|has|have|using|"
+        r"use|uses|open|opens|reach|reaches|reached|get|gets|getting)\b"
+        r"|\bfor\s+(?:the\s+)?"
+        r"(?:peter|users?|customers?|subscribers?|board|codes?)\b"
+        r"|\b(?:board|codes?)\s+(?:is|are|was|were)\b"
+        r"|\b(?:users?|customers?|subscribers?|peter)\s+"
+        r"(?:can|have|has|received|got|hold|holds|are|is)\b",
+        re.IGNORECASE,
+    )
+
+    def _talk_mention(after):
+        match = talk_predicate.match(after)
+        if not match:
+            return False
+        remainder = re.split(r"[.!?\n]", after[match.end():], maxsplit=1)[0]
+        return not applied_remainder.search(remainder)
+
     chars = list(sentence)
     patterns = (
         r'"[^"]*"',
@@ -328,16 +379,14 @@ def _mask_quoted(sentence):
     )
     for pattern in patterns:
         for match in re.finditer(pattern, sentence):
-            after = sentence[match.end():match.end() + 48].lower()
-            if not re.match(talk_predicate, after):
+            if not _talk_mention(sentence[match.end():]):
                 continue
             for index in range(match.start(), match.end()):
                 chars[index] = " "
     masked = "".join(chars)
 
     def _mask_mention(match):
-        after = masked[match.end():match.end() + 48].lower()
-        if re.match(talk_predicate, after):
+        if _talk_mention(masked[match.end():]):
             return match.group(1) + " " * len(match.group(2))
         return match.group(0)
 
