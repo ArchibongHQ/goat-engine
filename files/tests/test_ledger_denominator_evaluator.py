@@ -15,7 +15,9 @@ import copy
 import hashlib
 import json
 import math
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -189,6 +191,7 @@ def baseline():
             "market_invalid": 0,
             "market_status": "complete",
             "market_reason": None,
+            "claimed_status": "complete",
             "brier_status": "complete",
             "log_loss_status": "complete",
             "brier_oracle": 0.198125,
@@ -287,6 +290,7 @@ class BaselineTests(unittest.TestCase):
             "n": 0, "claimed_denominator": 0, "claimed_present": 0,
             "claimed_excluded": 0, "market_denominator": 0,
             "market_valid": 0, "market_status": "not_applicable",
+            "claimed_status": "not_applicable",
             "brier_status": "not_applicable",
             "log_loss_status": "not_applicable",
             "brier_oracle": None, "brier_market": None,
@@ -480,6 +484,198 @@ class MutationRegistryTests(unittest.TestCase):
             mutate(record)
             with self.assertRaises(evaluator.RefusalError):
                 evaluator.judge_record(record)
+
+
+HUGE = 10 ** 309
+
+
+class Lane857LowTests(unittest.TestCase):
+    """Lane852 four lows plus closed observations, tests first."""
+
+    def test_complete_headline_keys_must_stand(self):
+        for drop in (evaluator.HEADLINE_KEYS, ("brier_skill",)):
+            record = baseline()
+            for key in drop:
+                del record["calibration_block"][key]
+            result = evaluator.judge_record(record)
+            self.assertEqual(result["verdict"], "findings")
+            self.assertIn("headline_value_mismatch", codes(result))
+
+    def test_calibration_claimed_status_judged(self):
+        for value in ("partial", None):
+            record = baseline()
+            if value is None:
+                del record["calibration_block"]["claimed_status"]
+            else:
+                record["calibration_block"]["claimed_status"] = value
+            result = evaluator.judge_record(record)
+            self.assertIn("claimed_status_mismatch", codes(result))
+
+    def test_huge_shapes_named_never_raised(self):
+        cases = []
+        record = baseline()
+        record["ledger_rows"][0]["odds"] = HUGE
+        record["ledger_rows"][0]["q"] = None
+        cases.append(record)
+        record = baseline()
+        obj = record["ledger_rows"][0]["claimed_probability"]
+        obj["probability_fraction"] = HUGE
+        obj["confidence_pct"] = HUGE
+        body = {k: v for k, v in obj.items()
+                if k != "claimed_probability_sha256"}
+        obj["claimed_probability_sha256"] = hashlib.sha256(
+            json.dumps(body, sort_keys=True,
+                       separators=(",", ":")).encode()).hexdigest()
+        cases.append(record)
+        record = baseline()
+        record["closing"]["journal_occurrences"][0][
+            "booked_odds"] = HUGE
+        cases.append(record)
+        record = baseline()
+        record["closing"]["journal_occurrences"][0]["closing"][
+            "outcomes"]["over"] = HUGE
+        cases.append(record)
+        record = baseline()
+        obj = record["ledger_rows"][0]["claimed_probability"]
+        obj["basis"] = ["unconditional_win_probability"]
+        body = {k: v for k, v in obj.items()
+                if k != "claimed_probability_sha256"}
+        obj["claimed_probability_sha256"] = hashlib.sha256(
+            json.dumps(body, sort_keys=True,
+                       separators=(",", ":")).encode()).hexdigest()
+        cases.append(record)
+        for record in cases:
+            result = evaluator.judge_record(record)
+            self.assertEqual(result["verdict"], "findings", result)
+            self.assertFalse(result["grading_allowed"])
+        record = baseline()
+        record["ledger_rows"][0]["verdict_confidence_pct"] = HUGE
+        result = evaluator.judge_record(record)
+        self.assertEqual(result["verdict"], "clean", result)
+
+    def test_unhashable_identity_shapes_refuse_by_name(self):
+        for path in (
+                ("settlement", "journal_occurrences", 0, "event_id"),
+                ("closing", "journal_occurrences", 0, "event_id"),
+                ("closing", "journal_occurrences", 0, "outcome")):
+            record = baseline()
+            node = record
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = ["syn843-e1"]
+            with self.assertRaises(evaluator.RefusalError):
+                evaluator.judge_record(record)
+
+    def test_boolean_counts_and_float_version(self):
+        cases = [
+            (("calibration_block", "claimed_excluded"), True,
+             "denominator_equation_mismatch"),
+            (("ledger_rows", 0, "claimed_excluded"), True,
+             "claimed_stamp_mismatch"),
+            (("calibration_block", "present_subset_n"), False,
+             "subset_mismatch"),
+            (("settlement", "stated", "lost"), True,
+             "settlement_count_mismatch"),
+            (("settlement", "stated", "slips_incomplete"), True,
+             "slip_count_mismatch"),
+            (("closing", "stated", "unresolved_due"), True,
+             "closing_count_mismatch"),
+        ]
+        for path, value, code in cases:
+            record = baseline()
+            node = record
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = value
+            result = evaluator.judge_record(record)
+            self.assertIn(code, codes(result), (path, result))
+        record = baseline()
+        record["ledger_rows"][0]["claimed_row_version"] = 1.0
+        result = evaluator.judge_record(record)
+        claimed = result["recomputed"]["claimed"]
+        self.assertEqual(
+            (claimed["present"], claimed["legacy_excluded"]), (3, 2))
+
+    def test_closing_duplicate_payload_conflict(self):
+        record = baseline()
+        record["closing"]["journal_occurrences"][1]["closing"][
+            "outcomes"] = {"over": 1.90, "under": 2.00,
+                           "exactly": 8.0}
+        result = evaluator.judge_record(record)
+        self.assertIn("closing_duplicate_conflict", codes(result))
+        record = baseline()
+        record["closing"]["journal_occurrences"][1]["closing"][
+            "captured_at"] = "2026-12-24T19:45:00+01:00"
+        record["closing"]["journal_occurrences"][1]["closing"][
+            "stamp"]["captured_at"] = "2026-12-24T19:45:00+01:00"
+        result = evaluator.judge_record(record)
+        self.assertIn("closing_duplicate_conflict", codes(result))
+
+    def test_closing_missing_specifier_and_unlawful_value(self):
+        record = baseline()
+        occ = record["closing"]["journal_occurrences"][0]
+        del occ["specifier"]
+        occ["closing"]["stamp"]["specifier"] = None
+        result = evaluator.judge_record(record)
+        self.assertIn("closing_stamp_mismatch", codes(result))
+        record = baseline()
+        closing = record["closing"]["journal_occurrences"][0][
+            "closing"]
+        closing["captured_at"] = "2026-12-24T20:30:00+01:00"
+        closing["stamp"]["captured_at"] = \
+            "2026-12-24T20:30:00+01:00"
+        closing["consumed"] = False
+        result = evaluator.judge_record(record)
+        self.assertNotIn("closing_value_mismatch", codes(result))
+        closing["fair"] = 0.99
+        result = evaluator.judge_record(record)
+        self.assertIn("closing_value_mismatch", codes(result))
+        # Consumed alone may differ between duplicates: the
+        # agreed payload value is the value in the mean.
+        record = baseline()
+        record["closing"]["journal_occurrences"][1]["closing"][
+            "consumed"] = False
+        result = evaluator.judge_record(record)
+        self.assertEqual(result["verdict"], "clean", result)
+
+    def test_extra_fields_closed_schema_refuse(self):
+        for path in (("extra_field",),
+                     ("calibration_block", "extra_field"),
+                     ("settlement", "extra_field"),
+                     ("settlement", "stated", "extra_field"),
+                     ("closing", "extra_field"),
+                     ("closing", "stated", "extra_field")):
+            record = baseline()
+            node = record
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = 1
+            with self.assertRaises(evaluator.RefusalError):
+                evaluator.judge_record(record)
+
+    def test_wrapper_duplicate_keys_and_tracker_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "record.json"
+            target = root / "out.json"
+            text = json.dumps(baseline())
+            source.write_text(
+                '{"synthetic": false, ' + text[1:], encoding="utf-8")
+            self.assertEqual(
+                evaluator.main([str(source), str(target)]), 2)
+            source.write_text(text, encoding="utf-8")
+            tracker_dir = root / "tracker_store"
+            tracker_dir.mkdir()
+            inside = tracker_dir / "record.json"
+            inside.write_text(text, encoding="utf-8")
+            self.assertEqual(
+                evaluator.main([str(inside), str(target)]), 2)
+            link = root / "plain.json"
+            os.symlink(inside, link)
+            self.assertEqual(
+                evaluator.main([str(link), str(target)]), 2)
+            self.assertEqual(
+                evaluator.main([str(source), str(target)]), 0)
 
 
 if __name__ == "__main__":

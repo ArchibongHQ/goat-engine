@@ -48,8 +48,14 @@ This tool is outside the gate manifest. No pipeline, booker,
 watcher, census, release gate, scoring, or delivery path calls it.
 The pure core opens no file and reads no clock, environment,
 network, or subprocess. Only the wrapper reads the one named input
-path and writes the one named output path, and it refuses tracker
-paths by name. Synthetic records only: a record that does not
+path and writes the one named output path, and it refuses any
+path whose segments, or whose resolved target segments, name a
+tracker. Duplicate JSON keys refuse in the wrapper parse, and
+unknown fields refuse on the record, calibration block,
+settlement and closing blocks, and stated summaries: the schema
+is closed there, while a missing field is judged by the specific
+count, status, or value check that owns it. Synthetic records
+only: a record that does not
 declare itself synthetic is refused, so no real ledger is graded
 here and no tracker is written. Exit 2 is refusal with no verdict,
 exit 1 is findings, exit 0 is a clean synthetic record. No exit
@@ -123,6 +129,31 @@ HEADLINE_KEYS = ("brier_oracle", "brier_market", "brier_skill",
 SUBSET_MEAN_KEYS = ("brier_present_subset_mean",
                     "logloss_present_subset_mean",
                     "brier_market_present_subset_mean")
+RECORD_KEYS = frozenset({
+    "schema_version", "synthetic", "ledger_rows",
+    "calibration_block", "settlement", "closing"})
+CALIBRATION_KEYS = frozenset({
+    "n", "claimed_denominator", "claimed_present",
+    "claimed_missing", "claimed_invalid", "claimed_excluded",
+    "claimed_conflict_count", "claimed_status",
+    "market_denominator", "market_valid", "market_missing",
+    "market_invalid", "market_status", "market_reason",
+    "brier_status", "log_loss_status", "present_subset_n",
+    "present_subset_label",
+} | set(HEADLINE_KEYS) | set(SUBSET_MEAN_KEYS))
+SETTLEMENT_KEYS = frozenset({
+    "journal_occurrences", "slips", "stated"})
+SETTLEMENT_STATED_KEYS = frozenset({
+    "occurrences", "canonical_unique", "duplicate_collapsed",
+    "unresolved_due", "hit_rate", "hit_status", "slips_total",
+} | set(SETTLEMENT_RESULTS)
+    | {"slips_" + state for state in SLIP_STATES})
+CLOSING_KEYS = frozenset({"journal_occurrences", "stated"})
+CLOSING_STATED_KEYS = frozenset({
+    "booked_occurrences", "canonical_unique",
+    "duplicate_collapsed", "unresolved_due", "denominator",
+    "consumed", "subset_n", "coverage", "mean_value_log",
+    "mean_status"})
 
 MUTATION_REGISTRY = [
     {"id": "LD01", "code": "legacy_label_present",
@@ -206,6 +237,15 @@ LIMITS = [
     "No threshold is invented for consumed closing rows or "
     "decisive counts; coverage and denominator print beside "
     "every subset mean for the reader to judge.",
+    "The closing schema carries no expected outcome set, so an "
+    "omitted third outcome cannot be detected from these bytes; "
+    "a stated two-outcome set judges as a complete power market. "
+    "Completeness against the real market is not proven here.",
+    "Settlement result counts and hit rate count journal reload "
+    "occurrences by design, beside booked unique for closing; a "
+    "collapsed duplicate still counts in won or lost. Read "
+    "canonical_unique for the unique count, never collapse as "
+    "canonical result counts.",
 ]
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -226,10 +266,50 @@ def _error(code, field_path, message):
             "message": message}
 
 
+_MAX_MAGNITUDE = 10 ** 18
+
+
 def _is_number(value):
-    return (isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(float(value)))
+    # Magnitude bounds before any float conversion, so a huge
+    # integer reads not-a-number by name instead of raising
+    # OverflowError inside the finite check.
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, int):
+        return abs(value) <= _MAX_MAGNITUDE
+    return math.isfinite(value)
+
+
+def _count_eq(stated, expected):
+    """Exact integer count: boolean is never a count and a float
+    never equals a count by value."""
+    return type(stated) is int and stated == expected
+
+
+def _refuse_extra(record, allowed, path):
+    extra = [key for key in record if key not in allowed]
+    if extra:
+        raise RefusalError([_error(
+            "record_schema_invalid", path,
+            "unknown field outside the closed schema; extra "
+            "fields refuse and are never judged clean")])
+
+
+def _identity_fields_valid(occ):
+    """Occurrence identity fields are strings before any hash,
+    set, or dictionary membership touches them. Specifier must
+    stand and may be the empty string, as claimed identity
+    allows; event, market, and outcome are non-empty."""
+    if not isinstance(occ, dict) or "specifier" not in occ:
+        return False
+    event_id = occ.get("event_id", occ.get("eventId"))
+    return (isinstance(event_id, str) and bool(event_id)
+            and isinstance(occ.get("market"), str)
+            and bool(occ.get("market"))
+            and isinstance(occ.get("specifier"), str)
+            and isinstance(occ.get("outcome"), str)
+            and bool(occ.get("outcome")))
 
 
 def _close(stated, recomputed, tol=_TOL):
@@ -313,7 +393,8 @@ def _validate_claimed(obj, identity, chosen_engine):
         return ("invalid", "claimed_probability_percent_mismatch")
     if obj.get("scale") != CLAIMED_SCALE:
         return ("invalid", "claimed_probability_scale_invalid")
-    if obj.get("basis") not in CLAIMED_BASES:
+    if not isinstance(obj.get("basis"), str) \
+            or obj.get("basis") not in CLAIMED_BASES:
         return ("invalid", "claimed_probability_basis_invalid")
     if obj.get("calibration_status") != "interim_unfitted":
         return ("invalid", "claimed_probability_calibration_invalid")
@@ -369,7 +450,9 @@ def _validate_claimed(obj, identity, chosen_engine):
         return ("invalid", "claimed_probability_hash_uncomputable")
     if obj.get("claimed_probability_sha256") != digest:
         return ("invalid", "claimed_probability_hash_mismatch")
-    semantics = SOURCE_SEMANTICS.get(obj.get("probability_source"))
+    source = obj.get("probability_source")
+    semantics = SOURCE_SEMANTICS.get(source) \
+        if isinstance(source, str) else None
     if semantics is None:
         if obj.get("basis") != "unknown" or obj.get(
                 "basis_evidence") != "basis_not_proven_at_signing":
@@ -402,10 +485,7 @@ def _stale_reason_label(value):
 def _market_odds_state(odds):
     if odds is None:
         return "missing"
-    if isinstance(odds, bool) \
-            or not isinstance(odds, (int, float)):
-        return "invalid"
-    if not math.isfinite(odds) or odds <= 1.0:
+    if not _is_number(odds) or odds <= 1.0:
         return "invalid"
     return "valid"
 
@@ -417,7 +497,9 @@ def devig_fair(outcomes, selected, method):
     set uses power. Incomplete or unusable outcomes return None
     and are never renormalised into a fair.
     """
-    if not isinstance(outcomes, dict) or selected not in outcomes:
+    if not isinstance(outcomes, dict) \
+            or not isinstance(selected, str) \
+            or selected not in outcomes:
         return None
     if len(outcomes) < 2:
         return None
@@ -497,7 +579,7 @@ def _judge_ledger_rows(rows, findings):
                 "record_schema_invalid", path,
                 "ledger row is not a record")])
         version = row.get("claimed_row_version")
-        if version != 1 or isinstance(version, bool):
+        if type(version) is not int or version != 1:
             legacy_excluded += 1
             for label in ("claimed_probability_scale",
                           "claimed_probability_source"):
@@ -675,10 +757,10 @@ def _judge_ledger_rows(rows, findings):
     }
     for index, row in enumerate(rows):
         version = row.get("claimed_row_version")
-        if version != 1 or isinstance(version, bool):
+        if type(version) is not int or version != 1:
             continue
         for label, expected in stamp.items():
-            if row.get(label) != expected:
+            if not _count_eq(row.get(label), expected):
                 findings.append(_error(
                     "claimed_stamp_mismatch",
                     "$.ledger_rows[%d].%s" % (index, label),
@@ -772,6 +854,7 @@ def _judge_calibration(block, claimed, market, subset_rows,
         raise RefusalError([_error(
             "record_schema_invalid", path,
             "calibration block is not a record")])
+    _refuse_extra(block, CALIBRATION_KEYS, path)
     # Stated claimed counts must satisfy their own equation and
     # equal the recomputed counts.
     stated_counts = {
@@ -783,15 +866,15 @@ def _judge_calibration(block, claimed, market, subset_rows,
         "n": claimed["denominator"],
     }
     for label, expected in stated_counts.items():
-        if block.get(label) != expected:
+        if not _count_eq(block.get(label), expected):
             findings.append(_error(
                 "denominator_equation_mismatch",
                 path + "." + label,
                 "claimed present plus missing plus invalid equals "
                 "the claimed denominator, which is n, recomputed "
                 "over decisive rows"))
-    if block.get("claimed_conflict_count") \
-            != claimed["conflict_count"]:
+    if not _count_eq(block.get("claimed_conflict_count"),
+                     claimed["conflict_count"]):
         findings.append(_error(
             "conflict_count_mismatch",
             path + ".claimed_conflict_count",
@@ -805,7 +888,7 @@ def _judge_calibration(block, claimed, market, subset_rows,
         "market_invalid": market["invalid"],
     }
     for label, expected in market_counts.items():
-        if block.get(label) != expected:
+        if not _count_eq(block.get(label), expected):
             findings.append(_error(
                 "market_count_mismatch", path + "." + label,
                 "market valid plus missing plus invalid equals "
@@ -828,6 +911,12 @@ def _judge_calibration(block, claimed, market, subset_rows,
         claimed_status = "stopped"
     else:
         claimed_status = "partial"
+    if block.get("claimed_status") != claimed_status:
+        findings.append(_error(
+            "claimed_status_mismatch", path + ".claimed_status",
+            "calibration claimed status equals the recomputed "
+            "claimed state; a second status truth is never left "
+            "unjudged beside the outer statuses"))
     headline_complete = (
         claimed_status == "complete"
         and market["status"] == "complete")
@@ -859,14 +948,16 @@ def _judge_calibration(block, claimed, market, subset_rows,
             / expected_values["logloss_market"]
             if expected_values["logloss_market"] else None)
         for label in HEADLINE_KEYS:
-            if label in block and not _close(
+            if label not in block or not _close(
                     block.get(label), expected_values[label]):
                 findings.append(_error(
                     "headline_value_mismatch", path + "." + label,
-                    "complete headline value differs from the "
-                    "signed claimed fractions against the taken "
-                    "price, recomputed over the full denominator"))
-        if block.get("present_subset_n") != 0:
+                    "every complete headline key stands and "
+                    "recomputes from the signed claimed fractions "
+                    "against the taken price over the full "
+                    "denominator; an absent Brier, log loss, or "
+                    "skill is not a complete headline"))
+        if not _count_eq(block.get("present_subset_n"), 0):
             findings.append(_error(
                 "subset_mismatch", path + ".present_subset_n",
                 "a complete denominator carries subset count zero "
@@ -919,7 +1010,8 @@ def _judge_calibration(block, claimed, market, subset_rows,
                 if claimed_status == "partial"
                 else "market odds incomplete, subset diagnostic "
                      "only, not headline")
-        if block.get("present_subset_n") != expected_subset_n:
+        if not _count_eq(block.get("present_subset_n"),
+                         expected_subset_n):
             findings.append(_error(
                 "subset_mismatch", path + ".present_subset_n",
                 "subset count is its own present and valid-price "
@@ -956,17 +1048,22 @@ def _judge_settlement(block, findings):
             "record_schema_invalid", path,
             "settlement needs journal occurrences, slips, and a "
             "stated summary")])
+    _refuse_extra(block, SETTLEMENT_KEYS, path)
+    _refuse_extra(block["stated"], SETTLEMENT_STATED_KEYS,
+                  path + ".stated")
     occurrences = block["journal_occurrences"]
     counts = {result: 0 for result in SETTLEMENT_RESULTS}
     by_key = {}
     for index, occ in enumerate(occurrences):
         if not isinstance(occ, dict) \
+                or not _identity_fields_valid(occ) \
                 or occ.get("result") not in SETTLEMENT_RESULTS:
             raise RefusalError([_error(
                 "record_schema_invalid",
                 "%s.journal_occurrences[%d]" % (path, index),
-                "settlement occurrence result is outside the "
-                "closed vocabulary")])
+                "settlement occurrence identity fields are "
+                "strings with specifier standing, and result is "
+                "inside the closed vocabulary")])
         counts[occ["result"]] += 1
         key = _occurrence_key(occ)
         if key in by_key and by_key[key] != occ["result"]:
@@ -1000,7 +1097,7 @@ def _judge_settlement(block, findings):
         **counts,
     }
     for label, expected in expected_counts.items():
-        if stated.get(label) != expected:
+        if not _count_eq(stated.get(label), expected):
             findings.append(_error(
                 "settlement_count_mismatch",
                 path + ".stated." + label,
@@ -1026,7 +1123,7 @@ def _judge_settlement(block, findings):
         {"slips_" + state: slip_counts[state]
          for state in SLIP_STATES})
     for label, expected in expected_slips.items():
-        if stated.get(label) != expected:
+        if not _count_eq(stated.get(label), expected):
             findings.append(_error(
                 "slip_count_mismatch", path + ".stated." + label,
                 "slip settled, decided, incomplete, pending, and "
@@ -1066,6 +1163,59 @@ def _closing_lawful(occ):
     return (True, None, fair, math.log(float(booked) * fair))
 
 
+def _closing_recompute(occ):
+    """Fair and value recomputable from booked price, outcomes,
+    and method alone, ignoring capture and snapshot lawfulness,
+    or (None, None). An unlawful closing that states a fair or
+    value is judged against this; where nothing recomputes, a
+    stated fair or value must print null."""
+    closing = occ.get("closing")
+    if not isinstance(closing, dict):
+        return (None, None)
+    booked = occ.get("booked_odds")
+    if _market_odds_state(booked) != "valid":
+        return (None, None)
+    outcomes = closing.get("outcomes")
+    if not isinstance(outcomes, dict) or len(outcomes) < 2 \
+            or not isinstance(occ.get("outcome"), str) \
+            or occ.get("outcome") not in outcomes:
+        return (None, None)
+    method = closing.get("method")
+    if method != ("shin" if len(outcomes) == 3 else "power"):
+        return (None, None)
+    fair = devig_fair(outcomes, occ.get("outcome"), method)
+    if fair is None or not 0.0 < fair < 1.0:
+        return (None, None)
+    return (fair, math.log(float(booked) * fair))
+
+
+def _closing_payload(occ):
+    """Whole closing payload that can enter the mean, canonical
+    for duplicate agreement. Consumed is not payload: duplicate
+    occurrences may differ on consumed alone, and the agreed
+    value is the value in the mean either way."""
+    closing = occ.get("closing")
+    if not isinstance(closing, dict):
+        return None
+    outcomes = closing.get("outcomes")
+    if isinstance(outcomes, dict):
+        outcomes_key = tuple(sorted(
+            (repr(name), repr(price))
+            for name, price in outcomes.items()))
+    else:
+        outcomes_key = ("<outcomes-not-a-record>",
+                        repr(outcomes))
+    return (
+        repr(occ.get("booked_odds")),
+        repr(closing.get("snapshot_id")),
+        repr(closing.get("captured_at")),
+        repr(closing.get("method")),
+        outcomes_key,
+        repr(closing.get("fair")),
+        repr(closing.get("value_log")),
+    )
+
+
 def _judge_closing(block, findings):
     path = "$.closing"
     if not isinstance(block, dict) \
@@ -1076,14 +1226,24 @@ def _judge_closing(block, findings):
             "record_schema_invalid", path,
             "closing needs journal occurrences and a stated "
             "summary")])
+    _refuse_extra(block, CLOSING_KEYS, path)
+    _refuse_extra(block["stated"], CLOSING_STATED_KEYS,
+                  path + ".stated")
     occurrences = block["journal_occurrences"]
     by_key = {}
     for index, occ in enumerate(occurrences):
-        if not isinstance(occ, dict):
+        if not isinstance(occ, dict) \
+                or not _identity_fields_valid({
+                    **occ,
+                    "specifier": occ.get("specifier")
+                    if isinstance(occ.get("specifier"), str)
+                    or occ.get("specifier") is not None else ""}):
             raise RefusalError([_error(
                 "record_schema_invalid",
                 "%s.journal_occurrences[%d]" % (path, index),
-                "closing occurrence is not a record")])
+                "closing occurrence identity fields are strings; "
+                "a missing specifier is named by the stamp "
+                "check below, never stamped null clean")])
         key = _occurrence_key(occ)
         lawful, reason, fair, value = _closing_lawful(occ)
         closing = occ.get("closing") \
@@ -1103,6 +1263,7 @@ def _judge_closing(block, findings):
             }
             if not isinstance(stamp, dict) \
                     or set(stamp) != set(STAMP_FIELDS) \
+                    or occ.get("specifier") is None \
                     or any(stamp.get(field) != expected_stamp[field]
                            for field in STAMP_FIELDS):
                 findings.append(_error(
@@ -1123,38 +1284,52 @@ def _judge_closing(block, findings):
                         "closing fair de-vigs by the named method "
                         "and value is ln of booked odds times "
                         "closing fair, never built odds"))
-            elif closing.get("consumed") is True:
-                findings.append(_error(
-                    "closing_consumed_unlawful",
-                    "%s.journal_occurrences[%d].closing"
-                    % (path, index),
-                    "consumed closing is unlawful: %s; capture at "
-                    "or before kickoff, one snapshot, full "
-                    "outcomes, no late backfill, incomplete "
-                    "never renormalised" % reason))
+            else:
+                # Unlawful stated fair and value are judged
+                # wherever they stand: against the recompute
+                # where one exists, else they must print null.
+                fair_re, value_re = _closing_recompute(occ)
+                stated_bad = (
+                    (closing.get("fair") is not None
+                     and not _close(closing.get("fair"),
+                                    fair_re, 1e-9))
+                    or (closing.get("value_log") is not None
+                        and not _close(closing.get("value_log"),
+                                       value_re, 1e-9)))
+                if stated_bad:
+                    findings.append(_error(
+                        "closing_value_mismatch",
+                        "%s.journal_occurrences[%d].closing"
+                        % (path, index),
+                        "unlawful closing states a fair or value "
+                        "that does not recompute from its "
+                        "outcomes and booked price, or states one "
+                        "where none recomputes and null is owed"))
+                if closing.get("consumed") is True:
+                    findings.append(_error(
+                        "closing_consumed_unlawful",
+                        "%s.journal_occurrences[%d].closing"
+                        % (path, index),
+                        "consumed closing is unlawful: %s; capture "
+                        "at or before kickoff, one snapshot, full "
+                        "outcomes, no late backfill, incomplete "
+                        "never renormalised" % reason))
+        payload = _closing_payload(occ)
         entry = by_key.setdefault(key, {
-            "booked_odds": occ.get("booked_odds"),
-            "snapshot_id": closing.get("snapshot_id")
-            if closing else None,
+            "payload": payload,
             "lawful": False, "consumed": False, "value": None})
-        if entry["booked_odds"] != occ.get("booked_odds"):
+        if entry["payload"] is not None and payload is not None \
+                and entry["payload"] != payload:
             findings.append(_error(
                 "closing_duplicate_conflict",
                 "%s.journal_occurrences[%d]" % (path, index),
                 "canonical duplicate occurrences conflict on the "
-                "booked price; reload price is booked exact"))
-        snapshot_id = closing.get("snapshot_id") if closing \
-            else None
-        if entry["snapshot_id"] is not None \
-                and snapshot_id is not None \
-                and entry["snapshot_id"] != snapshot_id:
-            findings.append(_error(
-                "closing_duplicate_conflict",
-                "%s.journal_occurrences[%d]" % (path, index),
-                "canonical duplicate occurrences name different "
-                "closing snapshots; one snapshot only"))
-        if entry["snapshot_id"] is None:
-            entry["snapshot_id"] = snapshot_id
+                "closing payload that can enter the mean: booked "
+                "price exact, one snapshot, capture, method, "
+                "outcomes, fair, and value must all agree, so "
+                "the consumed value is the value in the mean"))
+        if entry["payload"] is None:
+            entry["payload"] = payload
         if lawful and not entry["lawful"]:
             entry["lawful"] = True
             entry["value"] = value
@@ -1186,7 +1361,7 @@ def _judge_closing(block, findings):
         "subset_n": consumed,
     }
     for label, expected in expected_counts.items():
-        if stated.get(label) != expected:
+        if not _count_eq(stated.get(label), expected):
             findings.append(_error(
                 "closing_count_mismatch",
                 path + ".stated." + label,
@@ -1229,6 +1404,7 @@ def judge_record(record):
         raise RefusalError([_error(
             "record_schema_invalid", "$",
             "record is not a record")])
+    _refuse_extra(record, RECORD_KEYS, "$")
     errors = []
     if record.get("schema_version") != SCHEMA_VERSION:
         errors.append(_error(
@@ -1281,13 +1457,30 @@ def main(argv=None):
         return 2
     source, target = Path(argv[0]), Path(argv[1])
     for candidate in (source, target):
-        if "tracker" in candidate.name.lower() \
-                or "calibration_tracker" in str(candidate):
+        segments = [part.lower() for part in candidate.parts]
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError):
+            resolved = candidate
+        segments += [part.lower() for part in resolved.parts]
+        if any("tracker" in segment for segment in segments):
             print("refused: tracker paths are never read or "
                   "written by this evaluator", file=sys.stderr)
             return 2
+
+    def no_duplicate_keys(pairs):
+        record = {}
+        for key, value in pairs:
+            if key in record:
+                raise ValueError(
+                    "duplicate JSON key %r refused" % key)
+            record[key] = value
+        return record
+
     try:
-        record = json.loads(source.read_text(encoding="utf-8"))
+        record = json.loads(
+            source.read_text(encoding="utf-8"),
+            object_pairs_hook=no_duplicate_keys)
         result = judge_record(record)
     except RefusalError as exc:
         result = {
