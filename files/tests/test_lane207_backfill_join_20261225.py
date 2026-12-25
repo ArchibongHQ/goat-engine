@@ -68,3 +68,19 @@ class BackfillJoinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FootymetricsQuarantineTest(unittest.TestCase):
+    def test_wrong_country_page_quarantined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = [{"eventId": "sr:match:1", "country": "Algeria",
+                       "external": {"footymetrics_league": {
+                           "url": "https://example.invalid/france",
+                           "snippet": "Ligue 2 France"}}}]
+            with open(os.path.join(tmp, "events.json"), "w") as fh:
+                json.dump(events, fh)
+            counts = rb.join_backfill_into_events(tmp)
+            self.assertEqual(counts["footymetrics_quarantined"], 1)
+            rows = json.load(open(os.path.join(tmp, "events.json")))
+            self.assertIsNone(
+                rows[0]["external"]["footymetrics_league"])
