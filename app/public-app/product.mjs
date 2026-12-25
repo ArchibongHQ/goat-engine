@@ -310,9 +310,30 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     .toISOString().slice(0, 10);
   const b8Hash = (kind, value) => createHash('sha256')
     .update(`free-trial-b8:${kind}:${value}`).digest('hex');
+  // Lane759: a present non-array B8 collection is corruption, never
+  // a silent reset. Resetting the registry would lose history and
+  // resetting the claims journal could allow a second reveal, so
+  // every B8 path refuses by name and leaves the value untouched.
+  // A missing key is a fresh store and still initialises. The
+  // production database adapter must enforce the same rule; that
+  // adapter proof remains owed.
+  const B8_COLLECTIONS = ['trials', 'codedDayRegistry', 'freeTrialClaims',
+    'freeTrialClaimIntents', 'audit'];
+  const b8Corrupt = (key) => {
+    const e = new Error(`b8_store_corrupt: ${key} is not an array`);
+    e.code = 'b8_store_corrupt';
+    return e;
+  };
+  const isB8Corrupt = (e) => e?.code === 'b8_store_corrupt'
+    || e?.code === 'local_db_corrupt';
+  const assertB8Collections = (data) => {
+    for (const key of B8_COLLECTIONS) {
+      if (key in data && !Array.isArray(data[key])) throw b8Corrupt(key);
+    }
+  };
   const ensureB8 = (data) => {
-    for (const key of ['trials', 'codedDayRegistry', 'freeTrialClaims',
-      'freeTrialClaimIntents', 'audit']) {
+    assertB8Collections(data);
+    for (const key of B8_COLLECTIONS) {
       if (!Array.isArray(data[key])) data[key] = [];
     }
   };
@@ -352,7 +373,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     return b8Hash('legs', JSON.stringify(tuples));
   };
   const boardSlip = (board) => board?.freeTrialSlip
-    || (board?.slips || []).find((x) => x.category === 'three_odds') || null;
+    || (Array.isArray(board?.slips) ? board.slips : [])
+      .find((x) => x?.category === 'three_odds') || null;
   // A bound identity is only trusted when it agrees exactly with
   // the slip being revealed: category, board date, every stated
   // generation, code hash recomputed from the slip code, leg count
@@ -417,6 +439,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   };
   const observeBoard = (board) => {
     const boardDate = validDate(board?.date) ? board.date : null;
+    // Lane759: a truthy non-array slips value is a malformed board,
+    // named and fail closed for the trial. It records nothing, so
+    // a corrupt shape can never prove an unavailable day. The paid
+    // tier view guards the same shape and stays readable.
+    if (board && board.slips != null && !Array.isArray(board.slips)) {
+      return { boardDate, status: 'malformed', reason: 'board_malformed',
+        identity: null };
+    }
     if (!boardDate || !board || board.status === 'unknown'
       || board.status === 'empty') {
       return { boardDate, status: 'unknown', reason: 'board_unavailable',
@@ -459,7 +489,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     // A mismatched board records nothing: recording it as an
     // unavailable day could cure a coded day that was in truth
     // missed, and the journal must never prove the wrong slip.
-    if (obs.status === 'identity_mismatch') return true;
+    if (obs.status === 'identity_mismatch'
+      || obs.status === 'malformed') return true;
     if (obs.status === 'coded') {
       const same = data.codedDayRegistry.find((r) => r.status === 'coded'
         && r.boardDate === obs.boardDate
@@ -530,6 +561,15 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // any later day is recorded can still arrive late in order,
   // because order is the only proof this seam holds. The producer
   // publication step remains the real fix for missed days.
+  // Lane759 date guard: a board dated after Lagos today refuses
+  // board_publication_future_date and records nothing, with no
+  // complete-history exception, because one early or misdated
+  // publish would poison the latest registry date and wedge every
+  // later reveal behind the order rule with no correction path.
+  // Downside stated plainly: a producer that generates tomorrow
+  // board tonight must publish on the board date, retrying after
+  // Lagos midnight. That retry is idempotent and cheap; the wedge
+  // it prevents is permanent.
   // One order rule for every recording path, publication, claim,
   // and trial start alike: a date earlier than the latest
   // recorded registry date is out of order unless that exact day
@@ -549,35 +589,119 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         && r.status === obs.status);
     return !exact;
   };
+  // Exact republication already recorded is append-only truth, so
+  // repeat views take a read-only fast path: no transaction lock,
+  // no whole-store save on every view. Race argument: concurrent
+  // exact views both read the same recorded row and both return ok
+  // recorded false; nothing writes, so nothing can double-record.
+  // A changed identity for the same generation is not exact and
+  // falls through to the transaction, which refuses mismatch. A
+  // registry row still missing its proven leg hash is not exact
+  // either, because the transaction backfill is real work.
+  const exactRepublication = (data, obs) => {
+    const rows = data.codedDayRegistry || [];
+    if (obs.status === 'coded') {
+      const same = rows.find((r) => r.status === 'coded'
+        && r.boardDate === obs.boardDate
+        && r.generationId === obs.identity.generationId);
+      if (!same) return false;
+      const boundLegHash = obs.identity.boundLegIdentityHash ?? null;
+      const recomputedLegHash = obs.identity.legIdentityHash ?? null;
+      const registryLegHash = same.legIdentityHash ?? null;
+      return same.category === obs.identity.category
+        && same.codeHash === obs.identity.codeHash
+        && same.legCount === obs.identity.legCount
+        && oddsAgree(same.combinedOdds ?? null,
+          obs.identity.combinedOdds ?? null)
+        && !(boundLegHash && registryLegHash
+          && boundLegHash !== registryLegHash)
+        && !(recomputedLegHash && registryLegHash
+          && recomputedLegHash !== registryLegHash)
+        && !(!registryLegHash && recomputedLegHash);
+    }
+    if (obs.status === 'identity_mismatch' || obs.status === 'malformed') {
+      return false;
+    }
+    return rows.some((r) => r.boardDate === obs.boardDate
+      && r.status === obs.status);
+  };
   const publishBoardDay = (board) => {
-    const obs = observeBoard(board);
+    let obs;
+    try {
+      obs = observeBoard(board);
+    } catch {
+      return { ok: false, recorded: false, status: 'malformed',
+        reason: 'board_malformed',
+        boardDate: validDate(board?.date) ? board.date : null,
+        mismatch: false };
+    }
+    if (obs.status === 'malformed') {
+      return { ok: false, recorded: false, status: obs.status,
+        reason: 'board_malformed', boardDate: obs.boardDate,
+        mismatch: false };
+    }
     if (!obs.boardDate) {
       return { ok: false, recorded: false, status: obs.status,
         reason: 'board_unavailable', boardDate: null, mismatch: false };
+    }
+    if (obs.boardDate > lagosDateOf(now())) {
+      return { ok: false, recorded: false, status: obs.status,
+        reason: 'board_publication_future_date',
+        boardDate: obs.boardDate, mismatch: false };
+    }
+    try {
+      assertB8Collections(db.data);
+      if (exactRepublication(db.data, obs)) {
+        return { ok: true, recorded: false, status: obs.status,
+          reason: obs.reason, boardDate: obs.boardDate, mismatch: false };
+      }
+    } catch (e) {
+      if (isB8Corrupt(e)) {
+        return { ok: false, recorded: false, status: obs.status,
+          reason: 'b8_store_corrupt', boardDate: obs.boardDate,
+          mismatch: false };
+      }
+      // A store whose data cannot be read here still gets its
+      // named failure from the transaction below.
     }
     let outcome = null;
     try {
       runTransact((data) => {
         ensureB8(data);
+        // Identity known mismatch names mismatch before order,
+        // even on an earlier date: mismatch rows are never
+        // recorded, so the exact exception can never match them.
+        if (obs.status === 'identity_mismatch') {
+          outcome = { ok: false, recorded: false, status: obs.status,
+            reason: 'board_identity_mismatch',
+            boardDate: obs.boardDate, mismatch: true };
+          return { commit: false };
+        }
         if (publicationOutOfOrder(data, obs)) {
           outcome = { ok: false, recorded: false, status: obs.status,
             reason: 'board_publication_out_of_order',
             boardDate: obs.boardDate, mismatch: false };
           return { commit: false };
         }
-        const before = data.codedDayRegistry.length;
+        const beforeRows = data.codedDayRegistry.length;
+        const beforeJson = JSON.stringify(data.codedDayRegistry);
         const mismatch = recordObservation(data, obs);
         outcome = { ok: !mismatch, recorded: !mismatch
-            && data.codedDayRegistry.length > before,
+            && data.codedDayRegistry.length > beforeRows,
           status: obs.status,
           reason: mismatch ? 'board_identity_mismatch' : obs.reason,
           boardDate: obs.boardDate, mismatch };
-        return { commit: !mismatch };
+        // Commit only when the registry actually changed, a new
+        // row or a proven leg hash backfill. Exact republication
+        // that reached the transaction saves nothing.
+        return { commit: !mismatch
+          && JSON.stringify(data.codedDayRegistry) !== beforeJson };
       });
-    } catch {
+    } catch (e) {
       return { ok: false, recorded: false, status: obs.status,
-        reason: 'board_record_failed', boardDate: obs.boardDate,
-        mismatch: false };
+        reason: isB8Corrupt(e) ? 'b8_store_corrupt'
+          : 'board_record_failed',
+        boardDate: obs.boardDate, mismatch: false };
     }
     return outcome;
   };
@@ -657,8 +781,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   };
   const refusal = (state, reason) => ({ slip: null, state, reason });
   const claimFailed = (e) => refusal('claim_failed',
-    e?.code === 'claim_outcome_unknown'
-      ? 'claim_outcome_unknown' : 'claim_persistence_failed');
+    isB8Corrupt(e) ? 'b8_store_corrupt'
+      : e?.code === 'claim_outcome_unknown'
+        ? 'claim_outcome_unknown' : 'claim_persistence_failed');
 
   return {
     trialStatus(userId) {
@@ -677,65 +802,95 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const counts = { legacyRevealed: 0, expiredPassedCoded: 0,
         awaitingCodedDay: 0, availableCodedDay: 0, historyUnavailable: 0,
         unchangedVersion2: 0 };
-      runTransact((data) => {
-        ensureB8(data);
-        for (const row of data.trials) {
-          const kind = classifyLegacy(data, row, today);
-          counts[kind] += 1;
-          if (!dryRun && kind !== 'unchangedVersion2') {
-            applyLegacy(data, row, kind, today);
+      try {
+        runTransact((data) => {
+          ensureB8(data);
+          for (const row of data.trials) {
+            const kind = classifyLegacy(data, row, today);
+            counts[kind] += 1;
+            if (!dryRun && kind !== 'unchangedVersion2') {
+              applyLegacy(data, row, kind, today);
+            }
           }
+          return { commit: !dryRun };
+        });
+      } catch (e) {
+        if (isB8Corrupt(e)) {
+          return { ok: false, dryRun, reason: 'b8_store_corrupt', counts };
         }
-        return { commit: !dryRun };
-      });
+        throw e;
+      }
       return { ok: true, dryRun, counts };
     },
     startTrial(userId) {
       const board = getBoard();
-      const obs = observeBoard(board);
+      let obs;
+      try { obs = observeBoard(board); } catch {
+        obs = { boardDate: null, status: 'malformed',
+          reason: 'board_malformed', identity: null };
+      }
       const t = now();
+      const today = lagosDateOf(t);
       let outcome = null;
-      runTransact((data) => {
-        ensureB8(data);
-        if (data.trials.some((x) => x.userId === userId)) {
-          outcome = { ok: false, reason: 'trial_already_used' };
-          return { commit: false };
-        }
-        // SEC-015: a deleted account that rejoins under the same
-        // identity carries this flag from its tombstone, so delete
-        // and rejoin cannot mint a second one-time trial. The
-        // tombstone itself is never changed by B8 migration.
-        const owner = (data.users || []).find((u) => u.id === userId);
-        if (owner?.trialUsedBeforeDeletion) {
-          outcome = { ok: false, reason: 'trial_already_used' };
-          return { commit: false };
-        }
-        if (!publicationOutOfOrder(data, obs)) {
-          recordObservation(data, obs);
-        }
-        const startedBoardDate = obs.boardDate || lagosDateOf(t);
-        // No code is captured or shown at trial start. Reveal is
-        // one coded day only, claimed through claimFreeTrialCode.
-        const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
-          boardDate: startedBoardDate,
-          freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null,
-          freeTrialCode: blankState({ startedAt: t }, startedBoardDate) };
-        if (obs.status === 'coded') {
-          row.freeTrialCode.state = 'available';
-          row.freeTrialCode.eligibleCodedBoardDate = obs.boardDate;
-          row.freeTrialCode.revealDeadlineDate = obs.boardDate;
-        } else {
-          row.freeTrialCode.carryoverPending = true;
-          row.freeTrialCode.unavailableDays.push({
-            boardDate: startedBoardDate, generationId: null,
-            reason: obs.reason });
-        }
-        data.trials.push(row);
-        appendAudit(data, 'trial.started',
-          { userId, boardDate: startedBoardDate });
-        outcome = { ok: true, row };
-        return { commit: true };
-      });
+      try {
+        runTransact((data) => {
+          ensureB8(data);
+          if (data.trials.some((x) => x.userId === userId)) {
+            outcome = { ok: false, reason: 'trial_already_used' };
+            return { commit: false };
+          }
+          // SEC-015: a deleted account that rejoins under the same
+          // identity carries this flag from its tombstone, so delete
+          // and rejoin cannot mint a second one-time trial. The
+          // tombstone itself is never changed by B8 migration.
+          const owner = (data.users || []).find((u) => u.id === userId);
+          if (owner?.trialUsedBeforeDeletion) {
+            outcome = { ok: false, reason: 'trial_already_used' };
+            return { commit: false };
+          }
+          // Lane759: a future board records nothing at start, the
+          // same guard publish applies, so signup on an early board
+          // cannot wedge the registry. A stale board records late in
+          // order, the named unavailable downside, but never binds
+          // the trial to its past date.
+          const futureBoard = Boolean(obs.boardDate && obs.boardDate > today);
+          if (!futureBoard && obs.status !== 'malformed'
+            && !publicationOutOfOrder(data, obs)) {
+            recordObservation(data, obs);
+          }
+          // Started board date is Lagos today, the signup day. Only
+          // a coded board dated today binds available to today; a
+          // stale or future coded board starts carryover pending, so
+          // the sole coded day is the next coded day from today.
+          const startedBoardDate = today;
+          // No code is captured or shown at trial start. Reveal is
+          // one coded day only, claimed through claimFreeTrialCode.
+          const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
+            boardDate: startedBoardDate,
+            freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null,
+            freeTrialCode: blankState({ startedAt: t }, startedBoardDate) };
+          if (obs.status === 'coded' && obs.boardDate === today) {
+            row.freeTrialCode.state = 'available';
+            row.freeTrialCode.eligibleCodedBoardDate = obs.boardDate;
+            row.freeTrialCode.revealDeadlineDate = obs.boardDate;
+          } else {
+            row.freeTrialCode.carryoverPending = true;
+            row.freeTrialCode.unavailableDays.push({
+              boardDate: startedBoardDate, generationId: null,
+              reason: futureBoard ? 'board_publication_future_date'
+                : obs.status === 'coded' ? 'coded_day_expired'
+                  : obs.reason });
+          }
+          data.trials.push(row);
+          appendAudit(data, 'trial.started',
+            { userId, boardDate: startedBoardDate });
+          outcome = { ok: true, row };
+          return { commit: true };
+        });
+      } catch (e) {
+        if (isB8Corrupt(e)) return { ok: false, reason: 'b8_store_corrupt' };
+        throw e;
+      }
       return outcome.ok ? { ok: true, trial: trialView(outcome.row) } : outcome;
     },
     // The one coded Free Trial claim. Category validation runs
@@ -779,13 +934,40 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             return { commit: false, result: refusal('already-revealed',
               'claim_conflict_already_revealed') };
           }
+          // Lane759 date guard on the claim path. Malformed shape
+          // fails closed by name. A future board reveals nothing
+          // early and records nothing. A coded board dated before
+          // Lagos today is the expired sole coded day: it refuses
+          // trial_expired, journals nothing, and commit false
+          // leaves trial state unchanged. Stale unavailable boards
+          // still record late in order below, the named downside.
+          if (obs.status === 'malformed') {
+            return { commit: false,
+              result: refusal('board_malformed', 'board_malformed') };
+          }
+          const today = lagosDateOf(now());
+          if (obs.boardDate && obs.boardDate > today) {
+            return { commit: false, result: refusal('future_board',
+              'board_publication_future_date') };
+          }
+          if (obs.status === 'coded' && obs.boardDate < today) {
+            return { commit: false,
+              result: refusal('trial_expired', 'coded_day_expired') };
+          }
           if (!obs.boardDate || obs.boardDate < state.startedBoardDate) {
             return { commit: false,
               result: refusal('empty-today', 'board_unavailable') };
           }
+          // Identity known mismatch names mismatch before order,
+          // even on an earlier date, and records nothing.
+          if (obs.status === 'identity_mismatch') {
+            return { commit: false,
+              result: refusal('empty-today', 'board_identity_mismatch') };
+          }
           if (publicationOutOfOrder(data, obs)) {
-            return { commit: false, result: refusal('empty-today',
-              'board_publication_out_of_order') };
+            return { commit: false,
+              result: refusal('publication_out_of_order',
+                'board_publication_out_of_order') };
           }
           if (recordObservation(data, obs)) {
             return { commit: false,
