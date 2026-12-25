@@ -513,6 +513,74 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     }
     return false;
   };
+  // Publication seam, lane752. The board publication step calls
+  // this after generation and before serving, once per board date
+  // and generation, in date order. The serving entry calls it
+  // before any trial reveal. Recording is idempotent on exact
+  // republication, a same-date replacement generation is the same
+  // coded day with its own row, and withheld, empty, unknown, and
+  // identity-unbound days record truthfully and consume nothing.
+  // A date earlier than the latest recorded registry date refuses
+  // by name and records nothing, exact republication aside, so a
+  // late empty record can never cure a skipped day that may in
+  // truth have been the coded day that was missed. Record failure
+  // fails closed by name; the caller keeps the board readable
+  // without the trial code. Downside: a registry outage delays
+  // the reveal until recording succeeds, and a day missed before
+  // any later day is recorded can still arrive late in order,
+  // because order is the only proof this seam holds. The producer
+  // publication step remains the real fix for missed days.
+  // One order rule for every recording path, publication, claim,
+  // and trial start alike: a date earlier than the latest
+  // recorded registry date is out of order unless that exact day
+  // and generation, or that exact unavailable status, is already
+  // recorded. Exact republication stays idempotent.
+  const publicationOutOfOrder = (data, obs) => {
+    if (!obs.boardDate) return false;
+    const rows = data.codedDayRegistry;
+    const latest = rows.reduce((m, r) => (r.boardDate > m
+      ? r.boardDate : m), '');
+    if (obs.boardDate >= latest) return false;
+    const exact = obs.status === 'coded'
+      ? rows.some((r) => r.status === 'coded'
+        && r.boardDate === obs.boardDate
+        && r.generationId === obs.identity.generationId)
+      : rows.some((r) => r.boardDate === obs.boardDate
+        && r.status === obs.status);
+    return !exact;
+  };
+  const publishBoardDay = (board) => {
+    const obs = observeBoard(board);
+    if (!obs.boardDate) {
+      return { ok: false, recorded: false, status: obs.status,
+        reason: 'board_unavailable', boardDate: null, mismatch: false };
+    }
+    let outcome = null;
+    try {
+      runTransact((data) => {
+        ensureB8(data);
+        if (publicationOutOfOrder(data, obs)) {
+          outcome = { ok: false, recorded: false, status: obs.status,
+            reason: 'board_publication_out_of_order',
+            boardDate: obs.boardDate, mismatch: false };
+          return { commit: false };
+        }
+        const before = data.codedDayRegistry.length;
+        const mismatch = recordObservation(data, obs);
+        outcome = { ok: !mismatch, recorded: !mismatch
+            && data.codedDayRegistry.length > before,
+          status: obs.status,
+          reason: mismatch ? 'board_identity_mismatch' : obs.reason,
+          boardDate: obs.boardDate, mismatch };
+        return { commit: !mismatch };
+      });
+    } catch {
+      return { ok: false, recorded: false, status: obs.status,
+        reason: 'board_record_failed', boardDate: obs.boardDate,
+        mismatch: false };
+    }
+    return outcome;
+  };
   const firstCodedDate = (data, fromDate) => {
     const dates = data.codedDayRegistry
       .filter((r) => r.status === 'coded' && r.boardDate >= fromDate)
@@ -599,19 +667,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         : { ok: true, trial: null, note: 'Trial not started. One coded 3 odds day only, no card, no chat. Withheld or empty days before that coded day do not use the reveal.' };
     },
     // Publication seam: record one board day in the coded-day
-    // registry, hashes only. Claim evaluation reads this history;
-    // a missing date refuses by name and consumes nothing.
-    recordBoardDay(board) {
-      const obs = observeBoard(board);
-      let mismatch = false;
-      runTransact((data) => {
-        ensureB8(data);
-        mismatch = recordObservation(data, obs);
-        return { commit: !mismatch };
-      });
-      return { ok: !mismatch, status: obs.status, reason: obs.reason,
-        boardDate: obs.boardDate, mismatch };
-    },
+    // registry, hashes only, in date order. Claim evaluation
+    // reads this history; a missing date refuses by name and
+    // consumes nothing, and a late record cannot cure it.
+    recordBoardDay(board) { return publishBoardDay(board); },
+    publishBoardDay,
     migrateFreeTrials({ dryRun = false } = {}) {
       const today = lagosDateOf(now());
       const counts = { legacyRevealed: 0, expiredPassedCoded: 0,
@@ -650,7 +710,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           outcome = { ok: false, reason: 'trial_already_used' };
           return { commit: false };
         }
-        recordObservation(data, obs);
+        if (!publicationOutOfOrder(data, obs)) {
+          recordObservation(data, obs);
+        }
         const startedBoardDate = obs.boardDate || lagosDateOf(t);
         // No code is captured or shown at trial start. Reveal is
         // one coded day only, claimed through claimFreeTrialCode.
@@ -720,6 +782,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           if (!obs.boardDate || obs.boardDate < state.startedBoardDate) {
             return { commit: false,
               result: refusal('empty-today', 'board_unavailable') };
+          }
+          if (publicationOutOfOrder(data, obs)) {
+            return { commit: false, result: refusal('empty-today',
+              'board_publication_out_of_order') };
           }
           if (recordObservation(data, obs)) {
             return { commit: false,

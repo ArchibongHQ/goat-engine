@@ -152,14 +152,25 @@ test('B8 leg swap and code swap against registry refuse mismatch', () => {
   assert.equal(r.claim(coded('2026-12-27', code, 'gen-x')).state, 'revealed');
 });
 
-test('B8 missing registry history refuses and consumes nothing', () => {
+test('B8 missing registry history refuses, later empty cannot cure', () => {
   const code = synthetic();
   const r = rig(withheld('2026-12-26'));
   r.start();
   const gap = r.claim(coded('2026-12-28', code));
   assert.equal(gap.reason, 'coded_day_history_unavailable');
-  r.product.recordBoardDay(empty('2026-12-27'));
-  assert.equal(r.claim(coded('2026-12-28', code)).state, 'revealed');
+  // Lane752: the coded 28th is now the latest recorded day, so a
+  // late empty record for the skipped 27th is out of order. It
+  // records nothing and cannot cure the gap, because the skipped
+  // day may in truth have been the coded day that was missed.
+  const late = r.product.recordBoardDay(empty('2026-12-27'));
+  assert.equal(late.ok, false);
+  assert.equal(late.reason, 'board_publication_out_of_order');
+  assert.equal(r.db.data.codedDayRegistry
+    .some((x) => x.boardDate === '2026-12-27'), false);
+  const again = r.claim(coded('2026-12-28', code));
+  assert.ok(again.slip === null);
+  assert.equal(again.reason, 'coded_day_history_unavailable');
+  assert.equal(r.db.data.freeTrialClaims.length, 0);
 });
 
 test('B8 persistence failure rolls back, unknown commit never reshows', () => {
@@ -675,4 +686,125 @@ test('B8 bound, registry, and recomputed leg hash agreeing journals exact', () =
   const claim = r.db.data.freeTrialClaims[0];
   assert.equal(claim.legIdentityHash, exact);
   assert.equal(claim.legIdentityHashLimit, null);
+});
+
+// Lane752 publication wiring. publishBoardDay is the seam the board
+// publication step calls after generation and before serving, and
+// the serving entry calls before any trial reveal. Recording is in
+// date order, idempotent on republication, and fail closed.
+test('B8 publish records withheld empty unknown unbound, consumes nothing', () => {
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  for (const b of [withheld('2026-12-26'), empty('2026-12-27'),
+    unknown('2026-12-28'), unbound('2026-12-29', synthetic())]) {
+    const pub = r.product.publishBoardDay(b);
+    assert.equal(pub.ok, true);
+    assert.equal(pub.boardDate, b.date);
+  }
+  const rows = r.db.data.codedDayRegistry;
+  assert.deepEqual(rows.map((x) => [x.boardDate, x.status]), [
+    ['2026-12-26', 'withheld'], ['2026-12-27', 'empty'],
+    ['2026-12-28', 'unknown'], ['2026-12-29', 'identity_unbound']]);
+  const code = synthetic();
+  const pub = r.product.publishBoardDay(coded('2026-12-30', code));
+  assert.equal(pub.ok, true);
+  assert.equal(pub.status, 'coded');
+  const got = r.claim(coded('2026-12-30', code));
+  assert.equal(got.state, 'revealed');
+  assert.ok(got.slip.code === code);
+});
+
+test('B8 publish is idempotent and replacement is same coded day', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  const first = r.product.publishBoardDay(coded('2026-12-27', code, 'gen-a'));
+  const again = r.product.publishBoardDay(coded('2026-12-27', code, 'gen-a'));
+  assert.equal(first.ok, true);
+  assert.equal(again.ok, true);
+  assert.equal(again.recorded, false);
+  assert.equal(r.db.data.codedDayRegistry
+    .filter((x) => x.status === 'coded').length, 1);
+  const code2 = synthetic();
+  const repl = r.product.publishBoardDay(coded('2026-12-27', code2, 'gen-b'));
+  assert.equal(repl.ok, true);
+  assert.equal(repl.recorded, true);
+  assert.equal(r.db.data.codedDayRegistry
+    .filter((x) => x.status === 'coded').length, 2);
+  const got = r.claim(coded('2026-12-27', code2, 'gen-b'));
+  assert.equal(got.state, 'revealed');
+  assert.ok(got.slip.code === code2);
+  // A later coded day is not a second reveal.
+  assert.equal(r.product.publishBoardDay(coded('2026-12-28', synthetic())).ok, true);
+  const late = r.claim(coded('2026-12-28', synthetic()));
+  assert.ok(late.slip === null);
+});
+
+test('B8 publish out of order refuses named and records nothing', () => {
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  assert.equal(r.product.publishBoardDay(coded('2026-12-28', synthetic())).ok, true);
+  const before = JSON.stringify(r.db.data.codedDayRegistry);
+  for (const b of [empty('2026-12-27'), withheld('2026-12-27'),
+    coded('2026-12-27', synthetic()), unknown('2026-12-25')]) {
+    const pub = r.product.publishBoardDay(b);
+    assert.equal(pub.ok, false);
+    assert.equal(pub.reason, 'board_publication_out_of_order');
+  }
+  assert.equal(JSON.stringify(r.db.data.codedDayRegistry), before);
+  // Exact republication of an already recorded earlier day is the
+  // one idempotent exception, never a backfill.
+  const r2 = rig(withheld('2026-12-26'));
+  r2.start();
+  const code = synthetic();
+  r2.product.publishBoardDay(coded('2026-12-27', code, 'gen-a'));
+  r2.product.publishBoardDay(withheld('2026-12-28'));
+  const repub = r2.product.publishBoardDay(coded('2026-12-27', code, 'gen-a'));
+  assert.equal(repub.ok, true);
+  assert.equal(repub.recorded, false);
+  const changed = r2.product.publishBoardDay(coded('2026-12-27', synthetic(), 'gen-a'));
+  assert.equal(changed.ok, false);
+});
+
+test('B8 publish record failure fails closed named, retry idempotent', () => {
+  const code = synthetic();
+  const base = createLocalDb({});
+  let fail = false;
+  const db = { get data() { return base.data; }, save: () => base.save(),
+    audit: (...a) => base.audit(...a),
+    transact(fn) { if (fail) throw new Error('store down');
+      return base.transact(fn); } };
+  const r = rig(withheld('2026-12-26'), db);
+  r.start();
+  fail = true;
+  const pub = r.product.publishBoardDay(coded('2026-12-27', code));
+  assert.equal(pub.ok, false);
+  assert.equal(pub.reason, 'board_record_failed');
+  assert.equal(base.data.codedDayRegistry
+    .some((x) => x.boardDate === '2026-12-27'), false);
+  // Crash between record and serve: recording succeeds, the serve
+  // never happens, and the retry republishes without a second row
+  // or a second reveal.
+  fail = false;
+  assert.equal(r.product.publishBoardDay(coded('2026-12-27', code)).ok, true);
+  const retry = r.product.publishBoardDay(coded('2026-12-27', code));
+  assert.equal(retry.ok, true);
+  assert.equal(retry.recorded, false);
+  assert.equal(base.data.codedDayRegistry
+    .filter((x) => x.status === 'coded').length, 1);
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
+  assert.ok(r.claim(coded('2026-12-27', code)).slip === null);
+  assert.equal(base.data.freeTrialClaims.length, 1);
+});
+
+test('B8 claim on an old board cannot backfill after a later day', () => {
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  assert.equal(r.product.publishBoardDay(coded('2026-12-28', synthetic())).ok, true);
+  const backfill = r.claim(coded('2026-12-27', synthetic()));
+  assert.ok(backfill.slip === null);
+  assert.equal(backfill.reason, 'board_publication_out_of_order');
+  assert.equal(r.db.data.codedDayRegistry
+    .some((x) => x.boardDate === '2026-12-27'), false);
+  assert.equal(r.db.data.freeTrialClaims.length, 0);
 });
