@@ -353,20 +353,44 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   };
   const boardSlip = (board) => board?.freeTrialSlip
     || (board?.slips || []).find((x) => x.category === 'three_odds') || null;
+  // A bound identity is only trusted when it agrees exactly with
+  // the slip being revealed: category, board date, every stated
+  // generation, code hash recomputed from the slip code, leg count
+  // from the slip legs or their stripped count, combined odds
+  // within a named tolerance, and leg identity hash whenever the
+  // slip still carries its legs. Any disagreement is a mismatch,
+  // never identity-unbound: the claim refuses by name, reveals and
+  // journals nothing, consumes nothing, and leaves state unchanged.
+  const ODDS_TOLERANCE = 1e-9;
+  const oddsAgree = (a, b) => (a == null && b == null)
+    || (Number.isFinite(a) && Number.isFinite(b)
+      && Math.abs(a - b) <= ODDS_TOLERANCE);
   const claimIdentity = (board, slip) => {
     const bound = board?.freeTrialClaim;
     if (bound) {
+      const slipLegCount = Array.isArray(slip?.legs) ? slip.legs.length
+        : (Number.isInteger(slip?.legs) ? slip.legs : null);
+      const statedGenerations = [board?.generationId, board?.generation_id,
+        slip?.generationId, slip?.generation_id]
+        .filter((g) => g != null && g !== '');
       const ok = bound.category === 'three_odds'
+        && slip?.category === 'three_odds'
         && bound.boardDate === board.date
         && typeof bound.generationId === 'string' && bound.generationId
+        && statedGenerations.every((g) => String(g) === bound.generationId)
         && /^[0-9a-f]{64}$/.test(bound.legIdentityHash || '')
-        && /^[0-9a-f]{64}$/.test(bound.codeHash || '')
-        && Number.isInteger(bound.legCount) && bound.legCount > 0;
+        && bound.codeHash === b8Hash('code', String(slip?.code ?? ''))
+        && Number.isInteger(bound.legCount) && bound.legCount > 0
+        && bound.legCount === slipLegCount
+        && oddsAgree(bound.combinedOdds ?? null,
+          slip?.combinedOdds ?? slip?.combined_odds ?? null)
+        && (!Array.isArray(slip?.legs)
+          || legIdentityHash(slip) === bound.legIdentityHash);
       return ok ? { category: 'three_odds', boardDate: bound.boardDate,
         generationId: bound.generationId,
         legIdentityHash: bound.legIdentityHash, codeHash: bound.codeHash,
         legCount: bound.legCount,
-        combinedOdds: bound.combinedOdds ?? null } : null;
+        combinedOdds: bound.combinedOdds ?? null } : 'mismatch';
     }
     const generationId = board?.generationId || board?.generation_id
       || slip?.generationId || slip?.generation_id || null;
@@ -394,11 +418,19 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         identity: null };
     }
     const slip = boardSlip(board);
-    if (!slip || slip.category !== 'three_odds' || !slip.code) {
+    if (!slip || !slip.code) {
       return { boardDate, status: 'empty', reason: 'three_odds_empty',
         identity: null };
     }
+    if (slip.category !== 'three_odds') {
+      return { boardDate, status: 'identity_mismatch',
+        reason: 'board_identity_mismatch', identity: null };
+    }
     const identity = claimIdentity(board, slip);
+    if (identity === 'mismatch') {
+      return { boardDate, status: 'identity_mismatch',
+        reason: 'board_identity_mismatch', identity: null };
+    }
     if (!identity) {
       return { boardDate, status: 'identity_unbound',
         reason: 'board_identity_unbound', identity: null };
@@ -411,13 +443,21 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // the same date is a new row on the same coded day, not mismatch.
   const recordObservation = (data, obs) => {
     if (!obs.boardDate) return false;
+    // A mismatched board records nothing: recording it as an
+    // unavailable day could cure a coded day that was in truth
+    // missed, and the journal must never prove the wrong slip.
+    if (obs.status === 'identity_mismatch') return true;
     if (obs.status === 'coded') {
       const same = data.codedDayRegistry.find((r) => r.status === 'coded'
         && r.boardDate === obs.boardDate
         && r.generationId === obs.identity.generationId);
       if (same) {
-        return same.legIdentityHash !== obs.identity.legIdentityHash
-          || same.codeHash !== obs.identity.codeHash;
+        return same.category !== obs.identity.category
+          || same.legIdentityHash !== obs.identity.legIdentityHash
+          || same.codeHash !== obs.identity.codeHash
+          || same.legCount !== obs.identity.legCount
+          || !oddsAgree(same.combinedOdds ?? null,
+            obs.identity.combinedOdds ?? null);
       }
       data.codedDayRegistry.push({ ...obs.identity, status: 'coded',
         publishedAt: now() });
