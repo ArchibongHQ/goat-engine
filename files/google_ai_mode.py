@@ -1988,29 +1988,76 @@ def _stated_text_shape(value):
     return "other"
 
 
-_SAFE_REASON_PREFIXES = (
-    "identity_flag", "source_flag", "matches_flag", "conflict",
-    "xg_", "metric_kind", "team_", "season_", "competition_",
-    "source_", "matches_", "conflicting_", "validator_",
-    "duplicate_", "basis_", "expected_", "record_",
-    "quarantined_in_cache", "not_needed_existing", "ambiguous_",
-    "stale_", "sample_", "rate_", "total_", "provenance_",
-    "manifest_", "instruction_", "oversized_", "fetched_at_",
-    "as_of_", "kickoff_", "no_allowlisted_", "generic_",
-    "instruction_text", "parser_exception")
+# Exact reason codes the boundary and validator emit. A cached
+# reason travels verbatim only when it is one of these codes or
+# one of the closed shape families below. A prefix is not an
+# allowlist: an invented code under a known prefix is producer
+# text and is shape-named, never echoed on replay. A code this
+# set misses still quarantines; only its wording is shape-named.
+_SAFE_REASON_CODES = frozenset({
+    "record_missing", "record_not_object", "team_missing",
+    "wrong_team", "source_urls_not_list", "source_url_not_string",
+    "source_url_missing", "missing_source_url",
+    "source_url_not_https", "source_url_has_credentials",
+    "source_url_host_not_public_name",
+    "source_domain_not_allowlisted",
+    "generic_source_url_no_team_page",
+    "source_url_instruction_or_oversized",
+    "no_allowlisted_source_url", "source_identity_mismatch",
+    "basis_unavailable_named", "basis_not_measured",
+    "metric_kind_missing", "metric_kind_mismatch",
+    "xg_name_conflict", "matches_not_numeric",
+    "xg_for_not_numeric", "xg_against_not_numeric",
+    "xg_for_total_not_numeric", "xg_against_total_not_numeric",
+    "matches_out_of_bounds", "xg_for_out_of_bounds",
+    "xg_against_out_of_bounds", "xg_for_total_out_of_bounds",
+    "xg_against_total_out_of_bounds", "xg_total_out_of_bounds",
+    "xg_for_total_inconsistent", "xg_against_total_inconsistent",
+    "xg_for_missing", "xg_against_missing",
+    "expected_competition_missing", "expected_season_missing",
+    "competition_missing", "competition_mismatch",
+    "season_missing", "season_mismatch",
+    "sample_size_missing", "sample_size_below_3",
+    "sample_size_implausible", "goals_estimate_not_measured_xg",
+    "as_of_missing", "as_of_after_kickoff", "as_of_stale",
+    "contradicts_reference_xg_for",
+    "contradicts_reference_xg_against",
+    "fetched_at_invalid", "fetched_at_after_generation",
+    "fetched_at_after_kickoff", "fetched_at_before_as_of",
+    "generation_stamp_invalid", "instruction_text_in_record_field",
+    "oversized_nesting_in_record", "quarantined_in_cache",
+    "not_needed_existing", "conflicting_duplicate_payload_quarantined",
+    "conflicting_existing_cache_quarantined",
+    "conflicting_cache_quarantine_sticky",
+    "validator_quarantine_no_candidate",
+    "identity_flag:binding_mismatch",
+})
+_SAFE_REASON_SHAPE = (
+    r"(?:str_len_(?:0|1_50|51_500|501_plus)|bool|"
+    r"list_len_\d{1,3}|record_keys_\d{1,3}|number|other)")
+_SAFE_REASON_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"(?:identity_flag|source_flag|matches_flag|conflict|"
+    r"xg_conflict):present_" + _SAFE_REASON_SHAPE,
+    r"duplicate_conflict_quarantined:present_" + _SAFE_REASON_SHAPE,
+    r"quarantine_reason_present_" + _SAFE_REASON_SHAPE,
+    r"xg_name_conflict:(?:matches|xg_for|xg_against|"
+    r"xg_for_total|xg_against_total)",
+))
 
 
 def _safe_quarantine_reason(reason):
-    """Keep closed reason codes, shape-name anything else.
+    """Keep exact known reason codes, shape-name anything else.
 
     Cached quarantine reasons are producer-adjacent text. Only
-    a spaceless code under a known reason prefix travels; a
-    short lowercase phrase is still producer text and is named
-    by shape and length class so it cannot echo on replay.
+    an exact code this boundary or the validator emits, or a
+    closed shape family, travels; every other string, phrase
+    or invented code under a known prefix alike, is named by
+    shape and length class so it cannot echo on replay.
     """
     text = str(reason or "")
-    if re.fullmatch(r"[a-z][a-z0-9_:\-]{0,119}", text) and \
-            text.startswith(_SAFE_REASON_PREFIXES):
+    if text in _SAFE_REASON_CODES or any(
+            pattern.fullmatch(text)
+            for pattern in _SAFE_REASON_PATTERNS):
         return text
     return "quarantine_reason_present_%s" % _stated_text_shape(text)
 
@@ -2066,9 +2113,20 @@ def _parse_fetched_stamp(value):
         return None
     zone = match.group(6)
     if zone == "Z":
+        offset_minutes = 0
         zone = "+00:00"
-    elif ":" not in zone:
-        zone = zone[:3] + ":" + zone[3:]
+    else:
+        digits = zone[1:].replace(":", "")
+        offset_minutes = (1 if zone[0] == "+" else -1) * (
+            int(digits[:2]) * 60 + int(digits[2:]))
+        # Real retrieval zones only, minus 12:00 to plus 14:00.
+        # A fictional offset keeps instant arithmetic correct
+        # but is not a stamp any retrieval produced.
+        if int(digits[2:]) > 59 or \
+                not -720 <= offset_minutes <= 840:
+            return None
+        if ":" not in zone:
+            zone = zone[:3] + ":" + zone[3:]
     fraction = (match.group(5) or "0").ljust(6, "0")
     stamp = "%sT%s:%s:%s.%s%s" % (
         match.group(1), match.group(2), match.group(3),
@@ -2078,8 +2136,75 @@ def _parse_fetched_stamp(value):
     except ValueError:
         return None
     instant = instant.astimezone(timezone.utc)
-    return (instant.date(), instant,
-            instant.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    # Fractional seconds are part of the stated instant and
+    # survive normalization, so audit stamps differing only
+    # below one second still conflict by exact instant.
+    normalized = instant.strftime("%Y-%m-%dT%H:%M:%S")
+    if instant.microsecond:
+        normalized += ".%06d" % instant.microsecond
+    return instant.date(), instant, normalized + "Z"
+
+
+def _parse_generation_stamp(value):
+    """Parse an answered or generation stamp as an exact bound.
+
+    Returns (day, instant, normalized) like the fetched parser,
+    or None. The freshness gate allows a date alone, a naive
+    Nigerian time, WAT, UTC, GMT, Z, a numeric offset, and a
+    same-day time range such as 13:38-13:40. Each form reads
+    as the instant it names: naive and range stamps are
+    Nigerian time, a range bound is its end, and no form falls
+    back to a date prefix that would let a later same-day
+    fetch pass. A space-separated range is the cloud batch
+    form; a T-separated minus form with an end after its start
+    inside six hours is a range, otherwise a numeric offset.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    range_match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})([ T])(\d{2}):(\d{2})"
+        r"-(\d{2}):(\d{2})"
+        r"(?:\s*(WAT|UTC|GMT|Z|[+-]\d{2}:?\d{2}))?", text)
+    if range_match:
+        start = int(range_match.group(3)) * 60 + \
+            int(range_match.group(4))
+        end = int(range_match.group(5)) * 60 + \
+            int(range_match.group(6))
+        if range_match.group(2) == " " or \
+                0 < end - start <= 360:
+            zone = range_match.group(7) or "WAT"
+            end_day = range_match.group(1)
+            if end <= start:
+                # A range crossing midnight ends the next day.
+                try:
+                    end_day = (datetime.strptime(
+                        end_day, "%Y-%m-%d").date() +
+                        timedelta(days=1)).isoformat()
+                except ValueError:
+                    return None
+            return _parse_fetched_stamp(
+                "%sT%s:%s:00%s" % (
+                    end_day, range_match.group(5),
+                    range_match.group(6),
+                    {"WAT": "+01:00", "UTC": "Z", "GMT": "Z",
+                     "Z": "Z"}.get(zone, zone)))
+    fetched = _parse_fetched_stamp(text)
+    if fetched is not None:
+        return fetched
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})"
+        r"(?::(\d{2})(?:\.(\d{1,6}))?)?"
+        r"(?:\s*(WAT|UTC|GMT))?", text)
+    if not match:
+        return None
+    zone = {"WAT": "+01:00", "UTC": "Z", "GMT": "Z"}.get(
+        match.group(6) or "WAT")
+    fraction = ("." + match.group(5)) if match.group(5) else ""
+    return _parse_fetched_stamp(
+        "%sT%s:%s:%s%s%s" % (
+            match.group(1), match.group(2), match.group(3),
+            match.group(4) or "00", fraction, zone))
 
 
 def validated_xg_record(record, expected_team, kickoff=None,
@@ -2112,6 +2237,29 @@ def validated_xg_record(record, expected_team, kickoff=None,
             # never the stated text, in records or cache.
             reasons.append("%s:present_%s" % (
                 flag, _stated_text_shape(stated_flag)))
+    # A generic flag or note is a source flag on every route,
+    # envelope inner record included, judged here at the one
+    # boundary so no route can carry it unjudged. The reason
+    # names the shape only, never the stated text.
+    _holders = [rec] if envelope is rec else [rec, envelope]
+    _generic_flag = next(
+        (holder.get(name) for holder in _holders
+         for name in ("flag", "note") if holder.get(name)), None)
+    if _generic_flag and not any(
+            holder.get("source_flag") for holder in _holders):
+        reasons.append("source_flag:present_%s" %
+                       _stated_text_shape(_generic_flag))
+    # Acquisition is judged on every route, not only beside an
+    # envelope record: the one lawful value is the exact
+    # ai_mode the producer writes. Any other stated value
+    # quarantines by identity, shape-named, never echoed.
+    for holder in _holders:
+        if "acquisition" in holder and \
+                holder.get("acquisition") != "ai_mode":
+            reasons.append("identity_flag:present_%s" %
+                           _stated_text_shape(
+                               holder.get("acquisition")))
+            break
     if rec.get("status") == "quarantined" or \
             envelope.get("status") == "quarantined":
         reasons.extend(_safe_quarantine_reason(reason) for reason in
@@ -2248,55 +2396,68 @@ def validated_xg_record(record, expected_team, kickoff=None,
     _kickoff = _parse_fetched_stamp(str(kickoff)) if kickoff else None
     _kickoff_date = _kickoff[0] if _kickoff else None
     _kickoff_instant = _kickoff[1] if _kickoff else None
-    _generation = _parse_fetched_stamp(str(generation)) \
+    _generation = _parse_generation_stamp(str(generation)) \
         if generation else None
-    if generation and _generation is None:
-        # Answered ranges stamp one day with a time range;
-        # generation bound reads that day exactly.
-        _generation = _parse_fetched_stamp(str(generation)[:10])
     if generation and _generation is None:
         reasons.append("generation_stamp_invalid")
     if _generation is None and not generation:
         _now = datetime.now(timezone.utc)
         _generation = (_now.date(), _now,
                        _now.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    if _fetched_date is not None and _generation is not None and \
-            (_fetched_date > _generation[0] or
-             (_fetched_instant is not None and
-              _generation[1] is not None and
-              _fetched_instant > _generation[1])):
+
+    def _after_bound(bound):
+        # Precision-aware: two instants compare as instants, so
+        # an offset date prefix cannot refuse a fetch that
+        # precedes the bound. A date-only side compares by day,
+        # so a same-day fetch beside a date bound still passes
+        # and a later-day fetch still refuses.
+        if _fetched_date is None or bound is None:
+            return False
+        if _fetched_instant is not None and bound[1] is not None:
+            return _fetched_instant > bound[1]
+        return _fetched_date > bound[0]
+
+    if _after_bound(_generation):
         reasons.append("fetched_at_after_generation")
-    if _fetched_date is not None and _kickoff_date is not None and \
-            (_fetched_date > _kickoff_date or
-             (_fetched_instant is not None and
-              _kickoff_instant is not None and
-              _fetched_instant > _kickoff_instant)):
+    if _after_bound(_kickoff):
         reasons.append("fetched_at_after_kickoff")
     _as_of = _parse_fetched_stamp(str(candidate.get("as_of"))) \
         if candidate.get("as_of") else None
     if _fetched_date is not None and _as_of is not None and \
             _fetched_date < _as_of[0]:
         reasons.append("fetched_at_before_as_of")
-    _season_year = None
-    if expected_season:
-        _year_match = re.search(r"(19|20)\d{2}", str(expected_season))
-        if _year_match:
-            _season_year = int(_year_match.group(0))
+    # Named season window, never calendar years alone. A split
+    # season such as 2026/27 runs 1 August 2026 to 31 July
+    # 2027, the same August start the expected-scope derivation
+    # uses, so January 2026 and November 2027 infer nothing
+    # for 2026/27. A single-year season runs its calendar year.
+    _season_window = None
+    _split_season = _season_from_text(expected_season)
+    if _split_season:
+        _start_year = int(_split_season[:4])
+        _season_window = (
+            datetime(_start_year, 8, 1).date(),
+            datetime(_start_year + 1, 7, 31).date())
+    elif expected_season and re.fullmatch(
+            r"(?:19|20)\d{2}", str(expected_season).strip()):
+        _only_year = int(str(expected_season).strip())
+        _season_window = (datetime(_only_year, 1, 1).date(),
+                          datetime(_only_year, 12, 31).date())
     if not candidate.get("season") and expected_season and \
             _fetched_date is not None and \
             (_kickoff_date is None or
              _fetched_date <= _kickoff_date) and \
-            _season_year is not None and \
-            _season_year <= _fetched_date.year <= _season_year + 1 and \
+            _season_window is not None and \
+            _season_window[0] <= _fetched_date <= _season_window[1] and \
             "fetched_at_after_generation" not in reasons and \
             "fetched_at_before_as_of" not in reasons:
         # Evidence retrieved on a named day inside the expected
-        # season from a club or league page shows the current
-        # season. Season unstated in that answer means the
-        # expected current season, never a prior season: a
-        # stated prior season still mismatches below, an old
-        # fetched day infers nothing, and a dateless record
-        # still quarantines season_missing.
+        # season window from a club or league page shows the
+        # current season. Season unstated in that answer means
+        # the expected current season, never a prior or next
+        # season: a stated prior season still mismatches below,
+        # a fetched day outside the window infers nothing, and
+        # a dateless record still quarantines season_missing.
         candidate["season"] = expected_season
     if not candidate.get("season"):
         reasons.append("season_missing")
@@ -5051,13 +5212,32 @@ def apply_backfill_to_events(events, date: str, run_dir,
     # two rows for one derived entry binds it.
     _manifest_derived = {}
     _manifest_duplicate_keys = set()
+    _manifest_malformed_events = set()
+    _manifest_malformed_all = False
     for _m in (_evidence_manifest.get("entries") or []):
         if not (isinstance(_m, dict)
                 and _m.get("status") == "accepted"
                 and _m.get("derived_kind")
                 == "profile_truth_gate"):
             continue
-        _key = (_gapfill.event_identifier(_m), _m.get("field"),
+        # Manifest identity fields are strings or the row is
+        # malformed. An unhashable field, side, or hash shape
+        # from untrusted cache JSON must reject the derived
+        # side by name, never crash the duplicate key. A
+        # malformed row cannot be scoped to one field or side,
+        # so it fails closed for its event, or for every
+        # derived entry when its own event names nothing.
+        _m_event = _gapfill.event_identifier(_m)
+        if not isinstance(_m_event, str) or not all(
+                isinstance(_m.get(_identity), str)
+                for _identity in ("field", "side", "rows_hash",
+                                  "value_hash")):
+            if isinstance(_m_event, str):
+                _manifest_malformed_events.add(_m_event)
+            else:
+                _manifest_malformed_all = True
+            continue
+        _key = (_m_event, _m.get("field"),
                 _m.get("side"), _m.get("rows_hash"),
                 _m.get("value_hash"))
         if _key in _manifest_derived or \
@@ -5149,6 +5329,9 @@ def apply_backfill_to_events(events, date: str, run_dir,
         # pairs. It does not prove rows were judged.
         entry_id = _gapfill.event_identifier(entry)
         if not isinstance(entry_id, str):
+            return False
+        if _manifest_malformed_all or \
+                entry_id in _manifest_malformed_events:
             return False
         event = _rows_by_id.get(entry_id) or {}
         side = entry.get("side")
@@ -5790,11 +5973,16 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         envelope["fetched_at"])
                     _inner_stamp = _parse_fetched_stamp(
                         rec["fetched_at"])
+                    # Exact instant agreement, fractional
+                    # seconds included. A date beside an
+                    # instant is a precision conflict, never
+                    # same-day agreement.
                     if _outer_stamp is None or \
                             _inner_stamp is None or \
-                            (_outer_stamp[2] != _inner_stamp[2]
+                            ((_outer_stamp[1] is None) !=
+                             (_inner_stamp[1] is None)) or \
+                            (_outer_stamp[1] != _inner_stamp[1]
                              if _outer_stamp[1] is not None
-                             and _inner_stamp[1] is not None
                              else _outer_stamp[0]
                              != _inner_stamp[0]):
                         _audit_conflict = True
@@ -6226,6 +6414,37 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 _judgement_failures.append(bind_error)
                 binding = _binding
                 continue
+            # A stated binding is judged against the resolved
+            # fixture on every route, envelope binding with no
+            # inner binding included. Naming another event,
+            # team, or side quarantines by identity; the
+            # generated binding never silently replaces a
+            # stated one that disagrees.
+            _stated_binding = rec.get("binding")
+            if _stated_binding is not None:
+                _binding_event = (
+                    _stated_binding.get("eventId")
+                    if isinstance(_stated_binding, dict) else None)
+                if _binding_event is None and isinstance(
+                        _stated_binding, dict):
+                    _binding_event = _stated_binding.get("event_id")
+                _binding_bad = not isinstance(
+                    _stated_binding, dict) or (
+                    _binding_event is not None and
+                    str(_binding_event) !=
+                    str(event.get("eventId") or "")) or (
+                    isinstance(_stated_binding, dict) and
+                    _stated_binding.get("team") is not None and
+                    _fold_team(str(_stated_binding["team"])) !=
+                    _fold_team(str(event.get(side) or ""))) or (
+                    isinstance(_stated_binding, dict) and
+                    _stated_binding.get("side") is not None and
+                    _stated_binding["side"] != side)
+                if _binding_bad:
+                    _judgement_failures.append(
+                        "identity_flag:binding_mismatch")
+                    binding = _binding
+                    continue
             exp_comp, exp_season = _expected_xg_scope(
                 event, side, date, rec.get("competition"))
             clean = {k: v for k, v in rec.items()
@@ -6255,6 +6474,33 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         if reason not in ("xg_for_missing",
                                           "xg_against_missing")]
                 if not _why:
+                    # Exempt only from its missing side. Stated
+                    # sample and as-of agree with the complete
+                    # payload core under the same rule a total
+                    # partial meets as a complete candidate, so
+                    # shape never changes the agreement rule.
+                    # An unstated as-of stays exempt: validation
+                    # already bounded the fetched stamp it
+                    # would read as the data date.
+                    _core = (_judged_payloads[0][0]
+                             if _judged_payloads else None)
+                    _partial_sample = mapped_by_id[
+                        id(rec)][0]["matches"]
+                    _partial_as_of = (rec.get("as_of") or
+                                      rec.get("data_as_of"))
+                    if _core is not None and (
+                            (_partial_sample is not None and
+                             _safe_finite_float(
+                                 _partial_sample, 100000.0) !=
+                             _safe_finite_float(
+                                 _core.get("n"), 100000.0)) or
+                            (_partial_as_of is not None and
+                             str(_partial_as_of)[:10] !=
+                             str(_core.get("as_of") or "")[:10])):
+                        _judgement_failures.append(
+                            "conflicting_duplicate_payload_"
+                            "quarantined")
+                        binding = _binding
                     continue
             _judgement_failures.extend(_why)
             binding = _binding
