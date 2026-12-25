@@ -1,0 +1,153 @@
+"""Directive registry and brief lint tests, solution S1.
+
+Replay cases are real summary-only lane briefs dispatched 25 Dec 2026.
+Each one summarised a directive instead of quoting it. The lint must
+refuse every one. A compliant brief quoting the registry must pass.
+That pair is the failing-before and passing-after proof for S1.
+"""
+import importlib.util
+import json
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+REGISTRY_PATH = ROOT / "docs" / "directive-registry.json"
+REGISTRY_MD = ROOT / "docs" / "DIRECTIVE-REGISTRY.md"
+TEMPLATE = ROOT / "docs" / "LANE-BRIEF-TEMPLATE.md"
+
+_spec = importlib.util.spec_from_file_location(
+    "brief_lint", ROOT / "scripts" / "brief_lint.py")
+brief_lint = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(brief_lint)
+
+REGISTRY = json.loads(REGISTRY_PATH.read_text())
+ROWS = {row["id"]: row for row in REGISTRY["rows"]}
+
+# Replay: summary-only briefs from 25 Dec 2026, before S1 existed.
+REPLAY_SUMMARY_ONLY_BRIEFS = {
+    "lane212 three odds brief": (
+        "Issue lane 1 of 8, owner name Lane 212 Three Odds. Your issue P0: "
+        "3 odds plus Enhanced empty, signup Free Trial depends on 3 odds. "
+        "No padding invented rule odds gate. Plain full sentences."
+    ),
+    "lane215 expected goals brief": (
+        "Issue lane 5 of 8, owner name Lane 215 Expected Goals Consumption. "
+        "Directive: Google AI Mode fills named structured gaps only, no "
+        "google_ai downstream tag, uncapped acquisition, exact identity only."
+    ),
+    "lane232 own brief": (
+        "Lane 232 Solution S1 Directive Registry, Peter directive 14:42 WAT "
+        "exact Proffer Solutions and Fix all these 6 issues and other issues "
+        "permanently. Build registry from lane227 matrix rows."
+    ),
+}
+
+
+def compliant_brief(*ids):
+    lines = [f"Registry rows: {', '.join(ids)}"]
+    for rid in ids:
+        row = ROWS[rid]
+        if row["verbatim_status"] == "exact":
+            lines.append(f'> [{rid} exact] "{row["exact_peter_words"]}"')
+        else:
+            lines.append(f"> [{rid} verbatim unknown] {brief_lint.UNKNOWN_DECLARATION}")
+        lines.append(f"Artefact field ({rid}): {row['artefact_field']}")
+    lines.append("Summary (non-authoritative): lane purpose and proof owed.")
+    return "\n".join(lines) + "\n"
+
+
+class RegistryShapeTest(unittest.TestCase):
+    def test_registry_passes_own_check(self):
+        self.assertEqual(brief_lint.check_registry(REGISTRY), [])
+
+    def test_twenty_matrix_rows_plus_halt_assign_solutions(self):
+        self.assertEqual(len(REGISTRY["rows"]), 23)
+        for rid in ("D01", "D20", "D21", "D22", "D23"):
+            self.assertIn(rid, ROWS)
+
+    def test_unknown_verbatim_never_carries_wording(self):
+        for row in REGISTRY["rows"]:
+            if row["verbatim_status"] == "unknown":
+                self.assertIsNone(row["exact_peter_words"], row["id"])
+
+    def test_exact_rows_quote_recorded_words(self):
+        self.assertEqual(
+            ROWS["D12"]["exact_peter_words"], "STOP USING SHORT HAND ANYWHERE.")
+        self.assertIn("especially Arbiter", ROWS["D21"]["exact_peter_words"])
+        self.assertEqual(
+            ROWS["D23"]["exact_peter_words"],
+            "Proffer Solutions and Fix all these 6 issues and other issues permanently.")
+
+    def test_rendered_markdown_matches_json(self):
+        self.assertEqual(REGISTRY_MD.read_text(), brief_lint.render_md(REGISTRY))
+
+    def test_template_example_brief_passes_lint(self):
+        text = TEMPLATE.read_text()
+        start = text.index("Registry rows:")
+        end = text.index("## Rules the template carries")
+        example = text[start:end]
+        # The example wraps its summary over lines, keep the labelled line.
+        self.assertEqual(brief_lint.lint_brief(example, REGISTRY), [])
+
+
+class BriefLintReplayTest(unittest.TestCase):
+    def test_summary_only_briefs_from_today_all_fail(self):
+        for name, brief in REPLAY_SUMMARY_ONLY_BRIEFS.items():
+            with self.subTest(name=name):
+                failures = brief_lint.lint_brief(brief, REGISTRY)
+                self.assertTrue(failures)
+                self.assertIn("cites no registry rows", failures[0])
+
+    def test_compliant_brief_passes(self):
+        self.assertEqual(
+            brief_lint.lint_brief(compliant_brief("D04", "D01", "D21"), REGISTRY), [])
+
+    def test_paraphrased_quote_fails(self):
+        brief = compliant_brief("D04").replace(
+            "it is extremely important that we fix 3 odds",
+            "fixing 3 odds matters a lot")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("character for character" in f for f in failures))
+
+    def test_fabricated_quote_for_unknown_row_fails(self):
+        brief = compliant_brief("D01").replace(
+            f"> [D01 verbatim unknown] {brief_lint.UNKNOWN_DECLARATION}",
+            '> [D01 exact] "always invoke Oracle exactly as imported"')
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("must not present any wording" in f for f in failures))
+
+    def test_missing_artefact_field_fails(self):
+        brief = compliant_brief("D04").replace(
+            f"Artefact field (D04): {ROWS['D04']['artefact_field']}\n", "")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("reflected" in f for f in failures))
+
+    def test_unlabelled_summary_fails(self):
+        brief = compliant_brief("D04").replace(
+            "Summary (non-authoritative):", "Summary:")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("non-authoritative" in f for f in failures))
+
+    def test_unknown_registry_row_fails(self):
+        brief = compliant_brief("D04").replace("Registry rows: D04", "Registry rows: D99")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("not in the registry" in f for f in failures))
+
+    def test_superseded_row_without_superseding_row_fails(self):
+        registry = json.loads(json.dumps(REGISTRY))
+        for row in registry["rows"]:
+            if row["id"] == "D04":
+                row["superseded_by"] = "D21"
+        failures = brief_lint.lint_brief(compliant_brief("D04"), registry)
+        self.assertTrue(any("superseded by D21" in f for f in failures))
+        both = compliant_brief("D04", "D21")
+        self.assertEqual(brief_lint.lint_brief(both, registry), [])
+
+    def test_banned_dash_outside_quote_fails(self):
+        brief = compliant_brief("D04") + "Ship it \u2014 quickly.\n"
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("banned dash" in f for f in failures))
+
+
+if __name__ == "__main__":
+    unittest.main()

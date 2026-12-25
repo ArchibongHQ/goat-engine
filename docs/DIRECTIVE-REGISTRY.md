@@ -1,0 +1,461 @@
+# Directive Registry
+
+Exact Peter words in this registry govern. Every summary below is
+labelled non-authoritative and never substitutes for the quote.
+Where verbatim is unknown, no wording may be presented as Peter
+words. A lane brief must cite registry row identifiers, quote each
+cited row exactly or declare verbatim unknown, and name the
+artefact field where the directive will be reflected. The brief
+lint in scripts/brief_lint.py enforces this before dispatch.
+
+This file is rendered from docs/directive-registry.json by
+scripts/brief_lint.py --render-md. Edit the json, then re-render.
+The test suite fails when the two drift apart.
+
+## D01
+
+Summary (non-authoritative): Oracle code imported verbatim and invoked direct, plumbing only around inputs, caches and outputs
+
+> [D01 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim in records read. Standing rule recorded in memory and lane 210 programme. Do not reconstruct wording.
+
+Date: Recorded standing rule, reaffirmed 24 Dec 2026. Source: lane210-oracle-import-programme.md and memory summary.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Oracle code imported verbatim and invoked direct, plumbing only around inputs, caches and outputs
+
+Artefact field (D01): slips.json native_invocation_stamp
+
+Status: violated. Owner: Lane 212 with lane 213.
+
+Superseded by: none. Supersedes: none.
+
+## D02
+
+Summary (non-authoritative): Oracle native slip categories adopted and populated the Oracle way
+
+> [D02 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Peter question 25 Dec 2026 14:35 Nigerian time: Did goat adopt Oracle slip category and populates it the way oracle populates it? Answer recorded no.
+
+Date: Authorised 24 Dec 2026 in substance. Catalogue decision Oracle native primary and GOAT 21 secondary recorded under delegation.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Oracle native slip categories adopted and populated the Oracle way
+
+Artefact field (D02): slips.json categories[].name and population rule
+
+Status: violated. Owner: Lane 212.
+
+Superseded by: none. Supersedes: none.
+
+## D03
+
+Summary (non-authoritative): Lottery is Stats Best 40, one leg per selected fixture up to 40, short pool ships short, every fixture not carried named
+
+> [D03 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Stats Best 1.19 substitute line ruling recorded 24 Dec 2026 20:22 Nigerian time in substance.
+
+Date: 24 Dec 2026 authorisation and standing slip rule in records.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Lottery is Stats Best 40, one leg per selected fixture up to 40, short pool ships short, every fixture not carried named
+
+Artefact field (D03): slips.json lottery_ticket legs and fixture coverage
+
+Status: violated. Owner: Lane 212 with lane 213.
+
+Superseded by: none. Supersedes: none.
+
+## D04
+
+Summary (non-authoritative): Daily 3 odds banker and Free Trial code, one code one time, only 3 odds code, no substitute
+
+> [D04 exact] "it is extremely important that we fix 3 odds because new user signs up depends on it"
+
+Date: Peter, 25 Dec 2026 14:13 Nigerian time, exact emphasis recorded. Free Trial rule recorded 20 Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Daily 3 odds banker and Free Trial code, one code one time, only 3 odds code, no substitute
+
+Artefact field (D04): slips.json three_odds legs and code, Free Trial reveal record
+
+Status: unproven. Owner: Lane 212.
+
+Superseded by: none. Supersedes: none.
+
+## D05
+
+Summary (non-authoritative): Arbiter fact-checks GOAT and Oracle, chooses one pick at that engine odds, never invents, swaps, meddles or rejects both, signed final is final downstream
+
+> [D05 exact] "No board should be sent or generated without all these issues being fixed and reflected on that board. Don't book or send anything with these being present. This are very important parts of GOAT, especially Arbiter."
+
+Date: Standing rule, halt exact words 25 Dec 2026 14:29 Nigerian time.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Arbiter fact-checks GOAT and Oracle, chooses one pick at that engine odds, never invents, swaps, meddles or rejects both, signed final is final downstream
+
+Artefact field (D05): arbiter_record.json choices, signed selections and exclusions
+
+Status: violated. Owner: Lane 213, review lane 223.
+
+Superseded by: none. Supersedes: none.
+
+## D06
+
+Summary (non-authoritative): Judge invoked on disagreement, close margin, No bet against pick, conflicting evidence and audit sample, fallback named degraded only
+
+> [D06 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing judge rule recorded in memory. Kimi judge seat and triggers recorded in substance.
+
+Date: Standing rule recorded Dec 2026. Token Pass Plus buy gate recorded 21 Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Judge invoked on disagreement, close margin, No bet against pick, conflicting evidence and audit sample, fallback named degraded only
+
+Artefact field (D06): arbiter_record.json judge_routed, model_fact_checks_ran, deterministic_fallbacks
+
+Status: violated. Owner: Lane 214.
+
+Superseded by: none. Supersedes: none.
+
+## D07
+
+Summary (non-authoritative): Google AI Mode fills named structured gaps only, expected goals both teams all fixtures, no low confidence tag, provenance audit only, uncapped, consumption proven
+
+> [D07 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim in records read. Directive recorded in substance 24 Dec 2026 and lane 215 record.
+
+Date: 24 Dec 2026 directive in substance. Lane 215 root cause record 25 Dec 2026.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Google AI Mode fills named structured gaps only, expected goals both teams all fixtures, no low confidence tag, provenance audit only, uncapped, consumption proven
+
+Artefact field (D07): release_gate.json diagnostics expected_goals accepted, joined, consumed
+
+Status: violated. Owner: Lane 215, review lane 224.
+
+Superseded by: none. Supersedes: none.
+
+## D08
+
+Summary (non-authoritative): Never Under, never both teams to score No, pivot to dominant team market and record pivot origin, one narrow Both Halves Under 1.5 No exception
+
+> [D08 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing rule and narrow exception recorded 24 Dec 2026 in substance.
+
+Date: Standing rule. Exception ruling 24 Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Never Under, never both teams to score No, pivot to dominant team market and record pivot origin, one narrow Both Halves Under 1.5 No exception
+
+Artefact field (D08): verdicts pivot_origin and slip leg market names
+
+Status: unproven. Owner: Lane 213 with lane 212.
+
+Superseded by: none. Supersedes: none.
+
+## D09
+
+Summary (non-authoritative): No invented caps, demotions, watchlist moves, league fences or label fences, priority lists bind only named stage
+
+> [D09 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Peter corrections recorded 24 Dec 2026 in substance: no maximum two legs per league, no league demotion without research and approval, no standing captcha stop rule.
+
+Date: Corrections recorded 24 Dec 2026. League priority lists named by Peter in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): No invented caps, demotions, watchlist moves, league fences or label fences, priority lists bind only named stage
+
+Artefact field (D09): slips.json exclusion reasons per rejected candidate
+
+Status: violated. Owner: Lane 212 and lane 213.
+
+Superseded by: none. Supersedes: none.
+
+## D10
+
+Summary (non-authoritative): Every selected fixture reaches slips, named exceptions only for kickoff passed, market gone or No bet
+
+> [D10 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Peter directive recorded 23 Dec 2026 in substance.
+
+Date: 23 Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Every selected fixture reaches slips, named exceptions only for kickoff passed, market gone or No bet
+
+Artefact field (D10): fixture coverage selected, covered, uncovered with reasons
+
+Status: violated. Owner: Lane 213.
+
+Superseded by: none. Supersedes: none.
+
+## D11
+
+Summary (non-authoritative): Odds drift never drops, swaps, refills or withholds an open exact selected leg, book current price and record built and booked odds
+
+> [D11 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Peter preference recorded 24 Dec 2026 in substance.
+
+Date: 24 Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Odds drift never drops, swaps, refills or withholds an open exact selected leg, book current price and record built and booked odds
+
+Artefact field (D11): booking journal built odds, booked odds and drift per leg
+
+Status: unproven. Owner: Lane 207 suite and booking held, slot B lane 69 owner to name.
+
+Superseded by: none. Supersedes: none.
+
+## D12
+
+Summary (non-authoritative): Plain language full sentences, no shorthand anywhere, banned dash zero, numbers and labels explained first
+
+> [D12 exact] "STOP USING SHORT HAND ANYWHERE."
+
+Date: Peter exact words recorded 20 Dec 2026. Writing guide recorded 9 Dec 2026. Em dash ban standing.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Plain language full sentences, no shorthand anywhere, banned dash zero, numbers and labels explained first
+
+Artefact field (D12): reader report text and writing scan result
+
+Status: violated. Owner: Slot E reader owner to name, lane 210 wave four.
+
+Superseded by: none. Supersedes: none.
+
+## D13
+
+Summary (non-authoritative): Repository is source of truth, branch test pull request merge main then deploy merged code live, drift is defect
+
+> [D13 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing instruction recorded 17 Dec 2026 in AGENTS.md summary.
+
+Date: 17 Dec 2026 standing instruction.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Repository is source of truth, branch test pull request merge main then deploy merged code live, drift is defect
+
+Artefact field (D13): git origin main head equality and live sync hash proof
+
+Status: violated. Owner: Lane 216 packet, lane 207 suite.
+
+Superseded by: none. Supersedes: none.
+
+## D14
+
+Summary (non-authoritative): Nothing approved stays shadow, shadow only with named promotion test and date
+
+> [D14 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing rule recorded in memory: nothing built stays shadow except named promotion gated shadow.
+
+Date: Standing rule Dec 2026 in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Nothing approved stays shadow, shadow only with named promotion test and date
+
+Artefact field (D14): shadow register owner, promotion test and date per shadow item
+
+Status: violated. Owner: Coordinator naming sitting, slot H promotions.
+
+Superseded by: none. Supersedes: none.
+
+## D15
+
+Summary (non-authoritative): Universe refresh against fresh SportyBet Nigeria read, other sources enrich never add fixtures
+
+> [D15 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Requirement derived from Peter board directive and recorded after 25 Dec 2026 miss. Mark as recorded requirement, not exact Peter words.
+
+Date: 25 Dec 2026 finding. GOAT froze universe about 01:08 Nigerian time, Oracle scraped 06:19.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Universe refresh against fresh SportyBet Nigeria read, other sources enrich never add fixtures
+
+Artefact field (D15): fixtures.json universe refresh diff against fresh read
+
+Status: violated. Owner: Lane 207, slot A acquisition owner to name.
+
+Superseded by: none. Supersedes: none.
+
+## D16
+
+Summary (non-authoritative): Exact identity joins only, ambiguous refuses, senior data never joins junior, wrong country counts missing
+
+> [D16 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing identity rule recorded in memory in substance.
+
+Date: Standing rule Dec 2026.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Exact identity joins only, ambiguous refuses, senior data never joins junior, wrong country counts missing
+
+Artefact field (D16): enrichment join identity proof per joined record
+
+Status: violated. Owner: Register and data owner to name, lane 215 for Google identity.
+
+Superseded by: none. Supersedes: none.
+
+## D17
+
+Summary (non-authoritative): Simulated Reality fixtures hard excluded at acquisition, analysis, Arbiter, slips and booking
+
+> [D17 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing ban recorded in memory. Checklist item rule text: Plan section 3, permanent guard (Peter, 1 Dec 2026).
+
+Date: 1 Dec 2026 guard recorded in checklist artefact.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Simulated Reality fixtures hard excluded at acquisition, analysis, Arbiter, slips and booking
+
+Artefact field (D17): checklist_prebooking.json acq-srl item
+
+Status: proven. Owner: Lane 207.
+
+Superseded by: none. Supersedes: none.
+
+## D18
+
+Summary (non-authoritative): Delivery once each main chat Telegram WhatsApp with receipts read back, Feeling Lucky last WhatsApp only and contained, withheld once no fallback
+
+> [D18 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing delivery rule recorded in memory in substance.
+
+Date: Standing rule Dec 2026.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Delivery once each main chat Telegram WhatsApp with receipts read back, Feeling Lucky last WhatsApp only and contained, withheld once no fallback
+
+Artefact field (D18): delivery ledger receipts once each and Feeling Lucky record
+
+Status: unproven. Owner: Lane 207 booking held, slot D delivery owner to name.
+
+Superseded by: none. Supersedes: none.
+
+## D19
+
+Summary (non-authoritative): Suite gate booking, exact head green before journal, codes or delivery claim, no weakening tests or gates
+
+> [D19 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Standing proof rule recorded. Peter halt 25 Dec 2026 14:29 Nigerian time exact words in D05 row.
+
+Date: Standing rule, halt 25 Dec 2026.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Suite gate booking, exact head green before journal, codes or delivery claim, no weakening tests or gates
+
+Artefact field (D19): suite_result.json repo_head and status
+
+Status: proven. Owner: Lane 207.
+
+Superseded by: none. Supersedes: none.
+
+## D20
+
+Summary (non-authoritative): Data consumption census per field, joined is not consumed, unavailable named, nothing acquired sits silently unused
+
+> [D20 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+
+Recorded substance, not Peter words: Unknown verbatim. Peter directive 25 Dec 2026 13:13 Nigerian time recorded in substance: rerun analysis and regenerate new board with all new data consumed and used.
+
+Date: 25 Dec 2026 13:13 Nigerian time in substance.
+
+Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
+
+Scope (non-authoritative summary): Data consumption census per field, joined is not consumed, unavailable named, nothing acquired sits silently unused
+
+Artefact field (D20): consumption census consumed count per field
+
+Status: violated. Owner: Lane 215 and lane 207, endpoint slot A owner to name.
+
+Superseded by: none. Supersedes: none.
+
+## D21
+
+Summary (non-authoritative): Halt: no board sent, generated as shippable or booked until all eight issues are fixed and reflected on that board, then Peter lift required.
+
+> [D21 exact] "No board should be sent or generated without all these issues being fixed and reflected on that board. Don't book or send anything with these being present. This are very important parts of GOAT, especially Arbiter."
+
+Date: 2026-12-25 14:29 Nigerian time
+
+Source: Peter message in main chat, recorded in lane 221 log correction.
+
+Scope (non-authoritative summary): All board booking, sending and shippable generation until all eight issues close with proof and Peter lifts the halt.
+
+Artefact field (D21): codes count, booking journal and delivery receipts, all zero or absent while halt stands
+
+Status: violated rows open, halt in force. Owner: Coordinator, all eight issue lanes.
+
+Superseded by: none. Supersedes: none.
+
+## D22
+
+Summary (non-authoritative): Assign one agent to each of the eight issues, do not stop until fixed, implemented and closed out.
+
+> [D22 exact] "A sign an agent to each of these 8 issues, they don't stop until all issue has been fixed, solutions implemented and issue closed out."
+
+Date: 2026-12-25 14:30 Nigerian time
+
+Source: Peter message in main chat, recorded in lane 221 log correction.
+
+Scope (non-authoritative summary): Eight issue lanes in parallel, finished agents replaced, closeout means fixed at cause, implemented, merged and live where applicable, reflected, regression and replay proof, recorded.
+
+Artefact field (D22): eight issue state table owner, purpose, status, blocker and proof owed per lane
+
+Status: in progress. Owner: Coordinator.
+
+Superseded by: none. Supersedes: none.
+
+## D23
+
+Summary (non-authoritative): Proffer solutions and fix the six named causes and other issues permanently, each permanent fix proven by replay catching the old violation.
+
+> [D23 exact] "Proffer Solutions and Fix all these 6 issues and other issues permanently."
+
+Date: 2026-12-25 14:42 Nigerian time
+
+Source: Peter message in main chat, relayed in coordinator brief for lane 232.
+
+Scope (non-authoritative summary): Solutions S1 to S6: directive registry, consumption proof, outcome acceptance gate, single accountable coordinator with invented rule detector, context rehydration, reporting discipline.
+
+Artefact field (D23): S1 to S6 replay records showing the old violation failing the new check
+
+Status: in progress, S1 is lane 232. Owner: Lanes 231 to 237 by solution, coordinator owns fidelity whole.
+
+Superseded by: none. Supersedes: none.
