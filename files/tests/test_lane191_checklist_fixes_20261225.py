@@ -379,9 +379,63 @@ class DegradedDisclosureTests(unittest.TestCase):
         self.assertIn("data gap, never coverage", reason)
         self.assertIn("Pi-ratings covered 0 of 59", reason)
         self.assertIn("named ineligible", reason)
+        # Recovery shape: football-data covered 0 of 59 with
+        # all 59 named ineligible, and Google consumed 0
+        # with all 118 teams still missing.
+        self.assertIn(
+            "Football-data covered 0 of 59 fixtures with 59 "
+            "named ineligible", reason)
+        self.assertEqual(
+            disclosure["football_data_named_ineligible"], 59)
+        self.assertEqual(
+            disclosure["expected_goals_missing_teams"], 118)
         self.assertEqual(
             disclosure["covered_nonblocking_fails"],
             ["acq-enrich", "acq-fd-proof"])
+
+    def test_false_degraded_counts_fail_closed(self):
+        # Football-data covered 58 of 59 with only 1 named
+        # ineligible must not ship a reason claiming it
+        # covered 0.
+        items = _items()
+        report = items["acq-enrich"]["producer_health"]
+        for source in report["sources"]:
+            if source["name"] == "Football data":
+                source["fixtures_covered"] = 58
+        report["consumption_proof"][
+            "football_data_ineligible_named"] = 1
+        self.assertIsNone(
+            run_checklist.degraded_data_disclosure(
+                items, _verdicts(), fd_proof=_fd_proof(),
+                aimode_census=_aimode_census()))
+        # A Google denominator of 20 teams on a 59 fixture
+        # board understates the 118 team gap.
+        census = _aimode_census()
+        census["fields"][0].update({
+            "denominator": 20, "denominator_type": "teams",
+            "gap_before": 20, "still_missing": 20})
+        self.assertIsNone(
+            run_checklist.degraded_data_disclosure(
+                _items(), _verdicts(), fd_proof=_fd_proof(),
+                aimode_census=census))
+        # A Google denominator counted in fixtures, 59 of
+        # them, is not the whole board team count either.
+        census = _aimode_census()
+        census["fields"][0].update({
+            "denominator": 59, "denominator_type": "fixtures",
+            "gap_before": 59, "still_missing": 59})
+        self.assertIsNone(
+            run_checklist.degraded_data_disclosure(
+                _items(), _verdicts(), fd_proof=_fd_proof(),
+                aimode_census=census))
+        # The same whole board count named as sides, 118
+        # of them with none consumed, still passes.
+        census = _aimode_census()
+        census["fields"][0]["denominator_type"] = "sides"
+        self.assertIsNotNone(
+            run_checklist.degraded_data_disclosure(
+                _items(), _verdicts(), fd_proof=_fd_proof(),
+                aimode_census=census))
 
     def test_undisclosed_or_consumed_missing_data_fails_closed(self):
         cases = []

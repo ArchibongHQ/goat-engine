@@ -1014,7 +1014,7 @@ def degraded_data_disclosure(items, verdicts, fd_proof=None,
                for source in report.get("sources") or []
                if isinstance(source, dict)}
     xg = sources.get("Real expected goals") or {}
-    football = sources.get("Football data") or {}
+    football = sources.get("Football data")
     total = report.get("fixtures_total")
     if not isinstance(total, int) or total <= 0:
         return None
@@ -1026,7 +1026,18 @@ def degraded_data_disclosure(items, verdicts, fd_proof=None,
             or (xg.get("unavailable_named") or 0) < total \
             or not str(xg.get("unavailable_reason") or "").strip():
         return None
-    if football.get("status") == "dead":
+    # The printed reason claims football-data covered 0 of
+    # the board total, so the Football data row itself must
+    # prove that exact count, with no eligible fixture and
+    # every fixture named unavailable. A missing row, any
+    # covered fixture, or a partial named count fails closed
+    # and only an explicit operator reason can ship it.
+    if not isinstance(football, dict) \
+            or football.get("status") == "dead" \
+            or football.get("fixtures_covered") != 0 \
+            or football.get("fixtures_total") != total \
+            or football.get("eligible_total") != 0 \
+            or football.get("unavailable_named") != total:
         return None
     proof = report.get("consumption_proof") or {}
     if proof.get("missing_verdict_rows") \
@@ -1063,9 +1074,18 @@ def degraded_data_disclosure(items, verdicts, fd_proof=None,
                 "field") == "expected_goals":
             google = field
             break
+    # The printed reason states the missing count as teams
+    # for the whole board, so the census denominator must
+    # be counted in teams or sides and must equal twice
+    # the board fixture total, with every one still
+    # missing and none consumed. A smaller denominator or
+    # one counted in fixtures understates the gap and
+    # fails closed.
     if google is None or google.get("consumed") != 0 \
             or google.get("defect_missing") \
-            or not google.get("denominator") \
+            or str(google.get("denominator_type") or ""
+                   ).strip().lower() not in ("teams", "sides") \
+            or google.get("denominator") != 2 * total \
             or google.get("still_missing") != google.get(
                 "denominator"):
         return None
@@ -1112,7 +1132,7 @@ def degraded_data_disclosure(items, verdicts, fd_proof=None,
                     and replayed < 10000):
                 return None
     ineligible = proof.get("football_data_ineligible_named")
-    if not isinstance(ineligible, int) or ineligible <= 0:
+    if not isinstance(ineligible, int) or ineligible != total:
         return None
     reason = (
         "Degraded data disclosed from the governing census. "
