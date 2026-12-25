@@ -894,8 +894,19 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     let provenLegHash = recomputed;
     if (identity.legTuples != null) {
       const fromTuples = tupleLegHash(identity.legTuples);
+      // Lane855: tuple proof is for a stripped slip, legs reduced
+      // to a count. When legs are present on the loaded board they
+      // are evidence the app holds: tuples must agree with the
+      // recomputed leg hash, and malformed present legs that
+      // cannot recompute refuse mismatch instead of letting
+      // arbitrary tuples mint proven identity over contradictory
+      // board content. Impact was bounded by the secret and the
+      // code hash, a wrong proven leg hash denying the later
+      // reveal, never revealing a wrong code.
       if (!fromTuples || identity.legTuples.length !== identity.legCount
-        || identity.legIdentityHash !== fromTuples) {
+        || identity.legIdentityHash !== fromTuples
+        || (Array.isArray(slip.legs)
+          && (!recomputed || fromTuples !== recomputed))) {
         return mismatch();
       }
       provenLegHash = fromTuples;

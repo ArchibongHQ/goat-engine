@@ -49,7 +49,12 @@ export function buildBoardIdentity(board) {
   const generationId = board.generationId || board.generation_id
     || slip?.generationId || slip?.generation_id
     || board.freeTrialClaim?.generationId || null;
-  const base = { boardDate: board.date, generationId,
+  // Lane855: generation stringifies once here, so an unavailable
+  // day with numeric generation builds the same string form the
+  // product accepts on the coded path instead of refusing its own
+  // producer as malformed.
+  const base = { boardDate: board.date,
+    generationId: generationId == null ? null : String(generationId),
     category: 'three_odds', codeHash: null, legIdentityHash: null,
     legIdentityHashLimit: null, legCount: null, combinedOdds: null };
   if (board.status === 'withheld') {
@@ -70,7 +75,6 @@ export function buildBoardIdentity(board) {
     ? hash('legs', JSON.stringify(tuples))
     : (board.freeTrialClaim?.legIdentityHash || null);
   return { ...base, status: 'coded',
-    generationId: String(generationId),
     codeHash: hash('code', String(slip.code)),
     legIdentityHash,
     legIdentityHashLimit: tuples ? null
@@ -112,10 +116,23 @@ export async function publishBoardIdentity({ identity, url, secret,
           'x-board-identity-secret': secret },
         body: JSON.stringify(identity) });
       const body = await res.json().catch(() => null);
-      last = { ...(body && typeof body === 'object' ? body : {}),
-        ok: Boolean(body?.ok), status: res.status, attempts: attempt,
-        reason: body?.reason || body?.error
-          || (body?.ok ? null : 'board_identity_refused') };
+      // Lane855: whitelist the publish outcome fields. Spreading
+      // the whole server body let a code or extra field ride into
+      // the result the command line prints; the own server never
+      // sends one, and the client claim is outcome only. Attempts
+      // and http status are set by this client, never the body.
+      const named = (v) => (typeof v === 'string'
+        && /^[a-z][a-z0-9_]*$/.test(v) ? v : null);
+      last = { ok: Boolean(body?.ok),
+        recorded: body?.recorded === true,
+        status: named(body?.status),
+        reason: named(body?.reason) || named(body?.error)
+          || (body?.ok ? null : 'board_identity_refused'),
+        boardDate: typeof body?.boardDate === 'string'
+          && /^\d{4}-\d{2}-\d{2}$/.test(body.boardDate)
+          ? body.boardDate : null,
+        mismatch: body?.mismatch === true,
+        httpStatus: res.status, attempts: attempt };
       if (res.status < 500) return last;
     } catch {
       last = { ok: false, reason: 'board_identity_unreachable',
