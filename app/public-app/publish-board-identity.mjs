@@ -180,10 +180,27 @@ export async function publishBoardIdentity({ identity, url, secret,
       // recorded, is not ok, so the command line exit and the
       // generation step cannot believe a refused day recorded.
       // Status, reason, and boardDate carry closed values only.
+      // Lane892: ok also binds to the outcome it prints. Status
+      // must equal the identity status sent, boardDate must equal
+      // the identity boardDate sent, and mismatch must not be true:
+      // a 200 body printing identity_mismatch, a malformed status,
+      // another day, or no day is a refused day by its own printed
+      // fields, however coherent its ok and recorded pair reads.
+      // Every own-server ok shape satisfies this, because the route
+      // answers 200 only when published.ok and publishObservation
+      // ok true only on record or exact republication with the
+      // observation status and board date and mismatch false.
+      // Reason needs no separate binding once status agrees,
+      // because unavailable statuses legitimately carry their named
+      // reason beside ok true. Recorded prints true only on a
+      // bound ok record outcome, never beside a refused ok.
       const ok = res.status === 200 && body?.ok === true
-        && typeof body?.recorded === 'boolean';
+        && typeof body?.recorded === 'boolean'
+        && body?.mismatch !== true
+        && body?.status === identity.status
+        && body?.boardDate === identity.boardDate;
       last = { ok,
-        recorded: body?.recorded === true,
+        recorded: ok && body?.recorded === true,
         status: closedStatus(body?.status),
         reason: closedReason(body?.reason)
           || closedReason(body?.error)
