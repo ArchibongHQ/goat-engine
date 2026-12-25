@@ -1052,8 +1052,11 @@ def aggregate_bands(runs_root, days):
 
 
 def aggregate_families(runs_root, days):
-    """Accumulated per-family hit rate + ROI, with mean claimed confidence
-    computed from the picks themselves (so a family's over-claim shows up)."""
+    """Accumulated per-family hit rate + ROI, with mean board confidence
+    computed from the picks themselves. Historical pick confidence was
+    not validated as the signed claimed probability, so the mean is a
+    diagnostic only and feeds no headline, tracker, Brier, or learning
+    field."""
     agg = {}
     missing = []
     for day in days:
@@ -1096,12 +1099,16 @@ def aggregate_families(runs_root, days):
             continue  # a family with no settled leg has nothing to say yet
         decisive = a["n_win"] + a["n_loss"]
         hit = (a["n_win"] / decisive) if decisive else None
-        claimed = (a["claimed_w"] / a["n_graded"]) / 100 if a["n_graded"] and a["claimed_w"] else None
-        gap = (hit - claimed) if (hit is not None and claimed is not None) else None
+        mean_board = (a["claimed_w"] / a["n_graded"]) / 100 if a["n_graded"] and a["claimed_w"] else None
+        gap = (hit - mean_board) if (hit is not None and mean_board is not None) else None
         out.append({"family": fam, "n": a["n"], "n_graded": a["n_graded"],
                     "n_win": a["n_win"], "n_loss": a["n_loss"],
                     "n_push": a["n_push"], "hit_rate": hit,
-                    "claimed": claimed, "gap": gap,
+                    "mean_board_confidence_fraction": mean_board,
+                    "mean_board_confidence_label":
+                        "mean board confidence diagnostic only, not "
+                        "signed claimed probability",
+                    "gap": gap,
                     "profit_units": a["profit"],
                     "roi": (a["profit"] / a["n_graded"]) if a["n_graded"] else None})
     return out, missing
@@ -1176,20 +1183,22 @@ delivered boards; positive beats the de-vigged market). CLV below is
 non-comparable: {esc(', '.join(counts['excluded_dates'])) if counts and counts['excluded_dates'] else 'none'}.
 Fitted calibration uses only comparable delivered-board rows, judged on held-out days.</p>
 """]
-    out.append("<h2>Claimed confidence vs settled hit rate, by band</h2>")
-    out.append("<p>Accumulated across comparable delivered boards only. Gap is hit rate "
-               "minus claimed confidence; overconfidence gap is claimed minus hit rate "
-               "(positive = claimed more than landed). A band 10 points or more below "
-               "its claim is over-confident.</p>")
-    out.append("<div class=\"scroll\"><table><tr><th>Band</th><th>Claimed</th><th>Hit rate</th>"
+    out.append("<h2>Band midpoint diagnostic vs settled hit rate, by band</h2>")
+    out.append("<p>Accumulated across comparable delivered boards only. The band "
+               "midpoint is a diagnostic only, not signed claimed probability. Gap is "
+               "hit rate minus band midpoint; overconfidence gap is band midpoint minus "
+               "hit rate (positive = midpoint above what landed). A band 10 points or "
+               "more below its midpoint is over-confident.</p>")
+    out.append("<div class=\"scroll\"><table><tr><th>Band</th>"
+               "<th>Band midpoint (diagnostic)</th><th>Hit rate</th>"
                "<th>Gap</th><th>Overconfidence gap</th><th>Legs settled</th><th>Days</th></tr>")
     for b in bands:
-        gap = b.get("gap")
+        gap = b.get("band_midpoint_gap", b.get("gap"))
         gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
         cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
             "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
-        flag = " — over-confident" if cls == "neg" else (" — under-claimed" if cls == "pos" else "")
-        out.append(f"<tr><td>{esc(b['band'])}</td><td class=\"num\">{fmt_pct(b.get('claimed'))}</td>"
+        flag = " — over-confident" if cls == "neg" else (" — under-confident" if cls == "pos" else "")
+        out.append(f"<tr><td>{esc(b['band'])}</td><td class=\"num\">{fmt_pct(b.get('band_midpoint_fraction', b.get('claimed')))}</td>"
                    f"<td class=\"num\">{fmt_pct(b.get('hit_rate'))}</td>"
                    f"<td class=\"num {cls}\">{gap_txt}{flag}</td>"
                    f"<td class=\"num {cls}\">{f'{-gap:+.1%}' if isinstance(gap, (int, float)) else '—'}</td>"
@@ -1199,17 +1208,19 @@ Fitted calibration uses only comparable delivered-board rows, judged on held-out
         out.append(f"<p class=\"warn\">Band history is missing for {esc(', '.join(band_missing))} "
                    f"— those days' scores files were not found, so their legs are not in this table.</p>")
     out.append("<h2>By market family</h2>")
-    out.append("<p>Same accumulation, split by market family. Claimed is the mean confidence "
-               "printed on the board for that family's graded legs.</p>")
-    out.append("<div class=\"scroll\"><table><tr><th>Family</th><th>Claimed</th><th>Hit rate</th>"
+    out.append("<p>Same accumulation, split by market family. Mean board confidence "
+               "is the mean confidence printed on the board for that family's graded "
+               "legs, a diagnostic only, not signed claimed probability.</p>")
+    out.append("<div class=\"scroll\"><table><tr><th>Family</th>"
+               "<th>Mean board confidence (diagnostic)</th><th>Hit rate</th>"
                "<th>Gap</th><th>Legs settled</th><th>Profit</th><th>Return</th></tr>")
     for f in families:
         gap = f.get("gap")
         gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
         cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
             "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
-        flag = " — over-confident" if cls == "neg" else (" — under-claimed" if cls == "pos" else "")
-        out.append(f"<tr><td>{esc(f['family'])}</td><td class=\"num\">{fmt_pct(f.get('claimed'))}</td>"
+        flag = " — over-confident" if cls == "neg" else (" — under-confident" if cls == "pos" else "")
+        out.append(f"<tr><td>{esc(f['family'])}</td><td class=\"num\">{fmt_pct(f.get('mean_board_confidence_fraction'))}</td>"
                    f"<td class=\"num\">{fmt_pct(f.get('hit_rate'))}</td>"
                    f"<td class=\"num {cls}\">{gap_txt}{flag}</td>"
                    f"<td class=\"num\">{f['n_graded']}</td>"
