@@ -1,5 +1,5 @@
 {
-  "schema": "goat-shipping-halt-v2",
+  "schema": "goat-shipping-halt-v3",
   "issued_at_wat": "2026-12-25T14:29:00+01:00",
   "review_by_wat": "2026-12-26T22:00:00+01:00",
   "timezone": "Africa/Lagos",
@@ -150,7 +150,7 @@
       "schedule_wat": "22:00",
       "prior_enabled": true,
       "action": "disable",
-      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "action_date_wat": "2026-12-25",
       "next_runs_suppressed": true
     },
     {
@@ -158,7 +158,7 @@
       "schedule_wat": "22:00",
       "prior_enabled": true,
       "action": "disable",
-      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "action_date_wat": "2026-12-25",
       "next_runs_suppressed": true
     },
     {
@@ -166,7 +166,7 @@
       "schedule_wat": "22:45",
       "prior_enabled": true,
       "action": "disable",
-      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "action_date_wat": "2026-12-25",
       "next_runs_suppressed": true
     },
     {
@@ -174,7 +174,7 @@
       "schedule_wat": "06:25",
       "prior_enabled": true,
       "action": "disable",
-      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "action_date_wat": "2026-12-25",
       "next_runs_suppressed": true
     },
     {
@@ -182,7 +182,7 @@
       "schedule_wat": "01:00",
       "prior_enabled": true,
       "action": "disable",
-      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "action_date_wat": "2026-12-25",
       "next_runs_suppressed": true
     }
   ],
@@ -221,7 +221,8 @@
     "canonical_writer": "coordinator only, through a reviewed repository change that updates the record and the pinned hash in halt_gate.py in the same commit",
     "run_folder_copy": "hash-checked against the pinned hash in checker code before any lift field is trusted, mismatch refuses",
     "sync_revert_protection": "sync copying an older record alone refuses on hash mismatch; reverting record and checker together is a visible repository revert and rollback must re-disable jobs first",
-    "environment_or_caller_path_override": "none in production; alternate records reach only the explicit test evaluator, never require_allowed or the command line"
+    "environment_or_caller_path_override": "none in production; alternate records reach only the test support module under tests, outside the synced manifest, never require_allowed or the command line; production clock is internal only with no caller time",
+    "evidence_content": "lift evidence artefacts are parsed JSON by kind with subject, verdict, named passing checks and decision provenance, bound to expected current repository head and board generation derived independently of the halt record"
   },
   "lift_procedure": {
     "active_false_same_recorded_change": true,
