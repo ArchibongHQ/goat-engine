@@ -691,7 +691,15 @@ def _verdict_content_identity(row):
               "id"))
     if not event_id:
         return None
-    verdict = _first_text(row, ("verdict", "status", "decision"))
+    verdict = _first_text(
+        row, ("verdict", "status", "decision")).upper().replace(
+            " ", "_").replace("-", "_")
+    if verdict in ("SELECT", "PICK"):
+        verdict = "SELECTION"
+    elif verdict in ("NOBET", "NO_BET"):
+        verdict = "NO_BET"
+    if verdict not in ("SELECTION", "NO_BET"):
+        return None
     leg = None
     if _first_text(row, ("market", "market_name", "outcome",
                          "selection_name")) or row.get("bookAs"):
@@ -709,15 +717,19 @@ def _verdict_content_identity(row):
             if not merged.get(key) and row.get(key):
                 merged[key] = row[key]
         identity = _leg_content_identity(merged)
-    if verdict.upper() in ("SELECTION", "SELECT", "PICK") \
-            and identity is None:
+    if verdict == "SELECTION" and identity is None:
+        return None
+    reason_fields = tuple(
+        _first_text(row, (key,))
+        for key in ("no_bet_reason", "no_bet_reason_code",
+                    "reason_code", "exclusion_reason", "reason"))
+    if verdict == "NO_BET" and not any(reason_fields):
         return None
     return (
         event_id,
         verdict,
         identity or (),
-        _first_text(row, ("no_bet_reason", "reason_code",
-                          "exclusion_reason", "reason")),
+        reason_fields,
         _first_text(row, ("arbiter_chosen_engine",
                           "chosen_engine", "source_engine")),
         _first_text(row, ("slip_eligible", "eligible")),
@@ -764,6 +776,18 @@ def _slip_content_identity(slip):
     return (category, tuple(identities), tuple(singles))
 
 
+def _slip_identity_leg_count(identity):
+    """Count every leg in one slip identity, singles included."""
+    count = len(identity[1])
+    for single in identity[2]:
+        if len(single) == 3 and isinstance(single[1], tuple) \
+                and isinstance(single[2], tuple):
+            count += _slip_identity_leg_count(single)
+        else:
+            count += 1
+    return count
+
+
 def board_content_fingerprint(verdicts_doc, slips_doc):
     """Canonical content fingerprint of one board, or None.
 
@@ -803,16 +827,18 @@ def board_content_fingerprint(verdicts_doc, slips_doc):
         if identity is None:
             return None
         slip_identities.append(identity)
-        leg_count += len(identity[1]) + len(identity[2])
+        leg_count += _slip_identity_leg_count(identity)
+    if leg_count < 1:
+        return None
     slip_identities.sort(key=repr)
     canonical = json.dumps(
-        {"schema": "board-content-v2",
+        {"schema": "board-content-v3",
          "verdicts": verdict_identities,
          "slips": slip_identities},
         sort_keys=True, separators=(",", ":"),
         ensure_ascii=False)
     return {
-        "schema": "board-content-v2",
+        "schema": "board-content-v3",
         "sha256": hashlib.sha256(
             canonical.encode("utf-8")).hexdigest(),
         "verdicts": len(verdict_identities),

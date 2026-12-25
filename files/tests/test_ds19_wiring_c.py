@@ -146,6 +146,22 @@ class BookerRefuseIfWithheld(unittest.TestCase):
              "board_content_fingerprint": fingerprint,
              "checks": {"board_content": {"passed": True,
                                            "failures": []}}}))
+        with open(os.path.join(FILES, "run_checklist.json"),
+                  encoding="utf-8") as fh:
+            _template = json.load(fh)
+        _pending = {"book-buffer", "book-live", "book-verify",
+                    "postbook-quality", "rep-deliver",
+                    "wa-deliver"}
+        _items = [{
+            "id": item["id"], "blocking": item["blocking"],
+            "status": ("PENDING" if item["id"] in _pending
+                       else "PASS"),
+            "evidence": "fixture evidence",
+        } for item in _template["items"]]
+        _summary = {"PASS": 0, "FAIL": 0, "WARN": 0,
+                    "N/A": 0, "PENDING": 0}
+        for _item in _items:
+            _summary[_item["status"]] += 1
         write("checklist_prebooking.json", {
             "generation_id": gen,
             "board_content_fingerprint": fingerprint,
@@ -162,19 +178,8 @@ class BookerRefuseIfWithheld(unittest.TestCase):
                              "sha256": sha("verdicts.json")},
                 "slips": {"file": "slips.json",
                           "sha256": sha("slips.json")}},
-            "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
-                        "N/A": 0, "PENDING": 6},
-            "items": [{"id": "an-validator", "blocking": True,
-                       "status": "PASS",
-                       "evidence": "exit 0"}] + [
-                {"id": item_id, "blocking": True,
-                 "status": "PENDING",
-                 "evidence": "codes do not exist yet"}
-                for item_id in ("book-buffer", "book-live",
-                                "book-verify",
-                                "postbook-quality",
-                                "rep-deliver",
-                                "wa-deliver")]})
+            "summary": _summary,
+            "items": _items})
         write("arbiter_record.json", {
             "generation_id": gen, "withheld": False,
             "board_content_fingerprint": fingerprint,
@@ -188,6 +193,8 @@ class BookerRefuseIfWithheld(unittest.TestCase):
             "exit_code": 0, "repo_head": "d" * 40,
             "run_date": os.path.basename(run),
             "result_line": "OK (skipped=33)",
+            "log_completed_at_utc":
+                datetime.now(timezone.utc).isoformat(),
             "recorded_at_utc":
                 datetime.now(timezone.utc).isoformat()})
         self.assertIsNone(self.bsa.refuse_if_withheld(run))

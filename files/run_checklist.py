@@ -736,6 +736,133 @@ PREBOOKING_PENDING = frozenset({
     "postbook-quality", "rep-deliver", "wa-deliver"})
 
 
+def force_prebooking_pending(items):
+    """Force the six post-booking items pending before booking.
+
+    Stale booking, codes or delivery records from an earlier
+    board must never pass these items for the board now being
+    judged. The pre-booking pass therefore overwrites whatever
+    those side records made the items read, before summary
+    counts and the final gate are computed. The post-booking
+    final and closeout passes judge the same six items from
+    real booking and delivery evidence.
+    """
+    for item_id in PREBOOKING_PENDING:
+        item = items.get(item_id)
+        if isinstance(item, dict):
+            item["blocking"] = True
+            item["status"] = "PENDING"
+            item["evidence"] = (
+                "pre-booking pass: this item is judged after "
+                "booking or delivery, so stale booking, codes "
+                "or delivery evidence cannot pass it before "
+                "this board books")
+    return items
+
+
+def prebooking_slip_merge_status(verdicts, slips_doc,
+                                 slips_error=None):
+    """Judge slips against verdict selections before booking.
+
+    The post-booking slip-merge item reconciles slips with
+    the booking file. Before booking there is no booking
+    file for this board, and a stale one must never be read.
+    The pre-booking question is narrower and real: every leg
+    in every slip, singles included, must reconcile to a
+    selection verdict, with no duplicate fixture inside one
+    slip and at least one leg in total. Anything else fails
+    by name instead of reading pending forever.
+    """
+    if slips_error:
+        return ("FAIL",
+                "slips file is corrupt, so the pre-booking "
+                "slip merge cannot be verified: %s"
+                % slips_error)
+    selection_ids = {
+        row.get("eventId") for row in verdicts or []
+        if isinstance(row, dict)
+        and row.get("verdict") == "SELECTION"
+        and row.get("eventId")}
+    if isinstance(slips_doc, dict) \
+            and isinstance(slips_doc.get("slips"), list):
+        entries = slips_doc["slips"]
+    elif isinstance(slips_doc, list):
+        entries = slips_doc
+    elif isinstance(slips_doc, dict):
+        entries = []
+        for name, entry in slips_doc.items():
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                entries.append(dict(entry, category=name))
+            elif isinstance(entry, list):
+                entries.append({"category": name,
+                                "legs": entry})
+    else:
+        entries = []
+    if not entries:
+        return ("FAIL",
+                "no slips exist to reconcile with the "
+                "selection verdicts before booking")
+    problems = []
+    total_legs = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            problems.append("a slip entry is not a record")
+            continue
+        name = entry.get("category") or entry.get("name") \
+            or "unnamed slip"
+        legs = entry.get("legs")
+        if not isinstance(legs, list):
+            problems.append(
+                "%s carries no leg list" % name)
+            continue
+        groups = [legs]
+        singles = entry.get("singles") or []
+        if not isinstance(singles, list):
+            problems.append(
+                "%s carries a malformed singles list" % name)
+            singles = []
+        for single in singles:
+            if isinstance(single, dict) \
+                    and isinstance(single.get("legs"), list):
+                groups.append(single["legs"])
+            else:
+                groups.append([single])
+        for group in groups:
+            seen = set()
+            for leg in group:
+                event_id = leg if isinstance(leg, str) else (
+                    leg.get("eventId")
+                    if isinstance(leg, dict) else None)
+                if not event_id:
+                    problems.append(
+                        "%s carries a leg with no fixture "
+                        "identity" % name)
+                    continue
+                total_legs += 1
+                if event_id in seen:
+                    problems.append(
+                        "%s repeats fixture %s inside one "
+                        "slip" % (name, event_id))
+                seen.add(event_id)
+                if event_id not in selection_ids:
+                    problems.append(
+                        "%s leg fixture %s is not a "
+                        "selection verdict on this board"
+                        % (name, event_id))
+    if total_legs < 1:
+        problems.append(
+            "every slip is empty, so there is no board to book")
+    if problems:
+        return "FAIL", "; ".join(problems)
+    return ("PASS",
+            "%d slip leg(s) across %d slip entries reconcile "
+            "to selection verdicts before booking; the "
+            "booking file is judged after booking, never "
+            "from stale side records"
+            % (total_legs, len(entries)))
+
+
 def final_gate(out_items, final, closeout=False,
                ship_with_fail_reason=None, prebooking=False):
     """(blocked, nonblocking_fail_ids) for the checklist exit code.
@@ -758,6 +885,16 @@ def final_gate(out_items, final, closeout=False,
     # the closeout pass exempts nothing.
     pending_exempt = PREBOOKING_PENDING if prebooking else \
         frozenset({"rep-deliver", "wa-deliver"})
+    if prebooking and final:
+        # Exactly the six named items may wait. A seventh
+        # pending item blocks even when the template marks it
+        # non-blocking, because the pre-booking record must
+        # judge every other item before codes exist.
+        extra_pending = [x["id"] for x in out_items
+                         if x["status"] == "PENDING"
+                         and x["id"] not in PREBOOKING_PENDING]
+        if extra_pending:
+            return True, nonblocking_fails
     blocking_bad = any(
         x["blocking"] and (x["status"] == "FAIL"
                            or (final and x["status"] == "PENDING"
@@ -2488,17 +2625,29 @@ def main():
         excluded_doc, excluded_err = safe_load(
             os.path.join(run, "excluded_fixtures.json"), {})
         coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
-    if not opt["booking"]:
-        # No caller named the booking file. Discover the name the
-        # booker writes for this folder, plain calendar date
-        # first, legacy suffixed name second, instead of leaving
-        # every booking item pending on a file that exists.
-        opt["booking"] = os.path.basename(
-            _run_date.discover_booking_file(run))
-    booking, bk_err = safe_load(p(opt["booking"]))
-    codes, cd_err = safe_load(p(opt["codes"]), {})
-    if not isinstance(codes, dict):
-        codes, cd_err = {}, "codes.json is not an object"
+    if prebooking:
+        # The pre-booking pass judges this board before any
+        # code exists for it. Stale booking, codes or delivery
+        # evidence from an earlier board must not pass, fail
+        # or otherwise colour the six post-booking items, the
+        # report item or the generation identity, so those
+        # side records are not loaded at all in this pass.
+        booking, bk_err = None, None
+        codes, cd_err = {}, None
+        opt["delivered"] = None
+    else:
+        if not opt["booking"]:
+            # No caller named the booking file. Discover the
+            # name the booker writes for this folder, plain
+            # calendar date first, legacy suffixed name
+            # second, instead of leaving every booking item
+            # pending on a file that exists.
+            opt["booking"] = os.path.basename(
+                _run_date.discover_booking_file(run))
+        booking, bk_err = safe_load(p(opt["booking"]))
+        codes, cd_err = safe_load(p(opt["codes"]), {})
+        if not isinstance(codes, dict):
+            codes, cd_err = {}, "codes.json is not an object"
 
     # --- validator (rules 13/17/21/22/25/26) ---
     # Runs whenever verdicts exist, with or without a slips file, and with
@@ -3747,7 +3896,12 @@ def main():
     set_("paired-feed-recorded", _pf_status, _pf_evidence)
 
     booking_schema_ok = isinstance(booking, dict) and isinstance(booking.get("slips"), dict)
-    if bk_err:
+    if prebooking:
+        _merge_status, _merge_evidence = \
+            prebooking_slip_merge_status(
+                vs, sdata, slips_error=s_err)
+        set_("slip-merge", _merge_status, _merge_evidence)
+    elif bk_err:
         for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
             set_(iid, "FAIL", f"booking file is corrupt, cannot verify: {bk_err}")
     elif booking and not booking_schema_ok:
@@ -4640,7 +4794,11 @@ def main():
                     "in report" % _code)
         _codes_path = p(opt.get("codes"))
         rep_warns = []
-        if _codes_path and os.path.exists(_codes_path):
+        # The pre-booking report carries no codes for this
+        # board yet, so stale codes from an earlier board
+        # must never fail or pass the report item here.
+        if not prebooking and _codes_path \
+                and os.path.exists(_codes_path):
             try:
                 _codes_doc = json.load(open(_codes_path,
                                             encoding="utf-8"))
@@ -5096,6 +5254,20 @@ def main():
     if "an-verifier" in items and not verifier_blocking \
             and not verifier_missing_final and not verifier_problems:
         items["an-verifier"]["blocking"] = False
+
+    if prebooking:
+        # The pre-booking record is judged by composition
+        # against the checklist template itself, so it must
+        # carry the template blocking flags exactly, with no
+        # runtime demotion, and exactly the six booking,
+        # post-booking and delivery items pending. Forcing
+        # both here, before summary counts and the final
+        # gate, keeps the record internally reconciled.
+        for _tpl_item in tpl["items"]:
+            if _tpl_item["id"] in items:
+                items[_tpl_item["id"]]["blocking"] = \
+                    _tpl_item["blocking"]
+        force_prebooking_pending(items)
 
     out_items = []
     for it in tpl["items"]:

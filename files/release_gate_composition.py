@@ -108,6 +108,47 @@ PREBOOKING_PENDING = frozenset({
 })
 
 
+def _checklist_template(failures):
+    """Template item identifiers and blocking flags, or None.
+
+    The checklist record must never grade itself. Composition
+    reads the template beside this module and requires exactly
+    those items with exactly those blocking flags, so a record
+    cannot demote a blocking failure to a warning by flipping
+    its own flag, omit an item it never judged, duplicate an
+    easy pass, or invent an item. A missing or corrupt
+    template fails closed.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "run_checklist.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            template = json.load(fh)
+        items = template["items"]
+        result = {}
+        for item in items:
+            item_id = item["id"]
+            if not isinstance(item_id, str) or not item_id \
+                    or item_id in result \
+                    or not isinstance(item.get("blocking"), bool):
+                raise ValueError("malformed template item %r"
+                                 % (item,))
+            result[item_id] = item["blocking"]
+        if not result or not PREBOOKING_PENDING.issubset(result):
+            raise ValueError(
+                "template does not carry every named "
+                "pre-booking pending item")
+        return result
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        failures.append(
+            "checklist template run_checklist.json beside the "
+            "composition module is missing or corrupt (%s); "
+            "the checklist record cannot be judged against "
+            "the template and booking stops until the template "
+            "is restored" % exc)
+        return None
+
+
 def _check_release(doc, failures):
     if doc.get("passed") is not True or doc.get("withheld") is not False:
         failures.append(
@@ -151,16 +192,7 @@ def _check_checklist(run_dir, doc, failures, early=False):
             "record is superseded until that pass runs"
             % (doc.get("checklist_pass"),
                final_gate.get("pass")))
-    item_ids = {item.get("id") for item in doc.get("items") or []
-                if isinstance(item, dict)}
-    missing_pending = sorted(PREBOOKING_PENDING - item_ids)
-    if missing_pending:
-        failures.append(
-            "pre-booking checklist record is missing the "
-            "named booking, post-booking and delivery items "
-            "%s; a checklist that never judged those items "
-            "is a hollow record and is superseded until the "
-            "full pre-booking pass runs" % (missing_pending,))
+    template = _checklist_template(failures)
     if doc.get("validator_exit") != 0 or isinstance(
             doc.get("validator_exit"), bool):
         failures.append(
@@ -224,6 +256,59 @@ def _check_checklist(run_dir, doc, failures, early=False):
                     "the items hold %d; summary and items "
                     "disagree, so the record is superseded"
                     % (status, recorded, counts.get(status, 0)))
+    if template is not None:
+        item_ids = [item.get("id") if isinstance(item, dict)
+                    else None for item in items]
+        duplicates = sorted({
+            item_id for item_id in item_ids
+            if item_id is not None
+            and item_ids.count(item_id) > 1})
+        missing = sorted(set(template) - set(item_ids))
+        unknown = sorted({
+            str(item_id) for item_id in item_ids
+            if item_id not in template})
+        if missing or duplicates or unknown:
+            failures.append(
+                "pre-booking checklist items do not match the "
+                "checklist template exactly (missing %s, "
+                "duplicate %s, unknown %s); a checklist that "
+                "omits, repeats or invents an item never "
+                "judged the full board and is superseded "
+                "until the full pre-booking pass runs"
+                % (missing, duplicates, unknown))
+        statuses = {}
+        for item in items:
+            if isinstance(item, dict) \
+                    and item.get("id") not in statuses:
+                statuses[item.get("id")] = item.get("status")
+        wrong_pending = [
+            item_id for item_id in sorted(PREBOOKING_PENDING)
+            if statuses.get(item_id) != "PENDING"]
+        if wrong_pending:
+            failures.append(
+                "named booking, post-booking and delivery "
+                "checklist items %s must be exactly pending "
+                "in the pre-booking checklist; stale booking, "
+                "codes or delivery evidence from an earlier "
+                "board can never pass them before this board "
+                "books" % (wrong_pending,))
+        pending_ids = {
+            item.get("id") for item in items
+            if isinstance(item, dict)
+            and item.get("status") == "PENDING"}
+        extra_pending = sorted(
+            str(item_id) for item_id in
+            pending_ids - set(PREBOOKING_PENDING))
+        if extra_pending:
+            failures.append(
+                "pre-booking checklist items %s are pending "
+                "outside the six named booking, post-booking "
+                "and delivery items; exactly those six items "
+                "may wait until after codes exist, whatever "
+                "blocking flag an extra pending item carries, "
+                "so this checklist is superseded until the "
+                "full pre-booking pass judges every other item"
+                % (extra_pending,))
     for item in items:
         if not isinstance(item, dict):
             failures.append(
@@ -240,7 +325,21 @@ def _check_checklist(run_dir, doc, failures, early=False):
                 "an unknown verdict never ships"
                 % (item_id, status))
             continue
-        if item.get("blocking") is True and status == "PENDING" \
+        template_blocking = (
+            template.get(item_id) if template is not None
+            else item.get("blocking"))
+        if template is not None and item_id in template \
+                and item.get("blocking") is not template_blocking:
+            failures.append(
+                "checklist item %s blocking flag %r does not "
+                "match the template blocking flag %r; the "
+                "record must never demote or promote its own "
+                "items, and it is superseded until the "
+                "checklist reruns from the template"
+                % (item_id, item.get("blocking"),
+                   template_blocking))
+            continue
+        if template_blocking is True and status == "PENDING" \
                 and item_id not in PREBOOKING_PENDING:
             failures.append(
                 "blocking checklist item %s is still pending "
@@ -248,7 +347,7 @@ def _check_checklist(run_dir, doc, failures, early=False):
                 "post-booking and delivery items may wait "
                 "until after codes exist" % item_id)
             continue
-        if item.get("blocking") is True and status in (
+        if template_blocking is True and status in (
                 "WARN", "N/A"):
             failures.append(
                 "blocking checklist item %s reads %s before "
@@ -257,7 +356,7 @@ def _check_checklist(run_dir, doc, failures, early=False):
             continue
         if status != "FAIL":
             continue
-        if item.get("blocking") is True:
+        if template_blocking is True:
             failures.append(
                 "blocking checklist failure %s remains; booking "
                 "stops until it is fixed at cause" % item_id)
@@ -389,18 +488,45 @@ def _check_suite(run_dir, doc, failures, expected_head, now):
             "suite record has no readable recorded_at_utc; its "
             "freshness is unproven and it is superseded until a "
             "fresh green run is recorded")
+        recorded = None
+    if recorded is not None:
+        if recorded > now + timedelta(minutes=5):
+            failures.append(
+                "suite record is dated in the future (%s); booking "
+                "stops until a real green run is recorded"
+                % doc.get("recorded_at_utc"))
+        elif now - recorded > SUITE_MAX_AGE:
+            failures.append(
+                "suite record is stale, recorded %s, over twelve "
+                "hours ago; it is superseded until the suite runs "
+                "green again for this board"
+                % doc.get("recorded_at_utc"))
+    try:
+        completed = datetime.fromisoformat(
+            str(doc.get("log_completed_at_utc")).replace(
+                "Z", "+00:00"))
+        if completed.tzinfo is None:
+            completed = completed.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        failures.append(
+            "suite log completion time is missing or "
+            "unreadable in the suite record; a fresh recorded "
+            "time beside an old log can never prove a fresh "
+            "run, and the record is superseded until a fresh "
+            "green suite log is recorded")
         return
-    if recorded > now + timedelta(minutes=5):
+    if completed > now + timedelta(minutes=5):
         failures.append(
-            "suite record is dated in the future (%s); booking "
-            "stops until a real green run is recorded"
-            % doc.get("recorded_at_utc"))
-    elif now - recorded > SUITE_MAX_AGE:
+            "suite log completion time is in the future (%s); "
+            "booking stops until a real green run is recorded"
+            % doc.get("log_completed_at_utc"))
+    elif now - completed > SUITE_MAX_AGE:
         failures.append(
-            "suite record is stale, recorded %s, over twelve "
-            "hours ago; it is superseded until the suite runs "
-            "green again for this board"
-            % doc.get("recorded_at_utc"))
+            "suite log completion time is stale, completed "
+            "%s, over twelve hours ago; recording an old log "
+            "again can never make it fresh, and the record is "
+            "superseded until the suite runs green again for "
+            "this board" % doc.get("log_completed_at_utc"))
 
 
 def assess_release_composition(run_dir, expected_head=None,

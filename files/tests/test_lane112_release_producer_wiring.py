@@ -69,12 +69,20 @@ def _checklist(run, generation, fingerprint, early=False):
         with open(os.path.join(run, name), "rb") as fh:
             return hashlib.sha256(fh.read()).hexdigest()
 
-    items = [{"id": "an-validator", "blocking": True,
-              "status": "PASS", "evidence": "exit 0"}]
-    for item_id in sorted(comp.PREBOOKING_PENDING):
-        items.append({"id": item_id, "blocking": True,
-                      "status": "PENDING",
-                      "evidence": "codes do not exist yet"})
+    with open(os.path.join(FILES, "run_checklist.json"),
+              encoding="utf-8") as fh:
+        template = json.load(fh)
+    items = [{
+        "id": item["id"], "blocking": item["blocking"],
+        "status": ("PENDING"
+                   if item["id"] in comp.PREBOOKING_PENDING
+                   else "PASS"),
+        "evidence": "fixture evidence",
+    } for item in template["items"]]
+    summary = {"PASS": 0, "FAIL": 0, "WARN": 0,
+               "N/A": 0, "PENDING": 0}
+    for item in items:
+        summary[item["status"]] += 1
     _write(run, ("early_checklist_prebooking.json" if early
                  else "checklist_prebooking.json"), {
         "generation_id": generation,
@@ -84,8 +92,7 @@ def _checklist(run, generation, fingerprint, early=False):
         "final_gate": {"final": True, "pass": "pre-booking",
                        "blocked": False, "nonblocking_fails": [],
                        "ship_with_fail_reason": None},
-        "summary": {"PASS": 1, "FAIL": 0, "WARN": 0, "N/A": 0,
-                    "PENDING": len(comp.PREBOOKING_PENDING)},
+        "summary": summary,
         "board_fingerprint": {
             "verdicts": {"file": prefix + "verdicts.json",
                          "sha256": sha(prefix + "verdicts.json")},
@@ -134,6 +141,8 @@ class ProducerOrderFixture(unittest.TestCase):
         path = os.path.join(self.run, name)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("Ran 10 tests in 1.000s\n\nOK\n")
+        stamp = NOW.timestamp()
+        os.utime(path, (stamp, stamp))
         return path
 
     def test_pipeline_order_reaches_booker_gate_in_test_only(self):
@@ -289,6 +298,8 @@ class EarlyRecordSet(unittest.TestCase):
         log = os.path.join(self.run, "early_suite.log")
         with open(log, "w", encoding="utf-8") as fh:
             fh.write("Ran 10 tests in 1.000s\n\nOK\n")
+        stamp = NOW.timestamp()
+        os.utime(log, (stamp, stamp))
         self.record = suite_gate.record_suite_result(
             self.run, log, 0, FILES, now=NOW)
 
@@ -371,10 +382,6 @@ class PrebookingChecklistAndOrder(unittest.TestCase):
                         body.index("PRE-BOOKING CHECKLIST"))
         self.assertLess(body.index("PRE-BOOKING CHECKLIST"),
                         body.index("8. Booking"))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReviewBlockerRegressions(unittest.TestCase):
@@ -469,6 +476,8 @@ class ReviewBlockerRegressions(unittest.TestCase):
         log_path = os.path.join(self.run, "main_suite.log")
         with open(log_path, "w", encoding="utf-8") as fh:
             fh.write("Ran 10 tests in 1.000s\n\nOK\n")
+        stamp = NOW.timestamp()
+        os.utime(log_path, (stamp, stamp))
         # Suite recorded before the board exists: generation
         # carried, no fingerprint yet.
         record = suite_gate.record_suite_result(
@@ -477,7 +486,7 @@ class ReviewBlockerRegressions(unittest.TestCase):
         self.assertNotIn("board_content_fingerprint", record)
         _board(self.run, generation)
         rebound, reasons = suite_gate.rebind_suite_record(
-            self.run)
+            self.run, now=NOW)
         self.assertEqual(reasons, [])
         self.assertEqual(rebound["recorded_at_utc"],
                          record["recorded_at_utc"])
@@ -486,7 +495,7 @@ class ReviewBlockerRegressions(unittest.TestCase):
         # Changed log bytes refuse the next rebind.
         with open(log_path, "a", encoding="utf-8") as fh:
             fh.write("tampered\n")
-        _, reasons = suite_gate.rebind_suite_record(self.run)
+        _, reasons = suite_gate.rebind_suite_record(self.run, now=NOW)
         self.assertTrue(
             any("log bytes" in reason for reason in reasons),
             reasons)
@@ -499,6 +508,8 @@ class ReviewBlockerRegressions(unittest.TestCase):
         log_path = os.path.join(self.run, "main_suite.log")
         with open(log_path, "w", encoding="utf-8") as fh:
             fh.write("Ran 10 tests in 1.000s\n\nOK\n")
+        stamp = NOW.timestamp()
+        os.utime(log_path, (stamp, stamp))
         record = suite_gate.record_suite_result(
             self.run, log_path, 0, FILES, now=NOW)
         self.assertEqual(record["status"], "PASS", record)
@@ -508,7 +519,7 @@ class ReviewBlockerRegressions(unittest.TestCase):
             "manifest_digest": "0" * 64}
         try:
             _, reasons = suite_gate.rebind_suite_record(
-                self.run)
+                self.run, now=NOW)
         finally:
             suite_gate.suite_provenance = original
         self.assertTrue(
@@ -555,3 +566,7 @@ class ReviewBlockerRegressions(unittest.TestCase):
             any("slips.json generation identity" in failure
                 for failure in result["failures"]),
             result["failures"])
+
+
+if __name__ == "__main__":
+    unittest.main()

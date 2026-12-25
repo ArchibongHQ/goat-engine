@@ -36,6 +36,27 @@ def _write(run, name, doc):
         json.dump(doc, fh)
 
 
+def _template_items():
+    with open(os.path.join(FILES, "run_checklist.json"),
+              encoding="utf-8") as fh:
+        template = json.load(fh)
+    return [{
+        "id": item["id"], "blocking": item["blocking"],
+        "status": ("PENDING"
+                   if item["id"] in comp.PREBOOKING_PENDING
+                   else "PASS"),
+        "evidence": "fixture evidence",
+    } for item in template["items"]]
+
+
+def _summary(items):
+    counts = {"PASS": 0, "FAIL": 0, "WARN": 0,
+              "N/A": 0, "PENDING": 0}
+    for item in items:
+        counts[item["status"]] += 1
+    return counts
+
+
 def _passing_records(run):
     leg = {"eventId": "sr:match:1", "home": "Home FC",
            "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
@@ -65,6 +86,7 @@ def _passing_records(run):
             "board_content_fingerprint": fingerprint,
             "checks": {"board_content": {"passed": True,
                                           "failures": []}}})
+    items = _template_items()
     _write(run, "checklist_prebooking.json", {
         "generation_id": GEN,
         "board_content_fingerprint": fingerprint,
@@ -76,21 +98,14 @@ def _passing_records(run):
                        "blocked": False,
                        "nonblocking_fails": [],
                        "ship_with_fail_reason": None},
-        "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
-                    "N/A": 0,
-                    "PENDING": len(comp.PREBOOKING_PENDING)},
+        "summary": _summary(items),
         "board_fingerprint": {
             "verdicts": {"file": "verdicts.json",
                          "sha256": sha("verdicts.json")},
             "slips": {"file": "slips.json",
                       "sha256": sha("slips.json")},
             "verdicts_count": 1, "slips_count": 0},
-        "items": [{"id": "an-validator", "blocking": True,
-                   "status": "PASS", "evidence": "exit 0"}] + [
-            {"id": item_id, "blocking": True,
-             "status": "PENDING",
-             "evidence": "codes do not exist yet"}
-            for item_id in sorted(comp.PREBOOKING_PENDING)]})
+        "items": items})
     _write(run, "arbiter_record.json", {
         "generation_id": GEN, "withheld": False,
         "board_content_fingerprint": fingerprint,
@@ -106,6 +121,7 @@ def _passing_records(run):
         "repo_head": HEAD, "run_date": "2026-12-25",
         "result_line": "OK (skipped=33)",
         "ran_line": "Ran 8909 tests in 4240.273s",
+        "log_completed_at_utc": "2026-12-25T00:48:00+00:00",
         "recorded_at_utc": "2026-12-25T00:48:00+00:00"})
 
 
@@ -149,7 +165,8 @@ class ReleaseGateComposition(unittest.TestCase):
             "exit_code": 1, "repo_head": HEAD,
             "run_date": "2026-12-25",
             "result_line": "FAILED (failures=1, skipped=33)",
-            "recorded_at_utc": "2026-12-25T00:48:00+00:00"})
+            "log_completed_at_utc": "2026-12-25T00:48:00+00:00",
+        "recorded_at_utc": "2026-12-25T00:48:00+00:00"})
         result = self.assess()
         self.assertFalse(result["passed"])
         self.assertFalse(result["booking_allowed"])
@@ -270,13 +287,11 @@ class ReleaseGateComposition(unittest.TestCase):
 
     def test_blocking_pending_before_booking_refused(self):
         def pending(doc):
-            doc["items"] = [
-                {"id": "an-validator", "blocking": True,
-                 "status": "PASS", "evidence": "exit 0"},
-                {"id": "slip-validate", "blocking": True,
-                 "status": "PENDING", "evidence": "not run"}]
-            doc["summary"] = {"PASS": 1, "FAIL": 0, "WARN": 0,
-                              "N/A": 0, "PENDING": 1}
+            for item in doc["items"]:
+                if item["id"] == "slip-validate":
+                    item["status"] = "PENDING"
+                    item["evidence"] = "not run"
+            doc["summary"] = _summary(doc["items"])
         self._rewrite("checklist_prebooking.json", pending)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
@@ -285,16 +300,11 @@ class ReleaseGateComposition(unittest.TestCase):
 
     def test_named_prebooking_pending_items_allowed(self):
         def pending(doc):
-            doc["items"] = [
-                {"id": "an-validator", "blocking": True,
-                 "status": "PASS", "evidence": "exit 0"}] + [
-                {"id": item_id, "blocking": True,
-                 "status": "PENDING",
-                 "evidence": "codes do not exist yet"}
-                for item_id in sorted(comp.PREBOOKING_PENDING)]
-            doc["summary"] = {
-                "PASS": 1, "FAIL": 0, "WARN": 0, "N/A": 0,
-                "PENDING": len(comp.PREBOOKING_PENDING)}
+            for item in doc["items"]:
+                if item["id"] in comp.PREBOOKING_PENDING:
+                    item["status"] = "PENDING"
+                    item["evidence"] = "codes do not exist yet"
+            doc["summary"] = _summary(doc["items"])
         self._rewrite("checklist_prebooking.json", pending)
         result = self.assess()
         self.assertTrue(result["booking_allowed"],

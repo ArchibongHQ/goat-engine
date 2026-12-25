@@ -5581,6 +5581,37 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
     return _gate
 
 
+def _bind_governing_records_after_build(
+        base, slips_only, release_gate_result):
+    """Bind governing records only to a board they judged.
+
+    A slips only rebuild runs no release gate and renders no
+    report, so it must bind neither the release record nor
+    the Arbiter record to the rebuilt slips. Leaving their
+    older fingerprints in place is the safe result, because
+    composition then refuses the changed board by name. A
+    full build binds the Arbiter record to the final slips.
+    It binds the release record only when the release gate
+    ran and passed in this same process, so a failed or
+    skipped gate can never launder an older release pass
+    onto new slips.
+    """
+    bound = {"release_gate.json": False,
+             "arbiter_record.json": False}
+    if slips_only:
+        return bound
+    bound["arbiter_record.json"] = \
+        board_generation.bind_record_to_final_board(
+            base, "arbiter_record.json")
+    if isinstance(release_gate_result, dict) \
+            and release_gate_result.get("passed") is True \
+            and release_gate_result.get("withheld") is False:
+        bound["release_gate.json"] = \
+            board_generation.bind_record_to_final_board(
+                base, "release_gate.json")
+    return bound
+
+
 def main(argv=None):
     """Build the board report (report.html) and slips.json.
 
@@ -5887,8 +5918,9 @@ def main(argv=None):
     # full render path only. --slips-only is a pre-checklist
     # rebuild and skips the gate by design; the cron step 7B
     # full build is the gating build before the booker runs.
+    _release_gate_result = None
     if not args.slips_only:
-        _run_release_gate(
+        _release_gate_result = _run_release_gate(
             verdicts_sorted, slips,
             arbiter_promoted=verdicts_data.get(
                 "arbiter_promoted", False),
@@ -5946,18 +5978,14 @@ def main(argv=None):
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
     # Lane 112: the release gate and the Arbiter producer
     # judged the board before this build rewrote slips.json.
-    # Now that the final slips file exists, bind both records
-    # to the written board content fingerprint. Binding
-    # requires the record, the verdicts and the slips to
-    # already carry the same generation identity, so a record
-    # from another generation is left untouched and
-    # composition refuses it by name. The release record alone
-    # stays diagnostic; it gains booking meaning only through
-    # release gate composition at booking time.
-    for _record_name in ("release_gate.json",
-                         "arbiter_record.json"):
-        board_generation.bind_record_to_final_board(
-            BASE, _record_name)
+    # Lane 123: only a full build may bind those records to
+    # the written slips, and the release record binds only
+    # when its gate passed in this same process. A slips only
+    # rebuild binds neither record, so an older pass keeps
+    # its older fingerprint and composition refuses the
+    # changed board instead of laundering the pass.
+    _bind_governing_records_after_build(
+        BASE, args.slips_only, _release_gate_result)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")

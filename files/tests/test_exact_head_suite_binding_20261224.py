@@ -28,9 +28,11 @@ class ExactHeadSuiteBinding(unittest.TestCase):
     def _run(self, td):
         run = os.path.join(td, "2026-12-24")
         os.makedirs(run)
-        with open(os.path.join(run, "main_suite.log"), "w",
-                  encoding="utf-8") as fh:
+        log_path = os.path.join(run, "main_suite.log")
+        with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(LOG_TEXT)
+        stamp = NOW.timestamp()
+        os.utime(log_path, (stamp, stamp))
         return run
 
     def _record(self, run, **over):
@@ -39,6 +41,7 @@ class ExactHeadSuiteBinding(unittest.TestCase):
                "log": "main_suite.log",
                "ran_line": "Ran 8298 tests in 485.558s",
                "result_line": "OK (skipped=34)",
+               "log_completed_at_utc": NOW.isoformat(),
                "recorded_at_utc": NOW.isoformat()}
         rec.update(suite_gate.suite_provenance(FILES))
         rec["suite_log_sha256"] = hashlib.sha256(
@@ -101,9 +104,11 @@ class ExactHeadSuiteBinding(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             run = self._run(td)
             self._record(run)
-            with open(os.path.join(run, "main_suite.log"), "w",
-                      encoding="utf-8") as fh:
+            log_path = os.path.join(run, "main_suite.log")
+            with open(log_path, "w", encoding="utf-8") as fh:
                 fh.write("Ran 1 test in 1s\nOK\n")
+            stamp = NOW.timestamp()
+            os.utime(log_path, (stamp, stamp))
             allowed, reasons = suite_gate.evaluate_suite_gate(
                 run, now=NOW)
             self.assertFalse(allowed)

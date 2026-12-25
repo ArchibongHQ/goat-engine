@@ -35,6 +35,7 @@ def green_record(**over):
            "suite_dir": REPO_SUITE, "log": "early_suite.log",
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
+           "log_completed_at_utc": NOW.isoformat(),
            "recorded_at_utc": NOW.isoformat()}
     rec.update(suite_gate.suite_provenance(REPO_SUITE))
     rec["suite_log_sha256"] = hashlib.sha256(
@@ -60,15 +61,21 @@ class SuiteGateCase(unittest.TestCase):
         if True:  # bound suite log: green re-run overwrites
             with open(log_path, "w", encoding="utf-8") as f:
                 f.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
-            stamp = NOW.timestamp()
+            completed = rec.get("log_completed_at_utc")
+            try:
+                stamp = datetime.fromisoformat(
+                    str(completed).replace(
+                        "Z", "+00:00")).timestamp()
+            except (TypeError, ValueError):
+                stamp = NOW.timestamp()
             os.utime(log_path, (stamp, stamp))
 
     def write_log(self, text, mtime=None):
         path = os.path.join(self.run, "early_suite.log")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
-        if mtime is not None:
-            os.utime(path, (mtime, mtime))
+        stamp = NOW.timestamp() if mtime is None else mtime
+        os.utime(path, (stamp, stamp))
         return path
 
     def gate(self):
@@ -243,9 +250,15 @@ class TestBookingPath(SuiteGateCase):
                "odds": 1.9}
         verdicts = {"generation_id": generation,
                     "verdicts": [dict(leg, verdict="SELECTION")]}
+        # The fingerprint needs a real leg, carried as a
+        # single the early booker does not bind, so the gate
+        # proof runs with no live binding and nothing mints.
         slips = {"generation_id": generation,
                  "slips": [{"category": "overnight",
-                            "name": "Overnight", "legs": []}]}
+                            "name": "Overnight", "legs": [],
+                            "singles": [{
+                                "category": "single",
+                                "legs": [leg]}]}]}
         for name, doc in (("early_verdicts.json", verdicts),
                           ("early_slips.json", slips)):
             with open(os.path.join(self.run, name), "w",
@@ -258,9 +271,22 @@ class TestBookingPath(SuiteGateCase):
             with open(os.path.join(self.run, name), "rb") as f:
                 return hashlib.sha256(f.read()).hexdigest()
 
-        pending = ("book-buffer", "book-live", "book-verify",
+        pending = {"book-buffer", "book-live", "book-verify",
                    "postbook-quality", "rep-deliver",
-                   "wa-deliver")
+                   "wa-deliver"}
+        with open(os.path.join(FILES, "run_checklist.json"),
+                  encoding="utf-8") as f:
+            template = json.load(f)
+        checklist_items = [{
+            "id": item["id"], "blocking": item["blocking"],
+            "status": ("PENDING" if item["id"] in pending
+                       else "PASS"),
+            "evidence": "fixture evidence",
+        } for item in template["items"]]
+        checklist_summary = {"PASS": 0, "FAIL": 0, "WARN": 0,
+                             "N/A": 0, "PENDING": 0}
+        for item in checklist_items:
+            checklist_summary[item["status"]] += 1
         with open(os.path.join(
                 self.run, "early_checklist_prebooking.json"),
                 "w", encoding="utf-8") as f:
@@ -275,8 +301,7 @@ class TestBookingPath(SuiteGateCase):
                                "blocked": False,
                                "nonblocking_fails": [],
                                "ship_with_fail_reason": None},
-                "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
-                            "N/A": 0, "PENDING": len(pending)},
+                "summary": checklist_summary,
                 "board_fingerprint": {
                     "verdicts": {
                         "file": "early_verdicts.json",
@@ -284,13 +309,7 @@ class TestBookingPath(SuiteGateCase):
                     "slips": {
                         "file": "early_slips.json",
                         "sha256": sha("early_slips.json")}},
-                "items": [{"id": "an-validator",
-                           "blocking": True, "status": "PASS",
-                           "evidence": "exit 0"}] + [
-                    {"id": item_id, "blocking": True,
-                     "status": "PENDING",
-                     "evidence": "codes do not exist yet"}
-                    for item_id in pending]}, f)
+                "items": checklist_items}, f)
         with open(os.path.join(
                 self.run, "early_arbiter_record.json"),
                 "w", encoding="utf-8") as f:
@@ -302,10 +321,12 @@ class TestBookingPath(SuiteGateCase):
                     "ok": True, "withheld": False,
                     "booking_allowed": True,
                     "failures": []}}, f)
+        fresh = datetime.now(timezone.utc).isoformat()
         self.write_record(green_record(
             generation_id=generation,
             board_content_fingerprint=fingerprint,
-            recorded_at_utc=datetime.now(timezone.utc).isoformat()))
+            log_completed_at_utc=fresh,
+            recorded_at_utc=fresh))
         proc = self.run_booker("--book")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("suite gate: PASS", proc.stdout)
@@ -313,15 +334,19 @@ class TestBookingPath(SuiteGateCase):
             os.path.join(self.run, "early_codes.json")))
 
     def test_suite_gate_cli_and_record_cli(self):
+        fresh = datetime.now(timezone.utc).timestamp()
         self.write_log("Ran 7899 tests\n"
-                       "FAILED (failures=27, errors=73)\n")
+                       "FAILED (failures=27, errors=73)\n",
+                       mtime=fresh)
         proc = self.run_booker(
             "--record-suite-log", "early_suite.log",
             "--suite-exit-code", "1", "--suite-dir", REPO_SUITE)
         self.assertEqual(proc.returncode, 2, proc.stdout)
         proc = self.run_booker("--suite-gate")
         self.assertEqual(proc.returncode, 2, proc.stdout)
-        self.write_log("Ran 7899 tests\nOK (skipped=35)\n")
+        self.write_log("Ran 7899 tests\nOK (skipped=35)\n",
+                       mtime=datetime.now(
+                           timezone.utc).timestamp())
         proc = self.run_booker(
             "--record-suite-log", "early_suite.log",
             "--suite-exit-code", "0", "--suite-dir", REPO_SUITE)

@@ -352,12 +352,13 @@ class GenerationIdentityTests(unittest.TestCase):
                 "generation_id": main_id, "verdicts": []})
             write_json(os.path.join(run_dir, "early_verdicts.json"), {
                 "generation_id": early_id, "verdicts": []})
-            for log_name, expected in (
-                    ("early_suite.log", early_id),
-                    ("final_suite.log", main_id)):
+            for log_name, expected, count in (
+                    ("early_suite.log", early_id, 3),
+                    ("final_suite.log", main_id, 4)):
                 log_path = os.path.join(run_dir, log_name)
                 with open(log_path, "w", encoding="utf-8") as fh:
-                    fh.write("Ran 3 tests in 0.001s\n\nOK\n")
+                    fh.write("Ran %d tests in 0.001s\n\nOK\n"
+                             % count)
                 record = suite_gate.record_suite_result(
                     run_dir, log_path, 0, FILES)
                 self.assertEqual(record["generation_id"], expected)

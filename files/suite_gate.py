@@ -70,6 +70,17 @@ SUITE_MAX_AGE = timedelta(hours=12)
 # fails on drift, not on the board. The repo checkout is the only
 # suite location whose green result may open booking.
 STALE_SUITE_MARKER = "goals/daily-oracle-report-pipeline"
+SUITE_FUTURE_TOLERANCE = timedelta(minutes=5)
+
+
+class SuiteRecordRefused(ValueError):
+    """The same suite log bytes must never be recorded twice.
+
+    Recording an old green log again would stamp a fresh time
+    and recompute the code head beside it. The guarded rebind
+    is the only lawful second step, and a genuinely new board
+    generation needs a genuinely fresh suite run.
+    """
 
 
 _HASH_CACHE = {}
@@ -143,6 +154,32 @@ def _parse_recorded_at(value):
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     return when
+
+
+def _log_completed_at(log_path):
+    """Completion time of a suite log, from its file time."""
+    try:
+        stamp = os.stat(log_path).st_mtime
+    except (OSError, TypeError, ValueError):
+        return None
+    return datetime.fromtimestamp(stamp, timezone.utc)
+
+
+def _completion_freshness_error(completed_at, now):
+    """Plain refusal when a suite log is not fresh evidence."""
+    if completed_at is None:
+        return ("the suite log completion time cannot be read, "
+                "so the age of that run cannot be proven")
+    if completed_at > now + SUITE_FUTURE_TOLERANCE:
+        return ("the suite log completion time is in the future "
+                "(%s); a future dated log can never prove a "
+                "finished green suite" % completed_at.isoformat())
+    if now - completed_at > SUITE_MAX_AGE:
+        return ("the suite log completed over twelve hours ago "
+                "(%s); an old log must never be recorded as a "
+                "fresh pass, run the suite again and record "
+                "that fresh log" % completed_at.isoformat())
+    return None
 
 
 def _is_suite_log_name(name):
@@ -424,6 +461,26 @@ def evaluate_suite_gate(run_dir, now=None,
             f"the suite record is stale: recorded "
             f"{rec.get('recorded_at_utc')}, over twelve hours "
             "ago; re-run the repo suite for this board")
+    recorded_completion = _parse_recorded_at(
+        rec.get("log_completed_at_utc"))
+    if rec.get("log_completed_at_utc") is not None:
+        completion_error = _completion_freshness_error(
+            recorded_completion, now)
+        if completion_error:
+            reasons.append(
+                "the recorded suite log completion time does "
+                "not prove a fresh run: " + completion_error)
+    log_name = os.path.basename(str(rec.get("log") or ""))
+    if log_name:
+        actual_completion = _log_completed_at(
+            os.path.join(run_dir, log_name))
+        if actual_completion is not None:
+            completion_error = _completion_freshness_error(
+                actual_completion, now)
+            if completion_error:
+                reasons.append(
+                    "the suite log on disk does not prove a "
+                    "fresh run: " + completion_error)
     if recorded_at is not None:
         for name, mtime, state, detail in log_states:
             if mtime <= recorded_at.timestamp() + 5:
@@ -459,13 +516,37 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
     can never be recorded green by its exit code alone.
     """
     now = now or datetime.now(timezone.utc)
+    try:
+        log_hash = _sha256_file(log_path)
+    except OSError:
+        log_hash = None
+    if log_hash:
+        existing_path = os.path.join(run_dir, SUITE_RECORD_NAME)
+        try:
+            with open(existing_path, encoding="utf-8") as fh:
+                existing = json.load(fh)
+        except (OSError, ValueError):
+            existing = None
+        if isinstance(existing, dict) and existing.get(
+                "suite_log_sha256") == log_hash:
+            raise SuiteRecordRefused(
+                "these exact suite log bytes are already "
+                "recorded in this run folder; recording them "
+                "again would launder freshness and code "
+                "identity, so use the guarded rebind for the "
+                "same generation or run a fresh suite for a "
+                "new generation")
     ran_line = result_line = None
     try:
         ran_line, result_line = _parse_suite_log(log_path)
     except OSError:
         pass
+    completed_at = _log_completed_at(log_path)
+    freshness_error = _completion_freshness_error(
+        completed_at, now)
     status = ("PASS" if exit_code == 0 and result_line
-              and _OK_RE.match(result_line) else "FAIL")
+              and _OK_RE.match(result_line)
+              and freshness_error is None else "FAIL")
     suite_dir_abs = os.path.abspath(os.path.expanduser(suite_dir))
     try:
         provenance = suite_provenance(suite_dir_abs)
@@ -473,19 +554,21 @@ def record_suite_result(run_dir, log_path, exit_code, suite_dir,
         provenance = {"repo_head": None, "manifest_digest": None}
         if status == "PASS":
             status = "FAIL"
-    try:
-        log_hash = _sha256_file(log_path)
-    except OSError:
-        log_hash = None
     rec = {"status": status, "exit_code": exit_code,
            "run_date": os.path.basename(os.path.abspath(run_dir)),
            "suite_dir": suite_dir_abs,
            "log": os.path.basename(log_path),
            "ran_line": ran_line, "result_line": result_line,
-           "recorded_at_utc": now.isoformat(),
+           "log_completed_at_utc": (
+               completed_at.isoformat() if completed_at else None),
+           "recorded_at_utc": (
+               completed_at.isoformat() if completed_at
+               else now.isoformat()),
            "repo_head": provenance.get("repo_head"),
            "manifest_digest": provenance.get("manifest_digest"),
            "suite_log_sha256": log_hash}
+    if freshness_error:
+        rec["suite_log_freshness_error"] = freshness_error
     # One suite record file serves both passes in a dated folder.
     # The log name names the pass when it can. Otherwise the main
     # board is the final artefact acceptance judges.
@@ -619,11 +702,36 @@ def rebind_suite_record(run_dir, early=False, now=None):
             "exit_code=%r); a red suite can never be rebound "
             "onto a board" % (rec.get("status"),
                               rec.get("exit_code")))
-    if _parse_recorded_at(rec.get("recorded_at_utc")) is None:
+    result_line = str(rec.get("result_line") or "")
+    if not _OK_RE.match(result_line):
+        reasons.append(
+            "suite record result line %r is not a clean green "
+            "result line; only a recorded green run may be "
+            "rebound onto a board" % result_line)
+    recorded_at = _parse_recorded_at(rec.get("recorded_at_utc"))
+    if recorded_at is None:
         reasons.append(
             "suite record carries no readable recorded time; "
             "its freshness cannot be proven and it must never "
             "be rebound")
+    elif recorded_at > now + SUITE_FUTURE_TOLERANCE:
+        reasons.append(
+            "suite record recorded time is in the future "
+            "(%s); a future dated record must never be "
+            "rebound" % rec.get("recorded_at_utc"))
+    elif now - recorded_at > SUITE_MAX_AGE:
+        reasons.append(
+            "suite record was recorded over twelve hours ago "
+            "(%s); an old record must never be rebound as "
+            "fresh evidence" % rec.get("recorded_at_utc"))
+    completed_at = _parse_recorded_at(
+        rec.get("log_completed_at_utc"))
+    completion_error = _completion_freshness_error(
+        completed_at, now)
+    if completion_error:
+        reasons.append(
+            "suite log completion time does not prove a "
+            "fresh run: " + completion_error)
     run_date = os.path.basename(os.path.abspath(run_dir))
     if rec.get("run_date") != run_date:
         reasons.append(
@@ -642,27 +750,64 @@ def rebind_suite_record(run_dir, early=False, now=None):
             "log hash; the log changed after recording and "
             "the record is superseded until a fresh suite "
             "run is recorded")
+    if log_name:
+        actual_completion = _log_completed_at(log_path)
+        actual_error = _completion_freshness_error(
+            actual_completion, now)
+        if actual_error:
+            reasons.append(
+                "suite log on disk does not prove a fresh "
+                "run: " + actual_error)
+    baseline = max(
+        [when.timestamp() for when in (recorded_at, completed_at)
+         if when is not None] or [now.timestamp()])
+    for name, mtime, state, detail in _suite_log_states(
+            run_dir, SUITE_LOG_NAMES):
+        if mtime <= baseline + 5:
+            continue
+        if state == "red":
+            reasons.append(
+                "a red suite log %s (%s) was written after "
+                "the recorded green run; the later red result "
+                "must never be rebound away, run and record a "
+                "fresh green suite instead" % (name, detail))
+        elif state == "corrupt":
+            reasons.append(
+                "a corrupt suite log %s was written after the "
+                "recorded green run: %s; run and record a "
+                "fresh green suite instead" % (name, detail))
     suite_dir = rec.get("suite_dir")
-    try:
-        provenance = suite_provenance(
-            os.path.abspath(os.path.expanduser(str(suite_dir))))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        provenance = {"repo_head": None, "manifest_digest": None}
-    if not suite_dir or provenance.get("repo_head") != \
-            rec.get("repo_head"):
+    suite_dir_text = str(suite_dir or "").replace(os.sep, "/")
+    if STALE_SUITE_MARKER in suite_dir_text:
         reasons.append(
-            "code head moved since the suite was recorded "
-            "(recorded %r, current %r); an old log must "
-            "never bind to a newer head"
-            % (rec.get("repo_head"),
-               provenance.get("repo_head")))
-    if provenance.get("manifest_digest") != \
-            rec.get("manifest_digest"):
-        reasons.append(
-            "gate module manifest digest changed since the "
-            "suite was recorded; the executing files changed "
-            "and the record is superseded until a fresh "
-            "suite run is recorded")
+            "the suite ran in the stale live tree (%s), whose "
+            "drift failures say nothing about the board; a "
+            "stale tree record must never be rebound, re-run "
+            "the suite in the repository checkout" % suite_dir)
+    else:
+        try:
+            provenance = suite_provenance(
+                os.path.abspath(os.path.expanduser(
+                    str(suite_dir))))
+        except (OSError, ValueError,
+                subprocess.SubprocessError):
+            provenance = {"repo_head": None,
+                          "manifest_digest": None}
+        if not suite_dir or provenance.get("repo_head") != \
+                rec.get("repo_head"):
+            reasons.append(
+                "code head moved since the suite was recorded "
+                "(recorded %r, current %r); an old log must "
+                "never bind to a newer head"
+                % (rec.get("repo_head"),
+                   provenance.get("repo_head")))
+        if provenance.get("manifest_digest") != \
+                rec.get("manifest_digest"):
+            reasons.append(
+                "gate module manifest digest changed since the "
+                "suite was recorded; the executing files changed "
+                "and the record is superseded until a fresh "
+                "suite run is recorded")
     generation_id = rec.get("generation_id")
     board_names = board_generation.BOARD_FILES[bool(early)]
     for name in board_names:
@@ -760,9 +905,13 @@ def main(argv=None):
         log_path = args.record_suite_log
         if not os.path.isabs(log_path):
             log_path = os.path.join(args.run_dir, log_path)
-        rec = record_suite_result(args.run_dir, log_path,
-                                  args.suite_exit_code,
-                                  args.suite_dir)
+        try:
+            rec = record_suite_result(args.run_dir, log_path,
+                                      args.suite_exit_code,
+                                      args.suite_dir)
+        except SuiteRecordRefused as exc:
+            print(f"suite record: STOP, {exc}")
+            return 2
         print(f"suite record: {rec['status']} "
               f"({rec.get('result_line') or 'no result line'}) "
               f"in {os.path.join(args.run_dir, SUITE_RECORD_NAME)}")

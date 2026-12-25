@@ -361,6 +361,7 @@ from suite_gate import (  # noqa: E402,F401
     SUITE_MAX_AGE,
     SUITE_RECORD_NAME,
     STALE_SUITE_MARKER,
+    SuiteRecordRefused,
     evaluate_suite_gate,
     record_suite_result,
     suite_gate_or_stop,
@@ -394,9 +395,13 @@ def main():
         log_path = args.record_suite_log
         if not os.path.isabs(log_path):
             log_path = os.path.join(RUN, log_path)
-        rec = record_suite_result(RUN, log_path,
-                                  args.suite_exit_code,
-                                  args.suite_dir)
+        try:
+            rec = record_suite_result(RUN, log_path,
+                                      args.suite_exit_code,
+                                      args.suite_dir)
+        except SuiteRecordRefused as exc:
+            print(f"suite record: STOP, {exc}")
+            return 2
         print(f"suite record: {rec['status']} "
               f"({rec.get('result_line') or 'no result line'}) "
               f"in {os.path.join(RUN, SUITE_RECORD_NAME)}")
