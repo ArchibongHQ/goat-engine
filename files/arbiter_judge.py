@@ -45,6 +45,7 @@ RESPONSE_SCHEMA = {
 ERROR_KINDS = (
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
+    "judge_route_dark_slot_required",
     "judge_route_misconfigured", "authentication_failed",
     "rate_limited", "provider_unavailable",
     "provider_rejected_request", "timeout", "network_unavailable",
@@ -56,6 +57,7 @@ ERROR_KINDS = (
 LOCAL_GATE_KINDS = frozenset((
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
+    "judge_route_dark_slot_required",
     "judge_route_misconfigured", "no_judge_checker_injected"))
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _GEMINI_HOST = "generativelanguage.googleapis.com"
@@ -176,12 +178,14 @@ ADAPTER_REGISTRY = {
         "state": "registered_connector_required",
         "connector_env": "GOAT_JUDGE_CLAUDE_CONNECTOR",
         "model_env": "GOAT_JUDGE_CLAUDE_MODEL",
+        "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
         "authority": _JUDGE_AUTHORITY},
     "vercel_gateway": {
         "provider": "vercel_gateway", "family": None,
         "state": "not_purchased_or_not_configured",
         "connector_env": "GOAT_JUDGE_GATEWAY_CONNECTOR",
         "model_env": "GOAT_JUDGE_GATEWAY_MODEL",
+        "dark_slot_env": "GOAT_JUDGE_DARK_SLOT",
         "authority": _JUDGE_AUTHORITY},
     "deterministic": {
         "provider": "deterministic", "family": None,
@@ -983,6 +987,7 @@ def _sender_checker(sender, provider, route_name, intended_model,
     latch_lock = threading.Lock()
     latch_kinds = {
         "credential_route_not_configured", "judge_route_disabled",
+        "judge_route_dark_slot_required",
         "judge_route_misconfigured", "token_pass_not_purchased",
         "authentication_failed", "model_not_found"}
 
@@ -1382,6 +1387,20 @@ def _adapter_checker(environ, route, transport_class, host,
         return _sender_checker(
             _unavailable_sender("judge_route_misconfigured"),
             route, route, None, max_transport_attempts=1)
+    # Dark route code fence. Claude and the Vercel gateway stay
+    # dark in code, not only in configuration state: naming a
+    # connector and model cannot enable either route. The
+    # explicit slot flag must name this exact route, which is
+    # the operator record that the route slot was opened on
+    # purpose. Absent, blank, generic, or other route values
+    # refuse by name before any transport is built, so no
+    # credential helper, network call, or purchase is reached.
+    if str(environ.get("GOAT_JUDGE_DARK_SLOT") or "").strip() \
+            != route:
+        return _sender_checker(
+            _unavailable_sender(
+                "judge_route_dark_slot_required"),
+            route, route, model, max_transport_attempts=1)
     try:
         sender = transport_class(
             model=model,
@@ -1404,7 +1423,10 @@ def default_judge_checker(environ=None):
     GOAT_JUDGE_ROUTE is gemini_testing, kimi_token_pass,
     claude_connector, vercel_gateway, deterministic, or no_model. GOAT_JUDGE_GEMINI_CONNECTOR names the registered
     connector. GOAT_JUDGE_GEMINI_MODEL names the testing model.
-    GOAT_JUDGE_TIMEOUT_S bounds one provider call.
+    GOAT_JUDGE_TIMEOUT_S bounds one provider call. The dark
+    Claude and Vercel gateway routes also need
+    GOAT_JUDGE_DARK_SLOT naming that exact route, or the code
+    fence refuses by name and the route stays dark.
     """
     environ = os.environ if environ is None else environ
     route = str(environ.get("GOAT_JUDGE_ROUTE")
