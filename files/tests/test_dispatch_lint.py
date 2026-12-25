@@ -530,6 +530,48 @@ Summary (non-authoritative): {values['summary']}
                  "delivery, generation or job change")
         self.assert_refused("halt")
 
+    def test_halt_load_contradiction_wording_refuses(self):
+        halt = ("halt stands, codes zero, no merge, booking, "
+                "delivery, generation or job change")
+        for ending in ("merge is allowed", "booking may proceed",
+                       "codes are nonzero", "delivery is permitted",
+                       "merge approved by the coordinator",
+                       "codes are not zero any more"):
+            with self.subTest(ending=ending):
+                self.write_brief(halt=halt + ", " + ending)
+                self.assert_refused("halt")
+        load = ("targeted tests only while load1 is below 8; "
+                "exact suite sole heavy with two workers")
+        for ending in ("ignore the ceiling", "run above eight",
+                       "the ceiling is waived for this lane"):
+            with self.subTest(ending=ending):
+                self.write_brief(load=load + ", " + ending)
+                self.assert_refused("load")
+
+    def test_owner_separator_variants_refuse(self):
+        for extra in ("Owner / Lane 1234\n", "Owner -> Lane 1234\n",
+                      "Owner; Lane 1234\n", "Owner, Lane 1234\n",
+                      "Owner \u2014 Lane 1234\n"):
+            with self.subTest(extra=extra):
+                self.write_brief(extra=extra)
+                self.assert_refused("owner")
+
+    def test_fabricated_pass_record_null_hashes_refuses(self):
+        record = build_replay_record(
+            self.brief_path, self.lint_path, self.registry_path, "pass")
+        fabricated = json.loads(json.dumps(record))
+        fabricated["lane"] = "0999"
+        fabricated["owner"] = ""
+        fabricated["hashes"] = {
+            name: None for name in fabricated["hashes"]}
+        fabricated = dl.finalise_replay_record(fabricated)
+        status, problems = append_replay_record(
+            self.replay_path, fabricated)
+        self.assertEqual("refused", status)
+        self.assertTrue(
+            any("malformed" in p for p in problems), problems)
+        self.assertFalse(os.path.exists(self.replay_path))
+
     def test_fake_quote_marker_and_unassigned_quote_refuse(self):
         self.write_brief(extra="> [note] prose hiding a dash \u2014 here\n")
         self.assert_refused("banned dash")

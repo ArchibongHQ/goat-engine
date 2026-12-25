@@ -53,10 +53,15 @@ not ending in a newline, the torn-append shape, refuses by name and
 appends nothing, so existing evidence is never concatenated over or
 destroyed. Invalid UTF-8 in the brief refuses by name with exit 2.
 Duplicate label variants of the registry pair, rows, exact-words and
-artefact lines refuse beside the exact lines. --verify-replay PATH
-recomputes the current hashes and refuses unless the exact record is
-present. A replay record is evidence of a lint run only. It does not
-dispatch an agent.
+artefact lines refuse beside the exact lines. A pass record binds
+all six hashes; a null hash on a pass verdict is malformed and
+refuses, so a fabricated pass record with null hashes appends
+nothing. Append alone is never proof: append binds what the caller
+built, and --verify-replay PATH recomputes the current hashes and
+refuses unless the exact record is present, which is the binding
+check. A CRLF terminated replay file stays readable. A replay
+record is evidence of a lint run only. It does not dispatch an
+agent.
 
 Production caller absent: no repository code spawns lanes, and this
 checker is isolated until the coordinator wiring window runs it
@@ -553,6 +558,9 @@ def _record_shape_problem(record):
         if value is not None and not (
                 isinstance(value, str) and _HEX64.fullmatch(value)):
             return f"record hash {name} is not a sha256 value or null"
+        if record["verdict"] == "pass" and value is None:
+            return (f"record hash {name} is null on a pass verdict, "
+                    "a pass record binds all six hashes")
     if not (isinstance(record["record_sha256"], str)
             and _HEX64.fullmatch(record["record_sha256"])):
         return "record record_sha256 is not a sha256 value"
