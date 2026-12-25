@@ -27,7 +27,8 @@ effect from the closed Peter effect vocabulary, and the effect word
 must be named in the row scope or exact words, with the pass
 message naming which one carried it. Generic words such as market,
 odds, rule, directive, decision, category, population and
-selection are outside the vocabulary: a shared generic word between
+selection and select are outside the vocabulary: a shared generic
+word between
 effect and scope is not relevance. An effect the row does not name
 is a relevance block in the Peter decision packet, never a silent
 pass. A reviewer acceptance of an irrelevant effect is a warn,
@@ -42,12 +43,18 @@ exact words, never in an annotation claim:
 Detection is structural as well as verbal. Slice caps with a
 numeric or arithmetic bound expression, nested islice, selection
 helper calls carrying a numeric count such as keep_best(legs, 2)
-or head(sorted(legs, key=rank), 2), trim and keep helpers naming
-a count in the function name such as trim_to_two, numeric
+or head(sorted(legs, key=rank), 2), selection helpers naming a
+count in the function name such as trim_to_two, first_two,
+take_two, choose_two, best_two, pick_top_two or top2, while the
+same helpers with no count in name or argument do not judge,
+numeric
 comparison fences whose block continues, breaks, returns, raises,
-drops, collects, empties a collection, filters by assignment,
-assigns from a removal helper, deletes an item, or sets an
-eligibility flag such as leg.bookable = False, boolean assignment
+drops, collects, empties a collection, filters by assignment or
+by slice assign filter comprehension, assigns from a removal
+helper, deletes an item, or writes an eligibility flag by
+assignment, setattr or dict update, such as leg.bookable = False,
+setattr(leg, 'bookable', False) or leg.update(bookable=False),
+while a label or seen flag write does not judge, boolean assignment
 and conditional expressions carrying a numeric comparison,
 eligibility names in conditions, discard and remove calls, ban
 and disallow calls, comprehension filters, config numeric limits
@@ -111,14 +118,18 @@ A lane choice effect vocabulary is closed: rank, ranking, log,
 logging, print, printing, label, labelling and labeling warn.
 Every other effect word, known or unknown, blocks for a lane
 choice. Warnings fail the merge gate by default. The allow-warn
-flag exists for census reporting only and the merge caller must
-never pass it.
+and allow-empty-diff flags exist for census reporting only: the
+checker itself refuses either flag outside an unpinned census
+run, exit 2 naming census, so a pinned gate line carrying one
+never exits 0 on a warn or an empty diff. The merge caller line
+carries neither flag.
 
 Run it on a diff before merge and on named code surfaces at ship.
 The registry and its sha256 pin are required in diff, base and
 path gate modes. An empty diff is named no change judged and
-refused unless the caller explicitly allows it for a branch with
-no commits. Missing or malformed files exit 2 with the path
+refused in gate mode; allow-empty-diff accepts it only in an
+unpinned census run, printed CENSUS ONLY, never as a gate
+verdict. Missing or malformed files exit 2 with the path
 named, never a traceback:
 
     python3 files/orphan_rule_audit.py --registry <registry.json> \
@@ -170,7 +181,10 @@ recount the same main slip builder at 488 unmapped findings, all
 block, by scan_text with an empty registry. After the lane 295
 structural repair the same recount is 512 detector findings, and
 after the lane 326 repair it is 515, the widened body, slice,
-helper and config shapes naming three more lines. That count is
+helper and config shapes naming three more lines. After the lane
+353 repair the recount is still 515: the setattr, dict update,
+slice assign and count in name shapes name no new slip builder
+line. That count is
 detector findings, never 515 proven invented rules: it mixes real
 legacy rules with naming noise the annotation programme must judge
 line by line. It is the annotation programme owed before the
@@ -214,12 +228,14 @@ Declaration limits, named plainly: a none-not-a-rule reviewer
 name, a relevance reviewer acceptance and a lane choice effect
 word are declarations. The checker validates the reviewer identity
 shape, an answerable lane number or dotted handle, and refuses
-generic names, but it does not verify that the named reviewer
+generic names, but the shape is not identity proof: anyone.smith,
+peter.archibong and lane999 pass the shape and land as a warn,
+never a pass. It does not verify that the named reviewer
 actually accepted, and the effect word is trusted over code shape.
 All three only ever warn, warnings fail the merge gate by default,
-and allow-warn is census reporting only, so none merges through a
-correct caller. The coordinator verifies the named reviewer
-actually accepted before clearing a warn.
+and allow-warn is census reporting only and refused in gate mode,
+so none merges through a correct caller. The coordinator verifies
+the named reviewer actually accepted before clearing a warn.
 
 Provisional entries may exist in the registry to name a value under
 test. A rule mapped to a provisional row blocks. Promotion of a
