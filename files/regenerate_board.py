@@ -39,8 +39,14 @@ regeneration time (WAT) are re-acquired, re-analysed and re-booked;
 fixtures already kicked off or inside that bookable buffer are
 excluded, never re-analysed or re-booked. After the self-check swaps
 are board-gated, the Arbiter producer promotes its finals into the
-canonical verdicts and slips before the final slip rebuild, report
-and booking, so no regeneration ships a pre-Arbiter board.
+canonical verdicts. The exact Arbiter final odds refresh then
+reprices those signed selections in one fresh snapshot, with no
+rescue and no regate, before the final slip rebuild, report and
+booking, so no regeneration ships a pre-Arbiter board or a board
+priced from stale odds. Every subprocess receives GOAT_RUN_DIR and
+the cron governing rollout flags from this driver, never from the
+caller shell. The fresh suite record is the one exception and
+strips every rollout flag.
 
 Safety rules (all fail-closed):
 - Dry-run is the default: --book must be passed explicitly to mint codes.
@@ -162,9 +168,54 @@ ROLLOUT_FLAGS = (
     "GOAT_PHASE3_EDGE_GATE",
     "GOAT_PHASE4_PRICE_BLIND_RANKING",
     "GOAT_PHASE5_VERIFIER_FOLDIN",
+    "GOAT_PHASE6_ADVISOR",
     "GOAT_D42_NON_SENIOR_EXCLUSION",
     "GOAT_PHASE7_OBJECTIVE",
+    "GOAT_BATCHC_CORNERS_NB",
 )
+
+# The cron governing pipeline environment, owned by this driver.
+# Lane 183 proved the failure class on 25 December 2026: a manual
+# shell with GOAT_RUN_DIR unset sent enrichment to the stale
+# 2026-12-06 default, and a second manual shell with the rollout
+# flags unset withheld with CANNOT_DERIVE_CAP. Generation steps
+# therefore receive this exact environment from the driver, never
+# from the caller shell. A None value deletes the flag in
+# run_step. Phase 3, Phase 6 and D42 stay off.
+GOVERNING_ROLLOUT_FLAGS = {
+    "GOAT_PHASE1_NEW_FAMILIES": "1",
+    "GOAT_PHASE2_STORY_FIRST": "1",
+    "GOAT_PHASE3_EDGE_GATE": None,
+    "GOAT_PHASE4_PRICE_BLIND_RANKING": "1",
+    "GOAT_PHASE5_VERIFIER_FOLDIN": "1",
+    "GOAT_PHASE6_ADVISOR": None,
+    "GOAT_D42_NON_SENIOR_EXCLUSION": None,
+    "GOAT_PHASE7_OBJECTIVE": "1",
+    "GOAT_BATCHC_CORNERS_NB": "1",
+}
+
+
+def pipeline_env(run_dir, manifest_path, regen_time):
+    """Exact environment for every regeneration subprocess.
+
+    GOAT_RUN_DIR always names this run folder, so no step can
+    fall back to a stale dated default. The governing rollout
+    flags are set or deleted exactly as the cron pipeline runs
+    them. The fresh suite is the one exception: it strips every
+    rollout flag in record_fresh_suite.
+    """
+    stamp = (regen_time.isoformat()
+             if hasattr(regen_time, "isoformat")
+             else str(regen_time))
+    env = {
+        "GOAT_RUN_DIR": os.path.abspath(os.path.expanduser(
+            str(run_dir))),
+        "GOAT_REGEN_MANIFEST": os.path.abspath(
+            os.path.expanduser(str(manifest_path))),
+        "GOAT_REGEN_TIME_WAT": stamp,
+    }
+    env.update(GOVERNING_ROLLOUT_FLAGS)
+    return env
 
 
 def resolve_suite_dir(suite_dir=None):
@@ -245,7 +296,9 @@ def record_fresh_suite(run_dir, suite_dir=None, runner=None):
     command = [sys.executable,
                os.path.join(resolved, "tests", "run_tests.py")]
     env = {key: value for key, value in os.environ.items()
-           if key not in ROLLOUT_FLAGS}
+           if key not in ROLLOUT_FLAGS
+           and key not in ("GOAT_RUN_DIR", "GOAT_REGEN_MANIFEST",
+                           "GOAT_REGEN_TIME_WAT")}
     exit_code = (runner or _run_fresh_suite)(
         command, resolved, env, log_path)
     import suite_gate
@@ -609,7 +662,11 @@ def _stop_process_group(proc):
 
 def run_step(name, cmd, run_dir, env_extra=None, timeout_s=None):
     env = dict(os.environ)
-    env.update(env_extra or {})
+    for key, value in (env_extra or {}).items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = str(value)
     bound = _step_timeout_s(timeout_s, env)
     print(f"[regen] step {name}: {' '.join(cmd)} "
           f"(timeout {bound:g} seconds)")
@@ -760,7 +817,7 @@ def build_slips_file(run_dir, env_extra=None, board_type="main"):
 
 
 def apply_post_verify_gate(run_dir, env_extra=None,
-                           board_type="main"):
+                           board_type="main", date=None):
     """Board-gate the promoted board before report/book (F-322).
 
     The merge-time gate runs in the analyse step; the self-check's
@@ -812,6 +869,41 @@ def apply_post_verify_gate(run_dir, env_extra=None,
             "canonical verdicts, so slips, report and booking "
             "would read the pre-Arbiter board; refusing to "
             "regenerate")
+    # Exact odds refresh of the signed finals, after promotion
+    # and before the final slip rebuild. Lane 183 promoted
+    # fifty-four finals on 25 December 2026 at odds retrieved
+    # thirteen hours earlier. Every non-Lottery slip then
+    # emptied as stale and all twenty-nine Lottery legs failed
+    # freshness. Arbiter final mode reprices the exact fixture,
+    # market, specifier and outcome only. It never rescues,
+    # regates, swaps, watchlists or erases a signed final for
+    # odds drift. A gone exact market or a kickoff inside the
+    # thirty minute buffer becomes the named exception for
+    # that leg only. Priced artefacts from before promotion are
+    # renamed aside by the refresh, then slips rebuild from the
+    # refreshed snapshot and the report step rebuilds the
+    # report. That order keeps one snapshot across verdict
+    # stamps, events_fresh, slips, report and booking.
+    refresh_date = date or str(
+        (env_extra or {}).get("GOAT_REGEN_TIME_WAT") or "")[:10]
+    if not refresh_date:
+        refresh_date = os.path.basename(
+            os.path.abspath(run_dir))
+    _refresh = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "refresh_selection_odds.py")
+    if not os.path.isfile(_refresh):
+        _refresh = os.path.join(
+            LIVE_FILES, "refresh_selection_odds.py")
+    run_step("odds refresh (Arbiter finals)",
+             [sys.executable, _refresh,
+              "--run-dir", run_dir,
+              "--date", refresh_date,
+              "--arbiter-final",
+              "--no-regate",
+              "--invalidate-priced-board",
+              "--buffer-minutes", "30"],
+             run_dir, env_extra)
     build_slips_file(run_dir, env_extra, board_type)
 
 
@@ -965,8 +1057,7 @@ def _main(argv=None):
         raise RegenError("kickoff filter left zero fixtures — nothing to "
                          "regenerate; refusing to build an empty board")
 
-    env_extra = {"GOAT_REGEN_MANIFEST": manifest_path,
-                 "GOAT_REGEN_TIME_WAT": regen_time.isoformat()}
+    env_extra = pipeline_env(run_dir, manifest_path, regen_time)
 
     # ---- pipeline ---------------------------------------------------------
     verdicts_path = os.path.join(run_dir, "verdicts.json")
@@ -1050,7 +1141,8 @@ def _main(argv=None):
             # blocks. F-322: gate the promoted board and rebuild
             # slips before report/book — swaps must never reintroduce
             # a pick the merge-time gate cut. Fail-closed.
-            apply_post_verify_gate(run_dir, env_extra, args.board_type)
+            apply_post_verify_gate(
+                run_dir, env_extra, args.board_type, date=date)
             # NE14: pool lists for the report dashboard
             # (best-effort — skipped when the verdicts carry no
             # goal_verifier blocks), from the gated board.

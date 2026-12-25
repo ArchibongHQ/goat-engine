@@ -304,6 +304,11 @@ class TestRegenDriverWiring(unittest.TestCase):
         # Test-change-reason: P0 20 Dec 2026. The story stage loads
         # events_story.json, so slim and the 400 MB preflight run
         # right before it, in that order.
+        # Test-change-reason: lane 185 adds the exact Arbiter
+        # final odds refresh after promotion and before the
+        # final slip rebuild, because the 25 December 2026
+        # regeneration promoted finals at thirteen hour old
+        # odds and every non-Lottery slip then emptied as stale.
         self.assertEqual(names, ["acquire", "enrich", "analyse",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
@@ -313,6 +318,7 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "verify (engine self-check)",
                                  "board gate (post-self-check swaps)",
                                  "arbiter (promote finals)",
+                                 "odds refresh (Arbiter finals)",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "report",
@@ -456,6 +462,121 @@ class TestRegenStepTimeout(unittest.TestCase):
                         self.tmp, timeout_s=30)
         self.assertIn("step report failed (exit 3)",
                       str(caught.exception))
+
+
+class TestRegenGoverningEnvironment(unittest.TestCase):
+    """Lane 185: the driver owns its pipeline environment.
+
+    The 25 December 2026 regeneration first read the wrong run
+    folder because GOAT_RUN_DIR was unset in the caller shell,
+    then withheld because the cron rollout flags were unset in
+    that same shell. A deterministic driver cannot depend on
+    either accident of invocation.
+    """
+
+    def test_pipeline_env_sets_run_dir_and_governing_flags(self):
+        regen_time = rb.parse_regen_time(
+            "2026-12-25 11:11:00+01:00")
+        env = rb.pipeline_env(
+            "/tmp/run-2026-12-25",
+            "/tmp/run-2026-12-25/regen_v2/regen_manifest.json",
+            regen_time)
+        self.assertEqual(env["GOAT_RUN_DIR"],
+                         "/tmp/run-2026-12-25")
+        self.assertEqual(
+            env["GOAT_REGEN_MANIFEST"],
+            "/tmp/run-2026-12-25/regen_v2/regen_manifest.json")
+        self.assertEqual(env["GOAT_REGEN_TIME_WAT"],
+                         "2026-12-25T11:11:00+01:00")
+        for flag in ("GOAT_PHASE1_NEW_FAMILIES",
+                     "GOAT_PHASE2_STORY_FIRST",
+                     "GOAT_PHASE4_PRICE_BLIND_RANKING",
+                     "GOAT_PHASE5_VERIFIER_FOLDIN",
+                     "GOAT_PHASE7_OBJECTIVE",
+                     "GOAT_BATCHC_CORNERS_NB"):
+            self.assertEqual(env[flag], "1", flag)
+        for flag in ("GOAT_PHASE3_EDGE_GATE",
+                     "GOAT_PHASE6_ADVISOR",
+                     "GOAT_D42_NON_SENIOR_EXCLUSION"):
+            self.assertIsNone(env[flag], flag)
+        self.assertEqual(
+            set(rb.ROLLOUT_FLAGS),
+            {"GOAT_PHASE1_NEW_FAMILIES",
+             "GOAT_PHASE2_STORY_FIRST",
+             "GOAT_PHASE3_EDGE_GATE",
+             "GOAT_PHASE4_PRICE_BLIND_RANKING",
+             "GOAT_PHASE5_VERIFIER_FOLDIN",
+             "GOAT_PHASE6_ADVISOR",
+             "GOAT_PHASE7_OBJECTIVE",
+             "GOAT_BATCHC_CORNERS_NB",
+             "GOAT_D42_NON_SENIOR_EXCLUSION"})
+
+    def test_run_step_none_env_value_deletes_caller_flag(self):
+        with mock.patch.dict(
+                os.environ,
+                {"GOAT_PHASE3_EDGE_GATE": "1",
+                 "GOAT_RUN_DIR": "/wrong/run"}):
+            out = rb.run_step(
+                "enrich",
+                [sys.executable, "-c",
+                 "import os; print(os.environ.get("
+                 "'GOAT_PHASE3_EDGE_GATE')); "
+                 "print(os.environ.get('GOAT_RUN_DIR'))"],
+                tempfile.gettempdir(),
+                {"GOAT_PHASE3_EDGE_GATE": None,
+                 "GOAT_RUN_DIR": "/right/run"},
+                timeout_s=30)
+        self.assertEqual(out.stdout.splitlines(),
+                         ["None", "/right/run"])
+
+    def test_arbiter_refresh_runs_before_final_slips(self):
+        tmp = tempfile.mkdtemp(prefix="lane185-regen-order-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+            json.dump({"verdicts": []}, fh)
+        calls = []
+
+        def fake_run_step(name, cmd, run_dir, env_extra=None):
+            calls.append((name, list(cmd), dict(env_extra or {})))
+            if name.startswith("arbiter"):
+                with open(os.path.join(
+                        run_dir, "verdicts.json"), "w") as fh:
+                    json.dump({"verdicts": [],
+                               "arbiter_promoted": True}, fh)
+            return mock.Mock()
+
+        env = rb.pipeline_env(
+            tmp, os.path.join(tmp, "regen_manifest.json"),
+            rb.parse_regen_time("2026-12-25 11:11:00+01:00"))
+        with mock.patch.object(rb, "run_step",
+                               side_effect=fake_run_step), \
+                mock.patch.object(rb, "build_slips_file") as slips:
+            rb.apply_post_verify_gate(
+                tmp, env, "remaining-fixtures",
+                date="2026-12-25")
+        self.assertEqual(
+            [name for name, _cmd, _env in calls],
+            ["board gate (post-self-check swaps)",
+             "arbiter (promote finals)",
+             "odds refresh (Arbiter finals)"])
+        refresh_cmd = calls[-1][1]
+        self.assertIn("refresh_selection_odds.py",
+                      " ".join(refresh_cmd))
+        for flag in ("--run-dir", "--date", "--arbiter-final",
+                     "--no-regate",
+                     "--invalidate-priced-board",
+                     "--buffer-minutes"):
+            self.assertIn(flag, refresh_cmd)
+        self.assertEqual(
+            refresh_cmd[refresh_cmd.index("--date") + 1],
+            "2026-12-25")
+        self.assertEqual(
+            refresh_cmd[
+                refresh_cmd.index("--buffer-minutes") + 1],
+            "30")
+        self.assertEqual(calls[-1][2]["GOAT_RUN_DIR"], tmp)
+        slips.assert_called_once_with(
+            tmp, env, "remaining-fixtures")
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ ROLLOUT_FLAGS = ("GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
                  "GOAT_PHASE3_EDGE_GATE",
                  "GOAT_PHASE4_PRICE_BLIND_RANKING",
                  "GOAT_PHASE5_VERIFIER_FOLDIN",
+                 "GOAT_PHASE6_ADVISOR",
                  "GOAT_D42_NON_SENIOR_EXCLUSION", "GOAT_PHASE7_OBJECTIVE",
                  # Corners too (20 Dec 2026): qa.toml flag-on mode
                  # exports GOAT_BATCHC_CORNERS_NB=1 while flag-off
