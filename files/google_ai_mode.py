@@ -4814,9 +4814,18 @@ def apply_backfill_to_events(events, date: str, run_dir,
             else:
                 return False
         return True
+    # Lane 423: grouping and row lookup read the same shared
+    # present-key identifier the gate accepted through, string
+    # results only, so event_id only, exact 0 or false, string
+    # and numeric zero, and None or blank beside a valid
+    # spelling land on their row. The old eventId spelling
+    # raised KeyError and the truthiness row lookup turned 0
+    # and false into an empty string that matched nothing.
     for entry in (gap_answers.get("entries") or []):
         if _gap_entry_ok(entry):
-            entries_by_id.setdefault(str(entry["eventId"]), []).append(entry)
+            _entry_id = _gapfill.event_identifier(entry)
+            if isinstance(_entry_id, str):
+                entries_by_id.setdefault(_entry_id, []).append(entry)
     field_label = {"corners_for_against": "corners"}
     # Lane 315 Medium 6: consumed counts fixtures with a landed
     # field, and the side-level counts ride beside it in their
@@ -4828,8 +4837,9 @@ def apply_backfill_to_events(events, date: str, run_dir,
     for row in rows:
         if not isinstance(row, dict):
             continue
-        entries = entries_by_id.get(
-            str(row.get("eventId") or row.get("event_id") or "")) or []
+        _row_id = _gapfill.event_identifier(row)
+        entries = (entries_by_id.get(_row_id)
+                   if isinstance(_row_id, str) else None) or []
         if not entries:
             continue
         trace = _gapfill.apply_gapfill(row, entries, run_date=date)
