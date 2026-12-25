@@ -567,7 +567,6 @@ _CONTAINER_SEGMENTS = {
     "finals",
 }
 _MUTATING_METHODS = {"update", "setdefault"}
-_MERGE_NAME = re.compile(r"(merge|patch|update|apply)", re.IGNORECASE)
 _HELPER_DEPTH_CAP = 4
 _MERGE_SEGMENTS = {
     "merge", "patch", "update", "apply", "leg", "legs", "row",
