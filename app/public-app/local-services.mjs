@@ -341,6 +341,26 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
       catch (e) { return e.code === 'EPERM'; }
     };
     let lockFd = null;
+    // Every retry path in the acquire loop is bounded by the same
+    // deadline and the same wait, including a steal whose sidecar
+    // append or unlink throws and a lock read that keeps throwing.
+    // Expiry throws claim_persistence_failed naming the lock and
+    // sidecar state classes only, never raw lock content, and
+    // nothing has been written. An unrecorded steal never happens:
+    // a failed append leaves the lock in place until the deadline.
+    const waitOrThrow = (detail) => {
+      if (Date.now() > deadline) {
+        const err = new Error('db_lock_timeout');
+        err.code = 'claim_persistence_failed';
+        err.detail = detail;
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    };
+    // Steal records are appended once per exact judged lock
+    // content, so an unlink that keeps throwing after a recorded
+    // steal does not spam the sidecar on every retry.
+    let recordedStealRaw = null;
     while (lockFd === null) {
       try {
         lockFd = openSync(lockPath, 'wx', 0o600);
@@ -349,36 +369,73 @@ export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 3
           heartbeatAt: Date.now() }));
         fsyncSync(lockFd);
       } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
+        if (e.code !== 'EEXIST') {
+          // Create, write, or sync failed. Remove a partial lock
+          // this process just created so it cannot block others
+          // as an unowned stale lock, then fail by name.
+          if (lockFd !== null) {
+            try { closeSync(lockFd); } catch { /* already closed */ }
+            lockFd = null;
+            try {
+              if (parseLock(readFileSync(lockPath, 'utf8'))?.token
+                === lockToken) unlinkSync(lockPath);
+            } catch { /* already gone or replaced */ }
+          }
+          const err = new Error('db_lock_create_failed');
+          err.code = 'claim_persistence_failed';
+          err.detail = { lock: 'create_failed', sidecar: 'not_attempted' };
+          err.cause = e;
+          throw err;
+        }
         let raw = null; let mtimeMs = null;
         try { raw = readFileSync(lockPath, 'utf8');
-          mtimeMs = statSync(lockPath).mtimeMs; } catch { continue; }
+          mtimeMs = statSync(lockPath).mtimeMs; }
+        catch {
+          waitOrThrow({ lock: 'unreadable', sidecar: 'not_attempted' });
+          continue;
+        }
         const owner = parseLock(raw);
         const stealReason = owner && !pidAlive(owner.pid) ? 'owner_dead'
           : !owner && Date.now() - mtimeMs > lockStaleMs
             ? 'heartbeat_stale_unowned' : null;
         if (stealReason) {
+          const lockState = stealReason === 'owner_dead'
+            ? 'dead_owner' : 'unowned_stale';
+          if (recordedStealRaw !== raw) {
+            try {
+              appendFileSync(`${path}.lock-steals.log`,
+                `${JSON.stringify({ at: new Date().toISOString(),
+                  stolenPid: owner?.pid ?? null,
+                  stolenTokenHash: owner?.token
+                    ? createHash('sha256').update(owner.token).digest('hex')
+                    : null,
+                  reason: stealReason, byPid: process.pid })}\n`,
+                { mode: 0o600 });
+              recordedStealRaw = raw;
+            } catch {
+              waitOrThrow({ lock: lockState, sidecar: 'append_failed' });
+              continue;
+            }
+          }
+          // Remove only the exact lock judged stealable. If the
+          // content changed, a new owner holds it; judge again
+          // after the same bounded wait.
+          let removed = false;
           try {
-            appendFileSync(`${path}.lock-steals.log`,
-              `${JSON.stringify({ at: new Date().toISOString(),
-                stolenPid: owner?.pid ?? null,
-                stolenTokenHash: owner?.token
-                  ? createHash('sha256').update(owner.token).digest('hex')
-                  : null,
-                reason: stealReason, byPid: process.pid })}\n`,
-              { mode: 0o600 });
-            // Remove only the exact lock judged stealable. If the
-            // content changed, a new owner holds it; judge again.
-            if (readFileSync(lockPath, 'utf8') === raw) unlinkSync(lockPath);
-          } catch { /* unrecorded steal never happens; wait below */ }
+            if (readFileSync(lockPath, 'utf8') === raw) {
+              unlinkSync(lockPath);
+              removed = true;
+            }
+          } catch {
+            waitOrThrow({ lock: lockState, sidecar: 'unlink_failed' });
+            continue;
+          }
+          if (!removed) {
+            waitOrThrow({ lock: 'replaced', sidecar: 'recorded' });
+          }
           continue;
         }
-        if (Date.now() > deadline) {
-          const err = new Error('db_lock_timeout');
-          err.code = 'claim_persistence_failed';
-          throw err;
-        }
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+        waitOrThrow({ lock: 'live_owner', sidecar: 'not_attempted' });
       }
     }
     const lockIsOurs = () => {
