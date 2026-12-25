@@ -11,13 +11,23 @@ import { createApp } from '../server.mjs';
 import { normalizeAiSearchScores, createProduct } from '../product.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-product-'));
+// Lane742: the 3 odds slip carries its generation and leg tuples,
+// as a real board document must, so board-feed can bind the B8
+// claim identity. Without them the coded day reads identity
+// unbound and the reveal correctly refuses without consuming.
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: '2026-12-17',
+  generation_id: 'gen-2026-12-17-fixture',
   codes: { 'Steady 2': 'TEST22', 'Banker Treble': 'TEST23', '3 odds': 'TEST03' },
   slips: [
     { category: 'steady_2', display_name: 'Steady 2', code: 'TEST22', legs: 2, combined_odds: 2.4 },
     { category: 'banker_treble', display_name: 'Banker Treble', code: 'TEST23', legs: 3, combined_odds: 3.1 },
-    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', legs: 3, combined_odds: 3.1 },
+    { category: 'three_odds', display_name: '3 odds', code: 'TEST03', combined_odds: 3.1,
+      legs: [
+        { eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
+        { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' },
+        { eventId: 'sr:match:3', market: 'Home Win', specifier: '', outcome: 'Home' },
+      ] },
     { category: 'three_odds_enhanced', display_name: '3.0 Odds Enhanced', code: 'TEST33', legs: 3, combined_odds: 3.2 },
   ],
 }));
