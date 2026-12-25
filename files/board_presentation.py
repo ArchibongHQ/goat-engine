@@ -553,8 +553,10 @@ def audit_blocked(v):
     release gate already apply, so the card can never call a
     final watchlist while the slip builder admits it. A stale
     audit and UNVERIFIABLE still fence every row here.
-    Synthetic legs from a signed fixture keep their parity
-    fence pending Peter's ruling, named in leg_parity.
+    Synthetic legs keep the audit fence only in the signed
+    leg own market (A1 adopted 25 Dec 2026 under Peter
+    delegated approval); cross-market legs are labelled
+    and penalty-ranked, named in leg_parity.
     """
     if audit_stale(v):
         return True
@@ -694,14 +696,18 @@ def gate_pass(v, booking_time=None):
     # Corners and clean-sheet legs need a SUPPORTED audit in
     # the slip pool, and a corners leg needs its sourced
     # lambda on record, so the card cannot split from slips.
-    # A signed Arbiter final is exempt from the supported-only
-    # reading for the same reason audit_blocked scopes it:
-    # slip admission has no supported-only fence, and the
-    # card must not watchlist what Arbiter signed.
+    # A signed Arbiter final is exempt from both readings for
+    # the same reason audit_blocked scopes it: slip admission
+    # has no supported-only fence and treats a missing corners
+    # lambda as a printed label with a ranking penalty, never
+    # an admission fence (lane 284). The card must not
+    # watchlist what Arbiter signed and the builder admits.
+    # Headlines keep the stricter bar in headline_pass.
     if not final and (_is_corners(v) or _is_clean_sheet(v)) \
             and accepted_audit_label(v) != "SUPPORTED":
         return False
-    if _is_corners(v) and not _corners_lambda_sourced(v):
+    if not final and _is_corners(v) \
+            and not _corners_lambda_sourced(v):
         return False
     reasons, shippable = _clean_pool_probe(v)
     return not reasons and shippable
@@ -767,7 +773,12 @@ def watchlist_reason(v, booking_time=None):
             "evidence audit %s; a %s leg needs a SUPPORTED "
             "audit for slips, so this pick is watchlist only"
             % (accepted_audit_label(v) or "not recorded", kind))
-    if _is_corners(v) and not _corners_lambda_sourced(v):
+    if not arbiter_final(v) and _is_corners(v) \
+            and not _corners_lambda_sourced(v):
+        # Unsigned only, lane 284: on the exact signed final a
+        # missing corners lambda is a printed label with a
+        # ranking penalty in the slip builder, never a
+        # watchlist fence, so the card names no lambda fence.
         parts.append("corners lambda not sourced on record; "
                      "watchlist only")
     reasons, shippable = _clean_pool_probe(v)

@@ -1408,10 +1408,12 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
 #   it prints and penalty-ranks behind cleaner legs and never
 #   fences, because downstream code must not erase what
 #   Arbiter signed (lane 213 and lane 229, 25 Dec 2026).
-#   Synthetic legs from a signed fixture keep the parity
-#   evidence_floor fence pending Peter's ruling, named in
-#   leg_parity.stamp_parity. Do not rebuild the signed fence
-#   from this comment block.
+#   Synthetic legs keep the audit fence only in the signed
+#   leg own market (A1 adopted 25 Dec 2026 under Peter
+#   delegated approval); cross-market synthetic legs carry
+#   the label printed and penalty-ranked in slip_admission,
+#   leg_parity.stamp_parity and oracle_views. Do not rebuild
+#   the signed fence from this comment block.
 # - M1 hard trigger: no clean slip; Lottery only, labelled
 #   speculative on the leg and the slip.
 # - thin_data: no slip at all (was config-flag-only; xG, NONSENIOR
@@ -1707,6 +1709,12 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
         if label not in out:
             out.append(label)
     audits = {audit_verdict(leg), audit_verdict(v)}
+    if "NOT_SUPPORTED" in audits:
+        # Printed label in every case (A1, 25 Dec 2026): on
+        # the exact signed final and on a cross-market
+        # synthetic leg it penalty-ranks; own-market and
+        # unsigned legs also fence in slip_admission.
+        out.append("audit_not_supported")
     if "WEAKLY_SUPPORTED" in audits:
         out.append("audit_weakly_supported")
     if "UNVERIFIABLE" in audits:
@@ -1723,6 +1731,105 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
     if is_corners_leg(leg) and _corners_lambda(v, leg) is None:
         out.append("corners_lambda_unsourced")
     return out
+
+
+def _leg_identity(row):
+    """Booking identity of a leg or verdict row: event, market,
+    specifier and outcome, normalised for comparison. The
+    bookAs block carries the same identity on Tier 1 legs.
+    A missing specifier reads as empty; the outcome usually
+    carries the line, so an empty specifier beside an exact
+    market and outcome match does not split one leg in two."""
+    row = row if isinstance(row, dict) else {}
+    book = row.get("bookAs") if isinstance(
+        row.get("bookAs"), dict) else {}
+    event = row.get("eventId") or row.get("event_id")
+    market = row.get("market") or book.get("market_name")
+    specifier = row.get("specifier")
+    if specifier is None:
+        specifier = book.get("specifier")
+    outcome = row.get("outcome") or book.get("selection_desc")
+    specifier = str(specifier or "").strip().lower()
+    if "=" in specifier:
+        # total=0.5 and 0.5 name the same line; the parameter
+        # name is bookkeeping, the value is the identity.
+        specifier = specifier.rsplit("=", 1)[1].strip()
+    return (
+        str(event or "").strip(),
+        str(market or "").strip().lower(),
+        specifier,
+        str(outcome or "").strip().lower(),
+    )
+
+
+def _is_exact_signed_leg(leg, verdict):
+    """True only when this leg is the exact signed Arbiter leg.
+
+    Lane 284, 25 Dec 2026: slip_admission exempted any leg
+    judged beside a signed verdict, so a synthetic leg in a
+    different market borrowed the final exemption and kept
+    neither its audit nor its thin reason at admission. The
+    exemption belongs to the exact leg Arbiter signed, by
+    booking identity. A copied signed stamp on a different
+    market is still synthetic. Synthetic legs keep their
+    audit reason in its own market and its thin reason
+    here. A1 adopted 25 Dec 2026 under Peter delegated
+    approval narrows the synthetic audit fence to its own
+    market; cross-market legs are labelled and penalty
+    ranked in slip_admission instead of fenced.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    verdict = verdict if isinstance(verdict, dict) else None
+    if verdict is None:
+        return _arbiter_final(leg)
+    if not (_arbiter_final(verdict) or _arbiter_final(leg)):
+        return False
+    if leg is verdict:
+        return _arbiter_final(leg)
+    leg_id = _leg_identity(leg)
+    verdict_id = _leg_identity(verdict)
+    if not leg_id[0] or leg_id[0] != verdict_id[0]:
+        return False
+    if leg_id[1] != verdict_id[1] or leg_id[3] != verdict_id[3]:
+        return False
+    if leg_id[2] and verdict_id[2] \
+            and leg_id[2] != verdict_id[2]:
+        return False
+    return True
+
+
+def _cross_market_synthetic(leg, verdict):
+    """True for a synthetic leg in a different market than the
+    signed verdict on the same fixture. A1 adopted 25 Dec
+    2026 under Peter delegated approval: the synthetic audit
+    fence narrows to its own market, so a cross-market leg
+    carries the audit label printed and penalty-ranked and
+    never fences on that label alone. Unknown market or a
+    different fixture fails closed as not cross-market."""
+    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return False
+    leg_id = _leg_identity(leg)
+    verdict_id = _leg_identity(verdict)
+    return bool(leg_id[0] and leg_id[0] == verdict_id[0]
+                and leg_id[1] and verdict_id[1]
+                and leg_id[1] != verdict_id[1])
+
+
+def _stamp_cross_market_audit_label(leg):
+    """Printed audit label plus one ranking penalty, idempotent."""
+    gate = leg.setdefault("gate_labels", [])
+    if not isinstance(gate, list):
+        gate = leg["gate_labels"] = list(gate or [])
+    if "audit_not_supported" in gate:
+        return
+    gate.append("audit_not_supported")
+    base = _num(leg.get("ranking_penalty_pts"))
+    if base is not None:
+        leg["ranking_penalty_pts"] = base + 25.0
+        if isinstance(leg.get("combined_score"), (int, float)):
+            leg["combined_score_labelled"] = round(
+                leg["combined_score"]
+                - leg["ranking_penalty_pts"], 2)
 
 
 def slip_admission(leg, cfg, category, verdict=None):
@@ -1753,17 +1860,31 @@ def slip_admission(leg, cfg, category, verdict=None):
         # Covers Under, GG-No and Both Halves Under 1.5 Yes.
         # Both Halves Under 1.5 No is lawful and passes.
         reasons.append("under_direction")
-    final = _arbiter_final(v) or _arbiter_final(leg)
     # Lane 213, 25 Dec 2026: the audit label ranks a signed
     # Arbiter final behind cleaner legs and prints on the card.
     # It never fences the final out of a slip, because
     # downstream code must not erase what Arbiter signed.
     # Manama Club and USM Blida reached no slip leg that day
-    # through this fence. Unsigned rows keep the fence.
-    if not final and (audit_verdict(v) == "NOT_SUPPORTED" or
-                      audit_verdict(leg) == "NOT_SUPPORTED"):
-        reasons.append("audit_not_supported")
-    if (v.get("thin_data") or leg.get("thin_data")) and not final:
+    # through this fence. Unsigned rows keep the fence, and
+    # lane 284 scopes the exemption to the exact signed leg
+    # by identity. A1 adopted 25 Dec 2026 under Peter
+    # delegated approval narrows the synthetic audit fence
+    # to its own market: a cross-market synthetic leg keeps
+    # the audit label printed and penalty-ranked and does
+    # not fence on it, an own-market synthetic leg keeps
+    # the audit fence, and thin data fences either way.
+    exact_final = _is_exact_signed_leg(
+        leg, verdict if isinstance(verdict, dict) else None)
+    cross_market = (not exact_final and _cross_market_synthetic(
+        leg, verdict if isinstance(verdict, dict) else None))
+    if (audit_verdict(v) == "NOT_SUPPORTED" or
+            audit_verdict(leg) == "NOT_SUPPORTED"):
+        if cross_market:
+            _stamp_cross_market_audit_label(leg)
+        elif not exact_final:
+            reasons.append("audit_not_supported")
+    if (v.get("thin_data") or leg.get("thin_data")) \
+            and not exact_final:
         reasons.append("thin_data")
     # Judgement labels penalty-rank everywhere (Peter 24 Dec
     # 2026 discard authorisation; directive register rules 3

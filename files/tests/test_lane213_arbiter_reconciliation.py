@@ -30,6 +30,7 @@ sys.path.insert(0, STAGE)
 import arbiter_producer  # noqa: E402
 import board_presentation  # noqa: E402
 import leg_parity  # noqa: E402
+import oracle_views  # noqa: E402
 import release_gates  # noqa: E402
 import slip_builder  # noqa: E402
 
@@ -350,19 +351,20 @@ class TestCensusReasonsFailClosed(unittest.TestCase):
         self.assertIn("unexplained", uncovered["reason"])
 
 
-class TestSyntheticParityBoundaryPendingRuling(unittest.TestCase):
-    """The audit label on a synthetic leg, a different market
-    from the signed final, still fences through parity. That
-    fence is Peter's pending ruling: keep it, narrow it to its
-    own market, or remove it. Lane 229 does not remove it and
-    does not claim the audit fence is closed. The exact signed
-    leg reaches slips, proven above. The synthetic leg stays
-    fenced until Peter rules.
+class TestSyntheticAuditFenceOwnMarketA1(unittest.TestCase):
+    """A1 adopted 25 Dec 2026 under Peter delegated approval.
+
+    The synthetic audit fence narrows to its own market.
+    A cross-market synthetic leg carries the audit label
+    printed and penalty-ranked and never fences on it, in
+    parity, admission and oracle views. An own-market
+    synthetic leg keeps the audit fence. Thin data fences
+    either way. The exact signed leg is settled and ships
+    labelled on every surface.
     """
 
-    def test_synthetic_leg_still_fenced_by_parity_evidence_floor(self):
-        verdict = final_row(implied_prob=63.3)
-        synthetic = {
+    def synthetic(self, verdict, **kw):
+        leg = {
             "eventId": verdict["eventId"],
             "market": "Over/Under", "specifier": "total=1.5",
             "outcome": "Over 1.5", "odds": 1.17,
@@ -371,15 +373,318 @@ class TestSyntheticParityBoundaryPendingRuling(unittest.TestCase):
             "sourced_from": "family_best_line",
             "evidence_verdict": "NOT_SUPPORTED",
         }
+        leg.update(kw)
+        return leg
+
+    def test_cross_market_synthetic_labelled_not_fenced_parity(self):
+        verdict = final_row(implied_prob=63.3)
+        synthetic = self.synthetic(verdict)
+        record = leg_parity.stamp_parity(synthetic, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertNotIn("evidence_floor", record["reasons"])
+        self.assertIn("audit_not_supported", record["labels"])
+        self.assertTrue(leg_parity.parity_required(synthetic))
+        self.assertEqual(
+            leg_parity.audit_block_reasons(synthetic), [])
+
+    def test_own_market_synthetic_still_fenced_parity(self):
+        verdict = final_row(implied_prob=63.3)
+        synthetic = self.synthetic(
+            verdict, market=verdict["market"],
+            specifier="total=1.5", outcome="Over 1.5")
         record = leg_parity.stamp_parity(synthetic, verdict)
         self.assertFalse(record["ok"])
         self.assertIn("evidence_floor", record["reasons"])
-        self.assertTrue(leg_parity.parity_required(synthetic))
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.audit_block_reasons(synthetic))
+
+    def test_cross_market_synthetic_admission_label_penalty(self):
+        cfg = slip_builder.load_config(CONFIG)
+        verdict = final_row()
+        synthetic = self.synthetic(
+            verdict, odds=1.9, confidence=60.0,
+            ranking_penalty_pts=0.0, gate_labels=[])
+        ok, reasons = slip_builder.slip_admission(
+            synthetic, cfg, "lottery_ticket", verdict=verdict)
+        self.assertTrue(ok, reasons)
+        self.assertIn(
+            "audit_not_supported", synthetic["gate_labels"])
+        self.assertEqual(synthetic["ranking_penalty_pts"], 25.0)
+        self.assertIn(
+            "audit_not_supported",
+            slip_builder.slip_ranking_labels(
+                synthetic, cfg, "lottery_ticket",
+                verdict=verdict))
+        # Idempotent: a second admission adds no second penalty.
+        ok, reasons = slip_builder.slip_admission(
+            synthetic, cfg, "lottery_ticket", verdict=verdict)
+        self.assertTrue(ok, reasons)
+        self.assertEqual(synthetic["ranking_penalty_pts"], 25.0)
+
+    def test_cross_market_synthetic_thin_still_fences(self):
+        cfg = slip_builder.load_config(CONFIG)
+        verdict = final_row(thin_data=True)
+        synthetic = self.synthetic(
+            verdict, odds=1.9, confidence=60.0, thin_data=True)
+        ok, reasons = slip_builder.slip_admission(
+            synthetic, cfg, "lottery_ticket", verdict=verdict)
+        self.assertFalse(ok)
+        self.assertIn("thin_data", reasons)
+        self.assertNotIn("audit_not_supported", reasons)
+
+    def test_own_market_synthetic_admission_audit_fence(self):
+        cfg = slip_builder.load_config(CONFIG)
+        verdict = final_row()
+        synthetic = self.synthetic(
+            verdict, market=verdict["market"],
+            specifier="total=1.5", outcome="Over 1.5",
+            odds=1.9, confidence=60.0)
+        ok, reasons = slip_builder.slip_admission(
+            synthetic, cfg, "lottery_ticket", verdict=verdict)
+        self.assertFalse(ok)
+        self.assertIn("audit_not_supported", reasons)
+
+    def test_oracle_views_cross_market_and_exact_ship_labelled(self):
+        verdict = final_row(
+            implied_prob=63.3, gate_labels=[], ranking_penalty_pts=0.0,
+            priced_legs=[{
+                "market": "Over/Under", "specifier": "total=1.5",
+                "outcome": "Over 1.5", "odds": 1.17,
+                "confidence": 80.0,
+                "evidence_verdict": "NOT_SUPPORTED"}])
+        views = oracle_views.build_oracle_views([verdict])
+        ladder = views["oracle_ladder_over15"]["legs"]
+        self.assertEqual(len(ladder), 1, views["oracle_ladder_over15"])
+        self.assertIn(
+            "audit_not_supported", ladder[0]["gate_labels"])
+        best = views["oracle_stats_best"]["legs"]
+        self.assertEqual(len(best), 1, views["oracle_stats_best"])
+        self.assertIn(
+            "audit_not_supported", best[0]["gate_labels"])
 
     def test_exact_signed_leg_admission_stays_open(self):
         cfg = slip_builder.load_config(CONFIG)
         ok, reasons = slip_builder.slip_admission(
             final_row(), cfg, "lottery_ticket")
+        self.assertTrue(ok, reasons)
+
+
+class TestLane284ReReviewRepair(unittest.TestCase):
+    """Lane 261 findings, repaired lane 284, 25 Dec 2026.
+
+    The signed corners card split from the slip builder, the
+    reconciliation trusted summary counts, the census failed
+    open on empty categories and identifierless legs, and a
+    synthetic leg borrowed the signed final exemption at
+    admission. Each surface must read the exact signed leg
+    one way, and every count must reconcile or name its fault.
+    """
+
+    NOW = datetime(2026, 12, 25, 13, 50, tzinfo=WAT)
+
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+
+    def corners_row(self, **kw):
+        base = dict(market="Total Corners", specifier="total=8.5",
+                    outcome="Over 8.5", market_family="corners",
+                    implied_prob=63.3, slip_eligible=True)
+        base.update(kw)
+        return final_row(**base)
+
+    def test_signed_corners_final_agrees_on_every_surface(self):
+        row = self.corners_row()
+        ok, reason = slip_builder.eligibility(row, self.cfg)
+        self.assertTrue(ok, reason)
+        ok, reasons = slip_builder.slip_admission(
+            dict(row), self.cfg, "lottery_ticket", verdict=row)
+        self.assertTrue(ok, reasons)
+        self.assertTrue(
+            board_presentation.gate_pass(row, self.NOW))
+        self.assertEqual(
+            board_presentation.watchlist_reason(row, self.NOW), "")
+        # Headlines keep the stricter positive-proof bar: slip
+        # eligible never means crowned.
+        self.assertFalse(
+            board_presentation.headline_pass(row, self.NOW))
+
+    def test_unsigned_corners_lambda_still_watchlists(self):
+        row = self.corners_row(
+            arbiter_final=False, arbiter=None,
+            evidence_verdict="SUPPORTED", gate_labels=[],
+            goal_verifier={"action": "KEEP",
+                           "evidence_audit": {
+                               "verdict": "SUPPORTED"}})
+        self.assertFalse(
+            board_presentation.gate_pass(row, self.NOW))
+        self.assertIn(
+            "corners lambda not sourced",
+            board_presentation.watchlist_reason(row, self.NOW))
+
+    def test_reconciliation_names_summary_mismatch_as_fault(self):
+        result = {
+            "summary": {"chosen": 5, "chosen_goat": 4,
+                        "chosen_oracle": 2, "producer_faults": 0},
+            "fixtures": [
+                {"event_id": "sr:match:1",
+                 "final_pick": {"chosen_engine": "goat"}},
+                {"event_id": "sr:match:2",
+                 "final_pick": {"chosen_engine": "oracle"}},
+            ],
+        }
+        applied = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "arbiter_final": True},
+            {"eventId": "sr:match:2", "verdict": "NO_BET",
+             "arbiter_final": False},
+        ]
+        universe = [{"eventId": "sr:match:1"},
+                    {"eventId": "sr:match:2"}]
+        rec = arbiter_producer.reconciliation_record(
+            result, applied, universe, universe, [], [])
+        self.assertFalse(rec["counts_consistent"])
+        self.assertEqual(rec["final_pick_choices"], 2)
+        faults = " ".join(rec["reconciliation_faults"])
+        self.assertIn("summary chosen 5", faults)
+        self.assertIn("2 fixtures with a final pick", faults)
+        self.assertIn("chosen GOAT 4 plus chosen Oracle 2", faults)
+        self.assertIn("Fault:", rec["plain"])
+        self.assertIn("does not reconcile", rec["plain"])
+
+    def test_reconciliation_consistent_counts_carry_no_fault(self):
+        rec = TestReconciliationCountsAppliedRows(
+            "test_signed_selections_counted_from_applied_rows"
+        ).build_record()
+        self.assertTrue(rec["counts_consistent"])
+        self.assertEqual(rec["reconciliation_faults"], [])
+        self.assertEqual(rec["final_pick_choices"], 2)
+        self.assertNotIn("Fault:", rec["plain"])
+
+    def test_duplicate_applied_rows_named_not_double_counted(self):
+        result = {
+            "summary": {"chosen": 1, "chosen_goat": 1,
+                        "chosen_oracle": 0, "producer_faults": 0},
+            "fixtures": [{"event_id": "sr:match:1",
+                          "final_pick": {
+                              "chosen_engine": "goat"}}],
+        }
+        applied = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "arbiter_final": True},
+            {"eventId": "sr:match:1", "verdict": "NO_BET",
+             "arbiter_final": False},
+        ]
+        universe = [{"eventId": "sr:match:1"}]
+        rec = arbiter_producer.reconciliation_record(
+            result, applied, universe, universe, [], [])
+        self.assertEqual(rec["signed_selections"], 1)
+        self.assertEqual(rec["signed_selection_event_ids"],
+                         ["sr:match:1"])
+        self.assertEqual(
+            rec["choice_to_selection_exclusion_count"], 0)
+        self.assertEqual(rec["duplicate_applied_event_ids"],
+                         ["sr:match:1"])
+        self.assertFalse(rec["counts_consistent"])
+        self.assertIn("duplicate applied rows", rec["plain"])
+
+    def test_empty_census_beside_signed_finals_fails_closed(self):
+        census = arbiter_producer.category_population_census(
+            {}, ["sr:match:1"])
+        self.assertFalse(census["census_complete"])
+        # A10: funnel census is a fix-item trigger, never a
+        # withholding gate by itself.
+        self.assertTrue(census["fix_item_trigger"])
+        self.assertFalse(census["withholding_gate"])
+        self.assertIn("no categories were built",
+                      census["plain"])
+        self.assertIn("never a withholding gate",
+                      census["plain"])
+        failed = arbiter_producer.category_population_census(
+            {}, [], builder_status="failed_closed")
+        self.assertFalse(failed["census_complete"])
+        self.assertIn("builder failed closed", failed["plain"])
+
+    def test_identifierless_leg_is_malformed_never_unique(self):
+        census = arbiter_producer.category_population_census(
+            {"lottery_ticket": {
+                "legs": [{"market": "Over/Under"},
+                         {"event_id": None},
+                         {"event_id": "sr:match:1"}],
+                "empty_reason": None}},
+            ["sr:match:1"])
+        self.assertFalse(census["census_complete"])
+        self.assertEqual(census["malformed_legs"], 2)
+        self.assertEqual(
+            census["categories"]["lottery_ticket"]
+            ["unique_fixtures"], 1)
+        self.assertIn("malformed", census["plain"])
+        self.assertEqual(census["finals_covered_by_slip_legs"], 1)
+
+    def test_duplicate_finals_deduped_and_named(self):
+        census = arbiter_producer.category_population_census(
+            {"lottery_ticket": {
+                "legs": [{"event_id": "sr:match:1"}],
+                "empty_reason": None}},
+            ["sr:match:1", "sr:match:1"])
+        self.assertEqual(census["signed_finals"], 1)
+        self.assertEqual(census["duplicate_final_event_ids"],
+                         ["sr:match:1"])
+        self.assertFalse(census["census_complete"])
+        self.assertIn("duplicate signed final", census["plain"])
+
+    def test_pool_code_reason_translated_to_plain_words(self):
+        census = arbiter_producer.category_population_census(
+            {"lottery_ticket": {"legs": [],
+                                "empty_reason": "no candidate"}},
+            ["sr:match:1", "sr:match:2"],
+            uncovered_reasons={
+                "sr:match:1": "clean_capacity",
+                "sr:match:2": "slip_contract:audit_stale"})
+        reasons = {row["event_id"]: row["reason"]
+                   for row in census["finals_uncovered"]}
+        self.assertIn("clean slips had no capacity",
+                      reasons["sr:match:1"])
+        self.assertIn("clean_capacity", reasons["sr:match:1"])
+        self.assertIn("slip contract check",
+                      reasons["sr:match:2"])
+        self.assertNotEqual(reasons["sr:match:1"], "clean_capacity")
+
+    def test_synthetic_leg_keeps_thin_at_admission_a1(self):
+        verdict = final_row(thin_data=True)
+        synthetic = {
+            "eventId": verdict["eventId"],
+            "market": "Over/Under", "specifier": "total=2.5",
+            "outcome": "Over 2.5", "odds": 1.9,
+            "confidence": 60.0,
+            "evidence_verdict": "NOT_SUPPORTED",
+            "thin_data": True,
+            "sourced_from": "family_best_line",
+            # A copied signed stamp on a different market is
+            # still a synthetic leg, never the exact final.
+            "arbiter_final": True,
+        }
+        # A1: this synthetic leg is cross-market, so the
+        # audit label prints and penalty-ranks and never
+        # fences; thin data still fences it at admission.
+        ok, reasons = slip_builder.slip_admission(
+            synthetic, self.cfg, "lottery_ticket",
+            verdict=verdict)
+        self.assertFalse(ok)
+        self.assertNotIn("audit_not_supported", reasons)
+        self.assertIn("thin_data", reasons)
+        self.assertIn(
+            "audit_not_supported", synthetic["gate_labels"])
+
+    def test_exact_signed_leg_copy_stays_admitted(self):
+        verdict = final_row(thin_data=True)
+        # Specifier format alone never splits the exact leg:
+        # total=0.5 on the verdict and 0.5 on the leg copy
+        # name the same line.
+        exact_copy = dict(verdict, specifier="0.5")
+        ok, reasons = slip_builder.slip_admission(
+            exact_copy, self.cfg, "lottery_ticket",
+            verdict=verdict)
         self.assertTrue(ok, reasons)
 
 

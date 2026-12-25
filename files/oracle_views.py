@@ -143,7 +143,44 @@ def _leg_entry(verdict, source):
     if _simulated(merged):
         return None
     if str(merged.get("evidence_verdict") or "") == "NOT_SUPPORTED":
-        return None
+        # A1 adopted 25 Dec 2026 under Peter delegated
+        # approval: the synthetic audit fence narrows to its
+        # own market. A cross-market priced leg ships with
+        # the audit label printed and penalty-ranked; an
+        # own-market synthetic leg still drops. The exact
+        # signed leg is settled and ships labelled here too,
+        # never erased from the view. Thin data drops either
+        # way below, unchanged by A1.
+        verdict_market = str(verdict.get("market") or (
+            verdict.get("bookAs") or {}).get("market_name")
+            or "").strip().lower()
+        def _norm_spec(value):
+            text = str(value or "").strip().lower()
+            return text.rsplit("=", 1)[1].strip() \
+                if "=" in text else text
+        exact_signed = bool(
+            merged.get("arbiter_final") is True
+            and str(market).strip().lower() == verdict_market
+            and str(outcome).strip().lower() == str(
+                verdict.get("outcome") or (
+                    verdict.get("bookAs") or {}).get(
+                        "selection_desc") or "").strip().lower()
+            and (not _norm_spec(row.get("specifier"))
+                 or not _norm_spec(verdict.get("specifier"))
+                 or _norm_spec(row.get("specifier"))
+                 == _norm_spec(verdict.get("specifier"))))
+        if not exact_signed and (
+                not market or not verdict_market or
+                str(market).strip().lower() == verdict_market):
+            return None
+        gate = merged.setdefault("gate_labels", [])
+        if not isinstance(gate, list):
+            gate = merged["gate_labels"] = list(gate or [])
+        if "audit_not_supported" not in gate:
+            gate.append("audit_not_supported")
+            base = _num(merged.get("ranking_penalty_pts"))
+            if base is not None:
+                merged["ranking_penalty_pts"] = base + 25.0
     if merged.get("thin_data"):
         return None
     leg = copy.deepcopy(merged)

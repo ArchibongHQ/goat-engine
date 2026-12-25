@@ -99,8 +99,73 @@ def _kickoff(row):
     return parsed
 
 
+_POOL_REASON_WORDS = {
+    "clean_capacity": "the clean slips had no capacity left "
+                      "for this fixture",
+    "family_or_handicap_share_cap_or_clean_capacity":
+        "a market family or handicap share cap, or clean slip "
+        "capacity, left no room for this fixture",
+    "lottery_full_40": "the Lottery ticket already carries "
+                       "forty legs",
+    "nonsenior_routing_not_in_nonsenior_slip":
+        "this is a nonsenior fixture and the nonsenior slip "
+        "did not carry it",
+    "audit_not_supported": "the evidence check did not "
+                           "support this pick",
+    "thin_data": "the data for this fixture is thin",
+    "under_direction": "the pick is an Under or both teams "
+                       "to score No direction, which never "
+                       "slips",
+    "corners_flag_off": "corners legs are switched off on "
+                        "this board",
+    "srl_simulated": "this is a simulated fixture, which is "
+                     "banned",
+    "excluded_event_id": "this fixture was excluded by "
+                         "identifier before slips were built",
+}
+
+
+def _plain_pool_reason(reason):
+    """Pool reason code in plain words at the census boundary.
+
+    Lane 284, 25 Dec 2026: uncovered reasons arrived as codes
+    such as clean_capacity, named but not plain words, so the
+    census sentence claimed a reason the reader could not
+    read. Known codes translate with the code kept in
+    brackets for audit. A reason already carrying plain words
+    passes unchanged. An unknown code is spelled out with
+    its underscores opened, never silently dropped.
+    """
+    text = str(reason or "").strip()
+    if not text or " " in text:
+        return text
+    parts = []
+    for code in text.split(";"):
+        code = code.strip()
+        if not code:
+            continue
+        if code.startswith("slip_contract:"):
+            inner = code.split(":", 1)[1]
+            parts.append(
+                "the slip contract check refused this leg (%s)"
+                % inner.replace("_", " "))
+        elif code in _POOL_REASON_WORDS:
+            parts.append("%s (pool code %s)"
+                         % (_POOL_REASON_WORDS[code], code))
+        elif ":" in code:
+            head, tail = code.split(":", 1)
+            parts.append("%s: %s (pool code %s)"
+                         % (head.replace("_", " "),
+                            tail.replace("_", " "), code))
+        else:
+            parts.append("%s (pool code %s)"
+                         % (code.replace("_", " "), code))
+    return "; ".join(parts)
+
+
 def category_population_census(categories, final_event_ids,
-                               uncovered_reasons=None):
+                               uncovered_reasons=None,
+                               builder_status=None):
     """Category population beside the Arbiter choice census.
 
     Lane 213 addendum, 25 Dec 2026, supporting the lane 212
@@ -121,18 +186,50 @@ def category_population_census(categories, final_event_ids,
     record does not carry. An uncovered final with no pool
     reason on record is named unexplained, in full words, so
     the drop can never read as a lawful exception.
+
+    Lane 284 re-review repair: the census failed open on an
+    empty categories record beside signed finals, the exact
+    shape a builder failure returns, and a leg with no event
+    identifier counted as one unique fixture under the word
+    None. Empty categories beside signed finals, a builder
+    failure status, malformed legs and duplicate finals all
+    fail this census closed and are named in plain words.
+    Pool reason codes translate to plain words here.
     """
-    finals = [str(event_id) for event_id in final_event_ids or []]
-    reasons = {str(key): str(value)
+    raw_finals = [str(event_id).strip()
+                  for event_id in final_event_ids or []
+                  if str(event_id or "").strip()]
+    finals = []
+    duplicate_finals = []
+    for event_id in raw_finals:
+        if event_id in finals:
+            if event_id not in duplicate_finals:
+                duplicate_finals.append(event_id)
+        else:
+            finals.append(event_id)
+    reasons = {str(key): _plain_pool_reason(value)
                for key, value in (uncovered_reasons or {}).items()
                if str(value or "").strip()}
     per_category = {}
     covered = set()
     total_legs = 0
+    malformed_legs = 0
+    malformed_categories = []
     for name, info in (categories or {}).items():
         legs = (info or {}).get("legs") or []
-        events = [str(leg.get("event_id") or leg.get("eventId"))
-                  for leg in legs if isinstance(leg, dict)]
+        events = []
+        for leg in legs:
+            event_id = None
+            if isinstance(leg, dict):
+                event_id = leg.get("event_id") or leg.get("eventId")
+            if event_id is None \
+                    or not str(event_id).strip() \
+                    or str(event_id).strip() == "None":
+                malformed_legs += 1
+                if name not in malformed_categories:
+                    malformed_categories.append(name)
+                continue
+            events.append(str(event_id).strip())
         covered.update(events)
         total_legs += len(legs)
         per_category[name] = {
@@ -156,6 +253,30 @@ def category_population_census(categories, final_event_ids,
     } for event_id in uncovered_ids]
     filled = sum(1 for row in per_category.values() if row["legs"])
     empty = len(per_category) - filled
+    faults = []
+    if not per_category and finals:
+        faults.append(
+            "no categories were built beside %s signed "
+            "final%s, so this census proves no population"
+            % (len(finals), "" if len(finals) == 1 else "s"))
+    if builder_status and str(builder_status) != "built":
+        faults.append(
+            "the slip builder failed closed with status %s, "
+            "so no category population is proven"
+            % builder_status)
+    if malformed_legs:
+        faults.append(
+            "%s malformed leg%s with no event identifier in "
+            "%s, named malformed and never counted as a "
+            "unique fixture"
+            % (malformed_legs,
+               "" if malformed_legs == 1 else "s",
+               ", ".join(malformed_categories)))
+    if duplicate_finals:
+        faults.append(
+            "duplicate signed final event identifiers were "
+            "counted once and named: %s"
+            % ", ".join(duplicate_finals))
     if empty_without_reason:
         empty_words = (
             "%s empty, %s of them without a named reason "
@@ -165,13 +286,34 @@ def category_population_census(categories, final_event_ids,
                ", ".join(empty_without_reason)))
     else:
         empty_words = "%s empty with a named reason each" % empty
+    fault_words = ""
+    if faults:
+        fault_words = (" Census fault: %s. This census is "
+                       "incomplete, names a fix item, and is "
+                       "never a withholding gate by itself."
+                       % "; ".join(faults))
     return {
         "categories": per_category,
         "category_count": len(per_category),
         "filled_categories": filled,
         "empty_categories": empty,
         "empty_categories_without_reason": empty_without_reason,
-        "census_complete": not empty_without_reason,
+        "census_complete": not empty_without_reason
+        and not faults,
+        # A10 adopted 25 Dec 2026 under Peter delegated
+        # approval: macro floors and funnel counts are
+        # fix-item triggers, never withholding gates by
+        # themselves, unless a named check rests on a
+        # recorded Peter ruling. No consumer withholds on
+        # this census alone; builder failure and empty
+        # slips withhold through their own named checks.
+        "fix_item_trigger": bool(faults or empty_without_reason),
+        "withholding_gate": False,
+        "census_faults": faults,
+        "builder_status": builder_status,
+        "malformed_legs": malformed_legs,
+        "malformed_leg_categories": malformed_categories,
+        "duplicate_final_event_ids": duplicate_finals,
         "total_legs": total_legs,
         "signed_finals": len(finals),
         "finals_covered_by_slip_legs": len(finals) - len(uncovered),
@@ -186,10 +328,10 @@ def category_population_census(categories, final_event_ids,
             "its reason, and an uncovered final with no pool "
             "reason on record is named unexplained. Oracle "
             "native slip categories are not live proven on "
-            "this board."
+            "this board.%s"
             % (len(per_category), filled, empty_words,
                total_legs, len(finals) - len(uncovered),
-               len(finals))),
+               len(finals), fault_words)),
     }
 
 
@@ -213,21 +355,65 @@ def reconciliation_record(result, applied, universe_rows,
     numbers. On the all-fixtures pass the buffer exclusion
     did not run, and the sentence says so instead of
     printing a buffer claim that never happened.
+
+    Lane 284 re-review repair: the record trusted the
+    summary counts it exists to prove, so a summary chosen
+    count diverging from the fixtures carrying a final pick
+    printed arithmetic that never reconciled and named no
+    fault, the original 29 against 27 defect class. Summary
+    chosen is cross-checked against the final-pick fixture
+    count and chosen GOAT plus chosen Oracle against chosen.
+    Duplicate applied rows for one event are deduped by
+    name, never double counted and never contradicting the
+    signed count with a No bet exclusion for the same event.
+    Every mismatch is a named fault in the record and the
+    plain sentence, and counts_consistent is false.
     """
     summary = (result or {}).get("summary") or {}
     fixtures = (result or {}).get("fixtures") or []
-    applied_by_id = {
-        str(row.get("eventId")): row for row in applied or []
-        if isinstance(row, dict)}
-    signed = [row for row in applied or []
-              if isinstance(row, dict)
-              and row.get("verdict") == "SELECTION"
-              and row.get("arbiter_final") is True]
-    exclusions = []
-    for fixture in fixtures:
-        if not fixture.get("final_pick"):
+    applied_by_id = {}
+    duplicate_applied = []
+    for row in applied or []:
+        if not isinstance(row, dict):
             continue
+        event_id = str(row.get("eventId"))
+        if event_id in applied_by_id:
+            if event_id not in duplicate_applied:
+                duplicate_applied.append(event_id)
+            # A signed selection row wins over a duplicate
+            # No bet row for the same event, so the record
+            # never counts the event signed and excluded at
+            # once. The duplicate itself is named as a fault.
+            kept = applied_by_id[event_id]
+            if not (kept.get("verdict") == "SELECTION"
+                    and kept.get("arbiter_final") is True) \
+                    and row.get("verdict") == "SELECTION" \
+                    and row.get("arbiter_final") is True:
+                applied_by_id[event_id] = row
+            continue
+        applied_by_id[event_id] = row
+    signed = [row for row in applied_by_id.values()
+              if row.get("verdict") == "SELECTION"
+              and row.get("arbiter_final") is True]
+    final_pick_rows = [fixture for fixture in fixtures
+                       if isinstance(fixture, dict)
+                       and fixture.get("final_pick")]
+    final_pick_ids = []
+    duplicate_final_picks = []
+    for fixture in final_pick_rows:
         event_id = str(fixture.get("event_id"))
+        if event_id in final_pick_ids:
+            if event_id not in duplicate_final_picks:
+                duplicate_final_picks.append(event_id)
+        else:
+            final_pick_ids.append(event_id)
+    exclusions = []
+    seen_final_ids = set()
+    for fixture in final_pick_rows:
+        event_id = str(fixture.get("event_id"))
+        if event_id in seen_final_ids:
+            continue
+        seen_final_ids.add(event_id)
         row = applied_by_id.get(event_id) or {}
         if row.get("verdict") == "SELECTION" \
                 and row.get("arbiter_final") is True:
@@ -272,6 +458,45 @@ def reconciliation_record(result, applied, universe_rows,
                       if event_id not in considered_ids
                       and event_id not in buffer_ids]
     choices = summary.get("chosen")
+    chosen_goat = summary.get("chosen_goat")
+    chosen_oracle = summary.get("chosen_oracle")
+    faults = []
+    if not isinstance(choices, int) \
+            or isinstance(choices, bool):
+        faults.append(
+            "summary chosen is not recorded as a count, so "
+            "the choice total cannot be proven against the "
+            "%s fixtures with a final pick"
+            % len(final_pick_ids))
+    elif choices != len(final_pick_ids):
+        faults.append(
+            "summary chosen %s does not match %s fixtures "
+            "with a final pick"
+            % (choices, len(final_pick_ids)))
+    if all(isinstance(value, int)
+           and not isinstance(value, bool)
+           for value in (choices, chosen_goat, chosen_oracle)) \
+            and chosen_goat + chosen_oracle != choices:
+        faults.append(
+            "chosen GOAT %s plus chosen Oracle %s does not "
+            "equal summary chosen %s"
+            % (chosen_goat, chosen_oracle, choices))
+    if duplicate_applied:
+        faults.append(
+            "duplicate applied rows for event identifiers "
+            "%s were counted once by name"
+            % ", ".join(duplicate_applied))
+    if duplicate_final_picks:
+        faults.append(
+            "duplicate final pick fixtures for event "
+            "identifiers %s were counted once by name"
+            % ", ".join(duplicate_final_picks))
+    if len(signed) + len(exclusions) != len(final_pick_ids):
+        faults.append(
+            "signed selections %s plus named exclusions %s "
+            "does not equal %s fixtures with a final pick"
+            % (len(signed), len(exclusions),
+               len(final_pick_ids)))
     if future_only:
         buffer_words = (
             "Fixtures inside the thirty minute buffer are "
@@ -282,6 +507,12 @@ def reconciliation_record(result, applied, universe_rows,
             "This was the all-fixtures pass, so the thirty "
             "minute buffer exclusion did not run and no "
             "buffer claim is made for this board.")
+    fault_words = ""
+    if faults:
+        fault_words = (
+            " Fault: %s. This record does not reconcile "
+            "until the named fault is fixed at cause."
+            % "; ".join(faults))
     plain = (
         "Arbiter made %s choices, %s GOAT and %s Oracle. "
         "Counted on the applied board rows, %s signed "
@@ -289,21 +520,25 @@ def reconciliation_record(result, applied, universe_rows,
         "not become a signed selection, each named by event "
         "identifier with its reason. Producer faults with no "
         "final pick: %s. Producer skips before signing: %s, "
-        "counted by reason. %s"
-        % (choices, summary.get("chosen_goat"),
-           summary.get("chosen_oracle"), len(signed),
+        "counted by reason. %s%s"
+        % (choices, chosen_goat, chosen_oracle, len(signed),
            "" if len(signed) == 1 else "s", len(exclusions),
            "" if len(exclusions) == 1 else "s",
            summary.get("producer_faults"), len(skipped),
-           buffer_words))
+           buffer_words, fault_words))
     return {
         "universe_verdict_rows": len(universe_ids),
         "rows_considered_for_signing": len(considered_ids),
         "not_considered_for_signing_count": len(not_considered),
         "not_considered_for_signing_event_ids": not_considered,
         "arbiter_choices": choices,
-        "chosen_goat": summary.get("chosen_goat"),
-        "chosen_oracle": summary.get("chosen_oracle"),
+        "final_pick_choices": len(final_pick_ids),
+        "chosen_goat": chosen_goat,
+        "chosen_oracle": chosen_oracle,
+        "counts_consistent": not faults,
+        "reconciliation_faults": faults,
+        "duplicate_applied_event_ids": duplicate_applied,
+        "duplicate_final_pick_event_ids": duplicate_final_picks,
         "producer_faults": summary.get("producer_faults"),
         "signed_selections": len(signed),
         "signed_selection_event_ids": [
@@ -1178,7 +1413,9 @@ def build(run_dir, now=None, future_only=True, checker=None,
             [row.get("eventId") for row in applied
              if row.get("verdict") == "SELECTION"
              and row.get("arbiter_final") is True],
-            uncovered_reasons=_uncovered_reasons)
+            uncovered_reasons=_uncovered_reasons,
+            builder_status=(result["repository_slips"] or {})
+            .get("status"))
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
     # withholds loudly and names the fix. A collapsed board

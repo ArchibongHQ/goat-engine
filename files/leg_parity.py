@@ -451,19 +451,27 @@ def stamp_parity(leg, verdict, bound_odds=None):
     evidence = evidence_verdict_of(leg, verdict)
     leg["evidence_verdict"] = evidence
     if evidence == "NOT_SUPPORTED":
-        # Pending Peter ruling boundary, named lane 229 on
-        # 25 December 2026. Parity judges synthetic legs, a
-        # different market from the signed final, and the
-        # audit label earned on the final market still fences
-        # those legs here, in Tier 1 admission and in the
-        # oracle views. Whether that cross-market fence stays,
-        # narrows to its own market, or goes is Peter's ruling
-        # to make. The exact signed leg itself is not judged
-        # here: slip admission admits it with the label
-        # printed and penalty ranked, and no lane may claim
-        # the audit fence is closed while this synthetic
-        # fence stands.
-        reasons.append("evidence_floor")
+        # A1 adopted 25 December 2026 under Peter delegated
+        # approval: the synthetic audit fence narrows to its
+        # own market. A cross-market synthetic leg carries
+        # the audit label printed and penalty-ranked through
+        # slip admission gate labels and does not fence here.
+        # An own-market synthetic leg, or a leg whose market
+        # cannot be proven different, keeps evidence_floor.
+        # The exact signed leg itself is not judged here:
+        # slip admission admits it with the label printed
+        # and penalty ranked.
+        leg_market = str(leg.get("market") or (
+            leg.get("bookAs") or {}).get("market_name")
+            or "").strip().lower()
+        verdict_market = str(verdict.get("market") or (
+            verdict.get("bookAs") or {}).get("market_name")
+            or "").strip().lower()
+        if leg_market and verdict_market \
+                and leg_market != verdict_market:
+            labels.append("audit_not_supported")
+        else:
+            reasons.append("evidence_floor")
     elif evidence == "UNVERIFIABLE":
         labels.append("audit_unverifiable")
     elif evidence == "WEAKLY_SUPPORTED":
@@ -707,9 +715,33 @@ def audit_block_reasons(leg, category=None):
     # NOT_SUPPORTED ranks behind cleaner legs with the label
     # printed. Booking parity never erases the final. Unsigned
     # rows keep the fence.
-    if evidence_verdict_of(leg) == "NOT_SUPPORTED" and \
-            not arbiter_final(leg):
-        reasons.append("audit_not_supported")
+    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+        parity = (leg or {}).get("parity") \
+            if isinstance((leg or {}).get("parity"), dict) else {}
+        leg_market = str((leg or {}).get("market") or (
+            (leg or {}).get("bookAs") or {}).get("market_name")
+            or "").strip().lower()
+        verdict_market = str(
+            parity.get("verdict_market") or "").strip().lower()
+        cross_market = bool(leg_market and verdict_market
+                            and leg_market != verdict_market)
+        exact = arbiter_final(leg) and (
+            not verdict_market or leg_market == verdict_market)
+        # A1: cross-market synthetic legs are labelled and
+        # penalty-ranked, never audit-fenced at booking. An
+        # own-market leg needs the exact signed stamp; a
+        # copied stamp on a different outcome still fences
+        # when the parity record names the verdict outcome.
+        verdict_outcome = str(
+            parity.get("verdict_outcome") or "").strip().lower()
+        leg_outcome = str((leg or {}).get("outcome") or (
+            (leg or {}).get("bookAs") or {}).get(
+                "selection_desc") or "").strip().lower()
+        if exact and verdict_outcome and leg_outcome \
+                and verdict_outcome != leg_outcome:
+            exact = False
+        if not cross_market and not exact:
+            reasons.append("audit_not_supported")
     return reasons
 
 
@@ -727,7 +759,9 @@ def slip_admission_ok(category, leg, odds=None):
     # signed scope below. The carried Overnight record above
     # is already booked and cannot be unbooked. Synthetic legs
     # from a signed fixture still fence through parity
-    # evidence_floor, pending Peter's ruling named there.
+    # evidence_floor only in its own market (A1 adopted
+    # 25 December 2026); cross-market legs are labelled
+    # and penalty-ranked, never audit-fenced.
     if audit_block_reasons(leg, category):
         return False
     if (leg or {}).get("thin_data") and not arbiter_final(leg):
