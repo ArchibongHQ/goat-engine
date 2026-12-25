@@ -223,7 +223,7 @@ def _entry(category, legs, target=None, empty_reason=None):
     if below:
         notes.append(
             "%s: %d of %d leg(s) below the former clean floor "
-            "(negative lb_ev below -0.218, or lb_ev missing), "
+            "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
             "labelled with a ranking penalty, no edge claimed"
             % (display, len(below), len(legs)))
     if target and legs and combined is not None \

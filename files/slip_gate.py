@@ -441,11 +441,11 @@ def validate_post_backfill(category, legs, requested, cfg=None):
             bound_probes.append(_probe)
             if not _parity.clean_lb_ok(category, _probe):
                 violations.append(
-                    f"negative lb_ev / clean gate: "
+                    f"cautious value margin / clean gate: "
                     f"{_leg_market(leg)} "
                     f"{_leg_outcome(leg)!r} on clean slip {category} "
-                    f"(lb_ev={_probe.get('lb_ev')}, "
-                    f"ev_value={_probe.get('ev_value')})")
+                    f"(cautious value margin={_probe.get('lb_ev')}, "
+                    f"expected value={_probe.get('ev_value')})")
             if category != "overnight" and \
                     _coherence_blocks(leg or {}):
                 violations.append(

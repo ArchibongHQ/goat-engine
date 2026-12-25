@@ -7,7 +7,7 @@ reconciliation is Slice B (probe bindable markets, keep real
 fixtures, named exclusions), a WEAKLY_SUPPORTED corners leg
 stays watchlist (Slice A, slip pool needs SUPPORTED). A
 lower-bound EV below the former clean floor is slip-eligible,
-penalty-ranked and labelled negative lb_ev on the card since
+penalty-ranked and labelled cautious value margin below on the card since
 Peter discarded that fence on 24 Dec 2026.
 """
 import os
@@ -68,7 +68,7 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
         # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
         # discarded the clean floor as a fence. The below-floor
         # pick is slip-eligible and penalty-ranked, and the
-        # card prints the literal words negative lb_ev with
+        # card prints the literal words cautious value margin below with
         # the ranking penalty, so the label reaches this
         # surface too. It is no longer watchlist for the floor
         # alone.
@@ -78,7 +78,7 @@ class BoardLabelPoolPhantomTest(unittest.TestCase):
         self.assertTrue(bp.gate_pass(v, NOW))
         self.assertEqual(bp.pick_label(v, NOW), "Slip-eligible")
         card = bp.card_text(v, NOW)
-        self.assertIn("negative lb_ev", card)
+        self.assertIn("cautious value margin below", card)
         self.assertIn("ranking penalty of 8.2 points", card)
 
     def test_under_never_slip_eligible(self):

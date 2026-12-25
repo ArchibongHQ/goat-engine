@@ -365,7 +365,7 @@ class TestGuardrails(unittest.TestCase):
             if below:
                 carried += len(below)
                 notes = " ".join(built[name].get("notes") or [])
-                self.assertIn("negative lb_ev", notes, name)
+                self.assertIn("cautious value margin below", notes, name)
                 for leg in below:
                     self.assertTrue(
                         leg.get("below_clean_floor"), (name, leg))

@@ -215,7 +215,7 @@ class TestDataRichRoute(unittest.TestCase):
         # data-rich leg (lb_ev and point EV) may now seat
         # through the route, stamped below_clean_floor with its
         # ranking penalty, and the slip face and route entry
-        # label it with the literal words negative lb_ev. The
+        # label it with the literal words cautious value margin below. The
         # negative value-edge route bar is separate and stays
         # judged by its own test.
         cfg = slip_builder.load_config(CONFIG)
@@ -231,7 +231,7 @@ class TestDataRichRoute(unittest.TestCase):
         self.assertTrue(shipped["below_clean_floor"])
         self.assertGreater(shipped["clean_floor_penalty_pts"], 0)
         self.assertTrue(any(
-            "negative lb_ev" in note
+            "cautious value margin below" in note
             for note in built["banker_treble"]["notes"]))
         entry = [r for r in rep["data_rich_route"]
                  if r["eventId"] == rich["eventId"]][0]
@@ -245,7 +245,7 @@ class TestDataRichRoute(unittest.TestCase):
         # included. The missing-lb leg may seat through the
         # route, stamped below_clean_floor with the missing
         # ranking penalty, and the slip face labels it with
-        # the literal words negative lb_ev. The missing value
+        # the literal words cautious value margin below. The missing value
         # is labelled missing on this surface, never computed
         # away after the builder ran. Direct route call:
         # through build_slips_v2 the builder stamps a computed
@@ -270,7 +270,7 @@ class TestDataRichRoute(unittest.TestCase):
         self.assertTrue(shipped["below_clean_floor"])
         self.assertEqual(shipped["clean_floor_penalty_pts"], 25.0)
         self.assertTrue(any(
-            "negative lb_ev" in note
+            "cautious value margin below" in note
             for note in built["banker_treble"]["notes"]))
         self.assertEqual(entries[0]["routed_to"], "banker_treble")
         self.assertTrue(entries[0]["below_clean_floor"])

@@ -72,7 +72,7 @@ class TestProofCannotBeDeleted(unittest.TestCase):
                 confidence_calibrated=math.nan, ev_value=math.nan,
                 lb_chance=math.nan, lb_ev=math.nan)
         viols = audit([l], category="lottery_ticket",
-                      notes=["negative lb_ev labelled"])
+                      notes=["cautious value margin below labelled"])
         self.assertNotEqual(viols, [])
 
     def test_string_zero_c_hat_does_not_pass_lottery(self):
@@ -82,7 +82,7 @@ class TestProofCannotBeDeleted(unittest.TestCase):
         l = leg(c_hat="0", confidence="0", confidence_calibrated="0",
                 ev_value=-100.0, lb_chance=0.0, lb_ev=-1.0)
         viols = audit([l], category="lottery_ticket",
-                      notes=["negative lb_ev labelled"])
+                      notes=["cautious value margin below labelled"])
         self.assertTrue(any("c_hat_zero" in v for v in viols), viols)
 
     def test_impossible_probabilities_fail(self):
@@ -171,7 +171,7 @@ class TestValidatorSplitNames(unittest.TestCase):
         for name in ("Lottery ticket part 1", "Overnight part 1"):
             slip = {"name": name,
                     "legs": [leg(lb_chance=0.40, lb_ev=-0.20)],
-                    "note": "negative lb_ev labelled"}
+                    "note": "cautious value margin below labelled"}
             out = run_validator(slip)
             r31 = [ln for ln in out.stdout.splitlines()
                    if "R31 parity" in ln]
