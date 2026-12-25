@@ -168,11 +168,13 @@ def assess_postbooking(slips_doc, booking_doc, verdicts,
         # Current booker entries always stamp verified true or
         # false. Explicit false or any error never counts.
         # Historical entries without the field stay readable.
-        coded = (bool(entry.get("code")) and bool(legs)
+        alias = (entry.get("code_claim") is False
+                 or bool(entry.get("alias_of")))
+        coded = (bool(entry.get("code")) and bool(legs) and not alias
                  and entry.get("verified") is not False
                  and not entry.get("error")
                  and empty_majority_gate.booking_entry_verified(entry))
-        if entry.get("code") and legs and not coded:
+        if entry.get("code") and legs and not coded and not alias:
             failures.append(
                 "%s has an unverified booking code; reload did "
                 "not prove the booked legs, so it does not count "

@@ -82,6 +82,8 @@ for _d in reversed(_candidate_dirs()):
     sys.path.insert(0, _d)
 sys.path.insert(0, _HERE)
 import book_main_slips as bms  # noqa: E402
+import board_generation  # noqa: E402
+import delivery_receipts  # noqa: E402
 
 SLIP_NAME = "feeling_lucky"
 RATE_LIMIT_WAIT_S = 180
@@ -162,6 +164,44 @@ def main():
     with open(os.path.join(run_dir, "feeling_lucky.json"),
               encoding="utf-8") as f:
         slip = json.load(f)
+    try:
+        # Acceptance judges the merged delivery declaration set,
+        # including legacy correction sibling files. Resolve
+        # against its top level latest generation only, so older
+        # correction rows do not create a false conflict.
+        delivery_doc = delivery_receipts.load_delivery_receipts_set(
+            run_dir)
+        delivery_source = None
+        if isinstance(delivery_doc, dict):
+            delivery_source = {
+                "generation_id": delivery_doc.get("generation_id"),
+                "generation_conflict": delivery_doc.get(
+                    "generation_conflict")}
+        generation_id = board_generation.resolve_generation(
+            slip,
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "slips.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "arbiter_record.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "release_gate.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "suite_result.json")),
+            delivery_source,
+            run_dir=run_dir)
+        carried = board_generation.conflict_in_paths(
+            [journal_path, code_path])
+        if carried:
+            raise board_generation.GenerationConflict(
+                "carried Feeling Lucky record records a "
+                "generation conflict: %s" % carried)
+    except (board_generation.GenerationConflict,
+            delivery_receipts.ReceiptError) as exc:
+        print("FATAL: generation identity conflict, Feeling Lucky "
+              "booking refused: %s" % exc)
+        return 2
     legs = slip.get("legs") or []
     if not legs:
         print("NO SLIP: feeling_lucky.json has 0 legs — nothing to book")
@@ -234,6 +274,7 @@ def main():
         archive_superseded(journal, slip.get("board_fingerprint"))
     journal["slips"][SLIP_NAME] = {
         "code": code_info["code"],
+        "generation_id": generation_id,
         "board_fingerprint": slip.get("board_fingerprint"),
         "supersedes_board_fingerprint":
             slip.get("supersedes_board_fingerprint"),
@@ -245,6 +286,7 @@ def main():
     bms.atomic_write_json(journal_path, journal)
     record = {
         "date": slip.get("date"),
+        "generation_id": generation_id,
         "board_fingerprint": slip.get("board_fingerprint"),
         "supersedes_board_fingerprint":
             slip.get("supersedes_board_fingerprint"),

@@ -51,6 +51,7 @@ import json, os, re, time, unicodedata
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
 import requests
+import board_generation
 
 # F-273: honour GOAT_RUN_DIR like enrich_v2.py, so WORK is the run
 # folder (the early-prep cron exports it before running any script) and
@@ -63,6 +64,10 @@ PACE = 0.15
 GISMO = "https://stats.fn.sportradar.com/sportybet/en/Etc:UTC/gismo/{}"
 TS = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 RUN_TS = TS()
+_GENERATION_ID = board_generation.begin_generation(
+    WORK, early=True,
+    run_date=os.path.basename(os.path.normpath(WORK)),
+    reason="early enrichment", rotate_if_promoted=True)
 
 session = requests.Session()
 session.headers.update(UA)
@@ -1723,6 +1728,7 @@ coverage = {
     },
     "failures": failure_notes[:300],
 }
+coverage["generation_id"] = _GENERATION_ID
 atomic_write(os.path.join(WORK, "early_coverage_v2.json"), coverage)
 _step_end("coverage", "ok", detail={"families": len(cov_families)})
 
@@ -1752,6 +1758,7 @@ if _season_attack_missing:
 _summary = build_enrichment_summary(
     os.path.basename(WORK), RUN_TS,
     [_step_records[name] for name in STEP_ORDER if name in _step_records])
+_summary["generation_id"] = _GENERATION_ID
 atomic_write(os.path.join(WORK, "early_enrichment_summary.json"), _summary)
 print("early_enrichment_summary.json written: partial=%s missing_steps=%s"
       % (_summary["partial"], _summary["missing_steps"]), flush=True)

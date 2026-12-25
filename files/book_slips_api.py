@@ -128,6 +128,7 @@ from zoneinfo import ZoneInfo
 from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
 import booking_journal  # journal schema, leg hashes, atomic writes
 import booking_links  # shared proven market aliases
+import board_generation
 import run_date as _run_date  # one calendar date from any run label
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
@@ -1892,7 +1893,8 @@ def codes_slip_entry(entry, internal, disp):
     return {"category": internal, "display_name": disp,
             "title": disp,
             "code": entry["code"],
-            "status": "booked",
+            "status": ("alias" if entry.get("code_claim") is False
+                       else "booked"),
             "loadUrl": entry.get("loadUrl"),
             "legs": entry.get("booked"),
             "booked_legs": entry.get("booked"),
@@ -1918,7 +1920,20 @@ def codes_slip_entry(entry, internal, disp):
             "metrics_line": entry.get("metrics_line"),
             "text": entry.get("text"),
             "booked_leg_records":
-                entry.get("booked_legs") or []}
+                entry.get("booked_legs") or [],
+            "alias_of": entry.get("alias_of"),
+            "canonical_category": entry.get("canonical_category"),
+            "alias_categories": entry.get("alias_categories") or [],
+            "alias_disclosure": entry.get("alias_disclosure"),
+            "code_claim": entry.get("code_claim"),
+            "shared_identical_leg_set": bool(
+                entry.get("shared_identical_leg_set")),
+            "generation_id": (
+                None if board_generation.find_generation_conflict(entry)
+                else entry.get("generation_id")),
+            "generation_conflict": (
+                board_generation.find_generation_conflict(entry)
+                or entry.get("generation_conflict"))}
 
 
 def slip_target(category, slip, cfg):
@@ -3628,12 +3643,11 @@ def _would_be_total(log_key, slips_by_name, bound):
 
 
 def _booked_leg_key(v):
-    """The booking identity of one BOOKED leg (D-21 identity check):
-    the fixture plus the bound market and outcome — the booked_legs
-    records carry bound_market / bound_outcome, not the analysis
-    market_id / specifier / outcome keys. Kept in step with
-    book_main_slips.py's _booked_leg_key."""
+    """Booked leg identity with specifier, shared with acceptance."""
+    if _slip_builder_mod is not None:
+        return _slip_builder_mod.booked_leg_key(v)
     return (v.get("eventId"), str(v.get("bound_market") or ""),
+            str(v.get("bound_specifier") or ""),
             str(v.get("bound_outcome") or ""))
 
 
@@ -3664,45 +3678,210 @@ def _validate_merged_codes(log, order, display, merged_codes):
     disp_to_cat = {}
     for name in order:
         entry = log["slips"].get(name) or {}
-        _disp_cat = entry.get("category") or name
-        if _disp_cat == "singles_basket":
-            _disp_cat = name
+        _disp_cat = _slip_builder_mod.canonical_product_category(
+            entry, name)
         disp_to_cat[entry.get("display_name")
                     or display.get(entry.get("category") or name, name)] = \
             _disp_cat
     for cat, disp_name in display.items():
         disp_to_cat.setdefault(disp_name, cat)
+    # Booking drops can make categories converge to one identical
+    # leg set after slip construction. Canonicalise before codes are
+    # written: one category claims the code, every other category is
+    # alias disclosure only and is removed from the codes map. The
+    # old auto shared flag allowed two category claims on one code.
+    _aliases = _slip_builder_mod.canonicalise_identical_code_claims(
+        list(log["slips"].items()), leg_key=_booked_leg_key)
+    for _alias in _aliases:
+        for _key in (_alias.get("alias_display_name"),
+                     _alias.get("alias_name")):
+            _value = (merged_codes or {}).get(_key) if _key else None
+            _plain_claim = isinstance(_value, str) or (
+                isinstance(_value, (list, tuple))
+                and all(isinstance(item, str) for item in _value))
+            if _key and _plain_claim and [part.upper() for part in
+                         _slip_builder_mod.code_parts(_value)] \
+                    == [str(_alias["code"]).upper()]:
+                merged_codes.pop(_key, None)
+    for _alias in _aliases:
+        for _key in list((merged_codes or {}).keys()):
+            _cat = disp_to_cat.get(_key) or \
+                _slip_builder_mod.canonical_product_category({}, _key)
+            if _cat != _alias.get("alias_category"):
+                continue
+            _value = merged_codes.get(_key)
+
+            def _explicit_dict(item):
+                if isinstance(item, dict):
+                    return bool(item.get("status")
+                                or item.get("code_claim") is True
+                                or item.get("code_claim") is False)
+                if isinstance(item, (list, tuple)):
+                    return any(_explicit_dict(child) for child in item)
+                return False
+
+            _parts = [part.upper()
+                      for part in _slip_builder_mod.code_parts(_value)]
+            if (_parts and not _explicit_dict(_value)
+                    and set(_parts) == {str(_alias["code"]).upper()}):
+                merged_codes.pop(_key, None)
     products = []
-    _code_legsets = {}
     for name in order:
         entry = log["slips"].get(name) or {}
-        _legs = entry.get("booked_legs") or None
-        if entry.get("code") and _legs:
-            _code_legsets.setdefault(entry["code"], set()).add(
-                frozenset(_booked_leg_key(v) for v in _legs))
-    for name in order:
-        entry = log["slips"].get(name) or {}
-        _cat = entry.get("category") or name
-        if _cat == "singles_basket":
-            _cat = name
-        _shared = bool(entry.get("shared_identical_leg_set")) or (
-            bool(entry.get("code"))
-            and len(_code_legsets.get(entry.get("code"), ())) == 1)
+        _cat = _slip_builder_mod.canonical_product_category(
+            entry, name)
         products.append({
             "category": _cat,
             "name": name if entry.get("category") == "singles_basket" else (entry.get("display_name")
                     or display.get(entry.get("category") or name, name)),
             "code": entry.get("code") or "",
             "legs": entry.get("booked_legs") or None,
-            "shared_identical_leg_set": _shared,
+            "shared_identical_leg_set": bool(
+                entry.get("shared_identical_leg_set")),
+            "alias_of": entry.get("alias_of"),
+            "canonical_category": entry.get("canonical_category"),
+            "alias_categories": entry.get("alias_categories") or [],
+            "alias_disclosure": entry.get("alias_disclosure"),
+            "code_claim": entry.get("code_claim"),
         })
     order_cats = {p["category"] for p in products}
+    aggregate_codes = set()
+    numbered_codes = set()
     for disp_name, code in (merged_codes or {}).items():
-        cat = disp_to_cat.get(disp_name)
-        if cat in order_cats:
-            continue  # already covered by the order product above
-        products.append({"category": cat or disp_name, "name": disp_name,
-                         "code": code or "", "legs": None})
+        cat = disp_to_cat.get(disp_name) or \
+            _slip_builder_mod.canonical_product_category({}, disp_name)
+        parts = {part.upper() for part in _slip_builder_mod.code_parts(code)}
+        if cat == "singles_basket":
+            aggregate_codes.update(parts)
+        elif str(cat or "").startswith("singles_basket_"):
+            numbered_codes.update(parts)
+    overlap = aggregate_codes & numbered_codes
+    if overlap:
+        raise ValueError(
+            "D-21 product-identity violation in codes.json: "
+            "Singles Basket aggregate and numbered keys both claim "
+            + ", ".join(sorted(overlap))
+            + "; keep one basket presentation")
+    product_codes = {}
+    for row in products:
+        if row.get("code"):
+            product_codes.setdefault(row["category"], set()).add(
+                str(row["code"]).strip().upper())
+    for disp_name, code in (merged_codes or {}).items():
+        cat = disp_to_cat.get(disp_name) or \
+            _slip_builder_mod.canonical_product_category({}, disp_name)
+        parts = _slip_builder_mod.code_parts(code)
+        def _flatten(item):
+            if isinstance(item, (list, tuple)):
+                leaves = []
+                for child in item:
+                    leaves.extend(_flatten(child))
+                return leaves
+            return [item]
+
+        for code in _flatten(code):
+            parts = _slip_builder_mod.code_parts(code)
+            if isinstance(code, dict) and (
+                    str(code.get("status") or "").strip().lower() == "alias"
+                    or code.get("code_claim") is False):
+                disclosure = str(code.get("alias_disclosure") or "").lower()
+                alias_rows = [row for row in products
+                              if row["category"] == cat
+                              and row.get("code_claim") is False]
+                def _named_category(value):
+                    if not isinstance(value, str):
+                        return None
+                    text = value.strip().lower().replace(
+                        " ", "_").replace("-", "_")
+                    return _slip_builder_mod.canonical_product_category({}, text)
+
+                canonical_categories = {
+                    _named_category(row.get("alias_of"))
+                    or _named_category(row.get("canonical_category"))
+                    for row in alias_rows}
+                named_fields = [
+                    _named_category(code.get(field))
+                    for field in ("alias_of", "canonical_category")
+                    if code.get(field)]
+                if alias_rows and code.get("code_claim") is False \
+                        and isinstance(
+                            code.get("alias_disclosure"), str) \
+                        and (code.get("status") in (None, "")
+                             or (isinstance(code.get("status"), str)
+                                 and code.get("status").strip().lower()
+                                 == "alias")) \
+                        and named_fields and all(
+                            field in canonical_categories
+                            for field in named_fields) and all(
+                        part.upper() in product_codes.get(cat, set())
+                        and part.lower() in disclosure
+                        and "not a separate category claim" in disclosure
+                        for part in parts):
+                    continue
+                raise ValueError(
+                    "D-21 product-identity violation in codes.json: "
+                    "codes map alias %s does not match a proven booking "
+                    "alias disclosure" % cat)
+            if isinstance(code, dict) and "code_claim" in code \
+                    and code.get("code_claim") is not True \
+                    and code.get("code_claim") is not False:
+                raise ValueError(
+                    "D-21 product-identity violation in codes.json: "
+                    "codes map entry %s carries a malformed code_claim "
+                    "value; it must be exactly true or false" % cat)
+            if isinstance(code, dict) and (
+                    str(code.get("status") or "").strip().lower()
+                    not in ("", "alias")
+                    or code.get("code_claim") is True) and any(
+                    row["category"] == cat
+                    and row.get("code_claim") is False
+                    for row in products):
+                raise ValueError(
+                    "D-21 product-identity violation in codes.json: "
+                    "codes map claim %s is only a proven alias "
+                    "disclosure, not a category claim" % cat)
+            if any(row["category"] == cat
+                   and row.get("code_claim") is False
+                   for row in products) and not (
+                    isinstance(code, dict)
+                    and (str(code.get("status") or "").strip().lower()
+                         == "alias"
+                         or code.get("code_claim") is False)) and any(
+                    part.upper() in product_codes.get(cat, set())
+                    for part in parts):
+                raise ValueError(
+                    "D-21 product-identity violation in codes.json: "
+                    "codes map alias %s mixes a plain claim leaf with "
+                    "its alias disclosure; never two category claims "
+                    "on one code" % cat)
+            if cat in order_cats:
+                for part in parts:
+                    if part.upper() not in product_codes.get(cat, set()):
+                        products.append({
+                            "category": cat, "name": disp_name,
+                            "code": part, "legs": None})
+                continue
+            if cat == "singles_basket" and any(
+                    category.startswith("singles_basket_")
+                    for category in order_cats):
+                numbered_codes = set()
+                for category, codes in product_codes.items():
+                    if category.startswith("singles_basket_"):
+                        numbered_codes.update(codes)
+                stale = [part for part in parts
+                         if part.upper() not in numbered_codes]
+                if stale:
+                    raise ValueError(
+                        "D-21 product-identity violation in codes.json: "
+                        "Singles Basket aggregate carries stale code "
+                        + ", ".join(stale)
+                        + " with no numbered single owner; keep one "
+                        "basket presentation")
+                continue
+            for part in _slip_builder_mod.code_parts(code):
+                products.append({"category": cat or disp_name,
+                                 "name": disp_name, "code": part,
+                                 "legs": None})
     problems = _slip_builder_mod.validate_product_identity(
         products, leg_key=_booked_leg_key)
     if problems:
@@ -3916,6 +4095,44 @@ def main():
               and not args.verify_codes and not args.lock_hold_secs)
     if _mints and not suite_gate_or_stop(run_dir):
         return 2
+    generation_id = None
+    if (args.book or args.dry_run) and not args.verify_codes \
+            and not args.lock_hold_secs:
+        # Resolve one board generation before output folder,
+        # journal, listing, binding or minting. A mixed board
+        # must mint nothing, never mint first and fail while
+        # writing booking or codes records.
+        try:
+            generation_id = board_generation.resolve_from_files(
+                run_dir, ("verdicts.json", "slips.json",
+                          "arbiter_record.json", "release_gate.json",
+                          "suite_result.json"))
+            _out_dir = args.out_dir or run_dir
+            _journal = args.journal or \
+                _run_date.default_journal_path(run_dir)
+            _carried_paths = [_journal]
+            for _folder in (run_dir, _out_dir):
+                if not os.path.isdir(_folder):
+                    continue
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in ("codes.json", "early_codes.json",
+                                 "early_booking.json"))
+                _carried_paths.extend(
+                    os.path.join(_folder, name)
+                    for name in sorted(os.listdir(_folder))
+                    if name.startswith("booking_")
+                    and name.endswith(".json"))
+            carried = board_generation.conflict_in_paths(
+                _carried_paths)
+            if carried:
+                raise board_generation.GenerationConflict(
+                    "carried booking record records a generation "
+                    "conflict: %s" % carried)
+        except board_generation.GenerationConflict as exc:
+            print("FATAL: generation identity conflict, "
+                  "booking refused: %s" % exc)
+            return 2
     if args.book or args.dry_run:
         try:
             require_slip_gate()
@@ -4574,6 +4791,8 @@ def main():
                 _proof, _why = journal_skip_proof(
                     j, _chunk, prev_legs, category=_category)
                 _base = {
+                    "generation_id": j.get("generation_id"),
+                    "_preserve_generation": True,
                     "code": j["code"],
                     "loadUrl": booking_links.load_url(
                         j["code"], j.get("loadUrl")),
@@ -4592,7 +4811,9 @@ def main():
                 }
                 if _proof:
                     log["slips"][name] = dict(
-                        _base, booked_legs=prev_legs, verified=True,
+                        _base, generation_id=None,
+                        _preserve_generation=False,
+                        booked_legs=prev_legs, verified=True,
                         reload=j.get("reload") or prev.get("reload"),
                         error=None,
                         note="skipped: already journaled "
@@ -4632,7 +4853,8 @@ def main():
                         except ValueError:
                             _keep_prev = False
                         log["slips"][name] = dict(
-                            _base,
+                            _base, generation_id=None,
+                            _preserve_generation=False,
                             booked_legs=(prev_legs if _keep_prev
                                          else _records),
                             verified=True, reload=_detail, error=None,
@@ -5355,6 +5577,13 @@ def main():
             if _gate is not None:
                 _entry["post_backfill_gate"] = _gate
 
+        # Identical booked leg sets get one canonical category claim
+        # plus alias disclosure before booking or codes are written.
+        # Never two category claims on one code.
+        if _slip_builder_mod is not None:
+            _slip_builder_mod.canonicalise_identical_code_claims(
+                list(log["slips"].items()), leg_key=_booked_leg_key)
+
         # Merge booking log + codes.json with any existing files
         # (preserving the early-pass Overnight entry verbatim).
         booking_path = os.path.join(out_dir, f"booking_{date}.json")
@@ -5369,13 +5598,23 @@ def main():
                   "drop_summary": drop_summary(all_drop_instances),
                   "drops": all_drop_instances,
                   "slips": {}}
+        if generation_id:
+            merged["generation_id"] = generation_id
         if existing_booking:
             for k, v in existing_booking.items():
                 # bind_audit is this run's audit, never the old file's.
-                if k not in ("date", "booked_at_utc", "slips", "booker",
-                             "bind_audit", "drop_summary", "drops"):
+                if k not in ("date", "booked_at_utc", "slips",
+                             "booker", "bind_audit", "drop_summary",
+                             "drops") \
+                        and k not in \
+                        board_generation.GENERATION_KEYS:
                     merged[k] = v
-            merged["slips"].update(existing_booking.get("slips") or {})
+            for _name, _entry in (
+                    existing_booking.get("slips") or {}).items():
+                # Preserved entries keep only identity they
+                # already carry. An unstamped entry in a mixed
+                # file must not inherit the top level generation.
+                merged["slips"][_name] = _entry
         # D-77 (F-252): a re-book REPLACES the old entries for the same
         # slips — including entries keyed under the other name form.
         # Without this the 9 Dec 20-entry merge recurs (10 display-name
@@ -5386,6 +5625,16 @@ def main():
         for name, entry in log["slips"].items():
             if name in NEVER_REBOOK and name in merged["slips"]:
                 continue
+            if isinstance(entry, dict) and entry.pop(
+                    "_preserve_generation", False):
+                if entry.get("generation_id") != generation_id:
+                    entry["generation_conflict"] = (
+                        "journaled code generation %s is not "
+                        "proven for current generation %s"
+                        % (entry.get("generation_id"),
+                           generation_id))
+            elif generation_id and isinstance(entry, dict):
+                board_generation.stamp_document(entry, generation_id)
             merged["slips"][name] = entry
         for _name, _entry in log["slips"].items():
             if isinstance(_entry, dict):
@@ -5407,6 +5656,21 @@ def main():
                         _merged_drops.append(dict(_u, slip=_mn))
         merged["drops"] = _merged_drops
         merged["drop_summary"] = drop_summary(_merged_drops)
+        _booking_conflict = \
+            board_generation.find_generation_conflict(
+                merged, "booking document")
+        if not _booking_conflict:
+            _stale = board_generation.stale_preserved_entries(
+                merged["slips"], generation_id,
+                exempt=NEVER_REBOOK)
+            if _stale:
+                _booking_conflict = (
+                    "preserved booking entry generation is not "
+                    "proven for current generation in: %s"
+                    % ", ".join(sorted(_stale)))
+        if _booking_conflict:
+            board_generation.strip_generation_keys(merged)
+            merged["generation_conflict"] = _booking_conflict
         # Manifest failure must never strand a completed booking:
         # codes and booking writes below still land, the failure
         # is recorded in both files and the run exits loud.
@@ -5430,7 +5694,27 @@ def main():
         codes_path = os.path.join(out_dir, "codes.json")
         existing_codes = _load_existing_json(codes_path)
         merged_codes = dict((existing_codes or {}).get("codes") or {})
-        slips_arr = list((existing_codes or {}).get("slips") or [])
+        if any(((_slip_builder_mod.canonical_product_category(
+                    entry, name) if _slip_builder_mod is not None
+                 else str(entry.get("category") or name))
+                .startswith("singles_basket"))
+               for name, entry in log["slips"].items()
+               if isinstance(entry, dict)) \
+                and "singles_basket" not in NEVER_REBOOK:
+            # One basket presentation only: numbered keys written
+            # below. Remove a joined aggregate preserved from the
+            # other booker.
+            for _aggregate in (
+                    display_by_internal.get("singles_basket"),
+                    "Singles Basket (separate codes)", "singles_basket"):
+                if _aggregate:
+                    merged_codes.pop(_aggregate, None)
+        slips_arr = []
+        for _entry in (existing_codes or {}).get("slips") or []:
+            # Preserved entries keep only identity they already
+            # carry. An unstamped entry in a mixed file must not
+            # inherit the top level generation.
+            slips_arr.append(_entry)
         # D-21 (F-286): slips[] is indexed by the INTERNAL name
         # ("category") from this change on; pre-D-21 entries carry
         # the display name there, so index by both fields and by the
@@ -5463,8 +5747,11 @@ def main():
             _drop_stale_code_keys(merged_codes, internal, disp,
                                   display_by_internal,
                                   internal_by_name)
-            if code:
+            if code and entry.get("code_claim") is not False:
                 merged_codes[disp] = code
+            elif entry.get("code_claim") is False:
+                if merged_codes.get(disp) == code:
+                    merged_codes.pop(disp, None)
             elif disp not in merged_codes:
                 merged_codes[disp] = ""
             if not entry.get("code"):
@@ -5503,6 +5790,23 @@ def main():
                      "drops": dropped_leg_ledger(
                          merged.get("drops") or all_drop_instances),
                      "codes": merged_codes, "slips": slips_arr}
+        _codes_conflict = board_generation.find_generation_conflict(
+            codes_doc, "codes document")
+        if not _codes_conflict:
+            _stale = board_generation.stale_preserved_entries(
+                slips_arr, generation_id, exempt=NEVER_REBOOK)
+            _stale += board_generation.stale_codes_map(
+                merged_codes, slips_arr, generation_id,
+                exempt=NEVER_REBOOK)
+            if _stale:
+                _codes_conflict = (
+                    "preserved codes entry generation is not "
+                    "proven for current generation in: %s"
+                    % ", ".join(sorted(set(_stale))))
+        if _codes_conflict:
+            codes_doc["generation_conflict"] = _codes_conflict
+        elif generation_id:
+            codes_doc["generation_id"] = generation_id
         # CP-19/B30: carry the fixture universe in codes.json too, so
         # the board coverage audit can prove every fixture was
         # accounted for even if verdicts.json is later rewritten

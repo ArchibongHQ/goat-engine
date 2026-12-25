@@ -914,83 +914,339 @@ def ensure_unique_display_names(built):
     return made
 
 
+def canonical_product_category(entry, fallback=None):
+    """One internal category identity for booking products.
+
+    Singles Basket entries are separate products by numbered index.
+    The second booker keys them by full display name, for example
+    Singles Basket (separate codes) 01, while acceptance and the
+    checklist use singles_basket_01. An explicit numbered category
+    wins over every display number. A string singles_index is
+    coerced. Otherwise derive the index from slip_id or the
+    trailing number in the fallback or display name.
+    """
+    entry = entry or {}
+    category = str(entry.get("category") or fallback or "").strip()
+    explicit = re.fullmatch(r"singles_basket_(\d+)", category)
+    if explicit:
+        return "singles_basket_%02d" % int(explicit.group(1))
+    fallback_text = str(fallback or "").strip()
+    normalised_fallback = re.sub(
+        r"[^a-z0-9]+", "_", fallback_text.lower()).strip("_")
+    normalised_category = re.sub(
+        r"[^a-z0-9]+", "_", category.lower()).strip("_")
+    if category and not normalised_category.startswith("singles_basket"):
+        return category
+    if category == "singles_basket" or normalised_fallback.startswith(
+            "singles_basket") or normalised_category.startswith(
+            "singles_basket"):
+        index = entry.get("singles_index")
+        if isinstance(index, str) and index.strip().isdigit():
+            index = int(index.strip())
+        if not isinstance(index, int) or isinstance(index, bool):
+            index = None
+            for value in (entry.get("slip_id"), fallback_text,
+                          entry.get("display_name"), category):
+                match = re.search(r"(\d+)[\s\W]*$", str(value or ""))
+                if match:
+                    index = int(match.group(1))
+                    break
+        if index:
+            return "singles_basket_%02d" % index
+        return "singles_basket"
+    return category
+
+
+def _product_category(entry, fallback=None):
+    return canonical_product_category(entry, fallback)
+
+
+def _canonical_booked_specifier(specifier):
+    if specifier is None:
+        return None
+    text = str(specifier).strip()
+    if not text:
+        return ""
+    pairs = []
+    for part in re.split(r"[&;]", text):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" in part:
+            key, value = part.split("=", 1)
+            value = value.strip()
+            try:
+                value = "%g" % float(value)
+            except ValueError:
+                pass
+            pairs.append("%s=%s" % (key.strip().lower(), value))
+        else:
+            pairs.append(part.lower())
+    return "&".join(sorted(pairs))
+
+
+def booked_leg_key(leg):
+    """Booked leg identity: event, market, specifier and outcome.
+
+    The specifier is part of identity. Two legs on one event and
+    market with the same outcome word and different lines are
+    different selections and must never canonicalise as identical.
+    Market display spelling and specifier numeric spelling are
+    canonicalised the same way acceptance canonicalises them.
+    """
+    leg = leg or {}
+    market = " ".join(str(
+        leg.get("bound_market") or leg.get("market") or "").split())
+    specifier = leg.get("bound_specifier", leg.get("specifier"))
+    match = re.search(r"total=([0-9]+(?:\.[0-9]+)?)",
+                      str(specifier or ""))
+    if match and "x.5" in market.lower():
+        market = re.sub(r"X\.5", "%g" % float(match.group(1)),
+                        market, flags=re.I)
+    return (
+        str(leg.get("eventId") or leg.get("event_id") or ""),
+        market.lower(),
+        _canonical_booked_specifier(specifier),
+        str(leg.get("bound_outcome") or leg.get("outcome") or "")
+        .strip().lower(),
+    )
+
+
+def code_parts(value):
+    """Code strings from a codes map value in any stored shape.
+
+    Plain and comma joined strings, list values and dictionary
+    values carrying a code field all split to the same parts.
+    """
+    if isinstance(value, dict):
+        return code_parts(value.get("code"))
+    if isinstance(value, (list, tuple)):
+        found = []
+        for item in value:
+            found.extend(code_parts(item))
+        return found
+    return [part.strip() for part in str(value or "").split(",")
+            if part.strip()]
+
+
+def canonicalise_identical_code_claims(entries, leg_key=None):
+    """Turn identical booked leg sets into one claim plus aliases.
+
+    Booking drops and backfill can make two categories converge after
+    slip construction has already removed exact duplicates. The share
+    service then returns one code for the identical leg set. That code
+    may be claimed by one canonical category only. Every other
+    category is marked as an alias disclosure, with code_claim false,
+    so presentation and counts cannot present it as a second coded
+    category. A distinct lawful leg set keeps its own code and claim.
+
+    The canonical category is the one whose requested leg count still
+    matches its booked leg count. Ties keep the earliest entry order.
+    Entries are mutated in place. The returned rows name each alias.
+    """
+    key_fn = leg_key or _booking_leg_key
+    rows = []
+    for index, item in enumerate(entries or []):
+        if isinstance(item, tuple) and len(item) == 2:
+            name, entry = item
+        else:
+            name, entry = None, item
+        if not isinstance(entry, dict):
+            continue
+        # Alias state is recomputed from the current code and leg
+        # set. A rebooked distinct lawful set must not keep stale
+        # alias fields from an earlier identical set.
+        for field in ("alias_of", "canonical_category",
+                      "alias_categories", "alias_disclosure",
+                      "code_claim", "shared_identical_leg_set"):
+            entry.pop(field, None)
+        code = str(entry.get("code") or "").strip()
+        legs = entry.get("booked_legs") or entry.get("legs") or []
+        if not code or not legs:
+            continue
+        try:
+            leg_set = tuple(sorted(repr(key_fn(leg)) for leg in legs))
+        except Exception:
+            continue
+        rows.append({
+            "index": index, "name": name, "entry": entry,
+            "category": _product_category(entry, name),
+            "code": code, "legs": legs, "leg_set": leg_set,
+        })
+    groups = {}
+    for row in rows:
+        groups.setdefault(
+            (row["code"].upper(), row["leg_set"]), []).append(row)
+    aliases = []
+    for (_code_key, _leg_set), group in groups.items():
+        code = group[0]["code"]
+        categories = []
+        for row in group:
+            if row["category"] not in categories:
+                categories.append(row["category"])
+        if len(categories) < 2:
+            continue
+
+        def canonical_rank(row):
+            entry = row["entry"]
+            requested = entry.get("requested_count",
+                                  entry.get("requested"))
+            booked = entry.get("booked_count", entry.get("booked"))
+            if not isinstance(booked, int):
+                booked = len(row["legs"])
+            if isinstance(requested, int):
+                return (0 if requested == booked else 1,
+                        abs(requested - booked), row["index"])
+            return (1, 0, row["index"])
+
+        canonical = min(group, key=canonical_rank)
+        canonical_entry = canonical["entry"]
+        canonical_name = (canonical_entry.get("display_name")
+                          or canonical["name"] or canonical["category"])
+        alias_categories = []
+        for row in group:
+            if row["category"] == canonical["category"]:
+                row["entry"]["canonical_category"] = canonical["category"]
+                row["entry"]["code_claim"] = True
+                row["entry"]["shared_identical_leg_set"] = True
+                continue
+            entry = row["entry"]
+            entry["alias_of"] = canonical["category"]
+            entry["canonical_category"] = canonical["category"]
+            entry["code_claim"] = False
+            entry["shared_identical_leg_set"] = True
+            entry["alias_disclosure"] = (
+                "Alias of %s: identical leg set and same code %s. "
+                "This is not a separate category claim."
+                % (canonical_name, code))
+            alias_categories.append(row["category"])
+            aliases.append({
+                "code": code,
+                "canonical_category": canonical["category"],
+                "alias_category": row["category"],
+                "alias_name": row["name"],
+                "alias_display_name": entry.get("display_name"),
+            })
+        canonical_entry["canonical_category"] = canonical["category"]
+        canonical_entry["code_claim"] = True
+        canonical_entry["shared_identical_leg_set"] = True
+        existing = canonical_entry.get("alias_categories") or []
+        canonical_entry["alias_categories"] = sorted(
+            set(existing) | set(alias_categories))
+    return aliases
+
+
 def validate_product_identity(products, leg_key=None):
     """The one-to-one check for a board's products (D-21).
 
     ``products`` is an iterable of dicts with keys ``category``
-    (internal name), ``name`` (display/achieved name), ``code`` (str,
-    "" or None) and ``legs`` (iterable of leg dicts, or None when the
-    leg set is unknown). ``leg_key`` is the leg-identity function
-    (default _booking_leg_key, for analysis legs); the booker passes
-    its booked-leg key, whose records carry bound_market /
-    bound_outcome instead of market_id / specifier / outcome.
-    Returns the list of problem strings — empty when name, definition
-    and code are one-to-one. Rules:
-      * two different categories must not share a display name;
-      * two different categories must not share a non-empty code
-        (the 5 Dec YZ36X0 shape: one code, two products);
-      * one category must not carry two different non-empty codes;
-      * a code must always name the same leg set (same code, different
-        legs = one code serving two products).
-    Leg identity is _booking_leg_key (eventId + market_id + specifier
-    + outcome) — the selection that would be bound. Callers raise on
-    a non-empty return; the checklist reports it as a FAIL instead.
+    (internal name), ``name`` (display or achieved name), ``code`` and
+    ``legs``. ``leg_key`` is the leg identity function. The booker
+    passes its booked-leg key.
+
+    Two categories must never claim one code. Identical leg sets may
+    appear under one code only as one canonical category claim plus
+    explicit alias disclosures. An alias must name the canonical
+    category in alias_of and canonical_category, carry code_claim
+    false, and carry a disclosure naming the canonical product, the
+    code and that it is not a separate category claim. The older
+    shared_identical_leg_set flag alone is not a disclosure and does
+    not allow two claims. A distinct lawful leg set must carry its
+    own code.
     """
     key_fn = leg_key or _booking_leg_key
     problems = []
     by_name = {}
-    by_code = {}
     by_cat_code = {}
-    code_legs = {}
-    code_shared_ok = {}
-    for p in products or []:
-        if not isinstance(p, dict):
+    groups = {}
+    for product in products or []:
+        if not isinstance(product, dict):
             continue
-        cat = p.get("category")
-        name = p.get("name")
-        code = (p.get("code") or "")
+        category = product.get("category")
+        name = product.get("name")
+        code = product.get("code") or ""
         if isinstance(code, str):
             code = code.strip()
-        if name and cat:
-            if name in by_name and by_name[name] != cat:
+        if name and category:
+            if name in by_name and by_name[name] != category:
                 problems.append(
-                    f"display name {name!r} serves two products: "
-                    f"{by_name[name]} and {cat}")
+                    "display name %r serves two products: %s and %s"
+                    % (name, by_name[name], category))
             else:
-                by_name[name] = cat
-        if cat and code:
-            if cat in by_cat_code and by_cat_code[cat] != code:
+                by_name[name] = category
+        if not category or not code:
+            continue
+        if category in by_cat_code and \
+                by_cat_code[category].upper() != code.upper():
+            problems.append(
+                "product %s carries two codes: %s and %s"
+                % (category, by_cat_code[category], code))
+        else:
+            by_cat_code[category] = code
+        legs = product.get("legs")
+        leg_set = None
+        if legs:
+            leg_set = tuple(sorted(repr(key_fn(leg)) for leg in legs))
+        groups.setdefault(code.upper(), []).append(
+            (category, name, product, leg_set))
+    for code, group in groups.items():
+        categories = []
+        for category, _name, _product, _leg_set in group:
+            if category not in categories:
+                categories.append(category)
+        if len(categories) < 2:
+            continue
+        leg_sets = {row[3] for row in group}
+        if len(leg_sets) != 1 or None in leg_sets:
+            problems.append(
+                "code %s serves two products: %s; one code cannot "
+                "name different or unproven leg sets"
+                % (code, " and ".join(categories)))
+            continue
+        claims = []
+        aliases = []
+        for category, name, product, _leg_set in group:
+            alias_of = product.get("alias_of")
+            if alias_of and alias_of != category:
+                aliases.append((category, name, product))
+            else:
+                claims.append((category, name, product))
+        claim_categories = []
+        for category, _name, _product in claims:
+            if category not in claim_categories:
+                claim_categories.append(category)
+        if len(claim_categories) != 1:
+            problems.append(
+                "code %s serves two products: %s; never two category "
+                "claims on one code. Keep one canonical category plus "
+                "alias disclosure, or build a distinct lawful leg set"
+                % (code, " and ".join(categories)))
+            continue
+        canonical_category, canonical_name, canonical = claims[0]
+        declared_aliases = set()
+        for _category, _name, _product in claims:
+            declared_aliases.update(
+                _product.get("alias_categories") or [])
+        for category, _name, product in aliases:
+            disclosure = str(product.get("alias_disclosure") or "")
+            disclosure_lower = disclosure.lower()
+            canonical_named = (
+                canonical_category.lower() in disclosure_lower
+                or str(canonical_name or "").lower() in disclosure_lower)
+            if (product.get("alias_of") != canonical_category
+                    or product.get("canonical_category")
+                    != canonical_category
+                    or product.get("code_claim") is not False
+                    or category not in declared_aliases
+                    or code.lower() not in disclosure_lower
+                    or not canonical_named
+                    or "not a separate category claim"
+                    not in disclosure_lower):
                 problems.append(
-                    f"product {cat} carries two codes: "
-                    f"{by_cat_code[cat]} and {code}")
-            else:
-                by_cat_code[cat] = code
-            legs = p.get("legs")
-            key = frozenset(key_fn(v) for v in legs) if legs else None
-            if code in by_code and by_code[code] != cat:
-                # F-351 evening shape: backfill can converge two
-                # categories to the identical leg set and the share API
-                # returns the same code. Allowed ONLY when both products
-                # explicitly flag shared_identical_leg_set (driver set it
-                # and disclosed convergence); unflagged identical sets
-                # stay the 5 Dec YZ36X0 violation.
-                if (key is None or code_legs.get(code) != key
-                        or not (code_shared_ok.get(code)
-                                and p.get("shared_identical_leg_set"))):
-                    problems.append(
-                        f"code {code} serves two products: "
-                        f"{by_code[code]} and {cat}")
-            else:
-                by_code[code] = cat
-            if legs:
-                if code in code_legs and code_legs[code] != key:
-                    problems.append(
-                        f"code {code} names two different leg sets "
-                        f"({by_code.get(code)} vs {cat})")
-                else:
-                    code_legs[code] = key
-                    code_shared_ok[code] = bool(
-                        p.get("shared_identical_leg_set"))
+                    "code %s alias %s is not a proven alias disclosure "
+                    "of canonical category %s; never two category "
+                    "claims on one code"
+                    % (code, category, canonical_category))
     return problems
 
 

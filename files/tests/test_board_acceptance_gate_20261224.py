@@ -71,11 +71,11 @@ def good_board():
                          "odds_retrieved_at": "2026-12-24T02:24:24+01:00",
                          "odds_snapshot_id": "snap-test"}
                         for i in range(1, 5)]},
-        "suite": {"status": "PASS", "exit_code": 0, "head": "abc123"},
+        "suite": {"status": "PASS", "exit_code": 0, "repo_head": "a" * 40},
         "enrichment": {"coverage": {"xg": [4, 4], "weather": [4, 4],
                                     "football_data": [4, 4]}},
         "file_times": {"booking": 100, "report": 101},
-        "expected_head": "abc123",
+        "expected_head": "a" * 40,
     }
 
 
@@ -103,7 +103,7 @@ class FinalBoardGateTests(unittest.TestCase):
         cases = []
 
         board = good_board()
-        board["suite"]["head"] = "stale"
+        board["suite"]["repo_head"] = "b" * 40
         cases.append((board, "does not equal executing head"))
 
         board = good_board()
@@ -152,6 +152,8 @@ class FinalBoardGateTests(unittest.TestCase):
 
         board = good_board()
         board["booking"]["slips"]["steady_2"]["code"] = "CODE00"
+        board["booking"]["slips"]["steady_2"]["booked_legs"] = [
+            booked_leg("e3"), booked_leg("e4")]
         cases.append((board, "duplicate code"))
 
         board = good_board()
@@ -267,6 +269,7 @@ class FinalBoardGateTests(unittest.TestCase):
         receipts[0]["supersedes_message_id"] = 205
         receipts.append({"channel": "whatsapp", "kind": "feeling_lucky",
                          "status": "sent", "sequence": 4,
+                         "correction_id": "corr-24dec",
                          "code": "LUCKY1"})
         delivery = {"receipts": receipts, "correction_id": "corr-24dec",
                     "prior_withheld_message_id": 205,

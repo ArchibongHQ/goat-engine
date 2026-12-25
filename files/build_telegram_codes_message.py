@@ -476,10 +476,22 @@ def build(run_dir, date, old_code_specs=None, now=None):
     # Achieved-name codes (2.72 odds) key by category in slips list;
     # slip names are targets (3 odds). Resolve via category too.
     booked_entry_by_cat = {}
+    alias_by_cat = {}
     for _s in codes_slips:
         if isinstance(_s, dict) and _s.get("category") and _s.get("code"):
-            codes.setdefault(_s["category"], _s["code"])
             booked_entry_by_cat[_s["category"]] = _s
+            if _s.get("code_claim") is False or _s.get("alias_of"):
+                alias_by_cat[_s["category"]] = _s
+            else:
+                codes.setdefault(_s["category"], _s["code"])
+    for _name, _entry in (booking or {}).items():
+        if isinstance(_entry, dict) and (
+                _entry.get("code_claim") is False
+                or _entry.get("alias_of")):
+            _category = _entry.get("category") or _name
+            if str(_name).startswith("singles_basket"):
+                _category = _name
+            alias_by_cat.setdefault(_category, _entry)
     # BG-02 (line 340): labelled full slip win chance on every
     # coded slip, trim warning where viewSlip maths suggests one,
     # Trim check on the longest coded slip when none qualifies.
@@ -489,7 +501,8 @@ def build(run_dir, date, old_code_specs=None, now=None):
             continue
         _code = codes.get(_s.get("name")) or codes.get(
             _s.get("category"))
-        if isinstance(_code, str) and _code.strip():
+        if (_s.get("category") not in alias_by_cat
+                and isinstance(_code, str) and _code.strip()):
             _coded_for_bg02.append(_s)
     _bg02_fields = {id(_s): tomorrow_close.bg02_fields(_s)
                     for _s in _coded_for_bg02}
@@ -533,6 +546,34 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # achieved name, and attaching it here would make the build
         # refuse ("2 legs but no code") on a board that is fine.
         slip_cat = slip.get("category")
+        _basket_aliases = [
+            entry for category, entry in alias_by_cat.items()
+            if slip_cat == "singles_basket"
+            and str(category).startswith("singles_basket")]
+        if _basket_aliases and not code:
+            _heading = board_presentation.plain_slip_heading(
+                board_presentation.slip_display_name(slip_cat, name))
+            empty_entries.append((
+                board_presentation.slip_order_key(
+                    slip_cat, _heading, has_code=False, is_empty=True),
+                _heading,
+                " ".join(str(entry.get("alias_disclosure") or "")
+                         for entry in _basket_aliases)))
+            continue
+        if slip_cat in alias_by_cat:
+            _alias = alias_by_cat[slip_cat]
+            _heading = board_presentation.plain_slip_heading(
+                board_presentation.slip_display_name(
+                    slip_cat, _alias.get("display_name") or name))
+            empty_entries.append((
+                board_presentation.slip_order_key(
+                    slip_cat, _heading, has_code=False, is_empty=True),
+                _heading,
+                _alias.get("alias_disclosure")
+                or "Alias disclosure only. This category has the "
+                   "identical leg set as the canonical category and "
+                   "is not a separate category claim."))
+            continue
         booked_key = (slip_cat if isinstance(slip_cat, str) and slip_cat
                       else BOOKING_KEYS.get(name) or _norm_key(name))
         booked = booking.get(booked_key) or booking.get(name) or {}
@@ -671,6 +712,17 @@ def build(run_dir, date, old_code_specs=None, now=None):
             for _index, _part in enumerate(_code_parts, 1):
                 block.append("%d. %s" % (
                     _index, booking_links.code_text(_part)))
+        for _basket_alias in _basket_aliases:
+            if _basket_alias.get("alias_disclosure"):
+                block.append(_basket_alias["alias_disclosure"])
+        for _alias_category in (_entry.get("alias_categories") or []):
+            _alias = alias_by_cat.get(_alias_category) or {}
+            _alias_name = (_alias.get("display_name")
+                           or _alias_category)
+            block.append(
+                "Alias disclosure: %s has the identical leg set and "
+                "same code %s. It is not a separate category claim."
+                % (_alias_name, code))
         if slip_cat == "singles_basket" and n_intended and len(_code_parts) != n_intended:
             block.append(
                 "Count check: %d codes are listed. The slip record "

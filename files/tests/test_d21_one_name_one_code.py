@@ -249,9 +249,9 @@ class TestValidateProductIdentity(unittest.TestCase):
         problems = slip_builder.validate_product_identity(products)
         self.assertEqual(len(problems), 1)
         self.assertIn("YZ36X0", problems[0])
-        self.assertIn("two products", problems[0])
+        self.assertIn("never two category claims", problems[0])
 
-    def test_flagged_identical_leg_set_may_share_code(self):
+    def test_shared_flag_alone_never_allows_two_category_claims(self):
         legs = [_leg("sr:match:%d" % i) for i in range(1, 10)]
         products = [
             dict(self._product("hundred_odds", "100 odds", "S4182N", legs),
@@ -259,6 +259,26 @@ class TestValidateProductIdentity(unittest.TestCase):
             dict(self._product("lottery_ticket", "Lottery ticket",
                                "S4182N", legs),
                  shared_identical_leg_set=True),
+        ]
+        problems = slip_builder.validate_product_identity(products)
+        self.assertTrue(any("never two category claims" in problem
+                            for problem in problems), problems)
+
+    def test_canonical_category_plus_alias_disclosure_passes(self):
+        legs = [_leg("sr:match:%d" % i) for i in range(1, 10)]
+        products = [
+            dict(self._product("banker_treble", "Banker Treble",
+                               "L5TVY8", legs),
+                 canonical_category="banker_treble",
+                 alias_categories=["bold_10"], code_claim=True),
+            dict(self._product("bold_10", "Bold 10", "L5TVY8", legs),
+                 alias_of="banker_treble",
+                 canonical_category="banker_treble",
+                 code_claim=False,
+                 alias_disclosure=(
+                     "Alias of Banker Treble: identical leg set and "
+                     "same code L5TVY8. This is not a separate "
+                     "category claim.")),
         ]
         self.assertEqual(
             slip_builder.validate_product_identity(products), [])
@@ -421,18 +441,41 @@ class TestBookerMergeCodes(unittest.TestCase):
         self.assertEqual(by_cat["hundred_odds"]["code"], "ABC123")
         self.assertEqual(by_cat["thousand_odds"]["display_name"], "1000 odds")
 
-    def test_duplicate_code_raises(self):
+    def test_identical_duplicate_code_becomes_canonical_plus_alias(self):
         legs = [_leg("sr:match:1")]
         log = self._log({
             "hundred_odds": self._entry("SAME01", "100 odds", legs, 100.0),
             "thousand_odds": self._entry("SAME01", "1000 odds", legs, 1000.0),
+        })
+        doc, _path, _had = booker.merge_codes_doc(
+            log, ["hundred_odds", "thousand_odds"], self.display,
+            {}, None, [], "2026-12-02", self.tmp, self.tmp, [])
+        self.assertEqual(doc["codes"], {"100 odds": "SAME01"})
+        by_cat = {row["category"]: row for row in doc["slips"]}
+        self.assertTrue(by_cat["hundred_odds"]["code_claim"])
+        self.assertEqual(by_cat["hundred_odds"]["alias_categories"],
+                         ["thousand_odds"])
+        alias = by_cat["thousand_odds"]
+        self.assertEqual(alias["status"], "alias")
+        self.assertEqual(alias["alias_of"], "hundred_odds")
+        self.assertFalse(alias["code_claim"])
+        self.assertIn("not a separate category claim",
+                      alias["alias_disclosure"])
+
+    def test_duplicate_code_different_leg_sets_raises(self):
+        log = self._log({
+            "hundred_odds": self._entry(
+                "SAME01", "100 odds", [_leg("sr:match:1")], 100.0),
+            "thousand_odds": self._entry(
+                "SAME01", "1000 odds", [_leg("sr:match:2")], 1000.0),
         })
         with self.assertRaises(ValueError) as ctx:
             booker.merge_codes_doc(
                 log, ["hundred_odds", "thousand_odds"], self.display,
                 {}, None, [], "2026-12-02", self.tmp, self.tmp, [])
         self.assertIn("SAME01", str(ctx.exception))
-        self.assertIn("two products", str(ctx.exception))
+        self.assertIn("different or unproven leg sets",
+                      str(ctx.exception))
 
     def test_legacy_overnight_entry_stands_verbatim(self):
         # Pre-D-21 codes.json: the Overnight slips[] entry carries
@@ -576,6 +619,31 @@ class TestSlipTableCodeResolution(unittest.TestCase):
             slip_builder.display_map(_cfg()))
         self.assertIn("INT123", html)
 
+    def test_alias_disclosure_has_no_second_code_claim(self):
+        canonical = self._slip("Banker Treble", "banker_treble")
+        alias = self._slip("Bold 10", "bold_10")
+        disclosure = (
+            "Alias of Banker Treble: identical leg set and same "
+            "code L5TVY8. This is not a separate category claim.")
+        html = build_report.slip_table(
+            [canonical, alias], {"Banker Treble": "L5TVY8"},
+            {"banker_treble": "Banker Treble", "bold_10": "Bold 10"},
+            booked_entries=[
+                {"category": "banker_treble",
+                 "display_name": "Banker Treble", "code": "L5TVY8",
+                 "code_claim": True,
+                 "alias_categories": ["bold_10"]},
+                {"category": "bold_10", "display_name": "Bold 10",
+                 "code": "L5TVY8", "status": "alias",
+                 "alias_of": "banker_treble",
+                 "canonical_category": "banker_treble",
+                 "code_claim": False,
+                 "alias_disclosure": disclosure}])
+        self.assertIn("Alias disclosure: Bold 10", html)
+        self.assertIn(disclosure, html)
+        self.assertEqual(html.count("data-copy='L5TVY8'"), 1)
+        self.assertEqual(html.count("Load: https://www.sportybet.com/ng/?shareCode=L5TVY8"), 1)
+
     def test_no_code_is_never_invented(self):
         slip = self._slip("4.83 odds", "hundred_odds")
         html = build_report.slip_table(
@@ -642,6 +710,60 @@ class TestTelegramCodesMessage(unittest.TestCase):
         self.assertNotIn("100 odds - ABC123", text)
         self.assertNotIn("100 odds", text.split("No code today", 1)[1])
         self.assertIn("Long 100+", text.split("No code today", 1)[1])
+
+
+    def test_alias_category_is_disclosure_not_second_code_line(self):
+        with tempfile.TemporaryDirectory(prefix="d21-tg-alias-") as tmp:
+            date = "2026-12-24"
+            legs = [_leg("sr:match:%d" % i) for i in range(1, 4)]
+            disclosure = (
+                "Alias of Banker Treble: identical leg set and same "
+                "code L5TVY8. This is not a separate category claim.")
+            slips_doc = {"slips": [
+                {"name": "Bold 10", "category": "bold_10",
+                 "legs": legs, "combined_odds": 8.09,
+                 "hit_rate": 0.64},
+                {"name": "Banker Treble", "category": "banker_treble",
+                 "legs": legs, "combined_odds": 8.09,
+                 "hit_rate": 0.64}]}
+            codes_doc = {"date": date,
+                         "codes": {"Banker Treble": "L5TVY8"},
+                         "slips": [
+                             {"category": "banker_treble",
+                              "display_name": "Banker Treble",
+                              "code": "L5TVY8", "legs": 3,
+                              "code_claim": True,
+                              "alias_categories": ["bold_10"]},
+                             {"category": "bold_10",
+                              "display_name": "Bold 10",
+                              "code": "L5TVY8", "legs": 3,
+                              "status": "alias",
+                              "alias_of": "banker_treble",
+                              "canonical_category": "banker_treble",
+                              "code_claim": False,
+                              "alias_disclosure": disclosure}]}
+            verdicts_doc = {"verdicts": []}
+            booking_doc = {"date": date, "slips": {
+                "banker_treble": {"code": "L5TVY8", "booked": 3,
+                                  "totalOdds": 8.09},
+                "bold_10": {"code": "L5TVY8", "booked": 3,
+                            "totalOdds": 8.09,
+                            "alias_of": "banker_treble",
+                            "code_claim": False,
+                            "alias_disclosure": disclosure}}}
+            for name, doc in (("slips.json", slips_doc),
+                              ("codes.json", codes_doc),
+                              ("verdicts.json", verdicts_doc),
+                              ("booking_%s.json" % date, booking_doc)):
+                with open(os.path.join(tmp, name), "w",
+                          encoding="utf-8") as f:
+                    json.dump(doc, f)
+            text = tg.build(tmp, date)
+        self.assertEqual(text.count("SportyBet code: L5TVY8"), 1)
+        self.assertIn("Banker Treble - 3 legs - 8.09 odds", text)
+        self.assertIn("Alias disclosure: Bold 10", text)
+        self.assertIn(disclosure, text)
+        self.assertNotIn("Bold 10 - 3 legs", text)
 
 
 class TestChecklistSlipLegsByName(unittest.TestCase):
@@ -729,6 +851,71 @@ class TestChecklistBookVerify(unittest.TestCase):
         self.assertEqual(item.get("status"), "FAIL")
         self.assertIn("SHARED1", item.get("evidence", ""))
         self.assertIn("two products", item.get("evidence", ""))
+
+    def _make_identical_booking(self, tmp, date, alias=False):
+        booking_path = os.path.join(tmp, "booking_%s.json" % date)
+        with open(booking_path, encoding="utf-8") as f:
+            booking = json.load(f)
+        booking["slips"]["thousand_odds"]["booked_legs"] = (
+            booking["slips"]["hundred_odds"]["booked_legs"])
+        if alias:
+            disclosure = (
+                "Alias of hundred_odds: identical leg set and same "
+                "code SHARED1. This is not a separate category claim.")
+            booking["slips"]["hundred_odds"].update({
+                "category": "hundred_odds",
+                "canonical_category": "hundred_odds",
+                "alias_categories": ["thousand_odds"],
+                "code_claim": True})
+            booking["slips"]["thousand_odds"].update({
+                "category": "thousand_odds",
+                "alias_of": "hundred_odds",
+                "canonical_category": "hundred_odds",
+                "code_claim": False,
+                "alias_disclosure": disclosure})
+        with open(booking_path, "w", encoding="utf-8") as f:
+            json.dump(booking, f)
+        if alias:
+            codes_path = os.path.join(tmp, "codes.json")
+            with open(codes_path, encoding="utf-8") as f:
+                codes = json.load(f)
+            codes["codes"] = {"99.59 odds": "SHARED1"}
+            codes["slips"] = [
+                {"category": "hundred_odds", "code": "SHARED1",
+                 "canonical_category": "hundred_odds",
+                 "alias_categories": ["thousand_odds"],
+                 "code_claim": True},
+                {"category": "thousand_odds", "code": "SHARED1",
+                 "status": "alias", "alias_of": "hundred_odds",
+                 "canonical_category": "hundred_odds",
+                 "code_claim": False, "alias_disclosure": disclosure}]
+            with open(codes_path, "w", encoding="utf-8") as f:
+                json.dump(codes, f)
+
+    def test_identical_leg_sets_two_claims_fail_book_verify(self):
+        tmp, date = self._run_folder(
+            {"99.59 odds": "SHARED1", "1000 odds": "SHARED1"},
+            [{"category": "hundred_odds", "code": "SHARED1"},
+             {"category": "thousand_odds", "code": "SHARED1"}],
+            ["SHARED1", "SHARED1"])
+        self._make_identical_booking(tmp, date)
+        item = self._book_verify(tmp, date)
+        self.assertEqual(item.get("status"), "FAIL")
+        self.assertIn("never two category claims",
+                      item.get("evidence", ""))
+
+    def test_canonical_plus_alias_disclosure_passes_book_verify(self):
+        tmp, date = self._run_folder(
+            {"99.59 odds": "SHARED1", "1000 odds": "SHARED1"},
+            [{"category": "hundred_odds", "code": "SHARED1"},
+             {"category": "thousand_odds", "code": "SHARED1"}],
+            ["SHARED1", "SHARED1"])
+        self._make_identical_booking(tmp, date, alias=True)
+        item = self._book_verify(tmp, date)
+        self.assertEqual(item.get("status"), "PASS",
+                         item.get("evidence"))
+        self.assertNotIn("never two category claims",
+                         item.get("evidence", ""))
 
     def test_distinct_codes_pass_book_verify(self):
         tmp, date = self._run_folder(

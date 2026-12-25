@@ -73,6 +73,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arbiter_card
+import board_generation
 import arbiter_judge
 import arbiter_live
 import arbiter_producers
@@ -1704,6 +1705,91 @@ def main(argv=None):
         checker=arbiter_judge.default_judge_checker(),
         early=args.early, board_type=args.board_type)
     slips_document = result.pop("_canonical_slips_document", {})
+    slips_built = (result.get("repository_slips") or {}).get(
+        "status") == "built" and bool(slips_document.get("slips"))
+    will_promote = result["summary"]["producer_faults"] == 0 \
+        and slips_built
+    run_date = os.path.basename(os.path.abspath(args.run_dir))
+    previous_generation = None
+    generation_conflict = None
+    if will_promote and kept_source:
+        try:
+            previous_generation = (
+                board_generation.generation_id(source_envelope)
+                or board_generation.current_generation(
+                    args.run_dir, early=args.early))
+        except board_generation.GenerationConflict as exc:
+            will_promote = False
+            generation_conflict = str(exc)
+    if will_promote and kept_source and previous_generation:
+        # Validate enrichment before the manifest rotates, so a
+        # third-generation record refuses with manifest and
+        # enrichment unchanged and a fixed retry can succeed.
+        try:
+            board_generation.validate_enrichment_refresh(
+                args.run_dir, early=args.early,
+                previous_generation=previous_generation)
+        except board_generation.GenerationConflict as exc:
+            will_promote = False
+            generation_conflict = str(exc)
+    if will_promote:
+        # Scan every record promotion would stamp or carry before
+        # the manifest rotates. A recorded conflict anywhere
+        # inside source, result or slips means no promotion and
+        # no clean identity, with sidecars written for audit.
+        pre_conflict = (
+            board_generation.find_generation_conflict(
+                source_envelope, "source envelope")
+            or board_generation.find_generation_conflict(
+                result, "arbiter result")
+            or board_generation.find_generation_conflict(
+                slips_document, "slips document"))
+        if pre_conflict:
+            will_promote = False
+            generation_id = None
+            generation_conflict = pre_conflict
+    if will_promote:
+        try:
+            generation_id = board_generation.promote_generation(
+                args.run_dir, early=args.early, run_date=run_date,
+                source_doc=source_envelope, kept_source=kept_source)
+            if kept_source and previous_generation:
+                board_generation.refresh_enrichment_identity(
+                    args.run_dir, early=args.early,
+                    previous_generation=previous_generation,
+                    generation=generation_id)
+        except board_generation.GenerationConflict as exc:
+            will_promote = False
+            generation_id = None
+            generation_conflict = str(exc)
+    elif generation_conflict:
+        generation_id = None
+    else:
+        try:
+            generation_id = board_generation.resolve_generation(
+                source_envelope, run_dir=args.run_dir,
+                early=args.early)
+        except board_generation.GenerationConflict as exc:
+            # A failed attempt records the conflict on its
+            # sidecars for audit. It never promotes a canonical
+            # board and never crashes before writing proof.
+            generation_id = None
+            generation_conflict = str(exc)
+    if generation_conflict:
+        result["generation_conflict"] = generation_conflict
+        if isinstance(result.get("repository_slips"), dict):
+            result["repository_slips"]["generation_conflict"] = \
+                generation_conflict
+    board_generation.stamp_document(result, generation_id)
+    if isinstance(result.get("repository_slips"), dict):
+        result["repository_slips"]["generation_id"] = generation_id
+    if isinstance(source_envelope, dict) and not kept_source:
+        # First promotion binds the kept pre-Arbiter source to the
+        # promoted generation. A kept-source rerun rotates to a new
+        # generation and the kept source keeps its older identity
+        # as provenance. It is never restamped as the new board.
+        board_generation.stamp_document(
+            source_envelope, generation_id)
     record_path = os.path.join(args.run_dir, names["record"])
     verdicts_path = os.path.join(
         args.run_dir, names["verdicts_sidecar"])
@@ -1713,7 +1799,10 @@ def main(argv=None):
         applied_row["exclusion_reason"] = (
             result.get("exclusion_reasons") or {}).get(
                 str(applied_row.get("eventId")))
-    _write_json(verdicts_path, {"verdicts": applied})
+    _write_json(verdicts_path, {
+        "generation_id": generation_id,
+        "generation_conflict": generation_conflict,
+        "verdicts": applied})
     slips_path = os.path.join(args.run_dir, names["slips_sidecar"])
     _write_json(slips_path, result.get("repository_slips") or {})
     # Promote the finals into the canonical files every consumer
@@ -1722,9 +1811,7 @@ def main(argv=None):
     # Producer faults or a failed slip build fail closed: sidecars
     # stand for audit and the canonical board is left untouched.
     promoted = False
-    slips_built = (result.get("repository_slips") or {}).get(
-        "status") == "built" and bool(slips_document.get("slips"))
-    if result["summary"]["producer_faults"] == 0 and slips_built:
+    if will_promote:
         if not kept_source:
             _write_json(
                 os.path.join(args.run_dir, names["pre"]),
@@ -1736,6 +1823,8 @@ def main(argv=None):
         canonical["arbiter_promoted_at_wat"] = (
             result.get("generated_at_wat"))
         canonical["arbiter_source"] = names["pre"]
+        board_generation.strip_generation_keys(canonical)
+        canonical["generation_id"] = generation_id
         _write_json(os.path.join(args.run_dir, names["verdicts"]),
                     canonical)
         slips_document["date"] = canonical.get("date")
@@ -1746,6 +1835,8 @@ def main(argv=None):
             result.get("generated_at_wat"))
         slips_document["arbiter_source"] = names["pre"]
         slips_document["pool"] = "arbiter_final_picks_only"
+        board_generation.strip_generation_keys(slips_document)
+        slips_document["generation_id"] = generation_id
         _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
         promoted = True

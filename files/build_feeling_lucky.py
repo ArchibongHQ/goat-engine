@@ -60,6 +60,8 @@ sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, _HERE)
 import slip_builder  # noqa: E402
+import board_generation  # noqa: E402
+import delivery_receipts  # noqa: E402
 from market_register import is_gg_no, is_under_direction as _shared_is_under_direction  # noqa: E402
 
 try:
@@ -312,6 +314,36 @@ def main():
     with open(verdicts_path, encoding="utf-8") as f:
         board = json.load(f)
     verdicts = board.get("verdicts") or []
+    try:
+        # Acceptance judges the merged delivery declaration set,
+        # including legacy correction sibling files. Resolve
+        # against its top level latest generation only, so older
+        # correction rows do not create a false conflict.
+        delivery_doc = delivery_receipts.load_delivery_receipts_set(
+            run_dir)
+        delivery_source = None
+        if isinstance(delivery_doc, dict):
+            delivery_source = {
+                "generation_id": delivery_doc.get("generation_id"),
+                "generation_conflict": delivery_doc.get(
+                    "generation_conflict")}
+        generation_id = board_generation.resolve_generation(
+            board,
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "slips.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "arbiter_record.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "release_gate.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "suite_result.json")),
+            delivery_source,
+            run_dir=run_dir)
+    except (board_generation.GenerationConflict,
+            delivery_receipts.ReceiptError) as exc:
+        print("FATAL: generation identity conflict, Feeling Lucky "
+              "build refused: %s" % exc)
+        return 2
     if board.get("date") != today and not args.dry_run:
         print(f"WARNING: board date {board.get('date')} != today {today} "
               f"(run {board.get('run')})")
@@ -342,6 +374,7 @@ def main():
 
     out = {
         "date": board.get("date"),
+        "generation_id": generation_id,
         "board_fingerprint": fingerprint,
         "supersedes_board_fingerprint": supersedes,
         "revised": supersedes is not None,
