@@ -32,7 +32,9 @@ actually clears the stated cap, or the brief is not cleared. A
 clearance line the brief author writes with no record and hash is
 self-signed and refuses. Cap detection is a word list and stays a
 named limit: novel wording for the same rule is owned by S4 diff
-review, never by this lint alone.
+review, never by this lint alone. Slash forms such as 2 legs/league
+and count-is forms such as per-league leg count is two pass here
+and stay S4 diff review territory under that same named limit.
 S7 plan-first fields join the same lint: plan path, plan-first status
 and the five Gstack proof fields. New tasks fail on missing Gstack
 fields; backfilled lanes keep historical missing marked as missing.
@@ -142,15 +144,51 @@ _CAP_KEYWORD = (r"(?:at[\s-]+most|no[\s-]+more[\s-]+than|"
                 r"ceiling|floor(?!\s+plan\b)|"
                 r"(?<!load\s)limit(?!\s+of\s+liability\b)|limited|quota|"
                 r"exceed|exceeds|exceeding)")
-_WORDS_BETWEEN = r"(?:[^\s.;]+[\s:]+){0,6}?"
+_RULE_UNIT = r"(?:league|fixture|match)"
+# Connector words only between a cap keyword and its quantity, so a
+# lawful quantity earlier in the sentence cannot be skipped over to
+# reach a rule noun later in the same sentence.
+_CONNECTORS = (r"(?:(?:at|to|of|on|for|equals?|is|are|the|a|an|"
+               r"total|overall|allowed|permitted)[\s:]+){0,4}?")
 CAP_PATTERNS = (
-    # Keyword first: "cap legs per league at two", "limit: two",
-    # "quota=2", "limit (two)", "never exceed 2.10", "at-most two".
-    re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:=()]+" + _WORDS_BETWEEN +
-               r"\(?\s*\b" + QUANTITY + r"\b", re.IGNORECASE),
-    # Number first: "two legs per league max".
-    re.compile(r"\b" + QUANTITY + r"\b\s+(?:[^\s.;]+\s+){0,4}?"
-               r"(?:max|maximum|cap|ceiling|limit|quota)\b", re.IGNORECASE),
+    # Keyword first, bound to a rule noun or a rule per-unit phrase:
+    # "maximum 2 legs per league", "limit 20 slips", "quota equals
+    # 2 slips", "ceiling=2.10 odds", "limit: two per league". The
+    # binding keeps lawful operational wording lawful: "maximum 40
+    # tests", "limit two pages", "ceiling 500 words", "cap reviewers
+    # at two", "maximum two workers", "quota two reviewers" and
+    # "maximum two reviewers per panel" state no rule cap and pass.
+    re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:=()]+" + _CONNECTORS +
+               r"\(?\s*\b" + QUANTITY +
+               r"\b\)?\s+(?:(?:of\s+)?" + _RULE_NOUN +
+               r"\b|per\s+" + _RULE_UNIT + r"\b)", re.IGNORECASE),
+    # Keyword, then rule noun, then quantity: "cap legs per league
+    # at two", "cap odds at 2.10", "ceiling on odds of 2.10".
+    re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:=()]+" + _CONNECTORS +
+               _RULE_NOUN + r"\b(?:\s+[a-z]+){0,4}?\s+" + QUANTITY +
+               r"\b", re.IGNORECASE),
+    # Rule noun, then keyword, then quantity: "odds ceiling 2.10",
+    # "odds capped at 2.10", "slips quota equals two".
+    re.compile(r"\b" + _RULE_NOUN +
+               r"\s+(?:ceiling|cap|capped|limit|limited|maximum|max|"
+               r"quota|floor)\b[\s:=()]+" + _CONNECTORS + QUANTITY +
+               r"\b", re.IGNORECASE),
+    # Number first, bound the same way: "two legs per league max",
+    # "each league contributes two legs at most". Two workers
+    # maximum stays lawful proof wording.
+    re.compile(r"\b" + QUANTITY + r"\b\s+(?:of\s+)?" + _RULE_NOUN +
+               r"\b(?:\s+[a-z]+){0,4}?\s+"
+               r"(?:max|maximum|cap|ceiling|limit|quota|at\s+most|"
+               r"no\s+more)\b", re.IGNORECASE),
+    re.compile(r"\b" + QUANTITY + r"\s+per\s+" + _RULE_UNIT +
+               r"\b(?:\s+[a-z]+){0,2}?\s+"
+               r"(?:max|maximum|cap|ceiling|limit|quota|at\s+most)\b",
+               re.IGNORECASE),
+    # Negated over a quantity of a rule noun: "no league may supply
+    # over two legs". Reviewers in the same shape stay lawful.
+    re.compile(r"\b(?:no|never|not)\s+(?:[a-z]+\s+){0,4}?over\s+" +
+               QUANTITY + r"\s+(?:of\s+)?" + _RULE_NOUN + r"\b",
+               re.IGNORECASE),
     # Number-hyphen-noun maximum: "two-leg maximum".
     re.compile(r"\b" + NUMBER + r"[- ]" + _RULE_NOUN +
                r"[- ](?:max|maximum|cap|ceiling|limit|quota)\b",

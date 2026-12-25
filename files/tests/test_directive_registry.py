@@ -517,5 +517,56 @@ class Lane318RepairTest(unittest.TestCase):
         self.assertEqual(brief_lint.lint_brief(brief, registry), [])
 
 
+class Lane337RepairTest(unittest.TestCase):
+    """Lane 330 re-review4 probes. Lawful keyword-first operational
+    sentences routed to S4 on cf83a7df, and two trailing shapes
+    passed."""
+
+    def test_keyword_first_lawful_operational_wording_passes(self):
+        brief = compliant_brief("D21") + (
+            "Run maximum 40 tests in this run. Limit two pages for "
+            "the report. Ceiling 500 words. Cap reviewers at two. "
+            "Maximum two workers. Limit: two reviewers. Quota of "
+            "two reviewers. Maximum two reviewers per panel. "
+            "Quota two reviewers.\n")
+        self.assertEqual(brief_lint.lint_brief(brief, REGISTRY), [])
+
+    def test_keyword_first_rule_noun_shapes_still_route_s4(self):
+        shapes = [
+            "Odds ceiling 2.10.",
+            "Ceiling odds 2.10.",
+            "Ceiling on odds of 2.10.",
+            "Quota equals 2 slips.",
+            "Quota=2 slips.",
+            "Maximum 2 legs per league.",
+            "Limit 20 slips.",
+            "Maximum two per league.",
+            "Cap legs per league at two.",
+            "Odds capped at 2.10.",
+            "Two workers maximum is proof wording, two legs "
+            "per league maximum is a cap.",
+        ]
+        for shape in shapes:
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (shape, failures))
+
+    def test_trailing_at_most_and_negated_over_route_s4(self):
+        shapes = [
+            "Each league contributes two legs at most.",
+            "No league may supply over two legs.",
+        ]
+        for shape in shapes:
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (shape, failures))
+        lawful = compliant_brief("D21") + (
+            "Each panel contributes two reviewers at most. "
+            "No panel may supply over two reviewers.\n")
+        self.assertEqual(brief_lint.lint_brief(lawful, REGISTRY), [])
+
+
 if __name__ == "__main__":
     unittest.main()
