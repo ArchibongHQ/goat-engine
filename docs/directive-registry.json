@@ -1,7 +1,7 @@
 {
   "schema": "directive-registry-v1",
   "generated_at_wat": "2026-12-25 Nigerian time, lane 232",
-  "authority_rule": "Exact Peter words in this registry govern. Every summary field is labelled non-authoritative and never substitutes for the quote. Where verbatim_status is unknown, no wording may be presented as Peter words. A lane brief must cite registry row identifiers, quote each cited row exactly or declare verbatim unknown, and name the artefact field where the directive will be reflected. The brief lint enforces this before dispatch.",
+  "authority_rule": "Exact rows quote the whole recorded directive. Partial rows quote an exact fragment and quote_covers names what the fragment does not cover; the rest is recorded substance, never Peter words. Unknown rows carry no wording as Peter words; a brief citing one must copy the recorded substance line from verbatim_note labelled not Peter words. Summaries are non-authoritative and never substitute. Duplicate exact wording across rows is refused.",
   "rows": [
     {
       "id": "D01",
@@ -20,7 +20,12 @@
       "status": "violated",
       "owner": "Lane 212 with lane 213",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": 2,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D02",
@@ -39,7 +44,12 @@
       "status": "violated",
       "owner": "Lane 212",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": 3,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D03",
@@ -58,17 +68,22 @@
       "status": "violated",
       "owner": "Lane 212 with lane 213",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D04",
       "directive_summary": "Daily 3 odds banker and Free Trial code, one code one time, only 3 odds code, no substitute",
       "summary_authoritative": false,
       "exact_peter_words": "it is extremely important that we fix 3 odds because new user signs up depends on it",
-      "verbatim_status": "exact",
-      "verbatim_note": "it is extremely important that we fix 3 odds because new user signs up depends on it",
+      "verbatim_status": "partial",
+      "verbatim_note": "Exact fragment recorded. The rest of this row is recorded substance, not Peter words.",
       "date": "Peter, 25 Dec 2026 14:13 Nigerian time, exact emphasis recorded. Free Trial rule recorded 20 Dec 2026 in substance.",
-      "source": "Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.",
+      "source": "Exact fragment recorded in lane 227 matrix from Peter message 25 Dec 2026 14:13 Nigerian time; Free Trial rule recorded 20 Dec 2026 in substance. Original message reference not recovered.",
       "scope": "Daily 3 odds banker and Free Trial code, one code one time, only 3 odds code, no substitute",
       "scope_source": "Lane summary of the recorded rule. The summary is not authoritative. Where verbatim is unknown, the recorded substance in verbatim_note is the closest record and must be quoted as substance, never as Peter words.",
       "artefact_field": "slips.json three_odds legs and code, Free Trial reveal record",
@@ -77,16 +92,21 @@
       "status": "unproven",
       "owner": "Lane 212",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": "the 3 odds priority emphasis only; the Free Trial one-code rule in this row is recorded substance, not covered by the quote",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "original Peter message not in records read; exact fragment recorded in lane 227 matrix"
     },
     {
       "id": "D05",
       "directive_summary": "Arbiter fact-checks GOAT and Oracle, chooses one pick at that engine odds, never invents, swaps, meddles or rejects both, signed final is final downstream",
       "summary_authoritative": false,
-      "exact_peter_words": "No board should be sent or generated without all these issues being fixed and reflected on that board. Don't book or send anything with these being present. This are very important parts of GOAT, especially Arbiter.",
-      "verbatim_status": "exact",
-      "verbatim_note": "Unknown verbatim. Standing rule recorded in memory. Peter halt 25 Dec 2026 14:29 Nigerian time exact words: No board should be sent or generated without all these issues being fixed and reflected on that board. Don't book or send anything with these being present. This are very important parts of GOAT, especially Arbiter.",
-      "date": "Standing rule, halt exact words 25 Dec 2026 14:29 Nigerian time.",
+      "exact_peter_words": null,
+      "verbatim_status": "unknown",
+      "verbatim_note": "Unknown verbatim. Recorded substance: Arbiter fact-checks GOAT and Oracle on the same frozen evidence, chooses one of the two picks at that engine odds, never invents a third pick, swaps a market, meddles with odds or rejects both, and the signed final is final downstream. The 25 Dec 2026 halt quote mentioning Arbiter is row D21 and does not govern this row.",
+      "date": "Standing rule recorded Dec 2026; verbatim date not recovered.",
       "source": "Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.",
       "scope": "Arbiter fact-checks GOAT and Oracle, chooses one pick at that engine odds, never invents, swaps, meddles or rejects both, signed final is final downstream",
       "scope_source": "Lane summary of the recorded rule. The summary is not authoritative. Where verbatim is unknown, the recorded substance in verbatim_note is the closest record and must be quoted as substance, never as Peter words.",
@@ -96,7 +116,12 @@
       "status": "violated",
       "owner": "Lane 213, review lane 223",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": 1,
+      "recovery_places_checked": [],
+      "date_iso": null,
+      "verbatim_source": "not recovered; standing rule recorded in memory and lane 227 matrix"
     },
     {
       "id": "D06",
@@ -115,7 +140,12 @@
       "status": "violated",
       "owner": "Lane 214",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-21",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D07",
@@ -134,7 +164,12 @@
       "status": "violated",
       "owner": "Lane 215, review lane 224",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D08",
@@ -153,7 +188,12 @@
       "status": "unproven",
       "owner": "Lane 213 with lane 212",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D09",
@@ -172,7 +212,12 @@
       "status": "violated",
       "owner": "Lane 212 and lane 213",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": 5,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D10",
@@ -191,7 +236,12 @@
       "status": "violated",
       "owner": "Lane 213",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": 4,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-23",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D11",
@@ -210,17 +260,22 @@
       "status": "unproven",
       "owner": "Lane 207 suite and booking held, slot B lane 69 owner to name",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-24",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D12",
       "directive_summary": "Plain language full sentences, no shorthand anywhere, banned dash zero, numbers and labels explained first",
       "summary_authoritative": false,
       "exact_peter_words": "STOP USING SHORT HAND ANYWHERE.",
-      "verbatim_status": "exact",
-      "verbatim_note": "STOP USING SHORT HAND ANYWHERE.",
+      "verbatim_status": "partial",
+      "verbatim_note": "Exact fragment recorded. The rest of this row is recorded substance, not Peter words.",
       "date": "Peter exact words recorded 20 Dec 2026. Writing guide recorded 9 Dec 2026. Em dash ban standing.",
-      "source": "Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.",
+      "source": "Exact fragment recorded in lane 227 matrix from Peter words recorded 20 Dec 2026; writing guide 9 Dec 2026 and em dash ban standing in substance. Original message reference not recovered.",
       "scope": "Plain language full sentences, no shorthand anywhere, banned dash zero, numbers and labels explained first",
       "scope_source": "Lane summary of the recorded rule. The summary is not authoritative. Where verbatim is unknown, the recorded substance in verbatim_note is the closest record and must be quoted as substance, never as Peter words.",
       "artefact_field": "reader report text and writing scan result",
@@ -229,7 +284,12 @@
       "status": "violated",
       "owner": "Slot E reader owner to name, lane 210 wave four",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": "the no-shorthand order only; plain language, banned dash and explain-first rules in this row are recorded substance, not covered by the quote",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-20",
+      "verbatim_source": "original Peter message not in records read; exact fragment recorded in lane 227 matrix"
     },
     {
       "id": "D13",
@@ -248,7 +308,12 @@
       "status": "violated",
       "owner": "Lane 216 packet, lane 207 suite",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-17",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D14",
@@ -267,7 +332,12 @@
       "status": "violated",
       "owner": "Coordinator naming sitting, slot H promotions",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": null,
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D15",
@@ -286,7 +356,12 @@
       "status": "violated",
       "owner": "Lane 207, slot A acquisition owner to name",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D16",
@@ -305,7 +380,12 @@
       "status": "violated",
       "owner": "Register and data owner to name, lane 215 for Google identity",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": null,
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D17",
@@ -324,7 +404,12 @@
       "status": "proven",
       "owner": "Lane 207",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-01",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D18",
@@ -343,7 +428,12 @@
       "status": "unproven",
       "owner": "Lane 207 booking held, slot D delivery owner to name",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": null,
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D19",
@@ -362,7 +452,12 @@
       "status": "proven",
       "owner": "Lane 207",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D20",
@@ -381,7 +476,12 @@
       "status": "violated",
       "owner": "Lane 215 and lane 207, endpoint slot A owner to name",
       "superseded_by": null,
-      "supersedes": []
+      "supersedes": [],
+      "quote_covers": null,
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "not recovered; closest record named in source field"
     },
     {
       "id": "D21",
@@ -400,7 +500,12 @@
       "verbatim_note": "Exact words recorded. Quote them character for character.",
       "scope_source": "Lane summary of scope. The exact quote governs.",
       "board_reflection_evidence": "See status. Reflection proof is owed per issue lane.",
-      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check."
+      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "original Peter message, recorded in source field"
     },
     {
       "id": "D22",
@@ -419,7 +524,12 @@
       "verbatim_note": "Exact words recorded. Quote them character for character.",
       "scope_source": "Lane summary of scope. The exact quote governs.",
       "board_reflection_evidence": "See status. Reflection proof is owed per issue lane.",
-      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check."
+      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "original Peter message, recorded in source field"
     },
     {
       "id": "D23",
@@ -438,7 +548,12 @@
       "verbatim_note": "Exact words recorded. Quote them character for character.",
       "scope_source": "Lane summary of scope. The exact quote governs.",
       "board_reflection_evidence": "See status. Reflection proof is owed per issue lane.",
-      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check."
+      "acceptance_test_replay": "Replay record per solution or issue lane, old violation must fail the new check.",
+      "quote_covers": "whole recorded directive",
+      "recovery_priority": null,
+      "recovery_places_checked": [],
+      "date_iso": "2026-12-25",
+      "verbatim_source": "original Peter message, recorded in source field"
     }
   ]
 }

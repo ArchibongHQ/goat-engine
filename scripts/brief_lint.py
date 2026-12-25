@@ -1,19 +1,46 @@
 #!/usr/bin/env python3
 """Directive registry checker and lane brief lint.
 
-Solution S1 permanent control. A lane brief that summarises a directive
-instead of quoting the registry row fails before dispatch. The summary
-replacing exact words is the defect this check exists to catch, so the
-lint compares quote blocks character for character against
-docs/directive-registry.json and refuses paraphrase.
+Solution S1 permanent control, repaired after lane 243 review. A lane
+brief that summarises a directive instead of quoting the registry row
+fails before dispatch. Exact rows quote the whole recorded directive.
+Partial rows quote an exact fragment and name what it does not cover.
+Unknown rows carry no wording as Peter words; the brief must copy the
+recorded substance line from the row, labelled not Peter words, so the
+summary cannot become the directive on the unknown path. Fabricated
+Peter attribution outside a quote block refuses. A numeric cap or
+ceiling invented in the summary routes to the S4 invented-rule
+detector (lane 234) and refuses until cleared against a cited row.
+S7 plan-first fields join the same lint: plan path, plan-first status
+and the five Gstack proof fields. New tasks fail on missing Gstack
+fields; backfilled lanes keep historical missing marked as missing.
 
 Brief contract, one block per cited row:
 
-    Registry rows: D04, D12
-    > [D04 exact] "exact Peter words from the registry"
+    Registry rows: D21, D04, D01
+    Plan-first status: new
+    Plan: ~/workspace/plans/2026-12-25-example/PLAN.md
+    Gstack router start: <route taken>
+    Gstack session identifier: <identifier>
+    Gstack agents digest read: <evidence>
+    Gstack review before finishing: <reviewer or record>
+    Gstack closing telemetry: <record>
+    > [D21 exact] "exact Peter words from the registry"
+    > [D04 partial] "exact fragment" Quote covers: <what it does not cover>
     > [D01 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
-    Artefact field (D04): <artefact_field copied from the registry row>
+    Recorded substance (D01, not Peter words): <verbatim_note copied exactly>
+    Artefact field (D21): <artefact_field copied from the registry row>
     Summary (non-authoritative): <lane summary, never a substitute>
+
+Dispatch wiring: the coordinator writes each brief to a file in the
+lane plan folder before spawn, runs this lint, records the pass line
+plus brief and registry hashes with Nigerian time in the plan
+check-in, and the spawn message carries the brief path and hashes.
+The lane verifies both hashes first. A failing lint means no spawn
+and the refusal is recorded in the plan. Follow-up and replacement
+briefs use the same step. This repository lint checks field shape;
+the coordinator checks plan file existence and hashes, so repository
+tests never depend on home plan folders.
 
 Usage:
     brief_lint.py [--registry PATH] BRIEF.md
@@ -34,9 +61,30 @@ DEFAULT_REGISTRY = pathlib.Path(__file__).resolve().parent.parent / "docs" / "di
 UNKNOWN_DECLARATION = "Unknown verbatim. Recorded substance only, not Peter words."
 REQUIRED_ROW_FIELDS = (
     "id", "directive_summary", "summary_authoritative", "exact_peter_words",
-    "verbatim_status", "date", "source", "scope", "artefact_field",
+    "verbatim_status", "verbatim_note", "verbatim_source", "quote_covers",
+    "date", "date_iso", "source", "scope", "artefact_field",
     "status", "owner", "superseded_by", "supersedes",
+    "recovery_priority", "recovery_places_checked",
 )
+NON_EMPTY_TEXT_FIELDS = (
+    "directive_summary", "verbatim_note", "verbatim_source", "date",
+    "source", "scope", "artefact_field", "status", "owner",
+)
+GSTACK_FIELDS = (
+    "Gstack router start",
+    "Gstack session identifier",
+    "Gstack agents digest read",
+    "Gstack review before finishing",
+    "Gstack closing telemetry",
+)
+MISSING_VALUES = {"", "missing", "owed", "none", "unknown", "n/a", "tbd"}
+ATTRIBUTION = re.compile(
+    r"\bPeter\s+(?:said|says|ordered|directed|instructed|ruled|asked|wrote)\b"
+    r"|\bPeter'?s\s+(?:exact\s+)?(?:words|directive|order|instruction)\b",
+    re.IGNORECASE)
+NUMERIC_CAP = re.compile(
+    r"\b(?:cap|capped|ceiling|maximum|max|floor|limit(?:ed)?\s+to)\b[^.\n]*\d",
+    re.IGNORECASE)
 
 
 def load_registry(path: pathlib.Path) -> dict:
@@ -52,26 +100,79 @@ def check_registry(registry: dict) -> list[str]:
     if len(ids) != len(set(ids)):
         failures.append("registry row identifiers are not unique")
     known = set(ids)
+    by_id = {row.get("id"): row for row in rows}
+    seen_quotes = {}
     for row in rows:
         rid = row.get("id", "<missing id>")
         for field in REQUIRED_ROW_FIELDS:
             if field not in row:
                 failures.append(f"{rid}: missing field {field}")
+        for field in NON_EMPTY_TEXT_FIELDS:
+            value = row.get(field)
+            if not isinstance(value, str) or not value.strip():
+                failures.append(f"{rid}: field {field} must be non-empty text")
         if row.get("summary_authoritative") is not False:
             failures.append(f"{rid}: summary_authoritative must be false, a summary never governs")
         status = row.get("verbatim_status")
-        if status == "exact" and not row.get("exact_peter_words"):
-            failures.append(f"{rid}: verbatim exact but exact_peter_words is empty")
-        if status == "unknown" and row.get("exact_peter_words"):
-            failures.append(f"{rid}: verbatim unknown but exact_peter_words carries wording, that wording would be presented as Peter words without proof")
-        if status not in ("exact", "unknown"):
-            failures.append(f"{rid}: verbatim_status {status!r} is not exact or unknown")
+        words = row.get("exact_peter_words")
+        if status == "exact":
+            if not words:
+                failures.append(f"{rid}: verbatim exact but exact_peter_words is empty")
+            if row.get("quote_covers") != "whole recorded directive":
+                failures.append(f"{rid}: exact row quote_covers must read 'whole recorded directive'")
+        elif status == "partial":
+            if not words:
+                failures.append(f"{rid}: verbatim partial but exact_peter_words is empty")
+            covers = row.get("quote_covers")
+            if not isinstance(covers, str) or not covers.strip() \
+                    or covers == "whole recorded directive":
+                failures.append(f"{rid}: partial row must name in quote_covers what the fragment does not cover")
+        elif status == "unknown":
+            if words:
+                failures.append(f"{rid}: verbatim unknown but exact_peter_words carries wording, that wording would be presented as Peter words without proof")
+            if row.get("quote_covers") is not None:
+                failures.append(f"{rid}: unknown row quote_covers must be null")
+        else:
+            failures.append(f"{rid}: verbatim_status {status!r} is not exact, partial or unknown")
+        if words:
+            if words in seen_quotes:
+                failures.append(
+                    f"{rid}: duplicate exact quote also carried by {seen_quotes[words]}; "
+                    "one quote governs one row, a duplicated quote means one row is quoting another directive")
+            else:
+                seen_quotes[words] = rid
+        date_iso = row.get("date_iso")
+        if date_iso is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date_iso)):
+            failures.append(f"{rid}: date_iso must be null or YYYY-MM-DD")
+        priority = row.get("recovery_priority")
+        if priority is not None and not isinstance(priority, int):
+            failures.append(f"{rid}: recovery_priority must be null or an integer")
+        if not isinstance(row.get("recovery_places_checked"), list):
+            failures.append(f"{rid}: recovery_places_checked must be a list")
         target = row.get("superseded_by")
-        if target is not None and target not in known:
-            failures.append(f"{rid}: superseded_by {target} is not a registry row")
+        if target is not None:
+            if target == rid:
+                failures.append(f"{rid}: row supersedes itself")
+            elif target not in known:
+                failures.append(f"{rid}: superseded_by {target} is not a registry row")
+            elif rid not in (by_id[target].get("supersedes") or []):
+                failures.append(f"{rid}: superseded_by {target} is not reciprocal, {target} does not list {rid} in supersedes")
         for old in row.get("supersedes") or []:
-            if old not in known:
+            if old == rid:
+                failures.append(f"{rid}: row lists itself in supersedes")
+            elif old not in known:
                 failures.append(f"{rid}: supersedes {old} is not a registry row")
+            elif by_id[old].get("superseded_by") != rid:
+                failures.append(f"{rid}: supersedes {old} is not reciprocal, {old} superseded_by is not {rid}")
+    # Cycle check over superseded_by chains.
+    for row in rows:
+        seen, node = set(), row.get("id")
+        while node is not None and node in by_id:
+            if node in seen:
+                failures.append(f"{row.get('id')}: superseded_by chain cycles at {node}")
+                break
+            seen.add(node)
+            node = by_id[node].get("superseded_by")
     return failures
 
 
@@ -81,11 +182,15 @@ def render_md(registry: dict) -> str:
         "",
         "Exact Peter words in this registry govern. Every summary below is",
         "labelled non-authoritative and never substitutes for the quote.",
-        "Where verbatim is unknown, no wording may be presented as Peter",
-        "words. A lane brief must cite registry row identifiers, quote each",
-        "cited row exactly or declare verbatim unknown, and name the",
-        "artefact field where the directive will be reflected. The brief",
-        "lint in scripts/brief_lint.py enforces this before dispatch.",
+        "Partial rows quote an exact fragment and name what it does not",
+        "cover; the rest of a partial row is recorded substance. Where",
+        "verbatim is unknown, no wording may be presented as Peter words",
+        "and a brief must copy the recorded substance line labelled not",
+        "Peter words. A lane brief must cite registry row identifiers,",
+        "quote each cited row exactly, name the artefact field where the",
+        "directive will be reflected, and carry the S7 plan path and",
+        "Gstack proof fields. The brief lint in scripts/brief_lint.py",
+        "enforces this before dispatch.",
         "",
         "This file is rendered from docs/directive-registry.json by",
         "scripts/brief_lint.py --render-md. Edit the json, then re-render.",
@@ -95,35 +200,64 @@ def render_md(registry: dict) -> str:
     for row in registry["rows"]:
         lines.append(f"## {row['id']}")
         lines.append("")
-        lines.append(f"Summary (non-authoritative): {row['directive_summary']}")
+        lines.append(f"Summary (non-authoritative): {row.get('directive_summary', '')}")
         lines.append("")
-        if row["verbatim_status"] == "exact":
-            lines.append(f'> [{row["id"]} exact] "{row["exact_peter_words"]}"')
+        status = row.get("verbatim_status")
+        if status == "exact":
+            lines.append(f'> [{row["id"]} exact] "{row.get("exact_peter_words", "")}"')
+        elif status == "partial":
+            lines.append(f'> [{row["id"]} partial] "{row.get("exact_peter_words", "")}" '
+                         f'Quote covers: {row.get("quote_covers", "")}')
+            lines.append("")
+            lines.append(f"Recorded substance, not Peter words: {row.get('verbatim_note', '')}")
         else:
             lines.append(f'> [{row["id"]} verbatim unknown] {UNKNOWN_DECLARATION}')
             lines.append("")
-            lines.append(f"Recorded substance, not Peter words: {row['verbatim_note']}")
+            lines.append(f"Recorded substance ({row['id']}, not Peter words): {row.get('verbatim_note', '')}")
         lines.append("")
-        lines.append(f"Date: {row['date']}")
+        lines.append(f"Date: {row.get('date', '')} Date ISO: {row.get('date_iso') or 'not recovered'}.")
         lines.append("")
-        lines.append(f"Source: {row['source']}")
+        lines.append(f"Source: {row.get('source', '')}")
         lines.append("")
-        lines.append(f"Scope (non-authoritative summary): {row['scope']}")
+        lines.append(f"Verbatim source: {row.get('verbatim_source', '')}")
         lines.append("")
-        lines.append(f"Artefact field ({row['id']}): {row['artefact_field']}")
+        lines.append(f"Scope (non-authoritative summary): {row.get('scope', '')}")
         lines.append("")
-        lines.append(f"Status: {row['status']}. Owner: {row['owner']}.")
+        lines.append(f"Artefact field ({row['id']}): {row.get('artefact_field', '')}")
         lines.append("")
-        superseded = row["superseded_by"] or "none"
-        supersedes = ", ".join(row["supersedes"]) or "none"
+        lines.append(f"Status: {row.get('status', '')}. Owner: {row.get('owner', '')}.")
+        lines.append("")
+        superseded = row.get("superseded_by") or "none"
+        supersedes = ", ".join(row.get("supersedes") or []) or "none"
         lines.append(f"Superseded by: {superseded}. Supersedes: {supersedes}.")
         lines.append("")
+        if row.get("recovery_priority") is not None:
+            places = ", ".join(row.get("recovery_places_checked") or []) or "none checked yet"
+            lines.append(f"Verbatim recovery priority: {row['recovery_priority']}. "
+                         f"Places checked: {places}. Recovery bar: original Peter "
+                         "message in chat records, implementation log or memory "
+                         "detail, copied with date, Nigerian time, chat source "
+                         "and message reference; a second independent record or "
+                         "the original message itself. Lane summaries are leads, "
+                         "never proof. No quote is reconstructed or assembled "
+                         "from fragments; where only substance survives the row "
+                         "stays unknown and places checked are recorded.")
+            lines.append("")
     return "\n".join(lines)
+
+
+def _field_value(lines: list[str], label: str) -> str | None:
+    prefix = label + ":"
+    for line in lines:
+        if line.startswith(prefix):
+            return line[len(prefix):].strip()
+    return None
 
 
 def lint_brief(text: str, registry: dict) -> list[str]:
     failures = []
     rows = {row["id"]: row for row in registry["rows"]}
+    lines = text.splitlines()
 
     cited = []
     for match in re.finditer(r"^Registry rows:\s*(.+)$", text, re.MULTILINE):
@@ -140,8 +274,24 @@ def lint_brief(text: str, registry: dict) -> list[str]:
         if rid not in rows:
             failures.append(f"{rid}: cited row is not in the registry")
 
+    # S7 plan-first fields join the same lint.
+    status_value = _field_value(lines, "Plan-first status")
+    if status_value not in ("new", "backfilled"):
+        failures.append("Plan-first status: must read 'new' or 'backfilled' (S7 plan-first)")
+    plan_value = _field_value(lines, "Plan")
+    if not plan_value or not plan_value.endswith("PLAN.md"):
+        failures.append("Plan: must name the saved plan path ending PLAN.md (S7 plan-first); "
+                        "the coordinator verifies the file exists and records its hash")
+    for label in GSTACK_FIELDS:
+        value = _field_value(lines, label)
+        if value is None:
+            failures.append(f"{label}: field missing (S7 Gstack proof, naming is not proof)")
+        elif status_value == "new" and value.lower() in MISSING_VALUES:
+            failures.append(f"{label}: new task must carry real Gstack proof, not {value!r}; "
+                            "only a backfilled lane keeps historical missing marked")
+
     quote_blocks = {}
-    for match in re.finditer(r'^> \[(D\d+) (exact|verbatim unknown)\] ?(.*)$', text, re.MULTILINE):
+    for match in re.finditer(r'^> \[(D\d+) (exact|partial|verbatim unknown)\] ?(.*)$', text, re.MULTILINE):
         quote_blocks.setdefault(match.group(1), []).append((match.group(2), match.group(3).strip()))
     for rid in quote_blocks:
         if rid not in cited:
@@ -156,51 +306,78 @@ def lint_brief(text: str, registry: dict) -> list[str]:
             failures.append(f"{rid}: exactly one quote block required, found {len(blocks)}")
             continue
         kind, payload = blocks[0]
-        if row["verbatim_status"] == "exact":
+        status = row["verbatim_status"]
+        if status == "exact":
             expected = f'"{row["exact_peter_words"]}"'
             if kind != "exact" or payload != expected:
                 failures.append(
                     f"{rid}: quote block does not match registry exact words character "
-                    f"for character. Expected: > [{rid} exact] {expected}"
-                )
+                    f"for character. Expected: > [{rid} exact] {expected}")
+        elif status == "partial":
+            expected = f'"{row["exact_peter_words"]}" Quote covers: {row["quote_covers"]}'
+            if kind != "partial" or payload != expected:
+                failures.append(
+                    f"{rid}: partial quote block must carry the exact fragment and "
+                    f"what it does not cover. Expected: > [{rid} partial] {expected}")
+            substance = f"Recorded substance ({rid}, not Peter words): {row['verbatim_note']}"
+            if substance not in lines:
+                failures.append(
+                    f"{rid}: brief must carry the exact recorded substance line for "
+                    f"the uncovered part: {substance}")
         else:
             if kind == "exact":
                 failures.append(
                     f"{rid}: verbatim is unknown in the registry, so the brief must not "
-                    "present any wording as Peter exact words"
-                )
-            elif payload != UNKNOWN_DECLARATION:
+                    "present any wording as Peter exact words")
+            elif kind != "verbatim unknown" or payload != UNKNOWN_DECLARATION:
                 failures.append(
                     f"{rid}: verbatim unknown declaration must read exactly: "
-                    f"> [{rid} verbatim unknown] {UNKNOWN_DECLARATION}"
-                )
+                    f"> [{rid} verbatim unknown] {UNKNOWN_DECLARATION}")
+            substance = f"Recorded substance ({rid}, not Peter words): {row['verbatim_note']}"
+            if substance not in lines:
+                failures.append(
+                    f"{rid}: unknown row brief must copy the recorded substance line "
+                    f"exactly so the summary cannot become the directive: {substance}")
         artefact_line = f"Artefact field ({rid}): {row['artefact_field']}"
-        if artefact_line not in text:
+        if artefact_line not in lines:
             failures.append(
                 f"{rid}: brief must name where the directive will be reflected, "
-                f"exact line: {artefact_line}"
-            )
+                f"exact whole line: {artefact_line}")
         target = row.get("superseded_by")
         if target and target not in cited:
             failures.append(
                 f"{rid}: row is superseded by {target}, cite the superseding row "
-                "as well so the brief cannot run on a replaced directive"
-            )
+                "as well so the brief cannot run on a replaced directive")
 
     if "Summary (non-authoritative):" not in text:
         failures.append(
             "brief must carry its summary under the exact label "
-            "'Summary (non-authoritative):' so the summary can never be read as the directive"
-        )
+            "'Summary (non-authoritative):' so the summary can never be read as the directive")
     for match in re.finditer(r"^Summary(?! \(non-authoritative\))[:\s].*$", text, re.MULTILINE):
         failures.append(f"summary label without non-authoritative marking: {match.group(0)!r}")
 
-    for line in text.splitlines():
+    # Fabricated attribution and invented numeric caps outside quote blocks.
+    cited_words = [rows[r]["exact_peter_words"] for r in cited
+                   if r in rows and rows[r].get("exact_peter_words")]
+    s4_cleared = any(
+        re.match(r"^S4 invented-rule detector: cleared, rule traces to (D\d+)\s*$", line)
+        and re.match(r"^S4 invented-rule detector: cleared, rule traces to (D\d+)\s*$", line).group(1) in cited
+        for line in lines)
+    for line in lines:
         if line.startswith("> ["):
             continue
+        if ATTRIBUTION.search(line) and not any(words in line for words in cited_words):
+            failures.append(
+                "fabricated Peter attribution outside a quote block refuses: "
+                f"{line.strip()!r}. Attribute only by quoting a cited registry row exactly.")
+        if NUMERIC_CAP.search(line) and not s4_cleared \
+                and not line.startswith("S4 invented-rule detector:"):
+            failures.append(
+                "numeric cap or ceiling stated outside a quote block routes to the "
+                "S4 invented-rule detector (lane 234) and refuses until cleared "
+                f"against a cited registry row: {line.strip()!r}")
         if "\u2014" in line or "\u2013" in line:
             failures.append(f"banned dash outside a quote block: {line.strip()!r}")
-            break
     return failures
 
 
@@ -225,9 +402,10 @@ def main(argv: list[str] | None = None) -> int:
         print(render_md(registry), end="")
         return 0
     if args.check_registry:
-        exact = sum(1 for r in registry["rows"] if r["verbatim_status"] == "exact")
-        print(f"PASS registry rows {len(registry['rows'])} exact {exact} "
-              f"unknown {len(registry['rows']) - exact}")
+        counts = {s: sum(1 for r in registry["rows"] if r["verbatim_status"] == s)
+                  for s in ("exact", "partial", "unknown")}
+        print(f"PASS registry rows {len(registry['rows'])} exact {counts['exact']} "
+              f"partial {counts['partial']} unknown {counts['unknown']}")
         return 0
     if not args.brief:
         parser.print_usage(sys.stderr)
@@ -244,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     cited = re.findall(r"^Registry rows:\s*(.+)$", text, re.MULTILINE)
     ids = re.findall(r"D\d+", " ".join(cited))
-    print(f"PASS brief cites {', '.join(ids)} with exact quotes and artefact fields")
+    print(f"PASS brief cites {', '.join(ids)} with exact quotes, substance lines, "
+          "artefact fields, plan path and Gstack proof fields")
     return 0
 
 
