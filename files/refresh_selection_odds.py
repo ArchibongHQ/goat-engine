@@ -679,12 +679,22 @@ def _stamp_arbiter_refresh(verdict, built_odds, source):
         # separate headline divergence field. The written
         # headline odds are a different claim and stay as
         # written, because the pattern anchors on the Arbiter
-        # final label (lane 186 finding 5).
+        # final label (lane 186 finding 5). The match crosses
+        # decimal points and abbreviation full stops inside a
+        # market or outcome name, such as Team Total St. Pauli
+        # Over, to the first at-odds claim after the label,
+        # and it can never cross into the written headline
+        # claim or the closing sentences (lane 188 finding B).
         for field in ("rationale", "headline_divergence"):
             text = verdict.get(field)
             if isinstance(text, str):
                 verdict[field] = re.sub(
-                    r"(Arbiter final: (?:[^.]|\.(?=\d))*? at odds )"
+                    r"(Arbiter final: (?:"
+                    r"(?!\bWritten headline\b"
+                    r"|\bChosen engine\b"
+                    r"|\bThe Arbiter final is\b)[^.]"
+                    r"|\.(?=\d)|\.(?=\s[A-Z])|\.(?=[A-Z]))*?"
+                    r" at odds )"
                     r"\d+(?:\.\d+)?",
                     r"\g<1>%.2f" % refreshed, text)
     cover = verdict.get("double_chance_cover")

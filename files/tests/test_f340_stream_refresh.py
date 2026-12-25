@@ -770,6 +770,47 @@ class ArbiterFinalRefreshTest(_TmpDir):
         self.assertNotIn("at odds 1.80",
                          verdict["headline_divergence"])
 
+    def test_period_bearing_outcome_refreshes_final_odds(self):
+        # Lane 189, lane 188 finding B: an abbreviation full
+        # stop inside the outcome name must not block the
+        # rewrite. Every Arbiter final odds claim moves to
+        # the refreshed price, while the written headline
+        # odds and a later unrelated odds claim stay as
+        # written.
+        verdict = _arbiter_selection()
+        verdict["odds"] = 1.30
+        divergence = (
+            "Written analysis headline differed from the "
+            "Arbiter final. Written headline: Over/Under "
+            "Over 2.5 at odds 1.95. Arbiter final: Team Total "
+            "St. Pauli Over at odds 1.30. The Arbiter final "
+            "is the headline.")
+        verdict["rationale"] = (
+            "Arbiter final: Team Total St. Pauli Over at odds "
+            "1.30. Chosen engine: goat. " + divergence
+            + " Market note: another leg at odds 9.99.")
+        verdict["headline_divergence"] = divergence
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: _payload(price=1.35),
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 1)
+        self.assertEqual(verdict["odds"], 1.35)
+        self.assertEqual(
+            verdict["rationale"].count(
+                "St. Pauli Over at odds 1.35"), 2)
+        self.assertNotIn("at odds 1.30", verdict["rationale"])
+        self.assertIn("Over 2.5 at odds 1.95",
+                      verdict["rationale"])
+        self.assertIn("another leg at odds 9.99",
+                      verdict["rationale"])
+        self.assertIn("St. Pauli Over at odds 1.35",
+                      verdict["headline_divergence"])
+        self.assertNotIn("at odds 1.30",
+                         verdict["headline_divergence"])
+        self.assertIn("Over 2.5 at odds 1.95",
+                      verdict["headline_divergence"])
+
     def _dc_selection(self, suppressed=False):
         note = ("The win and draw split is missing for this "
                 "Double Chance selection. Only the combined "
