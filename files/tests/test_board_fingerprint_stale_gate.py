@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
 sys.path.insert(0, FILES)
 
+import run_manifest  # noqa: E402
 import withheld_page  # noqa: E402
 
 ITEMS = [{"id": "rep-build", "status": "PASS", "blocking": True,
@@ -41,6 +42,13 @@ class FingerprintGateTest(unittest.TestCase):
                 "slips": {"file": "slips.json",
                           "sha256": sha(b'{"s": 1}')},
                 "verdicts_count": 1, "slips_count": 1}}
+        # Lane 269: delivery also refuses a stale manifest, so the
+        # fixture carries the real manifest bound to these slips.
+        manifest = run_manifest.build_manifest(
+            self.dir, {"verdicts": []}, {"s": 1}, None,
+            run_date="2026-12-25", on_cap_breach="record")
+        run_manifest.write_manifest_atomic(
+            os.path.join(self.dir, "manifest.json"), manifest)
 
     def decide(self):
         return withheld_page.delivery_decision(
@@ -54,8 +62,10 @@ class FingerprintGateTest(unittest.TestCase):
             f.write(b'{"s": 2}')
         decision = self.decide()
         self.assertTrue(decision["withhold"])
+        # Lane 269: rewritten slips stale the manifest too, so
+        # both governing records block by name.
         self.assertEqual([i["id"] for i in decision["blocking"]],
-                         ["board-fingerprint"])
+                         ["board-fingerprint", "manifest-stale"])
         self.assertIn("slips.json", decision["blocking"][0]["evidence"])
         self.assertIn("run_checklist.py",
                       decision["blocking"][0]["evidence"])
