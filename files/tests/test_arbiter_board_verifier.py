@@ -267,7 +267,12 @@ class ChosenPickProof(unittest.TestCase):
                         "factcheck_failed": 0},
             "fixtures": [{"event_id": f["event_id"],
                           "final_pick": f} for f in finals]}
-        slips = {"categories": {"Long": {"legs": [
+        # Test-change-reason: lane 110 core coverage scope,
+        # 25 Dec 2026. The healthy fixture used an unknown
+        # category name. The coverage floor now judges the
+        # named core categories, so the fixture names the
+        # core category it always meant.
+        slips = {"categories": {"long_50": {"legs": [
             {"event_id": r["eventId"], "market": "Double Chance",
              "specifier": "", "outcome": "Home or Away",
              "odds": 1.28} for r in rows]}}}

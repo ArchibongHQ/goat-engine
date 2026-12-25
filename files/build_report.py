@@ -5243,7 +5243,8 @@ def audit_live_section(run_dir=None, date=None):
     return (
         "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
         "<p class='sub'>Lower-bound EV is a live ranking input "
-        "(stamped %s selections, mean lb_ev %s, negative share %s, "
+        "(stamped %s selections, mean cautious value margin %s, "
+        "negative share %s, "
         "LB-best agrees with shipped pick %s). Calibration ladder "
         "rungs applied as identity until the fitted-map bar clears: "
         "%s. xG buckets: %s. Bundle ledger: %s (%s entries, head %s). "
