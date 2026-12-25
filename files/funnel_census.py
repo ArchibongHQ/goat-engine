@@ -61,7 +61,10 @@ DEFECT_EMPTY_MARKERS = (
     "invented fence", "supported-only", "supported only fence",
     "audit_blocked", "audit blocked fence", "constant",
     "zero of", "0 of", "no market was offered",
-    "classified not offered",
+    "classified not offered", "odds_stale_no_reprice",
+    "stale odds", "odds stale", "odds age missing",
+    "missing odds age", "needs odds refresh",
+    "needs_odds_refresh", "no reprice",
 )
 
 # Card fields rules consume. Present means a real value, not a
@@ -560,6 +563,51 @@ def build_funnel_census(board):
         legs = slip.get("legs") or []
         reason = str(slip.get("empty_reason")
                      or slip.get("shortfall") or "")
+        # Exclusion records are part of the true empty reason.
+        # Lane 183 read nonsenior empty with two qualified legs
+        # excluded as odds_stale_no_reprice in slips.json,
+        # while the funnel reported no named lawful reason
+        # because the exclusions list never reached the
+        # category reason. Stale odds with no reprice is a
+        # named defect, never a lawful escape, so the counts
+        # ride into the reason and the defect alarm below
+        # still fires.
+        exclusion_counts = {}
+        raw_exclusions = slip.get("exclusions")
+        if isinstance(raw_exclusions, dict):
+            for name, amount in raw_exclusions.items():
+                if isinstance(amount, (int, float)):
+                    exclusion_counts[str(name)] = int(amount)
+                elif isinstance(amount, (list, tuple)):
+                    exclusion_counts[str(name)] = len(amount)
+        elif isinstance(raw_exclusions, (list, tuple)):
+            for entry in raw_exclusions:
+                if isinstance(entry, dict):
+                    name = (entry.get("reason")
+                            or entry.get("code")
+                            or entry.get("exclusion_reason")
+                            or entry.get("name"))
+                else:
+                    name = entry
+                if name:
+                    exclusion_counts[str(name)] = (
+                        exclusion_counts.get(str(name), 0) + 1)
+        raw_counts = slip.get("exclusion_counts")
+        if isinstance(raw_counts, dict):
+            for name, amount in raw_counts.items():
+                if isinstance(amount, (int, float)):
+                    exclusion_counts[str(name)] = max(
+                        exclusion_counts.get(str(name), 0),
+                        int(amount))
+        if exclusion_counts:
+            rendered = ", ".join(
+                "%s=%d" % (name, exclusion_counts[name])
+                for name in sorted(exclusion_counts)
+                if "%s=%d" % (name, exclusion_counts[name])
+                not in reason)
+            if rendered:
+                reason = ((reason.rstrip() + " ") if reason
+                          else "") + "Exclusions: " + rendered + "."
         note = str(slip.get("note") or "")
         positive = slip.get("positive_edge_best_lines")
         if not isinstance(positive, (int, float)):
@@ -582,6 +630,7 @@ def build_funnel_census(board):
             "positive_edge_best_lines": positive,
             "oracle_family_fill": oracle_fill,
             "empty_reason": reason or None,
+            "exclusion_counts": exclusion_counts,
             "suspended": category in suspended,
         })
         if legs:

@@ -217,6 +217,54 @@ class FunnelAlarmTests(unittest.TestCase):
         self.assertNotIn("oracle_fills_goat_empty", codes)
         self.assertNotIn("defect_empty_category", codes)
 
+    def test_nonsenior_stale_odds_reason_is_named_defect(self):
+        # Lane 185 replay: nonsenior had two qualified legs,
+        # both excluded because their odds were stale with no
+        # reprice. That is a true named defect reason. It must
+        # keep alarming, and it must not be misreported as an
+        # empty category with no reason at all.
+        board = healthy_board()
+        board["slips"].append({
+            "category": "nonsenior", "legs": [],
+            "qualified": 2,
+            "empty_reason": "2 qualified leg(s) but 0 shipped: "
+                            "exclusions: "
+                            "odds_stale_no_reprice=2; ships "
+                            "empty, never padded"})
+        census = fc.build_funnel_census(board)
+        nonsenior = [entry for entry in census["alarms"]
+                     if entry.get("category") == "nonsenior"]
+        self.assertEqual(
+            [entry["code"] for entry in nonsenior],
+            ["defect_empty_category"])
+        self.assertIn("odds_stale_no_reprice",
+                      nonsenior[0]["message"])
+        category = [row for row in census["categories"]
+                    if row["category"] == "nonsenior"][0]
+        self.assertIn("odds_stale_no_reprice",
+                      category["empty_reason"])
+
+    def test_empty_reason_propagates_from_exclusions(self):
+        board = healthy_board()
+        board["slips"].append({
+            "category": "nonsenior", "legs": [],
+            "qualified": 2,
+            "empty_reason": "2 qualified leg(s) but 0 shipped",
+            "exclusions": [
+                {"eventId": "sr:match:1",
+                 "reason": "odds_stale_no_reprice"},
+                {"eventId": "sr:match:2",
+                 "reason": "odds_stale_no_reprice"}]})
+        census = fc.build_funnel_census(board)
+        category = [row for row in census["categories"]
+                    if row["category"] == "nonsenior"][0]
+        self.assertIn("odds_stale_no_reprice=2",
+                      category["empty_reason"])
+        self.assertTrue(any(
+            entry.get("category") == "nonsenior"
+            and entry["code"] == "defect_empty_category"
+            for entry in census["alarms"]))
+
     def test_small_board_measured_not_alarmed(self):
         board = {"cards": cards(4, 2, 2), "clean_qualified": 0,
                  "slips": [{"category": "three_odds", "legs": []}]}
