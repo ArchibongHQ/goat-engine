@@ -147,5 +147,75 @@ class TestAttach(unittest.TestCase):
         self.assertGreater(signal["score"], 0.0)
 
 
+class TestEspnRssProducer(unittest.TestCase):
+    """Lane 1137: the ESPN fixture discovery family had a consumer
+    and a lawful route naming the public ESPN soccer news feed, but
+    no producer converted the news rows the pipeline already writes
+    into restored family records, so the family read missing on
+    every fixture. Synthetic rows only, no network."""
+
+    def _write_rss(self, folder, teams):
+        import json
+        path = os.path.join(folder, "rss_news_2026-12-26.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"fetched_at_utc": NOW, "date": "2026-12-26",
+                       "feeds": [{"name": "espn", "status": "ok"}],
+                       "teams": teams}, handle)
+        return path
+
+    def test_espn_rows_become_present_context_weight_zero(self):
+        import tempfile
+        import selector_data_scoring as scoring
+        events = [event(), event(eventId="sr:match:87654321",
+                                 home="Gamma Rovers",
+                                 away="Delta City")]
+        with tempfile.TemporaryDirectory() as folder:
+            self._write_rss(folder, {
+                "alpha": [{
+                    "source": "espn",
+                    "summary": "Alpha FC name squad for Beta United",
+                    "category": "team_news", "polarity": "neutral",
+                    "sourceDateUtc": NOW, "guid": "synthetic-1"}],
+                "beta_united": [{
+                    "source": "bbc_sport",
+                    "summary": "BBC row must not fill the ESPN family",
+                    "guid": "synthetic-2"}],
+            })
+            records = ref.records_from_rss_news(folder, events, NOW)
+        self.assertEqual(list(records), ["espn_fixture_discovery"])
+        self.assertEqual(len(records["espn_fixture_discovery"]), 1)
+        summary = ref.attach_restored_context(
+            events, records, retrieved_at=NOW)
+        row = events[0]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(row["status"], "present")
+        self.assertEqual(row["weight"], 0.0)
+        self.assertFalse(row["affects_selections"])
+        self.assertEqual(row["value"]["matched_sides"], ["home"])
+        self.assertEqual(row["value"]["news_count"], 1)
+        other = events[1]["restored_endpoint_context"][
+            "espn_fixture_discovery"]
+        self.assertEqual(other["status"], "missing")
+        coverage = summary["coverage"]["espn_fixture_discovery"]
+        self.assertEqual((coverage["present"], coverage["eligible"]),
+                         (1, 2))
+        # Named reader: the selector news score reads the restored
+        # decision signal. A weight zero context family plainly does
+        # not change that selection input.
+        signal = events[0]["restored_decision_signal"]
+        self.assertEqual(signal["score"], 0.0)
+        self.assertEqual(signal["contributions"], [])
+        self.assertEqual(
+            scoring.news_score(
+                {"restored_decision_signal": signal}),
+            scoring.news_score({}))
+
+    def test_missing_rss_file_yields_no_records(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(
+                ref.records_from_rss_news(folder, [event()], NOW), {})
+
+
 if __name__ == "__main__":
     unittest.main()
