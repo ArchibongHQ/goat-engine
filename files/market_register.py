@@ -253,9 +253,22 @@ def is_under_direction(market, outcome, family=None):
         return True
     if "which team to score" in m and o == "none":
         return True
-    if "both halves under" in m and o == "yes":
+    # Correct Score exact zero is Under direction in exact
+    # clothing, every separator spelling: "0:0", "0-0" and
+    # "Nil-Nil" judge as the native judge judges them
+    # (lane 414). One-sided zero scores stay lawful.
+    if {"correct", "score"} <= market_tokens \
+            and re.findall(r"[a-z0-9]+", o) in (["0", "0"],
+                                                  ["nil", "nil"]):
         return True
-    if "both halves over" in m and o == "no":
+    # Both-halves arms judge by outcome token, never exact
+    # equality, so "Yes." and "Yes - both halves" ban like
+    # plain Yes (lane 414). The lawful exception is the No
+    # token on Both Halves Under, plain or dashed; it carries
+    # no yes token and stays lawful.
+    if "both halves under" in m and "yes" in outcome_tokens:
+        return True
+    if "both halves over" in m and "no" in outcome_tokens:
         return True
     # Or Under combos ("Home Team Or Under X.5" / Yes) win on
     # the Under leg alone, so the market name bans them. The
@@ -299,9 +312,14 @@ def is_under_direction(market, outcome, family=None):
         return True
     if "excluded" in m and o.replace(" ", "").endswith("+"):
         return True
-    if "to score in both halves" in m and o == "no":
+    # Either-half and both-halves scoring No judge by token,
+    # with or without the "to": "Win Either Half" outcome
+    # "No - Home" and "Home To Win Either Half" outcome "No."
+    # ban like plain No, as the native judge bans them
+    # (lane 414).
+    if "to score in both halves" in m and "no" in outcome_tokens:
         return True
-    if "to win either half" in m and o == "no":
+    if "either half" in m and "no" in outcome_tokens:
         return True
     if "result" in m and "total goals" in m and "under" in o:
         return True
