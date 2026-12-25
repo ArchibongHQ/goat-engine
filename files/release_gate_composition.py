@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Release gate composition: one authoritative booking decision.
+
+25 Dec 2026 incident: release_gate.json passed at 01:45 Nigerian
+time while the Arbiter record withheld the board with booking not
+allowed, the post-refresh validator had failed with do not book,
+no checklist record existed, and the exact-head suite was red.
+The release record alone read as permission because no code
+composed the governing records before booking. A later timestamp
+on one record never repairs a missing or failing record beside
+it.
+
+Booking authority is the composition, never one record. The
+final validator, the Arbiter board verification, the checklist,
+the exact-head suite record and the release gate must all be
+present, all passing, and all stamped with the same board
+generation identity. The checklist board fingerprint must match
+the verdicts and slips bytes on disk, so a checklist that judged
+other bytes is stale. Missing, corrupt, stale, mismatched or
+failing records fail closed and are named superseded until a
+fresh same-generation record replaces them.
+
+Diagnostic assessment is explicit. It reports the same failures
+for inspection and never grants booking, so a diagnostic release
+pass can never be read as booking permission.
+"""
+import hashlib
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+
+GENERATION_KEYS = ("generation_id", "board_generation_id",
+                   "artefact_generation_id",
+                   "artifact_generation_id")
+REQUIRED_RECORDS = ("release_gate.json", "checklist.json",
+                    "arbiter_record.json", "suite_result.json")
+SUITE_MAX_AGE = timedelta(hours=12)
+_HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _generation_id(doc):
+    """(identity, conflict) from one record's generation stamps."""
+    values = {str(doc[key]).strip() for key in GENERATION_KEYS
+              if isinstance(doc.get(key), str) and doc[key].strip()}
+    if len(values) > 1:
+        return None, sorted(values)
+    return (values.pop() if values else None), None
+
+
+def _load(run_dir, name, failures):
+    path = os.path.join(run_dir, name)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except FileNotFoundError:
+        failures.append(
+            "%s is missing; the composition is incomplete and "
+            "any earlier pass beside it is superseded until a "
+            "fresh same-generation %s is recorded" % (name, name))
+        return None
+    except (OSError, ValueError) as exc:
+        failures.append(
+            "%s is unreadable (%s); it is superseded until a "
+            "fresh same-generation record replaces it"
+            % (name, exc))
+        return None
+    if not isinstance(doc, dict):
+        failures.append(
+            "%s is not a JSON object; it is superseded until a "
+            "fresh same-generation record replaces it" % name)
+        return None
+    return doc
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# Checklist items that can only pass after codes exist and the
+# board is delivered. A pre-booking checklist may leave exactly
+# these blocking items pending; every other blocking item must
+# have passed before booking. The post-booking final checklist
+# still judges them after booking.
+PREBOOKING_PENDING = frozenset({
+    "book-live", "book-buffer", "book-verify",
+    "postbook-quality", "rep-deliver", "wa-deliver",
+})
+
+
+def _check_release(doc, failures):
+    if doc.get("passed") is not True or doc.get("withheld") is not False:
+        failures.append(
+            "release gate record did not pass cleanly "
+            "(passed=%r, withheld=%r); it is superseded until "
+            "the release gate passes on the current generation"
+            % (doc.get("passed"), doc.get("withheld")))
+    checks = doc.get("checks")
+    if not isinstance(checks, dict) or not checks:
+        failures.append(
+            "release gate record carries no individual checks; "
+            "a bare passed flag is a hollow record and is "
+            "superseded until the release gate records every "
+            "check it judged")
+        return
+    for name, check in sorted(checks.items()):
+        passed = check.get("passed") if isinstance(check, dict) \
+            else check
+        if passed is not True:
+            failures.append(
+                "release gate check %s did not pass; a passing "
+                "summary beside a failed check never authorises "
+                "booking" % name)
+
+
+def _check_checklist(run_dir, doc, failures):
+    if doc.get("validator_exit") != 0 or isinstance(
+            doc.get("validator_exit"), bool):
+        failures.append(
+            "final validator did not pass (validator_exit=%r in "
+            "checklist.json); a release pass never overrides a "
+            "failed validator, and the checklist record is "
+            "superseded until the validator passes on the "
+            "current generation" % (doc.get("validator_exit"),))
+    if doc.get("verifier_exit") != 0 or isinstance(
+            doc.get("verifier_exit"), bool):
+        failures.append(
+            "verifier did not pass (verifier_exit=%r in "
+            "checklist.json); a missing verifier exit is a "
+            "wiring failure, never a pass"
+            % (doc.get("verifier_exit"),))
+    verifier_result = doc.get("verifier_result")
+    if str(verifier_result or "").strip().upper() not in (
+            "PASS", "PASS_LABELLED"):
+        failures.append(
+            "verifier result %r in checklist.json is not the "
+            "exact labelled pass verdict" % (verifier_result,))
+    final_gate = doc.get("final_gate")
+    if not isinstance(final_gate, dict):
+        failures.append(
+            "checklist.json carries no final_gate record; the "
+            "checklist verdict is unproven and superseded until "
+            "a final checklist run records it")
+        final_gate = {}
+    elif final_gate.get("blocked") is not False:
+        failures.append(
+            "final checklist gate is blocked; the board is "
+            "withheld until the blocking checklist failures are "
+            "fixed at cause and the checklist reruns")
+    nonblocking = final_gate.get("nonblocking_fails") or []
+    ship_reason = str(
+        final_gate.get("ship_with_fail_reason") or "").strip()
+    items = doc.get("items")
+    if not isinstance(items, list) or not items:
+        failures.append(
+            "checklist.json carries no checklist items; an empty "
+            "checklist is a hollow record and is superseded "
+            "until a real checklist run records every item")
+        items = []
+    counts = {}
+    for item in items:
+        if isinstance(item, dict):
+            status = item.get("status")
+            counts[status] = counts.get(status, 0) + 1
+    summary = doc.get("summary")
+    if not isinstance(summary, dict) or not summary:
+        failures.append(
+            "checklist.json carries no summary counts; the "
+            "checklist verdict cannot be reconciled with its "
+            "items and is superseded")
+    else:
+        for status in ("PASS", "FAIL", "WARN", "N/A", "PENDING"):
+            recorded = summary.get(status, 0)
+            if recorded != counts.get(status, 0):
+                failures.append(
+                    "checklist summary count for %s is %r but "
+                    "the items hold %d; summary and items "
+                    "disagree, so the record is superseded"
+                    % (status, recorded, counts.get(status, 0)))
+    for item in items:
+        if not isinstance(item, dict):
+            failures.append(
+                "checklist item %r is not a record; the "
+                "checklist is superseded until every item is "
+                "a named verdict" % (item,))
+            continue
+        item_id = item.get("id")
+        status = item.get("status")
+        if status not in ("PASS", "FAIL", "WARN", "N/A",
+                          "PENDING"):
+            failures.append(
+                "checklist item %s carries unknown status %r; "
+                "an unknown verdict never ships"
+                % (item_id, status))
+            continue
+        if item.get("blocking") is True and status == "PENDING" \
+                and item_id not in PREBOOKING_PENDING:
+            failures.append(
+                "blocking checklist item %s is still pending "
+                "before booking; only the named booking, "
+                "post-booking and delivery items may wait "
+                "until after codes exist" % item_id)
+            continue
+        if item.get("blocking") is True and status in (
+                "WARN", "N/A"):
+            failures.append(
+                "blocking checklist item %s reads %s before "
+                "booking; a blocking item must pass, not warn "
+                "or read not applicable" % (item_id, status))
+            continue
+        if status != "FAIL":
+            continue
+        if item.get("blocking") is True:
+            failures.append(
+                "blocking checklist failure %s remains; booking "
+                "stops until it is fixed at cause" % item_id)
+        elif item_id not in nonblocking:
+            failures.append(
+                "checklist failure %s is not named in the final "
+                "gate nonblocking list; an unnamed failure never "
+                "ships" % item_id)
+        elif item_id != "rep-fixtures" and not ship_reason:
+            failures.append(
+                "checklist failure %s ships only with a recorded "
+                "ship-with-fail reason; none is recorded"
+                % item_id)
+    fingerprint = doc.get("board_fingerprint")
+    if not isinstance(fingerprint, dict) or not fingerprint:
+        failures.append(
+            "checklist.json carries no board fingerprint; which "
+            "verdicts and slips bytes it judged is unproven and "
+            "the record is superseded until a checklist run "
+            "fingerprints the current generation")
+        return
+    for key, name in (("verdicts", "verdicts.json"),
+                      ("slips", "slips.json")):
+        entry = fingerprint.get(key)
+        recorded = entry.get("sha256") if isinstance(entry, dict) \
+            else None
+        path = os.path.join(run_dir, name)
+        if not recorded:
+            failures.append(
+                "checklist board fingerprint names no %s hash; "
+                "the checklist generation is unproven" % key)
+            continue
+        try:
+            current = _sha256_file(path)
+        except OSError:
+            failures.append(
+                "%s is missing beside the checklist fingerprint; "
+                "the checklist judged bytes that no longer exist "
+                "and is superseded" % name)
+            continue
+        if current != recorded:
+            failures.append(
+                "checklist board fingerprint for %s does not "
+                "match the %s bytes on disk; the checklist judged "
+                "an earlier generation and is superseded until "
+                "it reruns on the current verdicts and slips"
+                % (key, name))
+
+
+def _check_arbiter(doc, failures):
+    verification = doc.get("board_verification")
+    if doc.get("withheld") is not False or \
+            doc.get("booking_allowed") is not True:
+        failures.append(
+            "Arbiter record withholds the board or does not "
+            "allow booking (withheld=%r, booking_allowed=%r); "
+            "a release pass never overrides the Arbiter record, "
+            "which is superseded only by a fresh Arbiter "
+            "verification that allows booking on the current "
+            "generation"
+            % (doc.get("withheld"), doc.get("booking_allowed")))
+    if not isinstance(verification, dict):
+        failures.append(
+            "Arbiter record carries no board_verification; the "
+            "Arbiter board verification is unproven and the "
+            "record is superseded until the verifier runs on "
+            "the current generation")
+        return
+    if verification.get("ok") is not True or \
+            verification.get("withheld") is not False or \
+            verification.get("booking_allowed") is not True or \
+            verification.get("failures"):
+        failures.append(
+            "Arbiter board verification did not pass cleanly "
+            "(ok=%r, withheld=%r, booking_allowed=%r, "
+            "failures=%r); booking stops until the named "
+            "failures are fixed at cause and the board verifies "
+            "again"
+            % (verification.get("ok"),
+               verification.get("withheld"),
+               verification.get("booking_allowed"),
+               verification.get("failures")))
+
+
+def _check_suite(run_dir, doc, failures, expected_head, now):
+    if doc.get("status") != "PASS" or doc.get("exit_code") != 0 \
+            or isinstance(doc.get("exit_code"), bool):
+        failures.append(
+            "exact-head suite record is not a clean pass "
+            "(status=%r, exit_code=%r, result=%r); a red suite "
+            "stops booking and the record is superseded only by "
+            "a fresh green suite run recorded on the exact head"
+            % (doc.get("status"), doc.get("exit_code"),
+               doc.get("result_line")))
+    result_line = str(doc.get("result_line") or "").strip()
+    if not re.fullmatch(
+            r"OK( \(skipped=\d+(, expected failures=\d+)?\))?",
+            result_line):
+        failures.append(
+            "suite record result line %r is not an OK result; "
+            "an exit code alone never proves a green suite"
+            % result_line)
+    head = str(doc.get("repo_head") or "")
+    if not _HEAD_RE.match(head):
+        failures.append(
+            "suite record is not bound to an exact code head "
+            "(repo_head=%r); a suite pass on an unnamed head "
+            "never opens booking" % (doc.get("repo_head"),))
+    elif expected_head and head != expected_head:
+        failures.append(
+            "suite record head %s does not equal the executing "
+            "head %s; the green suite proved another head and "
+            "is superseded until the suite runs and records on "
+            "this head" % (head[:12], str(expected_head)[:12]))
+    run_date = os.path.basename(os.path.abspath(run_dir))
+    if len(run_date) == 10 and doc.get("run_date") != run_date:
+        failures.append(
+            "suite record is for run date %r, not %s; a leftover "
+            "record from another run is superseded and never "
+            "opens booking" % (doc.get("run_date"), run_date))
+    try:
+        recorded = datetime.fromisoformat(
+            str(doc.get("recorded_at_utc")).replace("Z", "+00:00"))
+        if recorded.tzinfo is None:
+            recorded = recorded.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        failures.append(
+            "suite record has no readable recorded_at_utc; its "
+            "freshness is unproven and it is superseded until a "
+            "fresh green run is recorded")
+        return
+    if recorded > now + timedelta(minutes=5):
+        failures.append(
+            "suite record is dated in the future (%s); booking "
+            "stops until a real green run is recorded"
+            % doc.get("recorded_at_utc"))
+    elif now - recorded > SUITE_MAX_AGE:
+        failures.append(
+            "suite record is stale, recorded %s, over twelve "
+            "hours ago; it is superseded until the suite runs "
+            "green again for this board"
+            % doc.get("recorded_at_utc"))
+
+
+def assess_release_composition(run_dir, expected_head=None,
+                               now=None, diagnostic=False):
+    """One authoritative gate decision for a run folder.
+
+    Returns passed, withheld, booking_allowed, mode,
+    generation_id, failures, superseded record names and a
+    per-record summary. Booking is allowed only when every
+    required record is present, passing and stamped with the
+    same generation identity, in authoritative mode.
+    """
+    now = now or datetime.now(timezone.utc)
+    failures = []
+    # Failures are bucketed by the record they judge, so the
+    # superseded list names exactly the stale records. A failure
+    # sentence that merely mentions another record, for example
+    # that a release pass never overrides a failed validator,
+    # must never mark the mentioned record superseded.
+    buckets = {name: [] for name in REQUIRED_RECORDS}
+    docs = {}
+    for name in REQUIRED_RECORDS:
+        docs[name] = _load(run_dir, name, buckets[name])
+    if docs["release_gate.json"] is not None:
+        _check_release(docs["release_gate.json"],
+                       buckets["release_gate.json"])
+    if docs["checklist.json"] is not None:
+        _check_checklist(run_dir, docs["checklist.json"],
+                         buckets["checklist.json"])
+    if docs["arbiter_record.json"] is not None:
+        _check_arbiter(docs["arbiter_record.json"],
+                       buckets["arbiter_record.json"])
+    if docs["suite_result.json"] is not None:
+        _check_suite(run_dir, docs["suite_result.json"],
+                     buckets["suite_result.json"],
+                     expected_head, now)
+    for name in REQUIRED_RECORDS:
+        failures.extend(buckets[name])
+    # One generation identity across every governing record.
+    # A record with no stamp cannot prove it judged this board,
+    # and two different stamps prove two different boards; both
+    # fail closed and name the stale side superseded.
+    identities = {}
+    for name in REQUIRED_RECORDS:
+        doc = docs[name]
+        if doc is None:
+            continue
+        identity, conflict = _generation_id(doc)
+        identities[name] = identity
+        if conflict:
+            buckets[name].append(
+                "%s carries conflicting generation identities %s; "
+                "the record is superseded until one generation "
+                "stamps it" % (name, conflict))
+            failures.append(buckets[name][-1])
+        elif not identity:
+            buckets[name].append(
+                "%s carries no generation identity stamp; that "
+                "it judged the current board generation is "
+                "unproven and the record is superseded until a "
+                "same-generation record replaces it" % name)
+            failures.append(buckets[name][-1])
+    present = {value for value in identities.values() if value}
+    generation_id = next(iter(present)) if len(present) == 1 \
+        else None
+    if len(present) > 1:
+        failures.append(
+            "governing records carry different generation "
+            "identities %s; they judged different board "
+            "generations, the older records are superseded, and "
+            "booking stops until every record is restamped on "
+            "one generation" % (identities,))
+    elif generation_id:
+        for name in ("verdicts.json", "slips.json"):
+            path = os.path.join(run_dir, name)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                continue  # fingerprint check already named it
+            if isinstance(doc, dict):
+                identity, conflict = _generation_id(doc)
+                if conflict or (identity and
+                                identity != generation_id):
+                    failures.append(
+                        "%s generation identity %r does not match "
+                        "the governing generation %r; the board "
+                        "artefacts and gate records are from "
+                        "different generations and the stale side "
+                        "is superseded"
+                        % (name, identity or conflict,
+                           generation_id))
+    composition_passed = not failures
+    superseded = sorted(
+        name for name in REQUIRED_RECORDS
+        if docs[name] is None or buckets[name]
+        or (len(present) > 1 and identities.get(name)))
+    if diagnostic:
+        failures = failures + [
+            "diagnostic assessment only; a diagnostic release "
+            "pass never grants booking permission"]
+    booking_allowed = composition_passed and not diagnostic
+    return {
+        "passed": booking_allowed,
+        "composition_passed": composition_passed,
+        "withheld": not booking_allowed,
+        "booking_allowed": booking_allowed,
+        "mode": "diagnostic" if diagnostic else "authoritative",
+        "generation_id": generation_id,
+        "failures": failures,
+        "superseded": superseded if not composition_passed else [],
+        "records": {
+            name: {"present": docs[name] is not None,
+                   "generation_id": identities.get(name)}
+            for name in REQUIRED_RECORDS},
+    }
