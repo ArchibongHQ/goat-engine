@@ -347,6 +347,135 @@ class TestMorningSeam(unittest.TestCase):
                               block["note"])
                 self.assertNotIn("log-loss 0.5", block["note"])
 
+    def test_morning_market_partial_without_claimed_never_headline(self):
+        # Lane869: the lane845 forcing sat inside the claimed
+        # branch, so claimed absent, empty, or null beside a
+        # stated partial market fell to legacy and printed a
+        # complete-looking headline. A stated partial market
+        # never prints headline values on any path. True legacy
+        # with no market fields keeps the old shape.
+        base = {"brier_oracle": 0.5, "brier_market": 0.4,
+                "brier_skill": 0.1, "logloss_oracle": 0.5,
+                "logloss_market": 0.6, "n": 4,
+                "market_status": "partial",
+                "market_denominator": 4, "market_valid": 3,
+                "market_missing": 1, "market_invalid": 0,
+                "market_reason": "market_odds_missing"}
+        for claimed in ("absent", {}, None):
+            with self.subTest(claimed=claimed):
+                calibration = copy.deepcopy(base)
+                if claimed != "absent":
+                    calibration["claimed"] = claimed
+                block = morning_mod.brier_block(calibration)
+                self.assertIsNone(block["model"])
+                self.assertIsNone(block["market"])
+                self.assertIsNone(block["skill"])
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertEqual(block["log_loss_status"], "partial")
+                self.assertEqual(block["market_status"], "partial")
+                self.assertEqual(block["market_valid"], 3)
+                self.assertEqual(block["market_denominator"], 4)
+                self.assertIn("market odds valid 3 of present 4",
+                              block["note"])
+                self.assertNotIn("beat", block["note"])
+                self.assertNotIn("log-loss 0.5", block["note"])
+        legacy = {"brier_oracle": 0.5, "brier_market": 0.4,
+                  "brier_skill": 0.1, "logloss_oracle": 0.5,
+                  "logloss_market": 0.6, "n": 4}
+        block = morning_mod.brier_block(legacy)
+        self.assertEqual(block["model"], 0.5)
+        self.assertEqual(block["market"], 0.4)
+        self.assertEqual(block["skill"], 0.1)
+        self.assertIn("beat the de-vigged market", block["note"])
+        self.assertIn("log-loss 0.5 vs market 0.6", block["note"])
+        self.assertNotIn("market_status", block)
+        # A stated partial outer status alone, and a stated
+        # complete market alone: the first never prints, the
+        # second stays legacy.
+        block = morning_mod.brier_block(
+            dict(legacy, brier_status="partial"))
+        self.assertIsNone(block["model"])
+        self.assertEqual(block["brier_status"], "partial")
+        block = morning_mod.brier_block(
+            dict(legacy, market_status="complete"))
+        self.assertEqual(block["model"], 0.5)
+        self.assertIn("beat the de-vigged market", block["note"])
+
+    def test_morning_status_stronger_truth_and_spellings(self):
+        # Lane869 same family: nested stopped beside outer
+        # complete is stopped, the stronger truth; a complete
+        # subset label never survives forced partial; Partial
+        # and COMPLETE spellings canonicalise against the
+        # closed producer vocabulary; claimed as a list or
+        # string refuses by shape, never raises, never prints.
+        claimed = {"brier_status": "stopped",
+                   "log_loss_status": "stopped",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        calibration = {"brier_oracle": 0.5, "brier_market": 0.4,
+                       "brier_skill": 0.1, "logloss_oracle": 0.5,
+                       "logloss_market": 0.6, "n": 4,
+                       "brier_status": "complete",
+                       "log_loss_status": "complete",
+                       "market_status": "partial",
+                       "market_denominator": 4, "market_valid": 3,
+                       "market_missing": 1, "market_invalid": 0,
+                       "present_subset_n": 0,
+                       "present_subset_label":
+                           "complete denominator, no subset mean",
+                       "claimed": claimed}
+        block = morning_mod.brier_block(calibration)
+        self.assertIsNone(block["model"])
+        self.assertEqual(block["brier_status"], "stopped")
+        self.assertEqual(block["log_loss_status"], "stopped")
+        self.assertIn("claimed calibration stopped", block["note"])
+        self.assertNotIn("complete denominator",
+                         block["present_subset_label"])
+        self.assertEqual(block["present_subset_n"], 3)
+        self.assertIn("market odds incomplete",
+                      block["present_subset_label"])
+
+        complete_claimed = dict(claimed, brier_status="complete",
+                                log_loss_status="complete")
+        for market_status, outer in (("Partial", None),
+                                     ("partial", "COMPLETE"),
+                                     (True, "complete")):
+            with self.subTest(market_status=market_status,
+                              outer=outer):
+                calibration = {
+                    "brier_oracle": 0.5, "brier_market": 0.4,
+                    "brier_skill": 0.1, "logloss_oracle": 0.5,
+                    "logloss_market": 0.6, "n": 4,
+                    "market_status": market_status,
+                    "market_denominator": 4, "market_valid": 3,
+                    "market_missing": 1, "market_invalid": 0,
+                    "claimed": copy.deepcopy(complete_claimed)}
+                if outer is not None:
+                    calibration["brier_status"] = outer
+                    calibration["log_loss_status"] = outer
+                block = morning_mod.brier_block(calibration)
+                self.assertIsNone(block["model"])
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertEqual(block["market_status"], "partial")
+                self.assertNotIn("complete", block["note"])
+
+        for bad_claimed in ([], "claimed", 4):
+            with self.subTest(claimed=type(bad_claimed).__name__):
+                calibration = {
+                    "brier_oracle": 0.5, "brier_market": 0.4,
+                    "brier_skill": 0.1, "logloss_oracle": 0.5,
+                    "logloss_market": 0.6, "n": 4,
+                    "claimed": bad_claimed}
+                block = morning_mod.brier_block(calibration)
+                self.assertIsNone(block["model"])
+                self.assertIsNone(block["market"])
+                self.assertIsNone(block["skill"])
+                self.assertEqual(block["brier_status"], "stopped")
+                self.assertNotIn("beat", block["note"])
+                self.assertNotIn("log-loss 0.5", block["note"])
+
     def test_huge_claimed_fraction_invalid_never_raised(self):
         # Lane845 audit: the claimed number guard converts to
         # float, so a huge integer fraction or percent must read
