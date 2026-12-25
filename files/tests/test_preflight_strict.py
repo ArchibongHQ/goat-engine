@@ -1051,12 +1051,12 @@ class Lane792DelimiterWordTest(unittest.TestCase):
         # in content counted on paper while never running.
         # Each form now queues: strict only in content hits
         # F6 at line 1 with no F10, tab form included. The
-        # hash form is a shell syntax error, so queueing it
-        # and hitting F6 fails closed the same way.
+        # hash form is a shell syntax error and queues
+        # unclosable instead, lane818 below.
         strict = "python3 files/preflight.py --strict\n"
         for delim in ("9EOF", "%EOF", "~EOF", "^EOF", "=EOF",
                       "+EOF", ":EOF", "@EOF", ",EOF", "!EOF",
-                      "/EOF", "#EOF"):
+                      "/EOF"):
             hits = self.hits("cat > note.txt <<" + delim + "\n"
                              + strict + delim + "\n")
             self.assertIn(("F6", 1), hits, delim)
@@ -1178,6 +1178,135 @@ class Lane792DelimiterWordTest(unittest.TestCase):
                      "Daily-Oracle-Report-Pipeline/files/\n"):
             self.assertIn(("F9", 2),
                           self.hits(self.STRICT + text), text)
+
+class Lane818StrictLowsTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+    LIVE = "~/workspace/goals/daily-oracle-report-pipeline/files"
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_hash_delimiter_queues_unclosable(self):
+        # Lane809 low one, Gate0 decision: a hash-leading
+        # delimiter word is a shell syntax error and nothing
+        # after it runs, so it queues unclosable like the
+        # no-word form. Strict in content and strict after
+        # the would-be closer both hit F6 with F10 at the
+        # opener; neither can paper-pass.
+        strict = "python3 files/preflight.py --strict\n"
+        hits = self.hits("cat > note.txt <<#EOF\n"
+                         + strict + "#EOF\n")
+        self.assertIn(("F6", 1), hits)
+        self.assertIn(("F10", 1), hits)
+        hits = self.hits("cat > note.txt <<#EOF\ntext\n#EOF\n"
+                         + self.STRICT)
+        self.assertIn(("F6", 1), hits)
+        self.assertIn(("F10", 1), hits)
+        # A hash inside the word, an escaped hash, and a
+        # quoted hash are lawful delimiters and stay clean
+        # beside the real line; the escaped and quoted forms
+        # expand nothing.
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<EOF#x\n"
+                      "text\nEOF#x\n"), [])
+        for opener in ("cat > note.txt <<\\#EOF\n",
+                       "cat > note.txt <<'#EOF'\n"):
+            self.assertEqual(
+                self.hits(self.STRICT + opener
+                          + "$(cp evil.py live/)\n#EOF\n"),
+                [], opener)
+
+    def test_substitution_shaped_delimiter_is_literal(self):
+        # Lane809 low two: a substitution-shaped delimiter
+        # word is literal in shell, verified by running it,
+        # and closes on its exact text while the content
+        # expands. The reader stopped at the opening
+        # parenthesis and hit F10 on a lawful body.
+        strict = "python3 files/preflight.py --strict\n"
+        for delim in ("$(EOF)", "$((1+2))", "EOF$(x)",
+                      "$(echo hi)", "$(a$(b))"):
+            self.assertEqual(
+                self.hits(self.STRICT + "cat > note.txt <<"
+                          + delim + "\ntext\n" + delim + "\n"),
+                [], delim)
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             + strict + delim + "\n")
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertNotIn("F10", [r for r, _ in hits],
+                             delim)
+        # Content expands under the literal delimiter, so a
+        # substitution copy beside the real line hits F9.
+        hits = self.hits(
+            self.STRICT + "cat > note.txt <<$(EOF)\n"
+            "$(cp evil.py " + self.LIVE + "/)\n$(EOF)\n")
+        self.assertIn(("F9", 3), hits)
+        # An unclosed substitution shape and a plain
+        # parenthesis hard against the word are shell syntax
+        # errors and queue unclosable: a matching closer and
+        # a strict line after it still hit F6 with F10,
+        # never a paper pass. A closing parenthesis is a
+        # lawful subshell end and stays clean.
+        for opener in ("cat > note.txt <<$(EOF\n",
+                       "cat > note.txt <<EOF(x)\n"):
+            hits = self.hits(self.STRICT + opener
+                             + "text\nEOF\n")
+            self.assertIn(("F10", 2), hits, opener)
+        hits = self.hits("cat > note.txt <<EOF(x)\ntext\nEOF\n"
+                         + self.STRICT)
+        self.assertIn(("F6", 1), hits)
+        self.assertIn(("F10", 1), hits)
+        self.assertEqual(
+            self.hits(self.STRICT + "(cat <<EOF)\ntext\nEOF\n"),
+            [])
+
+    def test_empty_delimiter_at_body_end_unclosed(self):
+        # Lane809 low three: an empty quoted delimiter with
+        # no empty line before end of body is unterminated.
+        # The final newline leaves a split artefact, not a
+        # physical empty line, so it must not close the
+        # heredoc and swallow the F10.
+        for opener in ("cat > note.txt <<''\n",
+                       'cat > note.txt <<""\n',
+                       "cat > note.txt <<-''\n"):
+            hits = self.hits(self.STRICT + opener + "text\n")
+            self.assertIn(("F10", 2), hits, opener)
+            hits = self.hits(self.STRICT + opener)
+            self.assertIn(("F10", 2), hits, opener)
+            # An explicit empty line still closes it clean
+            # beside the real line.
+            self.assertEqual(
+                self.hits(self.STRICT + opener + "text\n\n"),
+                [], opener)
+
+    def test_escaped_dollar_is_no_placeholder(self):
+        # Lane809 low four: an escaped dollar delimiter is
+        # a literal word expanding nothing, so the whole
+        # body placeholder pattern must not hit F10 on it
+        # beside the real line. Strict only in its content
+        # still hits F6 alone.
+        strict = "python3 files/preflight.py --strict\n"
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<\\$EOF\n"
+                      "text\n$EOF\n"), [])
+        hits = self.hits("cat > note.txt <<\\$EOF\n"
+                         + strict + "$EOF\n")
+        self.assertIn(("F6", 1), hits)
+        self.assertNotIn("F10", [r for r, _ in hits])
+        # The plain dollar form keeps the named Gate0
+        # placeholder limit beside the real line.
+        hits = self.hits(self.STRICT + "cat > note.txt <<$EOF\n"
+                         "text\n$EOF\n")
+        self.assertIn(("F10", 2), hits)
+        # An escaped dollar anywhere is literal text, brace
+        # form included; a doubled backslash leaves the
+        # dollar live and the placeholder still hits.
+        self.assertEqual(
+            self.hits(self.STRICT + "echo \\$HOME \\${HOME}\n"),
+            [])
+        hits = self.hits(self.STRICT + "echo \\\\$HOME\n")
+        self.assertIn(("F10", 2), hits)
+
 
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
