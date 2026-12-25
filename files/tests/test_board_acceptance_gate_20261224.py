@@ -369,3 +369,63 @@ class FinalBoardGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TombstoneCrossCheckCallerTests(unittest.TestCase):
+    """Lane727 c6: assess_run_dir itself calls the receipts and
+    tombstone cross-check over the three standard journals, so
+    the check is production behaviour and not a helper alone."""
+
+    def test_acceptance_gate_calls_tombstone_cross_check(self):
+        import hashlib
+        import json
+        import tempfile
+
+        import delivery_receipts
+
+        code = "CANCELLED1"
+        generation = "2026-12-26-main-010000-abcdef12"
+        with tempfile.TemporaryDirectory() as td:
+            run = os.path.join(td, "2026-12-26")
+            os.makedirs(run)
+            doc = delivery_receipts.empty_doc()
+            doc["generation_id"] = generation
+            doc["cancelled_codes"] = [code]
+            with open(os.path.join(run, "delivery_receipts.json"),
+                      "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+            result = gate.assess_run_dir(
+                run, stage="pre_delivery",
+                expected_head="a" * 40)
+            tombstone_failures = [
+                failure for failure in result["failures"]
+                if "tombstone_cross_check" in failure]
+            self.assertTrue(tombstone_failures, result["failures"])
+            joined = " ".join(tombstone_failures)
+            for name in ("early_booking_journal.json",
+                         "feeling_lucky_journal.json",
+                         "booking_2026-12-26_journal.json"):
+                self.assertIn(name, joined)
+            self.assertNotIn(code, joined)
+            # A matching tombstone in any one of the three
+            # standard journals clears that check.
+            tombstone = {
+                "code_hash": hashlib.sha256(
+                    code.encode()).hexdigest(),
+                "category": "feeling_lucky",
+                "generation_id": generation,
+                "leg_set_hash": "b" * 64,
+                "cancelled_at_utc": "2026-12-26T01:00:00+00:00",
+                "reason": "cancelled; do not use"}
+            with open(os.path.join(
+                    run, "feeling_lucky_journal.json"),
+                    "w", encoding="utf-8") as fh:
+                json.dump({"slips": {},
+                           "cancelled_tombstones": [tombstone]},
+                          fh)
+            result = gate.assess_run_dir(
+                run, stage="pre_delivery",
+                expected_head="a" * 40)
+            self.assertEqual(
+                [failure for failure in result["failures"]
+                 if "tombstone_cross_check" in failure], [])
