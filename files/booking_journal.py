@@ -359,15 +359,31 @@ def validate_tombstones(doc):
     """Validate the tombstone list of one journal document.
 
     A journal written before tombstones existed has no list and
-    validates as empty. No tombstone is ever backfilled by
-    guessing fields. A repeated code hash, identical or not,
-    is corruption and aborts naming the hash prefix only."""
-    rows = doc.get("cancelled_tombstones")
-    if rows is None:
+    validates as empty. A present non-list, null included, is
+    the hand-deletion shape and aborts naming the field and
+    the shape class only, never the raw value (lane751 low).
+    No tombstone is ever backfilled by guessing fields. A
+    repeated code hash, identical or not, is corruption and
+    aborts naming the hash prefix only."""
+    if "cancelled_tombstones" not in doc:
         return []
+    rows = doc["cancelled_tombstones"]
     if not isinstance(rows, list):
+        if rows is None:
+            shape = "null"
+        elif isinstance(rows, bool):
+            shape = "boolean"
+        elif isinstance(rows, str):
+            shape = "string"
+        elif isinstance(rows, dict):
+            shape = "object"
+        elif isinstance(rows, (int, float)):
+            shape = "number"
+        else:
+            shape = "other"
         raise ValueError(
-            "journal cancelled_tombstones is not a list")
+            "journal cancelled_tombstones is not a list "
+            "(shape: %s)" % shape)
     seen = set()
     for row in rows:
         _validate_tombstone(row)
