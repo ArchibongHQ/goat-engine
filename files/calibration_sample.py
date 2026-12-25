@@ -163,19 +163,25 @@ def settlement_backlog(days, now=None, age_hours=BACKLOG_AGE_HOURS):
 
 
 def band_overconfidence(bands):
-    """Per-band overconfidence gap = claimed - actual hit rate.
+    """Per-band overconfidence gap = band midpoint - actual hit rate.
 
-    Positive means the board claimed more than it landed. Accepts the
-    scorer's by_confidence_band rows (claimed/hit_rate/gap)."""
+    Band midpoint is diagnostic only, never signed claimed probability.
+    Positive means the midpoint sat above what landed. Accepts the
+    scorer's by_confidence_band rows (band midpoint diagnostic, hit_rate, gap)."""
     out = []
     for row in bands or []:
-        claimed, hit = row.get("claimed"), row.get("hit_rate")
+        claimed, hit = row.get("band_midpoint_fraction", row.get("claimed")), row.get("hit_rate")
         gap = None
         if isinstance(claimed, (int, float)) and isinstance(hit, (int, float)):
             gap = claimed - hit
-        elif isinstance(row.get("gap"), (int, float)):
-            gap = -row["gap"]  # scorer gap is actual - claimed
-        out.append({"band": row.get("band"), "claimed": claimed,
+        elif isinstance(row.get("band_midpoint_gap", row.get("gap")),
+                        (int, float)):
+            gap = -row.get("band_midpoint_gap", row.get("gap"))
+        out.append({"band": row.get("band"),
+                    "band_midpoint_fraction": claimed,
+                    "band_midpoint_label":
+                        "band midpoint diagnostic only, not signed "
+                        "claimed probability",
                     "hit_rate": hit, "overconfidence_gap": gap,
                     "n_graded": row.get("n_graded")})
     return out

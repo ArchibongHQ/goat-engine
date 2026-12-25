@@ -905,15 +905,19 @@ def lessons(data, clv):
     if isinstance(bands, list) and bands:
         worst_band = None
         for band in bands:
-            gap = band.get("gap")
+            gap = band.get("band_midpoint_gap", band.get("gap"))
             if gap is None:
                 continue
-            if worst_band is None or gap < worst_band.get("gap"):
+            _worst_gap = None if worst_band is None else worst_band.get(
+                "band_midpoint_gap", worst_band.get("gap"))
+            if worst_band is None or gap < _worst_gap:
                 worst_band = band
-        if worst_band is not None and (worst_band.get("gap") or 0) <= -0.10:
+        _worst_gap = None if worst_band is None else worst_band.get(
+            "band_midpoint_gap", worst_band.get("gap"))
+        if worst_band is not None and (_worst_gap or 0) <= -0.10:
             lines.append(
                 f"The {esc(str(worst_band.get('band')))} confidence band was the most "
-                f"over-confident: it claimed {fmt_pct(worst_band.get('claimed'))} but "
+                f"over-confident: its band midpoint diagnostic was {fmt_pct(worst_band.get('band_midpoint_fraction', worst_band.get('claimed')))} but "
                 f"only hit {fmt_pct(worst_band.get('hit_rate'))}."
             )
     leagues = scores.get("by_league")
@@ -1575,15 +1579,16 @@ def section_s7(data):
         html_out.append(unavailable("the confidence-band table"))
         return "\n".join(html_out) + "\n"
     html_out.append(
-        "<p>Claimed is what the board said it expected to win. Actual is what "
-        "really happened. Gap is actual minus claimed; overconfidence gap is "
-        "claimed minus actual (positive = claimed more than landed). Legs are "
+        "<p>Band midpoint is a diagnostic only, never the signed claimed "
+        "probability. Actual is what really happened. Gap is actual minus "
+        "band midpoint; overconfidence gap is band midpoint minus actual "
+        "(positive = midpoint above what landed). Legs are "
         "the legs picked in each band; Pending are still waiting on a result.</p>")
     html_out.append(
-        "<table><tr><th>Confidence band</th><th>Legs</th><th>Pending</th><th>Claimed</th>"
+        "<table><tr><th>Confidence band</th><th>Legs</th><th>Pending</th><th>Band midpoint diagnostic</th>"
         "<th>Actual hit rate</th><th>Gap</th><th>Overconfidence gap</th></tr>")
     for row in bands:
-        gap = row.get("gap")
+        gap = row.get("band_midpoint_gap", row.get("gap"))
         gap_cls = "neg" if (gap or 0) < 0 else ("pos" if (gap or 0) > 0 else "")
         gap_text = "—" if gap is None else f"{'+' if gap > 0 else '−' if gap < 0 else ''}{abs(gap) * 100:.1f} pts"
         pending = pending_legs(row)
@@ -1591,7 +1596,7 @@ def section_s7(data):
             f"<tr><td>{esc(str(row.get('band')))}</td>"
             f"<td class=\"num\">{num_cell(row.get('n'))}</td>"
             f"<td class=\"num\">{num_cell(pending)}</td>"
-            f"<td class=\"num\">{fmt_pct(row.get('claimed'))}</td>"
+            f"<td class=\"num\">{fmt_pct(row.get('band_midpoint_fraction', row.get('claimed')))}</td>"
             f"<td class=\"num\">{fmt_pct(row.get('hit_rate'))}</td>"
             f"<td class=\"num {gap_cls}\">{gap_text}</td>"
             f"<td class=\"num {gap_cls}\">{'—' if gap is None else f'{-gap * 100:+.1f} pts'}</td></tr>")
