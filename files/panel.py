@@ -309,8 +309,16 @@ def calibration_block_for_picks(picks):
             block["brier_market_present_subset_mean"] = subset.get(
                 "brier_market")
             block["present_subset_n"] = len(present_rows)
+            # The diagnostic label names the claimed state that
+            # nulled the headline. An empty denominator is not a
+            # partial subset, and a stopped state is not partial.
             block["present_subset_label"] = (
-                "partial subset diagnostic only, not headline")
+                "empty denominator, no subset mean"
+                if claimed["brier_status"] == "not_applicable"
+                else "stopped claimed state, subset diagnostic "
+                     "only, not headline"
+                if claimed["brier_status"] == "stopped"
+                else "partial subset diagnostic only, not headline")
     block["n"] = claimed["denominator"]
     block["card_corroboration"] = card_corroboration
     block["claimed"] = claimed
