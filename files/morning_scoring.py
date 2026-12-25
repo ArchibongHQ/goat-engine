@@ -60,6 +60,7 @@ import os
 import statistics
 import subprocess
 import sys
+import unicodedata
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -293,6 +294,45 @@ def _canonical_status(value):
     return "partial"
 
 
+_DIAGNOSTIC_LABEL_PREFIXES = (
+    "market odds incomplete",
+    "present subset diagnostic",
+    "partial subset diagnostic",
+    "stopped claimed state",
+    "stopped duplicate identity",
+    "empty denominator",
+)
+
+
+def _canonical_label(value):
+    """One subset label in canonical word form.
+
+    Format characters carry no words, so they drop out.
+    Every run of whitespace or punctuation, non-breaking
+    space and hyphen included, reads as one separator.
+    The result compares by words, never by spelling.
+    """
+    words = []
+    current = []
+    for char in value.casefold():
+        if unicodedata.category(char) == "Cf" \
+                or char == "\u034f":
+            continue
+        if char.isalnum():
+            current.append(char)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    return " ".join(words)
+
+
+def _label_has_prefix(canonical, prefix):
+    return canonical == prefix \
+        or canonical.startswith(prefix + " ")
+
+
 def _stronger_status(*values):
     """The stronger truth among canonical status words."""
     present = [v for v in values if v is not None]
@@ -421,10 +461,30 @@ def brier_block(calibration):
             subset_n = 0
             subset_label = "complete denominator, no subset mean"
         elif not isinstance(subset_label, str) \
-                or subset_label.strip().lower().startswith(
+                or _label_has_prefix(
+                    _canonical_label(subset_label),
                     "complete denominator"):
             if market_status == "partial":
                 subset_n = calibration.get("market_valid")
+                subset_label = ("market odds incomplete, subset "
+                                "diagnostic only, not headline")
+            else:
+                if subset_n is None:
+                    subset_n = claimed.get("present")
+                subset_label = ("present subset diagnostic only, "
+                                "not headline")
+        elif not any(_label_has_prefix(
+                _canonical_label(subset_label), prefix)
+                for prefix in _DIAGNOSTIC_LABEL_PREFIXES):
+            # A non-complete status carries a closed set of
+            # diagnostic labels. Any other stated label, in
+            # whatever spelling, reads against the resolved
+            # status, so it takes the diagnostic label here.
+            # A stated subset count stands; only an absent or
+            # zero count takes the market valid count.
+            if market_status == "partial":
+                if not subset_n:
+                    subset_n = calibration.get("market_valid")
                 subset_label = ("market odds incomplete, subset "
                                 "diagnostic only, not headline")
             else:
