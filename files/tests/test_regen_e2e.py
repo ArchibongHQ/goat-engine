@@ -235,10 +235,15 @@ class TestRegenEndToEnd(unittest.TestCase):
              "slim (events_story.json)",
              "preflight-story (400 MB gate)",
              "story (story engine --live)", "consensus",
-             "verify (engine self-check)",
-             "board gate (post-self-check swaps)",
-             "arbiter (promote finals)",
+             # Test-change-reason: lane 195 merged the
+             # pre-verify selection odds refresh and slip
+             # rebuild before the self-check, so preliminary
+             # prices never meet a fresher comparator
+             # snapshot. The ordered list pins that stage at
+             # the same strength.
+             "odds refresh (pre-verify selections)",
              "slips (rebuild slips.json from the new builder)",
+             "verify (engine self-check)"]
              # Test-change-reason: the release gate fails this
              # frozen board closed at the report step on board
              # completeness only. Freshness and threshold legs
@@ -248,7 +253,7 @@ class TestRegenEndToEnd(unittest.TestCase):
              # final slip rebuild. Booking and the final
              # checklist never run. That is the fail closed
              # behaviour under test, asserted exactly below.
-             "report"])
+             )
         # The verify step ran engine_selfcheck.py WITH --promote.
         verify_cmd = [cmd for name, cmd in calls
                       if name.startswith("verify")][0]

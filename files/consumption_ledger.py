@@ -70,6 +70,11 @@ PRICING_FILES = {
     # the bar does not promote the field.
     "google_ai_mode.py", "aimode_gapfill.py",
     "aimode_consumption_census.py",
+    # Regeneration joins validated backfill, referee included,
+    # into the events analysis reads. That is a decision read
+    # covered by the slice5-referee bar; registering the bar
+    # does not promote the field.
+    "regenerate_board.py",
 }
 # Files whose reads only acquire, enrich, display or record.
 DISPLAY_FILES = {

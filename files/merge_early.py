@@ -639,8 +639,13 @@ def slip_doc(name, display_name, legs, hit_rate_note=None,
                 "NONSENIOR": "nonsenior"}.get(name, name)
     for lg in legs:
         _stamp_clean_floor(lg)
+    # The below floor label binds to the reader name the slip
+    # face prints. A caller passing the category key as the
+    # display name would bind the label to the key and fail
+    # the parity audit, so the slip name binds instead.
+    label_name = name if display_name == category else display_name
     label = _parity_or_die().lottery_label(
-        category, legs, display_name=display_name)
+        category, legs, display_name=label_name)
     # 23 Dec 2026 withheld recurrence: an honest empty early slip
     # carried only a hit-rate note, so the checklist failed it as
     # empty with no named reason. Stamp the qualified pool count
