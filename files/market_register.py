@@ -45,6 +45,23 @@ __all__ = ["classify_market", "register_summary", "STAGES",
            "canonical_market_identity", "effective_market_name"]
 
 
+def _name_tokens(value):
+    return _re.findall(r"[a-z]+", str(value or "").lower())
+
+
+def _has_srl_marker(tokens):
+    """SRL as a token, or dotted S.R.L. as consecutive letters.
+
+    Separator variants judge the same (lane 393): "SRL League",
+    "Alpha (Srl)" and "Alpha S.R.L." are the simulated marker,
+    while a name merely containing the letters, such as
+    Srlovci, is not."""
+    if "srl" in tokens or "simulated" in tokens:
+        return True
+    return any(tokens[i:i + 3] == ["s", "r", "l"]
+               for i in range(len(tokens) - 2))
+
+
 def is_simulated_fixture(row):
     """True for Simulated Reality League fixtures (Peter: banned).
 
@@ -52,25 +69,21 @@ def is_simulated_fixture(row):
     analysed, arbitrated, slipped or booked. One shared classifier
     so every stage drops the same shapes by the named reason
     ``srl_simulated``: league, competition or country naming the
-    simulated league, an SRL league suffix, or a team name ending
-    in Srl."""
+    simulated league in any separator spelling, or a team name
+    carrying the SRL marker as a token or dotted letters."""
     if not isinstance(row, dict):
         return False
     for key in ("league", "competition", "country", "country_name",
                 "category_name"):
-        text = str(row.get(key) or "").strip().lower()
-        if "simulated" in text or text == "srl" \
-                or text.endswith(" srl") or " srl " in text:
+        if _has_srl_marker(_name_tokens(row.get(key))):
             return True
     cat = row.get("category")
-    if isinstance(cat, dict):
-        text = str(cat.get("name") or "").strip().lower()
-        if "simulated" in text or text.endswith(" srl"):
-            return True
+    if isinstance(cat, dict) \
+            and _has_srl_marker(_name_tokens(cat.get("name"))):
+        return True
     for key in ("home", "away", "home_team", "away_team",
                 "participant1Name", "participant2Name"):
-        text = str(row.get(key) or "").strip().lower()
-        if text.endswith(" srl") or "simulated" in text:
+        if _has_srl_marker(_name_tokens(row.get(key))):
             return True
     return False
 
@@ -158,13 +171,17 @@ def is_gg_no(market, outcome, family=None):
     m = (market or "").strip().lower()
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
-    if fam in ("btts", "gg_ng", "both_teams_to_score") and o in ("no", "n"):
+    oc = _re.sub(r"[^a-z0-9]", "", o)
+    if fam in ("btts", "gg_ng", "both_teams_to_score") \
+            and oc in ("no", "n", "ng"):
         return True
     if not any(marker in m for marker in _GG_MARKERS):
         return False
-    oc = o.replace(" ", "")
-    return (oc in ("no", "n", "ggno", "bttsno") or oc.startswith("no(")
-            or oc.endswith(("&no", "&ggno", "&bttsno")))
+    # Separator spellings judge as the code: "N/G" is NG.
+    return (oc in ("no", "n", "ng", "ggno", "bttsno")
+            or oc.startswith("no(")
+            or ("&" in o
+                and oc.endswith(("no", "ggno", "bttsno"))))
 
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
@@ -214,6 +231,19 @@ def is_under_direction(market, outcome, family=None):
     if re.search(r"\bunder\b", o) and not o.startswith("over"):
         return True
     if re.search(r"\bng\b", o):
+        return True
+    # An Under proposition affirmed by Yes is Under direction
+    # however the market is named, for example market
+    # "Under 2.5 Goals" outcome Yes (lane 393). The No
+    # complement is the Over side and stays lawful, as does
+    # the Over side of a market naming both Over and Under.
+    # Both Halves Under is judged by its own arms below:
+    # Yes banned, No allowed.
+    market_tokens = set(re.findall(r"[a-z]+", m))
+    outcome_tokens = set(re.findall(r"[a-z]+", o))
+    if "under" in market_tokens and "over" not in market_tokens \
+            and "both halves under" not in m \
+            and "yes" in outcome_tokens:
         return True
     # Exact zero goals is the Under side in exact clothing:
     # Exact Goals "0", Multigoals "No goal" and Which Team

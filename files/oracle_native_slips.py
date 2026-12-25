@@ -135,6 +135,10 @@ def banned_direction(market, outcome, specifier=""):
     text = " ".join(x for x in (market_n, outcome_n, spec_n) if x)
     outcome_tokens = outcome_n.split()
     outcome_set = set(outcome_tokens)
+    # Separator spellings of a two-letter code judge as the
+    # code: "N/G" and "N G" are NG, "G/G" is GG (lane 393).
+    if outcome_tokens and all(len(t) == 1 for t in outcome_tokens):
+        outcome_set.add("".join(outcome_tokens))
     if "both halves under" in market_n:
         line_15 = "1.5" in text.split() or (
             "x 5" in market_n and "1.5" in spec_n.split())
@@ -144,6 +148,14 @@ def banned_direction(market, outcome, specifier=""):
     if "under" in outcome_set or "under" in spec_n.split():
         return True
     market_tokens = set(market_n.split())
+    # An Under proposition affirmed by Yes is Under direction
+    # however the market is named, for example market
+    # "Under 2.5 Goals" outcome Yes. The No complement is
+    # the Over side and stays lawful, as does the Over side
+    # of a market naming both Over and Under.
+    if "under" in market_tokens and "over" not in market_tokens \
+            and "yes" in outcome_set:
+        return True
     btts_market = (
         {"both", "teams", "score"} <= market_tokens
         or "btts" in market_tokens
@@ -331,8 +343,14 @@ def _entry(kind, legs, reason, booked=True, population=None):
     }
 
 
-def _pool_exclusions(senior, cfg, band):
-    """Named senior finals the imported guards keep out."""
+def _pool_exclusion_records(senior, cfg, band):
+    """Senior finals the imported guards keep out, by identity.
+
+    Each record carries eventId plus booking key beside the
+    printed line, so attribution in the held artefact follows
+    the final identity and never the fixture label alone:
+    two events can share one label with different reasons
+    (lane 393)."""
     out = []
     need = cfg.get("min_played")
     need = DEFAULT_STATS["min_played"] if need is None else int(need)
@@ -350,17 +368,93 @@ def _pool_exclusions(senior, cfg, band):
                 "played_min %s below imported min_played %d"
                 % ("unknown" if played is None else played, need))
         if reasons:
-            out.append("%s: %s" % (
-                c.get("fixture") or c.get("eventId"),
-                "; ".join(reasons)))
+            fixture = c.get("fixture") or c.get("eventId")
+            out.append({
+                "eventId": c.get("eventId"),
+                "key": c.get("key"),
+                "fixture": fixture,
+                "reason": "; ".join(reasons),
+                "line": "%s: %s" % (fixture, "; ".join(reasons)),
+            })
     return out
 
 
+def _pool_exclusions(senior, cfg, band):
+    """Printed pool exclusion lines, identity records beside."""
+    return [r["line"]
+            for r in _pool_exclusion_records(senior, cfg, band)]
+
+
+_PLACEHOLDER_TOKENS = frozenset({
+    "no", "not", "none", "tbd", "tba", "pending", "unknown",
+    "missing", "todo", "placeholder", "x", "xx", "false",
+    "na", "n/a", "unproven", "absent", "awaiting"})
+
+_POINTER_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.\-]*"
+    r"(?:[:/#][A-Za-z0-9][A-Za-z0-9_.\-/]*)+$")
+
+
+def _pointer_ok(text):
+    """Structured evidence pointer, never a bare claim word.
+
+    A pointer names where the evidence sits, with a separator
+    and an identifier, for example
+    "journal:2026-12-25/STATS_GOALS" or
+    "runs/2026-12-25/journal.json#STATS_GOALS". Negation and
+    placeholder segments refuse wherever they sit, so
+    "journal:TBD" and "reload:none" are not proof. A forged
+    well-shaped pointer remains a shape limit: the coordinator
+    verifies the pointed evidence exists before any booking
+    claim, and the merge record must say so."""
+    if not isinstance(text, str) or not _POINTER_RE.match(
+            text.strip()):
+        return False
+    segments = re.split(r"[:/#\-_.\s]+", text.strip().lower())
+    return not any(seg in _PLACEHOLDER_TOKENS for seg in segments)
+
+
 def _proof_ok(value):
-    """Journal or reload proof: True, or a named evidence pointer."""
+    """Journal or reload proof (decision A4, lane 393).
+
+    True, a structured evidence pointer string, or a pointer
+    record carrying a structured path, pointer or ref, or a
+    sha256 hex digest. Any other nonempty string, including
+    "no", "not done", "TBD", "none", "done" and "yes", is a
+    claim, not proof, and refuses."""
     if value is True:
         return True
-    return isinstance(value, str) and bool(value.strip())
+    if isinstance(value, str):
+        return _pointer_ok(value)
+    if isinstance(value, dict):
+        digest = value.get("sha256")
+        if isinstance(digest, str) and re.fullmatch(
+                r"[0-9a-fA-F]{64}", digest.strip()):
+            return True
+        return any(_pointer_ok(value.get(key))
+                   for key in ("path", "pointer", "ref"))
+    return False
+
+
+def _source_ok(source):
+    """Ruling source: a named record, never a placeholder.
+
+    "recorded ruling" passes. A single placeholder token such
+    as "x" or "TBD", or any negation or placeholder token in
+    the source, refuses: a story books only on a sourced
+    ruling, and the source must be answerable."""
+    if not isinstance(source, str) or not source.strip():
+        return False
+    tokens = re.split(r"[^a-z0-9/]+", source.strip().lower())
+    tokens = [t for t in tokens if t]
+    if tokens[:2] == ["explicit", "live"]:
+        # The live_stories compatibility input stamps this
+        # source itself; it is not a recorded ruling and
+        # never books, proof pointers beside it included.
+        return False
+    if not tokens or any(t in _PLACEHOLDER_TOKENS for t in tokens):
+        return False
+    return len(source.strip()) >= 4
 
 
 def _proven_stories(ruling, live):
@@ -368,8 +462,7 @@ def _proven_stories(ruling, live):
     plus reload proof recorded per family (decision A4). A live
     list alone, an explicit live_stories input, or a ruling with
     no source books nothing (lane 361)."""
-    source = ruling.get("source")
-    if not (isinstance(source, str) and source.strip()):
+    if not _source_ok(ruling.get("source")):
         return set()
     proof = ruling.get("family_proof")
     if not isinstance(proof, dict):
@@ -455,13 +548,16 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     else:
         nonsenior_all = list(nonsenior_chosen)
     nonsenior = [c for c in nonsenior_all if not c.get("thin")]
-    exclusions = _pool_exclusions(senior_all, cfg, band)
+    exclusion_records = _pool_exclusion_records(
+        senior_all, cfg, band)
+    exclusions = [r["line"] for r in exclusion_records]
     entries = []
 
     best, reason = _stats.build_best(
         senior, populate, cfg=cfg, band=band)
     best_entry = _entry("STATS_BEST", best, reason, booked=False)
     best_entry["pool_exclusions"] = exclusions
+    best_entry["pool_exclusion_identities"] = exclusion_records
     entries.append(best_entry)
     for kind, n in (("STATS_BEST_TOP5", 5), ("STATS_BEST_TOP10", 10)):
         rung = best[:n]
@@ -661,19 +757,33 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
     benchmark_only_ids = (benchmark_ids & set(identities)) - covered_ids
     best = next((e for e in entries
                  if e["category"] == "STATS_BEST"), {})
+    # Pool exclusion attribution follows event plus booking
+    # key identity from the records, never the fixture label:
+    # same-label events keep their own count and reason
+    # (lane 393). The label parse remains only as a fallback
+    # for an entry built without identity records.
+    pool_by_identity = {}
+    for record in best.get("pool_exclusion_identities") or []:
+        if isinstance(record, dict) and record.get("eventId"):
+            pool_by_identity[(str(record["eventId"]),
+                              record.get("key"))] = record["line"]
     pool_named = {}
-    for line in best.get("pool_exclusions") or []:
-        pool_named[line.split(":", 1)[0]] = line
+    if not pool_by_identity:
+        for line in best.get("pool_exclusions") or []:
+            pool_named[line.split(":", 1)[0]] = line
     pool_excluded_ids = {
         identity for identity, c in identities.items()
-        if (c.get("fixture") or c["eventId"]) in pool_named}
+        if identity in pool_by_identity
+        or (c.get("fixture") or c["eventId"]) in pool_named}
     uncovered = []
     for identity, c in identities.items():
         if identity in covered_ids:
             continue
         fixture = c.get("fixture") or c["eventId"]
         parts = []
-        if fixture in pool_named:
+        if identity in pool_by_identity:
+            parts.append(pool_by_identity[identity])
+        elif fixture in pool_named:
             parts.append(pool_named[fixture])
         if identity in benchmark_only_ids:
             parts.append(
