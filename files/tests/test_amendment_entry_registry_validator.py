@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import amendment_entry_registry_validator as validator
+import amendment_reliance as reliance
 
 FAMILIES = [
     ("P", 10), ("A", 22), ("S", 14), ("F", 20), ("B", 28), ("X", 16),
@@ -103,7 +104,11 @@ def build_a0():
             "source_packets": copy.deepcopy(EXPECTED_SOURCES),
             "counts": counts,
         },
-        "constants": copy.deepcopy(validator.EXPECTED_CONSTANTS),
+        # Shared single source, lane712: the fixture reads the
+        # reliance constants, whose hash is pinned independently
+        # in test_amendment_reliance, never the validator copy.
+        "constants": copy.deepcopy(
+            reliance.ENTRY_REGISTRY_CONSTANTS),
         "entries": entries,
     }
 

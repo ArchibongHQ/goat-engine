@@ -22,12 +22,24 @@ never a silent pass.
 The pure core opens no file and reads no clock, environment, network,
 or subprocess. Only the wrapper reads the named bundle paths and
 writes the one output path named.
+
+Shared reliance definitions live in files/amendment_reliance.py,
+lane712. Naming decision: this entry registry validator judges the
+186 row entry fixture registry only. The name
+amendment_registry_validator.py is reserved for the separate 104
+row lane 612 registry validator and must not be created as an
+alias or copy of this tool. The expected constants below are the
+shared object from amendment_reliance, bound by
+entry_registry_constants_sha256, so a fixture cannot silently
+follow a constants change in this file alone.
 """
 
 import hashlib
 import json
 import sys
 from pathlib import Path
+
+import amendment_reliance as reliance
 
 SCHEMA_VERSION = "amendment-entry-fixture-registry-1"
 CANONICAL_FORM = "canonical-json-1"
@@ -56,56 +68,7 @@ EXPECTED_SOURCES = [
                "af787f7ac"},
 ]
 
-EXPECTED_CONSTANTS = {
-    "baseline_id": "B0",
-    "alias_map": {},
-    "layer_exit_map": {
-        "REFUSAL": {"exit_code": 2, "derived_kind": None},
-        "STOPPED": {"exit_code": 1, "derived_kind": "stopped"},
-        "VOID": {"exit_code": 1, "derived_kind": "void"},
-        "CONTROL": {"exit_code": "0_or_1",
-                    "derived_kind": "complete_or_stopped"},
-    },
-    "repair_codes": {
-        "RA": "Fix the named field before signing and re-sign the "
-              "whole record.",
-        "RB": "Restore the exact lane 630 value, scope, wording, or "
-              "boundary.",
-        "RC": "Stop for a named amendment or a superseding entry "
-              "record before further code.",
-        "RD": "Stop for security review of the path or output "
-              "boundary and never widen the boundary to pass.",
-        "RE": "File a superseding entry record whole; code must not "
-              "start or continue on the void record.",
-        "RF": "Recompute from the named bytes, commit, listing, or "
-              "readback; a copied summary value never repairs.",
-        "RG": "Requires Peter recorded words naming the downside and "
-              "expiry where lane 630 requires them.",
-        "RH": "Stop and reclassify the slot before freeze or further "
-              "code, with count, digest, sync, and rollback named.",
-        "NONE": "Lawful control with no repair.",
-    },
-    "construction_rules": [
-        "one_delta_per_row",
-        "refusal_no_entry_verdict",
-        "stopped_resign_and_print_derived",
-        "void_sign_then_move_signed_fact",
-        "v16_only_signed_bytes_edited",
-        "printed_line_never_derives_entry",
-        "signed_bytes_never_edited_as_repair",
-    ],
-    "identifier_rule": "Identifiers are never reused or renamed after "
-                       "this registry is fixed. A new fault shape "
-                       "takes the next free identifier in its family "
-                       "under a new registry revision and hash, with "
-                       "a recount and every execution rerun.",
-    "acceptance_rule": "Identifier-for-identifier judgement across "
-                       "exact delta, layer, exit, derived kind, named "
-                       "field, exact stopped or void line where one "
-                       "derives, printed line comparison, and repair "
-                       "code. A right verdict with the wrong field, "
-                       "kind, line, or repair has not caught the row.",
-}
+EXPECTED_CONSTANTS = reliance.ENTRY_REGISTRY_CONSTANTS
 
 FAMILY_TOTALS = [("P", 10), ("A", 22), ("S", 14), ("F", 20), ("B", 28),
                  ("X", 16), ("M", 14), ("O", 14), ("G", 18), ("V", 18),

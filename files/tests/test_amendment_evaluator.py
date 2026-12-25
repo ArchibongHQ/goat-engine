@@ -291,7 +291,11 @@ def build_bundle():
         "evaluator_file_path": "files/amendment_evaluator.py",
         "evaluator_file_sha256": sha(evaluator_bytes()),
         "evaluator_schema_version": "amendment-record-1",
-        "ss_case_registry_sha256": evaluator.ss_case_registry_sha256(),
+        # Independent pin, lane712: transcribed, never read back
+        # from the tool, so a registry change fails here first.
+        "ss_case_registry_sha256":
+            "e23724c659327de0d1e1c33e0516fc4ac1b32b1dcdb77e1d0a8c16b9e"
+            "698413a",
     }
     permission = {
         "state": "empty", "exact_words": None, "recorded_at": None,
@@ -677,6 +681,19 @@ class StopShapeTests(unittest.TestCase):
             "native"] = "lawful"
         result = judged(bundle)
         self.assertIn("banned_control_passing", codes(result))
+
+    def test_control_id_unclassified_never_guessed(self):
+        # Lane712 exact prefixes: a loose prefix is not lawful, and
+        # an unknown shape is named, never silently ignored.
+        for control_id in ("C-LAWFUL-1", "C-XYZ-1"):
+            bundle = build_bundle()
+            bundle["evidence"]["control_results"][control_id] = {
+                "register": "banned", "native": "banned"}
+            result = judged(bundle)
+            self.assertIn("control_id_unclassified", codes(result),
+                          control_id)
+            self.assertNotIn("lawful_control_banned", codes(result),
+                             control_id)
 
     def test_ss12_signed_record_edited_in_place(self):
         bundle = build_bundle()

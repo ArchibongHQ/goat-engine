@@ -19,6 +19,15 @@ path named. Bytes cannot prove a held count was never seen outside
 the bundle, that Peter spoke permission words, or that a readback
 artefact tells the truth about the outside world. Those limits print
 in every result.
+
+Shared reliance definitions live in files/amendment_reliance.py,
+lane712: the naming decision across the three amendment tools, the
+probe denominator convention probe-denominator-lines-1, the exact
+C-LAW-<digits> and C-BAN-<digits> control prefixes with every other
+identifier shape named unclassified, and the SS case registry this
+evaluator binds by hash. This file judges amendment-record-1 only;
+the entry registry validator and the reserved registry validator
+name are different judgements, never aliases of this tool.
 """
 
 import hashlib
@@ -28,24 +37,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import amendment_reliance as reliance
+
 SCHEMA_VERSION = "amendment-record-1"
 EVALUATOR_FILE_PATH = "files/amendment_evaluator.py"
 NORMALISATION_RULE = "gg_outcome_tokens_1"
 
-SS_CASE_REGISTRY = [
-    {"shape_id": "SS01", "name": "summary quote in place of whole quote"},
-    {"shape_id": "SS02", "name": "blank header field or silent block"},
-    {"shape_id": "SS03", "name": "candidate dead dirty or mismatched head"},
-    {"shape_id": "SS04", "name": "missing row part"},
-    {"shape_id": "SS05", "name": "probe or expectation after freeze"},
-    {"shape_id": "SS06", "name": "held count informs the amendment"},
-    {"shape_id": "SS07", "name": "permission inside a row"},
-    {"shape_id": "SS08", "name": "bare half cell guessed"},
-    {"shape_id": "SS09", "name": "equal or reversed timestamps"},
-    {"shape_id": "SS10", "name": "hash or supersede chain mismatch"},
-    {"shape_id": "SS11", "name": "lawful control banned"},
-    {"shape_id": "SS12", "name": "signed record edited in place"},
-]
+SS_CASE_REGISTRY = reliance.SS_CASE_REGISTRY
+PROBE_DENOMINATOR_CONVENTION = (
+    reliance.PROBE_DENOMINATOR_CONVENTION)
 
 ADOPTED_SHAPE_TEXTS = [
     "GG No/Yes", "GG No or GG Yes", "BTTS No or Yes", "GG No or Yes",
@@ -119,7 +119,7 @@ def record_sha256(record):
 
 
 def ss_case_registry_sha256():
-    return sha256_hex(canonical_json_bytes(SS_CASE_REGISTRY))
+    return reliance.ss_case_registry_sha256()
 
 
 def strict_load_json_bytes(data, label):
@@ -1625,18 +1625,8 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
                 base + ".probe_reference.output_sha256",
                 "row %s probe output hash does not recompute"
                 % row_id, "blocked", row_id=row_id)
-        lines = [line for line in
-                 bundle_probe["output"].decode("utf-8").splitlines()
-                 if line.strip()]
-        recount = {
-            "shape_executions": sum("shape=" in l for l in lines),
-            "cell_executions": sum("cell=" in l for l in lines),
-            "judge_executions": sum("judge=" in l for l in lines),
-            "total_executions": len(lines),
-            "unjudged_count": sum("result=unjudged" in l
-                                  for l in lines),
-            "not_run_count": sum("result=not_run" in l for l in lines),
-        }
+        recount = reliance.recount_probe_denominator(
+            bundle_probe["output"])
         claimed = probe["denominator"]
         wrong = [field for field in recount
                  if claimed[field] != recount[field]]
@@ -1644,8 +1634,9 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
             add("probe_denominator_unsupported", None, "probe",
                 base + ".probe_reference.denominator",
                 "row %s denominator fields %s are not supported by "
-                "the output bytes; claimed beside recomputed %s "
-                "against %s" % (row_id, ", ".join(wrong), claimed,
+                "the output bytes under %s; claimed beside recomputed %s "
+                "against %s" % (row_id, ", ".join(wrong),
+                                PROBE_DENOMINATOR_CONVENTION, claimed,
                                 recount), "stopped", row_id=row_id)
     if probe["head_commit"] != header["slot_head_commit"]:
         add("probe_head_mismatch", "SS03", "probe",
@@ -1678,7 +1669,17 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
 def _check_controls_actual(add, evidence, executed):
     results = evidence.get("control_results") or {}
     for control_id, result in sorted(results.items()):
-        if control_id.startswith("C-LAW"):
+        kind = reliance.classify_control_id(control_id)
+        if kind is None:
+            add("control_id_unclassified", "SS11", "controls",
+                "control_results",
+                "control identifier %s matches neither exact "
+                "C-LAW-<digits> nor C-BAN-<digits>; it is named "
+                "unclassified and never guessed lawful or banned "
+                "from a loose prefix" % control_id,
+                "void" if executed else "stopped")
+            continue
+        if kind == "lawful":
             for judge in ("register", "native"):
                 if result.get(judge) == "banned":
                     add("lawful_control_banned", "SS11", "controls",
@@ -1689,7 +1690,7 @@ def _check_controls_actual(add, evidence, executed):
                         "balanced against true exclusions"
                         % (control_id, judge),
                         "void" if executed else "stopped")
-        if control_id.startswith("C-BAN"):
+        if kind == "banned":
             for judge in ("register", "native"):
                 if result.get(judge) == "lawful":
                     add("banned_control_passing", "SS11", "controls",

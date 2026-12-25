@@ -1,0 +1,179 @@
+"""Shared amendment reliance definitions, coordinator proof tools.
+
+Single source for the definitions lanes 665, 670, and 676 left as
+named limits before a real amendment record or registry bundle is
+judged. Both coordinator tools and their tests import from here, so
+a definition cannot drift between a tool and its fixture.
+
+Naming decision, lane712, recorded here and in both tool
+docstrings. files/amendment_entry_registry_validator.py judges the
+186 row amendment entry fixture registry (lane 644 construction,
+external binding amendment_entry_registry_sha256).
+files/amendment_registry_validator.py is reserved for the separate
+104 row lane 612 registry validator under
+amendment_registry_sha256. That file does not exist yet and must
+not be created as an alias or copy of the entry validator: a second
+import path for one tool would split hash binding and review
+evidence across two names. No rename is made, because both current
+names are already bound in merged packets, plans, and live copies,
+and no safe alias was proven. files/amendment_evaluator.py judges
+one amendment-record-1 record against its bundle. The three names
+are three different judgements and are never interchangeable.
+
+Probe denominator convention probe-denominator-lines-1, the one
+definition for validator, evaluator, tests, and packets. A probe
+output is UTF-8 lines. Blank lines never count. total_executions
+is the count of non-blank lines. shape_executions,
+cell_executions, and judge_executions count non-blank lines
+carrying a whitespace-delimited token shape=<value>, cell=<value>,
+or judge=<value> with a non-empty value; a marker buried inside a
+longer word, such as xshape=, never counts. unjudged_count and
+not_run_count count lines carrying the exact token
+result=unjudged or result=not_run. A real probe output in any
+other line shape does not pass by approximation: the denominator
+finding names the mismatch against this convention.
+
+Control identifier prefixes, exact. A lawful control identifier
+matches C-LAW-<digits> and a banned control identifier matches
+C-BAN-<digits>, whole string, nothing before or after. Any other
+identifier shape is unclassified and the evaluator names it as a
+finding; it is never guessed lawful or banned from a loose prefix
+and never silently ignored.
+
+This module is outside the gate manifest. No pipeline, booker,
+watcher, census, release gate, or delivery path imports it. It
+opens no file and reads no clock, environment, network, or
+subprocess.
+"""
+
+import hashlib
+import json
+import re
+
+ENTRY_REGISTRY_VALIDATOR_FILE = (
+    "files/amendment_entry_registry_validator.py")
+RESERVED_REGISTRY_VALIDATOR_FILE = (
+    "files/amendment_registry_validator.py")
+EVALUATOR_FILE = "files/amendment_evaluator.py"
+
+PROBE_DENOMINATOR_CONVENTION = "probe-denominator-lines-1"
+
+_CONTROL_ID_RE = re.compile(r"^C-(LAW|BAN)-[0-9]+$")
+_MARKER_RES = {
+    field: re.compile(r"(?:^|\s)%s=([^\s]+)" % marker)
+    for field, marker in (("shape_executions", "shape"),
+                          ("cell_executions", "cell"),
+                          ("judge_executions", "judge"))
+}
+_RESULT_RES = {
+    "unjudged_count": re.compile(r"(?:^|\s)result=unjudged(?:\s|$)"),
+    "not_run_count": re.compile(r"(?:^|\s)result=not_run(?:\s|$)"),
+}
+
+
+def classify_control_id(control_id):
+    """Lawful, banned, or None for unclassified, exact prefixes."""
+    if not isinstance(control_id, str):
+        return None
+    match = _CONTROL_ID_RE.match(control_id)
+    if match is None:
+        return None
+    return "lawful" if match.group(1) == "LAW" else "banned"
+
+
+def recount_probe_denominator(output_bytes):
+    """Recount one probe output under probe-denominator-lines-1."""
+    lines = [line for line in
+             output_bytes.decode("utf-8").splitlines() if line.strip()]
+    recount = {
+        field: sum(1 for line in lines if pattern.search(line))
+        for field, pattern in _MARKER_RES.items()
+    }
+    recount["total_executions"] = len(lines)
+    for field, pattern in _RESULT_RES.items():
+        recount[field] = sum(1 for line in lines if pattern.search(line))
+    return recount
+
+
+def _canonical_json_bytes(value):
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, allow_nan=False)
+    return (text + "\n").encode("utf-8")
+
+
+def _sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+SS_CASE_REGISTRY = [{'name': 'summary quote in place of whole quote', 'shape_id': 'SS01'},
+ {'name': 'blank header field or silent block', 'shape_id': 'SS02'},
+ {'name': 'candidate dead dirty or mismatched head',
+  'shape_id': 'SS03'},
+ {'name': 'missing row part', 'shape_id': 'SS04'},
+ {'name': 'probe or expectation after freeze', 'shape_id': 'SS05'},
+ {'name': 'held count informs the amendment', 'shape_id': 'SS06'},
+ {'name': 'permission inside a row', 'shape_id': 'SS07'},
+ {'name': 'bare half cell guessed', 'shape_id': 'SS08'},
+ {'name': 'equal or reversed timestamps', 'shape_id': 'SS09'},
+ {'name': 'hash or supersede chain mismatch', 'shape_id': 'SS10'},
+ {'name': 'lawful control banned', 'shape_id': 'SS11'},
+ {'name': 'signed record edited in place', 'shape_id': 'SS12'}]
+
+
+def ss_case_registry_sha256():
+    return _sha256_hex(_canonical_json_bytes(SS_CASE_REGISTRY))
+
+
+ENTRY_REGISTRY_CONSTANTS = {'acceptance_rule': 'Identifier-for-identifier judgement across exact '
+                    'delta, layer, exit, derived kind, named field, '
+                    'exact stopped or void line where one derives, '
+                    'printed line comparison, and repair code. A right '
+                    'verdict with the wrong field, kind, line, or '
+                    'repair has not caught the row.',
+ 'alias_map': {},
+ 'baseline_id': 'B0',
+ 'construction_rules': ['one_delta_per_row',
+                        'refusal_no_entry_verdict',
+                        'stopped_resign_and_print_derived',
+                        'void_sign_then_move_signed_fact',
+                        'v16_only_signed_bytes_edited',
+                        'printed_line_never_derives_entry',
+                        'signed_bytes_never_edited_as_repair'],
+ 'identifier_rule': 'Identifiers are never reused or renamed after '
+                    'this registry is fixed. A new fault shape takes '
+                    'the next free identifier in its family under a '
+                    'new registry revision and hash, with a recount '
+                    'and every execution rerun.',
+ 'layer_exit_map': {'CONTROL': {'derived_kind': 'complete_or_stopped',
+                                'exit_code': '0_or_1'},
+                    'REFUSAL': {'derived_kind': None, 'exit_code': 2},
+                    'STOPPED': {'derived_kind': 'stopped',
+                                'exit_code': 1},
+                    'VOID': {'derived_kind': 'void', 'exit_code': 1}},
+ 'repair_codes': {'NONE': 'Lawful control with no repair.',
+                  'RA': 'Fix the named field before signing and '
+                        're-sign the whole record.',
+                  'RB': 'Restore the exact lane 630 value, scope, '
+                        'wording, or boundary.',
+                  'RC': 'Stop for a named amendment or a superseding '
+                        'entry record before further code.',
+                  'RD': 'Stop for security review of the path or '
+                        'output boundary and never widen the boundary '
+                        'to pass.',
+                  'RE': 'File a superseding entry record whole; code '
+                        'must not start or continue on the void '
+                        'record.',
+                  'RF': 'Recompute from the named bytes, commit, '
+                        'listing, or readback; a copied summary value '
+                        'never repairs.',
+                  'RG': 'Requires Peter recorded words naming the '
+                        'downside and expiry where lane 630 requires '
+                        'them.',
+                  'RH': 'Stop and reclassify the slot before freeze or '
+                        'further code, with count, digest, sync, and '
+                        'rollback named.'}}
+
+
+def entry_registry_constants_sha256():
+    return _sha256_hex(
+        _canonical_json_bytes(ENTRY_REGISTRY_CONSTANTS))
