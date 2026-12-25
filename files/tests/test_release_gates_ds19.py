@@ -4,7 +4,10 @@ reconciliation, audit hard-block, implausible-claim quarantine,
 release gates with a WITHHELD page, and calibration metrics.
 
 Q4 note: stale and NOT_SUPPORTED hard-block everywhere, Lottery
-included. UNVERIFIABLE is watchlist on clean slips and a labelled Lottery leg only.
+included. Test-change-reason, lane 197 on 25 Dec 2026:
+UNVERIFIABLE on its own is now a printed label and ranking
+penalty on every slip, never watchlist only, because the label
+alone emptied both three odds slips that morning.
 This agrees with test_b3_not_supported_lottery.py, which already
 blocks NOT_SUPPORTED on the Lottery ticket; nothing there is
 superseded. These tests add the stale and UNVERIFIABLE halves.
@@ -103,17 +106,23 @@ class TestAuditDisposition(unittest.TestCase):
         self.assertIn("audit_stale",
                       rg.slip_leg_violations("lottery_ticket", c))
 
-    def test_unverifiable_clean_blocked_lottery_labelled(self):
+    def test_unverifiable_labelled_on_every_slip(self):
+        # Test-change-reason, lane 197 on 25 Dec 2026: the
+        # label alone fenced the fifth qualified three odds
+        # leg and emptied the slip. It now prints and penalty
+        # ranks on clean slips and Lottery alike, and no
+        # category reads it as a violation.
         c = card()
         c["goal_verifier"]["evidence_audit"]["verdict"] = \
             "UNVERIFIABLE"
-        self.assertEqual(rg.audit_disposition(c)["status"],
-                         "watchlist")
-        self.assertIn("audit_unverifiable",
-                      rg.slip_leg_violations("steady_2", c))
-        # Peter, 23 Dec 2026: labelled Lottery coverage only.
-        self.assertNotIn("audit_unverifiable",
-                         rg.slip_leg_violations("lottery_ticket", c))
+        disp = rg.audit_disposition(c)
+        self.assertEqual(disp["status"], "ok")
+        self.assertEqual(disp["reasons"], ["audit_unverifiable"])
+        for name in ("steady_2", "three_odds",
+                     "three_odds_enhanced", "lottery_ticket"):
+            self.assertNotIn(
+                "audit_unverifiable",
+                rg.slip_leg_violations(name, c), name)
 
     def test_missing_audit_watchlist(self):
         c = card(goal_verifier={})
@@ -234,8 +243,11 @@ class TestCoordinatorRulings(unittest.TestCase):
         self.assertEqual(t["category_max_legs"]["lottery_ticket"],
                          50)
         self.assertEqual(t["max_legs_per_slip"], 50)
+        # Test-change-reason, lane 197 on 25 Dec 2026:
+        # UNVERIFIABLE left the ineligible list. It is a
+        # label and ranking penalty only.
         self.assertEqual(t["audit_ineligible_verdicts"],
-                         ["NOT_SUPPORTED", "UNVERIFIABLE"])
+                         ["NOT_SUPPORTED"])
         self.assertNotIn("quarantine_max_raw_edge_points",
                          cfg["provisional"])
         self.assertIn("probability_consistency_tolerance_points",
@@ -300,8 +312,10 @@ class TestGatesReviewFixes(unittest.TestCase):
 
     def test_checker_section_strict_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.5.0")
-        self.assertEqual(cfg["changelog"][-1]["version"], "1.5.0")
+        # Test-change-reason, lane 197 on 25 Dec 2026: gate
+        # config 1.6.0 records the label-only rule above.
+        self.assertEqual(cfg["version"], "1.6.0")
+        self.assertEqual(cfg["changelog"][-1]["version"], "1.6.0")
         checker = cfg["checker"]
         self.assertEqual(checker["audit_fresh_hours"], 4)
         self.assertEqual(checker["approved_reason_codes"], [
@@ -413,17 +427,22 @@ class TestGatesReviewFixes(unittest.TestCase):
         self.assertFalse(r["passed"])
         self.assertIn("quarantined",
                       r["withheld_page"].lower())
+        # Test-change-reason, lane 197 on 25 Dec 2026: an
+        # UNVERIFIABLE selection with no hard reason passes
+        # as a labelled selection and may enter slips. The
+        # quarantined card above still withholds.
         u = card(verdict="SELECTION")
         u["goal_verifier"]["evidence_audit"]["verdict"] = \
             "UNVERIFIABLE"
         r = rg.release_gate(board([u], {}))
-        self.assertFalse(r["passed"])
+        self.assertTrue(r["passed"], r)
         w = card(label="Watchlist")
         w["goal_verifier"]["evidence_audit"]["verdict"] = \
             "UNVERIFIABLE"
         r = rg.release_gate(board([w], {}))
         self.assertTrue(r["passed"], r)
-        self.assertTrue(rg.slip_leg_violations("steady_2", w))
+        self.assertEqual(rg.slip_leg_violations("steady_2", w),
+                         [])
 
     def test_two_picks_one_fixture_and_probability_fields(self):
         a = card()
@@ -558,13 +577,22 @@ class TestOwnerApprovalFold(unittest.TestCase):
 
     def test_changelog_source_date_version_and_hash(self):
         cfg = rg.load_config()
-        self.assertEqual(cfg["version"], "1.5.0")
+        # Test-change-reason, lane 197 on 25 Dec 2026: gate
+        # config 1.6.0 is the newest entry. The 1.5.0 buffer
+        # entry and the 1.4.0 approval entry stay on record.
+        self.assertEqual(cfg["version"], "1.6.0")
         last = cfg["changelog"][-1]
-        self.assertEqual(last["version"], "1.5.0")
-        self.assertEqual(last["date"], "2026-12-23")
-        self.assertIn("thirty minutes", last["note"])
-        self.assertIn("Lottery fills second", last["note"])
-        approved = cfg["changelog"][-2]
+        self.assertEqual(last["version"], "1.6.0")
+        self.assertEqual(last["date"], "2026-12-25")
+        self.assertIn("UNVERIFIABLE", last["note"])
+        self.assertIn("ranking penalty", last["note"])
+        buffer_entry = [e for e in cfg["changelog"]
+                        if e["version"] == "1.5.0"][0]
+        self.assertIn("thirty minutes", buffer_entry["note"])
+        self.assertIn("Lottery fills second",
+                      buffer_entry["note"])
+        approved = [e for e in cfg["changelog"]
+                    if e["version"] == "1.4.0"][0]
         self.assertIn("FINAL-GOAT-V2-PLAN D1A to D34A with D13B",
                       approved["note"])
         self.assertIn("21:13 WAT", approved["note"])
@@ -572,7 +600,7 @@ class TestOwnerApprovalFold(unittest.TestCase):
         changed["provisional"] = []
         self.assertNotEqual(rg.config_hash(changed),
                             rg.config_hash(cfg))
-        self.assertIn("1.5.0", rg.board_config_line(cfg))
+        self.assertIn("1.6.0", rg.board_config_line(cfg))
 
 
 if __name__ == "__main__":

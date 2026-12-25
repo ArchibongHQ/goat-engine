@@ -5672,10 +5672,17 @@ def _tier1_parity_admitted(ranked, verdict_by_id, cat_name):
             # completeness is judged at record time. The release
             # gate joins every violation with commas, so an audit
             # fence can sit second or later in the string. Match
-            # any joined part, never only the first.
+            # any joined part, never only the first. The one
+            # part that never fences is audit_unverifiable: it
+            # is a printed label with a ranking penalty, and on
+            # 25 Dec 2026 it alone excluded the fifth qualified
+            # leg and emptied both three odds slips (lane 197).
+            # A hard audit part beside it still excludes here,
+            # with the hard reason named in the joined string.
             if contract_reason and contract_reason.startswith(
                     "release_gate:") and any(
                         part.strip().startswith("audit_")
+                        and part.strip() != "audit_unverifiable"
                         for part in contract_reason.removeprefix(
                             "release_gate:").split(",")):
                 reasons.append("slip_contract:%s" % contract_reason)

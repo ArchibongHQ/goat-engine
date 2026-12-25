@@ -217,8 +217,14 @@ class TestParityPoolBeforeOptimizer(unittest.TestCase):
                 story_pick={"market": "Over/Under",
                             "outcome": "Over 1.5"})
             for eid in ("karbalaa", "a", "b", "c")}
+        # Test-change-reason, lane 197 on 25 Dec 2026: the
+        # joined audit part is now a hard audit reason,
+        # audit_stale. An audit_unverifiable part alone is a
+        # label and no longer excludes before the optimizer;
+        # that label emptied both three odds slips that
+        # morning. The joined-string parsing proof stands.
         joined = ("release_gate:synthetic_leg_confidence_mismatch,"
-                  "audit_unverifiable")
+                  "audit_stale")
 
         def contract_reason(_cat, leg):
             if leg.get("eventId") == "karbalaa":
@@ -234,6 +240,26 @@ class TestParityPoolBeforeOptimizer(unittest.TestCase):
                          ["a", "b", "c"])
         self.assertEqual(
             excluded, {"karbalaa": ["slip_contract:%s" % joined]})
+        # The label part on its own, even second in a joined
+        # string, admits the leg to the pool.
+        label_only = ("release_gate:"
+                      "synthetic_leg_confidence_mismatch,"
+                      "audit_unverifiable")
+
+        def label_reason(_cat, leg):
+            if leg.get("eventId") == "karbalaa":
+                return label_only
+            return None
+
+        with mock.patch.object(
+                slip_builder._contract, "leg_contract_reason",
+                side_effect=label_reason):
+            admitted, excluded = \
+                slip_builder._tier1_parity_admitted(
+                    ranked, verdicts, "three_odds")
+        self.assertEqual([r["eventId"] for r in admitted],
+                         ["karbalaa", "a", "b", "c"])
+        self.assertEqual(excluded, {})
 
     def test_overlap_cap_reserves_whole_rollover_slip(self):
         # Same day, second cut: parity fixed, the overlap cap then

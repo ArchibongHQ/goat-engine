@@ -27,10 +27,12 @@ Rules carried here:
   outcome. Card, verifier and slip must match on identity,
   odds and probability, or the card is withheld.
 - Stale audit and NOT_SUPPORTED hard-block everywhere, Lottery
-  included. UNVERIFIABLE is watchlist only on clean slips; on
-  the labelled Lottery coverage ticket it is a printed
-  speculative label (Peter, 23 Dec 2026). A fresh audit on the
-  exact final leg is mandatory for clean slips.
+  included. UNVERIFIABLE on its own is a printed label and a
+  ranking penalty on every slip, three odds and Enhanced
+  included, never a fence (Peter standing rule; lane 197,
+  25 Dec 2026, after the label alone emptied both three odds
+  slips). When a hard reason rides with it, the hard reason
+  still blocks and is named.
 - Implausible edge, EV or probability claims quarantine to
   diagnostics. No odds ceiling: a consistent long price is
   fine. Publishing a quarantined pick needs a fresh audit and
@@ -529,52 +531,48 @@ def synthetic_leg_reconciliation(leg):
     return out
 
 
-_KNOWN_OK_VERDICTS = frozenset({"SUPPORTED", "WEAKLY_SUPPORTED"})
+_KNOWN_OK_VERDICTS = frozenset(
+    {"SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE"})
 
 
 def audit_disposition(v, cfg=None):
     """ok, watchlist or hard_block for one card or leg, judged
     by audit_ineligible_verdicts and audit_stale_ineligible in
-    the config. Unknown verdicts fail closed to watchlist."""
+    the config. Unknown verdicts fail closed to watchlist.
+
+    UNVERIFIABLE on its own is ok with the audit_unverifiable
+    label kept in reasons, so the label prints and penalty
+    ranks without fencing (Peter standing rule; lane 197,
+    25 Dec 2026). A config copy that still lists UNVERIFIABLE
+    as ineligible cannot bring the fence back. Hard reasons
+    are unchanged: NOT_SUPPORTED, a stale audit under config,
+    a missing audit and an unknown verdict still block, and
+    when one rides with the label the hard reason is named
+    first and the label follows it."""
     t = _cfg(cfg)["thresholds"]
     labels = [x.upper() for x in _audit_labels(v)]
+    label_reasons = (["audit_unverifiable"]
+                     if "UNVERIFIABLE" in labels else [])
     ineligible = [str(x).upper()
-                  for x in t["audit_ineligible_verdicts"]]
+                  for x in t["audit_ineligible_verdicts"]
+                  if str(x).upper() != "UNVERIFIABLE"]
     for label in labels:
         if label in ineligible:
-            if label == "UNVERIFIABLE":
-                if t["audit_stale_ineligible"] and _audit_stale(v):
-                    return {"status": "hard_block",
-                            "reasons": ["audit_stale"]}
-                if _audit_stale(v) and not t["audit_stale_ineligible"]:
-                    # The bound label reads unverifiable only
-                    # because the audit is stale, and the config
-                    # allows a stale audit. The recorded verdict
-                    # itself must still be a known supported one.
-                    raw = []
-                    for block in ("goal_verifier",
-                                  "engine_selfcheck"):
-                        audit = ((v or {}).get(block) or {}).get(
-                            "evidence_audit") or {}
-                        if audit.get("verdict"):
-                            raw.append(str(audit["verdict"]).upper())
-                    if raw and all(x in _KNOWN_OK_VERDICTS
-                                   for x in raw):
-                        return {"status": "ok", "reasons": []}
-                return {"status": "watchlist",
-                        "reasons": ["audit_unverifiable"]}
             reason = ("audit_not_supported"
                       if label == "NOT_SUPPORTED"
                       else "audit_ineligible_" + label.lower())
-            return {"status": "hard_block", "reasons": [reason]}
+            return {"status": "hard_block",
+                    "reasons": [reason] + label_reasons}
     if labels and t["audit_stale_ineligible"] and _audit_stale(v):
-        return {"status": "hard_block", "reasons": ["audit_stale"]}
+        return {"status": "hard_block",
+                "reasons": ["audit_stale"] + label_reasons}
     if not labels:
         return {"status": "watchlist", "reasons": ["audit_missing"]}
     if any(x not in _KNOWN_OK_VERDICTS for x in labels):
         return {"status": "watchlist",
-                "reasons": ["audit_unknown_verdict"]}
-    return {"status": "ok", "reasons": []}
+                "reasons": ["audit_unknown_verdict"]
+                + label_reasons}
+    return {"status": "ok", "reasons": label_reasons}
 
 
 def quarantine_check(v, cfg=None):
@@ -733,10 +731,12 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
         else (verdict or leg)
     disp = audit_disposition(source, cfg)
     if disp["status"] != "ok":
-        reasons = list(disp["reasons"])
-        if str(category or "").lower() in LOTTERY_CATEGORIES:
-            reasons = [r for r in reasons
-                       if r != "audit_unverifiable"]
+        # The audit_unverifiable label is never a violation on
+        # any category, three odds and Enhanced included. When
+        # a hard reason rides with it, only the hard reason is
+        # named here (lane 197, 25 Dec 2026).
+        reasons = [r for r in disp["reasons"]
+                   if r != "audit_unverifiable"]
         out.extend(reasons)
     if not quarantine_check(leg, cfg)["publishable"]:
         out.append("quarantined")
@@ -828,8 +828,9 @@ def release_gate(board, cfg=None):
     """Run every release check. On failure the result carries a
     WITHHELD page naming each failing check and its failures.
     An empty board fails. A quarantined card fails unless it is
-    diagnostics only. An UNVERIFIABLE card passes only when
-    labelled Watchlist, and never enters a slip."""
+    diagnostics only. An UNVERIFIABLE card or slip leg passes
+    with its printed label and ranking penalty; only a hard
+    audit reason beside the label fails this gate."""
     cfg = _cfg(cfg)
     t = cfg["thresholds"]
     cards = board.get("cards") or board.get("verdicts") or []
@@ -1070,11 +1071,11 @@ def release_gate(board, cfg=None):
                 leg if synthetic or _audit_labels(leg)
                 else (card or leg), cfg)
             if disp["status"] != "ok":
-                reasons = list(disp["reasons"])
-                if str(category or "").lower() in \
-                        LOTTERY_CATEGORIES:
-                    reasons = [r for r in reasons
-                               if r != "audit_unverifiable"]
+                # Label only on every category, not Lottery
+                # alone. A hard reason beside the label still
+                # fails here and is named without the label.
+                reasons = [r for r in disp["reasons"]
+                           if r != "audit_unverifiable"]
                 if reasons:
                     checks["audit_completeness"].append(
                         label + ": " + ", ".join(reasons))
@@ -1109,13 +1110,15 @@ def release_gate(board, cfg=None):
                                 "reasons": q["reasons"]})
         if disp["status"] == "hard_block" and \
                 _is_selection_card(card) and not is_watchlist:
+            hard = [r for r in disp["reasons"]
+                    if r != "audit_unverifiable"]
             checks["audit_completeness"].append(
-                "%s: hard-blocked selection on board" % label)
-        elif is_pick and "audit_unverifiable" in disp["reasons"] and \
-                not is_watchlist:
-            checks["audit_completeness"].append(
-                "%s: UNVERIFIABLE selection on board, "
-                "watchlist only" % label)
+                "%s: hard-blocked selection on board (%s)"
+                % (label, ", ".join(hard)))
+        # An UNVERIFIABLE selection with no hard reason is a
+        # labelled selection, not a watchlist failure. The
+        # label and its ranking penalty print on the card and
+        # the slip leg; this gate does not fence it.
     # Funnel census (24 Dec 2026): release passed every check
     # while 3 odds, corners and xG emptied for defect reasons,
     # because no gate measured conversion health. Alarms here

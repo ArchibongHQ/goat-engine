@@ -411,7 +411,12 @@ class TestDs19SlipContract(unittest.TestCase):
         assert len(out["legs"]) == 1
         assert out["legs"][0]["drift_flag"] == "favourable_bind_drift"
 
-    def test_unverifiable_not_supported_stale_barred_every_slip(self):
+    def test_unverifiable_labelled_not_supported_stale_barred(self):
+        # Test-change-reason, lane 197 on 25 Dec 2026:
+        # UNVERIFIABLE alone is a printed label and ranking
+        # penalty on every slip, single pick included. It
+        # emptied both three odds slips that morning as a
+        # fence. NOT_SUPPORTED and stale still bar every slip.
         for mutate, token in (
                 (lambda v: v["goal_verifier"]["evidence_audit"]
                  .update(verdict="UNVERIFIABLE"), "unverifiable"),
@@ -425,10 +430,9 @@ class TestDs19SlipContract(unittest.TestCase):
                 kept, exclusions = sc.enforce_slip_contract(
                     cat, [one], pool=[], requested=1,
                     booking_time=BOOKING)
-                if cat == "lottery_ticket" and token == "unverifiable":
-                    # Lottery fence: UNVERIFIABLE is a printed
-                    # speculative label, not a pool drain.
-                    # NOT_SUPPORTED and stale still block.
+                if token == "unverifiable":
+                    # Label only on every category, not Lottery
+                    # alone. NOT_SUPPORTED and stale still block.
                     assert len(kept) == 1, (cat, token, exclusions)
                     continue
                 assert kept == [], (cat, token)
