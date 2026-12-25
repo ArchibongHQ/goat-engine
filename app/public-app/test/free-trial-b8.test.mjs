@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -402,3 +402,114 @@ test('B8 dead lock owner is recovered and the steal is recorded', async () => {
   const steals = readFileSync(`${path}.lock-steals.log`, 'utf8');
   assert.match(steals, new RegExp(`"stolenPid":${deadPid}`));
 });
+
+// Lane742: a steal that cannot be recorded must fail by name inside
+// the wait bound, never spin. The child process carries a hard
+// timeout so a regression fails fast instead of hanging the suite.
+const deadPid = async () => {
+  const dead = spawn(process.execPath, ['-e', '']);
+  const pid = dead.pid;
+  await new Promise((resolve) => dead.on('exit', resolve));
+  return pid;
+};
+const transactChild = (dir, path, lockWaitMs) => new Promise((resolve) => {
+  const here = new URL('.', import.meta.url).pathname;
+  const child = join(dir, 'transact.mjs');
+  writeFileSync(child, `
+import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+const db = createLocalDb({ path: process.env.B8_DB,
+  lockWaitMs: Number(process.env.B8_WAIT) });
+try {
+  db.transact((data) => {
+    data.audit.push({ id: 1, action: 'probe', detail: {}, at: 'x' });
+    return { commit: true };
+  });
+  console.log(JSON.stringify({ ok: true }));
+} catch (e) {
+  console.log(JSON.stringify({ ok: false, code: e.code || null,
+    detail: e.detail || null }));
+}
+`);
+  const started = Date.now();
+  execFile(process.execPath, [child],
+    { timeout: 5000, killSignal: 'SIGKILL',
+      env: { ...process.env, B8_DB: path, B8_WAIT: String(lockWaitMs) } },
+    (err, stdout) => resolve({ err, elapsedMs: Date.now() - started,
+      out: stdout ? JSON.parse(stdout) : null }));
+});
+
+test('B8 unwritable steal sidecar fails by name inside the wait bound', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  writeFileSync(`${path}.lock`, JSON.stringify(
+    { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
+  // A directory at the sidecar path makes every steal append throw.
+  mkdirSync(`${path}.lock-steals.log`);
+  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  assert.equal(err, null, 'child must return, not be killed by timeout');
+  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'claim_persistence_failed');
+  assert.equal(out.detail?.sidecar, 'append_failed');
+  assert.equal(out.detail?.lock, 'dead_owner');
+  assert.equal(existsSync(path), false, 'nothing written');
+  assert.equal(existsSync(`${path}.lock`), true, 'unrecorded steal never happens');
+});
+
+test('B8 unreadable lock path fails by name inside the wait bound', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  // A directory at the lock path makes every lock read throw.
+  mkdirSync(`${path}.lock`);
+  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  assert.equal(err, null, 'child must return, not be killed by timeout');
+  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'claim_persistence_failed');
+  assert.equal(out.detail?.lock, 'unreadable');
+  assert.equal(existsSync(path), false, 'nothing written');
+});
+
+test('B8 two stealers on a dead lock reveal once, never twice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-'));
+  const path = join(dir, 'db.json');
+  const code = synthetic();
+  const db = createLocalDb({ path });
+  const r = rig(coded('2026-12-26', code), db);
+  r.start();
+  // Both claim processes must first steal this dead-owner lock.
+  writeFileSync(`${path}.lock`, JSON.stringify(
+    { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
+  const here = new URL('.', import.meta.url).pathname;
+  const child = join(dir, 'claim.mjs');
+  writeFileSync(child, `
+import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
+import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+const db = createLocalDb({ path: process.env.B8_DB });
+const board = { status: 'published', date: '2026-12-26', generationId: 'gen-2026-12-26',
+  freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
+    legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
+      { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' }],
+    combinedOdds: 3.1 }, slips: [] };
+const product = createProduct({ db, prices: {},
+  now: () => Date.parse('2026-12-26T10:00:00+01:00'), getBoard: () => board });
+const r = product.claimFreeTrialCode('u1', board);
+console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
+  slipPresent: Boolean(r.slip) }));
+`);
+  const run = () => new Promise((resolve, reject) => {
+    execFile(process.execPath, [child], { timeout: 15000,
+      env: { ...process.env, B8_DB: path, B8_CODE: code } },
+      (err, stdout) => err ? reject(err) : resolve(JSON.parse(stdout)));
+  });
+  const results = await Promise.all([run(), run()]);
+  assert.deepEqual(results.map((x) => x.state).sort(),
+    ['already-revealed', 'revealed']);
+  assert.equal(results.filter((x) => x.slipPresent).length, 1);
+  const after = createLocalDb({ path });
+  assert.equal(after.data.freeTrialClaims.length, 1);
+  assert.equal(after.data.audit
+    .filter((a) => a.action === 'trial.free_trial_code_revealed').length, 1);
+  assert.ok(!JSON.stringify(after.data).includes(code));
+});
+
