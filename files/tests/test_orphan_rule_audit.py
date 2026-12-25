@@ -1859,5 +1859,159 @@ class Lane802CopyFunctionLambdaDefault(unittest.TestCase):
         self.assertEqual(full_blocks(lawful), [])
 
 
+class Lane814CopyImportAlias(unittest.TestCase):
+    """Lane810 low: aliased copy imports judge like plain ones.
+
+    import copy as c, from copy import copy as cp, and from
+    copy import deepcopy as dc are the same standard library
+    producers lane802 judged under their plain spellings, so
+    a flagged source into a hinted target blocks unmapped,
+    an unknown source blocks unjudged, and plain counts and
+    label-only sources stay clean. An alias rebound by
+    assignment, parameter, or delete drops the mapping.
+    Assignment alias, subclass, chain, and getattr spellings
+    stay named unknown producer and reflection limits, and
+    foo.copy stays clean: the fix reads the import binding,
+    never every one-argument method named copy.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_aliased_copy_flagged_blocks(self):
+        unmapped = [
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "leg = c.copy(patch)\n",
+            "from copy import copy as cp\n"
+            "patch = {'eligible': False}\n"
+            "leg = cp(patch)\n",
+            "from copy import deepcopy as dc\n"
+            "patch = {'eligible': False}\n"
+            "leg = dc(patch)\n",
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "leg = c.deepcopy(patch)\n",
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "leg, x = c.copy(patch), 1\n",
+            "from copy import copy as cp\n"
+            "patch = {'eligible': False}\n"
+            "(leg := cp(patch))\n",
+            "from copy import copy as cp\n"
+            "patch = {'eligible': False}\n"
+            "counts = cp(patch)\nleg.update(counts)\n",
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "leg.update(c.copy(patch))\n",
+            "def apply():\n"
+            "    import copy as c\n"
+            "    patch = {'eligible': False}\n"
+            "    leg = c.copy(patch)\n",
+            "def apply():\n"
+            "    from copy import deepcopy as dc\n"
+            "    patch = {'eligible': False}\n"
+            "    leg = dc(patch)\n",
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "def apply():\n"
+            "    leg = c.copy(patch)\n",
+            "if flag:\n"
+            "    import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "leg = c.copy(patch)\n",
+            "try:\n"
+            "    import copy as c\n"
+            "except ImportError:\n"
+            "    c = fallback\n"
+            "patch = {'eligible': False}\n"
+            "leg = c.copy(patch)\n",
+            "import copy as c\n"
+            "if flag:\n"
+            "    c = make()\n"
+            "patch = {'eligible': False}\n"
+            "leg = c.copy(patch)\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+
+    def test_aliased_copy_unknown_blocks(self):
+        unjudged = [
+            "import copy as c\n"
+            "def apply(patch):\n    leg = c.copy(patch)\n",
+            "from copy import copy as cp\n"
+            "def apply(patch):\n    leg = cp(patch)\n",
+            "from copy import deepcopy as dc\n"
+            "def apply(patch):\n    leg = dc(patch)\n",
+            "from copy import copy as cp\n"
+            "patch = {**extra}\nleg = cp(patch)\n",
+            "def outer():\n"
+            "    import copy as c\n"
+            "    def inner(patch):\n"
+            "        leg = c.copy(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+
+    def test_aliased_copy_plain_and_shadowed_clean(self):
+        lawful = (
+            "import copy as c\n"
+            "from copy import copy as cp\n"
+            "from copy import deepcopy as dc\n"
+            "counts = {'total': 0}\n"
+            "leg = c.copy(counts)\n"
+            "leg = cp(counts)\n"
+            "leg = dc(counts)\n"
+            "patch = {'label': 'x'}\n"
+            "leg = c.copy(patch)\n"
+            "flagged = {'eligible': False}\n"
+            "counts = c.copy(flagged)\n"
+            "leg = c.copy(leg)\n"
+            "leg = c.copy(flagged, 1)\n"
+            "leg = cp(x=flagged)\n"
+            "leg = foo.copy(flagged)\n")
+        self.assertEqual(full_blocks(lawful), [])
+        shadowed = (
+            "import copy as c\n"
+            "from copy import copy as cp\n"
+            "flagged = {'eligible': False}\n"
+            "c = make()\n"
+            "leg = c.copy(flagged)\n"
+            "cp = make()\n"
+            "leg = cp(flagged)\n"
+            "def apply(c, cp):\n"
+            "    leg = c.copy(flagged)\n"
+            "    leg = cp(flagged)\n")
+        self.assertEqual(full_blocks(shadowed), [])
+        cleared = (
+            "import copy as c\n"
+            "flagged = {'eligible': False}\n"
+            "if flag:\n"
+            "    c = make()\n"
+            "else:\n"
+            "    c = other()\n"
+            "leg = c.copy(flagged)\n"
+            "import copy as d\n"
+            "del d\n"
+            "leg = d.copy(flagged)\n"
+            "import json as j\n"
+            "leg = j.copy(flagged)\n"
+            "from helpers import copy as hc\n"
+            "leg = hc(flagged)\n"
+            "from .copy import copy as rc\n"
+            "leg = rc(flagged)\n")
+        self.assertEqual(full_blocks(cleared), [])
+        limits = (
+            "import copy\n"
+            "flagged = {'eligible': False}\n"
+            "cp = copy.copy\n"
+            "leg = cp(flagged)\n"
+            "leg = D.copy(flagged)\n"
+            "leg = mod.copy.copy(flagged)\n"
+            "leg = getattr(copy, 'copy')(flagged)\n")
+        self.assertEqual(full_blocks(limits), [])
+
+
 if __name__ == "__main__":
     unittest.main()
