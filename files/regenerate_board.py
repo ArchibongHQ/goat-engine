@@ -410,21 +410,26 @@ def join_backfill_into_events(run_dir):
     events_path = os.path.join(run_dir, "events.json")
     backfill_path = os.path.join(run_dir, "events_backfilled.json")
     counts = {"backfill_file": "absent", "fixtures_joined": 0,
-              "keys_filled": 0, "backfill_rows_unmatched": 0}
+              "keys_filled": 0, "backfill_rows_unmatched": 0,
+              "footymetrics_quarantined": 0}
     if not os.path.exists(backfill_path):
         print("[regen] backfill join: events_backfilled.json "
               "absent, zero fixtures joined, named not hidden")
-        return counts
-    with open(backfill_path, encoding="utf-8") as fh:
-        backfill = json.load(fh)
-    if isinstance(backfill, dict):
-        backfill = backfill.get("events") or []
-    by_id = {}
-    for row in backfill or []:
-        if isinstance(row, dict) and row.get("eventId"):
-            by_id[row["eventId"]] = {
-                key: row[key] for key in BACKFILL_JOIN_KEYS
-                if row.get(key) not in (None, {}, [], "")}
+        by_id = {}
+    else:
+        with open(backfill_path, encoding="utf-8") as fh:
+            backfill = json.load(fh)
+        if isinstance(backfill, dict):
+            backfill = backfill.get("events") or []
+        by_id = {}
+        for row in backfill or []:
+            if isinstance(row, dict) and row.get("eventId"):
+                by_id[row["eventId"]] = {
+                    key: row[key] for key in BACKFILL_JOIN_KEYS
+                    if row.get(key) not in (None, {}, [], "")}
+        counts["backfill_file"] = "present"
+    if False:
+        pass
     with open(events_path, encoding="utf-8") as fh:
         events = json.load(fh)
     rows = events.get("events") if isinstance(events, dict) else events
@@ -444,7 +449,25 @@ def join_backfill_into_events(run_dir):
         if filled:
             counts["fixtures_joined"] += 1
             counts["keys_filled"] += filled
-    counts["backfill_file"] = "present"
+    # Lane 207 census: FootyMetrics league pages matched by
+    # league name alone joined wrong-country pages to pool
+    # fixtures (French Ligue 2 on Algerian Ligue 2). The block
+    # carries no country proof field, so identity is unproven
+    # and the block is quarantined before analysis and report.
+    # Wrong identity is rejected, never consumed or displayed.
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        external = row.get("external")
+        if isinstance(external, dict) and external.get(
+                "footymetrics_league"):
+            block = external["footymetrics_league"]
+            country = (block.get("country")
+                       if isinstance(block, dict) else None)
+            if not country or str(country).lower() not in str(
+                    row.get("country") or "").lower():
+                external["footymetrics_league"] = None
+                counts["footymetrics_quarantined"] += 1
     counts["backfill_rows_unmatched"] = len(
         [event_id for event_id in by_id if event_id not in matched])
     tmp_path = events_path + ".lane207.tmp"
@@ -452,9 +475,11 @@ def join_backfill_into_events(run_dir):
         json.dump(events, fh)
     os.replace(tmp_path, events_path)
     print("[regen] backfill join: %d fixtures joined, %d keys "
-          "filled, %d backfill rows unmatched"
+          "filled, %d backfill rows unmatched, %d unproven "
+          "FootyMetrics league pages quarantined"
           % (counts["fixtures_joined"], counts["keys_filled"],
-             counts["backfill_rows_unmatched"]))
+             counts["backfill_rows_unmatched"],
+             counts["footymetrics_quarantined"]))
     return counts
 
 
