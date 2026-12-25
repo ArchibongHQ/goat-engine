@@ -99,8 +99,12 @@ class RateFieldGapTest(unittest.TestCase):
 
 class ConsumptionMutationTest(unittest.TestCase):
     def test_accepted_rate_value_consumed_then_removal_empties(self):
+        # Lane 262: proof-shaped values now require the fixture
+        # date for the as-of freshness check, so the fixture
+        # carries kickoff like every production event.
         event = {"eventId": "sr:match:1", "home": "USM Alger",
-                 "away": "MC Alger", "league": "Ligue 1"}
+                 "away": "MC Alger", "league": "Ligue 1",
+                 "kickoff_wat": "2026-12-26T18:00:00+01:00"}
         entry = {"field": "shots_on_target_for_against",
                  "side": "home", "status": "accepted",
                  "value": {"team": "USM Alger",

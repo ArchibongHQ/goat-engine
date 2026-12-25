@@ -792,6 +792,14 @@ def validate_rate_record(record, *, field, expected_team,
             reasons.append("%s_rate_missing" % label)
         elif not low <= value <= high:
             reasons.append("%s_rate_out_of_bounds" % label)
+    # Lane 262 Low 4: both rates exactly zero over a long sample
+    # is not plausible measured data for any rate field here. The
+    # boundary is both-zero only, sample at least ten, named so a
+    # requery can replace it. One zero side alone still passes,
+    # and Peter may rule a wider boundary later.
+    if (rates.get("for") == 0 and rates.get("against") == 0
+            and matches is not None and matches >= 10):
+        reasons.append("zero_rates_implausible_sample")
     urls = []
     for key in ("source_urls", "sources"):
         value = record.get(key)
@@ -839,7 +847,12 @@ def validate_rate_record(record, *, field, expected_team,
     kickoff_day = _parse_day(kickoff)
     if as_of is None:
         reasons.append("as_of_missing")
-    elif kickoff_day is not None:
+    elif kickoff_day is None:
+        # Lane 262 Low 4: freshness cannot be judged without the
+        # fixture date, so an ancient as-of must not accept by
+        # omission. Production callers supply kickoff or run date.
+        reasons.append("kickoff_missing_for_as_of_check")
+    else:
         if as_of > kickoff_day:
             reasons.append("as_of_after_kickoff")
         elif (kickoff_day - as_of).days > MAX_AS_OF_AGE_DAYS:

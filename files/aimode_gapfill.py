@@ -383,6 +383,11 @@ def _query(field, event, side):
         # team, competition, season, sample, source page or as-of
         # quarantines for requery and never consumes.
         league = league or "their league"
+        # Lane 262 Low 4: preferred domains have one source of
+        # truth in the validator, so query wording cannot drift
+        # from the fence it names.
+        import aimode_validation as _val
+        preferred = ", ".join(_val.PREFERRED_SOURCE_DOMAINS)
         return ("%s (%s) football: give %s %s per match and %s per "
                 "match this season in %s. Reply with only a JSON "
                 "object: {\"team\": \"%s\", \"competition\": "
@@ -395,13 +400,12 @@ def _query(field, event, side):
                 "YYYY-MM-DD, \"source_urls\": [urls the figures "
                 "come from]}. Use measured figures only, never "
                 "estimate. Cite team pages on preferred source "
-                "domains soccerway.com, playmakerstats.com, "
-                "zerozero.pt, besoccer.com, futbol24.com, "
-                "sofascore.com, flashscore.com or fotmob.com in "
+                "domains %s in "
                 "source_urls, and no other addresses. If no such "
                 "data exists for this team, set basis to "
                 "\"unavailable\" and the rates to null."
-                % (team, league, team, label, conceded, league, team))
+                % (team, league, team, label, conceded, league, team,
+                   preferred))
     if field == "halves":
         return ("%s (%s) football: give %s first half and second half "
                 "goals scored and conceded per match this season, "
@@ -524,6 +528,12 @@ def build_queue(gaps):
                 entry["fields"].append(gap["field"])
             if gap.get("side") and gap["side"] not in entry["sides"]:
                 entry["sides"].append(gap["side"])
+            if gap.get("side") and gap.get("scope") == "side":
+                # Lane 262 High 1: one deduped team query can serve
+                # fixtures where the team is home in one and away
+                # in another, so the side travels per event.
+                entry.setdefault("event_sides", {})[
+                    str(gap["eventId"])] = gap["side"]
             entry["priority"] = max(entry["priority"], gap["priority"])
             continue
         entry = dict(gap)
@@ -531,6 +541,10 @@ def build_queue(gaps):
         entry["event_ids"] = [gap["eventId"]]
         entry["fields"] = [gap["field"]]
         entry["sides"] = [gap["side"]] if gap.get("side") else []
+        entry["event_sides"] = (
+            {str(gap["eventId"]): gap["side"]}
+            if gap.get("side") and gap.get("scope") == "side"
+            else {})
         entry["status"] = "pending"
         seen[key] = entry
         queue.append(entry)
@@ -763,37 +777,48 @@ def _ensure_oracle_stats(event):
     return event["oracle_stats"]
 
 
-def _write_reader_shapes(event, stats, field, side, value):
+
+def _rate_block_usable(block, field):
+    """Present reader block: both rates in bounds, both counts
+    at or above the present floor of five. Anything else is
+    partial and an accepted proof block may replace it."""
+    if not isinstance(block, dict):
+        return False
+    import aimode_validation as _val
+    low, high = _val.RATE_FIELD_BOUNDS[field]
+    fa, aa = _num(block.get("for_avg")), _num(block.get("against_avg"))
+    return (fa is not None and aa is not None
+            and low <= fa <= high and low <= aa <= high
+            and (_num(block.get("for_n")) or 0) >= 5
+            and (_num(block.get("against_n")) or 0) >= 5)
+
+
+def _recent_block_usable(block, field):
+    if not isinstance(block, dict):
+        return False
+    import aimode_validation as _val
+    low, high = _val.RATE_FIELD_BOUNDS[field]
+    fa, aa = _num(block.get("for")), _num(block.get("against"))
+    return (fa is not None and aa is not None
+            and low <= fa <= high and low <= aa <= high
+            and (_num(block.get("matches")) or 0) >= 5)
+
+
+def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
     """Mirror accepted values into shapes story/Arbiter already read."""
     written = []
     enrich = event.setdefault("enrichment", {})
     if not isinstance(enrich, dict):
         enrich = event["enrichment"] = {}
     v = value if isinstance(value, dict) else {}
-    if field == "corners_for_against" and side:
-        n = int(_num(v.get("matches_sample") or v.get("matches")
-                     or v.get("n")) or 0)
-        block = {"for_avg": _num(v.get("for_per_match",
-                                       v.get("for", v.get("for_avg")))),
-                 "against_avg": _num(v.get("against_per_match",
-                                           v.get("against",
-                                                 v.get("against_avg")))),
-                 "for_n": n, "against_n": n, "source": SOURCE}
-        if block["for_avg"] is not None and block["against_avg"] is not None:
-            ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
-            if "corners_lastxextended" not in ngr:
-                ngr["corners_lastxextended"] = block
-                written.append("enrichment.non_goal_rates.%s.corners_lastxextended" % side)
-            recent = stats.setdefault("recentCorners", {})
-            if side not in recent:
-                recent[side] = {
-                    "for": block["for_avg"],
-                    "against": block["against_avg"],
-                    "matches": n, "source": SOURCE}
-                written.append("oracle_stats.recentCorners." + side)
-    elif field in ("shots_for_against",
-                   "shots_on_target_for_against",
-                   "big_chances_for_against") and side:
+    if field in RATE_FIELDS and side:
+        # Lane 262 High 2: a partial block, counts below five or
+        # rates missing or out of bounds, is replaced by the
+        # accepted proof block so the lambda reads the accepted
+        # value. A present usable block is never overwritten:
+        # structured supply wins and backfill claims no consumed
+        # credit for it. A usable block this writer wrote earlier
+        # is idempotent and still counts consumed.
         stem = field[:-len("_for_against")]
         n = int(_num(v.get("matches_sample") or v.get("matches")
                      or v.get("n")) or 0)
@@ -806,19 +831,43 @@ def _write_reader_shapes(event, stats, field, side, value):
         if block["for_avg"] is not None and block["against_avg"] is not None:
             ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
             key = stem + "_lastxextended"
-            if key not in ngr:
+            existing = ngr.get(key)
+            per_match = [r for r in (ngr.get("per_match") or [])
+                         if isinstance(r, dict)
+                         and _num(r.get(stem + "_for")) is not None
+                         and _num(r.get(stem + "_against")) is not None]
+            if _rate_block_usable(existing, field):
+                if reader_out is not None:
+                    own = existing.get("source") == SOURCE
+                    reader_out["reader_shape"] = (
+                        "already_usable_gapfill" if own
+                        else "already_present_structured")
+                    reader_out["consumed"] = bool(own)
+            elif len(per_match) >= 5 and existing is None:
+                if reader_out is not None:
+                    reader_out["reader_shape"] = \
+                        "already_present_structured"
+                    reader_out["consumed"] = False
+            else:
+                replaced = existing is not None
                 ngr[key] = block
                 written.append(
                     "enrichment.non_goal_rates.%s.%s" % (side, key))
-            stats_key = ("recent" + stem.replace("_", " ").title()
-                         .replace(" ", ""))
-            recent = stats.setdefault(stats_key, {})
-            if side not in recent:
-                recent[side] = {
-                    "for": block["for_avg"],
-                    "against": block["against_avg"],
-                    "matches": n, "source": SOURCE}
-                written.append("oracle_stats.%s.%s" % (stats_key, side))
+                stats_key = ("recentCorners" if stem == "corners" else
+                             "recent" + stem.replace("_", " ").title()
+                             .replace(" ", ""))
+                recent = stats.setdefault(stats_key, {})
+                if not _recent_block_usable(recent.get(side), field):
+                    recent[side] = {
+                        "for": block["for_avg"],
+                        "against": block["against_avg"],
+                        "matches": n, "source": SOURCE}
+                    written.append(
+                        "oracle_stats.%s.%s" % (stats_key, side))
+                if reader_out is not None:
+                    reader_out["reader_shape"] = (
+                        "replaced_partial" if replaced else "written")
+                    reader_out["consumed"] = True
     elif field == "halves" and side:
         block = dict(v, source=SOURCE)
         block.setdefault("matches", int(_num(v.get("n")) or 0))
@@ -918,6 +967,8 @@ def _clean_rate_value(event, field, side, value):
         "matches", value.get("n"))))
     if n is None or n < _val.RATE_MIN_SAMPLE or int(n) != n:
         return None
+    if rates["for"] == 0 and rates["against"] == 0 and n >= 10:
+        return None
     return {"team": team, "matches_sample": int(n),
             "for_per_match": rates["for"],
             "against_per_match": rates["against"],
@@ -964,8 +1015,14 @@ def apply_gapfill(event, entries):
                               "status": "quarantined",
                               "written_to": [], "source": SOURCE})
                 continue
+        _prior_gapfill = None
+        _had_prior_gapfill = False
         if side:
-            gapfill.setdefault(field, {})[side] = value
+            _bucket = gapfill.setdefault(field, {})
+            if isinstance(_bucket, dict):
+                _had_prior_gapfill = side in _bucket
+                _prior_gapfill = _bucket.get(side)
+                _bucket[side] = value
         else:
             gapfill[field] = value
         written.append("event.gapfill." + field)
@@ -1037,9 +1094,29 @@ def apply_gapfill(event, entries):
         else:
             stats.setdefault(field, value)
             written.append("oracle_stats." + field)
-        written += _write_reader_shapes(event, stats, field, side, value)
-        trace.append({"field": field, "side": side, "status": status,
-                      "written_to": written, "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
+        reader_out = {}
+        written += _write_reader_shapes(
+            event, stats, field, side, value, reader_out=reader_out)
+        # Lane 262 High 2: consumed counts only when the reader
+        # shape was written by this apply, or was already usable
+        # from an earlier gap-fill write. A present structured
+        # block keeps its value and earns backfill no credit, and
+        # the gapfill store does not keep the unused value.
+        consumed = reader_out.get("consumed", bool(written))
+        if field in RATE_FIELDS and not consumed:
+            written = [w for w in written
+                       if not w.startswith("event.gapfill.")]
+            if side and isinstance(gapfill.get(field), dict):
+                if _had_prior_gapfill:
+                    gapfill[field][side] = _prior_gapfill
+                else:
+                    gapfill[field].pop(side, None)
+        row_trace = {"field": field, "side": side, "status": status,
+                     "written_to": written, "consumed": bool(consumed),
+                     "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE}
+        if reader_out.get("reader_shape"):
+            row_trace["reader_shape"] = reader_out["reader_shape"]
+        trace.append(row_trace)
     event["gapfill_trace"] = trace
     return trace
 
