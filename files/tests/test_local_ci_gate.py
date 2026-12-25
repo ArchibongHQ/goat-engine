@@ -101,6 +101,7 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
            "67db834de1127")
 
     def caller_lines(self):
+        # rule-map: D23 effect=gate
         script = read("scripts/local-ci-gate.sh")
         lines = script.splitlines()
         start = None
@@ -108,6 +109,7 @@ class OrphanRuleAuditCallerTests(unittest.TestCase):
             if "run orphan-rule-audit" in line:
                 start = index
                 break
+        # rule-map: D23 effect=gate
         self.assertIsNotNone(
             start, "gate script has no orphan-rule-audit step")
         block = [lines[start]]
