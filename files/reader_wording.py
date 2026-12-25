@@ -47,8 +47,10 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "EV", "ev", "LLM", "llm", "ROI", "roi", "NPA",
              "npa", "PPG", "ppg", "WDL", "wdl", "Avg", "avg",
              "n/a", "CLV", "clv", "UTC", "utc", "SRL", "srl",
-             "NB", "HARM", "w-hat", "CI", "diff", "log-loss",
-             "R12", "top5", "vs", "de-vigged", "de-vig", "nats")
+             "NB", "nb", "HARM", "w-hat", "CI", "diff",
+             "log-loss", "R12", "top5", "vs", "de-vigged",
+             "de-vig", "devigged", "devig", "nats", "min",
+             "max")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -69,6 +71,7 @@ _COMPOUND_REPLACEMENTS = (
     ("days_primary", "primary day count"),
     ("w_hat_prior", "earlier learned engine weight"),
     ("r12_bars", "sample size requirements"),
+    ("nb_corners", "negative binomial corners"),
     ("ev_plus_six", "value margin plus six"),
     ("xg_10", "expected goals 10"),
     ("no_xg", "no expected goals"),
@@ -111,6 +114,7 @@ _TOKEN_REPLACEMENTS = (
     ("SRL", "simulated reality league"),
     ("srl", "simulated reality league"),
     ("NB", "negative binomial"),
+    ("nb", "negative binomial"),
     ("HARM", "harm"),
     ("w-hat", "learned engine weight"),
     ("CI", "confidence interval"),
@@ -121,7 +125,11 @@ _TOKEN_REPLACEMENTS = (
     ("vs", "against"),
     ("de-vigged", "with bookmaker margin removed"),
     ("de-vig", "bookmaker margin removal"),
+    ("devigged", "with bookmaker margin removed"),
+    ("devig", "bookmaker margin removal"),
     ("nats", "natural log units"),
+    ("min", "minimum"),
+    ("max", "maximum"),
 )
 
 # Exact values keep their exact bytes. Approved category names
@@ -178,7 +186,12 @@ def _exact_values(exact_values):
     digits, underscores and hyphens, four to thirty-two
     characters. Anything else a caller names is judged as
     words, so an exact value list can never mask shorthand
-    that is not a possible booking code.
+    that is not a possible booking code. A named value that
+    is itself a banned shorthand token, such as a booking
+    code spelled like the difference short form, is
+    protected only at a code occurrence, beside a code
+    label, a load link or a do not place warning, so the
+    same word in ordinary prose is still judged as words.
     """
     values = {str(value) for value in exact_values or ()
               if value and re.fullmatch(
@@ -207,16 +220,11 @@ def _protect_exact(text, exact_values=()):
 
     out = _EXACT_RE.sub(_keep, text)
     for value in _exact_values(exact_values):
-        # Whole value only: a named code inside a longer word
-        # is part of that word, never a code occurrence, so
-        # protection must not mask shorthand around it.
-        pattern = re.compile(
-            r"(?<![A-Za-z0-9_-])" + re.escape(value) +
-            r"(?![A-Za-z0-9_-])")
-        if pattern.search(out):
+        if _sub_exact(out, value, None) != out:
             kept.append(value)
-            out = pattern.sub(
-                "%s%d\ue001" % (sentinel, len(kept) - 1), out)
+            out = _sub_exact(
+                out, value,
+                "%s%d\ue001" % (sentinel, len(kept) - 1))
     return out, kept, sentinel
 
 
@@ -227,12 +235,62 @@ def _restore_exact(text, kept, sentinel):
     return text
 
 
+_CODE_CONTEXT = re.compile(
+    r"(?i)\b(codes?|cancelled|do not (place|use)|load|link)"
+    r"\b[^A-Za-z0-9_-]{0,30}$|<code>\s*$")
+_CODE_FOLLOW = re.compile(
+    r"(?i)^\s*</code>|^[^A-Za-z0-9_-]{0,30}\b"
+    r"(do not (place|use)|load|link)\b")
+
+
+def _sub_exact(text, value, replacement):
+    """Replace whole-value occurrences of one exact value.
+
+    A named code inside a longer word is part of that word,
+    never a code occurrence. When the value is itself a
+    banned shorthand token, only an occurrence in code
+    context counts: beside a code label, inside a code
+    element, or beside a load link or do not place warning.
+    The same word in ordinary prose stays for the cleaner
+    and the scan to judge. A replacement of None only
+    reports whether any protected occurrence exists.
+    """
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9_-])" + re.escape(value) +
+        r"(?![A-Za-z0-9_-])")
+    scoped = value in SHORTHAND
+    parts = []
+    last = 0
+    changed = False
+    for match in pattern.finditer(text):
+        if scoped:
+            before = text[max(0, match.start() - 64):match.start()]
+            after = text[match.end():match.end() + 64]
+            alone = (before.rstrip().endswith(("\n", ":"))
+                     or not before.strip()) and \
+                (after.lstrip().startswith(("\n", ""))
+                 or not after.strip())
+            if not (_CODE_CONTEXT.search(before)
+                    or _CODE_FOLLOW.search(after) or alone):
+                continue
+        changed = True
+        if replacement is None:
+            return text + "\ue002"
+        parts.append(text[last:match.start()])
+        parts.append(replacement)
+        last = match.end()
+    if replacement is None:
+        return text
+    if not changed:
+        return text
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 def _mask_exact(text, exact_values=()):
     out = _EXACT_RE.sub(" ", text)
     for value in _exact_values(exact_values):
-        out = re.sub(
-            r"(?<![A-Za-z0-9_-])" + re.escape(value) +
-            r"(?![A-Za-z0-9_-])", " ", out)
+        out = _sub_exact(out, value, " ")
     return out
 
 

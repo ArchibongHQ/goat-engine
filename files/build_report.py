@@ -4853,7 +4853,8 @@ def _p0_edge_html(verdicts):
             "<p>%d selections with a recorded edge; median %+.1f points, "
             "mean %+.1f, tenth percentile %+.1f, twenty fifth percentile %+.1f, "
             "seventy fifth percentile %+.1f, ninetieth percentile %+.1f, "
-            "min %+.1f, max %+.1f (nearest-rank percentiles). "
+            "minimum %+.1f, maximum %+.1f, nearest rank "
+            "percentiles. "
             "%d of %d (%.1f%%) claim a positive edge; %d claim at least 10 points "
             "and carry the board's large-edge flag. Claimed edge is "
             "the model's own number, not proven edge — see the "
@@ -4908,7 +4909,8 @@ def _p0_devig_html(run_dir, date, verdicts):
                   "live/deciding." % (esc(fname), len(data),
                                       esc(dict(counts)), live_recs))
     elif corrupt:
-        detail = " " + _p0_unavailable("Devig shadow result",
+        detail = " " + _p0_unavailable(
+            "Margin removal comparison result",
                                        corrupt=corrupt)
     else:
         detail = (" No margin removal result file is in the "
@@ -5198,13 +5200,20 @@ def p1_shadow_section(run_dir=None, date=None):
     rows = "".join(
         "<tr><td>%s</td><td class='num'>%s</td><td>%s</td>"
         "<td class='num'>%s</td></tr>"
-        % (esc(fam), rec.get("n"), esc(rec.get("rung") or ""),
+        % (esc(str(fam).replace("_", " ")), rec.get("n"),
+           esc(str(rec.get("rung") or "").replace("_", " ")),
            rec.get("to_300"))
         for fam, rec in sorted((cal.get("families") or {}).items()))
     blend = cal.get("learned_blend_weight") or {}
     slices = rep.get("slices") or {}
+    slice_names = {
+        "nb_corners": "negative binomial corners",
+        "calibration_ladder": "calibration ladder"}
     counts = "; ".join(
-        "%s %s fixtures" % (name, rec.get("fixtures_recorded"))
+        "%s %s fixtures" % (
+            slice_names.get(
+                name, str(name).replace("_", " ")),
+            rec.get("fixtures_recorded"))
         for name, rec in sorted(slices.items())
         if isinstance(rec, dict) and rec.get("fixtures_recorded") is not None)
     return (
@@ -5228,6 +5237,36 @@ def p1_shadow_section(run_dir=None, date=None):
            "<th>Picks still needed to reach 300</th></tr>"
            "%s</table>\n"
            % rows if rows else ""))
+
+
+def _plain_recorded(value):
+    """One recorded mapping as plain labelled pairs.
+
+    Recorded dictionaries printed as raw dictionary text put
+    field names, quotes and braces in front of the reader.
+    Keys print with spaces instead of underscores and nested
+    mappings flatten one level into the same sentence.
+    """
+    if isinstance(value, dict):
+        parts = []
+        for key in sorted(value, key=str):
+            item = value[key]
+            label = str(key).replace("_", " ")
+            if label == "xg":
+                label = "expected goals"
+            if isinstance(item, dict):
+                inner = "; ".join(
+                    "%s %s" % (str(k).replace("_", " "),
+                               str(v).replace("_", " "))
+                    for k, v in sorted(item.items(), key=str))
+                parts.append("%s: %s" % (label, inner))
+            else:
+                parts.append("%s %s" % (
+                    label, str(item).replace("_", " ")))
+        return "; ".join(parts) or "none recorded"
+    if value is None:
+        return "none recorded"
+    return str(value).replace("_", " ")
 
 
 def audit_live_section(run_dir=None, date=None):
@@ -5344,8 +5383,9 @@ def audit_live_section(run_dir=None, date=None):
         % (lb.get("stamped"), lb.get("mean_lb_ev"),
            lb.get("negative_lb_ev_share"),
            esc(lb.get("lb_best_agrees_with_pick") or ""),
-           esc(rep.get("calibration_rungs")),
-           esc(rep.get("xg_buckets")), esc(ledger.get("status")),
+           esc(_plain_recorded(rep.get("calibration_rungs"))),
+           esc(_plain_recorded(rep.get("xg_buckets"))),
+           esc(str(ledger.get("status") or "").replace("_", " ")),
            ledger.get("entries"),
            esc(str(ledger.get("head_hash") or "")[:12]),
            claims.get("w_hat"), claims_text, corners_text, apwin_text,

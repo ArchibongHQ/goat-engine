@@ -427,13 +427,43 @@ class ReviewBlockerTests(unittest.TestCase):
                       "R12", "top5"):
             self.assertNotIn(short, cleaned)
 
+    def test_exact_banned_code_masks_only_code_occurrence(self):
+        cleaned = reader_wording.clean_and_scan_channel(
+            "SportyBet code: diff. Brier diff here, top5 tier.",
+            "telegram", exact_values=["diff"])
+        self.assertIn("code: diff", cleaned)
+        self.assertIn("Brier difference here", cleaned)
+        self.assertIn("top five tier", cleaned)
+        findings = reader_wording.scan_channel_text(
+            "SportyBet code: diff. Brier diff here.",
+            "telegram", exact_values=["diff"])
+        self.assertEqual(
+            [f["token"] for f in findings], ["diff"], findings)
+
+    def test_lower_and_unhyphenated_forms_are_banned(self):
+        findings = reader_wording.scan_channel_text(
+            "nb corners, devig result, min -6, max +12",
+            "telegram")
+        self.assertEqual(
+            {f["token"] for f in findings},
+            {"nb", "devig", "min", "max"}, findings)
+        cleaned = reader_wording.clean_and_scan_channel(
+            "nb corners, devig result, min -6, max +12",
+            "telegram")
+        self.assertIn("negative binomial corners", cleaned)
+        self.assertIn("bookmaker margin removal result", cleaned)
+        self.assertIn("minimum -6", cleaned)
+        self.assertIn("maximum +12", cleaned)
+
     def test_negative_binomial_corners_model_name_restored(self):
         import build_report
         with tempfile.TemporaryDirectory() as run:
-            record = {"slices": {"calibration_ladder": {
-                "families": {}, "n_primary": 10,
-                "days_primary": 3,
-                "learned_blend_weight": {"w_hat": 0.0}}}}
+            record = {"slices": {
+                "calibration_ladder": {
+                    "families": {}, "n_primary": 10,
+                    "days_primary": 3,
+                    "learned_blend_weight": {"w_hat": 0.0}},
+                "nb_corners": {"fixtures_recorded": 12}}}
             with open(os.path.join(
                     run, "p1_shadow_report.json"), "w") as f:
                 json.dump(record, f)
@@ -443,6 +473,9 @@ class ReviewBlockerTests(unittest.TestCase):
             "negative binomial corners model and Dixon-Coles "
             "probability spaces", cleaned)
         self.assertNotIn("Note: corners", cleaned)
+        self.assertIn(
+            "negative binomial corners 12 fixtures", cleaned)
+        self.assertNotIn("nb corners", cleaned)
 
 
 if __name__ == "__main__":

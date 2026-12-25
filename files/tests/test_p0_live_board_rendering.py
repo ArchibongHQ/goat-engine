@@ -93,7 +93,9 @@ class TestAbsentResults(P0LiveCase):
         self.assertIn("6 selections with a recorded edge", html)
         self.assertIn("4 of 6 (66.7%) claim a positive edge", html)
         self.assertIn("1 claim at least 10 points", html)
-        self.assertIn("max +12.0", html)
+        # Test-change-reason (lane 119): minimum and
+        # maximum print in full words in the edge panel.
+        self.assertIn("maximum +12.0", html)
 
     def test_no_edges_is_unavailable_not_zero(self):
         html = self.section(vs=[{"eventId": "a", "verdict": "NO_BET",

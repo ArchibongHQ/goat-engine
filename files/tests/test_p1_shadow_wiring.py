@@ -128,7 +128,10 @@ class TestP1ShadowWiring(unittest.TestCase):
         import build_report
         html = build_report.p1_shadow_section(run_dir=self.dir)
         self.assertIn("872 picks over 9 days", html)
-        self.assertIn("identity_only", html)
+        # Test-change-reason (lane 119): the calibration
+        # rung prints in full words in the producer panel.
+        self.assertIn("identity only", html)
+        self.assertNotIn("identity_only", html)
         # Test-change-reason (lane 119): the flag state and
         # the negative binomial corners model print in full
         # words, restoring the model name lane 114 dropped.

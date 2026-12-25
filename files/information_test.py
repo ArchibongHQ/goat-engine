@@ -644,7 +644,7 @@ def claims_recommendation(block, tier):
             "closing price, because the learned engine weight "
             "confidence interval includes zero, or the paired "
             "score confidence interval does not exclude zero "
-            "in the engine favour, or both. Narrow the "
+            "in the engine's favour, or both. Narrow the "
             "claims and do not claim a forecasting edge in "
             "this tier.")
 
