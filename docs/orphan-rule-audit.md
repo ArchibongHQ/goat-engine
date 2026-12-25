@@ -94,21 +94,40 @@ other rule words all judge. A slice with a bare variable bound
 and no cap word, a page size key and a capacity key do not judge;
 those are named detector limits, and a rule written that way
 answers through the annotation programme, not silence.
-Deliberate obfuscation is also a named detector limit: a dynamic
-setattr name built by concatenation, a flag write through
-leg.__dict__ or vars(leg), and object.__setattr__ do not judge
-here. A pattern detector cannot close those shapes; the wired
-caller plus human review carry them, and finding one in a diff
-is a review stop, never a pass. The same named limit covers
-the remaining ordinary forms the structural judge does not
-read: a flag value computed or held in a variable, a mapping
-built earlier and passed as update(mapping), zip built pairs,
-a dynamic flag key, an aliased update or setdefault method,
-and a merge done inside a helper function. Those shapes are
-a detector limit
-for human review and the merge record to name, never a silent
-pass, and a pass from this checker is never proof that a diff
-carries no invented rule. A condition
+Computed spellings judge by constant folding, lane740
+coordinator repair of the earlier named detector limit. A
+dynamic flag key built from literal concatenation, format, an
+f-string or a constant variable, zip built pairs with literal
+keys, a flag value bound to a literal earlier in the scope, a
+mapping built earlier and passed as update(mapping), an
+aliased update or setdefault method including alias chains, a
+merge done inside a same-file helper returning a literal or
+folded patch, a dynamic setattr name built from literal parts,
+object.__setattr__, a write through leg.__dict__ or vars(leg),
+and a setattr alias all judge exactly as the literal spelling
+judges. A shape that cannot be judged, a runtime key, value,
+mapping, method or helper result in a flag write position,
+blocks as unjudged_computed_rule instead of passing clean: map
+it to a registry row carrying Peter exact words, or rewrite it
+in a literal shape the audit can judge. Unknown shapes judge
+unjudged only in a flag write position, or on a receiver whose
+dotted name carries a rule container hint segment, leg, row,
+pick, selection, fixture, candidate, entry, bet, slip, team,
+match or final. Ordinary zip, setattr, alias and helper use outside
+those positions does not judge, plain dict data holding a flag
+key does not judge until it flows into a flag write position,
+and a rule-map annotation binding the statement judges a
+computed shape through the registry like any other rule.
+Statements walk in source order with last assignment winning,
+so cross-file helpers and imported mappings, reflection beyond
+a folded getattr name, eval and exec strings, mutation through
+containers of containers, branch-sensitive dataflow where both
+arms assign different shapes, loop-carried reassignment, a
+runtime mapping written into a receiver with no container hint,
+and deliberate obfuscation beyond constant folding stay named
+detector limits for human review and the merge record, never a
+silent pass. A pass from this checker is never proof that a
+diff carries no invented rule. A condition
 with a rule word or numeric comparison is judged with its following
 block, including a condition spanning lines, and an added enforcing
 body under existing context conditions judges the enclosing rule
