@@ -1293,6 +1293,7 @@
   "build_fixtures_file.py",
   "build_report.py",
   "ne2_packet_adapter.py",
+  "run_checklist.py",
   "slip_builder.py",
   "story_selector.py"
  ],

@@ -245,6 +245,16 @@ class TestRegenPostVerifyGate(GateBoardFileCase):
                 with open(self.path, "w", encoding="utf-8") as f:
                     json.dump(doc, f)
                 return None
+            if name == "odds refresh (Arbiter finals)":
+                # Test-change-reason: regeneration now reprices
+                # Arbiter finals after promotion and before the
+                # final slip rebuild. This wiring test stubs
+                # the network refresh and pins the step name
+                # and command, so it cannot silently vanish.
+                assert any("refresh_selection_odds.py" in str(part)
+                           for part in cmd), cmd
+                assert "--arbiter-final" in cmd, cmd
+                return None
             return real_run_step(name, cmd, run_dir, env_extra)
 
         with mock.patch.object(regen, "run_step",
@@ -256,6 +266,7 @@ class TestRegenPostVerifyGate(GateBoardFileCase):
             regen.apply_post_verify_gate(self.dir)
         self.assertEqual(calls, ["board gate (post-self-check swaps)",
                                  "arbiter (promote finals)",
+                                 "odds refresh (Arbiter finals)",
                                  "slips"])
         board = self.load()
         # F-351 C-plus: regen re-gate labels the longshot and

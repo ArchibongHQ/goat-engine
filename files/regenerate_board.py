@@ -518,6 +518,12 @@ def join_backfill_into_events(run_dir):
     """
     events_path = os.path.join(run_dir, "events.json")
     backfill_path = os.path.join(run_dir, "events_backfilled.json")
+    if not os.path.exists(events_path):
+        print("[regen] backfill join: events.json absent, zero "
+              "fixtures joined, named not hidden")
+        return {"backfill_file": "absent", "fixtures_joined": 0,
+                "keys_filled": 0, "backfill_rows_unmatched": 0,
+                "footymetrics_quarantined": 0}
     counts = {"backfill_file": "absent", "fixtures_joined": 0,
               "keys_filled": 0, "backfill_rows_unmatched": 0,
               "footymetrics_quarantined": 0}
