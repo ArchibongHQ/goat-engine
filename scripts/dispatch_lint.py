@@ -43,13 +43,20 @@ and refuses here as well as in the registry slice.
 Replay record: --replay-record PATH appends one canonical JSON line
 binding lane, owner, successor, dispatch stamp, verdict and sha256
 for brief, plan, registry, registry checker, plan slice and this
-dispatch checker to the exact bytes checked. The file is append-only.
-An exact duplicate record is idempotent and adds no line. The same
-lane and brief hash with any different binding refuses as a replay
-mismatch and appends nothing. A malformed existing line refuses and
-appends nothing. --verify-replay PATH recomputes the current hashes
-and refuses unless the exact record is present. A replay record is
-evidence of a lint run only. It does not dispatch an agent.
+dispatch checker to the exact bytes checked. The file is append-only
+and append holds an exclusive lock across read, check and write. An
+exact duplicate record is idempotent and adds no line. The same lane
+and brief hash with any different binding refuses as a replay
+mismatch and appends nothing. A malformed existing line, a duplicate
+JSON key, a record outside the closed shape, invalid UTF-8, or a file
+not ending in a newline, the torn-append shape, refuses by name and
+appends nothing, so existing evidence is never concatenated over or
+destroyed. Invalid UTF-8 in the brief refuses by name with exit 2.
+Duplicate label variants of the registry pair, rows, exact-words and
+artefact lines refuse beside the exact lines. --verify-replay PATH
+recomputes the current hashes and refuses unless the exact record is
+present. A replay record is evidence of a lint run only. It does not
+dispatch an agent.
 
 Production caller absent: no repository code spawns lanes, and this
 checker is isolated until the coordinator wiring window runs it
@@ -107,6 +114,10 @@ Usage:
 Exit 0 complete, exit 2 incomplete with every gap named by slice.
 """
 import argparse
+try:
+    import fcntl
+except ImportError:  # non-POSIX host: append refuses by name below
+    fcntl = None
 import hashlib
 import json
 import os
@@ -116,6 +127,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plan_brief_lint import _label_variant_count
 from plan_brief_lint import lint_brief as s7_lint
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -145,8 +157,9 @@ def sha256_of(path):
 def artefact_hashes(brief_path, lint_path, registry_path):
     plan_path = None
     try:
-        with open(brief_path) as f:
-            for line in f:
+        with open(brief_path, "rb") as f:
+            for raw in f:
+                line = raw.decode("utf-8", errors="replace")
                 if line.startswith("Plan:"):
                     value = line[len("Plan:"):].strip()
                     if re.fullmatch(r"(~/\S+|/\S+)/PLAN\.md", value):
@@ -170,6 +183,10 @@ def _field_values(text, label):
 
 def _single_hash_line(text, label, problems):
     values = _field_values(text, label)
+    if _label_variant_count(text.splitlines(), label) != 1:
+        problems.append(
+            f"{label.lower()} line must appear exactly once with no "
+            "label variant beside the exact line")
     if len(values) != 1 or not re.fullmatch(r"[0-9a-f]{64}", values[0] if values else ""):
         problems.append(
             f"{label.lower()} line must appear exactly once with one "
@@ -231,10 +248,14 @@ def row_problems(text, registry_path):
         rows = {row["id"]: row for row in registry["rows"]}
     except (OSError, ValueError, KeyError, TypeError) as error:
         return [f"directive registry unreadable for row binding: {error}"]
+    problems = []
+    if _label_variant_count(text.splitlines(), "Registry rows") != 1:
+        problems.append(
+            "registry rows line must appear exactly once with no "
+            "label variant beside the exact line")
     cited = []
     for value in _field_values(text, "Registry rows"):
         cited.extend(re.findall(r"\bD\d+\b", value))
-    problems = []
     if len(cited) != len(set(cited)):
         problems.append("registry rows line cites a row more than once")
     for row_id in cited:
@@ -255,6 +276,13 @@ def row_problems(text, registry_path):
             continue
         kind, payload = blocks[0]
         hash_values = _field_values(text, f"Exact words sha256 ({row_id})")
+        if _label_variant_count(
+                text.splitlines(),
+                f"Exact words sha256 ({row_id})") != 1:
+            problems.append(
+                f"exact words sha256 ({row_id}) line must appear "
+                "exactly once with no label variant beside it")
+            continue
         if len(hash_values) != 1:
             problems.append(
                 f"exact words sha256 ({row_id}) line must appear "
@@ -298,6 +326,11 @@ def row_problems(text, registry_path):
                 f"registry row {row_id} has unrecognised verbatim "
                 f"status {status!r}, dispatch refuses")
         artefact = _field_values(text, f"Artefact field ({row_id})")
+        if _label_variant_count(
+                text.splitlines(), f"Artefact field ({row_id})") > 1:
+            problems.append(
+                f"artefact field ({row_id}) line must appear at most "
+                "once with no label variant beside the exact line")
         if row.get("artefact_field") and artefact != [row["artefact_field"]]:
             problems.append(
                 f"artefact field ({row_id}) must copy the registry "
@@ -314,7 +347,7 @@ def registry_slice(brief_path, lint_path, registry_path, timeout=60):
     try:
         proc = subprocess.run(
             [sys.executable, lint_path, "--registry", registry_path, brief_path],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, text=True, errors="replace", timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return [f"registry lint timed out after {timeout} seconds, "
@@ -341,8 +374,12 @@ def dispatch_lint(brief_path, lint_path=PINNED_REGISTRY_LINT,
                   registry_path=PINNED_REGISTRY_JSON,
                   allow_test_overrides=False, timeout=60):
     """Returns (s7_problems, registry_problems, registry_output)."""
-    with open(brief_path) as f:
-        text = f.read()
+    try:
+        with open(brief_path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as error:
+        return ([f"brief unreadable, not valid utf-8 text, dispatch "
+                 f"refuses by name: {error}"], [], [])
     s7_problems = s7_lint(text, brief_path=brief_path)
     override_problems = []
     if not allow_test_overrides:
@@ -456,7 +493,7 @@ def build_replay_record(brief_path, lint_path, registry_path, verdict):
     try:
         with open(brief_path, encoding="utf-8") as handle:
             text = handle.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         text = ""
     hashes = artefact_hashes(brief_path, lint_path, registry_path)
     here = os.path.dirname(os.path.abspath(__file__))
@@ -482,39 +519,113 @@ def build_replay_record(brief_path, lint_path, registry_path, verdict):
     return finalise_replay_record(record)
 
 
-def _read_replay_records(path):
+_REPLAY_HASH_NAMES = ("brief", "plan", "registry", "registry_checker",
+                      "plan_slice", "dispatch_checker")
+_REPLAY_FIELDS = frozenset((
+    "schema", "lane", "owner", "successor", "dispatch_stamp",
+    "verdict", "dispatch_proof_claimed", "hashes", "record_sha256"))
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _record_shape_problem(record):
+    """Closed replay record shape, checked before any field is read."""
+    if not isinstance(record, dict) or set(record) != _REPLAY_FIELDS:
+        return "record fields are not the closed dispatch-replay-v1 set"
+    if record["schema"] != "dispatch-replay-v1":
+        return "record schema is not dispatch-replay-v1"
+    if record["lane"] is not None and not (
+            isinstance(record["lane"], str)
+            and re.fullmatch(r"\d+", record["lane"])):
+        return "record lane is not a lane number string or null"
+    for field in ("owner", "successor", "dispatch_stamp"):
+        if record[field] is not None and not isinstance(
+                record[field], str):
+            return f"record {field} is not a string or null"
+    if record["verdict"] not in ("pass", "refuse"):
+        return "record verdict is not pass or refuse"
+    if record["dispatch_proof_claimed"] is not False:
+        return "record dispatch_proof_claimed is not false"
+    hashes = record["hashes"]
+    if not isinstance(hashes, dict) or \
+            set(hashes) != set(_REPLAY_HASH_NAMES):
+        return "record hashes are not the closed six-hash record"
+    for name, value in hashes.items():
+        if value is not None and not (
+                isinstance(value, str) and _HEX64.fullmatch(value)):
+            return f"record hash {name} is not a sha256 value or null"
+    if not (isinstance(record["record_sha256"], str)
+            and _HEX64.fullmatch(record["record_sha256"])):
+        return "record record_sha256 is not a sha256 value"
+    return None
+
+
+def _no_duplicate_keys(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise ValueError(f"duplicate json key {key!r}")
+        record[key] = value
+    return record
+
+
+def _parse_replay_content(content):
+    """Parse replay bytes. Returns (records, problems).
+
+    A file not ending in a newline is the torn-append shape and
+    refuses whole: appending would concatenate onto the last line
+    and destroy both records as evidence.
+    """
+    if not content:
+        return [], []
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return [], [
+            "replay record is not valid utf-8 text, malformed record "
+            f"refuses and appends nothing: {error}"]
+    if not text.endswith("\n"):
+        return [], [
+            "replay record file does not end in a newline, the "
+            "torn-append shape refuses and appends nothing so the "
+            "last record is never concatenated over"]
     records = []
     problems = []
-    if not os.path.exists(path):
-        return records, problems
-    try:
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.readlines()
-    except OSError as error:
-        return [], [f"replay record unreadable, appends nothing: {error}"]
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             problems.append(
                 f"replay record line {number} is blank, malformed "
                 "record refuses and appends nothing")
             continue
         try:
-            record = json.loads(line)
-        except ValueError:
+            record = json.loads(line, object_pairs_hook=_no_duplicate_keys)
+        except ValueError as error:
+            kind = ("duplicate json key" if "duplicate" in str(error)
+                    else "malformed json")
             problems.append(
-                f"replay record line {number} is malformed json, "
+                f"replay record line {number} is {kind}, "
                 "refuses and appends nothing")
             continue
-        if not isinstance(record, dict) or \
-                record.get("schema") != "dispatch-replay-v1" or \
-                finalise_replay_record(record) != record:
+        shape = _record_shape_problem(record)
+        if shape or finalise_replay_record(record) != record:
             problems.append(
-                f"replay record line {number} is malformed or its "
-                "record hash does not recompute, refuses and "
-                "appends nothing")
+                f"replay record line {number} is malformed"
+                + (f": {shape}" if shape else
+                   " or its record hash does not recompute")
+                + ", refuses and appends nothing")
             continue
         records.append(record)
     return records, problems
+
+
+def _read_replay_records(path):
+    if not os.path.exists(path):
+        return [], []
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+    except OSError as error:
+        return [], [f"replay record unreadable, appends nothing: {error}"]
+    return _parse_replay_content(content)
 
 
 def append_replay_record(path, record):
@@ -522,35 +633,57 @@ def append_replay_record(path, record):
 
     Returns (status, problems) with status appended, duplicate or
     refused. Same lane and brief hash with any different binding is
-    a replay mismatch and appends nothing. The file is opened for
-    append only and flushed to disk before success is reported.
+    a replay mismatch and appends nothing. An exclusive lock is held
+    across read, duplicate and mismatch check, and append, so two
+    concurrent appends serialise instead of both passing the checks.
+    The record is flushed to disk before success is reported.
     """
+    if fcntl is None:
+        return "refused", [
+            "replay record append lock unavailable on this host, "
+            "appends nothing rather than append unlocked"]
     record = finalise_replay_record(record)
-    existing, problems = _read_replay_records(path)
-    if problems:
-        return "refused", problems
-    for prior in existing:
-        if prior == record:
-            return "duplicate", []
-        if prior.get("lane") == record.get("lane") and \
-                prior.get("hashes", {}).get("brief") == \
-                record.get("hashes", {}).get("brief"):
-            return "refused", [
-                "replay mismatch: same lane and brief hash already "
-                "recorded with a different plan, registry, checker, "
-                "stamp or verdict binding, appends nothing, fresh "
-                "brief bytes and fresh lint required"]
+    shape = _record_shape_problem(record)
+    if shape:
+        return "refused", [
+            f"replay record to append is malformed: {shape}, "
+            "appends nothing"]
     try:
         parent = os.path.dirname(os.path.abspath(path))
         os.makedirs(parent, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(_canonical_record_bytes(record).decode("utf-8"))
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        handle = open(path, "a+b")
     except OSError as error:
         return "refused", [
             f"replay record could not be appended: {error}"]
+    with handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            handle.seek(0)
+            existing, problems = _parse_replay_content(handle.read())
+            if problems:
+                return "refused", problems
+            for prior in existing:
+                if prior == record:
+                    return "duplicate", []
+                if prior["lane"] == record["lane"] and \
+                        prior["hashes"]["brief"] == \
+                        record["hashes"]["brief"]:
+                    return "refused", [
+                        "replay mismatch: same lane and brief hash "
+                        "already recorded with a different plan, "
+                        "registry, checker, stamp or verdict binding, "
+                        "appends nothing, fresh brief bytes and fresh "
+                        "lint required"]
+            handle.seek(0, os.SEEK_END)
+            handle.write(_canonical_record_bytes(record))
+            handle.write(b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        except OSError as error:
+            return "refused", [
+                f"replay record could not be appended: {error}"]
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     return "appended", []
 
 
