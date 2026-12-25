@@ -175,7 +175,11 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
         # v17: 25 Dec full words floor label wording only,
         # counts unchanged, see promotion_log.json.
-        self.assertEqual(manifest["master_version"], "v17")
+        # v18: 25 Dec Double Chance combined cover stamp wording
+        # from Peter narrow exception approval, validator output
+        # text changed, counts and board hash unchanged, see
+        # promotion_log.json.
+        self.assertEqual(manifest["master_version"], "v18")
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
