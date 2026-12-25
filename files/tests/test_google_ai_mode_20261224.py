@@ -1253,6 +1253,105 @@ class Lane185ProducerAccountingTest(unittest.TestCase):
             stats["explicit_unavailable_reasons"]
             ["Alpha FC"][0])
 
+    def test_route_continues_after_prose_quarantine_candidate(self):
+        # Lane 187, lane 186 finding 1: a prose candidate from
+        # the first route must not cap acquisition. The second
+        # route carries a record that validates, so the team
+        # ends accepted, and the rejected first candidate stays
+        # named in the audit trail without counting as
+        # quarantined beside the accepted unit.
+        routes = [
+            ("cloud", lambda q: "Alpha FC xG is 1.42 and "
+                                "xGA is 1.08."),
+            ("live", lambda q: xg_json_answer(q)),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                ["Alpha FC"], {}, Path(tmp) / "ai_mode_xg.json",
+                None, ask_routes=routes, sleep_s=0,
+                sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC"]), date=DATE)
+        self.assertEqual(stats["queried"], 2)
+        self.assertEqual(stats["answered"], 1)
+        self.assertEqual(stats["parsed"], 1)
+        self.assertEqual(stats["matched"], 1)
+        self.assertEqual(stats["quarantined"], [])
+        self.assertEqual(stats["lawful_quarantined_count"], 0)
+        self.assertEqual(stats["unparsed"], [])
+        self.assertEqual(stats["explicit_unavailable"], [])
+        rejections = stats["route_rejections"]
+        self.assertEqual(len(rejections), 1)
+        self.assertEqual(rejections[0]["team"], "Alpha FC")
+        self.assertEqual(rejections[0]["route"], "cloud")
+        self.assertIn("prose_xg_no_sample_source_as_of",
+                      rejections[0]["reasons"])
+        accepted = list(stats["table"].values())[0]
+        self.assertIn("prose_xg_no_sample_source_as_of",
+                      accepted["prior_route_rejection_reasons"])
+
+    def test_route_continues_after_validator_rejection(self):
+        def rejected(query):
+            team = query.split(" football xG")[0].strip()
+            return json.dumps({
+                "team": team, "competition": "Test League",
+                "season": "2026/27", "matches_sample": None,
+                "xg_for_per_match": 1.42,
+                "xg_against_per_match": 1.08,
+                "xg_basis": "expected_goals", "as_of": DATE,
+                "source_urls": []})
+
+        routes = [("cloud", rejected),
+                  ("live", lambda q: xg_json_answer(q))]
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                ["Alpha FC"], {}, Path(tmp) / "ai_mode_xg.json",
+                None, ask_routes=routes, sleep_s=0,
+                sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC"]), date=DATE)
+        self.assertEqual(stats["answered"], 1)
+        self.assertEqual(stats["matched"], 1)
+        self.assertEqual(stats["quarantined"], [])
+        self.assertTrue(stats["route_rejections"][0]["reasons"])
+
+    def test_all_routes_rejected_classifies_once_with_reasons(self):
+        def rejected(query):
+            team = query.split(" football xG")[0].strip()
+            return json.dumps({
+                "team": team, "competition": "Test League",
+                "season": "2026/27", "matches_sample": None,
+                "xg_for_per_match": 1.42,
+                "xg_against_per_match": 1.08,
+                "xg_basis": "expected_goals", "as_of": DATE,
+                "source_urls": []})
+
+        routes = [
+            ("cloud", lambda q: "Alpha FC xG is 1.42 and "
+                                "xGA is 1.08."),
+            ("live", rejected),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                ["Alpha FC"], {}, Path(tmp) / "ai_mode_xg.json",
+                None, ask_routes=routes, sleep_s=0,
+                sleep=lambda s: None,
+                team_scopes=xg_scopes(["Alpha FC"]), date=DATE)
+        self.assertEqual(stats["queried"], 2)
+        self.assertEqual(stats["answered"], 1)
+        self.assertEqual(stats["parsed"], 1)
+        self.assertEqual(stats["matched"], 0)
+        self.assertEqual(stats["quarantined"], ["Alpha FC"])
+        self.assertEqual(stats["lawful_quarantined_count"], 1)
+        reasons = stats["lawful_quarantined_reasons"]["Alpha FC"]
+        self.assertIn("prose_xg_no_sample_source_as_of", reasons)
+        self.assertTrue(any(
+            "sample" in reason or "source" in reason
+            for reason in reasons), reasons)
+        classified = (stats["matched"]
+                      + stats["lawful_quarantined_count"]
+                      + stats["unparsed_count"]
+                      + stats["explicit_unavailable_count"])
+        self.assertEqual(classified, stats["answered"])
+
     def test_apply_stats_cache_form_shapes_fail_closed(self):
         shapes = [
             ("list", ["W", "W", "D"], False),

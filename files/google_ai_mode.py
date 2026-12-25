@@ -2031,6 +2031,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
              "blocked": False, "route_blocked": False,
              "blocked_routes": [], "deadline": False,
              "offline": ask is None and not ask_routes and not live,
+             "route_rejections": [],
              "remaining_teams": []}
     _xg_classification_init(stats)
     budget = _budget_seconds(deadline_epoch, budget_s, clock=time.time)
@@ -2092,6 +2093,14 @@ def collect_xg(teams, structured_table, cache_path: Path,
             continue
         query = xg_tool._QUERY_TMPL.format(team=team)
         found = None
+        # A quarantined candidate from one route is retained,
+        # never terminal. Acquisition must not cap at the
+        # first rejected answer while another route can still
+        # return a record that validates (lane 186 finding 1).
+        # The retained candidate classifies the team only
+        # after every route has been tried and none accepted.
+        quarantine_candidate = None
+        candidate_reasons = []
         answered = False
         parser_reasons = []
         validator_reasons = []
@@ -2123,10 +2132,12 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 parsed_record = None
                 _reasons = ["parser_exception:%s"
                             % type(exc).__name__]
-            parser_reasons.extend(_xg_reason_list(_reasons, ""))
-            unavailable_reasons.extend(
-                _xg_explicit_unavailable_reasons(
-                    answer or text, parsed_record, _reasons))
+            route_parser_reasons = _xg_reason_list(_reasons, "")
+            parser_reasons.extend(route_parser_reasons)
+            route_unavailable = _xg_explicit_unavailable_reasons(
+                answer or text, parsed_record, _reasons)
+            unavailable_reasons.extend(route_unavailable)
+            route_validator_reasons = []
             if parsed_record:
                 _scope = (team_scopes or {}).get(team) or (None, None)
                 payload, _why = validated_xg_record(
@@ -2136,36 +2147,76 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 if payload:
                     found = payload
                     break
-                validator_reasons.extend(
-                    _xg_reason_list(_why, ""))
-                unavailable_reasons.extend(
-                    _xg_explicit_unavailable_reasons(
-                        answer or text, parsed_record, _why))
-            found = xg_tool._extract_xg_from_text(answer or text)
-            if found:
+                route_validator_reasons = _xg_reason_list(_why, "")
+                validator_reasons.extend(route_validator_reasons)
+                route_unavailable = list(dict.fromkeys(
+                    route_unavailable
+                    + _xg_explicit_unavailable_reasons(
+                        answer or text, parsed_record, _why)))
+                unavailable_reasons.extend(route_unavailable)
+            rejections_before = len(stats["route_rejections"])
+            prose = xg_tool._extract_xg_from_text(answer or text)
+            if prose:
                 reasons = list(dict.fromkeys(
-                    validator_reasons
+                    route_validator_reasons
                     + ["prose_xg_no_sample_source_as_of"]))
-                found = dict(found, _quarantine=reasons)
-                break
-            if parsed_record and not unavailable_reasons:
+                if quarantine_candidate is None:
+                    quarantine_candidate = dict(prose)
+                candidate_reasons = list(dict.fromkeys(
+                    candidate_reasons + reasons))
+                stats["route_rejections"].append({
+                    "team": team, "route": route_name,
+                    "reasons": reasons})
+                continue
+            if parsed_record and not route_unavailable:
                 # A record parsed and the validator rejected it.
                 # That unit is parsed and quarantined with the
                 # validator reasons, never unparsed and never
-                # silently dropped from the answered count.
-                found = {
-                    "xgf": parsed_record.get(
-                        "xg_for_per_match",
-                        parsed_record.get("xgf")),
-                    "xga": parsed_record.get(
-                        "xg_against_per_match",
-                        parsed_record.get("xga")),
-                    "_quarantine": list(dict.fromkeys(
-                        validator_reasons
-                        or parser_reasons
-                        or ["validator_reason_missing"])),
-                }
-                break
+                # silently dropped from the answered count. A
+                # later route may still validate, so the
+                # candidate is retained and the loop continues.
+                reasons = list(dict.fromkeys(
+                    route_validator_reasons
+                    or route_parser_reasons
+                    or ["validator_reason_missing"]))
+                if quarantine_candidate is None:
+                    quarantine_candidate = {
+                        "xgf": parsed_record.get(
+                            "xg_for_per_match",
+                            parsed_record.get("xgf")),
+                        "xga": parsed_record.get(
+                            "xg_against_per_match",
+                            parsed_record.get("xga")),
+                    }
+                candidate_reasons = list(dict.fromkeys(
+                    candidate_reasons + reasons))
+                stats["route_rejections"].append({
+                    "team": team, "route": route_name,
+                    "reasons": reasons})
+                continue
+            if len(stats["route_rejections"]) == rejections_before:
+                # This route answered and did not accept, but
+                # produced no quarantined candidate. Its parser,
+                # validator or unavailable reasons still belong
+                # in the audit trail, and a later route still
+                # gets its chance to validate.
+                reasons = list(dict.fromkeys(
+                    route_validator_reasons
+                    + route_parser_reasons
+                    + route_unavailable))
+                if reasons:
+                    candidate_reasons = list(dict.fromkeys(
+                        candidate_reasons + reasons))
+                    stats["route_rejections"].append({
+                        "team": team, "route": route_name,
+                        "reasons": reasons})
+        if not found and quarantine_candidate is not None:
+            # Every route was tried and none validated. The
+            # retained candidate now classifies the team once,
+            # with the merged reasons from every rejected
+            # candidate on every route.
+            found = dict(quarantine_candidate,
+                         _quarantine=candidate_reasons)
         if answered:
             stats["answered"] += 1
         if not found:
@@ -2200,8 +2251,17 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["remaining_teams"].append(team)
             write_json_atomic(cache_path, table)
             continue
-        table[key] = dict(found, src=SOURCE_XG,
-                          fetched_at=found.get("fetched_at") or utc_now_iso())
+        accepted_record = dict(
+            found, src=SOURCE_XG,
+            fetched_at=found.get("fetched_at") or utc_now_iso())
+        if candidate_reasons:
+            # The accepted later route stands. The rejected
+            # earlier candidates stay named on the record for
+            # audit, and the team counts accepted only, never
+            # accepted and quarantined for one answered unit.
+            accepted_record["prior_route_rejection_reasons"] = \
+                candidate_reasons
+        table[key] = accepted_record
         stats["parsed"] += 1
         stats["matched"] += 1
         write_json_atomic(cache_path, table)
