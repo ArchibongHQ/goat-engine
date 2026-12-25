@@ -513,3 +513,87 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   assert.ok(!JSON.stringify(after.data).includes(code));
 });
 
+// Lane742: the journal leg hash is recomputed from slip legs or
+// carried from a corroborating registry row, never copied from the
+// bound identity alone. A wrong but well-formed bound hash beside a
+// stripped slip must never reach the journal.
+const wrongLegHash = () => b8Hash('legs', 'wrong-leg-set');
+
+test('B8 wrong bound leg hash with legs present refuses, state identical', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  const before = JSON.stringify(r.db.data);
+  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
+    b.freeTrialSlip.legs = legs();
+    b.freeTrialClaim.legIdentityHash = wrongLegHash();
+  }));
+  assert.ok(got.slip === null);
+  assert.equal(got.reason, 'board_identity_mismatch');
+  assert.equal(JSON.stringify(r.db.data), before);
+});
+
+test('B8 wrong bound leg hash, stripped slip, registry corroborates correct hash', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  // Registry row recorded from a legs-present board, so its leg
+  // hash is recomputed proof, not bound-supplied.
+  r.product.recordBoardDay(coded('2026-12-27', code));
+  const before = JSON.stringify(r.db.data);
+  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
+    b.freeTrialClaim.legIdentityHash = wrongLegHash();
+  }));
+  assert.ok(got.slip === null);
+  assert.equal(got.reason, 'board_identity_mismatch');
+  assert.equal(JSON.stringify(r.db.data), before);
+});
+
+test('B8 stripped slip, no registry row, journal leg hash is null not bound', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  const wrong = wrongLegHash();
+  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
+    b.freeTrialClaim.legIdentityHash = wrong;
+  }));
+  assert.equal(got.state, 'revealed');
+  assert.ok(got.slip.code === code);
+  const claim = r.db.data.freeTrialClaims[0];
+  assert.equal(claim.legIdentityHash, null);
+  assert.equal(claim.legIdentityHashLimit, 'leg_hash_unproven_stripped_slip');
+  assert.ok(!JSON.stringify(r.db.data).includes(wrong),
+    'bound-supplied wrong hash is stored nowhere');
+  const registry = r.db.data.codedDayRegistry
+    .find((x) => x.status === 'coded');
+  assert.equal(registry.legIdentityHash, null);
+});
+
+test('B8 registry row without leg hash journals null with named limit', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  // Recording the stripped bound board leaves a registry row with
+  // no proven leg hash.
+  r.product.recordBoardDay(boundBoard('2026-12-27', code));
+  const got = r.claim(boundBoard('2026-12-27', code));
+  assert.equal(got.state, 'revealed');
+  const claim = r.db.data.freeTrialClaims[0];
+  assert.equal(claim.legIdentityHash, null);
+  assert.equal(claim.legIdentityHashLimit, 'registry_leg_hash_absent');
+});
+
+test('B8 bound, registry, and recomputed leg hash agreeing journals exact', () => {
+  const code = synthetic();
+  const tuples = legs().map((l) => [l.eventId, l.market, l.specifier, l.outcome])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const exact = b8Hash('legs', JSON.stringify(tuples));
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  r.product.recordBoardDay(coded('2026-12-27', code));
+  const got = r.claim(boundBoard('2026-12-27', code));
+  assert.equal(got.state, 'revealed');
+  const claim = r.db.data.freeTrialClaims[0];
+  assert.equal(claim.legIdentityHash, exact);
+  assert.equal(claim.legIdentityHashLimit, null);
+});
