@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import aimode_validation as val  # noqa: E402
 import aimode_xg  # noqa: E402
 import google_ai_mode as gam  # noqa: E402
 
@@ -262,6 +263,122 @@ class TotalsDuplicateSpellings(unittest.TestCase):
         payload, why = validate(row)
         self.assertIsNone(payload)
         self.assertIn("xg_for_total_inconsistent", why)
+
+
+class TotalsNonNumericStated(unittest.TestCase):
+    """Lane722: a stated non-numeric total refuses by name.
+
+    Lane718 found a lone boolean or string total carried raw into
+    the accepted payload because the validator totals check skipped
+    non-numbers. A stated total that is not a finite number now
+    quarantines as xg_for_total_not_numeric or
+    xg_against_total_not_numeric, never coerced, never first-wins,
+    and no accepted payload carries the raw value. A lone null
+    stays lawful absence: the query template itself asks for a
+    season total or null. A null stated beside a numeric spelling
+    disagrees with that spelling and conflicts by name.
+    """
+
+    def test_lone_boolean_and_string_totals_refuse_by_name(self):
+        for over in ({"xg_for_total": True},
+                     {"xg_for_total": "19.2"},
+                     {"xg_against_total": False},
+                     {"xg_against_total": "12.0"}):
+            payload, why = validate(template(**over))
+            self.assertIsNone(payload, over)
+            label = next(iter(over))
+            self.assertIn("%s_not_numeric" % label, why, over)
+
+    def test_lone_duplicate_spelling_non_numeric_refuses(self):
+        for spelling, bad, label in (
+                ("xgf_total", True, "xg_for_total"),
+                ("xgf_total", "19.2", "xg_for_total"),
+                ("total_xg_for", [19.2], "xg_for_total"),
+                ("xg_for_season_total", {"value": 19.2},
+                 "xg_for_total"),
+                ("xga_total", True, "xg_against_total"),
+                ("xga_total", "12.0", "xg_against_total"),
+                ("total_xg_against", [12.0], "xg_against_total"),
+                ("xg_against_season_total", {"value": 12.0},
+                 "xg_against_total")):
+            row = template()
+            del row[label]
+            row[spelling] = bad
+            payload, why = validate(row)
+            self.assertIsNone(payload, (spelling, bad))
+            self.assertIn("%s_not_numeric" % label, why,
+                          (spelling, bad))
+
+    def test_non_numeric_beside_canonical_never_first_wins(self):
+        for over, label in (({"xgf_total": True}, "xg_for_total"),
+                            ({"xgf_total": "19.2"}, "xg_for_total"),
+                            ({"xga_total": True},
+                             "xg_against_total"),
+                            ({"xga_total": "12.0"},
+                             "xg_against_total")):
+            payload, why = validate(template(**over))
+            self.assertIsNone(payload, over)
+            self.assertIn("xg_name_conflict", why, over)
+            self.assertIn("%s_not_numeric" % label, why, over)
+
+    def test_equal_non_numeric_duplicates_still_refuse(self):
+        payload, why = validate(template(
+            xg_for_total="19.2", xgf_total="19.2"))
+        self.assertIsNone(payload)
+        self.assertIn("xg_for_total_not_numeric", why)
+        payload, why = validate(template(
+            xg_against_total=True, xga_total=True))
+        self.assertIsNone(payload)
+        self.assertIn("xg_against_total_not_numeric", why)
+
+    def test_non_finite_totals_refuse_by_name(self):
+        for bad in (math.nan, math.inf, -math.inf):
+            payload, why = validate(template(xg_for_total=bad))
+            self.assertIsNone(payload, bad)
+            self.assertIn("xg_for_total_not_numeric", why, bad)
+
+    def test_null_beside_numeric_spelling_conflicts(self):
+        payload, why = validate(template(xgf_total=None))
+        self.assertIsNone(payload)
+        self.assertIn("xg_name_conflict", why)
+        row = template(xg_for_total=None, xgf_total=19.2)
+        payload, why = validate(row)
+        self.assertIsNone(payload)
+        self.assertIn("xg_name_conflict", why)
+
+    def test_lone_null_and_absent_totals_stay_lawful(self):
+        payload, why = validate(template(
+            xg_for_total=None, xg_against_total=None))
+        self.assertIsNotNone(payload, why)
+        self.assertNotIn("xg_for_total", payload)
+        self.assertNotIn("xg_against_total", payload)
+        row = template()
+        del row["xg_for_total"], row["xg_against_total"]
+        payload, why = validate(row)
+        self.assertIsNotNone(payload, why)
+        self.assertNotIn("xg_for_total", payload)
+        self.assertNotIn("xg_against_total", payload)
+
+    def test_validator_itself_refuses_stated_non_numeric_total(self):
+        candidate = {"team": "Alpha FC",
+                     "competition": "Test League",
+                     "season": "2026/27", "matches": 12,
+                     "xg_for": 1.6, "xg_against": 1.0,
+                     "xg_for_total": "19.2",
+                     "xg_against_total": True,
+                     "metric_kind": "measured_xg",
+                     "as_of": "2026-12-23",
+                     "source_urls": [
+                         "https://footystats.org/clubs/alpha-fc"]}
+        verdict = val.validate_xg_record(
+            candidate, expected_team="Alpha FC", kickoff=DATE,
+            competition="Test League", season="2026/27")
+        self.assertNotEqual(verdict["status"], "accepted")
+        self.assertIsNone(verdict["payload"])
+        self.assertIn("xg_for_total_not_numeric",
+                      verdict["reasons"])
+        self.assertIn("xg_against_total_not_numeric",
+                      verdict["reasons"])
 
 
 if __name__ == "__main__":

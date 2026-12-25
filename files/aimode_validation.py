@@ -330,14 +330,21 @@ def validate_xg_record(record, *, expected_team, competition=None,
         if not MIN_XG_TOTAL_PER_MATCH <= total <= MAX_XG_TOTAL_PER_MATCH:
             reasons.append("xg_total_out_of_bounds")
 
-    # Totals, when stated, must agree with per-match values and sample.
-    if matches:
-        for label, per_match in (("xg_for", xg_for),
-                                 ("xg_against", xg_against)):
-            stated_total = _number(record.get(label + "_total"))
-            if stated_total is not None and per_match is not None:
-                if abs(stated_total - per_match * matches) > max(0.6, 0.08 * stated_total):
-                    reasons.append("%s_total_inconsistent" % label)
+    # Totals, when stated, must agree with per-match values and
+    # sample. A stated total that is not a finite number refuses
+    # by name: boolean, string, list, object, NaN and infinity
+    # are never coerced and never skipped into an accepted
+    # payload. A null total states no total and stays absent.
+    for label, per_match in (("xg_for", xg_for),
+                             ("xg_against", xg_against)):
+        raw_total = record.get(label + "_total")
+        stated_total = _number(raw_total)
+        if raw_total is not None and stated_total is None:
+            reasons.append("%s_total_not_numeric" % label)
+        elif matches and stated_total is not None \
+                and per_match is not None:
+            if abs(stated_total - per_match * matches) > max(0.6, 0.08 * stated_total):
+                reasons.append("%s_total_inconsistent" % label)
 
     kind = _fold(record.get("metric_kind") or requested_kind).replace(" ", "_")
     basis = _fold(record.get("basis"))
