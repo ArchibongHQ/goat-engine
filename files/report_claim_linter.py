@@ -5,8 +5,9 @@ independent review, in lane 283 after the lane 272 re-review, in
 lane 304 after the lane 299 re-review, in lane 328 after the
 lane 321 re-review, in lane 372 after the lane 346 re-review, in
 lane 390 after the lane 382 re-review, in lane 405 after the
-lane 399 re-review, in lane 416 after the lane 413 re-review and
-in lane 426 after the lane 424 re-review. A
+lane 399 re-review, in lane 416 after the lane 413 re-review, in
+lane 426 after the lane 424 re-review and in lane 431 after the
+lane 429 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -33,7 +34,7 @@ from the integrated tree, never force the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
-After the central shapes added through lane 426, remaining synonyms
+After the central shapes added through lane 431, remaining synonyms
 and wider rewordings, such as tests all came back green or all of
 the tests came back green, are a named shape limit in this code and
 in the merge record: the list does not chase synonyms forever, the
@@ -118,7 +119,10 @@ CLAIM_WORDS = (
 # added the ordinary grammar lane 424 named on those same shapes:
 # optional the in all the tests or checks came back green, and
 # optional branch in main branch has, includes, carries or
-# contains the fix.
+# contains the fix. Lane 431 made a hyphen between words in these
+# multiword shapes read as a space in the shared matching below,
+# so main-branch already has-the-fix and all-the-tests came-back
+# green cannot pass by punctuation alone.
 # After these central shapes, remaining synonyms are the named
 # shape limit in the module docstring, never chased forever. One list
 # feeds the standalone claim check, the stage clause check and the
@@ -216,6 +220,15 @@ _STATE_CLAIM_PHRASES = (
     ("board is up", r"\bboard\s+is\s+up\b"),
     ("in subscribers hands",
      r"\bin\s+(?:subscribers?|users?|customers?)['\u2019]?\s+hands\b"),
+)
+
+# Lane 431: in the shared state shapes above, a hyphen joining
+# words is the same separator as a space. Transforming the one
+# list keeps the standalone, stage clause, disguised affirmation
+# and contradiction paths in agreement.
+_STATE_CLAIM_PHRASES = tuple(
+    (label, pattern.replace(r"\s+", r"[\s-]+"))
+    for label, pattern in _STATE_CLAIM_PHRASES
 )
 
 # Phrase claims: label, pattern. Ready for review or decision is a
