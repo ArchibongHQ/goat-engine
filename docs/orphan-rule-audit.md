@@ -71,11 +71,15 @@ statement by syntax tree, not on one physical line, so a
 multiline dict, keyword or pair body, list pairs, a comma
 inside an earlier label value, a label built by a call with
 two arguments, a dict or pair sequence beside an eligible
-keyword, an unpacked dict beside the flag key, and an empty
-string, list, dict or tuple value all judge in every ordinary
-spelling, a dict literal, a star dict, a dict() call or a pair
-sequence, at a boolean or falsy value such as eligible 0 or
-None. Key order, spelling and line breaks cannot hide it,
+keyword, an unpacked dict beside the flag key, a tuple or list
+assignment target unpacked beside its values, and an augmented
+assignment to a flag attribute or subscript all judge in every
+ordinary spelling, a dict literal, a star dict, a dict() call
+or a pair sequence, at a literal value of either truthiness,
+such as eligible 1, yes or a one item list beside eligible
+False, 0 or None. Writing the flag inside a rule condition is
+the fence shape, so the literal spelling does not decide it.
+Key order, spelling and line breaks cannot hide it,
 while a label or seen flag write does not judge, boolean assignment
 and conditional expressions carrying a numeric comparison,
 eligibility names in conditions, discard and remove calls, ban
@@ -98,9 +102,10 @@ caller plus human review carry them, and finding one in a diff
 is a review stop, never a pass. The same named limit covers
 the remaining ordinary forms the structural judge does not
 read: a flag value computed or held in a variable, a mapping
-built earlier and passed as update(mapping), a dynamic flag
-key, an aliased update or setdefault method, and a merge done
-inside a helper function. Those shapes are a detector limit
+built earlier and passed as update(mapping), zip built pairs,
+a dynamic flag key, an aliased update or setdefault method,
+and a merge done inside a helper function. Those shapes are
+a detector limit
 for human review and the merge record to name, never a silent
 pass, and a pass from this checker is never proof that a diff
 carries no invented rule. A condition
