@@ -5,19 +5,18 @@
 // specifier, outcome and grade, so only those can settle a leg.
 // A leg with no exact match stays pending. Nothing here guesses a
 // result from a score, a live feed or an eventId alone.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { findRunsDir } from './public-record.mjs';
+import { findRunsDir, runDateNames } from './public-record.mjs';
 
 const MAX_DAYS = 370;
 let cache = { key: null, value: null };
 
 export function loadScoredRecords({ runsDir = findRunsDir() } = {}) {
-  let names = [];
-  try {
-    names = readdirSync(runsDir)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().slice(-MAX_DAYS);
-  } catch { names = []; }
+  // Lane800: impossible date directories never settle a leg.
+  const all = runDateNames(runsDir);
+  const names = all.names.slice(-MAX_DAYS);
+  const invalidDateDirectories = all.invalidDateDirectories;
   // Cache on the file signature so a public leaderboard read does
   // not re-parse a year of scores files, and a fresh scored day
   // still lands on the next read.
@@ -27,7 +26,7 @@ export function loadScoredRecords({ runsDir = findRunsDir() } = {}) {
       return `${date}:${st.size}:${Math.round(st.mtimeMs)}`;
     } catch { return `${date}:missing`; }
   }).join('|');
-  const key = `${runsDir}\n${signature}`;
+  const key = `${runsDir}\n${invalidDateDirectories}\n${signature}`;
   if (cache.key === key) return cache.value;
 
   const records = [];
@@ -58,6 +57,7 @@ export function loadScoredRecords({ runsDir = findRunsDir() } = {}) {
     records,
     source: 'daily-runs scores.json, headline picks only',
     scoredDays,
+    invalidDateDirectories,
     latestScoredDate,
     recordCount: records.length,
   };
