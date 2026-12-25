@@ -886,12 +886,6 @@ def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
 
 
 def _pick_claimed_state(pick):
-    obj = pick.get("claimed_probability")
-    if not isinstance(obj, dict) and not pick.get(
-            "claimed_probability_stale_reason"):
-        stamp = pick.get("arbiter")
-        if isinstance(stamp, dict):
-            obj = stamp.get("claimed_probability")
     identity = {
         "event_id": pick.get("eventId") or pick.get("event_id"),
         "market": pick.get("market"),
@@ -902,13 +896,20 @@ def _pick_claimed_state(pick):
     engine = pick.get("chosen_engine")
     if engine is None and isinstance(pick.get("arbiter"), dict):
         engine = pick["arbiter"].get("chosen_engine")
+    label = _claimed_probability.stale_reason_label(
+        pick.get("claimed_probability_stale_reason"))
+    if label is not None:
+        # Stale wins over top and stamp claims alike, falsy corrupt
+        # shapes included. No claim object travels, so p and
+        # p_ship print null and no claim metadata echoes.
+        return None, identity, engine, "missing", label
+    obj = pick.get("claimed_probability")
+    if not isinstance(obj, dict):
+        stamp = pick.get("arbiter")
+        if isinstance(stamp, dict):
+            obj = stamp.get("claimed_probability")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj if isinstance(obj, dict) else None, identity, engine)
-    if status == "missing":
-        label = _claimed_probability.stale_reason_label(
-            pick.get("claimed_probability_stale_reason"))
-        if label is not None:
-            reason = label
     return obj, identity, engine, status, reason
 
 

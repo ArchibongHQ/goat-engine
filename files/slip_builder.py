@@ -4076,9 +4076,24 @@ def _carry_claimed_probability(leg, v):
     claimed status missing with the reason named. The copy is
     deep, so leg mutation never reaches the signed verdict.
     """
+    label = _claimed_probability.stale_reason_label(
+        (v or {}).get("claimed_probability_stale_reason"))
+    if label is None:
+        # A stale value carried on the leg itself, as a final copy
+        # dict(v) carries it, wins the same way.
+        label = _claimed_probability.stale_reason_label(
+            leg.get("claimed_probability_stale_reason"))
+    if label is not None:
+        # Stale wins over the verdict claim, the stamp copy, and a
+        # precarried exact leg claim alike, falsy corrupt shapes
+        # included. The producer clears verdict and final together,
+        # so any of them beside a stale value is contradictory.
+        leg.pop("claimed_probability", None)
+        leg["claimed_probability_status"] = "missing"
+        leg["claimed_probability_reason"] = label
+        return leg
     source = (v or {}).get("claimed_probability")
-    if not isinstance(source, dict) and not (v or {}).get(
-            "claimed_probability_stale_reason"):
+    if not isinstance(source, dict):
         stamp = (v or {}).get("arbiter")
         if isinstance(stamp, dict):
             source = stamp.get("claimed_probability")
@@ -4100,9 +4115,6 @@ def _carry_claimed_probability(leg, v):
         leg.pop("claimed_probability", None)
         leg["claimed_probability_status"] = "missing"
         leg["claimed_probability_reason"] = \
-            _claimed_probability.stale_reason_label(
-                (v or {}).get(
-                    "claimed_probability_stale_reason")) or \
             "claimed_probability_absent"
         return leg
     copied, reason = _claimed_probability.copy_claimed_for_identity(
