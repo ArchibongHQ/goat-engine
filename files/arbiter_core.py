@@ -7876,14 +7876,22 @@ def present_class_census(records):
     Conflicting evidence riding alone is counted and named,
     never silently treated as the frozen pool shape where it
     never appears alone. Identity is canonicalised once as the
-    stripped spelling with zero-width characters removed, and
-    empty after stripping or the exact string None is invalid
-    identity, matching the producer rule that stripped empty
+    stripped spelling with invisible format characters removed
+    (every Unicode category Cf character, plus U+034F combining
+    grapheme joiner), and empty after stripping or the exact
+    string None is invalid identity, matching the producer
+    rule that stripped empty
     or stripped exact None is no identity. Duplicate groups,
     present counts, decided carriers, distinct decided, model
     decided, and conflict-alone counts all key on the canonical
     spelling, so a padded duplicate cannot manufacture the
     third distinct decided fixture the minimum three requires.
+    Named identity limits: combining marks, variation
+    selectors, braille blank, Hangul fillers, object
+    replacement, case variants, and internal ordinary space
+    stay distinct, because no producer surface folds them and
+    several shape visible text or sit in letter and symbol
+    categories rather than the format category.
 
     The proof field is named non-audit because audit present
     and uncovered can sit beside true non-audit proof while
@@ -7928,25 +7936,32 @@ def present_class_census(records):
     # Identity gate over coherent live rows. A duplicate event
     # cannot split classes across two rows, and a missing or
     # non-string event cannot become distinct fixtures by row
-    # position. Identity canonicalises once: zero-width
+    # position. Identity canonicalises once: invisible format
     # characters removed, then stripped, which also removes
     # Unicode whitespace such as non-breaking and em spaces.
-    # Empty after stripping and the exact string None are
-    # invalid, the producer exact form for no identity; the
-    # bucket identity is a plain string conversion, so a
-    # missing fixture identity arrives as the string None.
-    # Every row in a duplicate canonical group and every
-    # invalid identity row counts identity unknown. Producer
-    # fault rows already block proof on their own count, and
-    # cohort unknown rows already block on cohort unknown.
-    _zero_width = {0x200B: None, 0x200C: None, 0x200D: None,
-                   0xFEFF: None}
-
+    # Format means every Unicode category Cf character, which
+    # covers the zero-width family and word joiner, soft
+    # hyphen, Arabic letter mark, and Mongolian vowel
+    # separator alike, plus U+034F combining grapheme joiner,
+    # category Mn but invisible and joining. A four-character
+    # list stopped inside its own family and let the rest
+    # manufacture a distinct fixture. Empty after stripping
+    # and the exact string None are invalid, the producer
+    # exact form for no identity; the bucket identity is a
+    # plain string conversion, so a missing fixture identity
+    # arrives as the string None. Every row in a duplicate
+    # canonical group and every invalid identity row counts
+    # identity unknown. Producer fault rows already block
+    # proof on their own count, and cohort unknown rows
+    # already block on cohort unknown.
     def canonical_event(record):
         event = record.get("event_id")
         if not isinstance(event, str):
             return None
-        cleaned = event.translate(_zero_width).strip()
+        cleaned = "".join(
+            char for char in event
+            if char != "\u034f"
+            and unicodedata.category(char) != "Cf").strip()
         if not cleaned or cleaned == "None":
             return None
         return cleaned
