@@ -269,3 +269,42 @@ test('BG-04 route: records labelled self-reported, empty state honest', async ()
   assert.match(r.body.note, /self-reported/i);
   assert.match(r.body.lines.join('\n'), /no settled bets/i);
 });
+
+// Lane789: shape plus Date.parse is not a calendar check. Overflow
+// period bounds rolled forward, so from 2026-02-30 silently read
+// from 2 March. Each paired bound sits after the rollover target,
+// so only the calendar check can refuse.
+test('BG-04: overflow period bounds refuse invalid_period, nothing read', () => {
+  const settledMar2 = [entry({ settledAt: '2026-03-02T12:00:00.000Z' })];
+  const shapes = [
+    [{ from: '2026-02-30', to: '2026-03-05' }, settledMar2],
+    [{ from: '2026-02-01', to: '2026-02-30' }, settledMar2],
+    [{ from: '2027-02-29', to: '2027-03-05' },
+      [entry({ settledAt: '2027-03-01T12:00:00.000Z' })]],
+    [{ from: '2026-04-31', to: '2026-05-05' },
+      [entry({ settledAt: '2026-05-01T12:00:00.000Z' })]],
+    [{ from: '2026-13-01', to: '2027-01-05' }, []],
+    [{ from: '2026-01-32', to: '2026-02-05' },
+      [entry({ settledAt: '2026-02-01T12:00:00.000Z' })]],
+    [{ from: '1900-02-29', to: '1900-03-05' },
+      [entry({ settledAt: '1900-03-01T12:00:00.000Z' })]],
+    [{ from: '2100-02-01', to: '2100-02-29' },
+      [entry({ settledAt: '2100-03-01T12:00:00.000Z' })]],
+  ];
+  for (const [period, entries] of shapes) {
+    assert.deepEqual(personalRecords(entries, period),
+      { ok: false, reason: 'invalid_period' }, JSON.stringify(period));
+  }
+});
+
+test('BG-04: leap and century leap period bounds read exact days', () => {
+  for (const day of ['2028-02-29', '2000-02-29']) {
+    const r = personalRecords(
+      [entry({ settledAt: `${day}T12:00:00.000Z` }),
+        entry({ settledAt: `${day.slice(0, 8)}28T12:00:00.000Z` })],
+      { from: day, to: day });
+    assert.equal(r.ok, true, day);
+    assert.equal(r.sampleSize, 1, day);
+    assert.deepEqual(r.period, { from: day, to: day });
+  }
+});

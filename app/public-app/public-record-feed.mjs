@@ -12,10 +12,23 @@ export const FRESH_MAX_AGE_DAYS = 2;
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+// Lane789: shape plus Date.parse is not a calendar check, because
+// Date.parse rolls overflow days forward instead of refusing, so a
+// latest scored date of 2026-02-30 read as 2 March and dressed as
+// fresh beside the publish gates. Round-trip both dates: the parsed
+// instant formatted back to an ISO date must equal the input string
+// exactly, else the date is unreadable and nothing is publishable.
+function parseDay(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const ms = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(ms)
+    && new Date(ms).toISOString().slice(0, 10) === v ? ms : null;
+}
+
 function ageInDays(latest, today) {
-  const a = Date.parse(`${latest}T00:00:00Z`);
-  const b = Date.parse(`${today}T00:00:00Z`);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  const a = parseDay(latest);
+  const b = parseDay(today);
+  if (a === null || b === null) return null;
   return Math.round((b - a) / 86400000);
 }
 
@@ -34,7 +47,10 @@ export function assessPublicRecordFeed(record, { today } = {}) {
     ? ageInDays(record.latestScoredDate, today) : null;
   let freshness = 'unavailable';
   if (ageDays === null) {
-    errors.push('latest scored date is missing or unreadable');
+    // Name the date that is actually at fault, without echoing it.
+    errors.push(parseDay(record.latestScoredDate) !== null
+      ? 'today date is missing or unreadable'
+      : 'latest scored date is missing or unreadable');
   } else if (ageDays < 0) {
     errors.push('latest scored date is in the future');
     freshness = 'stale';
