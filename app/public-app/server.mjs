@@ -765,8 +765,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         }
         const body = await readBody(req);
         if (!body) return json(res, 400, { error: 'invalid_json' });
-        const published = product.publishBoardIdentity(body,
-          loadCurrentBoard());
+        // Lane855: no board argument. The seam loads through
+        // getBoard inside its own guard, so a throwing board
+        // loader refuses named board_malformed 422 here instead
+        // of escaping as a generic 500 before the guard runs.
+        const published = product.publishBoardIdentity(body);
         return json(res, published.ok ? 200 : 422, published);
       }
       if (path === '/api/telegram/parity' && req.method === 'GET') {
