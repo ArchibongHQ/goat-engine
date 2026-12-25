@@ -542,6 +542,74 @@ class TestMorningSeam(unittest.TestCase):
                 self.assertIn("market odds incomplete",
                               block["present_subset_label"])
 
+    def test_morning_complete_subset_label_canonical_spellings(self):
+        # Lane930: lane917 blocked on wider complete-label
+        # spellings surviving forced partial verbatim beside
+        # status partial and a null headline. The label
+        # canonicalises format characters, whitespace runs
+        # including non-breaking space, and punctuation
+        # between the two words before the prefix check, so
+        # every spelling that reads complete denominator
+        # normalises to the diagnostic label at count 3.
+        claimed = {"brier_status": "complete",
+                   "log_loss_status": "complete",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        for label in ("\u200bcomplete denominator, no subset mean",
+                      "complete  denominator, no subset mean",
+                      "complete\u00a0denominator, no subset mean",
+                      "complete-denominator, no subset mean"):
+            with self.subTest(label=label):
+                calibration = {
+                    "brier_oracle": 0.5, "brier_market": 0.4,
+                    "brier_skill": 0.1, "logloss_oracle": 0.5,
+                    "logloss_market": 0.6, "n": 4,
+                    "market_status": "partial",
+                    "market_denominator": 4, "market_valid": 3,
+                    "market_missing": 1, "market_invalid": 0,
+                    "present_subset_n": 0,
+                    "present_subset_label": label,
+                    "claimed": copy.deepcopy(claimed)}
+                block = morning_mod.brier_block(calibration)
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertIsNone(block["model"])
+                self.assertIsNone(block["market"])
+                self.assertIsNone(block["skill"])
+                self.assertEqual(block["present_subset_n"], 3)
+                self.assertEqual(
+                    block["present_subset_label"],
+                    "market odds incomplete, subset diagnostic "
+                    "only, not headline")
+
+        # Controls: a stated diagnostic label keeps its own
+        # count, and a complete spelling outside the closed
+        # diagnostic set still normalises, because a
+        # non-complete status carries diagnostic labels only.
+        base = {"brier_oracle": 0.5, "brier_market": 0.4,
+                "brier_skill": 0.1, "logloss_oracle": 0.5,
+                "logloss_market": 0.6, "n": 4,
+                "market_status": "partial",
+                "market_denominator": 4, "market_valid": 3,
+                "market_missing": 1, "market_invalid": 0,
+                "claimed": copy.deepcopy(claimed)}
+        block = morning_mod.brier_block(dict(
+            base, present_subset_n=2,
+            present_subset_label="partial subset diagnostic "
+                                 "only, not headline"))
+        self.assertEqual(block["present_subset_n"], 2)
+        self.assertEqual(block["present_subset_label"],
+                         "partial subset diagnostic only, "
+                         "not headline")
+        block = morning_mod.brier_block(dict(
+            base, present_subset_n=0,
+            present_subset_label="complete\u0301 denominator, "
+                                 "no subset mean"))
+        self.assertEqual(block["present_subset_n"], 3)
+        self.assertIn("market odds incomplete",
+                      block["present_subset_label"])
+
     def test_morning_log_loss_line_gated_on_log_status(self):
         # Lane885: the log-loss note line checked brier status
         # only, so it printed beside log stopped or partial
