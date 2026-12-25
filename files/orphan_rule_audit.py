@@ -397,8 +397,10 @@ def _merge_flag_value(value):
 
     A plain dict literal holding eligible is data and does not
     judge. A union, an unpacking dict literal or dict(leg,
-    eligible=1) builds the merged dict, so it judges wherever
-    it is assigned, including one slot of a tuple assignment.
+    eligible=1) builds the merged dict; it judges when the
+    assignment target is a hinted rule container, including
+    one slot of a tuple assignment, and stays plain data
+    under an unhinted name until it flows into a flag write.
     """
     if isinstance(value, ast.BinOp) and isinstance(
             value.op, ast.BitOr):
@@ -425,7 +427,8 @@ def _target_flag_write(target, value):
     slots before and after it pair up. A variable value
     judges in the computed judge below.
     """
-    if _merge_flag_value(value):
+    if _merge_flag_value(value) and _segment_hint(
+            target, _CONTAINER_SEGMENTS):
         return True
     if (isinstance(target, ast.Attribute)
             and target.attr in _FLAG_NAME_SET
@@ -488,7 +491,9 @@ def _assign_flag(node):
         if _target_flag_write(node.target, node.value):
             return True
         return (isinstance(node.op, ast.BitOr)
-                and _mapping_flag(node.value))
+                and _mapping_flag(node.value)
+                and _segment_hint(node.target,
+                                  _CONTAINER_SEGMENTS))
     if isinstance(node, ast.AnnAssign):
         targets, value = [node.target], node.value
     elif isinstance(node, ast.Assign):
@@ -1502,9 +1507,12 @@ class _ComputedJudge:
                 state, base_names={base},
                 allow_unjudged=hint and (merge_shaped
                                          or pure_merge))
-            if verdict == "unmapped_rule" or (
-                    verdict == _UNJUDGED and hint
-                    and (merge_shaped or pure_merge)):
+            # Plain data built by a merge spelling judges at
+            # flow into a flag write position, not by spelling:
+            # the note requires a hinted target, matching the
+            # unjudged branch. Tracked state still blocks the
+            # later flow through eval_mapping.
+            if hint and verdict is not None:
                 self.note(value, verdict)
 
     def bind_targets(self, targets, value, env, depth=0):
@@ -1573,8 +1581,7 @@ class _ComputedJudge:
                 base = _dotted(node.target).split(".")[0]
                 verdict = _state_verdict(
                     state, base_names={base}, allow_unjudged=hint)
-                if verdict == "unmapped_rule" or (
-                        verdict == _UNJUDGED and hint):
+                if hint and verdict is not None:
                     self.note(node, verdict)
             self.walk_calls(node.value, env, depth)
             if isinstance(node.target, ast.Name):
