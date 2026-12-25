@@ -1225,6 +1225,106 @@ def strict_config_refusals(env, expect_head, job, override_reason,
     return refusals
 
 
+def _continues(line):
+    """True when a trailing backslash joins the next physical
+    line into this logical line. An even run of trailing
+    backslashes is escaped text, not a continuation, and a
+    trailing backslash inside a comment joins nothing, because
+    the comment ends at the newline (lane743). Continuation
+    inside quotes still joins, so quoted prose split across
+    saved lines stays one token."""
+    stripped = line.rstrip("\r")
+    trailing = len(stripped) - len(stripped.rstrip("\\"))
+    if trailing % 2 == 0:
+        return False
+    comment = _comment_text(stripped)
+    return not (comment and comment.endswith("\\"))
+
+
+def _heredoc_delimiters(line):
+    """Heredoc delimiters opened on one logical line, in order,
+    as (delimiter, strip_tabs) pairs. Quoted and unquoted
+    delimiters and the tab-stripping form count; a herestring
+    and a shift inside arithmetic do not. A delimiter shape
+    inside quotes or a comment opens nothing."""
+    found = []
+    quote = None
+    started = False
+    depth = 0
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            started = True
+            continue
+        if ch == "'" and _single_quote_opens(line, i):
+            quote = "'"
+            started = True
+            i += 1
+            continue
+        if ch == '"':
+            quote = '"'
+            started = True
+            i += 1
+            continue
+        if ch == "#" and not started:
+            break
+        if ch == "$" and line[i + 1:i + 3] == "((":
+            end = _matching_paren(line, i + 1)
+            i = len(line) if end is None else end
+            started = True
+            continue
+        if ch == "(":
+            depth += 1
+            started = False
+            i += 1
+            continue
+        if ch == ")":
+            depth = max(0, depth - 1)
+            started = False
+            i += 1
+            continue
+        if ch == "<" and line[i + 1:i + 2] == "<" and depth < 2:
+            j = i + 2
+            if line[j:j + 1] == "<":
+                i = j + 1
+                started = True
+                continue
+            strip_tabs = line[j:j + 1] == "-"
+            if strip_tabs:
+                j += 1
+            while line[j:j + 1] in (" ", "\t"):
+                j += 1
+            mark = line[j:j + 1]
+            if mark in ("'", '"'):
+                close = line.find(mark, j + 1)
+                if close > j + 1:
+                    found.append((line[j + 1:close], strip_tabs))
+                    i = close + 1
+                    started = True
+                    continue
+            else:
+                match = re.match(r"[A-Za-z_][A-Za-z0-9_.-]*",
+                                 line[j:])
+                if match:
+                    found.append((match.group(0), strip_tabs))
+                    i = j + match.end()
+                    started = True
+                    continue
+            i += 2
+            started = True
+            continue
+        started = ch not in " \t;|&<>"
+        i += 1
+    return found
+
+
 def scan_body_bytes(data):
     """Forbidden-shape scan over saved body bytes. Returns sorted
     (rule, line number) hits. Line text is never returned, so a hit
@@ -1233,10 +1333,47 @@ def scan_body_bytes(data):
     hits = []
     strict_invocations = 0
     mention_lines = []
-    for number, raw in enumerate(data.split(b"\n"), start=1):
+    physical = data.split(b"\n")
+    heredocs = []
+
+    def physical_line(index):
+        raw = physical[index]
         if len(raw) > _BODY_MAX_LINE_BYTES:
+            hits.append(("F10", index + 1))
+        return raw.decode("utf-8", errors="replace").rstrip("\r")
+
+    index = 0
+    while index < len(physical):
+        number = index + 1
+        line = physical_line(index)
+        if heredocs:
+            delimiter, strip_tabs, _opener = heredocs[0]
+            candidate = line.lstrip("\t") if strip_tabs else line
+            if candidate == delimiter:
+                heredocs.pop(0)
+            else:
+                # Heredoc content is file content, never commands:
+                # it cannot count as the strict invocation and
+                # copy or sync shapes inside it do not scan. The
+                # whole-body pattern shapes and a preflight.py
+                # mention still read, so content beside a real
+                # invocation hits as a mention under lane554 F6b
+                # and a strict line only in content leaves the
+                # occurrence count at zero (lane743).
+                for rule, pattern in _BODY_PATTERNS:
+                    if pattern.search(line):
+                        hits.append((rule, number))
+                if _PREFLIGHT_WORD.search(line):
+                    mention_lines.append(number)
+            index += 1
+            continue
+        # Join backslash continuations into one logical line
+        # before tokenising; hits report the first physical line.
+        while _continues(line) and index + 1 < len(physical):
+            index += 1
+            line = line.rstrip("\r")[:-1] + physical_line(index)
+        if _continues(line):
             hits.append(("F10", number))
-        line = raw.decode("utf-8", errors="replace")
         for rule, pattern in _BODY_PATTERNS:
             if pattern.search(line):
                 hits.append((rule, number))
@@ -1318,6 +1455,14 @@ def scan_body_bytes(data):
                     trigger = True
                 if trigger:
                     hits.append(("F9", number))
+        heredocs.extend(
+            (delimiter, strip_tabs, number)
+            for delimiter, strip_tabs in _heredoc_delimiters(line))
+        index += 1
+    for _delimiter, _strip_tabs, opener in heredocs:
+        # An unterminated heredoc swallows the rest of the body
+        # as content; that malformed shape fails closed by name.
+        hits.append(("F10", opener))
     if strict_invocations == 0:
         # Lane554 F6.1 lawful count is one strict invocation; a body
         # whose only strict line is commented, prose, or echo never
