@@ -820,19 +820,33 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
             failures.add("enum_value_invalid", row_id,
                          path + "/uncovered_classes")
             ok = False
-    non_audit = [c for c in uncovered if c != "agreement_audit_sample"]
-    if standard == "option_c_present_class":
-        if gap_class != "audit_absence_only" or non_audit or \
-                uncovered != ["agreement_audit_sample"]:
+    # Gap class derives from the uncovered classes, never from the
+    # stated value. Audit absence only where the audit class is the
+    # sole uncovered class, whatever standard is named. Any
+    # non-audit uncovered class is a wider gap and must carry the
+    # wider shape: standard other than Option C, the standard set
+    # aside named, and downside per class below.
+    derived_gap = (
+        "audit_absence_only"
+        if uncovered == ["agreement_audit_sample"]
+        else "wider_than_audit_absence"
+    )
+    if gap_class != derived_gap:
+        failures.add("d06_uncovered_non_audit_ruled", row_id,
+                     path + "/gap_class", observed=derived_gap)
+        ok = False
+    if derived_gap == "audit_absence_only":
+        if standard != "option_c_present_class":
             failures.add("d06_uncovered_non_audit_ruled", row_id,
-                         path + "/uncovered_classes")
+                         "rows/D06/d06_extension/standard_applied")
             ok = False
         if set_aside is not None:
             failures.add("field_type_invalid", row_id,
                          "rows/D06/d06_extension/standard_set_aside")
             ok = False
     else:
-        if not _nonempty(set_aside):
+        if standard == "option_c_present_class" or \
+                not _nonempty(set_aside):
             failures.add("d06_uncovered_non_audit_ruled", row_id,
                          path + "/uncovered_classes")
             ok = False
@@ -840,12 +854,13 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
     if not _nonempty(downside):
         failures.add("field_type_invalid", row_id, path + "/downside")
         ok = False
-    elif gap_class == "audit_absence_only" and downside != AUDIT_DOWNSIDE:
+    elif derived_gap == "audit_absence_only" and \
+            downside != AUDIT_DOWNSIDE:
         failures.add("d06_overall_words_mismatch", row_id,
                      path + "/downside")
         ok = False
     by_class = d06_ruling.get("downside_by_class")
-    if gap_class == "audit_absence_only":
+    if derived_gap == "audit_absence_only":
         if by_class is not None:
             failures.add("field_type_invalid", row_id,
                          path + "/downside_by_class")
@@ -994,6 +1009,8 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
     audit_shape = (
         row_id == "D06" and isinstance(d06_ruling, dict)
         and d06_ruling.get("gap_class") == "audit_absence_only"
+        and d06_ruling.get("uncovered_classes")
+        == ["agreement_audit_sample"]
     )
     if audit_shape:
         if expiry_event != "first_generation_with_audit_due_row":

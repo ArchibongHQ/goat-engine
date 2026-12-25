@@ -702,5 +702,127 @@ class BinderTests(unittest.TestCase):
         self.assertIn("binder_hash_mismatch", codes(verdict))
 
 
+def ruled_words(ruling, downside_render):
+    d06 = ruling["d06_ruling"]
+    classes = ", ".join(d06["uncovered_classes"])
+    return (
+        "D06 ruled, evidence status unproven. Peter ruling "
+        "recorded %s, scope %s, uncovered classes %s, expiry %s. "
+        "Coverage line: present %s (%d), covered none (0), "
+        "uncovered %s (%d). %s Downside accepted: %s This ruling "
+        "does not prove a model ran, does not make degraded "
+        "fallback judge approval, does not buy or prove Kimi, and "
+        "does not lift the halt. Proof owed after expiry: %s %s"
+        % (ruling["recorded_at_wat"], ruling["scope"], classes,
+           ruling["expiry_event"] if ruling["expiry_wat"] is None
+           else "%s or %s" % (ruling["expiry_event"],
+                              ruling["expiry_wat"]), classes,
+           len(d06["uncovered_classes"]), classes,
+           len(d06["uncovered_classes"]),
+           validator.AUDIT_LINE_DENOMINATOR_ZERO, downside_render,
+           d06["proof_owed_after_expiry"], validator.B3_NOTE)
+    )
+
+
+def set_d06_ruling(binder, builder, gap_class, uncovered, standard,
+                   set_aside, downside, by_class):
+    row = next(r for r in binder["rows"] if r["row_id"] == "D06")
+    ruling = row["ruling"]
+    d06 = ruling["d06_ruling"]
+    d06.update(gap_class=gap_class, uncovered_classes=uncovered,
+               downside=downside, downside_by_class=by_class)
+    if gap_class == "wider_than_audit_absence":
+        # Wider rulings carry both expiry parts, the design pair.
+        ruling["expiry_wat"] = "2026-12-29T23:59:00+01:00"
+        ruling["expiry_event"] = "first board after 2026-12-26"
+        ruling["gap_named"] = "Wider gap named in the binder."
+    row["d06_extension"].update(standard_applied=standard,
+                                standard_set_aside=set_aside)
+    binding = {
+        "exact_text_sha256": ruling["exact_text_sha256"],
+        "gap_class": gap_class,
+        "uncovered_classes": uncovered,
+        "standard_applied": standard,
+        "standard_set_aside": set_aside,
+    }
+    d06["scope_attestation_binding_sha256"] = sha_bytes(
+        validator.canonical_json(binding))
+    if by_class is None:
+        render = downside
+    else:
+        render = "; ".join("%s: %s" % (cls, by_class[cls])
+                           for cls in uncovered) + "."
+    row["d06_extension"]["overall_words"] = ruled_words(ruling, render)
+    builder.rehash(binder)
+    return binder
+
+
+class Lane734D06GapTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_disguised_wider_ruling_refused(self):
+        # Lane 726 probe: non-audit class ruled under an audit gap,
+        # standard set aside named, no downside per class.
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "audit_absence_only",
+            ["disagreement", "agreement_audit_sample"],
+            "peter_ruling_sets_standard_aside",
+            "Option C present-class coverage",
+            validator.AUDIT_DOWNSIDE, None)
+        verdict = self.builder.validate(binder)
+        self.assertIn("d06_uncovered_non_audit_ruled", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_each_non_audit_class_under_audit_gap_refused(self):
+        for cls in ("conflicting_evidence", "disagreement",
+                    "low_margin", "no_bet_against_pick"):
+            binder = set_d06_ruling(
+                copy.deepcopy(self.binder), self.builder,
+                "audit_absence_only", [cls, "agreement_audit_sample"],
+                "peter_ruling_sets_standard_aside",
+                "Option C present-class coverage",
+                validator.AUDIT_DOWNSIDE, None)
+            verdict = self.builder.validate(binder)
+            self.assertIn("d06_uncovered_non_audit_ruled",
+                          codes(verdict), cls)
+            self.assertFalse(verdict["decision_ready"], cls)
+
+    def test_honest_wider_ruling_passes(self):
+        by_class = {
+            "disagreement": "Disagreement rows degrade unchecked.",
+            "agreement_audit_sample": validator.AUDIT_DOWNSIDE,
+        }
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "wider_than_audit_absence",
+            ["disagreement", "agreement_audit_sample"],
+            "peter_ruling_sets_standard_aside",
+            "Option C present-class coverage",
+            "Wider gap downside named per class.", by_class)
+        verdict = self.builder.validate(binder)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertTrue(verdict["decision_ready"])
+
+    def test_wider_gap_stated_audit_only_shape_refused(self):
+        # Gap stated wider but uncovered is audit only and the
+        # standard is Option C: stated class never trusted.
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "wider_than_audit_absence", ["agreement_audit_sample"],
+            "option_c_present_class", None,
+            validator.AUDIT_DOWNSIDE,
+            {"agreement_audit_sample": validator.AUDIT_DOWNSIDE})
+        verdict = self.builder.validate(binder)
+        self.assertIn("d06_uncovered_non_audit_ruled", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+
 if __name__ == "__main__":
     unittest.main()
