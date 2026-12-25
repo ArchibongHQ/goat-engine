@@ -2071,11 +2071,17 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
             and d == "live_proof_pending_after_lift")
             for row_id, (_s, d) in derived.items())
     )
+    # present_rulings definition, lane 525 and lane 535 control C0:
+    # true only while a row still needs a ruling. The hard gate
+    # passes first, no failure stands, and a non-D18 row derives
+    # blocking for want of a ruling. A clean binder whose needed
+    # rulings are already recorded presents nothing, and any
+    # failure, structure fault, or invalid ruling presents nothing.
     needs_ruling = any(
-        d == "ruled_for_board" or (
-            d == "blocking" and row_id != "D18")
+        d == "blocking" and row_id != "D18"
         for row_id, (_s, d) in derived.items())
-    present_rulings = bool(hard_gate_passed and needs_ruling)
+    present_rulings = bool(
+        hard_gate_passed and not failures.items and needs_ruling)
     return {
         "schema_version": VERDICT_SCHEMA,
         "binder_schema_version": binder["schema_version"],

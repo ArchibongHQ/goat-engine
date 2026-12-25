@@ -455,7 +455,9 @@ class BinderTests(unittest.TestCase):
         self.assertEqual(verdict["failures"], [], verdict["failures"])
         self.assertTrue(verdict["structure_valid"])
         self.assertTrue(verdict["decision_ready"])
-        self.assertTrue(verdict["present_rulings"])
+        # Clean control C0: every needed ruling is already recorded,
+        # so no row still needs one and nothing is presented.
+        self.assertFalse(verdict["present_rulings"])
         self.assertEqual(verdict["schema_version"],
                          "matrix-binder-validator-3")
         self.assertEqual(sum(verdict["status_counts"].values()), 20)
@@ -898,6 +900,67 @@ class Lane734OverallWordsTests(unittest.TestCase):
             "would first show on a live board",
             "would probably show somewhere"))
         self.assertIn("d06_overall_words_mismatch", codes(verdict))
+
+
+class Lane734PresentRulingsTests(unittest.TestCase):
+    """present_rulings is true only where the hard gate passes, no
+    failure stands, and a non-D18 row derives blocking for want of
+    a ruling. Lane 525 and lane 535 clean control C0."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mutated(self, fn):
+        binder = copy.deepcopy(self.binder)
+        fn(binder)
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def test_structure_fault_presents_nothing(self):
+        verdict = self.mutated(lambda b: b.update(extra_field=1))
+        self.assertIn("unknown_field", codes(verdict))
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_invalid_ruling_presents_nothing(self):
+        def widen(b):
+            row = next(r for r in b["rows"] if r["row_id"] == "D09")
+            row["ruling"]["scope"] = "all boards forever"
+        verdict = self.mutated(widen)
+        self.assertIn("ruling_scope_too_wide", codes(verdict))
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_audit_absence_without_ruling_presents(self):
+        def unrule(b):
+            row = next(r for r in b["rows"] if r["row_id"] == "D06")
+            row["ruling"] = None
+            row["ship_disposition"] = "blocking"
+            row["d06_extension"].update(
+                display_mark="unproven",
+                overall_words=(
+                    "D06 unproven. Mechanism merged and live synced "
+                    "at head %s, held census pass, proof-run "
+                    "model-decided rows 3 covering disagreement, "
+                    "low_margin, no_bet_against_pick. Judged "
+                    "generation %s routed 29, model decided 29, "
+                    "degraded 0 with exact kinds none. Classes "
+                    "present and uncovered in the judged generation: "
+                    "agreement_audit_sample. Missing for proven "
+                    "narrow: D06-E11. %s Degraded fallback is not "
+                    "judge approval. %s"
+                    % (HEAD, GEN,
+                       validator.AUDIT_LINE_DENOMINATOR_ZERO,
+                       validator.B3_NOTE)))
+            b["counts"]["disposition"].update(ruled_for_board=2,
+                                              blocking=1)
+        verdict = self.mutated(unrule)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertFalse(verdict["decision_ready"])
+        self.assertTrue(verdict["present_rulings"])
 
 
 if __name__ == "__main__":
