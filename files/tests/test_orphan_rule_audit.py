@@ -1133,12 +1133,237 @@ class Lane419Probes(unittest.TestCase):
                   "    leg.label, leg.seen = 'x', 1\n"
                   "    data, label = {'eligible': 1}, 'x'\n"
                   "    leg.label += 'x'\n"
-                  "    leg['seen'] += 1\n"
-                  "    leg.eligible = keep\n"
-                  "    leg.update(eligible=keep)\n"
-                  "    leg.eligible, leg.label = keep, 'x'\n"
-                  "    leg.eligible &= keep\n")
+                  "    leg['seen'] += 1\n")
         self.assertEqual(full_blocks(lawful), [])
+        # Lane740 coordinator repair: a runtime variable value
+        # in an explicit flag position was the named detector
+        # limit and a lawful control here. It now blocks as
+        # unjudged_computed_rule, because an unknown value
+        # writing the eligibility flag cannot be told apart
+        # from an invented fence.
+        variable = ("if leg.odds > 2.10:\n"
+                    "    leg.eligible = keep\n"
+                    "    leg.update(eligible=keep)\n"
+                    "    leg.eligible, leg.label = keep, 'x'\n"
+                    "    leg.eligible &= keep\n")
+        codes = [f["code"] for f in full_blocks(variable)]
+        self.assertIn("unjudged_computed_rule", codes)
+
+
+class Lane740ComputedShapes(unittest.TestCase):
+    """Computed flag writes fold or surface unjudged, never clean.
+
+    Coordinator repair of the lane723 named detector limit:
+    dynamic keys, aliases, zip pairs, dynamic setattr, variable
+    values, earlier mappings and helper merges judge by constant
+    folding, and a shape that cannot be judged blocks as
+    unjudged_computed_rule in a flag write position. Ordinary
+    use outside rule containers and mapped annotations pass.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_dynamic_key_folds_and_runtime_key_unjudged(self):
+        folded = [
+            "leg.update({'elig' + 'ible': False})\n",
+            "leg.update({'{}{}'.format('elig', 'ible'): False})\n",
+            "leg.update({f\"{'elig'}ible\": False})\n",
+            "KEY = 'eligible'\nleg.update({KEY: False})\n",
+            "key = 'elig'\nkey = key + 'ible'\n"
+            "leg.update({key: False})\n",
+            "leg['elig' + 'ible'] = False\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        runtime = ("def apply(key):\n"
+                   "    leg.update({key: False})\n")
+        self.assertIn("unjudged_computed_rule",
+                      self.codes(runtime), runtime)
+        lawful = "leg.update({'lab' + 'el': 'x'})\n"
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_zip_pairs_fold_and_runtime_zip_unjudged(self):
+        folded = [
+            "leg.update(zip(['eligible'], [False]))\n",
+            "leg.update(dict(zip(['label', 'eligible'],"
+            " ['x', False])))\n",
+            "patch = dict(zip(['eligible'], [False]))\n"
+            "leg.update(patch)\n",
+            "keys = ('eligible',)\n"
+            "leg.update(zip(keys, [False]))\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "leg.update(zip(['eligible'], values))\n",
+            "leg.update(zip(keys, values))\n",
+            "leg.update(zip(keys, [False]))\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("leg.update(zip(['label'], ['x']))\n"
+                  "pairs = dict(zip(names, values))\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_variable_value_folds_or_unjudged(self):
+        folded = [
+            "keep = False\nleg.eligible = keep\n",
+            "keep = 'yes'\nleg.update(eligible=keep)\n",
+            "keep = 0\nleg.setdefault('eligible', keep)\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "def apply(keep):\n    leg.eligible = keep\n",
+            "leg.eligible = decide(leg)\n",
+            "keep = False\nkeep = decide(leg)\n"
+            "leg.eligible = keep\n",
+            "leg.update(eligible=decide(leg))\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("keep = False\nleg.label = keep\n"
+                  "leg.update(label=keep)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_update_mapping_variable_and_runtime(self):
+        folded = [
+            "patch = {'eligible': False}\nleg.update(patch)\n",
+            "patch = {'label': 'x'}\n"
+            "patch = {'eligible': False}\nleg.update(patch)\n",
+            "base = {'label': 'x'}\n"
+            "patch = {**base, 'eligible': False}\n"
+            "leg.update(patch)\n",
+            "patch = dict(eligible=False)\nleg.update(**patch)\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        runtime = ("def apply(patch):\n"
+                   "    leg.update(patch)\n")
+        self.assertIn("unjudged_computed_rule",
+                      self.codes(runtime), runtime)
+        lawful = ("patch = {'label': 'x'}\nleg.update(patch)\n"
+                  "def load(config, settings):\n"
+                  "    config.update(settings)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_aliased_method_blocks_and_unknown_alias_unjudged(self):
+        folded = [
+            "upd = leg.update\nupd(eligible=False)\n",
+            "upd = leg.update\ng = upd\ng({'eligible': False})\n",
+            "sd = leg.setdefault\nsd('eligible', False)\n",
+            "upd = leg.meta.update\nupd(eligible=False)\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "def apply(method):\n"
+            "    fn = getattr(leg, method)\n"
+            "    fn(eligible=False)\n",
+            "def apply(patch):\n"
+            "    upd = leg.update\n"
+            "    upd(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("upd = leg.update\nupd(label='x')\n"
+                  "render = page.render\nrender(label='x')\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_dynamic_setattr_folds_and_runtime_unjudged(self):
+        folded = [
+            "setattr(leg, 'elig' + 'ible', False)\n",
+            "NAME = 'eligible'\nsetattr(leg, NAME, False)\n",
+            "setattr(leg, '{}{}'.format('book', 'able'), 1)\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        runtime = ("def apply(name):\n"
+                   "    setattr(leg, name, False)\n")
+        self.assertIn("unjudged_computed_rule",
+                      self.codes(runtime), runtime)
+        lawful = ("def apply(obj, name):\n"
+                  "    setattr(obj, name, False)\n"
+                  "setattr(leg, 'seen', True)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_helper_merge_folds_or_unjudged(self):
+        folded = [
+            "def patch():\n    return {'eligible': False}\n"
+            "leg.update(patch())\n",
+            "def patch(extra):\n    return extra\n"
+            "leg.update(patch({'eligible': False}))\n",
+            "def patch():\n"
+            "    return {'elig' + 'ible': False}\n"
+            "leg.update(patch())\n",
+            "leg = merge_patch(leg, {'eligible': False})\n",
+        ]
+        for text in folded:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "def patch():\n    return build_patch()\n"
+            "leg.update(patch())\n",
+            "def patch():\n    return patch()\n"
+            "leg.update(patch())\n",
+            "def apply(extra):\n"
+            "    leg = merge_patch(leg, extra)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("def patch():\n    return {'label': 'x'}\n"
+                  "leg.update(patch())\n"
+                  "def render(page):\n    return page.title\n"
+                  "title = render(page)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_obfuscation_neighbours_block(self):
+        folded = [
+            "object.__setattr__(leg, 'eligible', False)\n",
+            "leg.__dict__['eligible'] = False\n",
+            "vars(leg)['eligible'] = False\n",
+            "leg.__dict__.update(eligible=False)\n",
+            "vars(leg).update(eligible=False)\n",
+            "leg.__dict__ = {'eligible': False}\n",
+            "put = setattr\nput(leg, 'eligible', False)\n",
+            "getattr(leg, 'update')(eligible=False)\n",
+        ]
+        for text in folded:
+            self.assertTrue(full_blocks(text), text)
+        lawful = ("object.__setattr__(leg, 'seen', True)\n"
+                  "leg.__dict__['seen'] = True\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_ordinary_apply_and_set_update_stay_clean(self):
+        lawful = (
+            "apply_contract(out, cfg, eligible=ranked)\n"
+            "legs = apply_combined_odds(cat, legs, cfg)\n"
+            "clean_fixtures.update(str(leg) for leg in legs)\n"
+            "seen_legs.update(['a', 'b'])\n"
+            "def build_leg():\n    return make_leg()\n"
+            "leg = build_leg()\n"
+            "process(leg, {'label': 'x'})\n"
+            "def copy_leg(v):\n    leg = dict(v)\n    return leg\n"
+            "legs[legs.index(lowest)] = cand\n"
+            "counts = {'eligible': 0}\n"
+            "def tally(counts, more):\n"
+            "    counts.update(more)\n"
+            "flagged_slips[name] = list(flags)\n"
+            "legs[:] = sorted(legs, key=rank)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_mapped_computed_shape_passes(self):
+        text = ("# rule-map: D05 effect=finality lines=2\n"
+                "upd = leg.update\n"
+                "upd(eligible=False)\n")
+        self.assertEqual(full_blocks(text), [])
+        text = ("# rule-map: D05 effect=finality\n"
+                "leg.update(zip(['eligible'], [False]))\n")
+        self.assertEqual(full_blocks(text), [])
 
 
 if __name__ == "__main__":
