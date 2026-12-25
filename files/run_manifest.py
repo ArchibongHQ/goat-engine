@@ -529,6 +529,14 @@ def build_manifest(run_folder, verdicts, slips, booking, errors=None,
         "idempotency_keys": idempotency_keys,
         "sources": sources,
         "codes": codes,
+        # Lane 212, 25 Dec 2026: bind the manifest to the exact
+        # slips artefact it describes. A slips rebuild under the
+        # same generation identity left manifest.json saying 3 odds
+        # empty while slips.json carried four legs at 3.47, and no
+        # check flagged it. The binding plus
+        # check_manifest_against_run makes that stale state a named
+        # failure instead of board truth.
+        "artefact_binding": _artefact_binding(run_folder, slips),
     }
     # Delta slice C (14 Dec 2026): as-of + model/code hash snapshot,
     # record-only. Additive block; validate_manifest ignores it, and
@@ -547,6 +555,109 @@ def build_manifest(run_folder, verdicts, slips, booking, errors=None,
             "status": "not_available", "mode": "shadow_record_only",
             "doctrine_change": False, "error": type(exc).__name__}
     return manifest
+
+
+def _artefact_binding(run_folder, slips):
+    """Identity of the slips artefact this manifest describes."""
+    binding = {"generation_id": None, "slips_sha256": None,
+               "slips_bytes": None}
+    if isinstance(slips, dict):
+        binding["generation_id"] = slips.get("generation_id")
+    path = os.path.join(run_folder, "slips.json")
+    try:
+        binding["slips_sha256"] = file_sha256(path)
+        binding["slips_bytes"] = os.path.getsize(path)
+    except OSError:
+        pass
+    return binding
+
+
+def check_manifest_against_run(manifest, run_dir):
+    """Problems when manifest.json no longer describes slips.json.
+
+    Lane 212, 25 Dec 2026: slips were rebuilt after the manifest was
+    written, under the same generation identity, and the stale
+    manifest kept reporting 3 odds empty. Two checks, either catches
+    it: the artefact binding hash and generation, and a recomputation
+    of combined odds per slip from the slips file on disk for every
+    slip with no booked code (a booked slip may legitimately carry
+    the bookmaker total instead of the analysis product). A legacy
+    manifest with no binding is judged by the recomputation alone.
+    """
+    problems = []
+    if not isinstance(manifest, dict):
+        return ["manifest is not an object"]
+    slips_path = os.path.join(run_dir, "slips.json")
+    try:
+        with open(slips_path, encoding="utf-8") as f:
+            slips_doc = json.load(f)
+    except (OSError, ValueError) as exc:
+        return ["manifest cannot be checked: slips.json unreadable "
+                "(%s)" % type(exc).__name__]
+    binding = manifest.get("artefact_binding") or {}
+    if binding.get("slips_sha256"):
+        try:
+            actual = file_sha256(slips_path)
+        except OSError:
+            actual = None
+        if actual != binding["slips_sha256"]:
+            problems.append(
+                "manifest stale: slips.json changed after the "
+                "manifest was built (bound sha256 %s, on disk %s); "
+                "rerun manifest, gate and checklist on the current "
+                "slips before any booking or delivery claim"
+                % (binding["slips_sha256"][:12],
+                   (actual or "missing")[:12]))
+    bound_gen = binding.get("generation_id")
+    disk_gen = (slips_doc.get("generation_id")
+                if isinstance(slips_doc, dict) else None)
+    if bound_gen and disk_gen and bound_gen != disk_gen:
+        problems.append(
+            "manifest stale: bound generation %s but slips.json "
+            "generation is %s" % (bound_gen, disk_gen))
+    totals = manifest.get("totals") or {}
+    recorded = totals.get("combined_odds_by_slip") or {}
+    codes = manifest.get("codes") or {}
+    slip_legs = _slips_by_name(slips_doc)
+    for name, legs in slip_legs.items():
+        if name in codes or name not in recorded:
+            continue
+        odds = [_leg_odds(leg) for leg in legs]
+        expected = None
+        if odds and all(o is not None for o in odds):
+            expected = 1.0
+            for o in odds:
+                expected *= o
+            expected = round(expected, 2)
+        got = recorded.get(name)
+        if expected is None and got is None:
+            continue
+        if (expected is None or got is None
+                or abs(float(got) - expected) > 0.011):
+            problems.append(
+                "manifest stale: %s combined odds recorded %r but "
+                "slips.json carries %d leg(s) combining to %r; "
+                "rerun manifest, gate and checklist on the current "
+                "slips" % (name, got, len(legs), expected))
+    for name in recorded:
+        if name not in slip_legs:
+            problems.append(
+                "manifest stale: slip %r recorded in the manifest "
+                "is not in slips.json under that name" % name)
+    for name in slip_legs:
+        if name not in recorded:
+            problems.append(
+                "manifest stale: slip %r in slips.json has no "
+                "manifest entry" % name)
+    recorded_legs = totals.get("slip_legs_total")
+    actual_legs = sum(len(legs) for legs in slip_legs.values())
+    if recorded_legs is not None and recorded_legs != actual_legs:
+        problems.append(
+            "manifest stale: slip_legs_total recorded %r but "
+            "slips.json carries %d leg(s)"
+            % (recorded_legs, actual_legs))
+    return problems
+
 
 
 def write_manifest_atomic(path, manifest):
@@ -572,7 +683,7 @@ def write_manifest_atomic(path, manifest):
     return path
 
 
-def validate_manifest(manifest):
+def validate_manifest(manifest, run_dir=None):
     """Return a list of problems with a manifest dict (empty = valid).
     Fail-closed: a missing required field, a wrong schema version, totals
     that do not reconcile, a breached cost cap, a malformed idempotency
@@ -678,6 +789,9 @@ def validate_manifest(manifest):
     elif "errors" in manifest:
         problems.append("errors is not a list")
 
+    if run_dir:
+        problems.extend(check_manifest_against_run(manifest, run_dir))
+
     keys = manifest.get("idempotency_keys")
     if isinstance(keys, dict):
         for stage in IDEMPOTENCY_STAGES:
@@ -707,6 +821,20 @@ def main(argv=None):
         print(__doc__)
         return 2
     run_dir = os.path.abspath(args[0])
+    if "--check" in args[1:]:
+        try:
+            existing = _load_json(os.path.join(run_dir, MANIFEST_FILENAME))
+        except (OSError, ValueError) as exc:
+            print("run_manifest: manifest.json unreadable (%s)"
+                  % type(exc).__name__)
+            return 1
+        problems = validate_manifest(existing, run_dir=run_dir)
+        for problem in problems:
+            print("run_manifest: " + problem)
+        if problems:
+            return 1
+        print("run_manifest: manifest matches slips.json on disk")
+        return 0
     opt = {"verdicts": "verdicts.json", "slips": "slips.json",
            "booking": None, "cost": None,
            "calibration": "interim-backtest-v1",
