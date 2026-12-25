@@ -177,29 +177,37 @@ DELETE_STMT = re.compile(
 _FLAG_NAMES = (r"(?:bookable|eligible|allowed|admitted|qualified"
                r"|excluded|dropped|watchlist|demoted|banned|blocked"
                r"|ineligible)")
-# A flag write judges at any boolean or falsy value: eligible
-# set to 0 or None fences exactly as eligible set to False.
-_FLAG_VALUE = r"(?:True|False|None|0(?:\.0*)?|''|\"\"|\[\]|\{\})"
+# A flag write judges at any literal value, truthy or falsy:
+# eligible set to 1 or yes fences exactly as eligible set to
+# False, because writing the flag inside a rule condition is
+# the fence shape. The syntax tree judge below is the primary
+# reader; these line patterns are the fragment fallback.
+_FLAG_VALUE = (r"(?:True|False|None"
+               r"|[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?"
+               r"|'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
+               r"|\[[^\]]*\]|\{[^}]*\}|\([^)]*\))")
+_FLAG_END = r"(?![\w.])"
 _UPDATE_KWARGS = (r"(?:\w+\s*=\s*[^,()]+,\s*)*" + _FLAG_NAMES
-                  + r"\s*=\s*" + _FLAG_VALUE + r"\b")
+                  + r"\s*=\s*" + _FLAG_VALUE + _FLAG_END)
 _UPDATE_DICT = (r"\{"
                 r"(?:\s*['\"][\w-]+['\"]\s*:\s*"
                 r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,{}]+),\s*)*"
                 r"\s*['\"]" + _FLAG_NAMES
-                + r"['\"]\s*:\s*" + _FLAG_VALUE + r"\b")
+                + r"['\"]\s*:\s*" + _FLAG_VALUE + _FLAG_END)
 _UPDATE_PAIRS = (r"[\[(]\s*"
                  r"(?:\(\s*['\"][\w-]+['\"]\s*,\s*"
                  r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,()]+)"
                  r"\)\s*,\s*)*"
                  r"\(\s*['\"]" + _FLAG_NAMES
-                 + r"['\"]\s*,\s*" + _FLAG_VALUE + r"\b")
+                 + r"['\"]\s*,\s*" + _FLAG_VALUE + _FLAG_END)
 FLAG_ASSIGN = re.compile(
-    r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*" + _FLAG_VALUE + r"\b"
-    r"|^\s*\w+\[\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*\]\s*=\s*" + _FLAG_VALUE + r"\b"
-    r"|^\s*setattr\s*\(\s*[\w.]+\s*,\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*,\s*" + _FLAG_VALUE + r"\b"
-    r"|^\s*[\w.]+\.update\s*\(\s*" + _UPDATE_KWARGS
+    r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*" + _FLAG_VALUE
+    + _FLAG_END
+    + r"|^\s*\w+\[\s*['\"]" + _FLAG_NAMES
+    + r"['\"]\s*\]\s*=\s*" + _FLAG_VALUE + _FLAG_END
+    + r"|^\s*setattr\s*\(\s*[\w.]+\s*,\s*['\"]" + _FLAG_NAMES
+    + r"['\"]\s*,\s*" + _FLAG_VALUE + _FLAG_END
+    + r"|^\s*[\w.]+\.update\s*\(\s*" + _UPDATE_KWARGS
     # A flag key anywhere in the update judges, not only first,
     # and in every ordinary spelling: a dict literal, a star
     # dict, a dict() call with keywords, a dict literal or a
@@ -295,23 +303,21 @@ _FLAG_NAME_SET = {
 
 
 def _flag_literal(node):
-    """Boolean or falsy literal value in a flag write.
+    """Literal value of either truthiness in a flag write.
 
-    True judges beside False: writing the eligibility flag at
-    all inside a rule condition is the fence shape, and the
-    earlier line patterns judged both. A computed or variable
-    value does not judge here; that is a named detector limit.
+    Eligible set to 1, yes or a one item list judges beside
+    eligible set to False, 0 or None: writing the eligibility
+    flag at all inside a rule condition is the fence shape, so
+    the literal spelling does not decide it. A computed or
+    variable value does not judge here; that is a named
+    detector limit for human review.
     """
     if isinstance(node, ast.Constant):
-        value = node.value
-        return (isinstance(value, bool) or value is None
-                or value == 0 or value == "" or value == b"")
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return not node.elts
-    if isinstance(node, ast.Dict):
-        return not node.keys
+        return True
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+        return True
     if isinstance(node, ast.UnaryOp) and isinstance(
-            node.op, (ast.USub, ast.UAdd, ast.Not)):
+            node.op, (ast.USub, ast.UAdd, ast.Not, ast.Invert)):
         return _flag_literal(node.operand)
     if isinstance(node, ast.Call) and isinstance(
             node.func, ast.Name) and node.func.id in (
@@ -386,9 +392,101 @@ def _call_flag(node):
     return False
 
 
+def _merge_flag_value(value):
+    """Merged dict value carrying a literal flag entry.
+
+    A plain dict literal holding eligible is data and does not
+    judge. A union, an unpacking dict literal or dict(leg,
+    eligible=1) builds the merged dict, so it judges wherever
+    it is assigned, including one slot of a tuple assignment.
+    """
+    if isinstance(value, ast.BinOp) and isinstance(
+            value.op, ast.BitOr):
+        return _mapping_flag(value)
+    if isinstance(value, ast.Dict) and any(
+            key is None for key in value.keys):
+        return _mapping_flag(value)
+    if (isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "dict" and value.args):
+        return any(keyword.arg in _FLAG_NAME_SET
+                   and _flag_literal(keyword.value)
+                   for keyword in value.keywords)
+    return False
+
+
+def _target_flag_write(target, value):
+    """Flag target paired with its assigned value.
+
+    Tuple and list targets unpack beside their values, nested
+    pairs included, so leg.eligible, leg.label equals False, x
+    judges the flag slot and leaves the label slot lawful. A
+    starred target takes the middle values, so only the fixed
+    slots before and after it pair up. A variable value does
+    not judge; that is the named detector limit.
+    """
+    if _merge_flag_value(value):
+        return True
+    if (isinstance(target, ast.Attribute)
+            and target.attr in _FLAG_NAME_SET
+            and _flag_literal(value)):
+        return True
+    if (isinstance(target, ast.Subscript)
+            and isinstance(target.slice, ast.Constant)
+            and target.slice.value in _FLAG_NAME_SET
+            and _flag_literal(value)):
+        return True
+    if isinstance(target, (ast.Tuple, ast.List)) and isinstance(
+            value, (ast.Tuple, ast.List)):
+        targets, values = list(target.elts), list(value.elts)
+        # A starred literal sequence on the value side expands
+        # in place: False, *['x', True] pairs three slots.
+        pos = 0
+        while pos < len(values):
+            elt = values[pos]
+            if (isinstance(elt, ast.Starred) and isinstance(
+                    elt.value, (ast.Tuple, ast.List))):
+                values[pos:pos + 1] = elt.value.elts
+            else:
+                pos += 1
+        starred = [pos for pos, elt in enumerate(targets)
+                   if isinstance(elt, ast.Starred)]
+        spread = [pos for pos, elt in enumerate(values)
+                  if isinstance(elt, ast.Starred)]
+        if not starred and not spread:
+            return (len(targets) == len(values) and any(
+                _target_flag_write(elt, val)
+                for elt, val in zip(targets, values)))
+        if len(starred) == 1 and not spread:
+            head = starred[0]
+            tail = len(targets) - head - 1
+            if len(values) < head + tail:
+                return False
+            pairs = list(zip(targets[:head], values[:head]))
+            if tail:
+                pairs += list(zip(targets[-tail:], values[-tail:]))
+            return any(_target_flag_write(elt, val)
+                       for elt, val in pairs)
+        if len(spread) == 1 and not starred:
+            head = spread[0]
+            tail = len(values) - head - 1
+            if len(targets) < head + tail:
+                return False
+            pairs = list(zip(targets[:head], values[:head]))
+            if tail:
+                pairs += list(zip(targets[-tail:], values[-tail:]))
+            return any(_target_flag_write(elt, val)
+                       for elt, val in pairs)
+    return False
+
+
 def _assign_flag(node):
     """Flag write by assignment, merge assignment or union."""
     if isinstance(node, ast.AugAssign):
+        # leg.eligible and-equals False and the subscript form
+        # write the flag in place, exactly as plain assignment.
+        if _target_flag_write(node.target, node.value):
+            return True
         return (isinstance(node.op, ast.BitOr)
                 and _mapping_flag(node.value))
     if isinstance(node, ast.AnnAssign):
@@ -399,30 +497,8 @@ def _assign_flag(node):
         return False
     if value is None:
         return False
-    for target in targets:
-        if (isinstance(target, ast.Attribute)
-                and target.attr in _FLAG_NAME_SET
-                and _flag_literal(value)):
-            return True
-        if (isinstance(target, ast.Subscript)
-                and isinstance(target.slice, ast.Constant)
-                and target.slice.value in _FLAG_NAME_SET
-                and _flag_literal(value)):
-            return True
-    if isinstance(value, ast.BinOp) and isinstance(
-            value.op, ast.BitOr):
-        return _mapping_flag(value)
-    if isinstance(value, ast.Dict) and any(
-            key is None for key in value.keys):
-        return _mapping_flag(value)
-    if (isinstance(value, ast.Call)
-            and isinstance(value.func, ast.Name)
-            and value.func.id == "dict" and value.args):
-        # dict(leg, eligible=False) builds the merged dict.
-        return any(keyword.arg in _FLAG_NAME_SET
-                   and _flag_literal(keyword.value)
-                   for keyword in value.keywords)
-    return False
+    return any(_target_flag_write(target, value)
+               for target in targets)
 
 
 def _structural_flag_write(text):
