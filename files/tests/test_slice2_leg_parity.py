@@ -312,10 +312,14 @@ class TestShippedAudit(unittest.TestCase):
         l = dict(v, lb_ev=-0.30, lb_chance=0.6306)
         clean = [{"name": "Top 5", "category": "top_5", "legs": [l]}]
         self.assertTrue(lp.audit_shipped_legs(clean, [v]))
+        # Test-change-reason: lane 110 exact label audit,
+        # 25 Dec 2026. The fixture carried an abbreviated
+        # label no writer generates. The shipped note must
+        # carry the exact generated label, counts, threshold
+        # and missing value wording together.
         lot = [{"name": "Lottery ticket", "category": "lottery_ticket",
                 "legs": [l],
-                "notes": ["Lottery ticket: 1 leg(s) cautious value margin below, "
-                          "labelled, no edge claimed"]}]
+                "notes": [lp.lottery_label("lottery_ticket", [l])]}]
         self.assertEqual(lp.audit_shipped_legs(lot, [v]), [])
 
     def test_shipped_negative_lb_labelled_off_lottery_passes(self):
@@ -324,20 +328,21 @@ class TestShippedAudit(unittest.TestCase):
         # any category. An unlabelled one still fails, below.
         v = verdict()
         l = dict(v, lb_ev=-0.476, lb_chance=0.4721)
-        note = ["%s: 1 of 1 leg(s) cautious value margin below (or cautious value margin "
-                "missing), labelled, no edge claimed"]
+        # Test-change-reason: lane 110 exact label audit,
+        # 25 Dec 2026, as above. Each slip carries the exact
+        # generated label for its category and legs.
         for category in ("hundred_odds", "thousand_odds",
                          "twenty_thousand_odds", "three_odds",
                          "goal_rush", "nonsenior"):
             with self.subTest(category=category):
                 slips = [{"name": category, "category": category,
                           "legs": [l],
-                          "notes": [note[0] % category]}]
+                          "notes": [lp.lottery_label(category, [l])]}]
                 violations = lp.audit_shipped_legs(slips, [v])
                 self.assertEqual(violations, [])
         overnight = [{"name": "Overnight", "category": "overnight",
                       "legs": [l],
-                      "notes": [note[0] % "overnight"]}]
+                      "notes": [lp.lottery_label("overnight", [l])]}]
         self.assertEqual(lp.audit_shipped_legs(overnight, [v]), [])
         unlabelled = [dict(overnight[0], notes=[])]
         self.assertTrue(lp.audit_shipped_legs(unlabelled, [v]))

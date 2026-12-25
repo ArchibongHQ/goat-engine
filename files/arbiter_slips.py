@@ -185,11 +185,14 @@ def _stamp_clean_floor(leg, cfg=None):
     return leg
 
 
-def _below_floor_label(key, legs):
+def _below_floor_label(key, legs, display=None):
     below = [leg for leg in legs if leg.get("below_clean_floor")]
     if not below:
         return None
-    name = "Lottery ticket" if key == "lottery_ticket" else key
+    # Lane 113: the label prints the reader display name the
+    # slip face carries, never the internal category key.
+    name = display or (
+        "Lottery ticket" if key == "lottery_ticket" else key)
     return ("%s: %d of %d leg(s) below the former clean floor "
             "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
             "labelled with a ranking penalty, no edge claimed"
@@ -289,7 +292,8 @@ def build_slips(final_picks, cfg=None):
             "bookable": definition["status"] in ("booked", "trial"),
             "legs": legs,
             "notes": ([label] if (label := _below_floor_label(
-                definition["key"], legs)) else []),
+                definition["key"], legs,
+                definition["display"])) else []),
             "ships_short": ships_short,
             "labelled_lottery": definition["key"] == "lottery_ticket",
             "trial": definition["trial"],

@@ -59,7 +59,33 @@ import math
 import re
 
 import leg_parity
-from empty_majority_gate import OVERLAP_EXEMPT_CATEGORIES
+from empty_majority_gate import (
+    CORE_CATEGORIES, OVERLAP_EXEMPT_CATEGORIES,
+    canonical_category)
+
+# Display names the board prints for core categories, mapped
+# to the canonical category identity. The shared canonical
+# reader covers most aliases; these word-number display
+# names are the ones it does not carry.
+_DISPLAY_ALIASES = {
+    "steady five": "steady_5",
+    "bold ten": "bold_10",
+    "bold twenty": "bold_20",
+    "long fifty": "long_50",
+    "banker treble": "banker_treble",
+    "single pick": "single_pick",
+    "singles basket": "singles_basket",
+    "goal rush": "goal_rush",
+    "corners rush 10": "corners_10",
+    "lottery ticket": "lottery_ticket",
+}
+
+
+def _canonical_name(name):
+    text = str(name or "").strip().lower()
+    if text in _DISPLAY_ALIASES:
+        return _DISPLAY_ALIASES[text]
+    return canonical_category(name)
 
 BANNED_DASHES = ("\u2014", "\u2013")
 SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT",
@@ -315,8 +341,47 @@ def exclusion_reason(row, in_slips):
             "under approved fences.")
 
 
+def _fix_dispatch(failures, warnings):
+    """The dispatch sentence a reader acts on.
+
+    Lane 110: warnings were invisible here. A board with a
+    repetition warning and no failure read as a clean board
+    with no fix needed, so the warning never reached the
+    person dispatching fixes. Warnings now stand in the
+    dispatch by code, with failures first. A warning never
+    withholds the board by itself, and the sentence says so,
+    but it is never hidden either.
+    """
+    warning_codes = sorted({
+        str(warning.get("code") or "unnamed_warning")
+        for warning in warnings or []
+        if isinstance(warning, dict)})
+    if failures:
+        dispatch = ("Dispatch a fix for every named failure, "
+                    "then rebuild and verify again. Never "
+                    "ship a collapsed board.")
+        if warning_codes:
+            dispatch += (
+                " Named warnings also stand and must stay "
+                "printed with their fix items: %s."
+                % ", ".join(warning_codes))
+        return dispatch
+    if warning_codes:
+        return ("The board verified with named warnings that "
+                "must stay printed with their fix items: %s. "
+                "A warning does not withhold the board by "
+                "itself, and it is not a clean board either."
+                % ", ".join(warning_codes))
+    return "No fix needed. The board verified."
+
+
 def writing_scan(texts):
-    """Writing scan over channel, card and slip name text.
+    """Writing scan over every reader text the verifier holds.
+
+    Channel text, card text, slip names, slip notes, empty
+    category reasons and leg reader text all reach a reader,
+    so all of them are scanned. Internal record keys are not
+    reader text and are never passed in here.
 
     Returns named failures. The banned dash characters and the
     shorthand labels Peter banned in reader text fail the scan.
@@ -385,15 +450,47 @@ def verify_board(rows, arbiter_record=None, slips=None,
     # The repetition ceiling binds the categories the overlap
     # cap binds. Optional categories, Lottery and Singles
     # Basket are overlap exempt by Peter decision, so their
-    # lawful repetition never reads as a collapse. Total
-    # booked entries and unique fixtures still count every
-    # category for coverage.
+    # lawful repetition never reads as a collapse. Category
+    # identity is canonicalised first: a display name such as
+    # Lottery ticket is the same exempt category as its
+    # canonical name, and a display name for a core category
+    # must not slip out of the scoped count either. Lane 110:
+    # exempt cover no longer masks core concentration in the
+    # coverage floor below. Total booked entries and unique
+    # fixtures still count every category for the record.
+    # The dictionary key is the category identity. An entry
+    # category field that disagrees with its key never moves
+    # the entry into or out of a scoped count. Repetition
+    # binds every category that is not overlap exempt, so
+    # retired and unknown category concentration still warns.
+    # The coverage floor below judges only the named core
+    # categories that are not overlap exempt, so retired,
+    # historical and unknown categories cannot lift the core
+    # over the floor, and exempt cover cannot mask it either.
+    canonical = {name: _canonical_name(name)
+                 for name in categories}
+    core_categories = frozenset(CORE_CATEGORIES) - \
+        OVERLAP_EXEMPT_CATEGORIES
     scoped_entries = [
         leg for name, leg in booked_entries
-        if name not in OVERLAP_EXEMPT_CATEGORIES]
+        if canonical.get(name, name)
+        not in OVERLAP_EXEMPT_CATEGORIES]
+    core_entries = [
+        leg for name, leg in booked_entries
+        if canonical.get(name, name) in core_categories]
+    exempt_entries = [
+        leg for name, leg in booked_entries
+        if canonical.get(name, name)
+        in OVERLAP_EXEMPT_CATEGORIES]
     scoped_unique = len({
         str(leg.get("event_id") or leg.get("eventId"))
         for leg in scoped_entries})
+    core_unique = len({
+        str(leg.get("event_id") or leg.get("eventId"))
+        for leg in core_entries})
+    exempt_unique = len({
+        str(leg.get("event_id") or leg.get("eventId"))
+        for leg in exempt_entries})
     ratio = (len(scoped_entries) / scoped_unique
              if scoped_unique else 0.0)
 
@@ -402,6 +499,8 @@ def verify_board(rows, arbiter_record=None, slips=None,
         "no_bets": len(no_bets), "arbiter_finals": len(finals),
         "pool": len(pool), "eligible": len(eligible),
         "booked_entries": entries, "unique_booked": unique_booked,
+        "core_unique_booked": core_unique,
+        "exempt_unique_booked": exempt_unique,
         "repetition_entries": len(scoped_entries),
         "repetition_unique": scoped_unique,
         "repetition_ratio": round(ratio, 3),
@@ -431,13 +530,23 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  % (header.get("fixtures"), len(rows)))
 
     coverage_base = max(len(eligible), len(pool))
-    if coverage_base >= 10 and unique_booked < math.ceil(
+    # Lane 110: the coverage floor judges the overlap bound
+    # core on its own. Overlap exempt categories covering the
+    # whole board used to mask a core repeating a handful of
+    # fixtures, because the floor counted every category
+    # together. Exempt cover is counted and printed beside
+    # the core count, and it never lifts the core over the
+    # floor unless Peter names that masking as intended.
+    if coverage_base >= 10 and core_unique < math.ceil(
             coverage_base * COVERAGE_FLOOR_SHARE):
         fail("slip_coverage_collapsed",
-             "Only %d unique fixtures reached the slips from %d "
-             "eligible selections. Coverage collapsed. Fix slip "
-             "filling before booking, never pad."
-             % (unique_booked, coverage_base))
+             "Only %d unique fixtures reached the overlap "
+             "bound core slips from %d eligible selections, "
+             "while overlap exempt categories covered %d "
+             "unique fixtures. Exempt cover does not mask "
+             "core concentration. Coverage collapsed. Fix "
+             "core slip filling before booking, never pad."
+             % (core_unique, coverage_base, exempt_unique))
     if scoped_unique and ratio > REPETITION_RATIO_CEILING:
         # Peter discarded the overlap cap as a fence on
         # 24 December 2026, and the current directive says the
@@ -899,11 +1008,43 @@ def verify_board(rows, arbiter_record=None, slips=None,
     if channel_text:
         texts["channel text"] = channel_text
     for card in (board_data or {}).get("cards") or []:
-        if card.get("card_text"):
+        if isinstance(card, dict) and card.get("card_text"):
             texts["card %s" % card.get("fixture_id")] = \
                 card["card_text"]
-    for name in categories:
+    # Lane 110: slip notes, empty category reasons and leg
+    # reader text reach the same reader as the channel text,
+    # and generated notes carried banned short field names
+    # past a scan that only read channel text, card text and
+    # slip names. Every reader string the verifier holds is
+    # scanned under its own surface name. Internal record
+    # keys, codes and identifiers are not reader text and
+    # stay out of the scan.
+    for name, info in categories.items():
         texts["slip name %s" % name] = name
+        if not isinstance(info, dict):
+            continue
+        notes = info.get("notes") or []
+        if isinstance(notes, str):
+            notes = [notes]
+        for index, note in enumerate(notes):
+            if note:
+                texts["slip note %s %d" % (name, index + 1)] = \
+                    str(note)
+        if info.get("note"):
+            texts["slip note %s" % name] = str(info["note"])
+        for field in ("empty_reason", "reason", "shortfall"):
+            if info.get(field):
+                texts["empty reason %s" % name] = \
+                    str(info[field])
+        for leg in _legs(info):
+            for field in ("alt_reason", "label", "note",
+                          "rationale", "reader_text"):
+                if leg.get(field):
+                    texts["leg text %s %s %s" % (
+                        name,
+                        leg.get("event_id")
+                        or leg.get("eventId"),
+                        field)] = str(leg[field])
     failures.extend(writing_scan(texts))
 
     exclusion_reasons = {
@@ -938,9 +1079,5 @@ def verify_board(rows, arbiter_record=None, slips=None,
         "failures": failures,
         "warnings": warnings,
         "counts": counts,
-        "fix_dispatch": ("Dispatch a fix for every named failure, "
-                         "then rebuild and verify again. Never "
-                         "ship a collapsed board."
-                         if failures else
-                         "No fix needed. The board verified."),
+        "fix_dispatch": _fix_dispatch(failures, warnings),
     }

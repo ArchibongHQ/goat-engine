@@ -878,7 +878,7 @@ def achieved_display_name(internal_name, combined_odds, cfg,
         return achieved, True, note
     achieved = _fmt_achieved_odds(odds)
     note = (f"renamed from '{display}': achieved {odds:.2f}, below "
-            f"the {floor:g} floor — sold as '{achieved}'")
+            f"the {floor:g} floor, sold as '{achieved}'")
     return achieved, True, note
 
 
@@ -905,7 +905,7 @@ def ensure_unique_display_names(built):
             new = f"{disp} (target {target})"
             info["display_name"] = new
             info["renamed"] = True
-            note = (f"display name collided with '{seen[disp]}' — "
+            note = (f"display name collided with '{seen[disp]}', "
                     f"disambiguated to '{new}'")
             info.setdefault("notes", []).append(note)
             made.append((name, disp, new))
@@ -4017,7 +4017,8 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
             "basis": "parity_exact_leg",
             "evidence": (
                 "Parity exact-leg audit: proof fields judged on "
-                "this leg, evidence %s, c_hat %s, lb_ev %s"
+                "this leg, evidence %s, estimated chance %s percent, "
+                "cautious value margin %s"
                 % (leg.get("evidence_verdict"), leg.get("c_hat"),
                    leg.get("lb_ev"))),
         }}
@@ -4508,7 +4509,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         shortfall = None
         if len(legs) < n:
             shortfall = (
-                f"books short: {len(legs)} of {n} — only {len(pool)} "
+                f"books short: {len(legs)} of {n}, only {len(pool)} "
                 f"candidate leg(s) ({counts['best_line_candidates']} "
                 f"best line(s), "
                 f"{counts.get('priced_evaluated_candidates', 0)} "
@@ -4524,7 +4525,9 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
         if cat["name"] == "goal_rush":
             notes.append(
                 "Goal Rush enhanced ordering (18 Dec 2026): blend "
-                "65% market 35% c_hat, BTTS/FH boosts when carried, "
+                "65 percent market chance and 35 percent estimated "
+                "chance, both teams to score and first half "
+                "boosts when carried, "
                 "disagreement demotion; shape unchanged, previous "
                 "method paired in goal_rush_enhanced_paired.jsonl")
             _g3 = _goals_rich_cfg(cfg)
@@ -4561,7 +4564,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
     qualified = len(pool)
     shortfall = None
     if build.get("quota") and len(legs) < n:
-        shortfall = (f"books short: {len(legs)} of {n} — only "
+        shortfall = (f"books short: {len(legs)} of {n}, only "
                      f"{qualified} eligible leg(s) in the pool; "
                      f"supported-only wins, never pads with a weak leg")
     elif build.get("require_xg") and len(legs) < XG_10_MIN_ELIGIBLE:
@@ -4573,7 +4576,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                      f"coverage threshold")
         legs = []
     elif build.get("require_xg") and 0 < len(legs) < n:
-        shortfall = (f"books short: {len(legs)} of {n} — only "
+        shortfall = (f"books short: {len(legs)} of {n}, only "
                      f"{qualified} eligible leg(s) with xG data; "
                      f"books short, never pads")
     elif build.get("shortfall_when_short") and 0 < len(legs) < n:
@@ -4585,7 +4588,7 @@ def _build_top_n(cat, eligible, cfg, verdicts=None):
                 f"ships short, never pads. Any later shortfall "
                 f"is named kickoff or not offered at booking.")
         else:
-            shortfall = (f"books short: {len(legs)} of {n} — only "
+            shortfall = (f"books short: {len(legs)} of {n}, only "
                          f"{qualified} eligible leg(s) in the pool; "
                          f"books short, never pads")
     elif not legs:
@@ -4638,14 +4641,14 @@ def _accumulate_shortfall(legs, prod, target, cap, qualified, empty_text,
     if prod < target:
         if ceiling_stopped:
             return (f"target not reached: combined odds {prod:.2f} < "
-                    f"{target} — band ceiling {ceiling:.2f} (exclusive): "
+                    f"{target}, band ceiling {ceiling:.2f} (exclusive): "
                     f"no later leg fits inside the band (next would "
                     f"reach {ceiling_next:.2f}); ships closest below "
                     f"the floor with this reason")
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
-            why = (f"after {len(legs)} leg(s) — the eligible pool is "
+            why = (f"after {len(legs)} leg(s), the eligible pool is "
                    f"exhausted (only {qualified} leg(s) in it)")
         return (f"target not reached: combined odds {prod:.2f} < "
                 f"{target} {why}; books short and reports it")
@@ -4865,7 +4868,7 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
                 added += 1
             if added:
                 notes.append(
-                    "20,000 odds pool exhausted below target — extended "
+                    "20,000 odds pool exhausted below target, extended "
                     "into %d remaining positive-edge selection(s) "
                     "(ranked edge, then odds)" % added)
     if is_20k and legs and prod < target:
@@ -4917,14 +4920,14 @@ def _build_accumulate(cat, eligible, cfg, verdicts=None):
                 prod = prod / float(lowest["odds"]) * float(pick["odds"])
                 legs[legs.index(lowest)] = pick
                 notes.append(
-                    "identical to Lottery ticket leg set — swapped "
+                    "identical to Lottery ticket leg set, swapped "
                     "lowest-odds leg %s for next distinct candidate %s "
                     "to keep 20,000 odds distinct (combined odds %.2f)"
                     % (lowest["eventId"], pick["eventId"], prod))
             else:
                 notes.append(
                     "identical to Lottery ticket leg set and no distinct "
-                    "candidate exists — duplicate dedup will empty it")
+                    "candidate exists, duplicate removal will empty it")
     qualified = len(pool)
     # Rank-order presentation (see Tier 1 note): band-fit swaps may
     # disturb accumulation order; the slip contract is rank order.
@@ -5604,7 +5607,8 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
             "basis": "parity_exact_leg",
             "evidence": (
                 "Parity exact-leg audit: direction agrees, "
-                "evidence %s, c_hat %s, lb_ev %s"
+                "evidence %s, estimated chance %s percent, "
+                "cautious value margin %s"
                 % (leg.get("evidence_verdict"), leg.get("c_hat"),
                    leg.get("lb_ev"))),
         }}
@@ -5813,7 +5817,7 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
     notes = []
     reasons = {}
     if _TIER1_RATINGS is None:
-        notes.append("tier1 modules unavailable — tier1_ratings.py / "
+        notes.append("tier1 modules unavailable: tier1_ratings.py / "
                      "tier1_stakes.py not importable beside "
                      "slip_builder.py; Tier 1 builds empty")
         return [], [], {"tier1_modules_unavailable": 1}, notes, {}
@@ -5836,10 +5840,10 @@ def _tier1_rate_board(verdicts, events, enrichment, league_table,
             league_table = None
             notes.append("no league table supplied and no default at "
                          "league_base_rates.json beside slip_builder.py "
-                         "— league priors fall back to the global prior "
+                         "so league priors fall back to the global prior "
                          "/ league mean inside tier1_ratings")
     if stakes_labels is None:
-        notes.append("no stakes labels supplied — six-pointer / "
+        notes.append("no stakes labels supplied, so six-pointer / "
                      "dead-rubber gates fail open (every label unknown)")
     regen = _parse_time(regen_time)
     buffer_until = None
@@ -6467,7 +6471,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             "%s legs %s; priority classes %s (Peter named Tier A, "
             "then Tier B, then every other league neutral with no "
             "penalty, reason stamped per leg); no league cap, "
-            "c_hat/probability/EV unchanged"
+            "estimated chance, probability and expected value "
+            "unchanged"
             % (_mode, len(ranked),
                sum(1 for r in ranked
                    if _goals_rich.bonus("three_odds", r,
@@ -6611,24 +6616,29 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     would_be = acc.get("would_be") or acc["legs"]
     joint_key = build.get("joint_input", "p_model")
     if acc["joint"] is not None:
-        joint_txt = "joint prod(%s) %.1f%%" % (
-            joint_key, acc["joint"] * 100.0)
+        joint_txt = "joint chance from the %s basis %.1f percent" % (
+            "estimated chance" if joint_key == "c_hat"
+            else "model probability", acc["joint"] * 100.0)
     else:
-        joint_txt = "joint prod(%s) unavailable" % joint_key
+        joint_txt = ("joint chance from the %s basis unavailable"
+                     % ("estimated chance"
+                        if joint_key == "c_hat"
+                        else "model probability"))
     if would_be:
         notes.append(
             "three_odds calibrated pool: accumulated %d leg(s) @%.2f, "
-            "%s, joint prod(c_hat) %s; book %s" % (
+            "%s, joint estimated chance %s; book %s" % (
                 len(would_be), acc["product"], joint_txt,
                 ("%.1f%%" % (acc["joint_c_hat"] * 100.0)
                  if acc["joint_c_hat"] is not None else "unavailable"),
                 "YES" if acc["book"] else "NO"))
     if enforce_strict_tier:
         notes.append("strict-tier clause ON (unmeasured leagues need "
-                     "Tier A + strong xG) — non-default; see REPORT.md "
+                     "Tier A + strong xG), non-default; see REPORT.md "
                      "open decision #1")
     if not inventory_present(events) and not rated:
-        shortfall = ("empty: no events inventory supplied — FT Over 1.5 "
+        shortfall = ("empty: no events inventory supplied, so full "
+                     "time Over 1.5 "
                      "odds cannot be sourced (pass events= to "
                      "build_slips)")
         return [], qualified, shortfall, notes
@@ -6637,7 +6647,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             shortfall = ("empty: no fixture could be rated for Tier 1 "
                          "(see exclusion reasons)")
         elif qualified:
-            shortfall = ("empty: clean-slip lb_ev gate excluded all "
+            shortfall = ("empty: the clean slip cautious value "
+                         "margin gate excluded all "
                          "%d Tier 1 pool leg(s) before the take; no "
                          "admitted leg to fill from" % qualified)
         else:
@@ -6652,7 +6663,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
             # figure is omitted, not printed as 1.00 (review
             # informational, slip_builder.py:1739).
             acc_txt = "accumulated 0 leg(s), %s" % joint_txt
-        shortfall = ("no slip: book test failed — "
+        shortfall = ("no slip: book test failed: "
                      + "; ".join(acc["failed_tests"]) + "; " + acc_txt)
         return [], qualified, shortfall, notes
     # Present in c_hat rank order: ceiling-fit accumulation may take
@@ -6674,8 +6685,10 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     notes.append(
         "three_odds sourced from the Tier 1 calibrated pool: "
         "%d leg(s), combined odds %.2f; pool %d fixture(s), ranked by "
-        "c_hat (band-discounted calibrated P(Over 1.5)), booked as FT "
-        "Over 1.5 at live book odds; joint prod(p_model) %.1f%%, "
+        "estimated chance, meaning the band discounted "
+        "calibrated chance of Over 1.5 goals, booked as full "
+        "time Over 1.5 at live book odds; joint model "
+        "probability %.1f percent, "
         "market-implied joint %s, break-even %.1f%%" % (
             len(legs), acc["product"], qualified,
             acc["joint"] * 100.0,
@@ -6717,7 +6730,7 @@ def _build_pool_union(cat, pools):
                   for p in cat["build"]["pools"])
     shortfall = None
     if len(legs) < nominal:
-        shortfall = (f"union {len(legs)} of nominal {nominal} legs — the "
+        shortfall = (f"union {len(legs)} of nominal {nominal} legs, the "
                      f"pools overlap by construction (Top 3 ⊆ Strongest 5 "
                      f"⊆ Top 10 singles, all ranked by combined score); "
                      f"the slip holds literally the deduplicated union, "
@@ -6752,14 +6765,14 @@ def _build_first_reach(cat, source_legs):
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
-            why = (f"after {len(legs)} leg(s) — the source pool is "
+            why = (f"after {len(legs)} leg(s), the source pool is "
                    f"exhausted (only {len(source_legs)} leg(s) in it)")
         shortfall = (f"band floor not reached: combined odds "
                      f"{prod:.2f} < {floor} {why}; books short and "
                      f"reports it")
     elif prod >= ceiling:
         shortfall = (f"band ceiling reached: combined odds {prod:.2f} >= "
-                     f"{ceiling} — reported honestly, not trimmed")
+                     f"{ceiling}, reported honestly, not trimmed")
     notes = []
     return legs, len(source_legs), shortfall, notes
 
@@ -6839,7 +6852,7 @@ def _build_composite(cat, built, tier5_legs, cfg):
         if len(legs) >= cap:
             why = f"after {len(legs)} leg(s) (cap {cap})"
         else:
-            why = (f"after {len(legs)} leg(s) — the Tier 5 rest pool is "
+            why = (f"after {len(legs)} leg(s), the Tier 5 rest pool is "
                    f"exhausted (only {len(rest_pool)} rest leg(s) outside "
                    f"the base)")
         shortfall = (f"band floor not reached: combined odds "
@@ -6847,7 +6860,7 @@ def _build_composite(cat, built, tier5_legs, cfg):
                      f"reports it")
     elif prod > ceiling:
         shortfall = (f"band ceiling overshot: combined odds {prod:.2f} > "
-                     f"{ceiling} — reported honestly, not trimmed")
+                     f"{ceiling}, reported honestly, not trimmed")
     qualified = len(base) + len(rest_pool)
     return legs, qualified, shortfall, notes
 
@@ -6987,7 +7000,7 @@ def apply_exact_duplicate_dedup(built):
         if key in seen and name in family_products \
                 and name in _empty_gate.CORE_CATEGORIES:
             _note = (
-                f"Identical leg set to {seen[key]} — family product, "
+                f"Identical leg set to {seen[key]}, family product, "
                 "booked separately under its own category (F-342)")
             if _note not in info.setdefault("notes", []):
                 info["notes"].append(_note)
@@ -7002,9 +7015,9 @@ def apply_exact_duplicate_dedup(built):
                 [], (info.get("category") or {}).get("build", {}).get(
                     "joint_input"))
             info.setdefault("notes", []).append(
-                f"Identical to {kept} — not booked separately")
+                f"Identical to {kept}, not booked separately")
             info["empty_reason"] = (
-                f"identical leg set to {kept} — not booked separately")
+                f"identical leg set to {kept}, not booked separately")
             dups.append((name, kept))
         else:
             seen[key] = name
@@ -7112,7 +7125,7 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
         code = _early_overnight_code()
         if code:
             return ("%d early fixture(s), %d early selection(s); "
-                    "already booked under standing code %s — never "
+                    "already booked under standing code %s, never "
                     "re-booked" % (len(early), len(early_sel), code)), counts
         reasons = {}
         early_ids = {v.get("eventId") for v in early}
@@ -7123,7 +7136,7 @@ def _empty_reason_and_counts(name, info, verdicts, eligible, ineligible):
             "%s=%d" % kv for kv in sorted(reasons.items()))) if reasons \
             else ""
         return ("%d early fixture(s), %d early selection(s) on the "
-                "main board; no standing Overnight code recorded — "
+                "main board; no standing Overnight code recorded, so "
                 "early slip empty%s"
                 % (len(early), len(early_sel), detail)), counts
     if name == "corners_10" and not corners_flag_on():
@@ -9197,7 +9210,8 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                  "before the take; ticket filled from the "
                  "eligible selected pool" % _pre_excluded
                  if name == "lottery_ticket" else
-                 "clean-slip lb_ev gate: %d below-floor leg(s) "
+                 "clean slip cautious value margin gate: %d "
+                 "below-floor leg(s) "
                  "excluded before the take; slip filled from "
                  "the admitted pool" % _pre_excluded)]
         # Slice 2, softened 16 Dec: clean slips exclude legs
@@ -9249,13 +9263,15 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             if _parity_removed:
                 notes.append(
                     "parity gate: %d non-verdict leg(s) removed "
-                    "(direction/lb_ev/calibration/c_hat/evidence "
+                    "(direction, cautious value margin, calibration, "
+                    "estimated chance and evidence "
                     "parity failed); ships short, never padded"
                     % _parity_removed)
             if _lb_removed:
                 notes.append(
                     "clean-slip gate: %d leg(s) excluded "
-                    "(push-corrected lb_ev below -0.218, or lb_ev "
+                    "(push corrected cautious value margin below "
+                    "minus 0.218, or cautious value margin "
                     "missing); ships short, never padded"
                     % len(_lb_removed))
             if _label:
@@ -9512,7 +9528,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
             _record(name, list(early_overnight_legs),
                     len(early_overnight_legs), None,
                     ["Carried verbatim from the early pass "
-                     "(early_slips.json) — already booked, never "
+                     "(early_slips.json), already booked, never "
                      "re-booked."])
         elif kind == "top_n":
             legs, qualified, shortfall, notes = _build_top_n(
@@ -9602,7 +9618,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     if _odds_conviction:
         if story_verdicts is None:
             _cov_note = ("story conviction unavailable (no story "
-                         "verdicts supplied) — ranked by combined score")
+                         "verdicts supplied), ranked by combined score")
         elif _cov_with < _cov_total:
             _cov_note = ("story conviction on %d/%d eligible legs; "
                          "%d leg(s) without a story verdict ranked by "

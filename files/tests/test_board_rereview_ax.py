@@ -62,8 +62,10 @@ def test_two_picks_ev_uses_headline_not_stamped():
                       "clean": True},
         "why_first_won": "story"})
     out = br.render_two_picks(v)
-    assert "EV <b>+17.0 pts</b>" in out
-    assert "EV <b>-20.0 pts</b>" in out
+    # Test-change-reason (lane 114): the two picks value line
+    # prints full words, value margin and points, at source.
+    assert "value margin <b>+17.0 points</b>" in out
+    assert "value margin <b>-20.0 points</b>" in out
     assert "99" not in out
 
 

@@ -52,8 +52,14 @@ TARGET_ODDS = {
 # text, not a reader note. Full detail belongs in a closed
 # details element, which this checker does not count as visible.
 MAX_VISIBLE_TEXT_BLOCK = 900
+# Lane 110: the old short field name phrases stay as markers
+# so legacy board text is still caught, and the new full
+# words gate phrases join them, because a gate explanation is
+# internal text on a reader surface whatever words it uses.
 INTERNAL_MARKERS = (
     "strategy slips option", "clean-slip lb_ev", "lb_ev gate",
+    "clean slip cautious value margin gate",
+    "cautious value margin gate excluded",
     "pool_source", "parity pool", "audit_blocked=",
     "gate_false_slip_ineligible", "compiler/slip_builder",
 )

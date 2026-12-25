@@ -81,14 +81,15 @@ class FullVerifierCase(unittest.TestCase):
         self.assertIn("Story match", out)
         self.assertIn("Over/Under Over 2.5 (total=2.5) @ 1.85", out)
         self.assertIn("matches", out)
-        self.assertIn("+2.5 pts", out)
+        # Test-change-reason (lane 114): points in full words.
+        self.assertIn("+2.5 points", out)
         self.assertIn("Story engine independently priced Over 2.5 at 65.5%.", out)
         # (b) evidence audit: verdict, recomputed vs claimed, delta, evidence
         self.assertIn("Evidence audit", out)
         self.assertIn("SUPPORTED", out)
         self.assertIn("66.0%", out)   # recomputed
         self.assertIn("68.0%", out)   # claimed (verdict confidence)
-        self.assertIn("-2.0 pts", out)
+        self.assertIn("-2.0 points", out)
         self.assertIn("Poisson recompute from cited lambdas 1.90/1.10 gives 66.0%.", out)
         # KEEP: no extra line beyond the action itself
         self.assertIn("kept as selected", out)
@@ -103,7 +104,7 @@ class FullVerifierCase(unittest.TestCase):
         out = br.render_goal_verifier(verdict(goal_verifier=gv))
         self.assertIn("does not match", out)
         self.assertIn("1X2 Home @ 2.10", out)
-        self.assertIn("+18.0 pts", out)
+        self.assertIn("+18.0 points", out)
 
     def test_selection_display_unchanged_by_verifier_block(self):
         plain = card(verdict())

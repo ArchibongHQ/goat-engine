@@ -2061,7 +2061,8 @@ def _tier1_backfill_pool(verdicts, category="three_odds", cfg=None):
                     "basis": "parity_exact_leg",
                     "evidence": (
                         "Parity exact-leg audit: direction agrees, "
-                        "evidence %s, c_hat %s, lb_ev %s"
+                        "evidence %s, estimated chance %s "
+                        "percent, cautious value margin %s"
                         % (leg.get("evidence_verdict"),
                            leg.get("c_hat"), leg.get("lb_ev"))),
                 }}
