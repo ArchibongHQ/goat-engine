@@ -46,9 +46,11 @@ helper calls carrying a numeric count such as keep_best(legs, 2)
 or head(sorted(legs, key=rank), 2), selection helpers naming a
 count in the function name such as trim_to_two, first_two,
 take_two, choose_two, best_two, pick_top_two, grab_two,
-shortlist_two, first_eleven or top2, where the count ends the
-name or carries a selection noun such as top2_legs or
-take_3_legs, while the same helpers with no count in name or
+shortlist_two, first_eleven, trim_eleven, grab_twentyone or
+top2, where the count ends the name or carries a selection
+noun, singular or plural, such as top2_legs, top2_leg or
+take_3_legs, or follows the noun as in grab_legs2, while the
+same helpers with no count in name or
 argument do not judge and a digit naming something else, such
 as top2_report, first2chars or take2_minutes, does not judge,
 numeric
@@ -59,7 +61,10 @@ helper, deletes an item, or writes an eligibility flag by
 assignment, setattr or dict update, such as leg.bookable = False,
 setattr(leg, 'bookable', False), leg.update(bookable=False) or
 leg.update({'label': 'x', 'eligible': False}), where a flag key
-anywhere in the update dict judges and key order cannot hide it,
+anywhere in the update judges in every ordinary spelling, a
+dict literal, a star dict, a dict() call or a pair sequence,
+at a boolean or falsy value such as eligible 0 or None, and
+key order or spelling cannot hide it,
 while a label or seen flag write does not judge, boolean assignment
 and conditional expressions carrying a numeric comparison,
 eligibility names in conditions, discard and remove calls, ban
