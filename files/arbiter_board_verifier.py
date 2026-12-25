@@ -13,8 +13,11 @@ final record and proves, before any code is minted:
 
 - counts reconcile across fixtures, selections, No bet rows,
   the slip pool and booked slips;
-- unique fixture coverage and the repetition ratio do not
-  collapse while eligible selections exist;
+- unique fixture coverage does not collapse while eligible
+  selections exist, and repetition above its ceiling is a
+  printed warning with plain counts, never a withheld board
+  by itself (Peter ruling, 04:30 Nigerian time on
+  25 December 2026, approved narrowly);
 - eligible routing never contradicts watchlist or No bet;
 - thin truth agrees with the data score, the data tier and
   the statistics record;
@@ -65,7 +68,11 @@ BANNED_DASHES = ("\u2014", "\u2013")
 SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT",
              "NO_BET", "SELECTION")
 COVERAGE_FLOOR_SHARE = 1.0 / 3.0
-REPETITION_RATIO_CEILING = 2.0
+# Warning ceiling only, under the same narrow ruling. A
+# ratio above this prints a warning with plain counts. It
+# never withholds a board by itself. Coverage collapse and
+# identical leg sets remain hard failures below.
+REPETITION_RATIO_WARNING_CEILING = 2.0
 DATA_FLOOR = 40.0
 CHOSEN_ENGINES = ("goat", "oracle")
 # Authoritative score keys, in the F-345 sense: the published
@@ -86,9 +93,9 @@ _LEGACY_SCORE_KEYS = ("verdict_data_score", "data_score")
 # Categories exempt from the overlap cap are imported above
 # from empty_majority_gate, the one shared definition: the
 # eight optional categories plus Lottery and Singles Basket.
-# The repetition ratio binds only the categories the cap
-# binds, or a lawful optional halves slip and the overlap
-# exempt Lottery read as a collapse.
+# The repetition warning counts only the categories the
+# overlap cap counted, or a lawful optional halves slip
+# and the overlap exempt Lottery inflate the warning.
 # The categories whose builder stamps a family best line or
 # priced evaluated alternative leg: Goal Rush, Corners Rush
 # 10, Halves 10, Clean Sheet, and from 24 Dec 2026 EV+ Six,
@@ -382,12 +389,12 @@ def verify_board(rows, arbiter_record=None, slips=None,
                   for _name, leg in booked_entries}
     unique_booked = len(booked_ids)
     entries = len(booked_entries)
-    # The repetition ceiling binds the categories the overlap
-    # cap binds. Optional categories, Lottery and Singles
-    # Basket are overlap exempt by Peter decision, so their
-    # lawful repetition never reads as a collapse. Total
-    # booked entries and unique fixtures still count every
-    # category for coverage.
+    # The repetition warning counts the categories the
+    # overlap cap counted. Optional categories, Lottery and
+    # Singles Basket are overlap exempt by Peter decision,
+    # so their lawful repetition never inflates the warning.
+    # Total booked entries and unique fixtures still count
+    # every category for the coverage collapse hard failure.
     scoped_entries = [
         leg for name, leg in booked_entries
         if name not in OVERLAP_EXEMPT_CATEGORIES]
@@ -438,14 +445,15 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "eligible selections. Coverage collapsed. Fix slip "
              "filling before booking, never pad."
              % (unique_booked, coverage_base))
-    if scoped_unique and ratio > REPETITION_RATIO_CEILING:
-        # Peter discarded the overlap cap as a fence on
-        # 24 December 2026, and the current directive says the
-        # old overlap cap does not block a board by itself.
-        # Repetition above the ceiling is therefore a named
-        # warning with a fix item, never a withheld board.
-        # A true coverage collapse still fails hard under the
-        # coverage floor above.
+    if scoped_unique and ratio > REPETITION_RATIO_WARNING_CEILING:
+        # Peter ruling at 04:30 Nigerian time on
+        # 25 December 2026, approved narrowly: discarding the
+        # overlap cap includes this Arbiter verifier ceiling,
+        # so repetition above the ceiling is a printed
+        # warning with plain counts and a fix item, never a
+        # withheld board by itself. A true coverage collapse
+        # still fails hard under the coverage floor above,
+        # and identical leg sets still fail hard below.
         warn("slip_repetition_high",
              "Overlap bound slips carry %d entries over %d "
              "unique fixtures, a repetition ratio of %.2f, "
@@ -457,7 +465,7 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "eligible pool. This warning never withholds "
              "the board by itself."
              % (len(scoped_entries), scoped_unique, ratio,
-                REPETITION_RATIO_CEILING))
+                REPETITION_RATIO_WARNING_CEILING))
 
     for row in rows:
         name = "%s against %s" % (row.get("home"), row.get("away"))

@@ -602,7 +602,57 @@ class RepetitionScope(unittest.TestCase):
         self.assertLessEqual(
             result["counts"]["repetition_ratio"], 2.0)
 
-    def test_core_repetition_collapse_still_fails(self):
+    def test_core_repetition_above_ceiling_warns_only(self):
+        # Test-change-reason: Peter ruling at 04:30 Nigerian
+        # time on 25 December 2026, approved narrowly. The
+        # Arbiter verifier repetition ceiling is a printed
+        # warning, never a withheld board by itself. This
+        # board covers five unique fixtures from twelve
+        # eligible selections, so coverage does not collapse,
+        # and the two leg sets differ, so no identical leg
+        # set failure stands either. Twelve entries over
+        # five unique fixtures is a ratio of 2.40, above the
+        # 2.00 warning ceiling.
+        rows = [row(i) for i in range(12)]
+        slips = {"categories": {
+            "steady_5": {"legs": [leg(rows[i]) for i in
+                                  (0, 1, 2, 3, 4, 0, 1)]},
+            "banker_treble": {"legs": [leg(rows[i]) for i in
+                                       (0, 1, 2, 3, 4)]},
+        }}
+        result = verifier.verify_board(
+            rows, arbiter_record=record(rows), slips=slips)
+        self.assertNotIn("slip_repetition_collapsed",
+                         codes(result))
+        self.assertNotIn("slip_coverage_collapsed",
+                         codes(result))
+        self.assertNotIn("identical_leg_sets_named_differently",
+                         codes(result))
+        warnings = [w for w in result["warnings"]
+                    if w["code"] == "slip_repetition_high"]
+        self.assertEqual(len(warnings), 1, result["warnings"])
+        self.assertIn("12 entries over 5 unique fixtures",
+                      warnings[0]["detail"])
+        self.assertIn("repetition ratio of 2.40",
+                      warnings[0]["detail"])
+        self.assertIn("never withholds the board by itself",
+                      warnings[0]["detail"])
+        self.assertEqual(result["counts"]["repetition_entries"],
+                         12)
+        self.assertEqual(result["counts"]["repetition_unique"],
+                         5)
+        self.assertTrue(result["ok"], result["failures"])
+        self.assertFalse(result["withheld"])
+        self.assertTrue(result["booking_allowed"])
+
+    def test_coverage_and_identical_sets_still_fail_hard(self):
+        # The same narrow ruling keeps the hard failures. A
+        # board with twelve entries over only three unique
+        # fixtures from twelve eligible selections has
+        # collapsed coverage, and the two categories carry
+        # identical leg sets. Both still withhold. The
+        # repetition itself is named only as the printed
+        # warning, with its counts stated plainly.
         rows = [row(i) for i in range(12)]
         repeated = [leg(rows[i % 3]) for i in range(12)]
         slips = {"categories": {
@@ -611,7 +661,20 @@ class RepetitionScope(unittest.TestCase):
         }}
         result = verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
-        self.assertIn("slip_repetition_collapsed", codes(result))
+        self.assertIn("slip_coverage_collapsed", codes(result))
+        self.assertIn("identical_leg_sets_named_differently",
+                      codes(result))
+        self.assertNotIn("slip_repetition_collapsed",
+                         codes(result))
+        warnings = [w for w in result["warnings"]
+                    if w["code"] == "slip_repetition_high"]
+        self.assertEqual(len(warnings), 1, result["warnings"])
+        self.assertIn("12 entries over 3 unique fixtures",
+                      warnings[0]["detail"])
+        self.assertIn("repetition ratio of 4.00",
+                      warnings[0]["detail"])
+        self.assertTrue(result["withheld"])
+        self.assertFalse(result["booking_allowed"])
 
 
 def producer_result(final_over=None):

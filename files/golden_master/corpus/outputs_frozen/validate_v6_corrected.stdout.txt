@@ -35,7 +35,7 @@ validate_board: 124 verdicts checked, 609 FAIL, 33 WARN
   WARN R25 Club Sando v Violette AC (sr:match:76244858): Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)
   WARN R33 Club Sando v Violette AC (sr:match:76244858): Double Chance edge claim is not priced from the actual DC odds triple margin-removed (devig_method_live=None); price it or suppress the edge with a flag
   WARN R31 top_40: ambiguous league 'Premier League' with no country hint; registry must not guess, so no priority class can be proven
-  FAIL R31 parity: top_10: negative lb_ev legs shipped without the below clean floor label
+  FAIL R31 parity: top_10: legs below the former clean floor shipped without the below clean floor label
   FAIL R31 parity: top_10: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: coherence quarantine leg shipped Notts County v AFC Wimbledon (confidence 61.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite
@@ -56,7 +56,7 @@ validate_board: 124 verdicts checked, 609 FAIL, 33 WARN
   FAIL R31 parity: top_10: coherence quarantine leg shipped Isparta 32 Spor v Alanyaspor (confidence 73, implied None, gap 0.0 pts)
   FAIL R31 parity: top_10: shipped leg Cardiff City U21 v Colchester United U21 probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_10: coherence quarantine leg shipped Cardiff City U21 v Colchester United U21 (confidence 61, implied None, gap 0.0 pts)
-  FAIL R31 parity: top_40: negative lb_ev legs shipped without the below clean floor label
+  FAIL R31 parity: top_40: legs below the former clean floor shipped without the below clean floor label
   FAIL R31 parity: top_40: shipped leg Notts County v AFC Wimbledon probability truth: proof_fields_missing_or_nonfinite
   FAIL R31 parity: top_40: coherence quarantine leg shipped Notts County v AFC Wimbledon (confidence 61.0, implied None, gap 0.0 pts)
   FAIL R31 parity: top_40: shipped leg Bayern Munich v Hertha probability truth: proof_fields_missing_or_nonfinite

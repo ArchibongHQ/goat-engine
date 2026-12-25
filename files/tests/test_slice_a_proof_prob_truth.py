@@ -120,8 +120,15 @@ class TestValidatorUnknownCategory(unittest.TestCase):
                  os.path.join(HERE, "..", "validate_board.py"),
                  vp, "--slips", sp],
                 capture_output=True, text=True, timeout=120)
+        # Test-change-reason: pull request 1121 changed the
+        # validator label to full words. The rule 31 lines
+        # now name legs below the former clean floor instead
+        # of the old shorthand. The count assertion is the
+        # same as before: at least two lines, one for the
+        # split slip and one for the unknown slip.
         r31 = [ln for ln in out.stdout.splitlines()
-               if "R31" in ln and "lb_ev" in ln]
+               if "R31" in ln
+               and "legs below the former clean floor" in ln]
         self.assertGreaterEqual(len(r31), 2, out.stdout[-3000:])
 
 

@@ -298,5 +298,25 @@
    "safety_withheld": 0,
    "unverifiable": 3
   }
+ },
+ {
+  "approved_by": "Reviewed lane 127 child A promotion under the 25 December 2026 suite wording fix brief, following the merged pull request 1121 full words label change",
+  "at_utc": "2026-12-25T03:41:55.971216+00:00",
+  "from_version": "v16",
+  "new_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "old_board_hash": "926401bd815b7a900997cc3815f8464456a4014efd6e87b1796c7cc506a99bb7",
+  "reason": "25 December 2026 reviewed promotion after pull request 1121 full words label change. The reviewed golden check diff was exactly two validate lines: the top ten and top forty rule 31 parity lines now name legs below the former clean floor shipped without the below clean floor label, in full words, instead of the old shorthand naming. Every count is unchanged at 609 failures and 33 warnings, the verify output is unchanged, and the board hash is unchanged. Wording only, legitimate approved behaviour change, not a regression, and not a silent rebaseline.",
+  "to_version": "v17",
+  "validate_exit": 1,
+  "verify_exit": 1,
+  "verify_result": "ENGINE_MISMATCH",
+  "verify_summary": {
+   "agree": 24,
+   "legs": 40,
+   "mismatch": 13,
+   "mismatch_rate": 0.35135135135135137,
+   "safety_withheld": 0,
+   "unverifiable": 3
+  }
  }
 ]
