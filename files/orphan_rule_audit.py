@@ -744,6 +744,38 @@ def _copy_env(env):
     return out
 
 
+_COPY_ALIAS_KINDS = ("copy_module", "copy_function", "copy_both")
+
+
+def _copy_aliases(env):
+    """Copy import alias entries currently bound in env."""
+    return {name: entry[0] for name, entry in env.items()
+            if entry and entry[0] in _COPY_ALIAS_KINDS}
+
+
+def _merge_copy_aliases(env, *branches):
+    """Keep a copy alias any branch may leave bound.
+
+    Branch bodies walk one env in sequence, so a try import
+    followed by an except fallback assignment, or a
+    conditional clear of a module alias, would otherwise
+    read as cleared on every path. The alias survives when
+    any branch end still binds it, and one name bound as
+    module in one branch and function in another merges to
+    copy_both. When every branch clears it, nothing is
+    restored and the sequential cleared entry stands.
+    """
+    merged = {}
+    for branch in branches:
+        for name, kind in branch.items():
+            if name in merged and merged[name] != kind:
+                merged[name] = "copy_both"
+            else:
+                merged[name] = kind
+    for name, kind in merged.items():
+        env[name] = (kind, None)
+
+
 class _ComputedJudge:
     """Fold computed flag writes; block what cannot be judged."""
 
@@ -1049,17 +1081,24 @@ class _ComputedJudge:
         return _map_state(entries, unknown_keys)
 
     @staticmethod
-    def _copy_source(node):
+    def _copy_source(node, env=None):
         """Source mapping of a copy producer call, or None.
 
         patch.copy() with no arguments, deepcopy(patch) in
         either spelling, and the standard library copy
         function as copy(patch), copy.copy(patch), or
         dict.copy(patch) produce the source mapping itself,
-        so they judge exactly as dict(patch) judges. A copy
-        call carrying extra arguments or keywords, and a
-        one-argument copy call on any other receiver, is not
-        a copy spelling and stays an unknown producer.
+        so they judge exactly as dict(patch) judges. The
+        same functions under an import alias judge through
+        the env entry the import bound: copy_module for
+        import copy as c, copy_function for from copy
+        import copy as cp or deepcopy as dc, copy_both when
+        branches bind one name both ways. A rebound alias
+        carries no such entry, so shadowed spellings stay
+        clean. A copy call carrying extra arguments or
+        keywords, and a one-argument copy call on any other
+        receiver, is not a copy spelling and stays an
+        unknown producer.
         """
         if not isinstance(node, ast.Call) or node.keywords:
             return None
@@ -1069,14 +1108,20 @@ class _ComputedJudge:
             return func.value
         if len(node.args) != 1:
             return None
-        if isinstance(func, ast.Name) \
-                and func.id in ("copy", "deepcopy"):
+        env = env or {}
+        if isinstance(func, ast.Name) and (
+                func.id in ("copy", "deepcopy")
+                or (env.get(func.id) or (None,))[0] in (
+                    "copy_function", "copy_both")):
             return node.args[0]
         if isinstance(func, ast.Attribute) and (
                 func.attr == "deepcopy"
                 or (func.attr == "copy"
                     and isinstance(func.value, ast.Name)
-                    and func.value.id in ("copy", "dict"))):
+                    and (func.value.id in ("copy", "dict")
+                         or (env.get(func.value.id)
+                             or (None,))[0] in (
+                                 "copy_module", "copy_both")))):
             return node.args[0]
         return None
 
@@ -1150,7 +1195,7 @@ class _ComputedJudge:
             if isinstance(func, ast.Name) \
                     and func.id in self.helpers:
                 return self.helper_state(node, env, depth)
-            source = self._copy_source(node)
+            source = self._copy_source(node, env)
             if source is not None:
                 return self.eval_mapping(source, env, depth)
             return _map_state(unknown_parts=[""])
@@ -1242,7 +1287,7 @@ class _ComputedJudge:
                         node.func.id in ("dict", "zip", "list",
                                          "tuple")
                         or node.func.id in self.helpers))
-                    or self._copy_source(node) is not None)):
+                    or self._copy_source(node, env) is not None)):
             return ("mapping", self.eval_mapping(node, env, depth))
         if known and isinstance(value, dict):
             return ("mapping", _map_state(
@@ -1608,7 +1653,7 @@ class _ComputedJudge:
             isinstance(value, ast.Call)
             and isinstance(value.func, ast.Name)
             and value.func.id == "dict" and bool(value.args)) or (
-            self._copy_source(value) is not None)
+            self._copy_source(value, env) is not None)
         helper_call = isinstance(value, ast.Call) and isinstance(
             value.func, ast.Name) and value.func.id in self.helpers
         if not (merge_shaped or helper_call):
@@ -1636,7 +1681,7 @@ class _ComputedJudge:
                 # ordinary data, whatever value it carries.
                 if not isinstance(target, ast.Name):
                     continue
-                if self._copy_source(paired) is not None:
+                if self._copy_source(paired, env) is not None:
                     # A copy producer paired into a hinted
                     # tuple slot judges its source mapping,
                     # as the plain assignment spelling does.
@@ -1872,18 +1917,33 @@ class _ComputedJudge:
             self.bind_walrus(node.value, env, depth)
             self.walk_calls(node.value, env, depth)
             return
-        if isinstance(node, (ast.If, ast.While)):
+        if isinstance(node, ast.If):
             self.bind_walrus(node.test, env, depth)
             self.walk_calls(node.test, env, depth)
+            before = _copy_aliases(env)
             self.walk_body(node.body, env, depth)
+            body_aliases = _copy_aliases(env)
+            self.walk_body(node.orelse, env, depth)
+            other_aliases = _copy_aliases(env) \
+                if node.orelse else before
+            _merge_copy_aliases(env, body_aliases, other_aliases)
+            return
+        if isinstance(node, ast.While):
+            self.bind_walrus(node.test, env, depth)
+            self.walk_calls(node.test, env, depth)
+            before = _copy_aliases(env)
+            self.walk_body(node.body, env, depth)
+            _merge_copy_aliases(env, before, _copy_aliases(env))
             self.walk_body(node.orelse, env, depth)
             return
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.bind_walrus(node.iter, env, depth)
             self.walk_calls(node.iter, env, depth)
+            before = _copy_aliases(env)
             self.bind_target_walrus([node.target], env, depth)
             self.bind_targets([node.target], None, env, depth)
             self.walk_body(node.body, env, depth)
+            _merge_copy_aliases(env, before, _copy_aliases(env))
             self.walk_body(node.orelse, env, depth)
             return
         if isinstance(node, (ast.With, ast.AsyncWith)):
@@ -1900,18 +1960,46 @@ class _ComputedJudge:
         if isinstance(node, ast.Try) or (
                 hasattr(ast, "TryStar")
                 and isinstance(node, ast.TryStar)):
+            before = _copy_aliases(env)
             self.walk_body(node.body, env, depth)
+            branches = [_copy_aliases(env)]
+            if node.handlers:
+                # A handler runs when the body may not have
+                # reached its clearing assignment, so the
+                # alias bound before the try may survive it.
+                branches.append(before)
             for handler in node.handlers:
                 if handler.name:
                     env[handler.name] = ("unknown", None)
                 self.walk_body(handler.body, env, depth)
+                branches.append(_copy_aliases(env))
+            _merge_copy_aliases(env, *branches)
             self.walk_body(node.orelse, env, depth)
             self.walk_body(node.finalbody, env, depth)
             return
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
+        if isinstance(node, ast.Import):
             for alias in node.names:
-                env[(alias.asname or alias.name).split(".")[0]] = (
-                    "unknown", None)
+                bound = alias.asname or alias.name.split(".")[0]
+                if alias.name == "copy" or (
+                        alias.name.startswith("copy.")
+                        and not alias.asname):
+                    env[bound] = ("copy_module", None)
+                else:
+                    env[bound] = ("unknown", None)
+            return
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if node.module == "copy" and not node.level \
+                        and alias.name in ("copy", "deepcopy"):
+                    env[alias.asname or alias.name] = (
+                        "copy_function", None)
+                elif node.module == "copy" and not node.level \
+                        and alias.name == "*":
+                    env["copy"] = ("copy_function", None)
+                    env["deepcopy"] = ("copy_function", None)
+                else:
+                    env[(alias.asname or alias.name)
+                        .split(".")[0]] = ("unknown", None)
             return
         if isinstance(node, ast.Delete):
             # A walrus in a del subscript key binds before
