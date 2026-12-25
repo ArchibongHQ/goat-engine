@@ -74,6 +74,7 @@ TARGET_DAYS = 30
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import safety_gates  # noqa: E402 delivered board proof guard
+import claimed_probability as _claimed_probability
 
 try:
     import calibration_sample as _cs
@@ -272,17 +273,53 @@ def roi_t_stat(picks):
 
 
 def brier_block(calibration):
-    """The tracker's brier_primary block, from scores.json summary.calibration.
-    The note mirrors the existing tracker rows so the loader's log-loss
-    parser keeps working (it reads 'log-loss X vs market Y' from the note)."""
+    """The tracker brier block, claimed status beside the value.
+
+    Partial or stopped claimed state prints headline model null
+    with denominator, present, missing, invalid, excluded, and
+    conflict counts. A present subset mean never reads as the
+    headline. Legacy calibration without claimed provenance
+    keeps the old shape. The note mirrors existing tracker rows
+    so the loader log-loss parser keeps working.
+    """
     if not calibration:
         return None
+    claimed = calibration.get("claimed") or {}
     model = calibration.get("brier_oracle")
     market = calibration.get("brier_market")
     skill = calibration.get("brier_skill")
     log_m = calibration.get("logloss_oracle")
     log_k = calibration.get("logloss_market")
     n = calibration.get("n")
+    if claimed:
+        status = claimed.get("brier_status")
+        note = ("claimed calibration %s (present %s of "
+                "denominator %s, missing %s, invalid %s, "
+                "excluded %s, conflicts %s)"
+                % (status, claimed.get("present"),
+                   claimed.get("denominator"),
+                   claimed.get("missing"), claimed.get("invalid"),
+                   claimed.get("excluded"),
+                   claimed.get("conflict_count")))
+        if status == "complete" and log_m is not None \
+                and log_k is not None:
+            note += f"; log-loss {log_m} vs market {log_k}"
+        return {"model": model, "market": market, "skill": skill,
+                "note": note, "tracker_version": 2,
+                "brier_status": status,
+                "log_loss_status": claimed.get("log_loss_status"),
+                "denominator": claimed.get("denominator"),
+                "present": claimed.get("present"),
+                "missing": claimed.get("missing"),
+                "invalid": claimed.get("invalid"),
+                "excluded": claimed.get("excluded"),
+                "conflict_count": claimed.get("conflict_count"),
+                "scale": claimed.get("scale"),
+                "basis": "unconditional_win_probability"
+                if claimed.get("present") else None,
+                "source": "claimed_probability_v1",
+                "brier_present_subset_mean": calibration.get(
+                    "brier_present_subset_mean")}
     if model is None or market is None:
         return None
     if skill is not None and skill > 0:
@@ -294,7 +331,8 @@ def brier_block(calibration):
     note = f"{verdict} (n={n} decisive)"
     if log_m is not None and log_k is not None:
         note += f"; log-loss {log_m} vs market {log_k}"
-    return {"model": model, "market": market, "skill": skill, "note": note}
+    return {"model": model, "market": market, "skill": skill,
+            "note": note}
 
 
 def family_block(summary_families):
@@ -323,36 +361,146 @@ def band_block(summary_bands):
     return family_block(summary_bands)
 
 
+def _claimed_summary_for_picks(picks):
+    rows = []
+    for pick in picks or []:
+        letter = grade_outcome(pick)
+        result = {"W": "won", "L": "lost"}.get(letter, "pending")
+        obj = pick.get("claimed_probability")
+        if not isinstance(obj, dict):
+            stamp = pick.get("arbiter")
+            if isinstance(stamp, dict):
+                obj = stamp.get("claimed_probability")
+        engine = pick.get("chosen_engine")
+        if engine is None and isinstance(obj, dict):
+            engine = obj.get("chosen_engine")
+        row = {
+            "event_id": pick.get("eventId") or pick.get("event_id")
+            or "",
+            "market": pick.get("market"),
+            "specifier": pick.get("specifier")
+            if pick.get("specifier") is not None else "",
+            "outcome": pick.get("outcome"),
+            "chosen_engine": engine,
+            "result": result,
+            "verdict_confidence_pct": pick.get(
+                "goat_coherence_confidence_pct",
+                pick.get("verdict_confidence_pct")),
+        }
+        if isinstance(obj, dict):
+            row["claimed_probability"] = obj
+        rows.append(row)
+    try:
+        return _claimed_probability.summarise_claimed(rows)
+    except ValueError as exc:
+        denominator = sum(1 for r in rows
+                          if r["result"] in ("won", "lost"))
+        return {"denominator": denominator, "present": 0,
+                "missing": 0, "invalid": denominator,
+                "excluded": len(rows) - denominator,
+                "conflict_count": 0, "scale": None,
+                "substitutes_refused": [],
+                "mean_claimed_fraction": None, "gap": None,
+                "brier": None, "brier_status": "stopped",
+                "log_loss": None, "log_loss_status": "stopped",
+                "stopped_reason": str(exc)}
+
+
 def claimed_block(picks, hit_rate):
-    """Mean claimed (band-discounted) confidence vs hit rate, from the picks
-    themselves. 'claimed' is the confidence printed on the board; 'raw_prob'
-    is the model's own probability before the band discount."""
-    graded = [p for p in picks if grade_outcome(p) in DECISIVE + ("P",)]
-    conf_all = [p.get("confidence") for p in picks
-                if isinstance(p.get("confidence"), (int, float))]
-    conf_graded = [p.get("confidence") for p in graded
-                   if isinstance(p.get("confidence"), (int, float))]
+    """Tracker version 2 claimed block from signed provenance.
+
+    Mean claimed percent comes from present signed fractions
+    only. Pick confidence, raw probability, band midpoint, and
+    every substitute never fill a missing claim. Gap prints
+    only where scale and basis allow a complete set. Partial
+    state prints Brier and log loss null beside the counts.
+    Legacy rows are not read here and never pooled.
+    """
+    picks = list(picks or [])
+    summary = _claimed_summary_for_picks(picks)
+    mean_fraction = summary.get("mean_claimed_fraction")
+    mean_graded = (round(mean_fraction * 100.0, 4)
+                   if mean_fraction is not None else None)
+    # Present signed claims across every pick, graded or not.
+    all_fractions = []
+    for pick in picks:
+        obj = pick.get("claimed_probability")
+        if not isinstance(obj, dict):
+            continue
+        identity = {
+            "event_id": pick.get("eventId") or pick.get("event_id"),
+            "market": pick.get("market"),
+            "specifier": pick.get("specifier")
+            if pick.get("specifier") is not None else "",
+            "outcome": pick.get("outcome")}
+        status, _reason = (
+            _claimed_probability.validate_claimed_probability(
+                obj, identity,
+                pick.get("chosen_engine")
+                or obj.get("chosen_engine")))
+        if status == "present":
+            all_fractions.append(float(obj["probability_fraction"]))
+    mean_all = (round(sum(all_fractions) / len(all_fractions)
+                      * 100.0, 4) if all_fractions else None)
+    graded = [p for p in picks
+              if grade_outcome(p) in DECISIVE + ("P",)]
     raw_graded = [p.get("raw_prob") for p in graded
                   if isinstance(p.get("raw_prob"), (int, float))]
-    mean_all = sum(conf_all) / len(conf_all) if conf_all else None
-    mean_graded = sum(conf_graded) / len(conf_graded) if conf_graded else None
-    mean_raw = sum(raw_graded) / len(raw_graded) if raw_graded else None
-    if mean_graded is not None and hit_rate is not None:
-        if hit_rate > mean_graded / 100:
-            note = ("hit rate sits ABOVE mean claimed confidence on this day "
-                    "- the board under-claimed")
-        elif hit_rate < mean_graded / 100:
-            note = ("hit rate sits BELOW mean claimed confidence on this day "
-                    "- the board over-claimed")
+    mean_raw = (sum(raw_graded) / len(raw_graded)
+                if raw_graded else None)
+    gap = summary.get("gap")
+    if summary["brier_status"] == "complete" and gap is not None:
+        if gap < 0:
+            note = ("hit rate sits ABOVE mean signed claimed "
+                    "confidence on this day - the board under-claimed")
+        elif gap > 0:
+            note = ("hit rate sits BELOW mean signed claimed "
+                    "confidence on this day - the board over-claimed")
         else:
-            note = "hit rate matches mean claimed confidence on this day"
+            note = ("hit rate matches mean signed claimed "
+                    "confidence on this day")
+    elif summary["denominator"] == 0:
+        note = ("no won or lost denominator picks. Claimed "
+                "calibration is not applicable, never zero.")
     else:
-        note = "claimed confidence could not be compared on this day"
-    return {"mean_claimed_confidence_graded": round(mean_graded, 1) if mean_graded is not None else None,
-            "mean_claimed_confidence_all": round(mean_all, 1) if mean_all is not None else None,
-            "mean_raw_prob_graded": round(mean_raw, 1) if mean_raw is not None else None,
-            "hit_rate_graded": hit_rate,
-            "note": note}
+        note = ("claimed calibration %s: present %s of "
+                "denominator %s, missing %s, invalid %s, "
+                "excluded %s. Gap, Brier, and log loss headline "
+                "values are null. No substitute filled a claim."
+                % (summary["brier_status"], summary["present"],
+                   summary["denominator"], summary["missing"],
+                   summary["invalid"], summary["excluded"]))
+    return {
+        "tracker_version": 2,
+        "mean_claimed_confidence_graded": mean_graded,
+        "mean_claimed_confidence_all": mean_all,
+        "mean_raw_prob_graded": round(mean_raw, 1)
+        if mean_raw is not None else None,
+        "mean_raw_prob_note": "audit only, never the signed claim",
+        "hit_rate_graded": hit_rate,
+        "note": note,
+        "source": "claimed_probability_v1",
+        "source_field": "final_picks.claimed_probability."
+                        "probability_fraction",
+        "scale": summary.get("scale"),
+        "basis": "unconditional_win_probability"
+        if summary.get("present") else None,
+        "denominator": summary["denominator"],
+        "present": summary["present"],
+        "missing": summary["missing"],
+        "invalid": summary["invalid"],
+        "excluded": summary["excluded"],
+        "conflict_count": summary["conflict_count"],
+        "mean_claimed_fraction": mean_fraction,
+        "gap_fraction": gap,
+        "gap_percentage_points": (round(gap * 100.0, 4)
+                                  if gap is not None else None),
+        "brier": summary.get("brier"),
+        "brier_status": summary["brier_status"],
+        "log_loss": summary.get("log_loss"),
+        "log_loss_status": summary["log_loss_status"],
+        "substitutes_refused": summary.get("substitutes_refused"),
+    }
 
 
 def results_block(results_doc):
@@ -445,6 +593,7 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
     else:
         board = f"delivered (verdicts from {verdicts_source}); {scored_note}"
 
+    claimed = claimed_block(head, hit_rate)
     clv = summary.get("clv") or {}
     sharp = summary.get("sharp_clv") or {}
     record = {
@@ -462,7 +611,36 @@ def build_day_record(date_iso, run_dir, scores, results_doc, fetch_note,
         "brier_primary": brier_block(calibration),
         "by_market_family": family_block(summary.get("by_market_family")),
         "by_odds_band": band_block(summary.get("by_odds_band")),
-        "claimed_confidence_vs_hit_rate": claimed_block(head, hit_rate),
+        "claimed_confidence_vs_hit_rate": claimed,
+        "claimed_probability_v2": {
+            "tracker_version": 2,
+            "source": claimed["source"],
+            "source_field": claimed["source_field"],
+            "scale": claimed["scale"],
+            "basis": claimed["basis"],
+            "denominator": claimed["denominator"],
+            "present": claimed["present"],
+            "missing": claimed["missing"],
+            "invalid": claimed["invalid"],
+            "excluded": claimed["excluded"],
+            "conflict_count": claimed["conflict_count"],
+            "mean_claimed_fraction":
+                claimed["mean_claimed_fraction"],
+            "gap_fraction": claimed["gap_fraction"],
+            "brier": claimed["brier"],
+            "brier_status": claimed["brier_status"],
+            "log_loss": claimed["log_loss"],
+            "log_loss_status": claimed["log_loss_status"],
+            "input_artefact_hashes": scores.get(
+                "input_artefact_hashes"),
+            "scored_record_hash": scores.get("scored_record_hash"),
+            "legacy_claimed_scale": None,
+            "legacy_claimed_source": None,
+            "legacy_claimed_scale_reason":
+                "legacy_tracker_no_scale_or_source_field",
+            "legacy_mirror_reason":
+                "legacy mirrors unbound, null never converted",
+        },
         "clv": {"mean_log": clv.get("mean_clv_log"),
                 "n_with_closing": clv.get("n_with_closing_price"),
                 "coverage": clv.get("closing_price_coverage"),
