@@ -128,8 +128,10 @@ def _core_card(clean, fixture, core):
     leg = clean.get("leg")
     core_leg = None
     if leg:
+        # A missing specifier key is a named claimed fault at
+        # signing, never a crash here and never empty string.
         core_leg = {"market": leg["market_name"],
-                    "specifier": leg["specifier"],
+                    "specifier": leg.get("specifier"),
                     "outcome": leg["outcome"]}
     # The audit leg is never invented here. An audit that does not
     # name the exact leg it judged stays unbound, and the core gate
@@ -341,7 +343,8 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
     return dict({
         "source": "arbiter_final",
         "event_id": clean["event_id"],
-        "market": leg["market_name"], "specifier": leg["specifier"],
+        "market": leg["market_name"],
+        "specifier": leg.get("specifier"),
         "outcome": leg["outcome"], "odds": clean["odds"],
         "market_id": market_id,
         "booking_identity_fault": identity_fault,

@@ -592,3 +592,43 @@ class TestLane719StaleResidue(unittest.TestCase):
         self.assertNotIn("claimed_probability", leg)
         self.assertEqual(leg["claimed_probability_reason"],
                          "identity_changed_after_signing")
+
+
+class TestLane736MissingSpecifierKey(unittest.TestCase):
+    def test_missing_specifier_key_signing_never_crash(self):
+        import arbiter_live as live
+        leg = {"market_name": "Over/Under", "outcome": "Over"}
+        clean = {"decision": "pick", "leg": leg,
+                 "event_id": "sr:match:1", "odds": 1.8,
+                 "probability": 0.6, "engine": "goat"}
+        core = {"slip_score": 1.0, "probability_source": "verdict",
+                "p_push": None}
+        signing = {"board_date": "2026-12-26",
+                   "generation_id": "gen-1",
+                   "generation_binding_limit": None,
+                   "signed_at_wat": "2026-12-26T01:00:00+01:00"}
+        final = live._final_pick(clean, core, {"chosen": "goat"}, {},
+                                 signing=signing)
+        self.assertIsNotNone(final)
+        self.assertIsNone(final["specifier"])
+        self.assertEqual(final["market"], "Over/Under")
+        self.assertEqual(final["outcome"], "Over")
+        self.assertIsNone(final["claimed_probability"])
+        self.assertEqual(final["claimed_probability_status"], "missing")
+        self.assertEqual(final["claimed_probability_reason"],
+                         "claimed_probability_specifier_missing")
+
+    def test_missing_specifier_key_core_card_never_crash(self):
+        import arbiter_live as live
+        clean = {"engine": "goat", "event_id": "sr:match:1",
+                 "bucket_hash": "b", "decision": "pick", "odds": 1.8,
+                 "probability": 0.6, "coverage": {},
+                 "leg": {"market_name": "Over/Under",
+                         "outcome": "Over"}}
+        fixture = {"home": "A", "away": "B",
+                   "kickoff": "2026-12-26T15:00:00+01:00"}
+        card = live._core_card(clean, fixture,
+                               {"fair_probability": 0.5})
+        self.assertIsNone(card["leg"]["specifier"])
+        self.assertEqual(card["leg"]["market"], "Over/Under")
+        self.assertEqual(card["leg"]["outcome"], "Over")
