@@ -26,6 +26,7 @@
     "closing_odds.py",
     "oracle_clv.py",
     "grading.py",
+    "grading_preflight.py",
     "oracle_grading.py",
     "sharp_closing.py",
     "call_counter.py",

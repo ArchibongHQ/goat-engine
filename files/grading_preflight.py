@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""Grading preflight before booking or delivery (lane 115).
+
+Every selected pick and every slip leg is resolved through the
+grading adapter before a board can book. The check answers one
+question only: when the result arrives, will scoring know how to
+grade this exact market, specifier and outcome?
+
+Three answers are possible. A gradeable pick has a proven grading
+rule. A known not gradeable pick has a rule that refuses by name
+because the result feed carries no basis for it, so the pick stays
+selected and carries a printed missing-basis label. An unmapped
+shape has no grading rule at all, which is a hard incident: booking
+and delivery stop, and the signed pick is never dropped, swapped or
+rewritten to make the board pass. The Arbiter final stays exactly
+as signed while the missing rule is proven and added.
+
+Resolution probes the adapter with one complete synthetic result
+row. The probe result is never published and never claims a win or
+a loss. It exists only so the adapter itself, not a copied list of
+market names, decides whether a rule exists and whether that rule
+refuses for a named missing basis.
+"""
+import argparse
+import copy
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import grading  # noqa: E402
+
+# One synthetic result for resolution only, carrying only fields
+# the live result feed can actually carry. Full-time counts, the
+# half-time score, and the yellow and red card split are present.
+# First-half corner and card counts are deliberately absent,
+# because the feed never carries first-half count splits, so a
+# half count market must refuse here with that missing basis named
+# instead of passing as gradeable and refusing after the match.
+# The score itself is meaningless here and is never published.
+_PROBE_RESULT = {
+    "home_score": 2,
+    "away_score": 1,
+    "ht_home": 1,
+    "ht_away": 0,
+    "source": "grading preflight resolution probe",
+    "counts": {
+        "corners": {"home": 6, "away": 4},
+        "sot": {"home": 5, "away": 3},
+        "shots": {"home": 12, "away": 9},
+        "fouls": {"home": 11, "away": 13},
+        "offsides": {"home": 2, "away": 1},
+        "cards": {
+            "home": 3, "away": 2,
+            "yellow": {"home": 2, "away": 1},
+            "red": {"home": 1, "away": 1},
+        },
+    },
+}
+
+# Adapter reasons are written for scoring logs and carry short field
+# names. Reader-facing labels spell those names out in full words.
+_FULL_WORDS = (
+    (r"\b1X2\b", "match result"),
+    (r"\bDC\b", "double chance"),
+    (r"\bDNB\b", "draw no bet"),
+    (r"\bAH\b", "Asian handicap"),
+    (r"\bBTTS\b", "both teams to score"),
+    (r"\bGG/NG\b", "both teams to score"),
+    (r"\bHT/FT\b", "half time and full time"),
+    (r"\bHT\b", "half time"),
+    (r"\bFT\b", "full time"),
+    (r"\bspec\b", "specifier"),
+    (r"\bnot_gradeable\b", "not gradeable"),
+    (r"\(D-12\)", "(decision twelve)"),
+    (r"\bD-12\b", "decision twelve"),
+    (r"\bhcp\b", "handicap"),
+    (r"\bET\b", "extra time"),
+    (r"\bprops\b", "propositions"),
+    (r"\bprop\b", "proposition"),
+    (r"\bGG\b", "both teams to score"),
+    (r"\b1H\b", "first half"),
+    (r"\b2H\b", "second half"),
+    (r"\bSOT\b", "shots on target"),
+    (r"\bsot\b", "shots on target"),
+)
+
+
+def _full_words(text):
+    out = str(text or "")
+    for pattern, words in _FULL_WORDS:
+        out = re.sub(pattern, words, out)
+    return out
+
+
+def _signed_record(row):
+    """The signed pick record, plus any outer divergence wording.
+
+    The Arbiter stamp stores the signed final under the Arbiter
+    record, and some rows carry a top level final pick record.
+    That nested record is the signed identity whenever it exists.
+    Outer market, specifier and outcome fields never override it.
+    When the outer fields diverge from the signed final, the
+    divergence is named as a hard incident and the signed pick is
+    still the pick that gets resolved, never the stale outer one.
+    """
+    nested = None
+    arbiter = row.get("arbiter")
+    if isinstance(arbiter, dict) \
+            and isinstance(arbiter.get("final_pick"), dict):
+        nested = arbiter["final_pick"]
+    elif isinstance(row.get("final_pick"), dict):
+        nested = row["final_pick"]
+    if nested is None:
+        return row, None
+    diverged = []
+    for field in ("market", "specifier", "outcome"):
+        outer = row.get(field)
+        signed = nested.get(field)
+        if outer not in (None, "") and signed not in (None, "") \
+                and str(outer) != str(signed):
+            diverged.append(
+                "%s outer %r against signed %r" % (field, outer, signed))
+    if not diverged:
+        return nested, None
+    return nested, (
+        "The outer pick fields diverge from the signed Arbiter "
+        "final (%s), so the board record does not agree with "
+        "itself about which pick was signed."
+        % "; ".join(diverged))
+
+
+def _normalise_pick(row):
+    """One signed pick in the canonical shape scoring reads.
+
+    Only the canonical fields scoring itself reads are copied:
+    event identity, home, away, market, market family, market
+    identity number, specifier, outcome and odds. Alias fields
+    that scoring would ignore cannot make a record pass here.
+    Identity is copied, never invented: a missing market or
+    outcome stays missing and is judged as a malformed hard
+    incident below. The second return value names any divergence
+    between outer fields and the signed Arbiter final.
+    """
+    signed, divergence = _signed_record(row)
+    pick = {
+        "eventId": signed.get("eventId") or row.get("eventId"),
+        "home": signed.get("home") or row.get("home"),
+        "away": signed.get("away") or row.get("away"),
+        "market": signed.get("market"),
+        "market_family": signed.get("market_family"),
+        "market_id": signed.get("market_id"),
+        "outcome": signed.get("outcome"),
+        "specifier": signed.get("specifier"),
+        "odds": signed.get("odds"),
+    }
+    return pick, divergence
+
+
+def _identity(pick):
+    return (
+        str(pick.get("eventId") or ""),
+        str(pick.get("market") or ""),
+        str(pick.get("specifier") or ""),
+        str(pick.get("outcome") or ""),
+        str(pick.get("market_family") or ""),
+        str(pick.get("raw") or ""),
+    )
+
+
+def _describe(pick):
+    home = pick.get("home") or "home team not named"
+    away = pick.get("away") or "away team not named"
+    return (
+        "%s against %s, event %s, market %r, specifier %r, "
+        "outcome %r" % (
+            home, away, pick.get("eventId") or "not named",
+            pick.get("market"), pick.get("specifier"),
+            pick.get("outcome")))
+
+
+def assess_pick(row, source="selection"):
+    """Resolve one selected pick or slip leg through the adapter."""
+    if not isinstance(row, dict):
+        return {
+            "status": "malformed_hard_incident",
+            "grade_key": None,
+            "missing_basis": None,
+            "reason": "the selected leg is not a pick record",
+            "label": (
+                "Grading preflight hard incident in %s: the selected "
+                "leg %r is not a pick record, so its market, "
+                "specifier and outcome cannot be resolved before "
+                "booking. The signed pick must not be dropped or "
+                "changed to make the board pass." % (source, row)),
+            "pick": {"eventId": None, "market": None,
+                     "specifier": None, "outcome": None,
+                     "market_family": None, "raw": repr(row)},
+            "sources": [source],
+            "occurrences": 1,
+        }
+    pick, divergence = _normalise_pick(row)
+    base = {"pick": pick, "sources": [source], "occurrences": 1}
+    odds = pick.get("odds")
+    odds_bad = odds is not None and (
+        isinstance(odds, bool)
+        or not isinstance(odds, (int, float))
+        or odds != odds or odds in (float("inf"), float("-inf"))
+        or odds <= 1.0)
+    if not pick.get("market") or not pick.get("outcome") or odds_bad:
+        defect = ("names no market or no outcome"
+                  if not pick.get("market") or not pick.get("outcome")
+                  else "carries odds %r that are not a real price "
+                       "above one" % (odds,))
+        return dict(
+            base, status="malformed_hard_incident", grade_key=None,
+            missing_basis=None,
+            reason="the selected pick record %s" % defect,
+            label=(
+                "Grading preflight hard incident: %s %s, so the "
+                "pick record must be repaired at cause before "
+                "booking. The signed pick must not be dropped or "
+                "changed to make the board pass."
+                % (_describe(pick), defect)))
+    grade_key = None
+    try:
+        grade_key = grading.market_grade_key(pick)
+        result = grading.grade_goat_pick(
+            pick, copy.deepcopy(_PROBE_RESULT))
+    except grading.NoGradingRuleError as error:
+        return dict(
+            base, status="unmapped_hard_incident", grade_key=None,
+            missing_basis=None, reason=_full_words(error),
+            label=(
+                "Grading preflight hard incident: %s has no grading "
+                "rule, so scoring would stop after the match. "
+                "Booking and delivery must stop until the market "
+                "meaning is proven and a grading rule is added. "
+                "The signed pick must not be dropped, swapped or "
+                "changed to make the board pass.%s Adapter reason: %s"
+                % (_describe(pick),
+                   (" " + divergence) if divergence else "",
+                   _full_words(error))))
+    except Exception as error:  # fail closed, never guess
+        return dict(
+            base, status="malformed_hard_incident",
+            grade_key=grade_key, missing_basis=None,
+            reason=_full_words("%s: %s" % (type(error).__name__, error)),
+            label=(
+                "Grading preflight hard incident: %s could not be "
+                "resolved through the grading adapter (%s). Booking "
+                "and delivery must stop until the pick record is "
+                "repaired at cause. The signed pick must not be "
+                "dropped or changed to make the board pass."
+                % (_describe(pick),
+                   _full_words("%s: %s" % (type(error).__name__, error)))))
+    if result.get("outcome") == "not_gradeable":
+        basis = _full_words(
+            result.get("reason") or "the result feed carries no basis")
+        kind = result.get("refusal_kind") or grading.refusal_kind(
+            result.get("reason"))
+        if kind != "known_missing_basis" or divergence:
+            return dict(
+                base, status="malformed_hard_incident",
+                grade_key=grade_key, missing_basis=None, reason=basis,
+                label=(
+                    "Grading preflight hard incident: %s carries a "
+                    "malformed pick record that the grading adapter "
+                    "refuses (%s). Booking and delivery must stop "
+                    "until the record is repaired at cause. The "
+                    "signed pick must not be dropped or changed to "
+                    "make the board pass.%s"
+                    % (_describe(pick), basis,
+                       (" " + divergence) if divergence else "")))
+        return dict(
+            base, status="known_not_gradeable", grade_key=grade_key,
+            missing_basis=basis, reason=basis,
+            label=(
+                "Grading preflight known not gradeable: %s stays "
+                "selected exactly as signed, and the missing basis "
+                "is named here so scoring never guesses it later. "
+                "Missing basis: %s." % (_describe(pick), basis)))
+    if divergence:
+        return dict(
+            base, status="malformed_hard_incident",
+            grade_key=grade_key, missing_basis=None,
+            reason=divergence,
+            label=(
+                "Grading preflight hard incident: %s resolves "
+                "through grading rule %s, but the pick record "
+                "must be repaired at cause before booking. %s "
+                "The signed pick must not be dropped or changed "
+                "to make the board pass."
+                % (_describe(pick), grade_key, divergence)))
+    return dict(
+        base, status="gradeable", grade_key=grade_key,
+        missing_basis=None, reason=None,
+        label=(
+            "Grading preflight gradeable: %s resolves through "
+            "grading rule %s before booking."
+            % (_describe(pick), grade_key)))
+
+
+def _verdict_rows(verdicts):
+    """(rows, container defect) for the verdicts input.
+
+    A present verdicts input that is not a list of records, or a
+    record holding no verdict list, is a malformed container
+    defect. It must never read as zero selected picks assessed
+    cleanly. No verdicts input at all is the empty board shape.
+    """
+    if verdicts is None:
+        return [], None
+    if isinstance(verdicts, dict):
+        for name in ("verdicts", "cards"):
+            if name in verdicts:
+                if isinstance(verdicts[name], list):
+                    return verdicts[name], None
+                return [], ("the verdicts record field %r is not a "
+                            "list of verdict records" % name)
+        return [], ("the verdicts record carries no verdict list "
+                    "or card list")
+    if isinstance(verdicts, list):
+        return verdicts, None
+    return [], "the verdicts input is not a list of verdict records"
+
+
+def _slip_leg_rows(slips):
+    """Yield (source name, leg) for every slip leg instance.
+
+    Shapes mirror the board validator slip category reader exactly:
+    the daily shape with a slips list, the re-run shape mapping a
+    category name to its legs, and a bare list of slip records.
+    Free-text run metadata beside the slips is not a slip and is
+    skipped. A mixed legs list, a category record with no legs
+    list, and any other malformed entry yield one malformed leg so
+    the caller fails closed instead of silently dropping a slip.
+    """
+    if slips is None:
+        return
+    categories = []
+    if isinstance(slips, dict) and "slips" in slips \
+            and not isinstance(slips.get("slips"), list):
+        yield ("slips file", slips["slips"])
+        return
+    if isinstance(slips, dict) and isinstance(slips.get("slips"), list):
+        for entry in slips["slips"]:
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                name = entry.get("name") or entry.get("category") \
+                    or "unnamed slip"
+                categories.append((name, entry["legs"]))
+            else:
+                categories.append(("malformed slip entry", [entry]))
+    elif isinstance(slips, dict):
+        for name, slip in slips.items():
+            if isinstance(slip, dict) \
+                    and isinstance(slip.get("legs"), list):
+                categories.append((name, slip["legs"]))
+            elif isinstance(slip, list):
+                leg_like = [
+                    item for item in slip
+                    if isinstance(item, dict)
+                    or (isinstance(item, str)
+                        and item.startswith("sr:match:"))]
+                if len(leg_like) == len(slip):
+                    categories.append((name, slip))
+                elif leg_like:
+                    categories.append(
+                        ("malformed slip entry %s" % name, [slip]))
+                # No leg-like item at all means free-text run
+                # metadata, which is not a selected pick.
+            elif isinstance(slip, dict):
+                categories.append(
+                    ("malformed slip entry %s" % name, [slip]))
+            # Any other value is run metadata beside the slips.
+    elif isinstance(slips, list):
+        for entry in slips:
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                name = entry.get("name") or entry.get("category") \
+                    or "unnamed slip"
+                categories.append((name, entry["legs"]))
+            else:
+                categories.append(("malformed slip entry", [entry]))
+    else:
+        yield ("slips file", slips)
+        return
+    for name, legs in categories:
+        for leg in legs:
+            yield ("slip:%s" % name, leg)
+
+
+def assess_board(verdicts=None, slips=None):
+    """Assess every selection and slip leg, with reconciled counts.
+
+    Instances are counted as they will ship: one pick on three slips
+    is three assessed instances and one unique pick. Rows are unique
+    picks in first-seen order, each carrying its occurrence count
+    and every source that named it.
+    """
+    assessed = []
+    selected = 0
+    skipped_no_bet = 0
+    malformed_verdict_records = 0
+    selected_by_event = {}
+    cache = {}
+
+    def assess_cached(row, source):
+        # One identity resolves once. Repeated slip instances of
+        # the same signed pick reuse the resolution and still
+        # count as their own assessed instance.
+        if not isinstance(row, dict):
+            return assess_pick(row, source=source)
+        pick, divergence = _normalise_pick(row)
+        key = (_identity(pick), str(pick.get("odds")),
+               str(pick.get("market_id")), divergence or "")
+        hit = cache.get(key)
+        if hit is None:
+            hit = assess_pick(row, source=source)
+            cache[key] = hit
+            return hit
+        return dict(hit, sources=[source], occurrences=1)
+
+    verdict_rows, container_defect = _verdict_rows(verdicts)
+    if container_defect:
+        malformed_verdict_records += 1
+        assessed.append({
+            "status": "malformed_hard_incident",
+            "grade_key": None, "missing_basis": None,
+            "reason": container_defect,
+            "label": (
+                "Grading preflight hard incident: %s, so no "
+                "selected pick can be trusted as assessed. "
+                "Booking and delivery must stop until the board "
+                "record is repaired at cause. No signed pick is "
+                "dropped or changed by this refusal."
+                % container_defect),
+            "pick": {"eventId": None, "market": None,
+                     "specifier": None, "outcome": None,
+                     "market_family": None,
+                     "raw": "verdicts container"},
+            "sources": ["selection"], "occurrences": 1})
+    for row in verdict_rows:
+        if not isinstance(row, dict):
+            malformed_verdict_records += 1
+            assessed.append(assess_cached(row, source="selection"))
+            continue
+        verdict = str(row.get("verdict") or "").upper()
+        arbiter = row.get("arbiter")
+        arbiter_final = (
+            (isinstance(arbiter, dict)
+             and arbiter.get("mode") == "live")
+            or row.get("source") == "arbiter_final")
+        if verdict in ("NO_BET", "NO BET") and not arbiter_final:
+            skipped_no_bet += 1
+            continue
+        if verdict and verdict != "SELECTION" and not arbiter_final:
+            skipped_no_bet += 1
+            continue
+        selected += 1
+        if row.get("eventId"):
+            selected_by_event[str(row["eventId"])] = row
+        assessed.append(assess_cached(row, source="selection"))
+    slip_instances = 0
+    for source, leg in _slip_leg_rows(slips):
+        slip_instances += 1
+        if isinstance(leg, str) and leg in selected_by_event:
+            # A bare event leg carries no market of its own. It
+            # resolves through the signed verdict selection for
+            # that event, exactly as scoring will read it. A bare
+            # event with no selection record stays malformed.
+            leg = selected_by_event[leg]
+        assessed.append(assess_cached(leg, source=source))
+
+    rows = []
+    by_identity = {}
+    for item in assessed:
+        key = (_identity(item["pick"]), item["status"])
+        existing = by_identity.get(key)
+        if existing is None:
+            by_identity[key] = item
+            rows.append(item)
+            continue
+        existing["occurrences"] += 1
+        existing["sources"].extend(item["sources"])
+
+    def instances(status):
+        return sum(row["occurrences"] for row in rows
+                   if row["status"] == status)
+
+    counts = {
+        "selected_picks": selected,
+        "slip_leg_instances": slip_instances,
+        "assessed_instances": len(assessed),
+        "unique_picks": len(rows),
+        "gradeable": sum(1 for row in rows
+                         if row["status"] == "gradeable"),
+        "gradeable_instances": instances("gradeable"),
+        "known_not_gradeable": sum(
+            1 for row in rows if row["status"] == "known_not_gradeable"),
+        "known_not_gradeable_instances": instances("known_not_gradeable"),
+        "unmapped_hard_incidents": sum(
+            1 for row in rows
+            if row["status"] == "unmapped_hard_incident"),
+        "unmapped_hard_incident_instances": instances(
+            "unmapped_hard_incident"),
+        "malformed_hard_incidents": sum(
+            1 for row in rows
+            if row["status"] == "malformed_hard_incident"),
+        "malformed_hard_incident_instances": instances(
+            "malformed_hard_incident"),
+        "skipped_no_bet": skipped_no_bet,
+        "input_verdict_records": (
+            selected + skipped_no_bet + malformed_verdict_records),
+        "malformed_verdict_records": malformed_verdict_records,
+    }
+    blocked = (counts["unmapped_hard_incidents"]
+               + counts["malformed_hard_incidents"])
+    return {
+        "counts": counts,
+        "rows": rows,
+        "booking_allowed_by_grading": blocked == 0,
+        "decision": (
+            "Booking and delivery may proceed past grading preflight "
+            "because every selected pick resolved to a grading rule "
+            "or to a named missing basis, and no signed pick was "
+            "dropped or changed." if blocked == 0 else
+            "Booking and delivery must stop at grading preflight "
+            "because %d unique selected pick or picks have no "
+            "grading rule or cannot be resolved. The signed picks "
+            "stay exactly as signed while the missing rule or "
+            "record repair is proven at cause." % blocked),
+    }
+
+
+def format_lines(report):
+    """Reader-facing count sentence plus one line per named row."""
+    counts = report["counts"]
+    lines = [
+        "Grading preflight counted %d selected pick or picks and "
+        "%d slip leg instance or instances, assessed %d instance "
+        "or instances across %d unique pick or picks, and found "
+        "%d gradeable, %d known not gradeable with the missing "
+        "basis named, %d unmapped hard incident or incidents and "
+        "%d malformed hard incident or incidents. The %d input "
+        "verdict record or records reconcile as %d selected, %d "
+        "no bet record or records skipped because they carry no "
+        "selected pick to grade, and %d malformed verdict "
+        "record or records."
+        % (counts["selected_picks"], counts["slip_leg_instances"],
+           counts["assessed_instances"], counts["unique_picks"],
+           counts["gradeable"], counts["known_not_gradeable"],
+           counts["unmapped_hard_incidents"],
+           counts["malformed_hard_incidents"],
+           counts["input_verdict_records"],
+           counts["selected_picks"], counts["skipped_no_bet"],
+           counts["malformed_verdict_records"]),
+        report["decision"],
+    ]
+    for row in report["rows"]:
+        if row["status"] != "gradeable":
+            lines.append(
+                "%s It appears %d time or times from %s."
+                % (row["label"], row["occurrences"],
+                   ", ".join(row["sources"])))
+    return lines
+
+
+def _load_json(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Resolve every selected pick through the grading "
+                    "adapter before booking or delivery.")
+    parser.add_argument("verdicts", help="verdicts JSON file")
+    parser.add_argument("--slips", help="slips JSON file")
+    parser.add_argument("--json-out",
+                        help="write the full preflight record here")
+    args = parser.parse_args(argv)
+    report = assess_board(
+        verdicts=_load_json(args.verdicts),
+        slips=_load_json(args.slips) if args.slips else None)
+    for line in format_lines(report):
+        print(line)
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+    return 0 if report["booking_allowed_by_grading"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
