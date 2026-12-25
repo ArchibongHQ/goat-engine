@@ -347,14 +347,15 @@ def is_srl(r):
     # local because acquire runs as a staged script. Peter
     # 24 Dec 2026: Simulated Reality fixtures are not real, are
     # banned, and were never instructed to be added anywhere.
-    league = (r.get("league") or "").lower()
-    country = (r.get("country") or r.get("category_name") or "").lower()
-    home = (r.get("home") or "")
-    away = (r.get("away") or "")
-    return ("simulated" in league or "simulated" in country
-            or league.strip().endswith(" srl") or " srl " in league
-            or home.strip().lower().endswith(" srl")
-            or away.strip().lower().endswith(" srl"))
+    def marked(value):
+        tokens = re.findall(r"[a-z]+", str(value or "").lower())
+        return ("srl" in tokens or "simulated" in tokens
+                or any(tokens[i:i + 3] == ["s", "r", "l"]
+                       for i in range(len(tokens) - 2)))
+    return (marked(r.get("league"))
+            or marked(r.get("competition"))
+            or marked(r.get("country") or r.get("category_name"))
+            or marked(r.get("home")) or marked(r.get("away")))
 
 for r in fixtures:
     ko = r.get("ko", "")
