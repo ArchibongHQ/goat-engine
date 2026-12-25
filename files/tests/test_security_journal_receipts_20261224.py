@@ -1284,3 +1284,71 @@ class TombstoneCase(unittest.TestCase):
         self.assertEqual(doc["slips"]["3 odds"]["code"], "ABC123")
         self.assertIsNone(booking_journal.tombstone_match(
             {"slips": {}}, "three_odds", TOMB_GEN, "b" * 64))
+
+    def test_declare_correction_chain_never_echoes_conflict(self):
+        # Lane797 low: the sanitised ReceiptError was raised
+        # inside the except block, so a formatted traceback
+        # still printed the raw generation conflict text from
+        # source artefacts. Message and chain both stay clean.
+        import traceback
+        secret = "ZXQCHAIN99"
+        run = self.run_dir()
+        self.write_json(os.path.join(run, "verdicts.json"),
+                        {"generation_conflict":
+                         "conflict beside %s" % secret})
+        with self.assertRaises(
+                delivery_receipts.ReceiptError) as ctx:
+            delivery_receipts.declare_correction(
+                run, correction_id="c1")
+        exc = ctx.exception
+        self.assertFalse(secret in str(exc))
+        formatted = "".join(traceback.format_exception(
+            type(exc), exc, exc.__traceback__))
+        self.assertFalse(secret in formatted)
+        self.assertTrue(exc.__suppress_context__)
+
+    def test_merged_receipts_conflict_sanitised_at_source(self):
+        # Lane797 related surface: the merged receipts document
+        # carried generation_conflict text raw in memory and
+        # Feeling Lucky copies that field from the merged doc.
+        # Sanitise at the merge source: hash prefix label with
+        # shape and length class, truthiness kept, raw absent
+        # from the whole merged document.
+        secret = "ZXQMERGE99"
+        secret_row = "ZXQROW99"
+        run = self.run_dir()
+        doc = {
+            "schema": delivery_receipts.SCHEMA,
+            "correction_id": "c1",
+            "prior_withheld_message_id": None,
+            "generation_id": None,
+            "generation_conflict": "top conflict %s" % secret,
+            "cancelled_codes": [],
+            "corrections": [{
+                "correction_id": "c1",
+                "prior_withheld_message_id": None,
+                "cancelled_codes": [],
+                "generation_id": None,
+                "generation_conflict":
+                    "row conflict %s" % secret_row,
+            }],
+            "receipts": [],
+        }
+        self.write_json(os.path.join(
+            run, "delivery_receipts.json"), doc)
+        merged = delivery_receipts.load_delivery_receipts_set(run)
+        self.assertTrue(merged["generation_conflict"])
+        dumped = json.dumps(merged)
+        self.assertFalse(secret in dumped)
+        self.assertFalse(secret_row in dumped)
+        self.assertTrue("sha256:" in merged["generation_conflict"])
+        self.assertTrue("shape" in merged["generation_conflict"])
+        self.assertTrue("length class"
+                        in merged["generation_conflict"])
+        # The exact copy both Feeling Lucky paths make.
+        delivery_source = {
+            "generation_id": merged.get("generation_id"),
+            "generation_conflict":
+                merged.get("generation_conflict")}
+        self.assertFalse(secret in json.dumps(delivery_source))
+        self.assertTrue(delivery_source["generation_conflict"])
