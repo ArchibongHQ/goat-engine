@@ -1217,6 +1217,61 @@ def apply_preverify_odds_refresh(run_dir, env_extra=None,
     build_slips_file(run_dir, env_extra, board_type)
 
 
+def apply_bound_audit_refresh(run_dir, env_extra=None):
+    """Restamp bound audits after odds refresh, before slips.
+
+    Commit 5 finality order: Arbiter promotion, exact odds
+    refresh, bound audit refresh, final slip rebuild. Odds
+    refresh alone never clears stale audit. This step binds
+    each signed final audit to exact event, market, specifier,
+    outcome and current odds, records stale faults by name,
+    and prints any recorded ruling exception scope and expiry
+    from the verdicts envelope. No ruling is invented here.
+    A stale fault still standing after this step may be cured
+    by the evidence re-audit inside the slip build; any exact
+    final still uncovered after that withholds at the verifier
+    hard gate. Nothing is forced into a category band.
+    """
+    import arbiter_producer
+    path = os.path.join(run_dir, "verdicts.json")
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if isinstance(doc, dict):
+        rows = doc.get("verdicts") or []
+        ruling = doc.get("audit_ruling_exception")
+    else:
+        rows = doc if isinstance(doc, list) else []
+        ruling = None
+    now = None
+    stated = str((env_extra or {}).get(
+        "GOAT_REGEN_TIME_WAT") or "").strip()
+    if stated:
+        try:
+            now = datetime.fromisoformat(
+                stated.replace("Z", "+00:00"))
+        except ValueError:
+            now = None
+    refreshed, report = arbiter_producer.refresh_bound_audits(
+        rows, now=now, ruling=ruling)
+    if isinstance(doc, dict):
+        doc["verdicts"] = refreshed
+        doc["bound_audit_refresh"] = report
+        out = doc
+    else:
+        out = refreshed
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=2)
+    os.replace(tmp, path)
+    print("[regen] bound audit refresh: %d bound, %d stale, "
+          "%d ruled%s" % (
+              len(report["bound"]), len(report["stale"]),
+              len(report["ruled"]),
+              ("; " + report["plain"]) if report["plain"]
+              else ""))
+    return report
+
+
 def apply_post_verify_gate(run_dir, env_extra=None,
                            board_type="main", date=None):
     """Board-gate the promoted board before report/book (F-322).
@@ -1305,6 +1360,11 @@ def apply_post_verify_gate(run_dir, env_extra=None,
               "--invalidate-priced-board",
               "--buffer-minutes", "30"],
              run_dir, env_extra)
+    # Bound audit refresh after exact odds refresh and before
+    # final slip rebuild, so category search reads audit truth
+    # at current odds. Baish-like stale audit records its
+    # fault here and is never forced into the Lottery band.
+    apply_bound_audit_refresh(run_dir, env_extra)
     build_slips_file(run_dir, env_extra, board_type)
 
 

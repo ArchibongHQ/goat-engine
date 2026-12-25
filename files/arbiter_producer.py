@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
@@ -163,9 +164,53 @@ def _plain_pool_reason(reason):
     return "; ".join(parts)
 
 
+
+def _census_leg_identity(row):
+    """Event, market, specifier, outcome normalised for census.
+
+    Mirrors the slip builder identity reader: specifier keeps the
+    value after the equals sign, market and outcome collapse
+    whitespace and case. A synthetic same-fixture leg therefore
+    never matches the exact signed identity.
+    """
+    row = row if isinstance(row, dict) else {}
+    book = row.get("bookAs") if isinstance(
+        row.get("bookAs"), dict) else {}
+    specifier = row.get("specifier")
+    if specifier is None:
+        specifier = book.get("specifier")
+    specifier = str(specifier or "").strip().lower()
+    if "=" in specifier:
+        specifier = specifier.rsplit("=", 1)[1].strip()
+    return (
+        str(row.get("eventId") or row.get("event_id")
+            or "").strip(),
+        " ".join(str(row.get("market") or book.get("market")
+                     or book.get("market_name")
+                     or "").split()).lower(),
+        specifier,
+        " ".join(str(row.get("outcome") or book.get("outcome")
+                     or book.get("selection_desc")
+                     or "").split()).lower(),
+    )
+
+
+def _census_identity_record(row):
+    row = row if isinstance(row, dict) else {}
+    return {
+        "event_id": str(row.get("eventId")
+                        or row.get("event_id") or ""),
+        "market": row.get("market"),
+        "specifier": row.get("specifier") or "",
+        "outcome": row.get("outcome"),
+    }
+
+
 def category_population_census(categories, final_event_ids,
                                uncovered_reasons=None,
-                               builder_status=None):
+                               builder_status=None,
+                               signed_final_identities=None,
+                               exact_coverage=None):
     """Category population beside the Arbiter choice census.
 
     Lane 213 addendum, 25 Dec 2026, supporting the lane 212
@@ -212,6 +257,7 @@ def category_population_census(categories, final_event_ids,
                if str(value or "").strip()}
     per_category = {}
     covered = set()
+    leg_identities = set()
     total_legs = 0
     malformed_legs = 0
     malformed_categories = []
@@ -250,6 +296,7 @@ def category_population_census(categories, final_event_ids,
                     malformed_categories.append(name)
                 continue
             events.append(str(event_id).strip())
+            leg_identities.add(_census_leg_identity(leg))
         covered.update(events)
         total_legs += len(legs)
         per_category[name] = {
@@ -311,6 +358,83 @@ def category_population_census(categories, final_event_ids,
                ", ".join(empty_without_reason)))
     else:
         empty_words = "%s empty with a named reason each" % empty
+    # Exact coverage beside fixture coverage, lane616 commit 3.
+    # Fixture coverage counts any slip leg for the fixture. Exact
+    # coverage counts only the signed market, specifier, and
+    # outcome itself. Synthetic-only finals are fixture covered
+    # and exact uncovered, named separately, never a lawful
+    # exception by themselves.
+    identity_rows = []
+    seen_identity_events = set()
+    for row in signed_final_identities or []:
+        if not isinstance(row, dict):
+            continue
+        event_id = str(row.get("eventId")
+                       or row.get("event_id") or "").strip()
+        if not event_id or event_id in seen_identity_events:
+            continue
+        seen_identity_events.add(event_id)
+        identity_rows.append(row)
+    if identity_rows:
+        exact_covered_ids = [
+            str(row.get("eventId") or row.get("event_id"))
+            for row in identity_rows
+            if _census_leg_identity(row) in leg_identities]
+        fixture_covered_ids = [
+            event_id for event_id in finals
+            if event_id in covered]
+    else:
+        fixture_covered_ids = [
+            event_id for event_id in finals
+            if event_id in covered]
+        # Without signed identities exact coverage cannot be
+        # judged apart from fixture coverage; legacy callers keep
+        # the fixture count and no exact fault is invented.
+        exact_covered_ids = list(fixture_covered_ids)
+    exact_covered_set = set(exact_covered_ids)
+    fixture_covered_set = set(fixture_covered_ids)
+    synthetic_only_ids = [
+        event_id for event_id in finals
+        if event_id in fixture_covered_set
+        and event_id not in exact_covered_set]
+    builder_refusals = {}
+    if isinstance(exact_coverage, dict):
+        for row in exact_coverage.get("exact_uncovered") or []:
+            if isinstance(row, dict) and row.get("event_id"):
+                builder_refusals[str(row["event_id"])] = row
+    identity_by_event = {
+        str(row.get("eventId") or row.get("event_id")): row
+        for row in identity_rows}
+    exact_uncovered = []
+    for event_id in finals:
+        if event_id in exact_covered_set:
+            continue
+        builder_row = builder_refusals.get(event_id) or {}
+        exact_uncovered.append({
+            "fault": "exact_final_uncovered",
+            "event_id": event_id,
+            "exact_identity": (
+                builder_row.get("exact_identity")
+                or _census_identity_record(
+                    identity_by_event.get(event_id) or {})),
+            "category_refusals": (
+                builder_row.get("category_refusals") or {}),
+            "reason": reasons.get(event_id) or (
+                "unexplained: the exact signed leg reached no "
+                "slip claim and no builder record named a "
+                "category refusal, so synthetic fixture coverage "
+                "never cures this drop"),
+        })
+    if identity_rows and exact_uncovered:
+        faults.append(
+            "exact coverage %s of %s signed finals, with %s "
+            "exact signed final%s missing as themselves (%s), "
+            "so downstream finality is not proven"
+            % (len(exact_covered_ids), len(finals),
+               len(exact_uncovered),
+               "" if len(exact_uncovered) == 1 else "s",
+               ", ".join(row["event_id"]
+                         for row in exact_uncovered)))
     fault_words = ""
     if faults:
         fault_words = (" Census fault: %s. This census is "
@@ -346,11 +470,24 @@ def category_population_census(categories, final_event_ids,
         "finals_covered_by_slip_legs": len(finals) - len(uncovered),
         "finals_uncovered": uncovered,
         "finals_uncovered_event_ids": uncovered_ids,
+        "fixture_covered_finals": len(fixture_covered_ids),
+        "fixture_covered_event_ids": fixture_covered_ids,
+        "exact_covered_finals": len(exact_covered_ids),
+        "exact_covered_event_ids": exact_covered_ids,
+        "synthetic_only_finals": len(synthetic_only_ids),
+        "synthetic_only_event_ids": synthetic_only_ids,
+        "exact_uncovered_finals": len(exact_uncovered),
+        "exact_uncovered": exact_uncovered,
+        "exact_uncovered_event_ids": [
+            row["event_id"] for row in exact_uncovered],
+        "exact_coverage_record": exact_coverage,
         "oracle_native_categories_live_proven": False,
         "plain": (
             "Slip population built %s categories, %s filled and "
             "%s, %s legs in total. Signed Arbiter finals "
-            "covered by at least one slip leg: %s of %s. Every "
+            "covered by at least one slip leg: %s of %s, "
+            "fixture coverage %s of %s, exact coverage %s of %s, "
+            "synthetic-only %s. Every "
             "uncovered final is named by event identifier with "
             "its reason, and an uncovered final with no pool "
             "reason on record is named unexplained. Oracle "
@@ -358,7 +495,9 @@ def category_population_census(categories, final_event_ids,
             "this board.%s"
             % (len(per_category), filled, empty_words,
                total_legs, len(finals) - len(uncovered),
-               len(finals), fault_words)),
+               len(finals), len(fixture_covered_ids),
+               len(finals), len(exact_covered_ids), len(finals),
+               len(synthetic_only_ids), fault_words)),
     }
 
 
@@ -1315,8 +1454,49 @@ def _source_envelope(run_dir, early=False):
         return json.load(fh), True
 
 
+def held_judge_line(result):
+    """Plain held judge line. Checker absence is degraded.
+
+    Held mode injects no judge checker, so deterministic
+    fallback decides. That is degraded behaviour named in
+    full, never judge approval, whatever the fallback chose.
+    """
+    summary = (result or {}).get("summary") or {}
+    ran = summary.get("model_fact_checks_ran") or 0
+    fallbacks = summary.get("deterministic_fallbacks") or 0
+    if ran:
+        return ("judge: model fact checks ran %s in held "
+                "input, deterministic fallbacks %s, held "
+                "envelope still books and delivers nothing"
+                % (ran, fallbacks))
+    return ("judge: degraded deterministic fallback, "
+            "checker absent in held mode, deterministic "
+            "fallbacks %s, not judge approval" % fallbacks)
+
+
+def held_envelope(result):
+    """Held envelope stamps over one producer result.
+
+    Codes empty, code count zero, booking false, withheld
+    truthful: a held board is withheld from shipping even
+    when verification passes, because no Peter lift has
+    authorised booking or delivery from held proof.
+    """
+    envelope = dict(result or {})
+    envelope.update({
+        "held": True, "codes": [], "code_count": 0,
+        "booking_allowed": False, "withheld": True,
+        "judge_line": held_judge_line(result),
+    })
+    contract = dict(envelope.get("judge_contract") or {})
+    contract["held_checker_absent"] = True
+    contract["judge_line"] = envelope["judge_line"]
+    envelope["judge_contract"] = contract
+    return envelope
+
+
 def build(run_dir, now=None, future_only=True, checker=None,
-          early=False, board_type=None):
+          early=False, board_type=None, held=False):
     """Build the live Arbiter record for one run folder.
 
     GOAT and Oracle cards come from the card producers in
@@ -1326,6 +1506,11 @@ def build(run_dir, now=None, future_only=True, checker=None,
     injected, the deterministic fallback decides and the record,
     the summary and the board stamp name that plainly.
     """
+    if held and checker is not None:
+        raise ValueError(
+            "held mode refuses an injected judge checker: "
+            "held judgement is deterministic fallback named "
+            "degraded, never judge approval")
     now = now or datetime.now(WAT)
     names = run_names(early)
     verdicts, _kept_source = _source_envelope(run_dir, early)
@@ -1440,7 +1625,7 @@ def build(run_dir, now=None, future_only=True, checker=None,
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
         document=slips_document, early=early,
-        board_type=board_type)
+        board_type=board_type, held=held)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
     # Reconciliation counted after finals are applied, lane
@@ -1466,7 +1651,13 @@ def build(run_dir, now=None, future_only=True, checker=None,
              and row.get("arbiter_final") is True],
             uncovered_reasons=_uncovered_reasons,
             builder_status=(result["repository_slips"] or {})
-            .get("status"))
+            .get("status"),
+            signed_final_identities=[
+                row for row in applied
+                if row.get("verdict") == "SELECTION"
+                and row.get("arbiter_final") is True],
+            exact_coverage=slips_document.get(
+                "exact_final_coverage"))
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
     # withholds loudly and names the fix. A collapsed board
@@ -1500,6 +1691,11 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    if held:
+        # Held stamps last, over every earlier field: no
+        # verification pass inside held mode may turn booking
+        # on, mint a code, or call the board shippable.
+        result.update(held_envelope(result))
     return result, rows, selected
 
 
@@ -1593,6 +1789,269 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     if isinstance(row.get("arbiter"), dict):
         row["arbiter"]["slip_eligible"] = bool(eligible)
     return bool(eligible)
+
+
+def _audit_number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") \
+        else None
+
+
+def bound_audit_stamp(event_id, market, specifier, outcome,
+                      current_odds, audit, now=None,
+                      chosen_card=False):
+    """Stamp one evidence audit bound to an exact signed final.
+
+    The stamp names audited event, market, specifier, outcome,
+    audited odds, method, source hash and Nigerian time, plus
+    the stale reason where stale remains. Stale clears only
+    when the audit identity is exact and audited odds equal
+    current odds exactly, the tolerance the release gate and
+    slip builder already use for audited odds. A fresh price
+    alone is never a fresh evidence audit, and a no-bound-audit
+    stub is never a real audit verdict.
+
+    Refresh of an existing audit requires its stamp fields:
+    audited event, market, specifier, outcome and audited
+    odds, carried directly or in the evidence key. Verdict
+    and method only is unbound, stays stale by name, and
+    audited odds are never synthesised from current odds.
+    Chosen-card synthesis is the one exception and only
+    behind the explicit chosen_card caller flag, because that
+    card judged the chosen leg itself and may carry no audited
+    identity fields yet.
+    """
+    now = now or datetime.now(WAT)
+    audit = audit if isinstance(audit, dict) else {}
+    verdict = audit.get("verdict") or audit.get("status")
+    method = audit.get("method")
+    key = audit.get("evidence_key") \
+        if isinstance(audit.get("evidence_key"), dict) else {}
+    audited = {
+        "eventId": audit.get("audited_eventId")
+        or key.get("eventId"),
+        "market": audit.get("audited_market")
+        or key.get("market"),
+        "specifier": audit.get("audited_specifier")
+        if audit.get("audited_specifier") is not None
+        else key.get("specifier"),
+        "outcome": audit.get("audited_outcome")
+        or key.get("outcome"),
+        "odds": _audit_number(
+            audit.get("audited_odds")
+            if audit.get("audited_odds") is not None
+            else key.get("odds")),
+    }
+    # Identity fields carried must match exactly, chosen card
+    # or existing audit alike. Absent fields bind to the final
+    # only for a chosen card; on an existing audit they leave
+    # the audit unbound, never restamped into a bound one.
+    identity_mismatch = (
+        (audited["eventId"] not in (None, "")
+         and str(audited["eventId"]) != str(event_id))
+        or (audited["market"] not in (None, "")
+            and str(audited["market"]) != str(market))
+        or (audited["specifier"] is not None
+            and str(audited["specifier"]) != str(specifier or ""))
+        or (audited["outcome"] not in (None, "")
+            and str(audited["outcome"]) != str(outcome)))
+    stamp_fields_present = (
+        audited["eventId"] not in (None, "")
+        and audited["market"] not in (None, "")
+        and audited["specifier"] is not None
+        and audited["outcome"] not in (None, "")
+        and audited["odds"] is not None)
+    audited_odds = audited["odds"]
+    if chosen_card and audited_odds is None:
+        audited_odds = _audit_number(
+            audit.get("odds") if audit.get("status") else None)
+    if chosen_card and audited_odds is None \
+            and not identity_mismatch and verdict \
+            and method != "no_bound_audit_for_exact_leg":
+        # The chosen card judged this exact leg at signing odds.
+        audited_odds = _audit_number(current_odds)
+    current = _audit_number(current_odds)
+    if not verdict:
+        stale_reason = "audit_missing"
+    elif method == "no_bound_audit_for_exact_leg":
+        stale_reason = "no_bound_audit_for_exact_leg"
+    elif identity_mismatch:
+        stale_reason = "audit_identity_mismatch"
+    elif not chosen_card and not stamp_fields_present:
+        stale_reason = "unbound_audit_missing_stamp_fields"
+        audited_odds = None
+    elif audited_odds is None or current is None \
+            or audited_odds != current:
+        stale_reason = "audited_odds_mismatch_current"
+    else:
+        stale_reason = None
+    source_hash = (audit.get("source_hash")
+                   or audit.get("evidence_hash")
+                   or audit.get("source_sha256"))
+    if not source_hash:
+        source = {key: audit.get(key) for key in (
+            "verdict", "status", "method", "evidence", "flags",
+            "recomputed_prob", "ts") if audit.get(key) is not None}
+        source_hash = hashlib.sha256(json.dumps(
+            source, sort_keys=True, default=str).encode(
+                "utf-8")).hexdigest()
+    # The stamp prints the final identity only where the audit
+    # is bound to it or a chosen card judged that leg. An
+    # unbound or mismatched existing audit keeps the audited
+    # identity it actually carried, absent fields absent, so
+    # no reader mistakes a synthesised stamp for a bound one.
+    bound_identity = stale_reason is None or (
+        chosen_card and not identity_mismatch)
+    stamp_event = str(event_id) if bound_identity \
+        else audited["eventId"]
+    stamp_market = market if bound_identity else audited["market"]
+    stamp_specifier = (specifier or "") if bound_identity \
+        else audited["specifier"]
+    stamp_outcome = outcome if bound_identity \
+        else audited["outcome"]
+    stamp = dict(audit)
+    stamp.pop("status", None)
+    stamp.update({
+        "verdict": verdict,
+        "audited_eventId": stamp_event,
+        "audited_market": stamp_market,
+        "audited_specifier": stamp_specifier,
+        "audited_outcome": stamp_outcome,
+        "audited_odds": audited_odds,
+        "method": method,
+        "source_hash": source_hash,
+        "audited_at_wat": audit.get("audited_at_wat")
+        or audit.get("ts") or now.astimezone(WAT).isoformat(),
+        "stale_reason": stale_reason,
+        "bound_audit": stale_reason is None,
+        "evidence_key": {
+            "eventId": stamp_event, "market": stamp_market,
+            "specifier": stamp_specifier,
+            "outcome": stamp_outcome, "odds": audited_odds},
+    })
+    return stamp
+
+
+def _ruling_covers(ruling, event_id, now):
+    """True only for a recorded Peter ruling in scope, unexpired.
+
+    A coordinator note, a synthetic stamp outside tests, an
+    expired record, or a scope naming neither the stale audit
+    nor this event covers nothing. Nobody invents a ruling.
+    """
+    if not isinstance(ruling, dict):
+        return False
+    if str(ruling.get("decider") or "").strip() != "Peter Archibong":
+        return False
+    scope = str(ruling.get("scope") or "").strip()
+    if not scope or ("stale" not in scope.lower()
+                     and str(event_id) not in scope):
+        return False
+    expiry_raw = ruling.get("expiry_wat") or ruling.get("expiry")
+    try:
+        expiry = datetime.fromisoformat(
+            str(expiry_raw).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return False
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=WAT)
+    return expiry.astimezone(WAT) > now.astimezone(WAT)
+
+
+def refresh_bound_audits(rows, now=None, ruling=None):
+    """Restamp bound audits on signed finals before slip rebuild.
+
+    Runs after exact odds refresh and before final slip
+    rebuild, so category search reads audit truth at current
+    odds. Returns (rows, report). A stale signed final with
+    no covering recorded Peter ruling records its fault by
+    name and the report withholds; the slip build re-audit
+    may still cure it from evidence, and the verifier hard
+    fails any exact final still uncovered after that. A
+    covering ruling prints its scope and expiry and keeps
+    the stale reason on the stamp. Baish-like rows are never
+    forced into a category band to hide stale audit.
+    """
+    now = now or datetime.now(WAT)
+    out = []
+    bound, stale, ruled = [], [], []
+    for row in rows or []:
+        new = copy.deepcopy(row) if isinstance(row, dict) else row
+        out.append(new)
+        if not isinstance(new, dict) \
+                or new.get("verdict") != "SELECTION":
+            continue
+        arbiter = new.get("arbiter") or {}
+        final = arbiter.get("final_pick") \
+            if isinstance(arbiter, dict) else None
+        if not (new.get("arbiter_final") is True
+                or isinstance(final, dict)):
+            continue
+        identity = final if isinstance(final, dict) else new
+        verifier = dict(new.get("goal_verifier") or {})
+        audit = verifier.get("evidence_audit") or {}
+        stamp = bound_audit_stamp(
+            new.get("eventId"), identity.get("market"),
+            identity.get("specifier") or "",
+            identity.get("outcome"),
+            identity.get("odds") if isinstance(final, dict)
+            else new.get("odds"),
+            audit, now=now)
+        verifier["evidence_audit"] = stamp
+        new["goal_verifier"] = verifier
+        labels = [label for label in (new.get("gate_labels") or [])
+                  if label != "evidence_audit_stale"]
+        if stamp["stale_reason"] is None:
+            new["evidence_audit_stale"] = False
+            bound.append(str(new.get("eventId")))
+        elif _ruling_covers(ruling, new.get("eventId"), now):
+            exception = {
+                "decider": "Peter Archibong",
+                "scope": str(ruling.get("scope")).strip(),
+                "expiry_wat": str(
+                    ruling.get("expiry_wat")
+                    or ruling.get("expiry")),
+                "recorded_at_wat": ruling.get("recorded_at_wat"),
+                "stale_reason": stamp["stale_reason"],
+            }
+            new["audit_ruling_exception"] = exception
+            stamp["audit_ruling_exception"] = exception
+            new["evidence_audit_stale"] = False
+            ruled.append(str(new.get("eventId")))
+        else:
+            new["evidence_audit_stale"] = True
+            labels.append("evidence_audit_stale")
+            stale.append({
+                "event_id": str(new.get("eventId")),
+                "stale_reason": stamp["stale_reason"],
+                "audited_odds": stamp["audited_odds"],
+                "current_odds": identity.get("odds")
+                if isinstance(final, dict) else new.get("odds"),
+            })
+        new["gate_labels"] = list(dict.fromkeys(labels))
+    plain_lines = []
+    for item in stale:
+        plain_lines.append(
+            "Stale audit withholds %s: %s."
+            % (item["event_id"], item["stale_reason"]))
+    if ruled:
+        plain_lines.append(
+            "Recorded ruling exception scope: %s. Expiry: %s. "
+            "Events: %s." % (
+                str(ruling.get("scope")).strip(),
+                ruling.get("expiry_wat") or ruling.get("expiry"),
+                ", ".join(ruled)))
+    report = {
+        "bound": bound, "stale": stale, "ruled": ruled,
+        "withheld": bool(stale),
+        "plain": " ".join(plain_lines),
+    }
+    return out, report
 
 
 def apply_to_verdicts(result, rows, now=None):
@@ -2094,33 +2553,61 @@ def apply_to_verdicts(result, rows, now=None):
                     else final.get("booking_identity_fault"))
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
-                audit_status = audit_card.get("status")
-                if audit_status:
-                    existing = ((new.get("goal_verifier") or {})
-                                .get("evidence_audit") or {})
-                    if not same_leg or (
-                            str(existing.get("audited_market") or "")
-                            != str(final["market"])
-                            or str(existing.get(
-                                "audited_outcome") or "")
-                            != str(final["outcome"])):
-                        verifier = dict(
-                            new.get("goal_verifier") or {})
-                        verifier["evidence_audit"] = {
-                            "verdict": audit_status,
-                            "audited_market": final["market"],
-                            "audited_specifier": final["specifier"],
-                            "audited_outcome": final["outcome"],
-                            "audited_odds": final["odds"],
-                            # Keep the method on the stamp. A
-                            # no-bound-audit UNVERIFIABLE is a stub
-                            # awaiting a fresh audit, never a real
-                            # audit verdict, and the repair stage
-                            # must be able to tell the two apart.
-                            "method": audit_card.get("method"),
-                        }
-                        new["goal_verifier"] = verifier
-                    new["evidence_audit_stale"] = False
+                existing_audit = ((new.get("goal_verifier") or {})
+                                  .get("evidence_audit") or {})
+                # Bound audit stamp, commit 5 finality: audit
+                # provenance names exact event, market,
+                # specifier, outcome, audited odds, method,
+                # source hash and Nigerian time. Stale clears
+                # only on exact identity at current odds. A
+                # no-bound-audit UNVERIFIABLE stub stays stale
+                # by name awaiting fresh audit, never a real
+                # audit verdict. No audit at all leaves the
+                # row stale truth as written for the repair
+                # stage, with the reason stamped where stale
+                # already stands.
+                if audit_card.get("status") or existing_audit:
+                    merged_audit = dict(existing_audit)
+                    if audit_card.get("status"):
+                        # The chosen card audit judged the final
+                        # leg. An existing stamp naming the old
+                        # board leg must not poison it; identity
+                        # fields the card itself carries still
+                        # bind exactly in the stamp helper.
+                        for key in ("audited_eventId",
+                                    "audited_market",
+                                    "audited_specifier",
+                                    "audited_outcome",
+                                    "audited_odds",
+                                    "evidence_key"):
+                            if audit_card.get(key) is None:
+                                merged_audit.pop(key, None)
+                            else:
+                                merged_audit[key] = \
+                                    audit_card[key]
+                        merged_audit["status"] = \
+                            audit_card.get("status")
+                        merged_audit["method"] = \
+                            audit_card.get("method")
+                        for key in ("source_hash", "evidence",
+                                    "flags", "recomputed_prob",
+                                    "ts", "audited_odds"):
+                            if audit_card.get(key) is not None:
+                                merged_audit[key] = \
+                                    audit_card[key]
+                    stamp = bound_audit_stamp(
+                        row.get("eventId"), final["market"],
+                        final["specifier"] or "",
+                        final["outcome"], final["odds"],
+                        merged_audit, now=now,
+                        chosen_card=bool(
+                            audit_card.get("status")))
+                    verifier = dict(
+                        new.get("goal_verifier") or {})
+                    verifier["evidence_audit"] = stamp
+                    new["goal_verifier"] = verifier
+                    new["evidence_audit_stale"] = \
+                        stamp["stale_reason"] is not None
                 new["headline_market"] = final["market"]
                 new["headline_specifier"] = final["specifier"]
                 new["headline_outcome"] = final["outcome"]
@@ -2505,8 +2992,72 @@ def apply_to_verdicts(result, rows, now=None):
     return out
 
 
+
+def _repository_leg_projection(leg, finals_by_id=None):
+    """One repository slip leg, exact odds bound to signed row.
+
+    Lane616 commit 6: candidate construction, duplicate
+    removal, parity stamp, leg object, and this repository
+    projection bind odds, implied probability, edge fields,
+    odds age, retrieved time, snapshot identity, and audit
+    audited odds from the same refreshed signed final record
+    whenever the leg identity equals an exact signed final.
+    Alternative leg proof and lawful labels ride along, as
+    before, so the verifier projection cannot disagree with
+    the canonical slips document.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    final = (finals_by_id or {}).get(str(leg.get("eventId") or ""))
+    exact = bool(
+        isinstance(final, dict)
+        and str(final.get("market") or "").strip()
+        == str(leg.get("market") or "").strip()
+        and str(final.get("specifier") or "").strip()
+        == str(leg.get("specifier") or "").strip()
+        and str(final.get("outcome") or "").strip()
+        == str(leg.get("outcome") or "").strip())
+    source = final if exact else leg
+    audit = ((source.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    return {
+        "event_id": str(leg.get("eventId")),
+        "market": leg.get("market"),
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg.get("outcome"),
+        "odds": source.get("odds"),
+        "implied_prob": source.get("implied_prob"),
+        "value_edge": source.get("value_edge"),
+        "raw_edge": source.get("raw_edge"),
+        "ev_value": source.get("ev_value"),
+        "odds_age_hours": source.get("odds_age_hours"),
+        "odds_retrieved_at": source.get("odds_retrieved_at"),
+        "odds_snapshot_id": source.get("odds_snapshot_id"),
+        "audited_odds": (
+            audit.get("audited_odds")
+            if isinstance(audit, dict) else None),
+        "odds_binding": copy.deepcopy(
+            leg.get("odds_binding") or (
+                {"source": "refreshed_signed_verdict_row",
+                 "odds": source.get("odds"),
+                 "odds_snapshot_id":
+                     source.get("odds_snapshot_id")}
+                if exact else None)),
+        "thin_data": bool(leg.get("thin_data")),
+        "confidence": leg.get("confidence"),
+        "is_alt": leg.get("is_alt"),
+        "alt_reason": leg.get("alt_reason"),
+        "board_pick": leg.get("board_pick"),
+        "slip_leg": leg.get("slip_leg"),
+        "sourced_from": leg.get("sourced_from"),
+        "speculative_labels": leg.get("speculative_labels"),
+        "lottery_booking_safety_only": leg.get(
+            "lottery_booking_safety_only"),
+    }
+
+
 def repository_slips(result, applied, now, run_dir=None,
-                     document=None, early=False, board_type=None):
+                     document=None, early=False, board_type=None,
+                     held=False):
     """Fill slips through the repository slip builder only.
 
     The pool is the Arbiter final picks and nothing else. Each final
@@ -2553,51 +3104,43 @@ def repository_slips(result, applied, now, run_dir=None,
             tomorrow_close.stamp_slips(doc["slips"])
             document.update(doc)
     except Exception as exc:
-        return {"source": "repository_slip_builder",
-                "pool": "arbiter_final_picks_only",
-                "status": "failed_closed",
-                "failure": "%s: %s" % (type(exc).__name__, exc),
-                "categories": {}}
+        failed = {"source": "repository_slip_builder",
+                  "pool": "arbiter_final_picks_only",
+                  "status": "failed_closed",
+                  "failure": "%s: %s" % (type(exc).__name__, exc),
+                  "categories": {}}
+        if held:
+            failed.update({"held": True, "codes": [],
+                           "code_count": 0,
+                           "booking_allowed": False,
+                           "withheld": True})
+        return failed
+    finals_by_id = {str(row.get("eventId") or ""): row
+                    for row in finals}
     categories = {}
     for name, info in built.items():
-        legs = []
-        for leg in info.get("legs") or []:
-            legs.append({
-                "event_id": str(leg.get("eventId")),
-                "market": leg.get("market"),
-                "specifier": leg.get("specifier") or "",
-                "outcome": leg.get("outcome"),
-                "odds": leg.get("odds"),
-                "thin_data": bool(leg.get("thin_data")),
-                # Alternative leg proof and lawful labels ride
-                # into the verifier projection. Stripping them
-                # failed twenty lawful category alternative
-                # legs as odds mismatches and three labelled
-                # Lottery booking safety legs as ineligible
-                # on 24 December 2026, although the canonical
-                # slips document carried every stamp.
-                "confidence": leg.get("confidence"),
-                "is_alt": leg.get("is_alt"),
-                "alt_reason": leg.get("alt_reason"),
-                "board_pick": leg.get("board_pick"),
-                "slip_leg": leg.get("slip_leg"),
-                "sourced_from": leg.get("sourced_from"),
-                "speculative_labels": leg.get(
-                    "speculative_labels"),
-                "lottery_booking_safety_only": leg.get(
-                    "lottery_booking_safety_only"),
-            })
+        legs = [_repository_leg_projection(leg, finals_by_id)
+                for leg in info.get("legs") or []]
         categories[name] = {
             "legs": legs,
             "empty_reason": info.get("empty_reason"),
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
-    return {"source": "repository_slip_builder",
-            "pool": "arbiter_final_picks_only",
-            "status": "built",
-            "final_picks_in_pool": len(finals),
-            "categories": categories}
+    built_record = {"source": "repository_slip_builder",
+                    "pool": "arbiter_final_picks_only",
+                    "status": "built",
+                    "final_picks_in_pool": len(finals),
+                    "categories": categories}
+    if held:
+        # Builder entry needs no held flag: build_slips
+        # writes nothing and mints nothing, so held stamps
+        # ride the producer envelope around it.
+        built_record.update({"held": True, "codes": [],
+                             "code_count": 0,
+                             "booking_allowed": False,
+                             "withheld": True})
+    return built_record
 
 
 def main(argv=None):
@@ -2609,6 +3152,11 @@ def main(argv=None):
                                   "early"), default=None,
         help="declare the board type before slips are built; "
              "remaining-fixtures is never inferred after empties")
+    parser.add_argument(
+        "--held", action="store_true",
+        help="held proof only: build in memory with no judge "
+             "checker, print the held envelope, and write no "
+             "canonical file, journal, receipt, or code")
     parser.add_argument(
         "--early", action="store_true",
         help="promote the early pass files (early_verdicts.json "
@@ -2633,6 +3181,33 @@ def main(argv=None):
             now = now.replace(tzinfo=WAT)
         now = now.astimezone(WAT)
     names = run_names(args.early)
+    if args.held:
+        # Held mode returns before source promotion and every
+        # canonical write below. Booking, delivery, journal,
+        # receipt, scheduler, and network surfaces are never
+        # reached from this path.
+        try:
+            result, _rows, _selected = build(
+                args.run_dir, now=now,
+                future_only=not args.all_fixtures,
+                checker=None, early=args.early,
+                board_type=args.board_type, held=True)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                "held input missing, refusing before any "
+                "canonical write: %s" % exc.filename) from exc
+        print(json.dumps({
+            "held": True, "codes": [], "code_count": 0,
+            "booking_allowed": False, "withheld": True,
+            "judge_line": result.get("judge_line"),
+            "summary": result.get("summary"),
+            "reconciliation": result.get("reconciliation"),
+            "board_verification": {
+                key: (result.get("board_verification") or {}).get(key)
+                for key in ("ok", "withheld", "booking_allowed",
+                            "counts")},
+        }, sort_keys=True, default=str))
+        return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
     result, rows, selected = build(

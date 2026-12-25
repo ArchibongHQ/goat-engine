@@ -24,7 +24,16 @@ final record and proves, before any code is minted:
 - the headline equals the Arbiter final, Chelsea included;
 - every fixture has a selected to booked trace;
 - identical leg sets are named as the same slip, never as
-  different slips with different codes;
+  different slips with different codes. Identical comparison
+  judges actual code claims: Singles Basket expands into
+  separate one-leg codes, every combined category stays one
+  combined claim, and a basket set equal to a combined set is
+  disclosed diagnostic overlap, never an identical code;
+- every signed Arbiter final appears as itself in a slip
+  claim, or carries one recorded lawful exception. A
+  same-fixture synthetic or alternative leg never cures exact
+  absence, and fixture coverage prints apart from exact
+  coverage so the drop cannot hide inside a healthy count;
 - empty categories carry named reasons;
 - gate failures and producer faults are named, and the record
   proves one chosen engine pick for every Arbiter fixture,
@@ -60,6 +69,9 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timedelta, timezone
+
+WAT = timezone(timedelta(hours=1))
 
 import leg_parity
 from empty_majority_gate import (
@@ -296,6 +308,224 @@ def _leg_key(leg):
             str(leg.get("outcome") or ""))
 
 
+def _numeric_odds(value):
+    if isinstance(value, bool) \
+            or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _claims_for_category(name, info):
+    """Actual code claims one category would book.
+
+    Singles Basket books separate one-leg codes, so each basket
+    leg is one claim of its own. Every other category books one
+    combined claim carrying its whole leg multiset. Identical
+    comparison judges these actual claims, never the printed
+    category sets, so a basket set equal to a combined set is
+    disclosed overlap while a basket single equal to a one-leg
+    combined slip is still an identical code under two names.
+    """
+    legs = [leg for leg in _legs(info) if isinstance(leg, dict)]
+    if not legs:
+        return []
+    canonical = _canonical_name(name)
+    if canonical == "singles_basket":
+        return [{
+            "category": name, "canonical": canonical,
+            "kind": "separate one-leg code",
+            "key": (_leg_key(leg),),
+            "label": "%s separate one-leg code for event %s"
+                     % (name, _leg_key(leg)[0]),
+        } for leg in legs]
+    return [{
+        "category": name, "canonical": canonical,
+        "kind": "combined slip",
+        "key": tuple(sorted(_leg_key(leg) for leg in legs)),
+        "label": "%s combined slip" % name,
+    }]
+
+
+# The only recorded exact exceptions this gate accepts. Thin
+# data, stale audit, low odds, negative expected value, story
+# disagreement and synthetic fixture coverage are never lawful
+# exact exceptions by themselves, so their codes are absent
+# here and fail closed. A wider exception needs Peter exact
+# words recorded before execution, naming scope and expiry.
+_LAWFUL_EXACT_EXCEPTION_CODES = frozenset({
+    "market_gone", "no_bet", "kickoff_passed",
+    "kickoff_buffer", "peter_ruling"})
+
+
+def _exception_time(value):
+    """Parse one exception timestamp to Nigerian time, or None."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=WAT)
+    return parsed.astimezone(WAT)
+
+
+def _peter_ruling_covers(record, final_key, board_time):
+    """True only for a recorded Peter ruling to producer standard.
+
+    Same standard as arbiter_producer._ruling_covers, plus the
+    exact identity binding this gate exists for: decider reads
+    Peter Archibong, scope names the stale audit or this event,
+    expiry parses and sits after board time, the record was
+    recorded at or before board time, and event, market,
+    specifier and outcome are carried explicitly and match the
+    signed final exactly. A self-authored record with scope
+    anything, an expired or unparseable expiry, or no decider
+    covers nothing, so no downstream record erases a signed
+    final by naming itself a ruling.
+    """
+    if str(record.get("decider") or "").strip() \
+            != "Peter Archibong":
+        return False
+    scope = str(record.get("scope") or "").strip()
+    if not scope or ("stale audit" not in scope.lower()
+                     and final_key[0] not in scope):
+        return False
+    identity = (
+        str(record.get("event_id")
+            or record.get("eventId") or ""),
+        str(record.get("market") or ""),
+        record.get("specifier"),
+        str(record.get("outcome") or ""))
+    if identity[0] != final_key[0] \
+            or identity[1] != final_key[1] \
+            or identity[2] is None \
+            or str(identity[2]) != final_key[2] \
+            or identity[3] != final_key[3]:
+        return False
+    expiry = _exception_time(
+        record.get("expiry_wat") or record.get("expiry")
+        or record.get("expires_at"))
+    recorded = _exception_time(
+        record.get("recorded_at_wat")
+        or record.get("recorded_at"))
+    if expiry is None or recorded is None \
+            or board_time is None:
+        return False
+    return recorded <= board_time < expiry
+
+
+def _lawful_exact_exception(final, row, now=None):
+    """One recorded lawful exception for a signed final, or None.
+
+    The exception record must name a lawful code and bind to
+    the exact final identity wherever it carries identity
+    fields. A market gone record must carry its proof stamp,
+    checked time, snapshot identity or reason code, because a
+    gone market is proven from bound market evidence, never
+    assumed. A Peter ruling record must meet the recorded
+    ruling standard in _peter_ruling_covers. A No bet row with
+    a named reason never enters the slip pool, so it stands as
+    its own recorded exception.
+    """
+    board_time = _exception_time(now) if now is not None \
+        else datetime.now(WAT)
+    candidates = []
+    for source in (final, row):
+        if not isinstance(source, dict):
+            continue
+        for key in ("exact_exception", "lawful_exception",
+                    "arbiter_exception"):
+            value = source.get(key)
+            if isinstance(value, dict):
+                candidates.append(value)
+    final_key = _leg_key(final)
+    for record in candidates:
+        code = str(record.get("code") or "").strip().lower()
+        if code not in _LAWFUL_EXACT_EXCEPTION_CODES:
+            continue
+        identity = (
+            str(record.get("event_id")
+                or record.get("eventId") or final_key[0]),
+            str(record.get("market") or final_key[1]),
+            str(record.get("specifier") or final_key[2]),
+            str(record.get("outcome") or final_key[3]))
+        if identity != final_key:
+            continue
+        if code == "market_gone" and not (
+                record.get("checked_at")
+                or record.get("snapshot_id")
+                or record.get("reason_code")):
+            continue
+        if code == "peter_ruling" and not _peter_ruling_covers(
+                record, final_key, board_time):
+            continue
+        if code in ("no_bet", "kickoff_passed",
+                    "kickoff_buffer") and not (
+                record.get("reason")
+                or record.get("reason_code")):
+            continue
+        return record
+    if isinstance(row, dict) \
+            and row.get("verdict") != "SELECTION" \
+            and (row.get("no_bet_reason")
+                 or row.get("no_bet_reason_code")):
+        return {"code": "no_bet",
+                "reason": row.get("no_bet_reason")
+                or row.get("no_bet_reason_code")}
+    return None
+
+
+def _builder_refusal_reasons(slips, record, event_id):
+    """Refusal reasons the builder recorded for one final.
+
+    The exact coverage record rides the slips document at top
+    level or stamped on one category, and the producer census
+    carries the same uncovered rows. Reasons are read from
+    whichever bound record is present and never invented.
+    """
+    sources = []
+    if isinstance(slips, dict):
+        sources.append(slips.get("exact_final_coverage"))
+        for info in _categories(slips).values():
+            if isinstance(info, dict):
+                sources.append(info.get("exact_final_coverage"))
+    if isinstance(record, dict):
+        sources.append(record.get("exact_final_coverage"))
+        population = ((record.get("reconciliation") or {})
+                      .get("category_population") or {})
+        sources.append(population.get("exact_coverage_record"))
+        sources.append({"exact_uncovered":
+                        population.get("exact_uncovered")})
+    reasons = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for entry in source.get("exact_uncovered") or []:
+            if not isinstance(entry, dict) \
+                    or str(entry.get("event_id") or "") \
+                    != str(event_id):
+                continue
+            for reason in entry.get("reasons") or []:
+                if str(reason) not in reasons:
+                    reasons.append(str(reason))
+            refusals = entry.get("category_refusals") or {}
+            if isinstance(refusals, dict):
+                for category in sorted(refusals):
+                    for reason in refusals[category] or []:
+                        named = "%s: %s" % (category, reason)
+                        if named not in reasons \
+                                and str(reason) not in reasons:
+                            reasons.append(named)
+            if entry.get("reason") \
+                    and str(entry["reason"]) not in reasons:
+                reasons.append(str(entry["reason"]))
+    return reasons
+
+
 def _data_score(row):
     for keys in (_SCORE_KEYS, _LEGACY_SCORE_KEYS):
         scores = [float(row[key]) for key in keys
@@ -499,6 +729,117 @@ def verify_board(rows, arbiter_record=None, slips=None,
     # named decision instead of merging it as approved.
     canonical = {name: _canonical_name(name)
                  for name in categories}
+    # Actual code claims and exact final coverage. The basket
+    # expands into separate one-leg claims here, once, and
+    # every later identical comparison and coverage count
+    # reads this same expansion, so no surface can judge the
+    # combined basket set as one code again.
+    claims = []
+    for claim_name, claim_info in categories.items():
+        claims.extend(_claims_for_category(
+            claim_name, claim_info))
+    basket_sets = []
+    combined_sets = []
+    for set_name, set_info in categories.items():
+        set_legs = [leg for leg in _legs(set_info)
+                    if isinstance(leg, dict)]
+        if len(set_legs) < 2:
+            continue
+        set_key = tuple(sorted(
+            _leg_key(leg) for leg in set_legs))
+        if canonical.get(set_name) == "singles_basket":
+            basket_sets.append((set_name, set_key))
+        else:
+            combined_sets.append((set_name, set_key))
+    singles_basket_overlaps = []
+    for basket_name, basket_key in basket_sets:
+        for combined_name, combined_key in combined_sets:
+            if basket_key != combined_key:
+                continue
+            disclosure = (
+                "Singles Basket category %s books %d separate "
+                "one-leg codes. Category %s books the same %d "
+                "legs as one combined slip. No identical code "
+                "is sold under two names, because separate "
+                "one-leg codes are a different claim from a "
+                "combined slip. The category sets look "
+                "duplicated, and that overlap is disclosed "
+                "here, never hidden."
+                % (basket_name, len(basket_key), combined_name,
+                   len(combined_key)))
+            singles_basket_overlaps.append({
+                "basket_category": basket_name,
+                "combined_category": combined_name,
+                "leg_count": len(basket_key),
+                "disclosure": disclosure})
+            warn("singles_basket_overlap_disclosed", disclosure)
+    leg_keys_present = {
+        _leg_key(leg) for _name, leg in booked_entries
+        if isinstance(leg, dict)}
+    fixture_categories = {}
+    for entry_name, entry_leg in booked_entries:
+        if not isinstance(entry_leg, dict):
+            continue
+        entry_event = str(entry_leg.get("event_id")
+                          or entry_leg.get("eventId") or "")
+        reached = fixture_categories.setdefault(entry_event, [])
+        if entry_name not in reached:
+            reached.append(entry_name)
+    row_by_event = {
+        str(r.get("eventId") or r.get("event_id") or ""): r
+        for r in rows}
+    signed_finals = []
+    seen_signed_ids = set()
+    for final in finals:
+        if not isinstance(final, dict):
+            continue
+        final_id = str(final.get("event_id")
+                       or final.get("eventId") or "")
+        if not final_id or final_id in seen_signed_ids \
+                or not final.get("market") \
+                or not final.get("outcome"):
+            continue
+        seen_signed_ids.add(final_id)
+        signed_finals.append(final)
+    exact_covered_ids = []
+    fixture_covered_ids = []
+    synthetic_only_ids = []
+    exact_exception_ids = []
+    exact_uncovered = []
+    for final in signed_finals:
+        final_id = str(final.get("event_id")
+                       or final.get("eventId") or "")
+        if final_id in fixture_categories:
+            fixture_covered_ids.append(final_id)
+        if _leg_key(final) in leg_keys_present:
+            exact_covered_ids.append(final_id)
+            continue
+        exception = _lawful_exact_exception(
+            final, row_by_event.get(final_id), now=now)
+        if exception is not None:
+            exact_exception_ids.append(final_id)
+            continue
+        if final_id in fixture_categories:
+            synthetic_only_ids.append(final_id)
+        exact_uncovered.append(final)
+    exact_coverage = {
+        "signed_finals": len(signed_finals),
+        "fixture_covered_finals": len(fixture_covered_ids),
+        "exact_covered_finals": len(exact_covered_ids),
+        "synthetic_only_finals": len(synthetic_only_ids),
+        "exact_uncovered_finals": len(exact_uncovered),
+        "exact_exception_finals": len(exact_exception_ids),
+        "signed_event_ids": [
+            str(f.get("event_id") or f.get("eventId") or "")
+            for f in signed_finals],
+        "fixture_covered_event_ids": fixture_covered_ids,
+        "exact_covered_event_ids": exact_covered_ids,
+        "synthetic_only_event_ids": synthetic_only_ids,
+        "exact_uncovered_event_ids": [
+            str(f.get("event_id") or f.get("eventId") or "")
+            for f in exact_uncovered],
+        "exact_exception_event_ids": exact_exception_ids,
+    }
     core_categories = frozenset(CORE_CATEGORIES) - \
         OVERLAP_EXEMPT_CATEGORIES
     scoped_entries = [
@@ -537,6 +878,19 @@ def verify_board(rows, arbiter_record=None, slips=None,
         "categories": len(categories),
         "empty_categories": sum(
             1 for info in categories.values() if not _legs(info)),
+        "signed_finals": exact_coverage["signed_finals"],
+        "fixture_covered_finals":
+            exact_coverage["fixture_covered_finals"],
+        "exact_covered_finals":
+            exact_coverage["exact_covered_finals"],
+        "synthetic_only_finals":
+            exact_coverage["synthetic_only_finals"],
+        "exact_uncovered_finals":
+            exact_coverage["exact_uncovered_finals"],
+        "exact_exception_finals":
+            exact_coverage["exact_exception_finals"],
+        "actual_code_claims": len(claims),
+        "singles_basket_overlaps": len(singles_basket_overlaps),
     }
 
     if len(selections) + len(no_bets) != len(rows):
@@ -757,6 +1111,7 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  % name)
 
     by_id = {str(r.get("eventId")): r for r in rows}
+    odds_mismatch_named = set()
     for name, leg in booked_entries:
         row = by_id.get(str(leg.get("event_id")
                             or leg.get("eventId")))
@@ -847,9 +1202,13 @@ def verify_board(rows, arbiter_record=None, slips=None,
             and str(leg.get("outcome") or "")
             == str(row.get("outcome") or ""))
         if same_leg:
-            if leg.get("odds") is not None and row.get("odds") \
-                    is not None and abs(float(leg["odds"])
-                                        - float(row["odds"])) > 1e-9:
+            leg_odds = _numeric_odds(leg.get("odds"))
+            row_odds = _numeric_odds(row.get("odds"))
+            if leg_odds is not None and row_odds is not None \
+                    and abs(leg_odds - row_odds) > 1e-9:
+                odds_mismatch_named.add(
+                    (name, str(leg.get("event_id")
+                               or leg.get("eventId") or "")))
                 fail("booked_leg_odds_mismatch",
                      "Slip %s odds %s beside final odds %s for "
                      "the same leg on %s against %s. The claim "
@@ -857,6 +1216,39 @@ def verify_board(rows, arbiter_record=None, slips=None,
                      "odds and probability."
                      % (name, leg["odds"], row["odds"],
                         row.get("home"), row.get("away")))
+            # The signed final odds bind the exact leg itself,
+            # beside the board row. A row restamped to the leg
+            # price never covers a leg priced away from the
+            # odds the chosen engine signed. Odds drift still
+            # never drops, swaps or withholds an open exact
+            # leg by itself: the refreshed signed record is
+            # the single source, and a leg copy priced from
+            # another line fails here by name.
+            signed_final = final_by_id.get(str(
+                leg.get("event_id") or leg.get("eventId") or ""))
+            if isinstance(signed_final, dict) \
+                    and _leg_key(leg) == _leg_key(signed_final):
+                final_odds = _numeric_odds(
+                    signed_final.get("odds"))
+                mismatch_key = (
+                    name, str(leg.get("event_id")
+                              or leg.get("eventId") or ""))
+                if leg_odds is not None \
+                        and final_odds is not None \
+                        and abs(leg_odds - final_odds) > 1e-9 \
+                        and mismatch_key \
+                        not in odds_mismatch_named:
+                    odds_mismatch_named.add(mismatch_key)
+                    fail("booked_leg_odds_mismatch",
+                         "Slip %s odds %s beside signed final "
+                         "odds %s for the exact signed leg on "
+                         "%s against %s. The exact leg claim "
+                         "fields must restamp from the signed "
+                         "final odds and probability, never "
+                         "from another priced line."
+                         % (name, leg["odds"],
+                            signed_final["odds"],
+                            row.get("home"), row.get("away")))
         else:
             board_pick = leg.get("board_pick") or {}
             slip_leg = leg.get("slip_leg") or {}
@@ -933,33 +1325,98 @@ def verify_board(rows, arbiter_record=None, slips=None,
                         row.get("market"), row.get("outcome"),
                         row.get("odds")))
 
-    seen_sets = {}
     for name, info in categories.items():
-        legs = _legs(info)
-        if not legs:
+        if not _legs(info):
             reason = (info or {}).get("empty_reason") \
                 if isinstance(info, dict) else None
             if not reason:
                 fail("empty_category_no_reason",
                      "Category %s ships empty with no named "
                      "reason." % name)
-            continue
-        key = tuple(sorted(_leg_key(leg) for leg in legs))
-        code = (codes or {}).get(name) if isinstance(
-            codes, dict) else None
-        if key in seen_sets:
-            other_name, other_code = seen_sets[key]
-            if other_name != name:
-                fail("identical_leg_sets_named_differently",
-                     "Categories %s and %s carry identical leg "
-                     "sets under different names%s. Identical "
-                     "leg sets are the same slip and must be "
-                     "named as the same slip."
-                     % (other_name, name,
-                        " with codes %s and %s" % (other_code, code)
-                        if code or other_code else ""))
+    # Identical comparison judges actual code claims. The
+    # basket already expanded into separate one-leg claims
+    # above, so a basket set equal to a combined set was
+    # disclosed as overlap and never reaches this failure,
+    # while a basket single equal to a one-leg combined slip,
+    # two identical combined slips, and Enhanced identical to
+    # 3 odds are identical actual code claims under two names
+    # and hard fail. No basket exception widens to Enhanced.
+    seen_claims = {}
+    for claim in claims:
+        code = (codes or {}).get(claim["category"]) \
+            if isinstance(codes, dict) else None
+        if claim["key"] in seen_claims:
+            other, other_code = seen_claims[claim["key"]]
+            basket_sentence = ""
+            if "singles_basket" in (other["canonical"],
+                                    claim["canonical"]):
+                basket_sentence = (
+                    " Singles Basket books separate one-leg "
+                    "codes, so each basket leg was compared "
+                    "as its own one-leg code claim.")
+            enhanced_sentence = ""
+            if {other["canonical"], claim["canonical"]} \
+                    & {"three_odds_enhanced"}:
+                enhanced_sentence = (
+                    " Enhanced identical to 3 odds gets no "
+                    "Singles Basket exception.")
+            fail("identical_leg_sets_named_differently",
+                 "Claims %s and %s carry an identical actual "
+                 "code claim under different names%s.%s%s "
+                 "Identical actual code claims are the same "
+                 "code and must be named as the same slip. "
+                 "Remove or refill one claim in the builder, "
+                 "never sell the identical code under two "
+                 "names."
+                 % (other["label"], claim["label"],
+                    " with codes %s and %s" % (other_code, code)
+                    if code or other_code else "",
+                    basket_sentence, enhanced_sentence))
         else:
-            seen_sets[key] = (name, code)
+            seen_claims[claim["key"]] = (claim, code)
+
+    # Exact absence hard gate. Downstream code must not erase
+    # an Arbiter-signed final: a signed identity in no slip
+    # claim, with no recorded lawful exception, withholds the
+    # board and names the event, the exact leg, the fixture
+    # categories reached, and the builder refusal reasons.
+    for final in exact_uncovered:
+        final_id = str(final.get("event_id")
+                       or final.get("eventId") or "")
+        reached = fixture_categories.get(final_id) or []
+        reasons = _builder_refusal_reasons(
+            slips, record, final_id)
+        overnight_sentence = ""
+        if any(canonical.get(reached_name) == "overnight"
+               for reached_name in reached):
+            overnight_sentence = (
+                " The already-booked Overnight exception is "
+                "one named label exception only. It does not "
+                "cure exact absence and does not widen to a "
+                "same-fixture carried leg.")
+        fail("exact_final_uncovered",
+             "Signed Arbiter final for event %s, exact leg "
+             "market %s, specifier %s, outcome %s, appears in "
+             "no slip claim. Fixture categories reached: %s. "
+             "Refusal reasons recorded: %s. A same-fixture "
+             "synthetic or alternative leg does not cure "
+             "exact absence and is never a lawful exception."
+             "%s Downstream code must not watchlist, split or "
+             "erase a signed final. Fix exact-final "
+             "completion so the exact leg reaches a lawful "
+             "slip claim, or record one lawful exception "
+             "naming its proof, scope and expiry where a "
+             "ruling is the exception."
+             % (final_id, final.get("market"),
+                final.get("specifier") or "blank specifier",
+                final.get("outcome"),
+                ", ".join(reached) if reached else
+                "no slip category reached this fixture",
+                ", ".join(reasons) if reasons else
+                "none recorded, which is itself a named gap "
+                "because no builder refusal reason was "
+                "recorded for this final",
+                overnight_sentence))
 
     # One chosen engine pick for every Arbiter fixture. The
     # Arbiter chooses the GOAT pick or the Oracle pick only,
@@ -1097,25 +1554,25 @@ def verify_board(rows, arbiter_record=None, slips=None,
             str(row.get("eventId") or row.get("event_id") or "")
             in booked_ids)
         for row in rows}
-    identical_groups = []
-    seen_group_sets = {}
-    for group_name, group_info in categories.items():
-        group_legs = _legs(group_info)
-        if not group_legs:
-            continue
-        group_key = frozenset(
-            str(leg.get("event_id") or leg.get("eventId"))
-            for leg in group_legs)
-        seen_group_sets.setdefault(group_key, []).append(
-            group_name)
+    # Identical groups judge actual code claims too, so a
+    # disclosed basket overlap never reads as an identical
+    # group while a basket single equal to a one-leg combined
+    # slip groups under both names.
+    seen_group_claims = {}
+    for claim in claims:
+        names = seen_group_claims.setdefault(claim["key"], [])
+        if claim["category"] not in names:
+            names.append(claim["category"])
     identical_groups = [names for names in
-                        seen_group_sets.values()
+                        seen_group_claims.values()
                         if len(names) > 1]
     return {
         "exclusion_reasons": exclusion_reasons,
         "unique_fixture_count": unique_booked,
         "eligible_selection_count": len(eligible),
         "identical_leg_set_groups": identical_groups,
+        "exact_final_coverage": exact_coverage,
+        "singles_basket_overlaps": singles_basket_overlaps,
         "ok": not failures,
         "withheld": bool(failures),
         "booking_allowed": not failures,

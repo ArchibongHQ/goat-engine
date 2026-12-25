@@ -612,6 +612,49 @@ class TestRegenGoverningEnvironment(unittest.TestCase):
         slips.assert_called_once_with(
             tmp, env, "remaining-fixtures")
 
+    def test_regeneration_refreshes_audit_before_final_slip_rebuild(self):
+        tmp = tempfile.mkdtemp(prefix="lane675-regen-audit-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+            json.dump({"verdicts": []}, fh)
+        order = []
+
+        def fake_run_step(name, cmd, run_dir, env_extra=None):
+            order.append(name)
+            if name.startswith("arbiter"):
+                with open(os.path.join(
+                        run_dir, "verdicts.json"), "w") as fh:
+                    json.dump({"verdicts": [],
+                               "arbiter_promoted": True}, fh)
+            return mock.Mock()
+
+        def fake_audit(run_dir, env_extra=None):
+            order.append("bound audit refresh")
+            return {"bound": [], "stale": [],
+                    "withheld": False, "plain": ""}
+
+        env = rb.pipeline_env(
+            tmp, os.path.join(tmp, "regen_manifest.json"),
+            rb.parse_regen_time("2026-12-25 20:38:00+01:00"))
+        with mock.patch.object(rb, "run_step",
+                               side_effect=fake_run_step), \
+                mock.patch.object(
+                    rb, "apply_bound_audit_refresh",
+                    side_effect=fake_audit), \
+                mock.patch.object(
+                    rb, "build_slips_file",
+                    side_effect=lambda *a: order.append(
+                        "final slip rebuild")):
+            rb.apply_post_verify_gate(
+                tmp, env, "remaining-fixtures",
+                date="2026-12-25")
+        self.assertEqual(order, [
+            "board gate (post-self-check swaps)",
+            "arbiter (promote finals)",
+            "odds refresh (Arbiter finals)",
+            "bound audit refresh",
+            "final slip rebuild"])
+
 
 if __name__ == "__main__":
     unittest.main()

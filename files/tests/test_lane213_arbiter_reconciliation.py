@@ -1499,6 +1499,331 @@ class TestLane447SignedProvenanceRepair(unittest.TestCase):
                 leg_parity.admission_reasons(
                     "steady_5", thin_exact), parity)
 
+def exact_row(event_id="sr:match:a", **kw):
+    row = {
+        "eventId": event_id, "home": "Home " + event_id,
+        "away": "Away " + event_id, "league": "Premier League",
+        "level": "Senior",
+        "kickoff_wat": "2026-12-26 16:00:00+01:00",
+        "verdict": "SELECTION", "market": "Double Chance",
+        "specifier": "", "outcome": "Home or Draw",
+        "odds": 1.5, "confidence": 70.0, "combined_score": 60.0,
+        "thin_data": False, "arbiter_final": True,
+        "arbiter": {"mode": "live", "chosen_engine": "goat"},
+        "evidence_verdict": "SUPPORTED", "gate_labels": [],
+        "lb_ev": 0.02, "lb_chance": 0.68, "ev_value": 5.0,
+        "implied_prob": 66.7, "raw_prob": 70.0,
+        "odds_age_hours": 0.1,
+    }
+    row.update(kw)
+    row["goal_verifier"] = {
+        "action": "KEEP",
+        "evidence_audit": {
+            "verdict": "SUPPORTED",
+            "audited_market": row["market"],
+            "audited_specifier": str(row["specifier"]).rsplit("=", 1)[-1],
+            "audited_outcome": row["outcome"],
+            "audited_odds": row["odds"],
+        },
+    }
+    return row
+
+
+def synthetic_leg(verdict, **kw):
+    leg = dict(verdict)
+    leg.update({
+        "market": "Over/Under", "specifier": "total=1.5",
+        "outcome": "Over 1.5", "odds": 1.4, "confidence": 72.0,
+        "implied_prob": 71.4, "synthetic": True,
+        "sourced_from": "family_best_line",
+    })
+    leg.update(kw)
+    leg["goal_verifier"] = {
+        "action": "KEEP",
+        "evidence_audit": {
+            "verdict": "SUPPORTED",
+            "audited_market": leg["market"],
+            "audited_specifier": str(leg["specifier"]).rsplit("=", 1)[-1],
+            "audited_outcome": leg["outcome"],
+            "audited_odds": leg["odds"],
+        },
+    }
+    return leg
+
+
+def built_info(legs):
+    return {"legs": list(legs), "notes": [], "empty_reason": None,
+            "combined_odds": slip_builder.combined_odds(legs)
+            if legs else None}
+
+
+class TestExactFinalCompletionCommit3(unittest.TestCase):
+    """Lane616 commit 3 probes P3.1 to P3.8, lane622 names."""
+
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+        self.regen = datetime(2026, 12, 26, 10, 0, tzinfo=WAT)
+
+    def complete(self, built, verdicts):
+        return slip_builder._complete_exact_final_coverage(
+            built, verdicts, self.cfg, regen_time=self.regen)
+
+    def identities(self, built, name):
+        return [slip_builder._leg_identity(leg)
+                for leg in built[name]["legs"]]
+
+    def test_exact_final_synthetic_only_fixture_is_completed_exactly(self):
+        a = exact_row("sr:match:a")
+        b = exact_row("sr:match:b")
+        built = {
+            "lottery_ticket": built_info([]),
+            "steady_5": built_info([synthetic_leg(a), dict(b)]),
+        }
+        record = self.complete(built, [a, b])
+        self.assertIn(slip_builder._leg_identity(a),
+                      self.identities(built, "steady_5"))
+        self.assertNotIn(slip_builder._leg_identity(synthetic_leg(a)),
+                         self.identities(built, "steady_5"))
+        self.assertEqual(record["signed_finals"], 2)
+        self.assertEqual(record["fixture_covered"], 2)
+        self.assertEqual(record["exact_covered"], 2)
+        self.assertEqual(record["synthetic_only_event_ids"], [])
+        self.assertEqual(record["exact_uncovered"], [])
+        action = record["actions"][0]
+        self.assertEqual(action["action"], "replace_same_fixture")
+        self.assertEqual(action["category"], "steady_5")
+        self.assertEqual(action["replaced_leg_identity"]["market"],
+                         "Over/Under")
+        self.assertIn("parity", action["rule_checks_passed"])
+        self.assertIn("contract", action["rule_checks_passed"])
+        doc = slip_builder.slips_document(built)
+        self.assertEqual(doc["exact_final_coverage"]["exact_covered"], 2)
+        exact_leg = [leg for slip in doc["slips"]
+                     if slip["category"] == "steady_5"
+                     for leg in slip["legs"]
+                     if leg["eventId"] == "sr:match:a"][0]
+        self.assertEqual(
+            exact_leg["exact_final_identity"]["market"],
+            "Double Chance")
+
+    def test_exact_completion_replaces_same_fixture_synthetic_first(self):
+        a = exact_row("sr:match:a")
+        built = {
+            "banker_treble": built_info([]),
+            "lottery_ticket": built_info([synthetic_leg(a)]),
+            "steady_5": built_info([synthetic_leg(a)]),
+        }
+        record = self.complete(built, [a])
+        self.assertEqual(len(record["actions"]), 1)
+        self.assertEqual(record["actions"][0]["action"],
+                         "replace_same_fixture")
+        self.assertEqual(record["actions"][0]["category"],
+                         "lottery_ticket")
+        self.assertIn(slip_builder._leg_identity(a),
+                      self.identities(built, "lottery_ticket"))
+        self.assertEqual(built["banker_treble"]["legs"], [])
+        self.assertIn(slip_builder._leg_identity(synthetic_leg(a)),
+                      self.identities(built, "steady_5"))
+
+    def test_exact_completion_adds_only_with_headroom(self):
+        a = exact_row("sr:match:a")
+        b = exact_row("sr:match:b")
+        c = exact_row("sr:match:c")
+        built = {
+            "banker_treble": built_info(
+                [dict(b), dict(c),
+                 exact_row("sr:match:d", arbiter_final=False)]),
+            "steady_5": built_info([dict(b), dict(c)]),
+        }
+        record = self.complete(built, [a, b, c])
+        self.assertEqual(record["actions"][0]["action"], "add_headroom")
+        self.assertEqual(record["actions"][0]["category"], "steady_5")
+        self.assertIn(slip_builder._leg_identity(a),
+                      self.identities(built, "steady_5"))
+        full_legs = [exact_row("sr:match:u%d" % i, odds=1.3,
+                               arbiter_final=False)
+                     for i in range(8)]
+        built_full = {"steady_5": built_info(full_legs)}
+        record_full = self.complete(built_full, [a])
+        self.assertNotIn(slip_builder._leg_identity(a),
+                         self.identities(built_full, "steady_5"))
+        self.assertEqual(record_full["exact_uncovered_event_ids"],
+                         ["sr:match:a"])
+        refusals = record_full["exact_uncovered"][0][
+            "category_refusals"]["steady_5"]
+        self.assertTrue(any("leg_cap" in r or "combined_odds_shape" in r
+                            for r in refusals), refusals)
+
+    def test_exact_completion_swap_preserves_sole_exact_coverage(self):
+        a = exact_row("sr:match:a")
+        f = exact_row("sr:match:f")
+        g = exact_row("sr:match:g")
+        low = synthetic_leg(
+            f, combined_score=10.0, confidence=55.0,
+            implied_prob=71.4, ev_value=-10.0, lb_ev=-0.10, odds=1.5)
+        filler = exact_row("sr:match:z", odds=2.5, confidence=45.0,
+                           implied_prob=40.0, arbiter_final=False)
+        built = {
+            # F exact covered in a full Banker Treble, so no add
+            # home has headroom and swap is the only lawful phase.
+            "banker_treble": built_info([
+                dict(f),
+                exact_row("sr:match:y", arbiter_final=False),
+                exact_row("sr:match:z2", arbiter_final=False)]),
+            "steady_5": built_info([low, dict(g), filler]),
+        }
+        record = self.complete(built, [a, f, g])
+        self.assertEqual(record["actions"][0]["action"],
+                         "swap_non_exact")
+        self.assertEqual(record["actions"][0]["category"], "steady_5")
+        self.assertEqual(
+            record["actions"][0]["replaced_leg_identity"]["event_id"],
+            "sr:match:f")
+        steady_ids = [leg["eventId"] for leg in built["steady_5"]["legs"]]
+        self.assertIn("sr:match:a", steady_ids)
+        self.assertIn("sr:match:g", steady_ids)
+        self.assertNotIn("sr:match:f", steady_ids)
+        self.assertEqual(record["exact_covered"], 3)
+        self.assertEqual(record["exact_uncovered"], [])
+
+    def test_exact_completion_no_lawful_home_records_every_refusal(self):
+        a = exact_row("sr:match:a", evidence_audit_stale=True)
+        built = {
+            "goal_rush": built_info([synthetic_leg(a)]),
+            "lottery_ticket": built_info([]),
+            "steady_5": built_info([]),
+        }
+        record = self.complete(built, [a])
+        self.assertEqual(record["fixture_covered"], 1)
+        self.assertEqual(record["exact_covered"], 0)
+        self.assertEqual(record["synthetic_only_event_ids"],
+                         ["sr:match:a"])
+        self.assertEqual(len(record["exact_uncovered"]), 1)
+        fault = record["exact_uncovered"][0]
+        self.assertEqual(fault["fault"], "exact_final_uncovered")
+        self.assertEqual(fault["event_id"], "sr:match:a")
+        self.assertEqual(fault["exact_identity"]["market"],
+                         "Double Chance")
+        self.assertEqual(set(fault["category_refusals"]),
+                         {"goal_rush", "lottery_ticket", "steady_5"})
+        self.assertTrue(any("category_shape" in r for r in
+                            fault["category_refusals"]["goal_rush"]))
+        self.assertTrue(any("stale_audit" in r for r in
+                            fault["category_refusals"]["steady_5"]))
+        self.assertTrue(any("stale_audit" in r for r in
+                            fault["category_refusals"]["lottery_ticket"]))
+
+    def test_exact_coverage_survives_contract_dedup_and_fence_or_faults(self):
+        a = exact_row("sr:match:a")
+        b = exact_row("sr:match:b")
+        c = exact_row("sr:match:c")
+        built = {"banker_treble": built_info([dict(b), dict(c)])}
+        record = self.complete(built, [a, b, c])
+        self.assertEqual(record["exact_covered"], 3)
+        slip_builder.apply_slip_contract(
+            built, self.cfg, eligible=[a, b, c],
+            verdicts=[a, b, c], regen_time=self.regen)
+        slip_builder.apply_exact_duplicate_dedup(built)
+        slip_builder.apply_slip_blocking_fence(
+            built, [a, b, c], self.cfg)
+        refreshed = slip_builder._refresh_exact_final_coverage(
+            built, [a, b, c], self.cfg)
+        self.assertEqual(refreshed["exact_covered"], 3)
+        self.assertEqual(refreshed["exact_uncovered"], [])
+        # Fault arm: a later pass removes the exact leg and leaves
+        # only same-fixture synthetic coverage. The fault stands
+        # named, synthetic coverage never cures it.
+        built["banker_treble"]["legs"] = [
+            leg for leg in built["banker_treble"]["legs"]
+            if leg["eventId"] != "sr:match:a"]
+        built["goal_rush"] = built_info([synthetic_leg(a)])
+        faulted = slip_builder._refresh_exact_final_coverage(
+            built, [a, b, c], self.cfg)
+        self.assertEqual(faulted["exact_covered"], 2)
+        self.assertEqual(faulted["synthetic_only_event_ids"],
+                         ["sr:match:a"])
+        self.assertEqual(faulted["exact_uncovered_event_ids"],
+                         ["sr:match:a"])
+        reasons = faulted["exact_uncovered"][0]["category_refusals"]
+        self.assertTrue(any("exact_leg_removed_after_completion" in r
+                            for rows in reasons.values() for r in rows),
+                        reasons)
+
+    def test_census_prints_fixture_and_exact_coverage_separately(self):
+        a = exact_row("sr:match:a")
+        b = exact_row("sr:match:b")
+        categories = {
+            "lottery_ticket": {"legs": [
+                {"event_id": "sr:match:a", "market": "Over/Under",
+                 "specifier": "total=1.5", "outcome": "Over 1.5"},
+                {"event_id": "sr:match:b", "market": "Double Chance",
+                 "specifier": "", "outcome": "Home or Draw"}],
+                "empty_reason": None},
+            "steady_5": {"legs": [
+                {"event_id": "sr:match:b", "market": "Double Chance",
+                 "specifier": "", "outcome": "Home or Draw"}],
+                "empty_reason": None},
+        }
+        census = arbiter_producer.category_population_census(
+            categories, ["sr:match:a", "sr:match:b"],
+            signed_final_identities=[a, b])
+        self.assertEqual(census["signed_finals"], 2)
+        self.assertEqual(census["fixture_covered_finals"], 2)
+        self.assertEqual(census["exact_covered_finals"], 1)
+        self.assertEqual(census["synthetic_only_event_ids"],
+                         ["sr:match:a"])
+        self.assertEqual(census["exact_uncovered_event_ids"],
+                         ["sr:match:a"])
+        self.assertEqual(
+            census["exact_uncovered"][0]["exact_identity"]["market"],
+            "Double Chance")
+        self.assertIn("fixture coverage 2 of 2", census["plain"])
+        self.assertIn("exact coverage 1 of 2", census["plain"])
+
+    def test_baish_exact_leg_is_not_forced_into_lottery_band(self):
+        baish = exact_row(
+            "sr:match:73774694", home="Baish", away="Al Safa SC (SA)",
+            market="Away Team Win To Nil", outcome="No", odds=1.09,
+            confidence=92.0, implied_prob=91.7)
+        other = exact_row("sr:match:other")
+        built = {
+            "lottery_ticket": built_info([dict(other)]),
+            "steady_5": built_info([dict(other)]),
+        }
+        record = self.complete(built, [baish, other])
+        self.assertNotIn("sr:match:73774694",
+                         [leg["eventId"]
+                          for leg in built["lottery_ticket"]["legs"]])
+        self.assertIn(slip_builder._leg_identity(baish),
+                      self.identities(built, "steady_5"))
+        action = [row for row in record["actions"]
+                  if row["event_id"] == "sr:match:73774694"][0]
+        self.assertEqual(action["category"], "steady_5")
+        lottery_refusals = action["category_refusals_before_action"][
+            "lottery_ticket"]
+        self.assertTrue(any("combined_odds_shape" in r
+                            for r in lottery_refusals),
+                        lottery_refusals)
+        stale = exact_row(
+            "sr:match:73774694", home="Baish", away="Al Safa SC (SA)",
+            market="Away Team Win To Nil", outcome="No", odds=1.09,
+            confidence=92.0, implied_prob=91.7,
+            evidence_audit_stale=True)
+        built_stale = {
+            "lottery_ticket": built_info([dict(other)]),
+            "steady_5": built_info([dict(other)]),
+        }
+        stale_record = self.complete(built_stale, [stale, other])
+        self.assertNotIn("sr:match:73774694",
+                         [leg["eventId"]
+                          for leg in built_stale["lottery_ticket"]["legs"]])
+        self.assertEqual(stale_record["exact_uncovered_event_ids"],
+                         ["sr:match:73774694"])
+        refusals = stale_record["exact_uncovered"][0][
+            "category_refusals"]
+        self.assertTrue(any("stale_audit" in r
+                            for r in refusals["steady_5"]), refusals)
+
 
 if __name__ == "__main__":
     unittest.main()

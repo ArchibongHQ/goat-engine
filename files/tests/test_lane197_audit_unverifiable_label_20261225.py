@@ -254,5 +254,43 @@ class TestHardBlocksUnchanged(unittest.TestCase):
                          ["audit_unknown_verdict"])
 
 
+class OddsRefreshAuditSeparationCommit5(unittest.TestCase):
+    def test_odds_refresh_alone_never_clears_stale_audit(self):
+        import refresh_selection_odds as refresh_mod
+        row = card()
+        row.update({
+            "eventId": "sr:match:73774694",
+            "market": "Away Team Win To Nil", "specifier": "",
+            "outcome": "No", "odds": 1.09,
+            "evidence_audit_stale": True,
+            "arbiter_final": True,
+            "arbiter": {"final_pick": {
+                "market": "Away Team Win To Nil",
+                "specifier": "", "outcome": "No",
+                "odds": 1.25}},
+        })
+        audit = row["goal_verifier"]["evidence_audit"]
+        audit.update({
+            "audited_eventId": "sr:match:73774694",
+            "audited_market": "Away Team Win To Nil",
+            "audited_specifier": "", "audited_outcome": "No",
+            "audited_odds": 1.09})
+        # Refreshed odds now equal audited odds exactly. The
+        # price move alone still clears nothing; only the
+        # bound audit refresh may clear stale.
+        refresh_mod._stamp_arbiter_refresh(row, 1.25, "test")
+        self.assertTrue(row["evidence_audit_stale"])
+        self.assertFalse(
+            row["arbiter_odds_refresh"]["audit_stale_cleared"])
+        # Odds moving away from audited odds stamps the
+        # separation and stale reason by name.
+        row["odds"] = 1.12
+        refresh_mod._stamp_arbiter_refresh(row, 1.09, "test")
+        self.assertTrue(row["evidence_audit_stale"])
+        self.assertEqual(audit["stale_reason"],
+                         "audited_odds_mismatch_current")
+        self.assertFalse(audit["bound_audit"])
+
+
 if __name__ == "__main__":
     unittest.main()

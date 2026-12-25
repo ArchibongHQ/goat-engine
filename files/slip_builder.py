@@ -1802,6 +1802,156 @@ def _is_exact_signed_leg(leg, verdict):
         leg, verdict if isinstance(verdict, dict) else None)
 
 
+_SIGNED_ODDS_FIELDS = (
+    "odds", "implied_prob", "value_edge", "raw_edge",
+    "claimed_raw_edge_pts", "ev_value", "odds_age_hours",
+    "odds_retrieved_at", "odds_snapshot_id")
+
+
+def _odds_number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 1 else None
+
+
+def _bind_exact_signed_odds(leg, verdict):
+    """Bind one exact-identity leg to the refreshed signed row.
+
+    Lane616 commit 6, 25 Dec 2026. The five held mismatches
+    carried slip odds from an evaluated family line, a priced
+    line, a totals best line, or a synthetic constructor while
+    the refreshed signed verdict row held the current price on
+    the exact same identity. Whenever an emitted leg identity
+    equals an exact signed final, the refreshed signed row is
+    the single source for odds, implied probability, edge
+    fields, expected value, odds age, retrieved time, snapshot
+    identity, and audit audited odds. A synthetic leg on any
+    other identity keeps its own line numbers untouched, and a
+    copied signed stamp never counts as exact coverage. Odds
+    drift still never drops, swaps, refills, or withholds an
+    open exact leg; this binds the one truthful built price.
+    """
+    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return leg
+    if not _is_exact_signed_leg(leg, verdict):
+        return leg
+    odds = _odds_number(verdict.get("odds"))
+    if odds is None:
+        return leg
+    for field in _SIGNED_ODDS_FIELDS:
+        if verdict.get(field) is not None:
+            leg[field] = copy.deepcopy(verdict[field])
+    leg["odds"] = odds
+    claim = verdict.get("c_hat")
+    if isinstance(claim, bool) or not isinstance(
+            claim, (int, float)):
+        claim = verdict.get("confidence")
+    if isinstance(claim, bool) or not isinstance(
+            claim, (int, float)):
+        claim = None
+    elif claim <= 1:
+        claim = claim * 100.0
+    if claim is not None:
+        leg["c_hat"] = claim
+        leg["confidence"] = claim
+        leg["confidence_calibrated"] = claim
+    audit = ((verdict.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    audited = _odds_number(
+        audit.get("audited_odds")) if isinstance(audit, dict) else None
+    if audited is not None:
+        leg["audited_odds"] = audited
+        leg_audit = ((leg.get("goal_verifier") or {})
+                     .get("evidence_audit") or {})
+        if isinstance(leg_audit, dict) and leg_audit:
+            leg_audit["audited_odds"] = audited
+    if isinstance(leg.get("slip_leg"), dict):
+        leg["slip_leg"]["odds"] = odds
+    if isinstance(leg.get("board_pick"), dict):
+        leg["board_pick"]["odds"] = odds
+    leg["odds_binding"] = {
+        "source": "refreshed_signed_verdict_row",
+        "odds": odds,
+        "implied_prob": leg.get("implied_prob"),
+        "odds_age_hours": leg.get("odds_age_hours"),
+        "odds_retrieved_at": leg.get("odds_retrieved_at"),
+        "odds_snapshot_id": leg.get("odds_snapshot_id"),
+        "audited_odds": leg.get("audited_odds"),
+    }
+    return leg
+
+
+def _prefer_signed_row_copies(options, verdict):
+    """Exact-identity dedupe keeping the signed row copy.
+
+    Options are leg dicts or (leg, kind) pairs. When a synthetic
+    copy and the signed row copy share one exact identity, the
+    signed row copy survives regardless of rank, because rank
+    was computed on the stale line price. Other identities keep
+    their first copy and their order.
+    """
+    def leg_of(item):
+        return item[0] if isinstance(item, tuple) else item
+
+    def signed_copy(item):
+        leg = leg_of(item)
+        return bool(
+            isinstance(leg, dict)
+            and _is_exact_signed_leg(leg, verdict)
+            and not leg.get("evaluated_not_selected"))
+
+    kept = {}
+    order = []
+    for item in options or []:
+        leg = leg_of(item)
+        if not isinstance(leg, dict):
+            order.append((False, item))
+            continue
+        key = _leg_identity_key(leg)
+        if key not in kept:
+            kept[key] = item
+            order.append((True, key))
+        elif signed_copy(item) and not signed_copy(kept[key]):
+            kept[key] = item
+    return [kept[value] if is_key else value
+            for is_key, value in order]
+
+
+def _assert_exact_signed_odds(built, verdicts):
+    """Builder defence: exact legs carry the signed row odds.
+
+    Constructors bind at build time. This final check faults by
+    identity when any other path, a carried slip, a bridge leg,
+    or a contract refill, emits an exact-identity leg at a
+    different price, so the mismatch withholds loudly instead
+    of shipping two truths for one selection.
+    """
+    finals = {str(v.get("eventId") or ""): v
+              for v in _signed_final_rows(verdicts)}
+    for name, leg in _built_leg_rows(built):
+        verdict = finals.get(str(leg.get("eventId") or ""))
+        if verdict is None or not _is_exact_signed_leg(leg, verdict):
+            continue
+        signed = _odds_number(verdict.get("odds"))
+        carried = _odds_number(leg.get("odds"))
+        if signed is not None and carried != signed:
+            raise ValueError(
+                "exact_identity_odds_mismatch: %s %s %s %s in %s "
+                "carries odds %s beside refreshed signed final "
+                "odds %s" % (
+                    leg.get("eventId"), leg.get("market"),
+                    leg.get("specifier") or "",
+                    leg.get("outcome"), name,
+                    ("%.2f" % carried) if carried is not None
+                    else "missing",
+                    "%.2f" % signed))
+    return True
+
+
 def _cross_market_synthetic(leg, verdict):
     """True for a synthetic leg in a different canonical
     market than the signed verdict on the same fixture.
@@ -4104,8 +4254,10 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
     _cl = _corners_lambda(v, leg)
     if _cl is not None:
         leg["corners_lambda"] = _cl
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    _bind_exact_signed_odds(leg, v)
     if _parity is not None:
         _parity.stamp_parity(leg, v)
     # Print and penalty-rank the judgement labels on this exact
@@ -4370,6 +4522,7 @@ def _priced_leg_pool(cat, base_pool, eligible, cfg):
             options.append((_final_option(final), "final"))
         priced, _counts = _synthetic_options(cat, v, cfg, sources=None)
         options.extend(priced)
+        options = _prefer_signed_row_copies(options, v)
         if not options:
             continue
         options.sort(key=lambda item: _option_sort_key(
@@ -4461,16 +4614,13 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 _seen_options["best_line" if is_best
                               else "priced_leg"] += 1
                 options.append(leg)
-        # Exact-identity dedupe, best ranked copy kept. A priced
-        # line identical to the final selection is one leg.
+        # Exact-identity dedupe, best ranked copy kept, except
+        # the signed row copy always survives its synthetic
+        # exact-identity twin: rank was computed on the stale
+        # line price. A priced line identical to the final
+        # selection is one leg at the refreshed signed odds.
         options.sort(key=_family_rank_key)
-        seen = set()
-        for leg in options:
-            key = _leg_identity_key(leg)
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(leg)
+        candidates.extend(_prefer_signed_row_copies(options, v))
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates
                       if not c.get("thin_data")
@@ -5212,8 +5362,10 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["odds_age_hours"] = line["odds_age_hours"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    _bind_exact_signed_odds(leg, v)
     if _parity is not None:
         _parity.stamp_parity(leg, v)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
@@ -5705,7 +5857,9 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         and not isinstance(p_model, bool)
         and isinstance(p_market, (int, float))
         and not isinstance(p_market, bool) else None)
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v, normalise=False)
+    _bind_exact_signed_odds(leg, v)
     if not leg.get("goal_verifier"):
         # The totals best line may carry its own exact-leg audit
         # (the verdict block audits the selected pick, a
@@ -7202,6 +7356,20 @@ def apply_exact_duplicate_dedup(built):
     code. Retired categories never build on a new board.
     """
     family_products = KEEP_LEGS_CATEGORIES
+    for _name, _info in built.items():
+        if _name == "singles_basket" or not isinstance(_info, dict):
+            continue
+        _legs = _info.get("legs") or []
+        if len(_legs) < 2:
+            continue
+        _verdict = next(
+            (leg for leg in _legs
+             if isinstance(leg, dict) and _arbiter_final(leg)
+             and not leg.get("evaluated_not_selected")), None)
+        _deduped = _prefer_signed_row_copies(_legs, _verdict)
+        if len(_deduped) != len(_legs):
+            _info["legs"] = _deduped
+            _info["combined_odds"] = combined_odds(_deduped)
     seen = {}
     dups = []
     # Allocation priority (Peter, 23 Dec 2026): 3 odds first,
@@ -9009,6 +9177,536 @@ def apply_oracle_distribution_bridge(built, cfg=None, eligible=None,
     return report
 
 
+def _exact_identity_record(row):
+    row = row if isinstance(row, dict) else {}
+    return {
+        "event_id": str(row.get("eventId") or row.get("event_id")
+                        or ""),
+        "market": row.get("market"),
+        "specifier": row.get("specifier") or "",
+        "outcome": row.get("outcome"),
+    }
+
+
+def _signed_final_rows(verdicts):
+    return [v for v in verdicts or []
+            if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and _arbiter_final(v)]
+
+
+def _built_leg_rows(built):
+    for name, info in (built or {}).items():
+        if not isinstance(info, dict):
+            continue
+        for leg in info.get("legs") or []:
+            if isinstance(leg, dict):
+                yield name, leg
+        for single in info.get("singles") or []:
+            for leg in (single or {}).get("legs") or []:
+                if isinstance(leg, dict):
+                    yield name, leg
+
+
+def _exact_coverage_state(built, finals):
+    fixture_covered = set()
+    exact_covered = set()
+    exact_categories = {}
+    by_id = {str(v.get("eventId") or ""): v for v in finals}
+    for name, leg in _built_leg_rows(built):
+        event_id = str(leg.get("eventId")
+                       or leg.get("event_id") or "")
+        verdict = by_id.get(event_id)
+        if verdict is None:
+            continue
+        fixture_covered.add(event_id)
+        if _is_exact_signed_leg(leg, verdict):
+            exact_covered.add(event_id)
+            exact_categories.setdefault(event_id, []).append(name)
+    return fixture_covered, exact_covered, exact_categories
+
+
+def _exact_coverage_record(built, finals, actions,
+                           refusals_by_event):
+    fixture_covered, exact_covered, _cats = \
+        _exact_coverage_state(built, finals)
+    signed_ids = [str(v.get("eventId") or "") for v in finals]
+    uncovered = []
+    for verdict in finals:
+        event_id = str(verdict.get("eventId") or "")
+        if event_id in exact_covered:
+            continue
+        refusals = refusals_by_event.get(event_id) or {}
+        uncovered.append({
+            "fault": "exact_final_uncovered",
+            "event_id": event_id,
+            "exact_identity": _exact_identity_record(verdict),
+            "category_refusals": refusals,
+            "reasons": sorted({
+                reason for rows in refusals.values()
+                for reason in rows}),
+        })
+    synthetic_only = [event_id for event_id in signed_ids
+                      if event_id in fixture_covered
+                      and event_id not in exact_covered]
+    by_id = {str(v.get("eventId") or ""): v for v in finals}
+    return {
+        "signed_finals": len(finals),
+        "fixture_covered": len(
+            [e for e in signed_ids if e in fixture_covered]),
+        "exact_covered": len(
+            [e for e in signed_ids if e in exact_covered]),
+        "fixture_covered_event_ids": [
+            e for e in signed_ids if e in fixture_covered],
+        "exact_covered_event_ids": [
+            e for e in signed_ids if e in exact_covered],
+        "synthetic_only_event_ids": synthetic_only,
+        "synthetic_only": [
+            _exact_identity_record(by_id[e]) for e in synthetic_only],
+        "exact_uncovered_event_ids": [
+            row["event_id"] for row in uncovered],
+        "exact_uncovered": uncovered,
+        "faults": uncovered,
+        "actions": list(actions or []),
+    }
+
+
+def _stamp_exact_coverage_record(built, record):
+    if not built:
+        return record
+    target = built.get(LOTTERY_CATEGORY)
+    if not isinstance(target, dict):
+        target = next((info for info in built.values()
+                       if isinstance(info, dict)), None)
+    if isinstance(target, dict):
+        target["exact_final_coverage"] = record
+    return record
+
+
+def _exact_category_order(built, cfg):
+    order = []
+    build_order = ((cfg or {}).get("global") or {}).get(
+        "build_order") or []
+    for name in list(build_order) + list((built or {}).keys()):
+        if name in (built or {}) and name not in order:
+            order.append(name)
+    return order
+
+
+def _exact_leg_refusals(name, cat, leg, verdict, cfg, regen_time):
+    """Category refusals for the exact leg itself, before shape.
+
+    Every fence here already exists elsewhere in the builder:
+    admission, parity, contract with its release gate, family,
+    filters, seniority routing, direction ban, kickoff buffer.
+    Completion reuses them and never lowers one to place a final.
+    """
+    reasons = []
+
+    def add(reason):
+        if reason and reason not in reasons:
+            reasons.append(reason)
+
+    build = (cat or {}).get("build") or {}
+    if name in ("overnight", "singles_basket"):
+        # Overnight is the carried early record and Singles Basket
+        # books separate one-leg codes. Completion never rebuilds
+        # either record in this commit; the refusal is named.
+        add("category_shape:carried_or_separate_code_record")
+    if name == "nonsenior":
+        if not is_nonsenior_leg(verdict):
+            add("category_shape:seniority_routing")
+    elif is_nonsenior_leg(verdict):
+        add("category_shape:seniority_routing")
+    if name in ("three_odds", "three_odds_enhanced") \
+            and not is_over_1_5(leg, cfg):
+        add("category_shape:tier1_over_1_5_only")
+    family = build.get("family")
+    if family and not in_family(leg, family, cfg):
+        add("category_shape:family_%s" % family)
+    if not _leg_filters_ok(leg, build.get("filters")):
+        add("category_shape:build_filters")
+    if not leg.get("market") or not leg.get("outcome"):
+        add("market_gone")
+    odds = _num(leg.get("odds"))
+    if odds is None or odds <= 1.0:
+        add("missing_priced_exact_leg")
+    if is_under_direction(leg):
+        add("banned_direction")
+    regen = _parse_time(regen_time)
+    if regen is not None:
+        kickoff = _parse_time(
+            leg.get("kickoff_wat") or leg.get("kickoff_utc"))
+        if kickoff is not None:
+            from datetime import timedelta as _td
+            buffer_minutes = (
+                _board_presentation.BOOKABLE_BUFFER_MINUTES
+                if _board_presentation is not None else 30)
+            if kickoff <= regen:
+                add("kickoff_passed")
+            elif kickoff <= regen + _td(minutes=buffer_minutes):
+                add("kickoff_buffer")
+    _ok, admission = slip_admission(leg, cfg, name, verdict=verdict)
+    for reason in admission:
+        if reason == "under_direction":
+            add("banned_direction")
+        elif reason == "srl_simulated":
+            add("contract_fence:srl_simulated")
+        else:
+            add("contract_fence:%s" % reason)
+    if _parity is not None:
+        _parity.ensure_lb_fields(leg)
+        for reason in _parity.admission_reasons(name, leg):
+            if "odds_out_of_band" in reason:
+                add("combined_odds_shape:%s" % reason)
+            elif "audit_stale" in reason:
+                add("stale_audit")
+            else:
+                add("contract_fence:%s" % reason)
+        if not _parity.shippable_proof_ok(leg):
+            add("contract_fence:shippable_proof")
+    else:
+        add("contract_fence:parity_unavailable")
+    if _contract is not None:
+        reason = _contract.leg_contract_reason(
+            name, leg, booking_time=regen)
+        if reason:
+            if "audit_stale" in reason:
+                add("stale_audit")
+            elif "kickoff" in reason:
+                add("kickoff_buffer")
+            elif "under_direction" in reason:
+                add("banned_direction")
+            else:
+                add("contract_fence:%s" % reason)
+    else:
+        add("contract_fence:contract_unavailable")
+    return reasons
+
+
+def _exact_shape_refusals(name, cat, current, proposed, action, cfg):
+    reasons = []
+
+    def add(reason):
+        if reason not in reasons:
+            reasons.append(reason)
+
+    build = (cat or {}).get("build") or {}
+    event_ids = [str(leg.get("eventId") or leg.get("event_id") or "")
+                 for leg in proposed]
+    if len(event_ids) != len(set(event_ids)):
+        add("category_shape:duplicate_fixture")
+    cap = build.get("cap") or build.get("n") \
+        or (cat or {}).get("max_legs") or 50
+    max_legs = (cat or {}).get("max_legs") or 50
+    limit = min(int(cap), int(max_legs), 50)
+    if len(proposed) > limit:
+        add("leg_cap")
+    if action == "add_headroom" and len(current) >= limit:
+        add("leg_cap")
+    odds_values = [_num(leg.get("odds")) for leg in proposed]
+    current_values = [_num(leg.get("odds")) for leg in current]
+    if any(v is None or v <= 1.0 for v in odds_values):
+        return reasons
+    proposed_odds = combined_odds(proposed) if proposed else None
+    current_odds = combined_odds(current) if current and all(
+        v is not None and v > 1.0 for v in current_values) else None
+    target = _num(build.get("target"))
+    if action == "add_headroom" and target is not None \
+            and current_odds is not None \
+            and current_odds >= target:
+        add("combined_odds_shape:target_reached")
+    if action != "add_headroom" and target is not None \
+            and current_odds is not None \
+            and current_odds >= target \
+            and proposed_odds is not None \
+            and proposed_odds < target:
+        add("combined_odds_shape:target_lost")
+    ceiling = _num(build.get("ceiling"))
+    if ceiling is not None and proposed_odds is not None:
+        if name in ("three_odds", "three_odds_enhanced"):
+            if proposed_odds >= ceiling:
+                add("combined_odds_shape:ceiling")
+        elif proposed_odds > ceiling:
+            add("combined_odds_shape:ceiling")
+    combined_cap = ((cfg or {}).get("global") or {}).get(
+        "combined_odds_cap") or {}
+    cap_value = _num(combined_cap.get("cap"))
+    if cap_value is not None and proposed_odds is not None \
+            and name not in (combined_cap.get("exempt") or []) \
+            and build.get("kind") == "top_n" \
+            and proposed_odds > cap_value:
+        add("combined_odds_shape:combined_cap")
+    return reasons
+
+
+def _complete_exact_final_coverage(built, verdicts, cfg,
+                                   regen_time=None):
+    """Every signed final reaches slips as itself, or faults named.
+
+    Lane616 commit 3, 25 Dec 2026. Runs inside allocation after
+    the Oracle distribution bridge and before slip contract, exact
+    duplicate removal, and the blocking fence, because the old
+    fixture completion ran after those passes and read a synthetic
+    same-fixture leg as covered while eleven exact signed finals
+    were missing as themselves. Search order is deterministic:
+    same-fixture synthetic replacement first, then add where target
+    and cap headroom allow, then swap the lowest-ranked non-exact
+    leg whose fixture exact final is already covered elsewhere.
+    Sole exact coverage is never swapped out. No slip is padded,
+    no category definition is forced, and a signed final is never
+    watchlisted, split, renamed, or erased. Baish at odds 1.09
+    refuses Lottery on its band and searches lawful non-Lottery
+    homes; stale audit refuses every home until commit 5 refresh
+    or a recorded ruling, never a silent waiver.
+    """
+    finals = _signed_final_rows(verdicts)
+    cats = {c["name"]: c for c in (cfg or {}).get("categories") or []}
+    order = _exact_category_order(built, cfg)
+    actions = []
+    refusals_by_event = {}
+    leg_refusal_cache = {}
+    checks = ["category_identity", "family", "band", "leg_cap",
+              "combined_odds_shape", "seniority", "buffer",
+              "banned_direction", "parity", "contract", "release"]
+
+    def proposal_refusals(name, current, proposed, action,
+                          exact_leg, verdict):
+        key = (str(verdict.get("eventId") or ""), name)
+        if key not in leg_refusal_cache:
+            leg_refusal_cache[key] = _exact_leg_refusals(
+                name, cats.get(name) or {}, exact_leg, verdict,
+                cfg, regen_time)
+        reasons = list(leg_refusal_cache[key])
+        for reason in _exact_shape_refusals(
+                name, cats.get(name) or {}, current, proposed,
+                action, cfg):
+            if reason not in reasons:
+                reasons.append(reason)
+        return reasons
+
+    def place(name, proposed, action, verdict, replaced, refusals):
+        info = built[name]
+        exact_leg = proposed[-1] if action == "add_headroom" else None
+        if exact_leg is None:
+            exact_leg = next(
+                leg for leg in proposed
+                if str(leg.get("eventId") or "")
+                == str(verdict.get("eventId") or "")
+                and _is_exact_signed_leg(leg, verdict))
+        exact_leg["exact_final_identity"] = \
+            _exact_identity_record(verdict)
+        exact_leg["exact_completion"] = {
+            "category": name, "action": action}
+        info["legs"] = proposed
+        info["combined_odds"] = combined_odds(proposed)
+        disp, renamed, _rnote = achieved_display_name(
+            name, info["combined_odds"], cfg, n_legs=len(proposed))
+        info["display_name"] = disp
+        info["renamed"] = renamed
+        info["empty_reason"] = None
+        info.setdefault("notes", []).append(
+            "exact-final completion: signed final %s placed as "
+            "itself in %s by %s, never synthetic fixture coverage"
+            % (verdict.get("eventId"), name, action))
+        actions.append({
+            "event_id": str(verdict.get("eventId") or ""),
+            "exact_identity": _exact_identity_record(verdict),
+            "category": name,
+            "action": action,
+            "replaced_leg_identity": (
+                _exact_identity_record(replaced)
+                if replaced is not None else None),
+            "rule_checks_passed": list(checks),
+            "category_refusals_before_action": {
+                key: list(rows) for key, rows in refusals.items()
+                if rows},
+        })
+
+    for verdict in finals:
+        event_id = str(verdict.get("eventId") or "")
+        _fixture, exact_covered, _cats = _exact_coverage_state(
+            built, finals)
+        if event_id in exact_covered:
+            continue
+        refusals = {name: [] for name in order}
+        placed = False
+
+        def merge_refusals(name, rows):
+            for reason in rows:
+                if reason not in refusals[name]:
+                    refusals[name].append(reason)
+
+        # Phase 1: replace a same-fixture synthetic leg.
+        for name in order:
+            if placed:
+                break
+            legs = list((built[name] or {}).get("legs") or [])
+            for index, leg in enumerate(legs):
+                if str(leg.get("eventId") or "") != event_id:
+                    continue
+                if _is_exact_signed_leg(leg, verdict):
+                    continue
+                exact_leg = dict(verdict)
+                proposed = legs[:index] + [exact_leg] \
+                    + legs[index + 1:]
+                rows = proposal_refusals(
+                    name, legs, proposed, "replace_same_fixture",
+                    exact_leg, verdict)
+                if rows:
+                    merge_refusals(name, rows)
+                    continue
+                place(name, proposed, "replace_same_fixture",
+                      verdict, leg, refusals)
+                placed = True
+                break
+        # Phase 2: add only where target and cap headroom allow.
+        if not placed:
+            for name in order:
+                legs = list((built[name] or {}).get("legs") or [])
+                if any(str(leg.get("eventId") or "") == event_id
+                       for leg in legs):
+                    merge_refusals(
+                        name, ["category_shape:duplicate_fixture"])
+                    continue
+                exact_leg = dict(verdict)
+                proposed = legs + [exact_leg]
+                rows = proposal_refusals(
+                    name, legs, proposed, "add_headroom",
+                    exact_leg, verdict)
+                if rows:
+                    merge_refusals(name, rows)
+                    continue
+                place(name, proposed, "add_headroom", verdict,
+                      None, refusals)
+                placed = True
+                break
+        # Phase 3: swap the lowest-ranked non-exact leg whose
+        # fixture exact final is already covered elsewhere.
+        if not placed:
+            _fixture, exact_now, _cats = _exact_coverage_state(
+                built, finals)
+            by_id = {str(v.get("eventId") or ""): v
+                     for v in finals}
+            for name in order:
+                if placed:
+                    break
+                legs = list((built[name] or {}).get("legs") or [])
+                candidates = []
+                for index, leg in enumerate(legs):
+                    leg_event = str(leg.get("eventId") or "")
+                    if leg_event == event_id \
+                            or leg_event not in exact_now:
+                        continue
+                    own = by_id.get(leg_event)
+                    if own is not None and _is_exact_signed_leg(
+                            leg, own):
+                        continue
+                    candidates.append((index, leg))
+                candidates.sort(
+                    key=lambda item: cplus_rank_key(item[1], name),
+                    reverse=True)
+                if not candidates:
+                    merge_refusals(
+                        name, ["leg_cap:no_lawful_swap_candidate"])
+                    continue
+                for index, leg in candidates:
+                    exact_leg = dict(verdict)
+                    proposed = legs[:index] + [exact_leg] \
+                        + legs[index + 1:]
+                    rows = proposal_refusals(
+                        name, legs, proposed, "swap_non_exact",
+                        exact_leg, verdict)
+                    if rows:
+                        merge_refusals(name, rows)
+                        continue
+                    place(name, proposed, "swap_non_exact",
+                          verdict, leg, refusals)
+                    placed = True
+                    break
+        if not placed:
+            for name in order:
+                if not refusals[name]:
+                    refusals[name] = [
+                        "category_shape:no_lawful_home"]
+            refusals_by_event[event_id] = refusals
+    # Stamp exact identity on every exact-covered leg so the leg
+    # projection and the document record cannot disagree silently.
+    by_id = {str(v.get("eventId") or ""): v for v in finals}
+    for _name, leg in _built_leg_rows(built):
+        verdict = by_id.get(str(leg.get("eventId") or ""))
+        if verdict is not None and _is_exact_signed_leg(leg, verdict):
+            leg.setdefault("exact_final_identity",
+                           _exact_identity_record(verdict))
+    record = _exact_coverage_record(
+        built, finals, actions, refusals_by_event)
+    return _stamp_exact_coverage_record(built, record)
+
+
+def _refresh_exact_final_coverage(built, verdicts, cfg=None):
+    """Recompute exact coverage after later allocation passes.
+
+    Contract, duplicate removal, fence, and fixture completion run
+    after exact completion. They must preserve exact coverage or
+    leave the fault standing named for the verifier. A synthetic
+    same-fixture leg left behind never cures exact absence.
+    """
+    finals = _signed_final_rows(verdicts)
+    previous = next(
+        (info.get("exact_final_coverage")
+         for info in (built or {}).values()
+         if isinstance(info, dict)
+         and isinstance(info.get("exact_final_coverage"), dict)),
+        None) or {}
+    actions = list(previous.get("actions") or [])
+    previous_uncovered = {
+        row.get("event_id"): row.get("category_refusals") or {}
+        for row in previous.get("exact_uncovered") or []
+        if isinstance(row, dict)}
+    previous_exact = set(previous.get("exact_covered_event_ids")
+                         or [])
+    _fixture, exact_covered, exact_categories = \
+        _exact_coverage_state(built, finals)
+    refusals_by_event = {}
+    for verdict in finals:
+        event_id = str(verdict.get("eventId") or "")
+        if event_id in exact_covered:
+            if event_id in previous_uncovered:
+                actions.append({
+                    "event_id": event_id,
+                    "exact_identity": _exact_identity_record(verdict),
+                    "category": (exact_categories.get(event_id)
+                                 or [None])[0],
+                    "action": "covered_by_later_pass",
+                    "replaced_leg_identity": None,
+                    "rule_checks_passed": [
+                        "later_pass_exact_leg_present"],
+                    "category_refusals_before_action":
+                        previous_uncovered[event_id],
+                })
+            continue
+        if event_id in previous_uncovered:
+            refusals_by_event[event_id] = \
+                previous_uncovered[event_id]
+        elif event_id in previous_exact:
+            refusals_by_event[event_id] = {
+                "post_completion_pass": [
+                    "exact_leg_removed_after_completion"]}
+        else:
+            refusals_by_event[event_id] = {
+                "post_completion_pass": [
+                    "exact_final_uncovered_after_later_pass"]}
+    by_id = {str(v.get("eventId") or ""): v for v in finals}
+    for _name, leg in _built_leg_rows(built):
+        verdict = by_id.get(str(leg.get("eventId") or ""))
+        if verdict is not None and _is_exact_signed_leg(leg, verdict):
+            leg.setdefault("exact_final_identity",
+                           _exact_identity_record(verdict))
+    record = _exact_coverage_record(
+        built, finals, actions, refusals_by_event)
+    return _stamp_exact_coverage_record(built, record)
+
+
 def _complete_fixture_coverage(built, verdicts, eligible,
                                ineligible, cfg, regen_time=None):
     """Every selected fixture makes a slip or carries a reason.
@@ -10089,6 +10787,12 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     apply_oracle_distribution_bridge(
         out, cfg, eligible=ranked_eligible, verdicts=verdicts,
         booking_time=regen_time)
+    # Exact-final completion inside allocation, lane616 commit 3:
+    # after the bridge, before contract, duplicate removal, and
+    # the blocking fence, so a synthetic same-fixture leg never
+    # reads as a signed final covered as itself.
+    _complete_exact_final_coverage(
+        out, verdicts, cfg, regen_time=regen_time)
     apply_slip_contract(out, cfg, eligible=ranked_eligible,
                         verdicts=verdicts, regen_time=regen_time)
     # Identical sets rebuilt by the contract short family are
@@ -10098,6 +10802,9 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # band after the earlier fence passed it. Judge the final
     # composition once more: below band publishes empty, no code.
     apply_slip_blocking_fence(out, verdicts, cfg)
+    # Later passes preserve exact coverage or the fault stands
+    # named in the refreshed record for the verifier.
+    _refresh_exact_final_coverage(out, verdicts, cfg)
     # Below-half named slips book under their achieved name.
     # Peter discarded below-half suppression on 24 Dec 2026:
     # achieved renaming only, no suppression, and never an
@@ -10133,6 +10840,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     _complete_fixture_coverage(out, verdicts, eligible,
                                ineligible, cfg,
                                regen_time=regen_time)
+    _refresh_exact_final_coverage(out, verdicts, cfg)
     ensure_unique_display_names(out)
     restamp_final_honesty(out, cfg, consensus=consensus)
     _restamp_shortfall_notes(out)
@@ -10208,6 +10916,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 (cats.get(_name) or {}).get("display") or _name)
             _info["renamed"] = False
             _info["combined_odds"] = None
+    _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
                             board_type=board_type)
@@ -10425,6 +11134,12 @@ def leg_object(v):
     leg does not carry them) so penalty order can be audited from
     slips.json without re-joining verdicts."""
     out = {k: v.get(k) for k in LEG_FIELDS}
+    out["exact_final_identity"] = v.get("exact_final_identity")
+    out["exact_completion"] = v.get("exact_completion")
+    out["odds_binding"] = copy.deepcopy(v.get("odds_binding"))
+    out["odds_retrieved_at"] = v.get("odds_retrieved_at")
+    out["odds_snapshot_id"] = v.get("odds_snapshot_id")
+    out["audited_odds"] = v.get("audited_odds")
     if out.get("xg_bucket") is None and _p2 is not None:
         out["xg_bucket"] = _p2.xg_bucket(v)
     # Always the FINAL haircut edge: an inherited ranking_edge may
@@ -10506,6 +11221,8 @@ def slips_document(built, display=None):
             "qualified": info.get("qualified"),
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "fixture_coverage": info.get("fixture_coverage"),
+            "exact_final_coverage": info.get(
+                "exact_final_coverage"),
             "shortfall": info.get("shortfall"),
             "honesty": info.get("honesty"),
             "joint_rates": info.get("joint_rates"),
@@ -10535,6 +11252,11 @@ def slips_document(built, display=None):
             "fixture_coverage": (
                 (built.get("lottery_ticket") or {}).get(
                     "fixture_coverage")),
+            "exact_final_coverage": next(
+                (info.get("exact_final_coverage")
+                 for info in built.values()
+                 if isinstance(info, dict)
+                 and info.get("exact_final_coverage")), None),
             "empty_slips": empty_slip_summary(built),
             "funnel_census": next(
                 (info.get("funnel_census")
