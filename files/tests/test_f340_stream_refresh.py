@@ -265,7 +265,8 @@ class SlimIndexTest(_TmpDir):
 def _payload(price=1.95, market_id="18", specifier="total=1.5",
              desc="Over", biz_code=10000):
     return {"bizCode": biz_code, "data": {"markets": [
-        {"id": market_id, "specifier": specifier, "outcomes": [
+        {"id": market_id, "name": "Over/Under",
+         "specifier": specifier, "outcomes": [
             {"desc": desc, "odds": str(price)},
             {"desc": "Under", "odds": "1.85"}]}]}}
 
@@ -498,6 +499,185 @@ class MainTest(_TmpDir):
                              fetch_fn=lambda eid: None), 2)
         with self.assertRaises(SystemExit):
             refresh_mod.main([], fetch_fn=lambda eid: None)
+
+
+def _arbiter_selection(event_id="sr:match:42"):
+    verdict = _selection(event_id)
+    verdict.update({
+        "arbiter_final": True,
+        "slip_eligible": True,
+        "odds_retrieved_at": "2026-12-24T21:04:19Z",
+        "rationale": "Arbiter final: Over/Under (total=1.5) "
+                     "Over 1.5 at odds 1.80. Chosen engine: goat.",
+        "arbiter": {
+            "mode": "live",
+            "chosen_engine": "goat",
+            "slip_eligible": True,
+            "odds_retrieved_at": "2026-12-24T21:04:19Z",
+            "odds_snapshot_id": "snap-old",
+            "odds_source": "book_old",
+            "final_pick": {
+                "event_id": event_id,
+                "market": "Over/Under",
+                "specifier": "total=1.5",
+                "outcome": "Over 1.5",
+                "odds": 1.80,
+                "odds_retrieved_at": "2026-12-24T21:04:19Z",
+                "odds_snapshot_id": "snap-old",
+                "odds_source": "book_old",
+            },
+        },
+    })
+    verdict["bookAs"]["market_name"] = "Over/Under"
+    return verdict
+
+
+class ArbiterFinalRefreshTest(_TmpDir):
+    """Lane 185: refresh exact Arbiter finals, never rescue them.
+
+    Odds drift alone never drops, swaps, refills or withholds a
+    final while its exact market remains offered. A gone exact
+    market is a named exception for that leg only. Listing
+    absence is uncertainty for the per-event exact read, never
+    proof that the market is gone.
+    """
+
+    def test_drift_refreshes_exact_final_and_records_built_odds(self):
+        verdict = _arbiter_selection()
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: _payload(price=2.40),
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 1)
+        self.assertEqual(stats["rescued"], 0)
+        self.assertEqual(
+            (verdict["verdict"], verdict["market"],
+             verdict["specifier"], verdict["outcome"],
+             verdict["odds"], verdict["slip_eligible"]),
+            ("SELECTION", "Over/Under", "total=1.5",
+             "Over 1.5", 2.40, True))
+        record = verdict["arbiter_odds_refresh"]
+        self.assertEqual(record["built_odds"], 1.80)
+        self.assertEqual(record["refreshed_odds"], 2.40)
+        self.assertAlmostEqual(record["drift"], 0.60)
+        self.assertEqual(record["odds_retrieved_at"],
+                         "2026-12-25T10:15:00Z")
+        self.assertEqual(record["snapshot_id"],
+                         verdict["odds_snapshot_id"])
+        final = verdict["arbiter"]["final_pick"]
+        self.assertEqual(final["odds"], 2.40)
+        self.assertEqual(final["built_odds"], 1.80)
+        self.assertEqual(final["odds_snapshot_id"],
+                         verdict["odds_snapshot_id"])
+        self.assertIn("at odds 2.40", verdict["rationale"])
+        self.assertNotIn("at odds 1.80", verdict["rationale"])
+
+    def test_gone_exact_market_is_named_exception_no_rescue(self):
+        verdict = _arbiter_selection()
+        calls = []
+        original = refresh_mod._rescue_gone
+        refresh_mod._rescue_gone = lambda *a, **k: calls.append(a) or True
+        try:
+            stats = refresh_mod.refresh(
+                [verdict],
+                lambda eid: _payload(market_id="99"),
+                date="2026-12-25", arbiter_final=True,
+                now_fn=lambda: "2026-12-25T10:15:00Z")
+        finally:
+            refresh_mod._rescue_gone = original
+        self.assertEqual(calls, [])
+        self.assertEqual(stats["gone"], 1)
+        self.assertEqual(stats["rescued"], 0)
+        self.assertEqual(verdict["verdict"], "NO_BET")
+        self.assertEqual(verdict["no_bet_reason_code"],
+                         "no_markets")
+        self.assertFalse(verdict["arbiter_final"])
+        self.assertFalse(verdict["slip_eligible"])
+        self.assertFalse(verdict["arbiter"]["slip_eligible"])
+        exception = verdict["arbiter_exception"]
+        self.assertEqual(exception["code"], "market_gone")
+        self.assertEqual(exception["market"], "Over/Under")
+        self.assertEqual(exception["specifier"], "total=1.5")
+        self.assertEqual(exception["outcome"], "Over 1.5")
+        self.assertEqual(exception["built_odds"], 1.80)
+        self.assertEqual(
+            verdict["gated_original_pick"]["specifier"],
+            "total=1.5")
+        self.assertEqual(
+            verdict["gated_original_pick"]["bookAs"]["market_id"],
+            18)
+
+    def test_batch_listing_absence_waits_for_exact_event_read(self):
+        verdict = _arbiter_selection()
+        payload = _payload(market_id="99")
+
+        def batch_fn(market_ids, log_fn=None):
+            return ({verdict["eventId"]:
+                     (payload, "2026-12-25T10:15:00Z")}, 1)
+
+        stats = refresh_mod.batch_refresh(
+            [verdict], date="2026-12-25", batch_fn=batch_fn,
+            arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["batch_gone"], 0)
+        self.assertEqual(stats["batch_unresolved"], 1)
+        self.assertEqual(verdict["verdict"], "SELECTION")
+        self.assertTrue(verdict["needs_odds_refresh"])
+        self.assertEqual(verdict["odds"], 1.80)
+
+    def test_main_invalidates_priced_board_and_stamps_snapshot(self):
+        verdict = _arbiter_selection()
+        self.write_json("verdicts.json", {
+            "arbiter_promoted": True, "verdicts": [verdict]})
+        self.write_json("events.json", {"events": [{
+            "eventId": verdict["eventId"], "home": "Home",
+            "away": "Away", "odds": {"markets": []}}]})
+        for name in ("slips.json", "checklist.json",
+                     "report.html"):
+            self.write(name, "stale priced artefact")
+        code = refresh_mod.main(
+            ["--run-dir", self.dir, "--date", "2026-12-25",
+             "--pace", "0", "--arbiter-final",
+             "--invalidate-priced-board",
+             "--buffer-minutes", "30",
+             "--now", "2026-12-25T10:15:00Z"],
+            fetch_fn=lambda eid: (
+                _payload(price=2.10),
+                "2026-12-25T10:15:00Z"))
+        self.assertEqual(code, 0)
+        for name in ("slips.json", "checklist.json",
+                     "report.html"):
+            self.assertFalse(os.path.exists(
+                os.path.join(self.dir, name)), name)
+            self.assertTrue(any(
+                item.startswith(name + ".pre-refresh-")
+                for item in os.listdir(self.dir)), name)
+        with open(os.path.join(self.dir, "verdicts.json")) as fh:
+            refreshed = json.load(fh)["verdicts"][0]
+        with open(os.path.join(
+                self.dir, "events_fresh_2026-12-25.json")) as fh:
+            snapshot = json.load(fh)
+        self.assertEqual(refreshed["odds"], 2.10)
+        self.assertEqual(snapshot[0]["snapshot_id"],
+                         refreshed["odds_snapshot_id"])
+        self.assertEqual(
+            snapshot[0]["odds"]["snapshot_id"],
+            refreshed["odds_snapshot_id"])
+        self.assertEqual(snapshot[0]["snapshot_retrieved_at"],
+                         refreshed["odds_retrieved_at"])
+
+    def test_main_arbiter_mode_refuses_non_final_selection(self):
+        self.write_json("verdicts.json", {
+            "arbiter_promoted": True,
+            "verdicts": [_selection()]})
+        code = refresh_mod.main(
+            ["--run-dir", self.dir, "--date", "2026-12-25",
+             "--pace", "0", "--arbiter-final"],
+            fetch_fn=lambda eid: _payload(price=2.10))
+        self.assertEqual(code, 4)
+        with open(os.path.join(self.dir, "verdicts.json")) as fh:
+            verdict = json.load(fh)["verdicts"][0]
+        self.assertEqual(verdict["odds"], 1.80)
 
 
 if __name__ == "__main__":

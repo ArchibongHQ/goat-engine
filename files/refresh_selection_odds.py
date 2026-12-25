@@ -35,6 +35,18 @@ odds source (book_fresh_<date>); without it the label is book_fresh.
 --dry-run fetches and reports counts but writes nothing (neither
 verdicts nor odds cache).
 
+--arbiter-final is the signed-final route used after Arbiter
+promotion and before final slips. It reprices the exact fixture,
+market, specifier and outcome only, records built odds, refreshed
+odds, drift, retrieved time and snapshot, and disables rescue,
+regate and candidate refresh. Odds drift alone never drops,
+swaps, refills, watchlists or erases a final while the exact
+market remains offered. A gone exact market, a kicked-off fixture
+or a kickoff inside the named buffer becomes a named exception
+for that leg only, with no invented replacement. A listing page
+that does not show the exact market is uncertainty and waits for
+the per-event exact read.
+
 Snapshot coherence (14 Dec 2026 an-verifier HARD withhold): the
 refresh atomically writes events_fresh_<date>.json -- the exact
 payload markets it priced from, merged over the base events.json --
@@ -333,14 +345,29 @@ def convert_dead_to_no_bet(verdicts, now=None,
         if kickoff > now + timedelta(minutes=buffer_minutes):
             continue
         code = "kicked_off" if kickoff <= now else "buffer"
+        was_arbiter_final = _is_arbiter_final(verdict)
+        arbiter_identity = {
+            "eventId": verdict.get("eventId"),
+            "market": verdict.get("market"),
+            "specifier": verdict.get("specifier") or "",
+            "outcome": verdict.get("outcome"),
+            "bookAs": copy.deepcopy(verdict.get("bookAs")),
+            "built_odds": verdict.get("odds"),
+        }
         if not stale_buffer:
             verdict["gated_original_pick"] = {
                 "market": verdict.get("market"),
+                "specifier": verdict.get("specifier") or "",
                 "outcome": verdict.get("outcome"),
                 "odds": verdict.get("odds"),
                 "bookAs": verdict.get("bookAs"),
             }
         verdict["verdict"] = "NO_BET"
+        if was_arbiter_final:
+            verdict["arbiter_final"] = False
+            verdict["arbiter_exception"] = dict(
+                arbiter_identity, code=code, reason_code=code,
+                kickoff_wat=verdict.get("kickoff_wat"))
         # A hard No bet is never slip eligible. Leaving the
         # selection stamp true failed the board verifier as a
         # No bet stamped eligible on 24 December 2026.
@@ -415,7 +442,8 @@ def _snapshot_market(market):
     return out
 
 
-def build_fresh_snapshot(base_events, payloads, verdicts=None):
+def build_fresh_snapshot(base_events, payloads, verdicts=None,
+                         snapshot_id=None):
     """Events-format snapshot from the exact payloads priced from.
 
     base_events: the run's events.json list (may be empty).
@@ -484,6 +512,9 @@ def build_fresh_snapshot(base_events, payloads, verdicts=None):
         odds["market_count"] = len(odds["markets"])
         odds["retrieved_at"] = retrieved_at
         odds["source"] = "book_fresh_snapshot"
+        if snapshot_id:
+            odds["snapshot_id"] = snapshot_id
+            event["snapshot_id"] = snapshot_id
         event["snapshot_retrieved_at"] = retrieved_at
         event["snapshot_fresh_markets"] = sorted(set(fresh_keys))
     return [by_id[event_id] for event_id in order]
@@ -532,6 +563,154 @@ def _book_as(verdict):
                 and src["bookAs"].get("market_id") is not None:
             return src["bookAs"]
     return {}
+
+
+def _is_arbiter_final(verdict):
+    """True only for a signed Arbiter final selection row."""
+    if not isinstance(verdict, dict):
+        return False
+    if verdict.get("arbiter_final") is False:
+        return False
+    arbiter = verdict.get("arbiter")
+    return bool(
+        verdict.get("arbiter_final") is True
+        or verdict.get("source") == "arbiter_final"
+        or ("arbiter_final" not in verdict
+            and isinstance(arbiter, dict)
+            and arbiter.get("mode") == "live"
+            and isinstance(arbiter.get("final_pick"), dict)))
+
+
+def _arbiter_identity(verdict):
+    return {
+        "eventId": verdict.get("eventId"),
+        "market": verdict.get("market"),
+        "specifier": verdict.get("specifier") or "",
+        "outcome": verdict.get("outcome"),
+        "bookAs": copy.deepcopy(_book_as(verdict)),
+    }
+
+
+def _numeric_odds(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        odds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return odds if odds > 1 else None
+
+
+def _stamp_arbiter_refresh(verdict, built_odds, source):
+    """Record one exact repricing of a signed final.
+
+    Built odds stay on the record beside refreshed odds, drift,
+    retrieved time and snapshot. The Arbiter record, its final
+    pick and any Double Chance cover stamp move to the same
+    refreshed price and snapshot, because those stamps bind the
+    shipped selection. The market, specifier and outcome never
+    move here.
+    """
+    refreshed = _numeric_odds(verdict.get("odds"))
+    built = _numeric_odds(built_odds)
+    identity = _arbiter_identity(verdict)
+    record = {
+        "built_odds": built,
+        "refreshed_odds": refreshed,
+        "drift": (round(refreshed - built, 4)
+                  if built is not None and refreshed is not None
+                  else None),
+        "drift_fraction": (
+            round((refreshed - built) / built, 6)
+            if built is not None and refreshed is not None
+            else None),
+        "odds_retrieved_at": verdict.get("odds_retrieved_at"),
+        "snapshot_id": verdict.get("odds_snapshot_id"),
+        "odds_source": source,
+        "market": identity["market"],
+        "specifier": identity["specifier"],
+        "outcome": identity["outcome"],
+        "bookAs": identity["bookAs"],
+    }
+    verdict["arbiter_odds_refresh"] = record
+    arbiter = verdict.get("arbiter")
+    if isinstance(arbiter, dict):
+        arbiter["built_odds"] = built
+        arbiter["refreshed_odds"] = refreshed
+        arbiter["odds_drift"] = record["drift"]
+        arbiter["odds_retrieved_at"] = (
+            verdict.get("odds_retrieved_at"))
+        arbiter["odds_snapshot_id"] = (
+            verdict.get("odds_snapshot_id"))
+        arbiter["odds_source"] = source
+        final = arbiter.get("final_pick")
+        if isinstance(final, dict):
+            final["built_odds"] = built
+            final["odds"] = refreshed
+            final["odds_drift"] = record["drift"]
+            final["odds_retrieved_at"] = (
+                verdict.get("odds_retrieved_at"))
+            final["odds_snapshot_id"] = (
+                verdict.get("odds_snapshot_id"))
+            final["odds_source"] = source
+    cover = verdict.get("double_chance_cover")
+    if isinstance(cover, dict):
+        cover["built_odds"] = built
+        cover["odds"] = refreshed
+        cover["odds_drift"] = record["drift"]
+        cover["odds_retrieved_at"] = (
+            verdict.get("odds_retrieved_at"))
+        cover["snapshot_id"] = verdict.get("odds_snapshot_id")
+        cover["source"] = source
+    rationale = verdict.get("rationale")
+    if isinstance(rationale, str) and refreshed is not None:
+        verdict["rationale"] = re.sub(
+            r"^(Arbiter final: .*? at odds )"
+            r"\d+(?:\.\d+)?(\.)",
+            r"\g<1>%.2f\g<2>" % refreshed,
+            rationale, count=1, flags=re.S)
+    return record
+
+
+def _mark_arbiter_gone(verdict, checked_at=None,
+                       snapshot_id=None):
+    """Named lawful exception for one gone signed final.
+
+    No replacement is assigned. The original exact identity and
+    built odds stay in the audit record, the row becomes the
+    existing no_markets no-bet shape, and every other final is
+    untouched.
+    """
+    identity = _arbiter_identity(verdict)
+    built_odds = _numeric_odds(verdict.get("odds"))
+    mark_gone(verdict)
+    gated = verdict.get("gated_original_pick")
+    if isinstance(gated, dict):
+        gated["specifier"] = identity["specifier"]
+        gated["bookAs"] = identity["bookAs"]
+    verdict["arbiter_final"] = False
+    verdict["slip_eligible"] = False
+    arbiter = verdict.get("arbiter")
+    if isinstance(arbiter, dict):
+        arbiter["slip_eligible"] = False
+    proof = verdict.get("no_markets_proof")
+    if isinstance(proof, dict) and checked_at:
+        proof["checked_at"] = checked_at
+    verdict["arbiter_exception"] = {
+        "code": "market_gone",
+        "reason_code": GONE_CODE,
+        "eventId": identity["eventId"],
+        "market": identity["market"],
+        "specifier": identity["specifier"],
+        "outcome": identity["outcome"],
+        "bookAs": identity["bookAs"],
+        "built_odds": built_odds,
+        "checked_at": checked_at or (
+            proof.get("checked_at")
+            if isinstance(proof, dict) else None),
+        "snapshot_id": snapshot_id,
+    }
+    return verdict
 
 
 def _queue_priority(v):
@@ -713,6 +892,56 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
     return "ok"
 
 
+def _apply_payload_mode(verdict, payload, retrieved_at, source,
+                        now_fn, snapshot_id=None,
+                        arbiter_final=False):
+    """Apply a payload, preserving a signed final exactly.
+
+    Ordinary refresh keeps its existing behaviour. Arbiter final
+    mode restores the signed identity and eligibility after the
+    exact price update, then stamps built odds, refreshed odds,
+    drift, retrieved time and snapshot. Odds drift alone never
+    drops or fences the final while the exact market is offered.
+    A separate edge suppression from an unpriceable Double
+    Chance triple stays named and is not hidden by this restore.
+    """
+    if not arbiter_final or not _is_arbiter_final(verdict):
+        return _apply_payload(
+            verdict, payload, retrieved_at, source, now_fn,
+            snapshot_id=snapshot_id)
+    identity = _arbiter_identity(verdict)
+    prior_record = verdict.get("arbiter_odds_refresh")
+    built_odds = (
+        prior_record.get("built_odds")
+        if isinstance(prior_record, dict)
+        and _numeric_odds(prior_record.get("built_odds"))
+        is not None else verdict.get("odds"))
+    prior_eligible = verdict.get("slip_eligible")
+    arbiter = verdict.get("arbiter")
+    prior_arbiter_eligible = (
+        arbiter.get("slip_eligible")
+        if isinstance(arbiter, dict) else None)
+    outcome = _apply_payload(
+        verdict, payload, retrieved_at, source, now_fn,
+        snapshot_id=snapshot_id)
+    if outcome != "ok":
+        return outcome
+    verdict["verdict"] = "SELECTION"
+    verdict["market"] = identity["market"]
+    verdict["specifier"] = identity["specifier"]
+    verdict["outcome"] = identity["outcome"]
+    if identity["bookAs"]:
+        verdict["bookAs"] = identity["bookAs"]
+    if not verdict.get("edge_suppressed"):
+        if prior_eligible is not None:
+            verdict["slip_eligible"] = prior_eligible
+        if isinstance(arbiter, dict) \
+                and prior_arbiter_eligible is not None:
+            arbiter["slip_eligible"] = prior_arbiter_eligible
+    _stamp_arbiter_refresh(verdict, built_odds, source)
+    return outcome
+
+
 def _rescue_gone(verdict, payload, retrieved_at=None, source=None,
                  snapshot_id=None, now_fn=_now_iso):
     """Assign a replacement market still offered in the fresh
@@ -815,7 +1044,7 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             include_candidates=False, max_candidates=0,
             candidate_pace=None, force_all=False, snapshot=None,
             skip_event_ids=None, snapshot_id=None, pending_only=False,
-            progress_fn=None):
+            progress_fn=None, arbiter_final=False):
     """Refresh odds in priority tiers; return counts.
 
     Tier 1: SELECTION with needs_odds_refresh (post-gate provisional
@@ -837,8 +1066,11 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
     # fixtures are also skipped by event id (snapshot coherence).
     snapshot_id = snapshot_id or _new_snapshot_id(now_fn)
     skip = set(skip_event_ids or ())
+    if arbiter_final:
+        include_candidates = False
     sels = [v for v in verdicts if isinstance(v, dict)
             and v.get("verdict") == "SELECTION"
+            and (not arbiter_final or _is_arbiter_final(v))
             and v.get("eventId") not in skip
             and v.get("odds_snapshot_id") != snapshot_id]
     skipped_fresh = 0
@@ -942,11 +1174,16 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                 stats["gone"] += 1
                 stats["empty_markets"] = \
                     stats.get("empty_markets", 0) + 1
-                if _rescue_gone(verdict, payload,
-                                retrieved_at=retrieved_at,
-                                source=source,
-                                snapshot_id=snapshot_id,
-                                now_fn=now_fn):
+                if arbiter_final and _is_arbiter_final(verdict):
+                    _mark_arbiter_gone(
+                        verdict,
+                        checked_at=retrieved_at or now_fn(),
+                        snapshot_id=snapshot_id)
+                elif _rescue_gone(verdict, payload,
+                                  retrieved_at=retrieved_at,
+                                  source=source,
+                                  snapshot_id=snapshot_id,
+                                  now_fn=now_fn):
                     stats["rescued"] += 1
                 else:
                     mark_gone(verdict)
@@ -977,17 +1214,24 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
             if snapshot is not None and verdict.get("eventId"):
                 snapshot[verdict["eventId"]] = (
                     payload, retrieved_at or now_fn())
-            outcome = _apply_payload(verdict, payload, retrieved_at,
-                                     source, now_fn,
-                                     snapshot_id=snapshot_id)
+            outcome = _apply_payload_mode(
+                verdict, payload, retrieved_at, source, now_fn,
+                snapshot_id=snapshot_id,
+                arbiter_final=arbiter_final)
             if outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
                     stats["gone"] += 1
-                    if _rescue_gone(verdict, payload,
-                                    retrieved_at=retrieved_at,
-                                    source=source,
-                                    snapshot_id=snapshot_id,
-                                    now_fn=now_fn):
+                    if arbiter_final \
+                            and _is_arbiter_final(verdict):
+                        _mark_arbiter_gone(
+                            verdict,
+                            checked_at=retrieved_at or now_fn(),
+                            snapshot_id=snapshot_id)
+                    elif _rescue_gone(verdict, payload,
+                                      retrieved_at=retrieved_at,
+                                      source=source,
+                                      snapshot_id=snapshot_id,
+                                      now_fn=now_fn):
                         stats["rescued"] += 1
                     else:
                         mark_gone(verdict)
@@ -1284,14 +1528,18 @@ def fetch_listing_batch(market_ids, *, urlopen_fn=None, run_fn=None,
 def batch_refresh(verdicts, *, date=None, include_candidates=False,
                   batch_fn=fetch_listing_batch, now_fn=_now_iso,
                   snapshot=None, snapshot_id=None, pending_only=False,
-                  log_fn=None):
+                  log_fn=None, arbiter_final=False):
     """Refresh the whole queue from listing pages; return stats.
 
     Unresolved verdicts keep needs_odds_refresh for the per-event
     fallback tier -- batch failure never ships stale odds."""
+    if arbiter_final:
+        include_candidates = False
     queue = [v for v in verdicts if isinstance(v, dict)
-             and _book_as(v) and (v.get("verdict") == "SELECTION"
-                                  or include_candidates)]
+             and _book_as(v)
+             and (not arbiter_final or _is_arbiter_final(v))
+             and (v.get("verdict") == "SELECTION"
+                  or include_candidates)]
     if pending_only:
         queue = [v for v in queue if v.get("needs_odds_refresh")
                  or not _stamp_fresh(v, now_fn)]
@@ -1313,11 +1561,21 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
             continue
         if snapshot is not None and verdict.get("eventId"):
             snapshot[verdict["eventId"]] = got
-        outcome = _apply_payload(verdict, got[0], got[1], source, now_fn,
-                                 snapshot_id=snapshot_id)
+        outcome = _apply_payload_mode(
+            verdict, got[0], got[1], source, now_fn,
+            snapshot_id=snapshot_id,
+            arbiter_final=arbiter_final)
         if outcome == "ok":
             stats["batch_ok"] += 1
             stats["batch_ok_ids"].append(verdict.get("eventId"))
+        elif arbiter_final and _is_arbiter_final(verdict):
+            # A listing page is a filtered view. Absence of the
+            # exact market there is uncertainty, not proof the
+            # signed market is gone. Leave the final pending for
+            # the per-event exact read in refresh. No rescue and
+            # no mark-gone decision is taken from the listing.
+            verdict["needs_odds_refresh"] = True
+            stats["batch_unresolved"] += 1
         elif verdict.get("verdict") == "SELECTION":
             stats["batch_gone"] += 1
             if _rescue_gone(verdict, got[0], retrieved_at=got[1],
@@ -1432,6 +1690,13 @@ def build_parser():
                              "it a refresh into a priced board is "
                              "refused (exit 4) so slips never price "
                              "off a stale snapshot")
+    parser.add_argument("--arbiter-final", action="store_true",
+                        help="refresh signed Arbiter finals exactly: "
+                             "no rescue, no regate, no candidate "
+                             "refresh and no downstream swap, "
+                             "watchlist or erase for odds drift; a "
+                             "gone exact market becomes the named "
+                             "market_gone exception for that leg only")
     parser.add_argument("--dry-run", action="store_true",
                         help="fetch and report counts, write nothing")
     return parser
@@ -1530,6 +1795,34 @@ def main(argv=None, fetch_fn=None):
     except (OSError, ValueError) as exc:
         print("refresh_selection_odds: %s" % exc, file=sys.stderr)
         return 2
+    if args.arbiter_final:
+        # Signed-final mode is a contract, not a hint. The
+        # envelope must prove Arbiter promotion and every
+        # selection must carry a signed final. Anything else
+        # fails closed before priced artefacts are touched, so
+        # ordinary rescue and regate behaviour can never leak
+        # onto a board that only claims to be promoted.
+        args.regate = False
+        args.candidates = False
+        if not isinstance(doc, dict) \
+                or doc.get("arbiter_promoted") is not True:
+            print("refresh_selection_odds: refusing Arbiter "
+                  "final refresh because the verdicts envelope "
+                  "does not carry arbiter_promoted true",
+                  file=sys.stderr)
+            return 4
+        non_final = [
+            str(v.get("eventId") or "unknown")
+            for v in verdicts if isinstance(v, dict)
+            and v.get("verdict") == "SELECTION"
+            and not _is_arbiter_final(v)]
+        if non_final:
+            print("refresh_selection_odds: refusing Arbiter "
+                  "final refresh because %d selection(s) carry "
+                  "no signed Arbiter final (%s)"
+                  % (len(non_final), ", ".join(non_final[:5])),
+                  file=sys.stderr)
+            return 4
     if not args.dry_run:
         booked = [n for n in os.listdir(run_dir)
                   if n == "codes.json"
@@ -1579,7 +1872,8 @@ def main(argv=None, fetch_fn=None):
             include_candidates=args.candidates,
             snapshot=snapshot_payloads, snapshot_id=snapshot_id,
             now_fn=now_fn, pending_only=args.pending_only,
-            log_fn=lambda line: print(line, flush=True))
+            log_fn=lambda line: print(line, flush=True),
+            arbiter_final=args.arbiter_final)
     if fetch_fn is None:
         # Cache reuse must stay inside the R32 snapshot window.
         fetch_fn = make_fetch_fn(
@@ -1596,7 +1890,8 @@ def main(argv=None, fetch_fn=None):
                     skip_event_ids=batch_stats.get("batch_ok_ids"),
                     snapshot_id=snapshot_id, now_fn=now_fn,
                     pending_only=args.pending_only,
-                    progress_fn=lambda line: print(line, flush=True))
+                    progress_fn=lambda line: print(line, flush=True),
+                    arbiter_final=args.arbiter_final)
     if args.regate and not args.dry_run:
         from board_gate import apply_board_gate
         # The regate can assign a market priced from a recorded
@@ -1634,7 +1929,8 @@ def main(argv=None, fetch_fn=None):
                              snapshot_id=snapshot_id, now_fn=now_fn,
                              pending_only=args.pending_only,
                              progress_fn=lambda line: print(
-                                 line, flush=True))
+                                 line, flush=True),
+                             arbiter_final=args.arbiter_final)
             for _k in ("ok", "gone", "rescued", "failed",
                        "rate_limited", "candidate_gone"):
                 stats[_k] = stats.get(_k, 0) + _extra.get(_k, 0)
@@ -1644,11 +1940,33 @@ def main(argv=None, fetch_fn=None):
                     not (_extra["ok"] or _extra["gone"]):
                 break
     if not args.dry_run:
-        _dc_priced, _dc_suppressed = _repair_dc_selections(verdicts)
+        if args.arbiter_final:
+            # The exact payload already priced each signed
+            # final, including the Double Chance triple in
+            # _apply_payload. A second sweep judged from a
+            # stored triple could suppress a final whose exact
+            # market is still offered, which is downstream
+            # meddling for odds drift. Count the priced state
+            # the exact refresh left, and change nothing.
+            _finals = [v for v in verdicts
+                       if isinstance(v, dict)
+                       and v.get("verdict") == "SELECTION"
+                       and _is_arbiter_final(v)]
+            _dc_suppressed = sum(
+                1 for v in _finals if v.get("edge_suppressed"))
+            _dc_priced = len(_finals) - _dc_suppressed
+            print("arbiter final pricing: priced=%d "
+                  "edge_suppressed=%d; no rescue, no regate, "
+                  "no second sweep"
+                  % (_dc_priced, _dc_suppressed), flush=True)
+        else:
+            _dc_priced, _dc_suppressed = \
+                _repair_dc_selections(verdicts)
+            print("dc repair sweep: priced=%d "
+                  "edge_suppressed=%d"
+                  % (_dc_priced, _dc_suppressed), flush=True)
         stats["dc_priced"] = _dc_priced
         stats["dc_edge_suppressed"] = _dc_suppressed
-        print("dc repair sweep: priced=%d edge_suppressed=%d"
-              % (_dc_priced, _dc_suppressed), flush=True)
     stats.update(batch_stats)
     stats["dead_converted"] = len(dead_converted)
     stats["snapshot_fixtures"] = len(snapshot_payloads)
@@ -1676,7 +1994,8 @@ def main(argv=None, fetch_fn=None):
             except (OSError, ValueError):
                 base_events = []
             snapshot_doc = build_fresh_snapshot(
-                base_events, snapshot_payloads, verdicts)
+                base_events, snapshot_payloads, verdicts,
+                snapshot_id=snapshot_id)
             atomic_write_json(snapshot_path, snapshot_doc, indent=None)
             print("fresh snapshot: %s (%d fixtures, %d refreshed)"
                   % (snapshot_path, len(snapshot_doc),
