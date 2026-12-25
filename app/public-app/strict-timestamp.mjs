@@ -2,9 +2,10 @@
 // 2026-02-30T10:00:00Z reads as 2 March and 24:00 as the next
 // day. Inside a signed bundle that extends expiry validity the
 // signature never granted. Strict parse instead: full ISO shape
-// with an explicit zone, every component range-checked, and the
-// instant shifted back by its offset must reproduce the written
-// components exactly. Anything else is NaN, and each caller
+// with an explicit zone, every component range-checked, the
+// offset bounded to real zones from minus 12:00 to plus 14:00,
+// and the instant shifted back by its offset must reproduce the
+// written components exactly. Anything else is NaN, and each caller
 // refuses by its existing named shape without echoing the value.
 const SHAPE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -26,8 +27,11 @@ export function parseStrictTimestampMs(value) {
     const sign = m[8][0] === '-' ? -1 : 1;
     const offHour = Number(m[8].slice(1, 3));
     const offMinute = Number(m[8].slice(4, 6));
-    if (offHour > 14 || offMinute > 59
-      || (offHour === 14 && offMinute !== 0)) return NaN;
+    // Real zones run minus 12:00 to plus 14:00, so the bound is
+    // not symmetric. Lane821 coordinator decision.
+    const maxOffHour = sign < 0 ? 12 : 14;
+    if (offHour > maxOffHour || offMinute > 59
+      || (offHour === maxOffHour && offMinute !== 0)) return NaN;
     offsetMs = sign * (offHour * 60 + offMinute) * 60000;
   }
   const written = new Date(0);
