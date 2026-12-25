@@ -107,3 +107,98 @@ class TestSlipLegSeam(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import panel as panel_mod
+import scoring as scoring_mod
+
+
+def pick(result="W", obj="claim", **over):
+    p = {"eventId": "sr:match:1", "market": "Over/Under",
+         "specifier": "2.5", "outcome": "Over", "odds": 1.8,
+         "raw_prob": 70.0, "confidence": 70.0,
+         "chosen_engine": "goat", "market_family": "totals",
+         "home": "A", "away": "B", "league": "L",
+         "grade": {"outcome": result, "profit_units": 0.8},
+         "clv": {}}
+    if obj == "claim":
+        p["claimed_probability"] = claim()
+    elif obj is not None:
+        p["claimed_probability"] = obj
+    p.update(over)
+    return p
+
+
+class TestPanelSeam(unittest.TestCase):
+    def test_p_only_signed_fraction_no_p_ship(self):
+        row = panel_mod.ledger_row_for_pick(pick())
+        self.assertEqual(row["p"], 0.6)
+        self.assertNotIn("p_ship", row)
+        self.assertEqual(row["claimed_probability_status"], "present")
+        self.assertTrue(row["claimed_denominator_included"])
+        missing = panel_mod.ledger_row_for_pick(pick(obj=None))
+        self.assertIsNone(missing["p"])
+        self.assertEqual(missing["claimed_probability_status"],
+                         "missing")
+        market = panel_mod.ledger_row_for_pick(
+            pick(obj=claim(source="bucket_fair_fallback_named")))
+        self.assertIsNone(market["p"])
+        self.assertEqual(market["claimed_probability_status"],
+                         "invalid")
+
+    def test_partial_headline_null_precount(self):
+        block = panel_mod.calibration_block_for_picks(
+            [pick(), pick(obj=None, eventId="sr:match:2")])
+        self.assertEqual(block["claimed"]["denominator"], 2)
+        self.assertEqual(block["claimed"]["present"], 1)
+        self.assertEqual(block["claimed"]["missing"], 1)
+        self.assertEqual(block["claimed"]["brier_status"], "partial")
+        self.assertIsNone(block["brier_oracle"])
+        self.assertIsNone(block["logloss_oracle"])
+        self.assertIsNotNone(block["brier_present_subset_mean"])
+
+    def test_empty_denominator_null_not_zero(self):
+        block = panel_mod.calibration_block_for_picks(
+            [pick(result="P")])
+        self.assertEqual(block["claimed"]["denominator"], 0)
+        self.assertIsNone(block["brier_oracle"])
+        self.assertEqual(block["claimed"]["brier_status"],
+                         "not_applicable")
+
+    def test_complete_uses_signed(self):
+        block = panel_mod.calibration_block_for_picks([pick()])
+        self.assertEqual(block["claimed"]["brier_status"], "complete")
+        self.assertAlmostEqual(block["brier_oracle"], 0.16)
+
+
+class TestScoringLedgerSeam(unittest.TestCase):
+    def test_ledger_p_ship_signed_or_null_with_provenance(self):
+        rows = scoring_mod.to_ledger_rows(
+            "2026-12-26",
+            [pick(), pick(obj=None, eventId="sr:match:2")], {})
+        self.assertEqual(rows[0]["p_ship"], 0.6)
+        self.assertIsNone(rows[1]["p_ship"])
+        for row in rows:
+            self.assertEqual(row["claimed_row_version"], 1)
+            self.assertEqual(row["claimed_denominator"], 2)
+            self.assertEqual(row["q_definition"],
+                             "raw_implied_not_devigged")
+        self.assertEqual(rows[0]["claimed_probability_scale"],
+                         "fraction_0_to_1")
+        self.assertEqual(rows[0]["claimed_probability_basis"],
+                         "unconditional_win_probability")
+        self.assertEqual(rows[1]["claimed_probability_status"],
+                         "missing")
+        self.assertIsNotNone(rows[1]["claimed_probability_reason"])
+
+    def test_legacy_rows_excluded_no_pooling(self):
+        legacy = [{"date": "2026-12-01", "eventId": "x",
+                   "marketType": "t", "result": "W", "p_ship": 0.666}]
+        rows = scoring_mod.to_ledger_rows("2026-12-26", [pick()], {})
+        summary = scoring_mod.claimed_ledger_summary(legacy + rows)
+        self.assertEqual(summary["legacy_excluded"], 1)
+        self.assertEqual(summary["denominator"], 1)
+        self.assertEqual(summary["present"], 1)
+        self.assertEqual(summary["legacy_claimed_scale"], None)
+        self.assertEqual(summary["legacy_claimed_scale_reason"],
+                         "legacy_tracker_no_scale_or_source_field")
