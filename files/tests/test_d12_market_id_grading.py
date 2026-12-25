@@ -152,8 +152,12 @@ class TestMarketGradeKey(unittest.TestCase):
             grading.market_grade_key(_pick(
                 "cards_shots_fouls_offsides",
                 "Total Offsides", "Over 2.5")), "count:offsides")
-        self.assertIsNone(grading.market_grade_key(_pick(
-            "cards_shots_fouls_offsides", "Total Throw-ins", "Over 9.5")))
+        # Lane 104: a known count family whose stat is absent from
+        # the result feed carries an unavailable key and refuses by
+        # name, instead of stopping scoring for the whole board.
+        self.assertEqual(grading.market_grade_key(_pick(
+            "cards_shots_fouls_offsides", "Total Throw-ins", "Over 9.5")),
+            "count:unavailable")
 
     def test_excluded_key_carries_the_scope(self):
         self.assertEqual(
@@ -242,11 +246,16 @@ class TestLoudFailure(unittest.TestCase):
             grading.grade_goat_pick(
                 _pick("brand_new_family", "Something", "Home"), _res())
 
-    def test_unrecognised_count_stat_raises(self):
-        with self.assertRaises(grading.NoGradingRuleError):
-            grading.grade_goat_pick(
-                _pick("cards_shots_fouls_offsides", "Total Throw-ins",
-                      "Over 9.5", specifier="total=9.5"), _res())
+    def test_unavailable_count_stat_refuses_by_name(self):
+        # Lane 104: throw-ins are a known offered count shape, but
+        # the result feed carries no throw-in count. The pick is
+        # not_gradeable with the reason; it does not raise and stop
+        # scoring, learning, settlement and health for the board.
+        got = grading.grade_goat_pick(
+            _pick("cards_shots_fouls_offsides", "Total Throw-ins",
+                  "Over 9.5", specifier="total=9.5"), _res())
+        self.assertEqual(got["outcome"], "not_gradeable")
+        self.assertIn("does not carry", got["reason"])
 
     def test_unrecognised_excluded_scope_raises(self):
         with self.assertRaises(grading.NoGradingRuleError):
