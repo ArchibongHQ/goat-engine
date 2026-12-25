@@ -1,7 +1,9 @@
-"""Whole report reader wording: one scan, one cleaner.
+"""Whole reader wording: one scan, one cleaner, every surface.
 
-The report document is one reader surface. Every visible text
-node and every reader-facing attribute must carry full words.
+The report document is one reader surface, and Telegram and
+WhatsApp channel text are reader surfaces too. Every visible
+text node, every reader-facing attribute and every channel
+message must carry full words.
 The banned shorthand tokens are the verifier list, plus the
 short forms the report itself used for expected goals, value
 margin, language model, return on stakes, not publicly
@@ -104,17 +106,20 @@ _EXACT_RE = re.compile(
     r"https?://[^\s<>\"']+"
     r"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|\bEV\+ Six\b"
-    r"|\b[\w./-]+\.(?:json|html|py|md|txt|csv|js|css)\b"
+    r"|(?<![\w/-])(?:files|engine|oracle_imported|daily-runs|"
+    r"workspace|app|src|tests)/[\w./-]*"
+    r"|\b[\w./-]+\.(?:jsonl|json|html|py|md|txt|csv|js|css|"
+    r"yaml|yml|toml|log|pdf|png|jpe?g|gif|svg|webp|zip|gz|xml|"
+    r"ini|cfg|conf|sh|sql|db|sqlite|parquet|lock)\b"
     r"|(?:~/|/(?:home|tmp|workspace|var|etc)/)[\w./-]*"
     r"|@[\w]+"
     r"|\b(?=[A-Z0-9_]*\d)(?=[A-Z0-9_]*[A-Z])[A-Z0-9_]{4,}\b")
 
-_READER_ATTRS = ("title", "aria-label", "aria-description",
-                 "aria-valuetext", "alt", "placeholder", "label")
-_ATTR_RE = re.compile(
-    r"(?<![-\w])(%s)(\s*=\s*)"
-    r"(?:'([^']*)'|\"([^\"]*)\"|([^\s>]+))"
-    % "|".join(_READER_ATTRS), re.IGNORECASE)
+_READER_ATTRS = frozenset((
+    "title", "aria-label", "aria-description",
+    "aria-valuetext", "alt", "placeholder", "label"))
+_TAG_NAME_RE = re.compile(r"<\s*/?\s*([A-Za-z][\w:.-]*)?")
+_ATTR_NAME_RE = re.compile(r"[^\s=/>'\"]+")
 
 
 def _token_pattern(token):
@@ -136,37 +141,99 @@ _REPLACEMENT_PATTERNS = tuple(
     for short, full in _TOKEN_REPLACEMENTS)
 
 
-def _protect_exact(text):
-    """Replace exact values with placeholders, return both."""
+def _exact_values(exact_values):
+    """Producer-named exact values, longest first, no blanks.
+
+    A booking code shape alone cannot tell a code from a
+    shorthand word, because the booker allows lower case
+    letters, digits, underscores and hyphens. The producer
+    that knows the codes names them here, and only those
+    literal values are protected beyond the generic shapes.
+    """
+    values = {str(value) for value in exact_values or ()
+              if value and str(value).strip()}
+    return sorted(values, key=len, reverse=True)
+
+
+def _protect_exact(text, exact_values=()):
+    """Replace exact values with placeholders, return both.
+
+    The placeholder sentinel is chosen absent from the text, so
+    recorded text that happens to look like a placeholder can
+    never be replaced by a protected exact value on restore.
+    Generic exact shapes protect first, so a named code
+    inside its load link stays inside the protected link.
+    Producer-named values then protect in the remaining text.
+    """
+    sentinel = "\ue000"
+    while sentinel in text:
+        sentinel += "\ue000"
     kept = []
 
     def _keep(match):
         kept.append(match.group(0))
-        return "\x00%d\x00" % (len(kept) - 1)
+        return "%s%d\ue001" % (sentinel, len(kept) - 1)
 
-    return _EXACT_RE.sub(_keep, text), kept
+    out = _EXACT_RE.sub(_keep, text)
+    for value in _exact_values(exact_values):
+        # Whole value only: a named code inside a longer word
+        # is part of that word, never a code occurrence, so
+        # protection must not mask shorthand around it.
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_-])" + re.escape(value) +
+            r"(?![A-Za-z0-9_-])")
+        if pattern.search(out):
+            kept.append(value)
+            out = pattern.sub(
+                "%s%d\ue001" % (sentinel, len(kept) - 1), out)
+    return out, kept, sentinel
 
 
-def _restore_exact(text, kept):
+def _restore_exact(text, kept, sentinel):
     for index, value in enumerate(kept):
-        text = text.replace("\x00%d\x00" % index, value)
+        text = text.replace("%s%d\ue001" % (sentinel, index),
+                            value)
     return text
 
 
-def _mask_exact(text):
-    return _EXACT_RE.sub(" ", text)
+def _mask_exact(text, exact_values=()):
+    out = _EXACT_RE.sub(" ", text)
+    for value in _exact_values(exact_values):
+        out = re.sub(
+            r"(?<![A-Za-z0-9_-])" + re.escape(value) +
+            r"(?![A-Za-z0-9_-])", " ", out)
+    return out
 
 
-def clean_reader_text(text):
-    """One reader string with every banned form in full words.
+def _decode_entities(text):
+    """Decode entities to a fixed point, bounded.
 
-    Entities are decoded first, so a numeric dash entity or an
-    entity-encoded token is cleaned like the plain form. The
-    result is escaped for HTML text, so decoded angle brackets
-    can never become markup.
+    Recorded text can arrive multiply encoded. Decoding once
+    left cleaning unstable: a second producer call changed
+    the bytes again and split fingerprint binding. Decoding
+    until stable, at most five passes, makes cleaning twice
+    give the same text as cleaning once.
     """
-    out = _html.unescape(str(text or ""))
-    out, kept = _protect_exact(out)
+    out = str(text or "")
+    for _ in range(5):
+        decoded = _html.unescape(out)
+        if decoded == out:
+            break
+        out = decoded
+    return out
+
+
+def _clean_plain(text, exact_values=()):
+    """One plain reader string in full words, unescaped.
+
+    Entities are decoded to a fixed point first, so a numeric
+    dash entity or a multiply encoded token is cleaned like
+    the plain form and cleaning stays stable. Null bytes are
+    never reader wording and come out, so corrupt recorded
+    text cannot carry one into a channel message.
+    """
+    out = _decode_entities(text).replace("\x00", "")
+    out, kept, sentinel = _protect_exact(out, exact_values)
     for dash in BANNED_DASHES:
         out = out.replace(dash, "-")
     # Internal finding codes name no reader meaning and come
@@ -188,8 +255,27 @@ def clean_reader_text(text):
     # no_odds is internal naming, not reader wording. Exact
     # values were protected above and are restored below.
     out = re.sub(r"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])", " ", out)
-    out = _restore_exact(out, kept)
-    return _html.escape(out, quote=False)
+    return _restore_exact(out, kept, sentinel)
+
+
+def clean_reader_text(text, exact_values=()):
+    """One HTML reader string with every banned form in full
+    words, escaped so decoded angle brackets can never become
+    markup."""
+    return _html.escape(_clean_plain(text, exact_values),
+                        quote=False)
+
+
+def clean_channel_text(text, exact_values=()):
+    """One plain channel message in full words.
+
+    Telegram and WhatsApp text is plain, never HTML, so the
+    result keeps plain ampersands and angle brackets instead
+    of escaped entities. Exact codes named by the producer
+    and load links keep their exact bytes, as in the report
+    document.
+    """
+    return _clean_plain(text, exact_values)
 
 
 def _parts(document):
@@ -263,20 +349,117 @@ def _parts(document):
         index = cursor + 1
 
 
+def _tag_attrs(tag):
+    """Real attributes of one tag, parsed in order.
+
+    Returns (tag name, attributes) where each attribute is a
+    dict with its lower case name, its raw value or None, the
+    value span inside the tag, and its quote character or
+    None for an unquoted value. Parsing is sequential and
+    quote aware, so a reader attribute name inside another
+    attribute value, such as a load link query naming a
+    title, is data and never matches as an attribute. That
+    distinction protects exact links byte for byte.
+    """
+    match = _TAG_NAME_RE.match(tag)
+    name = (match.group(1) or "").lower() if match else ""
+    cursor = match.end() if match else 1
+    attrs = []
+    length = len(tag)
+    while cursor < length:
+        while cursor < length and tag[cursor] in " \t\r\n/":
+            cursor += 1
+        if cursor >= length or tag[cursor] == ">":
+            break
+        name_match = _ATTR_NAME_RE.match(tag, cursor)
+        if not name_match:
+            cursor += 1
+            continue
+        attr_name = name_match.group(0).lower()
+        cursor = name_match.end()
+        while cursor < length and tag[cursor] in " \t\r\n":
+            cursor += 1
+        value = None
+        span = None
+        quote = None
+        if cursor < length and tag[cursor] == "=":
+            cursor += 1
+            while cursor < length and tag[cursor] in " \t\r\n":
+                cursor += 1
+            if cursor < length and tag[cursor] in "\"'":
+                quote = tag[cursor]
+                end = tag.find(quote, cursor + 1)
+                if end < 0:
+                    end = length
+                value = tag[cursor + 1:end]
+                span = (cursor + 1, end)
+                cursor = min(end + 1, length)
+            else:
+                start = cursor
+                while cursor < length and tag[cursor] not in " \t\r\n>":
+                    cursor += 1
+                value = tag[start:cursor]
+                span = (start, cursor)
+        attrs.append({"name": attr_name, "value": value,
+                      "span": span, "quote": quote})
+    return name, attrs
+
+
+_READER_INPUT_TYPES = frozenset((
+    "", "text", "search", "tel", "url", "email",
+    "submit", "button", "reset"))
+_DESCRIPTION_META = frozenset((
+    "description", "og:description", "twitter:description"))
+
+
+def _reader_attrs(tag):
+    """Reader-facing attributes of one tag, in order.
+
+    The named reader attributes count on any tag. A reader
+    visible input value counts too: text-like inputs show
+    their value and submit, button and reset inputs show
+    theirs as the button label. Hidden, password, checkbox,
+    radio, file and other data values keep their exact
+    bytes. An option value is data beside its reader label
+    and never counts. Page description metadata content is
+    reader facing in search and share previews and counts.
+    """
+    tag_name, attrs = _tag_attrs(tag)
+    input_type = ""
+    meta_name = ""
+    for attr in attrs:
+        if attr["value"] is None:
+            continue
+        if tag_name == "input" and attr["name"] == "type" \
+                and not input_type:
+            input_type = _decode_entities(
+                attr["value"]).strip().lower()
+        if tag_name == "meta" and attr["name"] in (
+                "name", "property") and not meta_name:
+            meta_name = _decode_entities(
+                attr["value"]).strip().lower()
+    out = []
+    for attr in attrs:
+        if attr["value"] is None:
+            continue
+        if attr["name"] in _READER_ATTRS or (
+                tag_name == "input" and attr["name"] == "value"
+                and input_type in _READER_INPUT_TYPES) or (
+                tag_name == "meta" and attr["name"] == "content"
+                and meta_name in _DESCRIPTION_META):
+            out.append(attr)
+    return out
+
+
 def _reader_parts(document):
     """Yield (surface, text) for every reader string in order."""
     for kind, part in _parts(document):
         if kind == "text":
-            yield ("text", _html.unescape(part))
+            yield ("text", _decode_entities(part))
         elif kind == "tag":
-            for match in _ATTR_RE.finditer(part):
-                value = match.group(3)
-                if value is None:
-                    value = match.group(4)
-                if value is None:
-                    value = match.group(5)
-                yield (match.group(1).lower(),
-                       _html.unescape(value or ""))
+            for attr in _reader_attrs(part):
+                yield (attr["name"],
+                       _decode_entities(attr["value"] or ""))
 
 
 def visible_text(document):
@@ -285,19 +468,12 @@ def visible_text(document):
                     in _reader_parts(document) if text.strip())
 
 
-def scan_reader_html(document, surface="report"):
-    """Named findings for one whole reader document.
-
-    Returns one finding per banned token with its total count
-    and the reader surfaces it appeared on. Exact values are
-    masked, so a booking code or file name never counts as
-    shorthand. An empty list is the proof the document carries
-    full words throughout.
-    """
+def _scan_parts(parts, surface, exact_values=()):
+    """Named findings over (reader surface, text) parts."""
     counts = {}
     surfaces = {}
-    for part_surface, text in _reader_parts(document):
-        text = _mask_exact(text)
+    for part_surface, text in parts:
+        text = _mask_exact(text, exact_values)
         for dash in BANNED_DASHES:
             found = text.count(dash)
             if found:
@@ -324,7 +500,35 @@ def scan_reader_html(document, surface="report"):
     } for token in sorted(counts)]
 
 
-def clean_reader_html(document):
+def scan_reader_html(document, surface="report",
+                     exact_values=()):
+    """Named findings for one whole reader document.
+
+    Returns one finding per banned token with its total count
+    and the reader surfaces it appeared on. Exact values are
+    masked, so a booking code or file name never counts as
+    shorthand. An empty list is the proof the document carries
+    full words throughout.
+    """
+    return _scan_parts(_reader_parts(document), surface,
+                       exact_values)
+
+
+def scan_channel_text(text, surface="channel",
+                      exact_values=()):
+    """Named findings for one plain channel message.
+
+    Entities are decoded before scanning, matching the
+    cleaner, so an entity-encoded token counts exactly as
+    the plain form does. Exact codes and load links are
+    masked and never count as shorthand.
+    """
+    plain = _decode_entities(text)
+    return _scan_parts([("text", plain)], surface,
+                       exact_values)
+
+
+def clean_reader_html(document, exact_values=()):
     """One document with reader text in full words throughout.
 
     Only visible text nodes and reader-facing attributes are
@@ -335,42 +539,78 @@ def clean_reader_html(document):
     out = []
     for kind, part in _parts(document):
         if kind == "text":
-            out.append(clean_reader_text(part))
+            out.append(clean_reader_text(part, exact_values))
         elif kind == "tag":
-            def _clean_attr(match):
-                value = match.group(3)
-                quote = "'"
-                if value is None:
-                    value = match.group(4)
-                    quote = '"'
-                if value is None:
-                    value = match.group(5)
-                    quote = "'"
-                cleaned = clean_reader_text(value or "")
-                cleaned = cleaned.replace(quote, "&#39;"
-                                          if quote == "'"
-                                          else "&quot;")
-                return "%s%s%s%s%s" % (
-                    match.group(1), match.group(2), quote,
-                    cleaned, quote)
-
-            out.append(_ATTR_RE.sub(_clean_attr, part))
+            # Replace reader attribute values by their parsed
+            # spans, last first, so every other byte of the
+            # tag, including exact link and data values that
+            # merely contain a reader attribute name, keeps
+            # its exact bytes.
+            tag = part
+            for attr in reversed(_reader_attrs(part)):
+                cleaned = clean_reader_text(attr["value"] or "",
+                                            exact_values)
+                start, end = attr["span"]
+                if attr["quote"]:
+                    cleaned = cleaned.replace(
+                        attr["quote"],
+                        "&#39;" if attr["quote"] == "'"
+                        else "&quot;")
+                    tag = tag[:start] + cleaned + tag[end:]
+                else:
+                    cleaned = cleaned.replace("'", "&#39;")
+                    tag = (tag[:start] + "'" + cleaned + "'"
+                           + tag[end:])
+            out.append(tag)
         else:
             out.append(part)
     return "".join(out)
 
 
-def clean_and_scan(document, surface="report"):
+class ReaderWordingError(ValueError):
+    """Banned shorthand remained after cleaning.
+
+    A ValueError subclass, so older callers catching
+    ValueError keep working, while channel fallbacks can
+    catch this named failure alone.
+    """
+
+
+def clean_and_scan(document, surface="report",
+                   exact_values=()):
     """Clean one document and refuse if anything banned remains.
 
-    Returns the cleaned document. Raises ValueError naming the
-    remaining findings, so a report that still carries banned
+    Returns the cleaned document. Raises ReaderWordingError naming
+    the remaining findings, so a report that still carries banned
     shorthand fails closed instead of shipping.
     """
-    cleaned = clean_reader_html(document)
-    findings = scan_reader_html(cleaned, surface)
+    cleaned = clean_reader_html(document, exact_values)
+    findings = scan_reader_html(cleaned, surface,
+                                exact_values)
     if findings:
-        raise ValueError(
+        raise ReaderWordingError(
+            "%s still carries banned shorthand after cleaning: %s"
+            % (surface, "; ".join(f["detail"] for f in findings)))
+    return cleaned
+
+
+def clean_and_scan_channel(text, surface="channel",
+                           exact_values=()):
+    """Clean one channel message and refuse if anything banned
+    remains.
+
+    Returns the cleaned plain text. Raises ReaderWordingError naming
+    the remaining findings, so a Telegram or WhatsApp message
+    that still carries banned shorthand fails closed at its
+    producer instead of sending. Exact codes and load links
+    keep their exact bytes, and cleaning twice gives the
+    same message as cleaning once.
+    """
+    cleaned = clean_channel_text(text, exact_values)
+    findings = scan_channel_text(cleaned, surface,
+                                 exact_values)
+    if findings:
+        raise ReaderWordingError(
             "%s still carries banned shorthand after cleaning: %s"
             % (surface, "; ".join(f["detail"] for f in findings)))
     return cleaned

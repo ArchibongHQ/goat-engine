@@ -37,6 +37,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import reader_wording
 
 
 def _priced_lines(run_dir):
@@ -108,9 +109,23 @@ def _all_fixtures(run_dir, date):
                 os.unlink(stale)
             except OSError:
                 pass
+        # Lane 119: this notice reaches Telegram and WhatsApp
+        # channel text, so the recorded reason cleans and
+        # scans whole here. A wording failure falls back to
+        # a generic notice, never suppressing the withholding.
+        notice_text = ("All fixtures file withheld for %s: %s"
+                       % (date, reason))
+        try:
+            notice_text = reader_wording.clean_and_scan_channel(
+                notice_text, "channel")
+        except reader_wording.ReaderWordingError:
+            notice_text = reader_wording.clean_and_scan_channel(
+                "All fixtures file withheld for %s. The "
+                "recorded reason could not be printed in full "
+                "words, so it is not repeated here." % date,
+                "channel")
         with open(withheld_path, "w", encoding="utf-8") as f:
-            f.write("All-fixtures file WITHHELD for %s: %s\n"
-                    % (date, reason))
+            f.write(notice_text + "\n")
         return {"status": "withheld", "evidence": reason}
 
     build = subprocess.run(

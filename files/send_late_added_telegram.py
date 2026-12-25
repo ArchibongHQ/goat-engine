@@ -30,6 +30,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import send_telegram as st
 import delivery_ledger as dl
+import reader_wording
 
 
 def main():
@@ -66,6 +67,18 @@ def main():
         return 2
     if not text.strip():
         print("nothing to send: %s is empty" % args.file, file=sys.stderr)
+        return 2
+
+    # Lane 119: this wrapper sends a hand written file with
+    # no producer boundary, so the exact text cleans and
+    # scans whole here, before splitting and proof. The
+    # ledger proof then binds the cleaned text that sends.
+    try:
+        text = reader_wording.clean_and_scan_channel(
+            text, "telegram")
+    except reader_wording.ReaderWordingError as exc:
+        print("text fails the channel wording proof: %s" % exc,
+              file=sys.stderr)
         return 2
 
     try:

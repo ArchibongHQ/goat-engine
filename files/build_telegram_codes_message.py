@@ -53,6 +53,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import board_presentation
 import booking_links
+import reader_wording
 import tomorrow_close
 
 MAX_TEXT_UTF16 = 4096
@@ -756,6 +757,18 @@ def build(run_dir, date, old_code_specs=None, now=None):
     lines.append("- Full board with every fixture and reason: "
                  "attached report.")
     text = "\n".join(lines) + "\n"
+    # Whole channel wording proof (lane 119): recorded reason
+    # text is rewritten into full words before the length
+    # check, because full words are longer and the one
+    # message limit must judge the exact text that sends.
+    # The producer names its exact codes, because a code shape
+    # alone cannot tell a lower case code from a shorthand
+    # word, and load links keep their exact bytes.
+    exact_codes = [part for code in codes.values()
+                   if isinstance(code, str) and code
+                   for part in booking_links.split_codes(code)]
+    text = reader_wording.clean_and_scan_channel(
+        text, "telegram", exact_values=exact_codes)
     if utf16_len(text) > MAX_TEXT_UTF16:
         # One Telegram message is the contract. Compact the code
         # label (code and load link stay beside each other) and
@@ -767,7 +780,7 @@ def build(run_dir, date, old_code_specs=None, now=None):
         # over the one-message limit. Match both separators;
         # the compacted output carries neither label.
         text = _re.sub(
-            r"SportyBet code: ([A-Z0-9]+) [-\u2014] Load: ",
+            r"SportyBet code: ([A-Za-z0-9_-]+) [-\u2014] Load: ",
             r"\1 ", text)
         text = text.replace(
             "Booked slips", "Booked slips", 1)
@@ -803,7 +816,11 @@ def build(run_dir, date, old_code_specs=None, now=None):
     if missing:
         raise SystemExit("codes lost while building the message: %s"
                          % ", ".join(missing))
-    return board_presentation.clean_dashes(text)
+    # Final byte proof on the exact message that sends, after
+    # any compaction. Cleaning is stable, so this only refuses
+    # if compaction ever reintroduced a banned form.
+    return reader_wording.clean_and_scan_channel(
+        text, "telegram", exact_values=exact_codes)
 
 
 def main(argv):

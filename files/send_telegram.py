@@ -53,6 +53,7 @@ import goat_env
 # ORACLE import item 1: the delivery ledger (dedupe + 2xx != delivery).
 # Lives beside this file in the goal files dir; stdlib only.
 import delivery_ledger as dl
+import reader_wording
 def _load_withheld_page():
     """Load the withheld_page.py beside this file, by path.
 
@@ -645,6 +646,25 @@ def with_cosmetic_disclosure(text, disclosure):
     return disclosure + ("\n\n" + text if text else "")
 
 
+def clean_caption(caption):
+    """Channel wording proof for a caller supplied caption.
+
+    A caption has no producer in this repository, so the
+    sender is its boundary: the finished caption, disclosure
+    included, cleans and scans whole before caption fitting
+    and content proof. Codes named in load links inside the
+    caption are exact values and keep their exact bytes.
+    Producer built message text is not cleaned here, so sent
+    bytes stay equal to producer file bytes.
+    """
+    if not caption:
+        return caption
+    exact = re.findall(
+        r"shareCode=([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])", caption)
+    return reader_wording.clean_and_scan_channel(
+        caption, "telegram", exact_values=exact)
+
+
 SENT_MANIFEST = "telegram_sent_manifest.json"
 SENT_SNAPSHOT = "telegram_codes_sent.txt"
 
@@ -915,7 +935,11 @@ def cmd_send_document(args):
         args.caption or "",
         getattr(args, "cosmetic_disclosure", None))
     try:
+        caption = clean_caption(caption)
         caption = dl.fit_caption(caption) if caption else ""
+    except reader_wording.ReaderWordingError as exc:
+        raise TelegramError(
+            "caption fails the channel wording proof: %s" % exc)
     except dl.FittingError as exc:
         raise TelegramError(
             "caption cannot be fitted without dropping a code: %s" % exc)

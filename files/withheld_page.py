@@ -299,15 +299,46 @@ def delivery_decision(items, checklist=None, run_dir=None):
             "cosmetic": cosmetic}
 
 
+def _reader_wording():
+    """The sibling reader wording module, loaded by path.
+
+    A plain import can return a stale copy another module
+    loaded from a different tree. The sibling file is the
+    version synced with this one.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import reader_wording
+    return reader_wording
+
+
 def cosmetic_disclosure(items):
-    """One board-visible line naming cosmetic failures, or None."""
+    """One board-visible line naming cosmetic failures, or None.
+
+    The line rides on Telegram text and captions at send
+    time and inside WhatsApp and main chat text, so it
+    cleans whole here at its producer (lane 119): a check
+    code carrying a banned token prints in full words. A
+    wording failure never suppresses the board and never
+    ships the shorthand either; it falls back to a generic
+    line naming only the count.
+    """
     cosmetic = delivery_decision(items)["cosmetic"]
     if not cosmetic:
         return None
-    return ("Cosmetic checklist failures disclosed (non-blocking, "
+    line = ("Cosmetic checklist failures disclosed (non-blocking, "
             "board not withheld for these): "
             + "; ".join(f"{it.get('id')} {it.get('status')}"
                         for it in cosmetic))
+    try:
+        return _reader_wording().clean_and_scan_channel(
+            line, "cosmetic disclosure")
+    except Exception:
+        return ("Cosmetic checklist failures disclosed "
+                "(non-blocking, board not withheld for these): "
+                "%d cosmetic check(s) failed or pending; detail "
+                "in the report checks section." % len(cosmetic))
 
 
 def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
@@ -449,13 +480,8 @@ sent regardless of the fix outcome, never silently missing.</p>
     # failure here falls back to a minimal safe page that
     # names the withholding without copying recorded evidence.
     try:
-        import os as _os
-        import sys as _sys
-        _here = _os.path.dirname(_os.path.abspath(__file__))
-        if _here not in _sys.path:
-            _sys.path.insert(0, _here)
-        import reader_wording
-        page = reader_wording.clean_and_scan(page, "withheld page")
+        page = _reader_wording().clean_and_scan(
+            page, "withheld page")
     except Exception:
         page = (
             "<!DOCTYPE html>\n<html lang=\"en\"><head>"

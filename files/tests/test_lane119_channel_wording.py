@@ -1,0 +1,351 @@
+"""Lane 119: second review of lane 114 plus channel wording.
+
+The second review probes the fixed lane 114 head for exact
+value damage, entity handling, withheld fallback, final byte
+proof and pinning test honesty. Channel text for Telegram and
+WhatsApp then gets the same full-word cleaner and scan as the
+report document, with exact codes and load links preserved.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import reader_wording
+
+
+class SecondReviewBlockerTests(unittest.TestCase):
+    def test_reader_attr_name_inside_quoted_value_is_not_an_attr(self):
+        # A reader attribute name inside another attribute value
+        # is data, not markup. Cleaning it corrupted the exact
+        # load link byte for byte.
+        doc = ("<a href=\"https://x.test/load?title=WAT&code=AB12\" "
+               "title='Kickoff WAT'>07:00 WAT</a>"
+               "<p data-note=\"title=WAT pts\">plain</p>")
+        cleaned = reader_wording.clean_and_scan(doc, "report")
+        self.assertIn(
+            "href=\"https://x.test/load?title=WAT&code=AB12\"",
+            cleaned)
+        self.assertIn("data-note=\"title=WAT pts\"", cleaned)
+        self.assertIn("title='Kickoff Nigerian time'", cleaned)
+        self.assertIn("07:00 Nigerian time", cleaned)
+
+    def test_input_value_is_reader_text_hidden_value_is_not(self):
+        doc = ("<input value='07:00 WAT pts'>"
+               "<input type='hidden' value='WAT_pts'>"
+               "<input type='password' value='WAT'>"
+               "<option value='WAT' label='pts'>x</option>")
+        cleaned = reader_wording.clean_and_scan(doc, "report")
+        self.assertIn("value='07:00 Nigerian time points'", cleaned)
+        self.assertIn("value='WAT_pts'", cleaned)
+        self.assertIn("value='WAT'", cleaned)
+        self.assertIn("label='points'", cleaned)
+
+    def test_placeholder_shaped_recorded_text_survives(self):
+        doc = "<p>marker \x000\x00 and code AB12CD at 07:00 WAT</p>"
+        cleaned = reader_wording.clean_and_scan(doc, "report")
+        self.assertEqual(cleaned.count("AB12CD"), 1, cleaned)
+        self.assertIn("marker 0 and code", cleaned)
+        self.assertIn("07:00 Nigerian time", cleaned)
+
+    def test_more_exact_file_names_and_paths_survive(self):
+        doc = ("<p>closing_sweep_ticks.jsonl data.yaml report.pdf "
+               "files/oracle_imported/tools at 07:00 WAT</p>")
+        cleaned = reader_wording.clean_and_scan(doc, "report")
+        for exact in ("closing_sweep_ticks.jsonl", "data.yaml",
+                      "report.pdf", "files/oracle_imported/tools"):
+            self.assertIn(exact, cleaned)
+        self.assertIn("Nigerian time", cleaned)
+
+
+class ChannelWordingTests(unittest.TestCase):
+    def test_channel_clean_plain_full_words_exact_values(self):
+        text = ("Board 07:00 WAT, edge +3 pts, lb_ev 0.05, xG 10, "
+                "category lottery_ticket, EV+ Six code AB12CD load "
+                "https://x.test/load?code=AB12CD&src=pts file "
+                "run_checklist.py Fish &amp; Chips <tag> "
+                "one &#8212; two")
+        cleaned = reader_wording.clean_and_scan_channel(
+            text, "telegram")
+        for exact in ("EV+ Six", "AB12CD",
+                      "https://x.test/load?code=AB12CD&src=pts",
+                      "run_checklist.py"):
+            self.assertIn(exact, cleaned)
+        self.assertIn("07:00 Nigerian time", cleaned)
+        self.assertIn("+3 points", cleaned)
+        self.assertIn("cautious value margin", cleaned)
+        self.assertIn("expected goals 10", cleaned)
+        self.assertIn("lottery ticket", cleaned)
+        # Plain channel text is not HTML: ampersand and angle
+        # brackets stay plain, never escaped entities.
+        self.assertIn("Fish & Chips <tag>", cleaned)
+        self.assertIn("one - two", cleaned)
+        self.assertEqual(
+            reader_wording.scan_channel_text(cleaned, "telegram"),
+            [])
+        self.assertEqual(
+            reader_wording.clean_channel_text(cleaned), cleaned)
+
+    def test_channel_scan_names_tokens_and_dashes(self):
+        findings = reader_wording.scan_channel_text(
+            "07:00 WAT +3 pts word\u2014word code AB12CD",
+            "whatsapp")
+        tokens = {f["token"] for f in findings}
+        self.assertEqual(tokens, {"WAT", "pts", "banned dash"})
+        self.assertTrue(all(f["surface"] == "whatsapp"
+                            for f in findings))
+
+    def test_telegram_builder_cleans_recorded_reason(self):
+        import build_telegram_codes_message as bcm
+        with tempfile.TemporaryDirectory() as run:
+            with open(os.path.join(run, "codes.json"), "w") as f:
+                json.dump({"codes": {"3 odds": "wat123",
+                                     "xG 10": ""},
+                           "slips": [
+                               {"category": "three_odds",
+                                "name": "3 odds", "code": "wat123",
+                                "legs": [{"home": "Home",
+                                          "away": "Away",
+                                          "market": "Over/Under",
+                                          "outcome": "Over 1.5",
+                                          "specifier": "1.5",
+                                          "odds": 1.5}],
+                                "combined_odds": 1.5,
+                                "hit_rate": 0.7},
+                               {"category": "xg_10", "name": "xG 10",
+                                "legs": [], "combined_odds": None,
+                                "empty_reason":
+                                    "lb_ev thin at 07:00 WAT, "
+                                    "+3 pts, xg missing."}]}, f)
+            with open(os.path.join(run, "slips.json"), "w") as f:
+                json.dump({"slips": []}, f)
+            with open(os.path.join(run, "verdicts.json"), "w") as f:
+                json.dump({"verdicts": []}, f)
+            text = bcm.build(run, "2026-12-25")
+        self.assertIn("wat123", text)
+        self.assertEqual(
+            reader_wording.scan_channel_text(text, "telegram",
+                              exact_values=["wat123"]), [],
+            text)
+        self.assertNotIn("WAT", text)
+        # The builder prints its own plain empty reason for
+        # this category, in full words, and never the raw
+        # recorded shorthand.
+        self.assertIn("Expected Goals 10", text)
+        self.assertNotIn("lb_ev", text)
+
+    def test_whatsapp_payloads_clean_and_keep_codes(self):
+        import create_whatsapp_jobs as cw
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, "2026-12-25")
+            os.makedirs(run)
+            with open(os.path.join(run, "codes.json"), "w") as f:
+                json.dump({"codes": {"3 odds": "wat123",
+                                     "xG 10": ""},
+                           "slips": [
+                               {"category": "3 odds", "code": "wat123",
+                                "legs": 2, "combined_odds": 3.1},
+                               {"category": "xG 10", "code": "",
+                                "empty_reason":
+                                    "lb_ev thin at 07:00 WAT."}]}, f)
+            with open(os.path.join(run, "verdicts.json"), "w") as f:
+                json.dump({"verdicts": [
+                    {"eventId": "sr:match:1",
+                     "verdict": "SELECTION"}]}, f)
+            with open(os.path.join(run, "slips.json"), "w") as f:
+                json.dump({"slips": []}, f)
+            with open(os.path.join(run, "report.html"), "w") as f:
+                f.write("<html/>\n")
+            with open(os.path.join(
+                    run, "all_fixtures_2026-12-25.html"), "w") as f:
+                f.write("<html/>\n")
+            board = cw.build_board_payload(run, "2026-12-25", False)
+            fixtures = cw.build_fixtures_payload(
+                run, "2026-12-25", revised=True)
+            withheld = cw.build_fixtures_payload(
+                run, "2026-12-25",
+                withheld_reason="Withheld at 07:00 WAT, +3 pts.")
+            notice = os.path.join(
+                run, "all_fixtures_withheld_2026-12-25.txt")
+            with open(notice, encoding="utf-8") as f:
+                notice_text = f.read()
+            main_path = cw.write_main_chat_package(
+                run, "2026-12-25", False)
+            with open(main_path, encoding="utf-8") as f:
+                main_text = f.read()
+        for name, text in (("board", board["delivery_text"]),
+                           ("fixtures", fixtures["delivery_text"]),
+                           ("withheld", withheld["delivery_text"]),
+                           ("main", main_text)):
+            self.assertEqual(
+                reader_wording.scan_channel_text(text, "whatsapp",
+                                  exact_values=["wat123"]),
+                [], name + ": " + text)
+        self.assertIn("wat123", board["delivery_text"])
+        self.assertIn("Nigerian time", board["delivery_text"])
+        # The withheld notice file bytes are the sent bytes, so
+        # the ledger hash binds the cleaned text actually sent.
+        self.assertEqual(notice_text,
+                         withheld["delivery_text"])
+
+    def test_feeling_lucky_message_cleans_reason(self):
+        import send_feeling_lucky as sfl
+        slip = {"date": "2026-12-25", "total_odds": 2.5,
+                "legs": [{"home": "Home", "away": "Away",
+                          "market": "Over/Under",
+                          "outcome": "Over 1.5", "odds": 1.5,
+                          "value_edge": 6.0, "confidence": 70,
+                          "reason": "lb_ev strong at 07:00 WAT, "
+                                    "+3 pts, xg rising."}]}
+        text = sfl.build_message(
+            slip, {"code": "wat123", "totalOdds": 2.5,
+                   "booked": 1, "requested": 1})
+        self.assertIn("wat123", text)
+        self.assertEqual(
+            reader_wording.scan_channel_text(text, "whatsapp",
+                                  exact_values=["wat123"]), [],
+            text)
+        self.assertIn("Nigerian time", text)
+
+    def test_cosmetic_disclosure_cleans_check_codes(self):
+        # The disclosure rides on Telegram text and captions at
+        # send time, after the producer boundary, so its own
+        # producer must clean it or a check code carrying a
+        # banned token reaches the channel.
+        import withheld_page
+        text = withheld_page.cosmetic_disclosure([
+            {"id": "acq-xg-fresh", "blocking": False,
+             "status": "FAIL"},
+            {"id": "rep-fixtures", "blocking": False,
+             "status": "PENDING"}])
+        self.assertEqual(
+            reader_wording.scan_channel_text(text, "telegram"), [],
+            text)
+        self.assertIn("expected goals", text)
+        self.assertIn("rep-fixtures PENDING", text)
+
+    def test_feeling_lucky_payload_cleans_source_file(self):
+        import create_whatsapp_jobs as cw
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, "2026-12-25")
+            os.makedirs(run)
+            with open(os.path.join(
+                    run, "feeling_lucky_code.json"), "w") as f:
+                json.dump({"code": "wat123"}, f)
+            path = os.path.join(run, "feeling_lucky_message.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Feeling Lucky 07:00 WAT, code wat123, "
+                        "+3 pts.\n")
+            payload = cw.build_feeling_lucky_payload(
+                run, "2026-12-25")
+            with open(path, encoding="utf-8") as f:
+                sent = f.read()
+        self.assertEqual(payload["delivery_text_source"], path)
+        self.assertEqual(
+            reader_wording.scan_channel_text(sent, "whatsapp",
+                              exact_values=["wat123"]), [],
+            sent)
+        self.assertIn("wat123", sent)
+        self.assertIn("Nigerian time", sent)
+
+
+class ReviewBlockerTests(unittest.TestCase):
+    def test_multiply_encoded_entities_clean_stably(self):
+        once = reader_wording.clean_and_scan_channel(
+            "Fish &amp;amp; Chips at 07:00 &amp;#87;AT, "
+            "one &amp;#8212; two", "telegram")
+        twice = reader_wording.clean_and_scan_channel(
+            once, "telegram")
+        self.assertEqual(once, twice)
+        self.assertIn("Fish & Chips", once)
+        self.assertIn("07:00 Nigerian time", once)
+        self.assertIn("one - two", once)
+        findings = reader_wording.scan_channel_text(
+            "at 07:00 &amp;#87;AT", "telegram")
+        self.assertEqual({f["token"] for f in findings}, {"WAT"})
+
+    def test_path_prefix_false_mask_does_not_hide_shorthand(self):
+        cleaned = reader_wording.clean_and_scan_channel(
+            "see profiles/WAT at 07:00", "telegram")
+        self.assertNotIn("WAT", cleaned)
+        self.assertIn("Nigerian time", cleaned)
+
+    def test_checkbox_value_exact_meta_description_reader(self):
+        doc = ("<meta name='description' "
+               "content='Board 07:00 WAT +3 pts'>"
+               "<input type='checkbox' value='WAT_pts'>"
+               "<input type='submit' value='Send WAT'>")
+        cleaned = reader_wording.clean_and_scan(doc, "report")
+        self.assertIn(
+            "content='Board 07:00 Nigerian time +3 points'",
+            cleaned)
+        self.assertIn("value='WAT_pts'", cleaned)
+        self.assertIn("value='Send Nigerian time'", cleaned)
+
+    def test_withheld_notice_wording_failure_falls_back(self):
+        import create_whatsapp_jobs as cw
+        from unittest import mock
+        real = cw._clean_channel
+        calls = []
+
+        def flaky(text, surface="whatsapp", exact_values=()):
+            calls.append(text)
+            if len(calls) == 1:
+                raise reader_wording.ReaderWordingError(
+                    "probe failure")
+            return real(text, surface, exact_values)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, "2026-12-25")
+            os.makedirs(run)
+            with mock.patch.object(cw, "_clean_channel", flaky):
+                payload = cw.build_fixtures_payload(
+                    run, "2026-12-25",
+                    withheld_reason="Withheld, recorded detail.")
+            notice = os.path.join(
+                run, "all_fixtures_withheld_2026-12-25.txt")
+            with open(notice, encoding="utf-8") as f:
+                notice_text = f.read()
+        self.assertEqual(payload["delivery_text"], notice_text)
+        self.assertIn("withheld", payload["delivery_text"])
+        self.assertNotIn("recorded detail",
+                         payload["delivery_text"])
+        self.assertEqual(
+            reader_wording.scan_channel_text(
+                payload["delivery_text"], "whatsapp"), [])
+
+    def test_caption_cleans_and_keeps_named_code(self):
+        import send_telegram
+        caption = send_telegram.clean_caption(
+            "Board 07:00 WAT code wat123 load "
+            "https://www.sportybet.com/ng/?shareCode=wat123 "
+            "+3 pts")
+        self.assertIn("wat123", caption)
+        self.assertIn("shareCode=wat123", caption)
+        self.assertIn("Nigerian time", caption)
+        self.assertIn("+3 points", caption)
+
+    def test_split_report_cleans_recorded_reason(self):
+        import no_bet_split_report as split
+        board = {"fixtures": [{
+            "home": "Home", "away": "Away", "event_id": "1",
+            "goat_card": {"decision": "no_bet"},
+            "oracle_card": {"decision": "pick",
+                            "market": "Over/Under",
+                            "outcome": "Over 1.5"},
+            "record": {"chosen_engine": "oracle",
+                       "reason": "lb_ev thin at 07:00 WAT, "
+                                 "+3 pts"}}]}
+        text, splits = split.build_report_text(
+            board, "2026-12-25")
+        self.assertEqual(len(splits), 1)
+        self.assertEqual(
+            reader_wording.scan_channel_text(text, "telegram"),
+            [], text)
+        self.assertIn("Nigerian time", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

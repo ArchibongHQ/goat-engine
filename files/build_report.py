@@ -6265,9 +6265,25 @@ without scattering audit tables through the main reading path.</p>
     # wording failure never leaves new board data beside a
     # stale report from an earlier generation.
     import reader_wording
+    # The producer names its exact booked codes, because a
+    # code shape alone cannot tell a lower case code from a
+    # shorthand word on the reader surface either.
+    exact_codes = []
+    if isinstance(codes, dict):
+        exact_codes += [part for code in codes.values()
+                        if isinstance(code, str) and code
+                        for part in booking_links.split_codes(code)]
+    if isinstance(codes_raw, dict):
+        exact_codes += [part for slip in
+                        codes_raw.get("slips") or []
+                        if isinstance(slip, dict)
+                        and isinstance(slip.get("code"), str)
+                        and slip["code"]
+                        for part in booking_links.split_codes(
+                            slip["code"])]
     doc = reader_wording.clean_and_scan(
         _scrub_template_text(board_presentation.clean_dashes(doc)),
-        "report")
+        "report", exact_values=exact_codes)
     with open(out, "w", encoding="utf-8") as f:
         f.write(doc)
     with open(os.path.join(BASE, "board_data.json"), "w",

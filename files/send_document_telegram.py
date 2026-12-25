@@ -69,7 +69,15 @@ def main():
         return 2
     caption = args.caption or ""
     try:
+        # Lane 119: a caller supplied caption cleans and
+        # scans whole at this sender boundary, before fitting
+        # and proof, exactly as in send_telegram.
+        caption = st.clean_caption(caption)
         caption = dl.fit_caption(caption) if caption else ""
+    except st.reader_wording.ReaderWordingError as exc:
+        print("caption fails the channel wording proof: %s" % exc,
+              file=sys.stderr)
+        return 2
     except dl.FittingError as exc:
         print("caption cannot be fitted without dropping a code: %s" % exc,
               file=sys.stderr)

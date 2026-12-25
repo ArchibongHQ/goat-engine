@@ -74,6 +74,52 @@ from datetime import date
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import booking_links
+import reader_wording
+
+
+def _clean_channel(text, surface="whatsapp", exact_values=()):
+    """Whole channel wording proof (lane 119).
+
+    Recorded reason text is rewritten into full words and the
+    finished message is scanned whole before it can enter a
+    job spec. Exact codes named by the producer and load
+    links keep their exact bytes, because a code shape alone
+    cannot tell a lower case code from a shorthand word.
+    Anything banned remaining fails closed here, at the
+    producer, never at send time.
+    """
+    return reader_wording.clean_and_scan_channel(
+        text, surface, exact_values=exact_values)
+
+
+def _known_codes(run_dir):
+    """Every booked code part recorded for this run folder.
+
+    Codes are read, never minted. A missing or unreadable
+    codes file names no exact values, and the board payload
+    builder then fails on its own missing codes proof.
+    """
+    try:
+        data = load_json(os.path.join(run_dir, "codes.json"))
+    except Exception:
+        return []
+    codes = data.get("codes", {}) if isinstance(data, dict) else {}
+    parts = []
+    for code in codes.values():
+        if isinstance(code, str) and code:
+            parts.extend(booking_links.split_codes(code))
+    for slip in data.get("slips", []) if isinstance(data, dict) \
+            else []:
+        if isinstance(slip, dict) and isinstance(
+                slip.get("code"), str) and slip["code"]:
+            parts.extend(booking_links.split_codes(slip["code"]))
+    valid = []
+    for part in parts:
+        try:
+            valid.append(booking_links.validate_share_code(part))
+        except ValueError:
+            continue
+    return valid
 def _load_withheld_page():
     """Load the withheld_page.py beside this file, by path.
 
@@ -523,7 +569,9 @@ def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     text = (head + "\n\nSlips (SportyBet code and load link for each "
             "slip — the codes are verified):\n"
             + "\n".join(lines))
-    return {"delivery_text": text, "attachment_path": report_path,
+    return {"delivery_text": _clean_channel(
+                text, exact_values=_known_codes(run_dir)),
+            "attachment_path": report_path,
             "ledger": ledger_fields(
                 date_str, f"goat-board-whatsapp-{date_str}",
                 "whatsapp_board", report_path)}
@@ -549,12 +597,36 @@ def build_fixtures_payload(run_dir, date_str, withheld_reason=None,
         if os.path.exists(notice):
             with open(notice, encoding="utf-8") as f:
                 text = f.read().strip() or text
-        else:
+        # Lane 119: the notice is channel text, so it cleans
+        # and scans whole here. The file bytes are rewritten
+        # to the cleaned text whenever cleaning changed them,
+        # so the self-record hash binds the exact text sent.
+        # A wording failure must never suppress the notice
+        # that explains the withholding, so it falls back to
+        # a generic safe notice without recorded evidence.
+        try:
+            text = _clean_channel(text)
+        except reader_wording.ReaderWordingError:
+            text = ("The all fixtures file for %s is withheld. "
+                    "The recorded reason could not be printed "
+                    "in full words, so it is not repeated here. "
+                    "The board delivery explains what happens "
+                    "next." % date_str)
+            text = _clean_channel(text)
+        existing = None
+        if os.path.exists(notice):
+            with open(notice, encoding="utf-8") as f:
+                existing = f.read()
+        if existing != text + "\n":
             # Slice 7: the self-record binds to the sent file hash;
             # the notice must exist on disk to be that file.
             with open(notice, "w", encoding="utf-8") as f:
                 f.write(text + "\n")
-        return {"delivery_text": text, "attachment_path": None,
+        # Delivery text carries the same trailing newline as
+        # the fingerprinted file, so sent bytes and hashed
+        # bytes are one and the same.
+        return {"delivery_text": text + "\n",
+                "attachment_path": None,
                 "ledger": ledger_fields(
                     date_str, f"goat-all-fixtures-whatsapp-{date_str}",
                     "all_fixtures_withheld", notice)}
@@ -563,7 +635,8 @@ def build_fixtures_payload(run_dir, date_str, withheld_reason=None,
              "this morning's.\n\n" if revised else "")
             + "Here's today's all-fixtures file — every fixture with "
               "its data, markets and odds.")
-    return {"delivery_text": text, "attachment_path": path,
+    return {"delivery_text": _clean_channel(text),
+            "attachment_path": path,
             "ledger": ledger_fields(
                 date_str, f"goat-all-fixtures-whatsapp-{date_str}",
                 "all_fixtures", path)}
@@ -579,6 +652,38 @@ def build_fixtures_body(run_dir, date_str, withheld_reason=None,
 
 def build_feeling_lucky_payload(run_dir, date_str, revised=False):
     path = os.path.join(run_dir, "feeling_lucky_message.txt")
+    # Lane 119: the job sends the exact contents of this file,
+    # so the file itself cleans and scans whole here, before
+    # the spec binds its hash. A missing file stays missing;
+    # the caller already refuses that case by name.
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            recorded = f.read()
+        exact = []
+        for name in ("feeling_lucky_code.json",
+                     "feeling_lucky.json"):
+            try:
+                record = load_json(os.path.join(run_dir, name))
+            except Exception:
+                continue
+            code = record.get("code") if isinstance(
+                record, dict) else None
+            if isinstance(code, str) and code:
+                for part in booking_links.split_codes(code):
+                    try:
+                        exact.append(
+                            booking_links.validate_share_code(part))
+                    except ValueError:
+                        continue
+        cleaned = _clean_channel(recorded.rstrip("\n"),
+                                 exact_values=exact)
+        if recorded.endswith("\n"):
+            cleaned += "\n"
+        if cleaned != recorded:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(cleaned)
+            os.replace(tmp, path)
     ledger = ledger_fields(
         date_str, feeling_lucky_job_id(date_str, revised),
         "feeling_lucky", path)
@@ -741,6 +846,10 @@ def write_main_chat_package(run_dir, date_str, corrected,
             text = text.rstrip() + "\n\n" + _block
     except Exception:
         pass
+    # Lane 119: the main chat package is channel text too, so
+    # the exact written bytes clean and scan whole here.
+    text = _clean_channel(text, "main chat",
+                          exact_values=_known_codes(run_dir))
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

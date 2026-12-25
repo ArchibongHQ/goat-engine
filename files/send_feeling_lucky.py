@@ -38,7 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import booking_links
-import board_presentation  # dash guard for the message
+import reader_wording  # whole channel wording proof
 
 # Gate approved by Peter 16 Dec 2026. Mirrors build_feeling_lucky
 # constants; a parity test ties the two so the printed gate can
@@ -87,7 +87,11 @@ def build_message(slip, code_rec, revised=False):
             top = sorted(exc.items(), key=lambda kv: -kv[1])[:4]
             lines.append("Closest misses: " +
                          ", ".join(f"{k} ({n})" for k, n in top) + ".")
-        return board_presentation.clean_dashes("\n".join(lines))
+        # Lane 119: whole channel wording proof. Recorded
+        # reasons clean into full words and the finished
+        # message scans whole before the file is written.
+        return reader_wording.clean_and_scan_channel(
+            "\n".join(lines), "whatsapp")
 
     code = (code_rec or {}).get("code")
     total = (code_rec or {}).get("totalOdds") or slip.get("total_odds")
@@ -117,7 +121,13 @@ def build_message(slip, code_rec, revised=False):
         lines.append("Dropped at booking:")
         for u in unmatched:
             lines.append(f"  - {u.get('match')} — {u.get('reason')}")
-    return board_presentation.clean_dashes("\n".join(lines))
+    # Lane 119: whole channel wording proof before the file
+    # is written. The producer names its exact code, because
+    # a code shape alone cannot tell a lower case code from
+    # a shorthand word, and the load link keeps exact bytes.
+    exact = booking_links.split_codes(code) if code else []
+    return reader_wording.clean_and_scan_channel(
+        "\n".join(lines), "whatsapp", exact_values=exact)
 
 
 def main():
