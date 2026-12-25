@@ -309,16 +309,25 @@ def check_early_pass(run_dir):
         c.skip("fixtures.json not present yet — re-run after the sweep")
         return c
     early_ids = set()
+    artifacts_present = False
     for fname in ("early_verdicts.json", "early_events.json"):
         path = os.path.join(run_dir, fname)
         if os.path.exists(path):
+            artifacts_present = True
             try:
                 early_ids.update(x for x in _event_ids(load_json(path)) if x)
             except ValueError as e:
                 c.fail(f"{fname} is corrupt: {e}")
     if not early_ids:
-        c.skip("no early-pass artifacts (early_verdicts.json / early_events.json) "
-               "in the run folder — no early pass ran")
+        if artifacts_present:
+            c.skip("early-pass artifacts present but empty "
+                   "(early_verdicts.json / early_events.json) in the "
+                   "run folder; present is present, an attestation "
+                   "never cures it")
+        else:
+            c.skip("no early-pass artifacts (early_verdicts.json / "
+                   "early_events.json) in the run folder; no early "
+                   "pass ran")
         return c
     try:
         fixtures = load_json(fixtures_path)
@@ -760,7 +769,12 @@ def check_temp_guard():
 # embedded pattern set is the lane554 draft shape; the frozen pattern
 # record with recorded exceptions is a separate slot and still owed,
 # so a refusal sentence naming a forbidden token hits here by design
-# until that record lands. No shipping caller is wired yet.
+# until that record lands. This draft scan is never cited as the
+# frozen pattern scan, and body enable stays fenced on the Gate0
+# frozen scan plus reviewer whole-body reading. F10 here scans the
+# whole body, wider than the lane554 bound-block scope, so a lawful
+# variable reference fails closed until Gate0 settles scope. No
+# shipping caller is wired yet.
 STRICT_JOBS = (
     "daily-oracle-prep", "daily-oracle-early-pass",
     "daily-oracle-pipeline", "goat-withheld-watcher-evening",
@@ -786,20 +800,78 @@ _BODY_PATTERNS = (
         r"GOAT_RELEASE_DIGEST)([ \t]*=|[ \t]|$)", re.I)),
     ("F4", re.compile(r"--override-reason", re.I)),
     ("F5", re.compile(
-        r"GOAT_SHA_GATE[ \t]*=[ \t]*(warn|off)\b|"
-        r"--sha-gate[ \t=]+(warn|off)\b|"
+        r"GOAT_SHA_GATE[ \t]*=[ \t]*[\"']?(warn|off)\b|"
+        r"--sha-gate[ \t=]+[\"']?(warn|off)\b|"
         r"\bunset[ \t]+GOAT_SHA_GATE\b", re.I)),
     ("F7", re.compile(
         r"\b(skip|warn)\b[^.\n]{0,60}\b(continue|proceed)\b|"
         r"only fail stops|proceed unless fail|"
         r"name it and continue", re.I)),
     ("F8", re.compile(
-        r"revised[^.\n]{0,40}\b(resend|second send)\b|"
-        r"\b(resend|second send)\b[^.\n]{0,40}revised", re.I)),
+        r"\b(revised|second|updated|replacement)\b.*"
+        r"\b(send|message|deliver|post)\b|"
+        r"\b(send|deliver|post)\b.*"
+        r"\b(revised|second|updated|replacement)\b|"
+        r"\b(write|save|store|put|copy)\b.*"
+        r"\b(share code|booking code|slip code|the code)\b.*"
+        r"\b(to|in|into)\b|"
+        r"\b(share code|booking code|slip code)\b.*"
+        r"\b(file|message|sender)\b|"
+        r"\bonly supported\b|\bsupported[- ]only\b|"
+        r"\bsupported fixtures only\b", re.I)),
     ("F10", re.compile(
-        r"\b(TBD|TODO|LIFT_SCOPE_HASH|FINAL_MERGED_HEAD)\b")),
+        r"\b(TBD|TODO|FIXME|XXX|LIFT_SCOPE_HASH|"
+        r"FINAL_MERGED_HEAD)\b|<[A-Za-z][A-Za-z0-9_-]*>|"
+        r"\{\{[^}]+\}\}|%[A-Z][A-Z0-9_]*%|"
+        r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Z][A-Z0-9_]*")),
 )
-_CHECK_ONLY = re.compile(r"(^|\s)--check-only(\s|$)")
+_CHECK_ONLY = re.compile(r"(^|\s)--(check-only|dry-run)(\s|$)")
+_COPY_VERB = re.compile(
+    r"(^|[\s;|&])(cp|rsync|install|mv|ditto|scp)\b", re.I)
+_PREP_SCRIPTS = frozenset(
+    ("msport.py", "early_msport.py", "footymetrics_prep.py"))
+
+
+def _command_part(line):
+    """Line up to a comment marker outside quotes, quoted spans
+    blanked. A token inside a comment or an echo argument is not a
+    command argument and never cures a hit (lane706 F2)."""
+    out = []
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+            out.append(" ")
+        elif ch in "\"'":
+            quote = ch
+            out.append(" ")
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t;|&"):
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _is_prep_script_copy(command):
+    """The one exempt copy shape, exact: cp or rsync whose every
+    source is a named prep helper script and whose destination is
+    the run folder. Any other source, verb, or destination is not
+    exempt; the word prep in a comment exempts nothing."""
+    tokens = [t for t in re.split(r"[\s;|&]+", command.strip()) if t]
+    if len(tokens) < 3 or tokens[0].rsplit("/", 1)[-1] not in (
+            "cp", "rsync"):
+        return False
+    args = [t for t in tokens[1:] if not t.startswith("-")]
+    if len(args) < 2:
+        return False
+    sources, destination = args[:-1], args[-1]
+    if not all(src.rsplit("/", 1)[-1] in _PREP_SCRIPTS
+               for src in sources):
+        return False
+    return ("daily-runs" in destination
+            or "run-folder" in destination
+            or "run_folder" in destination)
 
 
 def strict_config_refusals(env, expect_head, job, override_reason,
@@ -856,6 +928,7 @@ def scan_body_bytes(data):
     with replacement and still scan."""
     hits = []
     strict_lines = 0
+    preflight_lines = 0
     for number, raw in enumerate(data.split(b"\n"), start=1):
         if len(raw) > _BODY_MAX_LINE_BYTES:
             hits.append(("F10", number))
@@ -863,21 +936,29 @@ def scan_body_bytes(data):
         for rule, pattern in _BODY_PATTERNS:
             if pattern.search(line):
                 hits.append((rule, number))
-        if re.search(r"sync_run_folder", line, re.I) \
-                and not _CHECK_ONLY.search(line):
+        command = _command_part(line)
+        if re.search(r"sync_run_folder", command, re.I) \
+                and not _CHECK_ONLY.search(command):
             hits.append(("F2", number))
         if re.search(r"preflight\.py", line, re.I):
+            preflight_lines += 1
             if "--strict" in line:
                 strict_lines += 1
                 if strict_lines > 1:
                     hits.append(("F6", number))
             else:
                 hits.append(("F6", number))
-        if re.search(r"\b(cp|rsync)\b", line) \
-                and re.search(r"\b(live|run[-_ ]?folder)\b", line, re.I) \
-                and "prep" not in line.lower() \
-                and not _CHECK_ONLY.search(line):
+        if _COPY_VERB.search(command) \
+                and re.search(
+                    r"\b(live|run[-_ ]?folder)\b|daily-runs",
+                    command, re.I) \
+                and not _CHECK_ONLY.search(command) \
+                and not _is_prep_script_copy(command):
             hits.append(("F9", number))
+    if preflight_lines == 0:
+        # Lane554 F6.1 lawful count is one strict line; a body that
+        # never calls strict preflight is a hit, never a pass.
+        hits.append(("F6", 1))
     return sorted(set(hits))
 
 
@@ -938,7 +1019,12 @@ def check_release_strict(repo_dir, live_dir, run_dir, expect_head):
 
 def _load_halt_check(live_dir):
     """The real halt gate beside the synced files. Import failure is
-    a named refusal, never a silent pass."""
+    a named refusal, never a silent pass. Limit: this module
+    executes from the live directory before release digest equality
+    is proven, and preflight itself already executes from that
+    tree, so digest equality never precedes all live code
+    execution. A tampered halt gate still breaks digest equality
+    because it sits in the manifest name set."""
     import importlib.util
     path = os.path.join(live_dir, "halt_gate.py")
     spec = importlib.util.spec_from_file_location(
@@ -992,6 +1078,14 @@ def run_strict(run_dir, live_dir, repo_dir, expect_head, job, env,
         detail = "; ".join(reasons) if reasons else type(e).__name__
         return 2, [f"PREFLIGHT: REFUSED halt gate refused job "
                    f"{job}: {detail}"]
+    if not (body_file and body_sha256):
+        # After the halt gate, before checks: strict PASS is never
+        # reachable without the approved body binding, and an
+        # attestation self-pair without it refuses. The approved
+        # hash comes from outside the saved bytes.
+        return 2, ["PREFLIGHT: REFUSED strict PASS requires the "
+                   "approved body pair --body-file and "
+                   "--body-sha256"]
     if attestation:
         refusal = _attestation_refusal(attestation, lift_scope_sha,
                                        job)
@@ -1011,10 +1105,15 @@ def run_strict(run_dir, live_dir, repo_dir, expect_head, job, env,
                 c.status = "PASS"
                 c.note("early pass lawfully did not run; attestation "
                        f"sha256 {lift_scope_sha} matches lift scope")
-            elif c.status == "PASS":
+            elif c.status == "PASS" or any(
+                    "present but empty" in n for n in c.notes):
                 c.fail("early not-run attestation contradicts early "
                        "artifacts present in the run folder")
     offenders = []
+    if len(checks) != 11:
+        offenders.append(
+            f"strict check count is {len(checks)}, not eleven; "
+            "a PASS line never prints a smaller count")
     if body_file:
         try:
             with open(body_file, "rb") as f:
@@ -1080,8 +1179,18 @@ def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
     return checks
 
 
+class _NoEchoParser(argparse.ArgumentParser):
+    """Malformed arguments refuse named; the offending argument
+    value is never echoed back."""
+
+    def error(self, message):
+        print("PREFLIGHT: REFUSED malformed arguments",
+              file=sys.stderr)
+        raise SystemExit(2)
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+    p = _NoEchoParser(description=__doc__)
     p.add_argument("--run-dir", default=os.environ.get("GOAT_RUN_DIR"),
                    help="run folder (default: $GOAT_RUN_DIR)")
     p.add_argument("--live-dir", default=HERE,

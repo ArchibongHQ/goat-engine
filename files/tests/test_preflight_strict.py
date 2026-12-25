@@ -54,8 +54,22 @@ class HaltRefused(Exception):
         self.reasons = reasons
 
 
+CLEAN_BODY_TEXT = None  # filled after CLEAN_BODY is defined below
+
+
 class StrictRunCase(unittest.TestCase):
     def run_strict(self, checks, **kw):
+        if kw.pop("no_body", False):
+            kw.pop("body_file", None)
+            kw.pop("body_sha256", None)
+        elif "body_file" not in kw and CLEAN_BODY_TEXT is not None:
+            fd, path = tempfile.mkstemp(suffix=".md")
+            self.addCleanup(os.unlink, path)
+            data = CLEAN_BODY_TEXT.encode()
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            kw["body_file"] = path
+            kw["body_sha256"] = hashlib.sha256(data).hexdigest()
         release = pf.Check("(h) immutable-release SHA gate")
         with mock.patch.object(pf, "run_all", return_value=checks), \
                 mock.patch.object(pf, "check_release_strict",
@@ -319,6 +333,7 @@ CLEAN_BODY = (
     "require exit 0. Every other outcome withholds naming the "
     "checks.\n"
 )
+CLEAN_BODY_TEXT = CLEAN_BODY
 
 
 class BodyScanTest(unittest.TestCase):
@@ -368,6 +383,59 @@ class BodyScanTest(unittest.TestCase):
     def test_malformed_bytes_no_traceback(self):
         hits = pf.scan_body_bytes(b"\xff\xfe sync_live_from_repo \x80\n")
         self.assertIn(("F1", 1), hits)
+
+    def test_f5_quoted_warn_off_hit(self):
+        for text in ('export GOAT_SHA_GATE="warn"\n',
+                     "GOAT_SHA_GATE='off'\n",
+                     'preflight --sha-gate "warn"\n'):
+            hits = self.hits(text)
+            self.assertTrue(any(r == "F5" for r, _ in hits), (text, hits))
+
+    def test_f2_comment_or_echo_check_only_never_cures(self):
+        for text in ("python3 sync_run_folder.py --run-dir x "
+                     "# --check-only\n",
+                     'echo "--check-only"; python3 '
+                     "sync_run_folder.py --run-dir x\n"):
+            self.assertIn(("F2", 1), self.hits(text), text)
+        lawful = self.hits(
+            "python3 sync_run_folder.py --check-only # verify only\n")
+        self.assertNotIn("F2", [r for r, _ in lawful])
+
+    def test_f9_prep_exemption_exact_shape_and_wide_verbs(self):
+        for text in ("cp evil.py live/ # prep\n",
+                     "install evil.py live/\n",
+                     "mv evil.py live/\n",
+                     "ditto src live/\n",
+                     "scp evil.py host:live/\n",
+                     "cp msport.py evil.py "
+                     "~/workspace/daily-runs/2026-12-26/\n",
+                     "mv msport.py "
+                     "~/workspace/daily-runs/2026-12-26/\n"):
+            self.assertIn(("F9", 1), self.hits(text), text)
+        lawful = self.hits(
+            "cp msport.py early_msport.py footymetrics_prep.py "
+            "~/workspace/daily-runs/2026-12-26/\n")
+        self.assertNotIn("F9", [r for r, _ in lawful], lawful)
+
+    def test_f6_zero_preflight_occurrences_hit(self):
+        self.assertIn(("F6", 1), self.hits("just prose, no gate\n"))
+        self.assertIn(("F6", 1), pf.scan_body_bytes(b""))
+
+    def test_f8_code_to_file_and_supported_only_hit(self):
+        for text in ("write the share code to a file for later\n",
+                     "only supported fixtures are eligible\n",
+                     "supported-only eligibility applies\n"):
+            hits = self.hits(text)
+            self.assertTrue(any(r == "F8" for r, _ in hits), (text, hits))
+
+    def test_f10_placeholder_shapes_hit(self):
+        for text in ("FIXME bind this\n", "XXX bind this\n",
+                     "head is <head> here\n", "head is {{head}}\n",
+                     "head is %HEAD%\n", "head is ${HEAD}\n",
+                     "head is $HEAD\n"):
+            hits = self.hits(text)
+            self.assertTrue(any(r == "F10" for r, _ in hits),
+                            (text, hits))
 
 
 class BodyBindingTest(StrictRunCase):
@@ -422,6 +490,69 @@ class CliTest(unittest.TestCase):
                             "--expect-head", HEAD,
                             "--record-release-sha"])
         self.assertEqual(code, 2)
+
+
+
+class Lane713LowTest(StrictRunCase):
+    def write_attestation(self):
+        payload = {"early_pass_state": "lawfully_not_run",
+                   "job_id": JOB}
+        data = json.dumps(payload).encode()
+        fd, path = tempfile.mkstemp(suffix=".json")
+        self.addCleanup(os.unlink, path)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return path, hashlib.sha256(data).hexdigest()
+
+    def test_strict_pass_requires_approved_body_pair(self):
+        code, lines = self.run_strict(make_checks(), no_body=True)
+        self.assertEqual(code, 2, lines)
+        self.assertIn("body", lines[-1])
+
+    def test_attestation_without_approved_body_refused(self):
+        path, sha = self.write_attestation()
+        code, lines = self.run_strict(
+            make_checks(), no_body=True, attestation=path,
+            lift_scope_sha=sha)
+        self.assertEqual(code, 2, lines)
+
+    def test_pass_count_must_be_eleven(self):
+        code, lines = self.run_strict(make_checks()[:-1])
+        self.assertEqual(code, 1, lines)
+        self.assertIn("eleven", lines[-1])
+
+    def test_present_empty_artifacts_never_cured(self):
+        def mutate(checks):
+            checks[2].skip(
+                "early-pass artifacts present but empty "
+                "(early_verdicts.json / early_events.json) in the "
+                "run folder")
+        path, sha = self.write_attestation()
+        code, lines = self.run_strict(
+            make_checks(mutate), attestation=path, lift_scope_sha=sha)
+        self.assertEqual(code, 1, lines)
+
+    def test_check_early_pass_names_present_empty(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            for name in ("fixtures.json", "early_verdicts.json"):
+                with open(os.path.join(run_dir, name), "w") as f:
+                    f.write("[]")
+            c = pf.check_early_pass(run_dir)
+        self.assertEqual(c.status, "SKIP")
+        self.assertTrue(any("present but empty" in n
+                            for n in c.notes), c.notes)
+
+    def test_argparse_never_echoes_argument_value(self):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                pf.main(["--strict", "--sha-gate", "secretvalue123"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertNotIn("secretvalue123", out.getvalue())
+        self.assertNotIn("secretvalue123", err.getvalue())
 
 
 if __name__ == "__main__":
