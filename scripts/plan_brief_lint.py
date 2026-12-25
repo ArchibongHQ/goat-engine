@@ -33,7 +33,8 @@ A dispatchable brief carries all of these:
 - plan owner required, exactly one Owner line in any recognised
   shape, exact, lowercase, bullet, numbered, quote, heading, bold,
   leading space, space before the separator, or a colon, equals,
-  dash or table pipe separator, and its whole value
+  dash, table pipe, slash, arrow, semicolon, comma or unicode
+  dash separator, and its whole value
   affirmative: the brief lane naming, lane number hyphen or space
   allowed, repeated same lane
   and the named lawful trailing phrases coordinator check or
@@ -41,11 +42,7 @@ A dispatchable brief carries all of these:
   except, other than, excluded, instead of, rather than, actual
   owner, ownership transferred, in name only, owner TBD, apart
   from and every other trailing reassignment or descriptive
-  wording refuse and must be reworded to the plain shape. Slash,
-  arrow, semicolon, comma and unicode dash separators are not
-  recognised owner lines, so an owner written with one of those
-  does not bind the plan and must be reworded to a recognised
-  shape. Exactly
+  wording refuse and must be reworded to the plain shape. Exactly
   one Lane line, and required section headings exact per section
   with one distinct heading each; a mega-heading carrying every
   phrase and negated headings refuse. Every path named in a digest,
@@ -74,7 +71,11 @@ existing SKILL.md paths inside the named skill folder for Humanizer,
 Ponytail and Security Enforcement plus QA Enforcement by path or the
 exact absent-and-named wording, and Proof, Gates, Load and Halt lines
 with the load ceiling, sole-heavy exact suite, halt and codes-zero
-rules stated and not negated. Duplicate Gstack fields, duplicate
+rules stated in closed vocabularies: every word token in the Load
+and Halt values must sit in the closed set for that field, so
+allowed, permitted, approved, may proceed, nonzero, ignore the
+ceiling and every other extra or contradicting word refuses by
+name, whatever words intervene. Duplicate Gstack fields, duplicate
 Plan-first status lines and label variants of any plain field beside
 the exact line refuse, so no field carries two values. Only
 well-formed registry quote, recorded substance and artefact lines are
@@ -132,14 +133,15 @@ BARE_FILE_TOKEN = re.compile(
     r"|\.[A-Za-z][\w-]*|[A-Za-z0-9][\w-]*\.[A-Za-z]{1,8})\b")
 # One Owner line in any recognised shape: exact, lowercase, bullet,
 # numbered, quote, heading, bold, leading space, space before the
-# separator, or a colon, equals, dash or table pipe separator all
-# count as the owner line, so a formatted second line is a
-# duplicate, never invisible. Slash, arrow, semicolon, comma and
-# unicode dash separators are deliberately not recognised; an
-# owner written with one does not bind and must be reworded.
+# separator, or a colon, equals, dash, table pipe, slash, arrow,
+# semicolon, comma or unicode dash separator all count as the
+# owner line, so a formatted second line is a duplicate, never
+# invisible beside the exact line the replay record binds.
+_LABEL_SEPARATOR = r"(?:[:=|/;,]|->|=>|--?(?!>)|[\u2010-\u2015\u2212])"
 OWNER_LINE = re.compile(
     r"^\s*(?:>\s*)?(?:#{1,6}\s*)?(?:[-*+]\s*|\d+[.)]\s*)?(?:\|\s*)?"
-    r"(?:\*\*|__)?owner(?:\*\*|__)?\s*(?:[:=|]|--?(?!>))\s*(.*?)\s*\|?\s*$",
+    r"(?:\*\*|__)?owner(?:\*\*|__)?\s*" + _LABEL_SEPARATOR +
+    r"\s*(.*?)\s*\|?\s*$",
     re.IGNORECASE)
 
 
@@ -414,15 +416,16 @@ def _has_visible_content(value):
 def _label_variant_count(lines, label):
     """Count label lines in any recognised shape, exact included.
 
-    Bullet, numbered, quote, heading, bold, lowercase and equals,
-    dash or table pipe separator shapes all count, so a formatted
-    second line is a duplicate, never invisible beside the exact
-    line the replay record binds.
+    Bullet, numbered, quote, heading, bold, lowercase and colon,
+    equals, dash, table pipe, slash, arrow, semicolon, comma or
+    unicode dash separator shapes all count, so a formatted second
+    line is a duplicate, never invisible beside the exact line the
+    replay record binds.
     """
     pattern = re.compile(
         r"^\s*(?:>\s*)?(?:#{1,6}\s*)?(?:[-*+]\s*|\d+[.)]\s*)?"
         r"(?:\|\s*)?(?:\*\*|__)?" + re.escape(label) +
-        r"(?:\*\*|__)?\s*(?:[:=|]|--?(?!>))",
+        r"(?:\*\*|__)?\s*" + _LABEL_SEPARATOR,
         re.IGNORECASE)
     return sum(1 for line in lines if pattern.match(line))
 
@@ -518,30 +521,69 @@ def _plain_field_problems(lines, lane):
         lowered = load.lower()
         if not all(phrase in lowered for phrase in (
                 "load1", "below 8", "exact suite", "sole heavy",
-                "two workers")) or re.search(
-                r"\b(not|never|no longer|does not|doesn't|is not|"
-                r"isn't|above 8|at or above)\b", lowered):
+                "two workers")) or not _closed_vocabulary(
+                lowered, _LOAD_TOKENS):
             problems.append(
                 "load field must state targeted work while load1 is "
                 "below 8 and the exact suite sole heavy with two "
-                "workers, stated plainly and not negated")
+                "workers, in the closed load vocabulary with no "
+                "extra or contradicting words")
     halt = _single_field(lines, "Halt", problems)
     if halt is not None:
         lowered = halt.lower()
-        negated = re.search(
-            r"\bhalt\s+(does not|doesn't|is not|isn't|not|never)\b"
-            r"|\bno halt\b"
-            r"|\bcodes\s+(not|non-?zero|above zero)\b"
-            r"|\b(merge|booking|delivery)\s+"
-            r"(allowed|permitted|approved|proceed)\b", lowered)
         if not all(phrase in lowered for phrase in (
                 "halt stands", "codes zero", "no merge", "booking",
-                "delivery")) or negated:
+                "delivery")) or not _closed_vocabulary(
+                lowered, _HALT_TOKENS):
             problems.append(
                 "halt field must state halt stands, codes zero, and no "
-                "merge, booking or delivery, stated plainly and not "
-                "negated")
+                "merge, booking or delivery, in the closed halt "
+                "vocabulary with no extra or contradicting words")
     return problems
+
+
+# Closed vocabularies for the Load and Halt values. Required exact
+# phrases alone never pass: every word token in the value must sit
+# in the closed set for that field, so allowed, permitted, approved,
+# may proceed, nonzero, ignore the ceiling and every other extra or
+# contradicting word refuses by name, whatever words intervene
+# between the required phrase and the contradiction. A lawful value
+# that needs a new word extends the set in code, in review, never by
+# brief wording alone.
+_LOAD_TOKENS = frozenset((
+    "targeted", "tests", "test", "work", "only", "while", "when",
+    "load1", "is", "below", "8", "exact", "suite", "sole", "heavy",
+    "with", "two", "workers", "worker", "run", "runs", "running",
+    "light", "lane", "lanes", "static", "review", "code",
+    "execution", "deferred", "named", "ceiling", "under", "and",
+    "or", "no", "other", "competing", "process", "processes",
+    "slot", "at", "merge", "time", "sole-heavy", "two-worker",
+    "below-eight", "eight",
+))
+_HALT_TOKENS = frozenset((
+    "halt", "stands", "codes", "zero", "no", "merge", "booking",
+    "delivery", "generation", "job", "jobs", "change", "changes",
+    "push", "pushed", "live", "board", "send", "sending", "sent",
+    "deliver", "delivered", "book", "booked", "mint", "minted",
+    "enable", "enabled", "disable", "disabled", "freeze", "frozen",
+    "ruling", "claim", "claimed", "reliance", "launch", "query",
+    "queried", "grade", "graded", "tracker", "write", "written",
+    "edit", "edited", "dispatch", "dispatched", "real", "synthetic",
+    "only", "matrix", "approval", "approvals", "foreign", "binder",
+    "finality", "separate", "pending", "reserved", "peter", "lift",
+    "required", "before", "any", "or", "and", "the", "a", "an",
+    "this", "that", "date", "tonight", "today", "tomorrow", "run",
+    "runs", "nothing", "none", "never", "not", "touch", "touched",
+    "untouched", "work", "lane", "lanes", "held", "proof", "slot",
+    "order", "scope", "exact", "words", "word", "in", "on", "for",
+    "to", "of", "with", "without", "under", "over", "per", "by",
+))
+
+
+def _closed_vocabulary(lowered, tokens):
+    return all(token in tokens
+               for token in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*",
+                                       lowered))
 
 
 def _writing_problems(text, lines):
