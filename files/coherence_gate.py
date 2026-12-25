@@ -583,8 +583,9 @@ def _claimed_state(v):
     if engine is None and isinstance(v.get("arbiter"), dict):
         engine = v["arbiter"].get("chosen_engine")
     if not isinstance(obj, dict):
-        stale = v.get("claimed_probability_stale_reason") \
-            if isinstance(v, dict) else None
+        stale = _claimed_probability.stale_reason_label(
+            v.get("claimed_probability_stale_reason")
+            if isinstance(v, dict) else None)
         return (None, identity, engine, "missing",
                 stale or "claimed_probability_absent")
     status, reason = _claimed_probability.validate_claimed_probability(

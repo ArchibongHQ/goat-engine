@@ -4099,8 +4099,10 @@ def _carry_claimed_probability(leg, v):
     if not isinstance(source, dict):
         leg.pop("claimed_probability", None)
         leg["claimed_probability_status"] = "missing"
-        leg["claimed_probability_reason"] = (v or {}).get(
-            "claimed_probability_stale_reason") or \
+        leg["claimed_probability_reason"] = \
+            _claimed_probability.stale_reason_label(
+                (v or {}).get(
+                    "claimed_probability_stale_reason")) or \
             "claimed_probability_absent"
         return leg
     copied, reason = _claimed_probability.copy_claimed_for_identity(
