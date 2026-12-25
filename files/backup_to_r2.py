@@ -502,6 +502,12 @@ def restore_download(key, out_dir):
     if problems:
         log(f"restore-download FAIL {key}: " + "; ".join(problems))
         return 1
+    if encryption_problems(entry.get("encryption")):
+        # Named limit, never a pass: the archive bytes are readable
+        # by anyone who can read the bucket until encryption is
+        # provisioned and recorded in the manifest.
+        log(f"restore-download warning {key}: unencrypted archive, "
+            "encryption not recorded in manifest")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     parts = entry["parts"]
