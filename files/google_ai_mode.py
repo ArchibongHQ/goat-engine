@@ -4578,12 +4578,21 @@ def apply_backfill_to_events(events, date: str, run_dir,
                    "big_chances_for_against", "halves",
                    "clean_sheets", "btts_rate", "home_away_splits",
                    "rest_congestion", "lineups_availability"}
-    _rows_by_id = {str(r.get("eventId") or r.get("event_id") or ""): r
-                   for r in rows if isinstance(r, dict)}
+    # Lane 412: one shared present-key identifier reader, so
+    # event_id spelling and identifier 0 or false pair with
+    # their entry, and conflicting dual identifiers pair with
+    # nothing instead of silently picking one spelling.
+    _rows_by_id = {}
+    for _row in rows:
+        if isinstance(_row, dict):
+            _row_id = _gapfill.event_identifier(_row)
+            if isinstance(_row_id, str):
+                _rows_by_id[_row_id] = _row
     _evidence_manifest = load_json(
         root / "aimode" / ("evidence_manifest_%s.json" % date), {})
     _manifest_derived = {
-        (str(m.get("eventId")), m.get("field"), m.get("side"),
+        (_gapfill.event_identifier(m), m.get("field"),
+         m.get("side"),
          m.get("rows_hash"), m.get("value_hash")): m
         for m in (_evidence_manifest.get("entries") or [])
         if isinstance(m, dict) and m.get("status") == "accepted"
@@ -4670,7 +4679,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
         # access sits inside the trust boundary. This gate stops
         # stale and forged single-file entries and mismatched
         # pairs. It does not prove rows were judged.
-        event = _rows_by_id.get(str(entry.get("eventId"))) or {}
+        entry_id = _gapfill.event_identifier(entry)
+        if not isinstance(entry_id, str):
+            return False
+        event = _rows_by_id.get(entry_id) or {}
         side = entry.get("side")
         import aimode_validation as _val
         if not _val.same_team(event.get(side), entry.get("team")):
@@ -4696,14 +4708,14 @@ def apply_backfill_to_events(events, date: str, run_dir,
                         for c in derived["rows_hash"])):
             return False
         expected_hash = _canonical_hash({
-            "eventId": str(entry.get("eventId")),
+            "eventId": entry_id,
             "field": entry.get("field"), "side": side,
             "team": entry.get("team"), "value": entry.get("value"),
             "truth": truth, "rows_hash": derived["rows_hash"]})
         if derived.get("value_hash") != expected_hash:
             return False
         manifest_row = _manifest_derived.get(
-            (str(entry.get("eventId")), entry.get("field"), side,
+            (entry_id, entry.get("field"), side,
              derived["rows_hash"], expected_hash))
         if not isinstance(manifest_row, dict):
             return False
@@ -4720,7 +4732,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
         # fields and is never demanded of a rate answer, and a
         # rate answer never borrows it. Legacy truth-derived
         # corners keep their truth gate.
-        if not isinstance(entry, dict) or not entry.get("eventId"):
+        if not isinstance(entry, dict):
+            return False
+        entry_id = _gapfill.event_identifier(entry)
+        if not isinstance(entry_id, str):
             return False
         if entry.get("field") not in _gap_fields:
             return False
@@ -4734,7 +4749,7 @@ def apply_backfill_to_events(events, date: str, run_dir,
             audit = entry["audit"]
             if audit.get("validator") != "accepted":
                 return False
-            event = _rows_by_id.get(str(entry["eventId"])) or {}
+            event = _rows_by_id.get(entry_id) or {}
             value = entry.get("value")
             if not isinstance(value, dict):
                 return False

@@ -1223,22 +1223,67 @@ def equal_copy_requery_record(event_id, field, side, payload,
     }
 
 
-def _entry_event_matches(entry, event):
-    """Lane 380 Low 2: a bound entry belongs to one fixture.
+_INVALID_EVENT_ID = object()
 
-    When the event carries an identifier, the entry identifier
-    must equal it. The value hash alone only proves the entry
-    is consistent with the fixture it names, so a bound entry
-    copied to another fixture with the same team names must
-    refuse here instead of consuming there."""
-    event_id = _d(event).get("eventId") or _d(event).get("event_id")
-    if event_id in (None, ""):
-        return True
-    if not isinstance(entry, dict):
+
+def event_identifier(record):
+    """One shared event identifier reader, lane 412.
+
+    Reads eventId and event_id by present key, so 0 and false
+    count as real identifiers on entry and event alike. None
+    and blank strings name no identifier. A whitespace-padded
+    string, a non-scalar or non-finite value, or conflicting
+    values under
+    the two spellings are invalid and refuse. Returns the
+    canonical string form the value hash binds, None when the
+    record names no identifier, or _INVALID_EVENT_ID."""
+    if not isinstance(record, dict):
+        return _INVALID_EVENT_ID
+    found = []
+    for key in ("eventId", "event_id"):
+        if key not in record:
+            continue
+        value = record[key]
+        if value is None:
+            continue
+        if isinstance(value, str):
+            if not value.strip():
+                continue
+            if value != value.strip():
+                return _INVALID_EVENT_ID
+            found.append(value)
+        elif isinstance(value, float) and not (
+                value == value and abs(value) != float("inf")):
+            return _INVALID_EVENT_ID
+        elif isinstance(value, (bool, int, float)):
+            found.append(str(value))
+        else:
+            return _INVALID_EVENT_ID
+    if not found:
+        return None
+    if len(set(found)) != 1:
+        return _INVALID_EVENT_ID
+    return found[0]
+
+
+def _entry_event_matches(entry, event):
+    """Lane 380 Low 2, lane 412: a bound entry names one fixture.
+
+    The entry identifier must equal the event identifier, read
+    through the shared present-key reader on both sides. The
+    value hash alone only proves the entry is consistent with
+    the fixture it names, so a bound entry copied to another
+    fixture with the same team names must refuse here instead
+    of consuming there. An event carrying no identifier, or an
+    invalid or conflicting one, refuses too: the match cannot
+    be shown, and 0 is a real identifier, never absent."""
+    event_id = event_identifier(_d(event))
+    entry_id = event_identifier(entry)
+    if event_id is None or event_id is _INVALID_EVENT_ID:
         return False
-    entry_id = entry.get("eventId") or entry.get("event_id")
-    return entry_id not in (None, "") \
-        and str(entry_id) == str(event_id)
+    if entry_id is None or entry_id is _INVALID_EVENT_ID:
+        return False
+    return entry_id == event_id
 
 
 def equal_copy_binding_ok(entry, event, value=None):
@@ -1248,7 +1293,9 @@ def equal_copy_binding_ok(entry, event, value=None):
     audit answer hash, exact record shape and a recomputed
     value hash must all hold. A self-asserted flag, a flag with
     a first hash but no record, or a tampered value refuses.
-    Lane 380: the entry must also name this event."""
+    Lane 380 and 412: the entry must also name this event,
+    read through the shared identifier reader so the event_id
+    spelling and identifier 0 or false bind the same hash."""
     if not isinstance(entry, dict):
         return False
     if not _entry_event_matches(entry, event):
@@ -1278,8 +1325,7 @@ def equal_copy_binding_ok(entry, event, value=None):
         value if value is not None else entry.get("value"),
         event, side)
     expected = _canonical_hash({
-        "eventId": str(entry.get("eventId")
-                       or _d(event).get("eventId") or ""),
+        "eventId": event_identifier(entry),
         "field": field, "side": side,
         "team": normalized.get("team"), "value": normalized,
         "first_answer_hash": first,
@@ -1296,8 +1342,9 @@ def _derived_binding_ok(entry, event, value):
     and a recomputed value hash. Named cache trust boundary as
     in equal_copy_requery_record: judged rows are not persisted
     here, so this stops unbound and mismatched entries, never
-    proves rows were judged. Lane 380: the entry must also
-    name this event, as in equal_copy_binding_ok."""
+    proves rows were judged. Lane 380 and 412: the entry must
+    also name this event through the shared identifier reader,
+    as in equal_copy_binding_ok."""
     if not isinstance(entry, dict):
         return False
     if not _entry_event_matches(entry, event):
@@ -1320,8 +1367,7 @@ def _derived_binding_ok(entry, event, value):
             and _hex64(derived.get("rows_hash"))):
         return False
     expected = _canonical_hash({
-        "eventId": str(entry.get("eventId")
-                       or _d(event).get("eventId") or ""),
+        "eventId": event_identifier(entry),
         "field": field, "side": side, "team": team,
         "value": value, "truth": truth,
         "rows_hash": derived["rows_hash"]})
