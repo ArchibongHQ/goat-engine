@@ -140,15 +140,21 @@ _RULE_NOUN = r"(?:legs?|picks?|fixtures?|selections?|codes?|slips?|odds)"
 # limit in the module docstring.
 _CAP_KEYWORD = (r"(?:at[\s-]+most|no[\s-]+more[\s-]+than|"
                 r"not[\s-]+more[\s-]+than|never[\s-]+more[\s-]+than|"
-                r"maximum(?!\s+load\b)|max|cap(?!\s+table\b)|capped|"
+                r"maximum(?!\s+load\b)|max|minimum|min|"
+                r"cap(?!\s+table\b)|capped|"
                 r"ceiling|floor(?!\s+plan\b)|"
                 r"(?<!load\s)limit(?!\s+of\s+liability\b)|limited|quota|"
                 r"exceed|exceeds|exceeding)")
 _RULE_UNIT = r"(?:league|fixture|match)"
 # Connector words only between a cap keyword and its quantity, so a
 # lawful quantity earlier in the sentence cannot be skipped over to
-# reach a rule noun later in the same sentence.
+# reach a rule noun later in the same sentence. Set, fixed and
+# placed are connectors, so "cap set at two legs" and "ceiling
+# fixed at 2.10 odds" reach the quantity, while "cap set at two
+# reviewers" and "ceiling set at 500 words" stay lawful because no
+# rule noun or rule unit follows the quantity.
 _CONNECTORS = (r"(?:(?:at|to|of|on|for|equals?|is|are|the|a|an|"
+               r"set|fixed|placed|"
                r"total|overall|allowed|permitted)[\s:]+){0,4}?")
 CAP_PATTERNS = (
     # Keyword first, bound to a rule noun or a rule per-unit phrase:
@@ -163,26 +169,33 @@ CAP_PATTERNS = (
                r"\b\)?\s+(?:(?:of\s+)?" + _RULE_NOUN +
                r"\b|per\s+" + _RULE_UNIT + r"\b)", re.IGNORECASE),
     # Keyword, then rule noun, then quantity: "cap legs per league
-    # at two", "cap odds at 2.10", "ceiling on odds of 2.10".
+    # at two", "cap odds at 2.10", "ceiling on odds of 2.10",
+    # "maximum legs: two", "cap on legs: two", "minimum odds 1.19".
+    # Colon or equals between the noun and the quantity binds the
+    # same way a space does.
     re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:=()]+" + _CONNECTORS +
-               _RULE_NOUN + r"\b(?:\s+[a-z]+){0,4}?\s+" + QUANTITY +
+               _RULE_NOUN + r"\b(?:\s+[a-z]+){0,4}?[\s:=]+" + QUANTITY +
                r"\b", re.IGNORECASE),
     # Rule noun, then keyword, then quantity: "odds ceiling 2.10",
-    # "odds capped at 2.10", "slips quota equals two".
+    # "odds capped at 2.10", "slips quota equals two",
+    # "odds minimum 1.19", "odds floor set at 1.19". Minimum binds
+    # exactly as floor does; "minimum two workers" stays lawful
+    # because no rule noun follows the quantity.
     re.compile(r"\b" + _RULE_NOUN +
                r"\s+(?:ceiling|cap|capped|limit|limited|maximum|max|"
-               r"quota|floor)\b[\s:=()]+" + _CONNECTORS + QUANTITY +
-               r"\b", re.IGNORECASE),
+               r"minimum|min|quota|floor)\b[\s:=()]+" + _CONNECTORS +
+               QUANTITY + r"\b", re.IGNORECASE),
     # Number first, bound the same way: "two legs per league max",
     # "each league contributes two legs at most". Two workers
     # maximum stays lawful proof wording.
     re.compile(r"\b" + QUANTITY + r"\b\s+(?:of\s+)?" + _RULE_NOUN +
                r"\b(?:\s+[a-z]+){0,4}?\s+"
-               r"(?:max|maximum|cap|ceiling|limit|quota|at\s+most|"
-               r"no\s+more)\b", re.IGNORECASE),
+               r"(?:max|maximum|minimum|cap|ceiling|limit|quota|"
+               r"at\s+most|no\s+more)\b", re.IGNORECASE),
     re.compile(r"\b" + QUANTITY + r"\s+per\s+" + _RULE_UNIT +
                r"\b(?:\s+[a-z]+){0,2}?\s+"
-               r"(?:max|maximum|cap|ceiling|limit|quota|at\s+most)\b",
+               r"(?:max|maximum|minimum|cap|ceiling|limit|quota|"
+               r"at\s+most)\b",
                re.IGNORECASE),
     # Negated over a quantity of a rule noun: "no league may supply
     # over two legs". Reviewers in the same shape stay lawful.
@@ -191,7 +204,7 @@ CAP_PATTERNS = (
                re.IGNORECASE),
     # Number-hyphen-noun maximum: "two-leg maximum".
     re.compile(r"\b" + NUMBER + r"[- ]" + _RULE_NOUN +
-               r"[- ](?:max|maximum|cap|ceiling|limit|quota)\b",
+               r"[- ](?:max|maximum|minimum|cap|ceiling|limit|quota)\b",
                re.IGNORECASE),
     # Bare quota shape: "two legs per league" stated as a rule,
     # including "a pair of legs per league at most".
@@ -213,14 +226,16 @@ CAP_PATTERNS = (
                r"(?:more|less|fewer)\s+than\s+" + QUANTITY + r"\b",
                re.IGNORECASE),
     # Quantity-per-unit shapes: "legs per league: two",
-    # "per league, two legs", "two per league". Per cent stays
-    # lawful proof wording.
+    # "per league, two legs", "two per league". The bare quantity
+    # per shape binds to a rule unit, so "two per panel", "two per
+    # shift", "three tests per suite" and per cent stay lawful
+    # proof wording while "two per league" refuses.
     re.compile(r"\b" + _RULE_NOUN + r"\s+per\s+\w+\s*[:=]\s*" +
                QUANTITY + r"\b", re.IGNORECASE),
     re.compile(r"\bper\s+\w+\s*,\s*" + QUANTITY + r"\s+" +
                _RULE_NOUN + r"\b", re.IGNORECASE),
-    re.compile(r"\b" + QUANTITY + r"\s+per\s+"
-               r"(?!cent\b|percent\b)\w+", re.IGNORECASE),
+    re.compile(r"\b" + QUANTITY + r"\s+per\s+(?:"
+               + _RULE_UNIT + r"|slips?)\b", re.IGNORECASE),
     # Or-lower and or-fewer shapes: "odds of 2.10 or lower only",
     # "two legs or fewer per league".
     re.compile(r"\b" + _RULE_NOUN + r"\s+of\s+" + QUANTITY +
