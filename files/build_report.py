@@ -6522,7 +6522,9 @@ def main(argv=None):
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{('<meta name="board-generation-id" content="' + esc(_generation_id) + '">') if _generation_id else ''}
+{(('<meta name="board-generation" content="' + esc(_generation_id) + '">'
+     '<meta name="board-generation-id" content="' + esc(_generation_id) + '">')
+    if _generation_id else '')}
 <title>{revised_title}GOAT AI, daily report, {report_date_long}</title>
 <style>{CSS}</style></head>
 <body>{hero_html}

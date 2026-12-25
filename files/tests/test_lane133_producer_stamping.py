@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import board_acceptance_gate
 import board_generation_agreement as agreement
+import build_report
 import generation_producers as producers
 import withheld_page
 import worker_sequencer
@@ -310,6 +311,33 @@ class ProducerStampingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             producers.ensure_report_generation_marker(
                 marked, "another-generation")
+
+    def test_report_producer_writes_both_generation_markers(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "verdicts.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump({"date": RUN_DATE,
+                           "generation_id": GENERATION,
+                           "verdicts": []}, handle)
+            with open(os.path.join(folder, "events.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump([], handle)
+            with mock.patch.object(build_report, "BASE", folder), \
+                    mock.patch.object(
+                        build_report, "_run_release_gate",
+                        return_value={"passed": True,
+                                      "withheld": False}):
+                build_report.main([])
+            with open(os.path.join(folder, "report.html"),
+                      encoding="utf-8") as handle:
+                page = handle.read()
+        self.assertIn(
+            'name="board-generation" content="%s"' % GENERATION,
+            page)
+        self.assertIn(
+            'name="board-generation-id" content="%s"' % GENERATION,
+            page)
 
     def test_withheld_page_carries_both_generation_markers(self):
         page = withheld_page.build_withheld_html(
