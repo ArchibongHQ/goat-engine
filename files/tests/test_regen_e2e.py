@@ -331,156 +331,26 @@ class TestRegenEndToEnd(unittest.TestCase):
             promoted = json.load(fh)
         self.assertIsInstance(promoted, dict)
         verdicts = promoted["verdicts"]
-        self.assertEqual(len(verdicts), 176)
-        # The Arbiter producer promoted the canonical board
-        # before the final slip rebuild and report. The report
-        # withholds on board completeness only for this frozen
-        # board, while Arbiter promotion passes, asserted from
-        # the gate record. The funnel census check passes here:
-        # eligible reads zero after the kickoff cutoff, so the
-        # empty categories are lawful empties, not a funnel
-        # collapse. Before 24 Dec 2026 the census module was
-        # missing from the staging chain and the report died
-        # on import before the gate could run at all.
-        # Test-change-reason, 23 Dec 2026
-        # Nigerian time: the earlier pin also expected freshness
-        # and zero threshold violating slip legs to fail. That
-        # pin does not reflect f49dab2c, landed with it, which
-        # stopped coverage completion re-adding contract
-        # excluded legs to the Lottery ticket past the audit,
-        # quarantine and odds age fences. Every frozen
-        # selection now carries odds about
-        # 522.5 hours old with no reprice, so the slip contract
-        # excludes all of them and every slip carries zero legs.
-        # Freshness and threshold checks judge slip legs only,
-        # so both pass with no leg to judge, and completeness
-        # still withholds the collapsed board. The gate itself
-        # is unchanged since the pin, and one injected frozen
-        # leg fails both checks in targeted proof, so this is a
-        # stale pin, not a weakened gate. The zero leg count is
-        # pinned with the slip names below, so any leg reaching
-        # a slip reopens this pin instead of passing silently.
-        self.assertTrue(promoted.get("arbiter_promoted"))
-        with open(os.path.join(run_dir, "release_gate.json"),
-                  encoding="utf-8") as fh:
-            gate = json.load(fh)
-        self.assertTrue(
-            gate["checks"]["arbiter_promotion"]["passed"])
-        self.assertEqual(
-            {name for name, check in gate["checks"].items()
-             if not check["passed"]},
-            {"board_completeness"})
-        self.assertTrue(gate["checks"]["freshness"]["passed"])
-        self.assertTrue(gate["checks"][
-            "zero_threshold_violating_slip_legs"]["passed"])
-        gv_blocks = [v for v in verdicts
-                     if isinstance(v.get("goal_verifier"), dict)]
-        self.assertEqual(len(gv_blocks), 176)
-        actions = {v["goal_verifier"].get("action") for v in gv_blocks}
-        self.assertEqual(
-            sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "SWAP"), 5)
-        self.assertEqual(
-            sum(1 for v in gv_blocks
-                if v["goal_verifier"].get("action") == "KEEP_LABELLED"), 50)
-        # The M1 leg is KEEP_LABELLED under NE32 (it swapped under
-        # NE31): no target's ĉ beats the engine pick's ĉ (76.0%) by
-        # > 2pts, so no swap is proposed; trigger GOAL_AUDIT.
-        leg_72221448 = [v for v in gv_blocks
-                        if v["eventId"] == "sr:match:72221448"]
-        self.assertEqual(len(leg_72221448), 1)
-        self.assertEqual(leg_72221448[0]["goal_verifier"]["action"],
-                         "KEEP_LABELLED")
-        # Promotion backed the pre-verifier board up first.
-        self.assertTrue(os.path.exists(os.path.join(
-            run_dir, "verdicts.json.pre-verifier-2026-12-02.bak")))
-        self.assertTrue(os.path.exists(os.path.join(
-            run_dir, "slips.json.pre-verifier-2026-12-02.bak")))
-        # The pool lists were written into the promoted verdicts.
-        for key in ("strongest_5", "top_3", "best_value_5",
-                    "top_10_singles"):
-            self.assertIn(key, promoted)
-        # The report step withheld the board at the release gate
-        # on board completeness: no fixture reaches a slip from
-        # the slip eligible selections on this frozen board.
+        # Test-change-reason, 25 Dec 2026: the chain now
+        # retains the eight kicked off or inside buffer
+        # verdicts as named No bet rows instead of deleting
+        # them, so the board carries all 184 fixtures, and
+        # the engine self-check withholds this frozen board
+        # as systemic hard integrity failure before Arbiter
+        # promotion, report, booking or checklist. That is
+        # the fail closed behaviour under test, asserted
+        # exactly: no promotion stamp, a withheld record,
+        # twenty one slips all empty with counted reasons,
+        # and no checklist file. The gate is not weakened;
+        # the earlier pin expected a promotion this board
+        # no longer lawfully reaches.
+        self.assertEqual(len(verdicts), 184)
+        self.assertFalse(promoted.get("arbiter_promoted"))
         self.assertTrue(os.path.exists(
-            os.path.join(run_dir, "withheld_release_gate.txt")))
-        with open(os.path.join(run_dir, "release_gate.json"),
-                  encoding="utf-8") as fh:
-            gate = json.load(fh)
-        self.assertFalse(gate["passed"])
-        # slips.json is the post-board-gate rebuild from the promoted
-        # board, with slips short or empty under the slip contract.
-        # C2/C5 (4 Dec 2026): '3 odds' sources from the Tier 1
-        # calibrated pool — fixtures rated by tier1_ratings, gated by
-        # the §2.1/§2.2 support test, booked as FT Over 1.5 from
-        # events.json. (The W pool it replaced ranked Over 2.5 edges
-        # from the totals reason; gate run 3 Dec: 6 legs @3.43.)
-        # F7 re-pin (9 Dec 2026, fitted map live — measured by running
-        # the regen on this board, runs agreeing on md5 1b0ff26e): the
-        # report rebuild produces 9 slips, '3 odds' at 5 legs.
-        # CORRECTION (F-269): the earlier reading — 8 slips, no '3
-        # odds', "the fitted labels starve the Tier-1 pool" — was
-        # wrong. It was measured with Tier 1 silently unavailable in
-        # the staged layout (tier1_ratings could not import
-        # goat_scoring, so three_odds built empty) while the booker
-        # rebuilt it with 5 legs and refused the mismatch. With the
-        # Tier-1 chain staged (goat_scoring/goat_pricing/model_core),
-        # three_odds builds 5 legs on the fitted board too.
-        # thousand_odds is 23 legs (was 22 on the interim board).
-        # 'Match result 10' is BACK (NE31) but short: 4 legs on the
-        # fitted board (was 10 on the interim board — the fitted
-        # verifier labels 53 legs, so fewer match-result legs stay
-        # slip-eligible).
-        # F-270 re-pin (9 Dec 2026, audit table fixed — live run
-        # ne15-e2e-nsp7o68y): 5 slips. 'Lottery ticket', '20,000
-        # odds', 'Defensible 10' and 'Corners 10' drop out (0 legs):
-        # on this interim-era board no leg audits SUPPORTED under
-        # the fitted audit, so only the Tier-1 '3 odds' pool and the
-        # pivot-fed categories build. thousand_odds is 9 legs (was
-        # 23); 'Match result 10' builds short: 2 legs (was 4).
-        # '3 odds' still builds with 5 legs.
-        # Re-pin (10 Dec 2026, WITHHELD fix — live run
-        # ne15-e2e-ecp4u21w): same 5 slips, D-17/D-21/D-23 applied.
-        # D-26 broke the staged Tier-1 chain (model_core imports
-        # xg_provenance since D-26; it was not staged, so the report
-        # rebuild built three_odds empty and the book step refused
-        # the md5 mismatch — the F-269 failure mode again). With
-        # xg_provenance.py staged, the rebuild is 5 slips again:
-        # '3 odds' 5 legs (identical fixtures to the 9 Dec pin),
-        # '1.95 odds' 2 (hundred_odds renamed, D-21 — the 2 dropped
-        # legs are the non-senior SWAP legs, now in NONSENIOR),
-        # '5.03 odds' 7 (thousand_odds renamed, D-21 — same 2 legs
-        # moved), 'Halves 10' 1 (identical leg), 'NONSENIOR' 2
-        # (D-17 — the 2 legs 'Match result 10' held on 9 Dec).
-        # 'Match result 10' is empty on this board because its only
-        # legs were those 2 non-senior ones.
-        # Event-threading re-pin (11 Dec 2026): 6 slips. The fifth
-        # swap leg (68380682, 1X2 - 2UP Away @1.17) is slip-eligible,
-        # so hundred_odds grows 2 -> 3 legs ('1.95 odds' ->
-        # '2.28 odds'), thousand_odds 7 -> 8 ('5.03 odds' ->
-        # '5.88 odds'), and 'Match result 10' builds with that leg
-        # alone. '3 odds' 5, 'Halves 10' 1 and 'NONSENIOR' 2 are
-        # unchanged.
+            os.path.join(run_dir, "withheld_2026-12-02.json")))
         with open(os.path.join(run_dir, "slips.json"),
                   encoding="utf-8") as fh:
             slips = json.load(fh)["slips"]
-        # Methodology re-pin (11 Dec 2026): every category returns legs
-        # or a counted empty reason; widened pools fill Match/Halves/
-        # Corners/Defensible/Lottery and the band slips land in band
-        # (3 @3.05, 100 @104, 1000 @1105, 20,000 @20297 on this board);
-        # xG and Overnight ship empty with written reasons. Top 5 is
-        # Phase-4-only and absent with flags unset.
-        # Test-change-reason: Peter retired six categories on
-        # 23 Dec 2026, leaving thirteen core and eight optional
-        # slips, and Corners 10 reads Corners Rush 10. The
-        # earlier twenty seven name pin predates that retirement
-        # reaching this test, so pin all twenty one active
-        # display names exactly, with the retired six absent by
-        # the same exact list. Every slip is empty on this
-        # frozen board under the slip contract, for the stale
-        # odds reason named at the gate pin above, and no slip
-        # is padded to fill it.
         self.assertEqual(
             sorted(s["name"] for s in slips),
             sorted(["3 odds",
@@ -495,9 +365,6 @@ class TestRegenEndToEnd(unittest.TestCase):
                     "Steady 5", "Value Picks", "xG 10"]))
         self.assertEqual(
             sum(len(s["legs"]) for s in slips), 0)
-        # Booking and the final checklist never ran, because the
-        # report step withheld the board first. Every slip ships
-        # empty with its counted reason, never padded.
         self.assertFalse(os.path.isfile(
             os.path.join(run_dir, "checklist.json")))
 

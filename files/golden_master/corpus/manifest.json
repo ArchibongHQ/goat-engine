@@ -33,8 +33,8 @@
    "sha256": "4b2a4b7b182fb7db4de2db656a0e3265339ed5515809aee3683525e006b98e0a"
   },
   "outputs_frozen/validate_v6_corrected.stdout.txt": {
-   "bytes": 99540,
-   "sha256": "27812d2db231c968602791c50010a64889e6be68b64fbbf763742b02e503b5a6"
+   "bytes": 113963,
+   "sha256": "ef89e01cd806fe64ae032a0ea2fec2ee4acdf20e883325aecca1baf21eadca32"
   },
   "outputs_frozen/verifier_swaps_2026-12-01.json": {
    "bytes": 685,
@@ -65,16 +65,16 @@
  },
  "gate_code_as_run": {
   "board_gate.py": {
-   "bytes": 117010,
-   "sha256": "0c0305edea6490f23231e3690411b65ba6d06a1b5ee1c8e6390f6d857e5ca955"
+   "bytes": 122754,
+   "sha256": "f0cba5ee5e869868f46f9c4c58ad3b2db7e73f37e50a45cb57e194e779de0738"
   },
   "goat_scoring.py": {
    "bytes": 106065,
    "sha256": "3d164cfcdae4b1402e636d771d010bb5776899491bbd0796b2f605243a6f1545"
   },
   "validate_board.py": {
-   "bytes": 96751,
-   "sha256": "b55408d836948262fba162cc8eccd4764be2c9dd5d4a23ae91112b1820227e06"
+   "bytes": 110400,
+   "sha256": "98f2a870a233158492e52e3eacb2b9e7d8a4f491b80439c0cfc6eb1db463c27e"
   },
   "verify_board.py": {
    "bytes": 90862,
@@ -109,7 +109,7 @@
  },
  "governing_objective": "Accuracy first (Peter, 1 Dec 2026 ~19:39 WAT, Option 1): the most accurate possible assessment of every SportyBet Nigeria fixture; success measured first by hit rate against claimed confidence (calibration), second by closing-line value; EV is a ranking input, never a filter. This master locks behaviour so future changes cannot silently move calibration.",
  "master": "E7 golden master",
- "master_version": "v17",
+ "master_version": "v18",
  "not_pinned": {
   "codes_v6_corrected.json / slips booking codes": "booking artefacts, not gate outputs; the gate never sees them.",
   "football_data/": "excluded from the frozen invocation by design (gismo-only run).",
