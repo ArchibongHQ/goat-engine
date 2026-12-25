@@ -215,8 +215,28 @@ def category_population_census(categories, final_event_ids,
     total_legs = 0
     malformed_legs = 0
     malformed_categories = []
+    malformed_category_shapes = []
+    if categories is not None \
+            and not isinstance(categories, dict):
+        malformed_category_shapes.append(
+            "the categories record itself")
+        categories = {}
     for name, info in (categories or {}).items():
-        legs = (info or {}).get("legs") or []
+        if not isinstance(info, dict):
+            # Lane 350: category info as a list crashed the
+            # census with AttributeError. A malformed shape
+            # is a named census fault and fails closed,
+            # never a crash and never counted population.
+            malformed_category_shapes.append(str(name))
+            per_category[name] = {
+                "legs": 0, "unique_fixtures": 0,
+                "empty_reason": None,
+            }
+            continue
+        legs = info.get("legs") or []
+        if not isinstance(legs, list):
+            malformed_category_shapes.append(str(name))
+            legs = []
         events = []
         for leg in legs:
             event_id = None
@@ -277,6 +297,11 @@ def category_population_census(categories, final_event_ids,
             "duplicate signed final event identifiers were "
             "counted once and named: %s"
             % ", ".join(duplicate_finals))
+    if malformed_category_shapes:
+        faults.append(
+            "malformed category record shape in %s, named "
+            "malformed and counted as no population"
+            % ", ".join(malformed_category_shapes))
     if empty_without_reason:
         empty_words = (
             "%s empty, %s of them without a named reason "
@@ -313,6 +338,8 @@ def category_population_census(categories, final_event_ids,
         "builder_status": builder_status,
         "malformed_legs": malformed_legs,
         "malformed_leg_categories": malformed_categories,
+        "malformed_category_shapes":
+            malformed_category_shapes,
         "duplicate_final_event_ids": duplicate_finals,
         "total_legs": total_legs,
         "signed_finals": len(finals),
@@ -369,8 +396,11 @@ def reconciliation_record(result, applied, universe_rows,
     Every mismatch is a named fault in the record and the
     plain sentence, and counts_consistent is false.
     """
-    summary = (result or {}).get("summary") or {}
-    fixtures = (result or {}).get("fixtures") or []
+    result = result if isinstance(result, dict) else {}
+    summary = result.get("summary")
+    summary = summary if isinstance(summary, dict) else {}
+    fixtures = result.get("fixtures")
+    fixtures = fixtures if isinstance(fixtures, list) else []
     applied_by_id = {}
     duplicate_applied = []
     for row in applied or []:
@@ -473,6 +503,23 @@ def reconciliation_record(result, applied, universe_rows,
             "summary chosen %s does not match %s fixtures "
             "with a final pick"
             % (choices, len(final_pick_ids)))
+    # Lane 350: a missing or non-integer engine split read
+    # as consistent and printed None in the plain sentence.
+    # The split is part of the proof, so absence faults by
+    # name and counts_consistent is false.
+    for label, value in (("chosen GOAT", chosen_goat),
+                         ("chosen Oracle", chosen_oracle)):
+        if not isinstance(value, int) \
+                or isinstance(value, bool):
+            faults.append(
+                "summary %s is not recorded as a count, so "
+                "the engine split cannot be proven" % label)
+    producer_faults = summary.get("producer_faults")
+    if not isinstance(producer_faults, int) \
+            or isinstance(producer_faults, bool):
+        faults.append(
+            "summary producer faults is not recorded as a "
+            "count, so producer faults cannot be proven")
     if all(isinstance(value, int)
            and not isinstance(value, bool)
            for value in (choices, chosen_goat, chosen_oracle)) \
@@ -513,6 +560,9 @@ def reconciliation_record(result, applied, universe_rows,
             " Fault: %s. This record does not reconcile "
             "until the named fault is fixed at cause."
             % "; ".join(faults))
+    def _count_words(value):
+        return value if isinstance(value, int) \
+            and not isinstance(value, bool) else "not recorded"
     plain = (
         "Arbiter made %s choices, %s GOAT and %s Oracle. "
         "Counted on the applied board rows, %s signed "
@@ -521,10 +571,11 @@ def reconciliation_record(result, applied, universe_rows,
         "identifier with its reason. Producer faults with no "
         "final pick: %s. Producer skips before signing: %s, "
         "counted by reason. %s%s"
-        % (choices, chosen_goat, chosen_oracle, len(signed),
+        % (_count_words(choices), _count_words(chosen_goat),
+           _count_words(chosen_oracle), len(signed),
            "" if len(signed) == 1 else "s", len(exclusions),
            "" if len(exclusions) == 1 else "s",
-           summary.get("producer_faults"), len(skipped),
+           _count_words(producer_faults), len(skipped),
            buffer_words, fault_words))
     return {
         "universe_verdict_rows": len(universe_ids),

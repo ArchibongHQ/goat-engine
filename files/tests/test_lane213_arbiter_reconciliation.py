@@ -688,6 +688,183 @@ class TestLane284ReReviewRepair(unittest.TestCase):
         self.assertTrue(ok, reasons)
 
 
+class TestLane350ArbiterRepair2(unittest.TestCase):
+    """Lane 338 findings, repaired lane 350, 25 Dec 2026.
+
+    The exact signed leg must read one way at parity, family
+    and final fence. A copied stamp never widens thin scope.
+    Missing counts fault by name. The A1 penalty is enforced
+    at 25 whether or not the label arrived first. An absent
+    specifier proves the signed line only when the signed
+    specifier is absent and the outcome carries the line.
+    """
+
+    def setUp(self):
+        self.cfg = slip_builder.load_config(CONFIG)
+
+    def test_exact_signed_not_supported_parity_ok_labelled(self):
+        verdict = final_row(implied_prob=63.3, ev_value=-2.0)
+        leg = dict(verdict)
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertNotIn("evidence_floor", record["reasons"])
+        self.assertIn("audit_not_supported", record["labels"])
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+        self.assertTrue(
+            leg_parity.slip_admission_ok("steady_5", leg))
+        ok, reasons = slip_builder.slip_admission(
+            dict(verdict), self.cfg, "steady_5", verdict=verdict)
+        self.assertTrue(ok, reasons)
+
+    def test_thin_cross_market_copied_stamp_fences_parity(self):
+        verdict = final_row(thin_data=True, implied_prob=63.3)
+        synthetic = {
+            "eventId": verdict["eventId"], "market": "Over/Under",
+            "specifier": "total=1.5", "outcome": "Over 1.5",
+            "odds": 1.9, "confidence": 60.0, "thin_data": True,
+            "arbiter_final": True,
+            "evidence_verdict": "NOT_SUPPORTED",
+            "implied_prob": 60.0,
+            "parity": {"verdict_market": verdict["market"],
+                       "verdict_outcome": verdict["outcome"],
+                       "verdict_specifier": verdict["specifier"]},
+        }
+        for category in ("steady_5", "lottery_ticket"):
+            reasons = leg_parity.admission_reasons(
+                category, dict(synthetic))
+            self.assertIn("thin_data", reasons, category)
+            self.assertFalse(leg_parity.slip_admission_ok(
+                category, dict(synthetic)), category)
+        exact = dict(verdict)
+        exact["parity"] = {
+            "verdict_market": verdict["market"],
+            "verdict_outcome": verdict["outcome"],
+            "verdict_specifier": verdict["specifier"]}
+        self.assertNotIn(
+            "thin_data",
+            leg_parity.admission_reasons("steady_5", exact))
+
+    def test_reconciliation_missing_split_faults_no_none(self):
+        result = {
+            "summary": {"chosen": 1},
+            "fixtures": [{"event_id": "sr:match:1",
+                          "final_pick": {
+                              "chosen_engine": "goat"}}],
+        }
+        applied = [{"eventId": "sr:match:1",
+                    "verdict": "SELECTION",
+                    "arbiter_final": True}]
+        universe = [{"eventId": "sr:match:1"}]
+        rec = arbiter_producer.reconciliation_record(
+            result, applied, universe, universe, [], [])
+        self.assertFalse(rec["counts_consistent"])
+        faults = " ".join(rec["reconciliation_faults"])
+        self.assertIn("chosen GOAT", faults)
+        self.assertIn("chosen Oracle", faults)
+        self.assertIn("producer faults", faults)
+        self.assertNotIn("None", rec["plain"])
+
+    def test_prelabelled_cross_market_penalty_enforced_25(self):
+        verdict = final_row()
+        synthetic = {
+            "eventId": verdict["eventId"], "market": "Over/Under",
+            "specifier": "total=1.5", "outcome": "Over 1.5",
+            "odds": 1.9, "confidence": 60.0,
+            "evidence_verdict": "NOT_SUPPORTED",
+            "gate_labels": ["audit_not_supported"],
+            "ranking_penalty_pts": 0.0,
+        }
+        for _ in range(2):
+            ok, reasons = slip_builder.slip_admission(
+                synthetic, self.cfg, "steady_5", verdict=verdict)
+            self.assertTrue(ok, reasons)
+            self.assertEqual(
+                synthetic["ranking_penalty_pts"], 25.0)
+        verdict = final_row(
+            implied_prob=63.3, gate_labels=[],
+            ranking_penalty_pts=0.0,
+            priced_legs=[{
+                "market": "Over/Under", "specifier": "total=1.5",
+                "outcome": "Over 1.5", "odds": 1.17,
+                "confidence": 80.0,
+                "evidence_verdict": "NOT_SUPPORTED",
+                "gate_labels": ["audit_not_supported"],
+                "ranking_penalty_pts": 0.0}])
+        views = oracle_views.build_oracle_views([verdict])
+        ladder = views["oracle_ladder_over15"]["legs"]
+        self.assertEqual(len(ladder), 1, views)
+        self.assertEqual(ladder[0]["ranking_penalty_pts"], 25.0)
+
+    def test_specifier_absent_generic_outcome_not_exact(self):
+        verdict = final_row(
+            market="Over/Under", specifier="total=1.5",
+            outcome="Over", implied_prob=63.3)
+        leg = dict(verdict, specifier=None)
+        record = leg_parity.stamp_parity(dict(leg), verdict)
+        self.assertFalse(record["ok"], record)
+        self.assertIn("evidence_floor", record["reasons"])
+        ok, reasons = slip_builder.slip_admission(
+            dict(leg), self.cfg, "steady_5", verdict=verdict)
+        self.assertFalse(ok)
+        self.assertIn("audit_not_supported", reasons)
+        priced = final_row(
+            market="Over/Under", specifier="total=1.5",
+            outcome="Over", implied_prob=63.3, gate_labels=[],
+            ranking_penalty_pts=0.0,
+            priced_legs=[{
+                "market": "Over/Under", "specifier": None,
+                "outcome": "Over", "odds": 1.9,
+                "confidence": 60.0,
+                "evidence_verdict": "NOT_SUPPORTED"}])
+        views = oracle_views.build_oracle_views([priced])
+        shipped = [leg for view in views.values()
+                   for leg in view["legs"]
+                   if leg["outcome"] == "Over"
+                   and not leg.get("specifier")]
+        self.assertEqual(shipped, [], views)
+
+    def test_specifier_absent_exact_when_line_in_outcome(self):
+        verdict = final_row(
+            market="Over/Under", specifier="",
+            outcome="Over 1.5", implied_prob=63.3,
+            ev_value=-2.0)
+        leg = dict(verdict, specifier=None)
+        record = leg_parity.stamp_parity(dict(leg), verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertIn("audit_not_supported", record["labels"])
+        ok, reasons = slip_builder.slip_admission(
+            dict(leg), self.cfg, "steady_5", verdict=verdict)
+        self.assertTrue(ok, reasons)
+
+    def test_market_alias_canonical_own_market_identity(self):
+        verdict = final_row(
+            market="Both Halves Under X.5",
+            specifier="total=1.5", outcome="No",
+            implied_prob=63.3, ev_value=-2.0)
+        exact = dict(verdict, market="Both Halves Under 1.5")
+        record = leg_parity.stamp_parity(dict(exact), verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertIn("audit_not_supported", record["labels"])
+        synthetic = dict(
+            exact, outcome="Yes", sourced_from="family_best_line")
+        record = leg_parity.stamp_parity(
+            dict(synthetic), verdict)
+        self.assertFalse(record["ok"], record)
+        self.assertIn("evidence_floor", record["reasons"])
+
+    def test_census_category_list_named_fault_no_crash(self):
+        census = arbiter_producer.category_population_census(
+            {"steady_5": [{"event_id": "sr:match:1"}]},
+            ["sr:match:1"])
+        self.assertFalse(census["census_complete"])
+        self.assertIn("steady_5", census["plain"])
+        self.assertIn("malformed", census["plain"])
+        census = arbiter_producer.category_population_census(
+            [{"steady_5": {"legs": []}}], ["sr:match:1"])
+        self.assertFalse(census["census_complete"])
+        self.assertIn("malformed", census["plain"])
+
+
 class TestStaleContractCommentsRemoved(unittest.TestCase):
     def test_no_comment_rebuilds_the_signed_final_fence(self):
         stale = {

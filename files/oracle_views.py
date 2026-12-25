@@ -26,6 +26,10 @@ try:
     from market_register import is_under_direction as _register_banned
 except Exception:  # noqa: BLE001 - local fallback below
     _register_banned = None
+try:
+    import leg_parity as _parity
+except Exception:  # noqa: BLE001 - audit legs fail closed below
+    _parity = None
 
 MAX_LEGS = 50
 STATS_BEST_MAX = 40
@@ -151,36 +155,28 @@ def _leg_entry(verdict, source):
         # signed leg is settled and ships labelled here too,
         # never erased from the view. Thin data drops either
         # way below, unchanged by A1.
-        verdict_market = str(verdict.get("market") or (
-            verdict.get("bookAs") or {}).get("market_name")
-            or "").strip().lower()
-        def _norm_spec(value):
-            text = str(value or "").strip().lower()
-            return text.rsplit("=", 1)[1].strip() \
-                if "=" in text else text
-        exact_signed = bool(
-            merged.get("arbiter_final") is True
-            and str(market).strip().lower() == verdict_market
-            and str(outcome).strip().lower() == str(
-                verdict.get("outcome") or (
-                    verdict.get("bookAs") or {}).get(
-                        "selection_desc") or "").strip().lower()
-            and (not _norm_spec(row.get("specifier"))
-                 or not _norm_spec(verdict.get("specifier"))
-                 or _norm_spec(row.get("specifier"))
-                 == _norm_spec(verdict.get("specifier"))))
-        if not exact_signed and (
-                not market or not verdict_market or
-                str(market).strip().lower() == verdict_market):
+        # Lane 350: one exact identity definition in
+        # leg_parity, shared with parity and slip
+        # admission. An absent specifier beside a generic
+        # outcome against a signed total is an unknown
+        # line and drops as own-market synthetic. Alias
+        # spellings canonicalise to one market. The A1
+        # penalty of 25 is enforced whether or not the
+        # label arrived first, idempotent on the penalty
+        # applied, never on label presence.
+        probe = dict(row)
+        probe.update({"eventId": event_id, "market": market,
+                      "outcome": outcome})
+        exact_signed = bool(_parity is not None
+                            and _parity.exact_signed_leg(
+                                probe, verdict))
+        cross_market = bool(_parity is not None
+                            and _parity.cross_market_synthetic(
+                                probe, verdict))
+        if not exact_signed and not cross_market:
             return None
-        gate = merged.setdefault("gate_labels", [])
-        if not isinstance(gate, list):
-            gate = merged["gate_labels"] = list(gate or [])
-        if "audit_not_supported" not in gate:
-            gate.append("audit_not_supported")
-            base = _num(merged.get("ranking_penalty_pts"))
-            if base is not None:
-                merged["ranking_penalty_pts"] = base + 25.0
+        if _parity is not None:
+            _parity.stamp_audit_label_penalty(merged)
     if merged.get("thin_data"):
         return None
     leg = copy.deepcopy(merged)

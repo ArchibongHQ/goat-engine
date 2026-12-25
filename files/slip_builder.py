@@ -1765,71 +1765,42 @@ def _leg_identity(row):
 def _is_exact_signed_leg(leg, verdict):
     """True only when this leg is the exact signed Arbiter leg.
 
-    Lane 284, 25 Dec 2026: slip_admission exempted any leg
-    judged beside a signed verdict, so a synthetic leg in a
-    different market borrowed the final exemption and kept
-    neither its audit nor its thin reason at admission. The
-    exemption belongs to the exact leg Arbiter signed, by
-    booking identity. A copied signed stamp on a different
-    market is still synthetic. Synthetic legs keep their
-    audit reason in its own market and its thin reason
-    here. A1 adopted 25 Dec 2026 under Peter delegated
-    approval narrows the synthetic audit fence to its own
-    market; cross-market legs are labelled and penalty
-    ranked in slip_admission instead of fenced.
+    Lane 350, 25 Dec 2026: one definition in leg_parity,
+    shared by parity, slip admission and oracle views, so
+    the surfaces cannot split again. Identity is event,
+    canonical market, specifier and outcome. A copied
+    signed stamp on a different market is still synthetic.
+    An absent specifier proves the signed line only when
+    the signed specifier is absent and the outcome carries
+    the line; a generic outcome against a signed total is
+    an unknown line and fences in its own market. A1
+    narrows the synthetic audit fence to its own market;
+    cross-market legs are labelled and penalty ranked.
     """
-    leg = leg if isinstance(leg, dict) else {}
-    verdict = verdict if isinstance(verdict, dict) else None
-    if verdict is None:
-        return _arbiter_final(leg)
-    if not (_arbiter_final(verdict) or _arbiter_final(leg)):
+    if _parity is None:
         return False
-    if leg is verdict:
-        return _arbiter_final(leg)
-    leg_id = _leg_identity(leg)
-    verdict_id = _leg_identity(verdict)
-    if not leg_id[0] or leg_id[0] != verdict_id[0]:
-        return False
-    if leg_id[1] != verdict_id[1] or leg_id[3] != verdict_id[3]:
-        return False
-    if leg_id[2] and verdict_id[2] \
-            and leg_id[2] != verdict_id[2]:
-        return False
-    return True
+    return _parity.exact_signed_leg(
+        leg, verdict if isinstance(verdict, dict) else None)
 
 
 def _cross_market_synthetic(leg, verdict):
-    """True for a synthetic leg in a different market than the
-    signed verdict on the same fixture. A1 adopted 25 Dec
-    2026 under Peter delegated approval: the synthetic audit
-    fence narrows to its own market, so a cross-market leg
-    carries the audit label printed and penalty-ranked and
-    never fences on that label alone. Unknown market or a
-    different fixture fails closed as not cross-market."""
-    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+    """True for a synthetic leg in a different canonical
+    market than the signed verdict on the same fixture.
+    Alias spellings canonicalise to one market in
+    leg_parity, so spelling cannot turn an own-market leg
+    cross-market. Unknown market or a different fixture
+    fails closed as not cross-market."""
+    if _parity is None:
         return False
-    leg_id = _leg_identity(leg)
-    verdict_id = _leg_identity(verdict)
-    return bool(leg_id[0] and leg_id[0] == verdict_id[0]
-                and leg_id[1] and verdict_id[1]
-                and leg_id[1] != verdict_id[1])
+    return _parity.cross_market_synthetic(leg, verdict)
 
 
 def _stamp_cross_market_audit_label(leg):
-    """Printed audit label plus one ranking penalty, idempotent."""
-    gate = leg.setdefault("gate_labels", [])
-    if not isinstance(gate, list):
-        gate = leg["gate_labels"] = list(gate or [])
-    if "audit_not_supported" in gate:
-        return
-    gate.append("audit_not_supported")
-    base = _num(leg.get("ranking_penalty_pts"))
-    if base is not None:
-        leg["ranking_penalty_pts"] = base + 25.0
-        if isinstance(leg.get("combined_score"), (int, float)):
-            leg["combined_score_labelled"] = round(
-                leg["combined_score"]
-                - leg["ranking_penalty_pts"], 2)
+    """Printed audit label plus the A1 penalty of 25,
+    enforced whether or not the label arrived first and
+    idempotent on the penalty applied (lane 350)."""
+    if _parity is not None:
+        _parity.stamp_audit_label_penalty(leg)
 
 
 def slip_admission(leg, cfg, category, verdict=None):
