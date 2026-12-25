@@ -1747,7 +1747,9 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
                 expected_head = derived.stdout.strip() or None
     except Exception:
         executing_dirty_diff_sha256 = executing_dirty_diff_sha256
-    return assess_final_board(
+    delivery_doc = _load_delivery(delivery_path or os.path.join(
+        run_dir, "delivery_receipts.json"))
+    result = assess_final_board(
         verdicts=_load(os.path.join(run_dir, "verdicts.json")),
         slips=_load(os.path.join(run_dir, "slips.json")),
         booking=_load(booking_path),
@@ -1758,11 +1760,62 @@ def assess_run_dir(run_dir, stage="pre_delivery", expected_head=None,
         arbiter=_load(os.path.join(run_dir, "arbiter_record.json")),
         suite=_load(os.path.join(run_dir, "suite_result.json")),
         enrichment=_load(os.path.join(run_dir, "enrichment_summary.json")),
-        delivery=_load_delivery(delivery_path or os.path.join(
-            run_dir, "delivery_receipts.json")),
+        delivery=delivery_doc,
         scoring=_load(scoring_path),
         stage=stage, file_times=times, expected_head=expected_head,
         executing_dirty_diff_sha256=executing_dirty_diff_sha256)
+    if stage in ("pre_delivery", "delivered"):
+        # Cancelled-code tombstone cross-check (lane727 c6):
+        # receipts cancellations and journal tombstones must
+        # name each other, judged over the three standard
+        # journals beside the run folder. A missing standard
+        # journal counts as empty, so a receipts cancellation
+        # beside no journal fails by name. A custom journal or
+        # output directory outside this union is a named limit:
+        # the gate prints the journal files checked so the
+        # scope is visible in every failure.
+        import booking_journal
+        import delivery_receipts
+        import run_date as _run_date
+        journal_paths = [
+            os.path.join(run_dir, "early_booking_journal.json"),
+            os.path.join(run_dir, "feeling_lucky_journal.json"),
+            _run_date.default_journal_path(run_dir)]
+        journal_names = [os.path.basename(path)
+                         for path in journal_paths]
+        journal_docs = []
+        cross_failures = []
+        for path in journal_paths:
+            if not os.path.exists(path):
+                journal_docs.append({"slips": {}})
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                journal_docs.append(
+                    booking_journal.validate_journal(doc))
+            except Exception as exc:
+                journal_docs.append({"slips": {}})
+                cross_failures.append(
+                    "journal %s is unreadable or invalid (%s: %s)"
+                    % (os.path.basename(path),
+                       type(exc).__name__, exc))
+        cross_failures.extend(
+            delivery_receipts.cross_check_tombstones(
+                delivery_doc or {}, journal_docs))
+        scope = " (journals checked: %s)" % ", ".join(
+            journal_names)
+        for failure in cross_failures:
+            result["failures"].append(
+                "tombstone_cross_check: %s%s" % (failure, scope))
+        result["metrics"]["tombstone_journal_files"] = \
+            journal_names
+        result["metrics"]["tombstone_cross_check_failures"] = \
+            len(cross_failures)
+        result["matrix"]["tombstone_cross_check"] = (
+            "FAIL" if cross_failures else "PASS")
+        result["passed"] = not result["failures"]
+    return result
 
 
 def main(argv=None):
