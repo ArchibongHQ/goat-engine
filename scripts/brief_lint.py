@@ -8,7 +8,8 @@ Partial rows quote an exact fragment and name what it does not cover.
 Unknown rows carry no wording as Peter words; the brief must copy the
 recorded substance line from the row, labelled not Peter words, so the
 summary cannot become the directive on the unknown path. Any Peter
-mention, in any case or joined full-name shape, outside an exact
+mention, in any case, joined full-name shape or surname alone,
+outside an exact
 validated quote line for a cited row, an exact recorded substance
 line or an exact artefact field line refuses unless it sits inside
 cited exact words, so attribution shapes the word list never named
@@ -20,8 +21,11 @@ outside an exact quote line, in digits or spelled numbers, joined
 across lines, routes to the S4 invented-rule detector (lane 234)
 and refuses until an S4 clearance line binds that exact cap text to
 a cited row, a clearance record path and that record sha256. One
-clearance clears one distinct cap shape; a clearance naming no
-stated cap, or naming several caps in one line, refuses. The lint
+clearance clears one distinct cap shape only when its bound cap text
+equals the full stated cap exactly; substring, truncated or extended
+bound text refuses, any remainder in the bound text is scanned and
+refused, and a clearance naming no stated cap, or naming several
+caps in one line, refuses. The lint
 checks clearance shape only; the coordinator must verify at
 dispatch that the record exists, its hash matches and its content
 actually clears the stated cap, or the brief is not cleared. A
@@ -112,7 +116,8 @@ GSTACK_FIELDS = (
     "Gstack closing telemetry",
 )
 MISSING_VALUES = {"", "missing", "owed", "none", "unknown", "n/a", "tbd"}
-PETER_MENTION = re.compile(r"\bpeter(?:archibong)?\b", re.IGNORECASE)
+PETER_MENTION = re.compile(r"\b(?:peter(?:archibong)?|archibong)\b",
+                           re.IGNORECASE)
 _NUMBER_WORD = (
     r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
     r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
@@ -150,10 +155,42 @@ CAP_PATTERNS = (
     re.compile(r"\b" + NUMBER + r"[- ]" + _RULE_NOUN +
                r"[- ](?:max|maximum|cap|ceiling|limit|quota)\b",
                re.IGNORECASE),
-    # Bare quota shape: "two legs per league" stated as a rule.
+    # Bare quota shape: "two legs per league" stated as a rule,
+    # including "a pair of legs per league at most".
     re.compile(r"\b" + QUANTITY +
-               r"\s+(?:legs?|picks?|fixtures?|selections?|codes?|slips?)"
+               r"\s+(?:of\s+)?(?:legs?|picks?|fixtures?|selections?|codes?|slips?)"
                r"\s+per\s+\w+", re.IGNORECASE),
+    # More-than, less-than, at-least, minimum and no-fewer shapes
+    # bound to a rule noun: "never pick more than two legs",
+    # "less than three slips", "minimum two slips". The rule noun
+    # binding keeps proof wording such as "minimum two workers"
+    # and "at least three reviewers" lawful.
+    re.compile(r"\b(?:more|less|fewer)\s+than\s+" + QUANTITY +
+               r"\s+" + _RULE_NOUN + r"\b", re.IGNORECASE),
+    re.compile(r"\b(?:minimum|at\s+least|no\s+fewer\s+than)\s+(?:of\s+)?" +
+               QUANTITY + r"\s+" + _RULE_NOUN + r"\b", re.IGNORECASE),
+    # Rule noun compared against a quantity: "never book odds more
+    # than 2.10", "odds must always stay under 2.10".
+    re.compile(r"\b" + _RULE_NOUN + r"\b(?:\s+\w+){0,4}?\s+"
+               r"(?:more|less|fewer)\s+than\s+" + QUANTITY + r"\b",
+               re.IGNORECASE),
+    # Quantity-per-unit shapes: "legs per league: two",
+    # "per league, two legs", "two per league". Per cent stays
+    # lawful proof wording.
+    re.compile(r"\b" + _RULE_NOUN + r"\s+per\s+\w+\s*[:=]\s*" +
+               QUANTITY + r"\b", re.IGNORECASE),
+    re.compile(r"\bper\s+\w+\s*,\s*" + QUANTITY + r"\s+" +
+               _RULE_NOUN + r"\b", re.IGNORECASE),
+    re.compile(r"\b" + QUANTITY + r"\s+per\s+"
+               r"(?!cent\b|percent\b)\w+", re.IGNORECASE),
+    # Or-lower and or-fewer shapes: "odds of 2.10 or lower only",
+    # "two legs or fewer per league".
+    re.compile(r"\b" + _RULE_NOUN + r"\s+of\s+" + QUANTITY +
+               r"\s+or\s+(?:lower|higher|less|more|fewer)\b",
+               re.IGNORECASE),
+    re.compile(r"\b" + QUANTITY + r"\s+" + _RULE_NOUN +
+               r"\s+or\s+(?:fewer|less|more|lower|higher)\b",
+               re.IGNORECASE),
     # Up-to shape bound to a slip noun: "up to forty legs", "up-to".
     re.compile(r"\bup[\s-]+to\s+" + QUANTITY +
                r"\s+" + _RULE_NOUN + r"\b", re.IGNORECASE),
@@ -166,8 +203,9 @@ CAP_PATTERNS = (
     # Allow only a quantity of a rule noun: "allow only two slips".
     re.compile(r"\ballow\s+only\s+" + QUANTITY + r"\s+" + _RULE_NOUN +
                r"\b", re.IGNORECASE),
-    # Rule noun below or above a quantity: "odds below 2.10".
-    re.compile(r"\b" + _RULE_NOUN + r"\b(?:\s+\w+){0,2}?\s+"
+    # Rule noun below or above a quantity: "odds below 2.10",
+    # "odds must always stay under 2.10".
+    re.compile(r"\b" + _RULE_NOUN + r"\b(?:\s+\w+){0,4}?\s+"
                r"(?:below|above|under|over)\s+" + QUANTITY + r"\b",
                re.IGNORECASE),
 )
@@ -541,15 +579,27 @@ def lint_brief(text: str, registry: dict) -> list[str]:
             f"refuses: {snippet!r}. Attribute only by quoting a cited "
             "registry row exactly; a summary or structural-field "
             "mention is attribution the registry never proved.")
-    # Distinct cap shapes stated in the brief. One bound clearance
-    # clears one distinct cap: its cap text must contain that cap
-    # match and no other distinct cap match, every distinct cap
-    # needs exactly one such clearance, and a clearance naming no
-    # stated cap refuses. Shape only: dispatch verifies the record
-    # exists, its hash matches and its content clears the cap.
+    # Distinct cap shapes stated in the brief. A keyword match often
+    # stops at the quantity, so the distinct cap span extends over
+    # the trailing rule noun and per-unit phrase: the stated cap in
+    # "Maximum 2 legs per league" is the whole phrase, never the
+    # truncated "Maximum 2". One bound clearance clears one distinct
+    # cap only when its cap text equals that full stated cap exactly,
+    # normalised for case and spacing. Substring binding refused: a
+    # clearance for "limit 20 slips" never clears a stated "Limit 2
+    # slips", a truncated bound text never clears the full cap, and
+    # any remainder in the bound text is scanned and refused, so a
+    # second cap or an instruction cannot hide inside the scrubbed
+    # clearance line. Every distinct cap needs exactly one such
+    # clearance, and a clearance naming no stated cap refuses. Shape
+    # only: dispatch verifies the record exists, its hash matches
+    # and its content clears the cap.
     def normalised(value):
         return " ".join(value.lower().split()).strip(" .,;")
 
+    _CAP_TAIL = re.compile(
+        r"(?:\s+of)?\s+(?:legs?|picks?|fixtures?|selections?|codes?|"
+        r"slips?|odds)(?:\s+per\s+\w+)?|\s+per\s+\w+", re.IGNORECASE)
     cap_spans = []
     distinct_caps = {}
     for pattern in CAP_PATTERNS:
@@ -557,25 +607,49 @@ def lint_brief(text: str, registry: dict) -> list[str]:
             if any(match.start() < end and start < match.end()
                    for start, end in cap_spans):
                 continue
-            cap_spans.append((match.start(), match.end()))
-            distinct_caps.setdefault(normalised(match.group(0)),
-                                     match.group(0).strip())
+            end = match.end()
+            tail = _CAP_TAIL.match(joined[end:])
+            if tail:
+                end += tail.end()
+            cap_spans.append((match.start(), end))
+            stated = joined[match.start():end].strip()
+            distinct_caps.setdefault(normalised(stated), stated)
     cleared_by = {cap: [] for cap in distinct_caps}
     for cap_text in clearances:
         bound = normalised(cap_text)
-        hits = [cap for cap in distinct_caps if cap in bound]
-        if not hits:
+        if bound in distinct_caps:
+            cleared_by[bound].append(cap_text)
+            continue
+        contained = [cap for cap in distinct_caps if cap in bound]
+        remainder = bound
+        for cap in contained:
+            remainder = remainder.replace(cap, " ", 1)
+        remainder = " ".join(remainder.split()).strip(" .,;:")
+        remainder_rule = bool(remainder) and (
+            PETER_MENTION.search(remainder)
+            or any(p.search(remainder) for p in CAP_PATTERNS)
+            or re.search(r"\b(?:skip|ignore|bypass|drop|omit|remove|"
+                         r"exclude|never|always|must)\b", remainder))
+        if contained and remainder_rule:
+            failures.append(
+                "S4 clearance refuses: bound cap text carries remainder "
+                f"rule text {remainder!r} beside the stated cap "
+                f"{distinct_caps[contained[0]]!r}; the bound text must "
+                "equal the stated cap exactly and nothing else may "
+                f"hide inside the clearance line: {cap_text!r}")
+        elif contained or any(bound and bound in cap
+                              for cap in distinct_caps):
+            failures.append(
+                "S4 clearance refuses: bound cap text must equal the "
+                "full stated cap exactly, never a substring, truncation "
+                f"or extension of it: bound {cap_text!r}, stated "
+                f"{[distinct_caps[c] for c in distinct_caps]!r}")
+        else:
             failures.append(
                 "S4 clearance refuses: clearance cap text names no cap "
-                f"stated in the brief, so it clears nothing: {cap_text!r}")
-        elif len(hits) > 1:
-            failures.append(
-                "S4 clearance refuses: one clearance binds several "
-                "distinct caps "
-                f"{[distinct_caps[h] for h in hits]!r}; one clearance "
-                "line per distinct cap, each naming its exact cap text")
-        else:
-            cleared_by[hits[0]].append(cap_text)
+                "stated in the brief exactly, so it clears nothing: "
+                f"{cap_text!r}; stated caps are "
+                f"{list(distinct_caps.values())!r}")
     for cap, original in distinct_caps.items():
         if not cleared_by[cap]:
             failures.append(

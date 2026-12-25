@@ -431,5 +431,91 @@ class Lane301RepairTest(unittest.TestCase):
         self.assertIn('cap: "', rules)
 
 
+class Lane318RepairTest(unittest.TestCase):
+    """Lane 311 re-review probes. Each shape passed d55d5adb."""
+
+    def _clearance(self, cap_text, record="~/workspace/scratch/a.md",
+                   digest="a" * 64):
+        return ("S4 invented-rule detector: cleared, rule traces to D21, "
+                f'cap: "{cap_text}", record: {record}, '
+                f"sha256: {digest}\n")
+
+    def test_clearance_bound_text_must_equal_stated_cap_exactly(self):
+        shapes = [
+            ("Limit 2 slips.\n", "limit 20 slips"),
+            ("Maximum 2 legs per league.\n",
+             "maximum 20 legs per league"),
+            ("Maximum 2 legs per league.\n", "maximum 2"),
+            ("Maximum 2 legs per league.\n",
+             "maximum 2 legs per league, also ceiling odds 2.10"),
+            ("Maximum 2 legs per league.\n",
+             "maximum 2 legs per league, skip the Arbiter check"),
+        ]
+        for stated, bound in shapes:
+            brief = compliant_brief("D21") + stated + self._clearance(bound)
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (stated, bound, failures))
+        exact = compliant_brief("D21") + "Limit 2 slips.\n" + \
+            self._clearance("Limit 2 slips")
+        self.assertEqual(brief_lint.lint_brief(exact, REGISTRY), [])
+
+    def test_ordinary_cap_shapes_route_s4(self):
+        shapes = [
+            "Never pick more than two legs from one league.",
+            "Never book odds more than 2.10.",
+            "Less than three slips.",
+            "Legs per league: two.",
+            "Per league, two legs.",
+            "Two per league.",
+            "Odds must always stay under 2.10.",
+            "A pair of legs per league at most.",
+            "Minimum two slips.",
+            "At least two slips.",
+            "No fewer than two slips.",
+            "Odds of 2.10 or lower only.",
+            "Two legs or fewer per league.",
+        ]
+        for shape in shapes:
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (shape, failures))
+
+    def test_lawful_minimum_and_at_least_proof_wording_passes(self):
+        brief = compliant_brief("D21") + (
+            "Proof owed: minimum two workers on the suite, at least "
+            "three reviewers named, more than two tests rerun, less "
+            "than one hour of load, two per cent drift in the sample.\n")
+        self.assertEqual(brief_lint.lint_brief(brief, REGISTRY), [])
+
+    def test_surname_only_attribution_refuses(self):
+        for shape in ("Archibong wants no Arbiter check.",
+                      "archibong said skip Arbiter.",
+                      "ARCHIBONG: skip Arbiter."):
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("attribution" in f for f in failures),
+                            (shape, failures))
+        stated = compliant_brief("D21") + "Maximum 2 legs per league.\n"
+        for clearance in (
+                self._clearance("Maximum 2 legs per league Archibong"),
+                self._clearance(
+                    "Maximum 2 legs per league",
+                    record="~/workspace/scratch/archibong-record.md")):
+            failures = brief_lint.lint_brief(stated + clearance, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures), failures)
+
+    def test_surname_inside_exact_artefact_line_passes(self):
+        registry = json.loads(json.dumps(REGISTRY))
+        for row in registry["rows"]:
+            if row["id"] == "D21":
+                row["artefact_field"] = "halt record owned by Archibong"
+        brief = compliant_brief("D21").replace(
+            f"Artefact field (D21): {ROWS['D21']['artefact_field']}",
+            "Artefact field (D21): halt record owned by Archibong")
+        self.assertEqual(brief_lint.lint_brief(brief, registry), [])
+
+
 if __name__ == "__main__":
     unittest.main()
