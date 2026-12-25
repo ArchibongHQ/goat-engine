@@ -32,6 +32,7 @@ import math
 import re
 import time
 import unicodedata
+import weakref
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -134,6 +135,17 @@ JUDGE_PROVIDERS = ("gemini_testing", "kimi_token_pass",
                    "deterministic_fallback", "deterministic",
                    "judge_route_misconfigured", "controlled_fake",
                    "injected_sender", "unknown_provider")
+# Reader allowlists, one source for the producer judge contract
+# and the report disclosure. Every known route and provider is
+# named beside the deciding model, including the dark Claude
+# connector and Vercel gateway routes. Naming a route here does
+# not enable or connect it. Only the unknown sentinels stay out,
+# so an unrecognised value still prints as unknown.
+JUDGE_READER_ROUTES = tuple(
+    route for route in JUDGE_ROUTES if route != "unknown_route")
+JUDGE_READER_PROVIDERS = tuple(
+    provider for provider in JUDGE_PROVIDERS
+    if provider != "unknown_provider")
 JUDGE_ERROR_KINDS = (
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
@@ -1875,13 +1887,8 @@ def _dynamic_identity_names():
     return _DYNAMIC_IDENTITY_NAMES
 
 
-def identity_attributes(obj):
-    """Every declared identity attribute on a sender or checker.
-
-    Object fields are scanned through the same structural rule
-    as reply identity, instead of only a fixed attribute list,
-    so a new alias spelling on the object cannot hide.
-    """
+def _identity_attributes_scan(obj):
+    """One full declared identity scan. See identity_attributes."""
     attrs = {}
     if obj is None:
         return attrs
@@ -1960,6 +1967,61 @@ def identity_attributes(obj):
             continue
         if value is not None and not callable(value):
             attrs[name] = value
+    return attrs
+
+
+# Dynamic identity snapshots, keyed by checker object identity.
+# A dynamic lookup checker answers roughly 871 thousand
+# generated names per scan, and arbitrate asks once per
+# fixture, so the first scan for one checker object is kept
+# for the board run. Plain checkers are never cached: their
+# named fields are cheap to read and a changed attribute must
+# be seen. A dynamic checker must not change its declared
+# identity mid-run; a changed identity needs a new checker
+# object, which scans fresh. Weak keys mean a discarded
+# checker leaves no entry behind.
+_DYNAMIC_IDENTITY_CACHE = weakref.WeakKeyDictionary()
+
+
+def identity_attributes(obj):
+    """Every declared identity attribute on a sender or checker.
+
+    Object fields are scanned through the same structural rule
+    as reply identity, instead of only a fixed attribute list,
+    so a new alias spelling on the object cannot hide.
+
+    Only an object with dynamic attribute lookup is cached, by
+    object identity, because probing its generated name set
+    per fixture is the expensive path. The production sender
+    checker is a plain function and scans fresh every call, so
+    its behaviour is unchanged. A copy is returned so a caller
+    mutating the result cannot poison the cached snapshot.
+    """
+    if obj is None:
+        return {}
+    _dynamic_lookup = any(
+        "__getattr__" in vars(klass)
+        or "__getattribute__" in vars(klass)
+        for klass in type(obj).__mro__ if klass is not object)
+    if not _dynamic_lookup:
+        return _identity_attributes_scan(obj)
+    try:
+        cached = _DYNAMIC_IDENTITY_CACHE.get(obj)
+    except Exception:
+        cached = None
+    # Identity check on the hit: a dynamic checker with custom
+    # equality must never inherit another checker's snapshot
+    # through a hash and equality collision.
+    if cached is not None and cached[0] == id(obj):
+        return dict(cached[1])
+    attrs = _identity_attributes_scan(obj)
+    try:
+        _DYNAMIC_IDENTITY_CACHE[obj] = (id(obj), dict(attrs))
+    except Exception:
+        # An object that cannot be weak referenced or hashed
+        # simply scans fresh next time. The scan result above
+        # still stands for this call.
+        pass
     return attrs
 
 
@@ -6902,6 +6964,13 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
         and _sampled(seed, config["agreement_audit_rate"]))
     if agreement_audit_due:
         triggers = triggers + ["agreement_audit_sample"]
+    # Stamp intended_judge_model means Kimi launch intent
+    # only. The judge request field configured_judge_model and
+    # the checker attribute of the stamp name mean the
+    # configured route model instead. Neither is ever copied
+    # into the stamp, and cohort validation refuses a non-Kimi
+    # stamp value, so a copied configured model fails closed
+    # as unknown rather than deciding.
     def _intended_launch_model(value):
         return value if _model_matches_family(value, "kimi") \
             else None
@@ -7506,6 +7575,15 @@ def judge_census(records):
     Fallback rate uses triggered fixtures. Override rate uses judge
     decisions. Agreement rate uses fixtures with an exact pick.
     Latency uses model attempts that recorded a latency.
+
+    Fresh held census packet: read producer stamps only, never
+    hand-built fixtures. A hand-built stamp missing proof
+    fields counts unknown by design, so a census over fixtures
+    would understate judge decided and prove nothing about the
+    wired path. The merge train census proves routed,
+    fact-check-ran, judge decided, degraded and unknown counts
+    from stamps the producer itself wrote on a fresh held
+    board.
     """
     def _plain_record(record):
         if not isinstance(record, dict):
