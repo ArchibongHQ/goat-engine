@@ -350,17 +350,24 @@ STALE_REASONS = frozenset({STALE_REASON_IDENTITY, STALE_REASON_ENGINE})
 def stale_reason_label(value):
     """Printable stale reason from a stored stale value.
 
-    The closed pair passes exact. Absent, null, or empty means no
-    stale claim was made and returns None, so callers keep the
-    absent fallback. Any other truthy value, an arbitrary string, a
-    number, or a record, is corrupt: it refuses by the named
-    invalid label and the raw value never travels. Mapping it to
-    identity changed would invent which of identity or engine
-    moved, so it is never mapped.
+    The closed pair passes exact. Absent, null, or empty string
+    means no stale claim was made and returns None, so callers keep
+    the absent fallback and board rows passing null keep printing
+    present beside a valid stamp. Every other value is corrupt,
+    falsy shapes included: false, zero, an empty list, and an empty
+    record refuse by the named invalid label exactly as an
+    arbitrary string, a number, or a record does, and the raw value
+    never travels. Absent reaches here as null through .get, so
+    value identity alone separates no claim from corrupt. Mapping a
+    corrupt value to identity changed would invent which of
+    identity or engine moved, so it is never mapped. A label that
+    is not None also wins over any claim object standing beside it:
+    the producer clears top, stamp, and final together, so a claim
+    beside a stale value is contradictory and never prints present.
     """
     if isinstance(value, str) and value in STALE_REASONS:
         return value
-    if not value:
+    if value is None or (isinstance(value, str) and value == ""):
         return None
     return "claimed_probability_stale_reason_invalid"
 
@@ -430,16 +437,20 @@ def card_pair(row):
             and isinstance(row.get("arbiter"), dict):
         engine = row["arbiter"].get("chosen_engine")
     status, reason = validate_claimed_probability(obj, identity, engine)
-    if obj is None and isinstance(row, dict):
-        # A cleared claim prints its stale reason exact, never
-        # absent. A corrupt stale value refuses by name and the
-        # raw value never prints. The stamp copy cannot resurrect
-        # the claim either way.
-        label = stale_reason_label(
-            row.get("claimed_probability_stale_reason"))
-        if label is not None:
-            status = "missing"
-            reason = label
+    label = stale_reason_label(
+        row.get("claimed_probability_stale_reason")
+        if isinstance(row, dict) else None)
+    if label is not None:
+        # Stale wins. A cleared claim prints its stale reason
+        # exact, never absent; a corrupt stale value, falsy shapes
+        # included, refuses by name and the raw value never prints.
+        # A claim object still standing beside the stale value is
+        # contradictory, since the producer clears top, stamp, and
+        # final together, so it never prints present and its
+        # metadata does not travel either.
+        status = "missing"
+        reason = label
+        obj = None
     pair = {
         "confidence_pct": None,
         "confidence_fraction": None,

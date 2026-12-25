@@ -564,14 +564,6 @@ def _claimed_state(v):
     the single source for signed mirrors. Coherence arithmetic is
     a different number under GOAT names and never repairs it.
     """
-    obj = v.get("claimed_probability") if isinstance(v, dict) else None
-    if not isinstance(obj, dict) and not (
-            isinstance(v, dict)
-            and v.get("claimed_probability_stale_reason")):
-        stamp = v.get("arbiter") if isinstance(v, dict) else None
-        if isinstance(stamp, dict) and isinstance(
-                stamp.get("claimed_probability"), dict):
-            obj = stamp["claimed_probability"]
     identity = {
         "event_id": v.get("eventId") or v.get("event_id"),
         "market": v.get("market"),
@@ -582,12 +574,23 @@ def _claimed_state(v):
     engine = v.get("chosen_engine")
     if engine is None and isinstance(v.get("arbiter"), dict):
         engine = v["arbiter"].get("chosen_engine")
+    stale = _claimed_probability.stale_reason_label(
+        v.get("claimed_probability_stale_reason")
+        if isinstance(v, dict) else None)
+    if stale is not None:
+        # Stale wins over top and stamp claims alike, falsy corrupt
+        # shapes included. The producer clears both together, so a
+        # claim beside a stale value is contradictory.
+        return (None, identity, engine, "missing", stale)
+    obj = v.get("claimed_probability") if isinstance(v, dict) else None
     if not isinstance(obj, dict):
-        stale = _claimed_probability.stale_reason_label(
-            v.get("claimed_probability_stale_reason")
-            if isinstance(v, dict) else None)
+        stamp = v.get("arbiter") if isinstance(v, dict) else None
+        if isinstance(stamp, dict) and isinstance(
+                stamp.get("claimed_probability"), dict):
+            obj = stamp["claimed_probability"]
+    if not isinstance(obj, dict):
         return (None, identity, engine, "missing",
-                stale or "claimed_probability_absent")
+                "claimed_probability_absent")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj, identity, engine)
     return (obj, identity, engine, status, reason)
@@ -618,6 +621,35 @@ def normalise(v):
         _claimed_probability.clear_claimed_if_changed(
             v, _claim_identity, _claim_engine)
         _claim_obj = None
+    if _claim_status == "missing" and _claim_reason in (
+            _claimed_probability.STALE_REASONS | {
+                "claimed_probability_stale_reason_invalid"}):
+        # A stale label stands on the row, lawful or corrupt falsy
+        # shapes included. Clear any claim object still stored on
+        # the row, stamp, or final pick so the stored row stops
+        # being contradictory, and stamp status and reason from the
+        # label. The stale field itself stays as it arrived and is
+        # never echoed; downstream seams refuse its label by name.
+        v.pop("claimed_probability", None)
+        v["claimed_probability_status"] = "missing"
+        v["claimed_probability_reason"] = _claim_reason
+        _stamp = v.get("arbiter")
+        if isinstance(_stamp, dict):
+            _stamp.pop("claimed_probability", None)
+            _stamp["claimed_probability_status"] = "missing"
+            _stamp["claimed_probability_reason"] = _claim_reason
+            _final = _stamp.get("final_pick")
+            if isinstance(_final, dict):
+                _final.pop("claimed_probability", None)
+                _final["claimed_probability_status"] = "missing"
+                _final["claimed_probability_reason"] = _claim_reason
+        v.pop("claimed_probability_conflict", None)
+        v.pop("signed_confidence_basis", None)
+        if v.get("confidence_source") == "arbiter_signed_final":
+            for _mirror in ("confidence", "confidence_calibrated",
+                            "c_hat", "p_win_pct",
+                            "confidence_source", "confidence_scale"):
+                v.pop(_mirror, None)
     _signed_mirrors = {
         key: v.get(key) for key in (
             "confidence", "confidence_calibrated", "c_hat",
