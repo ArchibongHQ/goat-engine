@@ -50,7 +50,8 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "NB", "nb", "HARM", "w-hat", "CI", "diff",
              "log-loss", "R12", "top5", "vs", "de-vigged",
              "de-vig", "devigged", "devig", "Devig", "nats",
-             "min", "max", "Min", "Max", "Nb")
+             "min", "max", "Min", "Max", "Nb", "Diff",
+             "Nats", "Top5", "DEVIG")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -134,6 +135,10 @@ _TOKEN_REPLACEMENTS = (
     ("Min", "Minimum"),
     ("Max", "Maximum"),
     ("Nb", "Negative binomial"),
+    ("Diff", "Difference"),
+    ("Nats", "Natural log units"),
+    ("Top5", "Top five"),
+    ("DEVIG", "Bookmaker margin removal"),
 )
 
 # Exact values keep their exact bytes. Approved category names
@@ -240,16 +245,15 @@ def _restore_exact(text, kept, sentinel):
 
 
 # A code label stands right beside its code, punctuation
-# only between. A cancelled warning stands further away,
-# with a slip name between the warning and the code, so
-# that context reaches across the list heading. Keeping
-# the label context short stops a labelled code early in
-# a sentence from masking the same word in prose later in
-# that sentence.
+# only between. Producers label every code they print,
+# including each cancelled list entry, so no wide warning
+# window is needed and prose after a cancellation word
+# stays prose. Keeping the label context short also stops
+# a labelled code early in a sentence from masking the
+# same word in prose later in that sentence.
 _CODE_CONTEXT = re.compile(
-    r"(?i)\b(codes?|load|link)\b[^A-Za-z0-9_-]{0,30}$"
-    r"|\b(cancelled|do not (place|use)|reissue of)\b"
-    r"[^\n]{0,80}$|<code>\s*$")
+    r"(?i)\b(codes?|cancelled|do not (place|use)|reissue of"
+    r"|load|link)\b[^A-Za-z0-9_-]{0,30}$|<code>\s*$")
 _CODE_FOLLOW = re.compile(
     r"(?i)^\s*</code>|^[^A-Za-z0-9_-]{0,30}\b"
     r"(do not (place|use)|load|link)\b")
@@ -257,8 +261,8 @@ _CODE_FOLLOW = re.compile(
 # the occurrence: compact formats strip the code label and
 # leave the bare code beside its own load link.
 _LINK_BESIDE = re.compile(
-    r"\ue000+\d+\ue001[^A-Za-z0-9_-]{0,3}$"
-    r"|^[ \t]*\ue000+\d+\ue001")
+    r"\ue000+\d+\ue001[\s-]{0,4}$"
+    r"|^[\s-]{0,4}\ue000+\d+\ue001")
 
 
 def _sub_exact(text, value, replacement):
@@ -289,9 +293,23 @@ def _sub_exact(text, value, replacement):
             # text. A colon on the same line is prose, never
             # a code occurrence by itself.
             alone = bool(
-                re.search(r"(?:^|\n)[ \t]*$", before)
-                and re.match(r"[ \t]*(?:\n|$)", after))
-            own_link = ("shareCode=" + value) in (before + after)
+                re.search(r"(?:^|\n)[ \t\r]*$", before)
+                and re.match(r"[ \t\r]*(?:\n|$)", after))
+            # Beside its own load link in raw text, judged
+            # by adjacency only, so prose later in the same
+            # message still scans. In cleaned text the link
+            # is a placeholder and the beside check above
+            # carries the same adjacency.
+            own_link = bool(
+                re.match(
+                    r"[\s-]{0,4}https?://\S*shareCode="
+                    + re.escape(value) + r"(?![A-Za-z0-9_-])",
+                    after)
+                or re.search(
+                    r"https?://\S*shareCode="
+                    + re.escape(value)
+                    + r"(?![A-Za-z0-9_-])\S*[\s-]{0,4}$",
+                    before))
             if not (_CODE_CONTEXT.search(before)
                     or _CODE_FOLLOW.search(after)
                     or _LINK_BESIDE.search(before)

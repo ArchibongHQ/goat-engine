@@ -443,20 +443,41 @@ class ReviewBlockerTests(unittest.TestCase):
     def test_exact_banned_code_formats(self):
         link = ("https://www.sportybet.com/ng/?shareCode=diff"
                 "&c=web")
+        long_cancelled = (
+            "Cancelled codes, do not use: "
+            + "; ".join(
+                "Slip %d code: WAT%03d" % (i, i)
+                for i in range(8))
+            + "; Steady 5 code: diff. These codes are "
+              "cancelled or superseded. Do not load them.")
         cases = (
             "Steady 5 diff " + link,
-            "Do not use these cancelled codes. Steady 5 diff, "
-            "Bold 10 wat123.",
-            "Reissued code wat999 (reissue of diff).",
+            "Steady 5 diff\n" + link,
+            "Steady 5 diff - " + link,
+            long_cancelled,
+            "Reissued code: wat999 (reissue of code: diff).",
             "Codes\ndiff\nBold 10 wat123",
+            "Codes\r\ndiff\r\nBold 10 wat123",
         )
         for text in cases:
             cleaned = reader_wording.clean_and_scan_channel(
                 text, "telegram", exact_values=["diff"])
             self.assertIn("diff", cleaned, text)
             self.assertNotIn("difference", cleaned, text)
+        labelled = ("SportyBet code: diff " + link
+                    + " Brier diff favours the engine.")
+        cleaned = reader_wording.clean_and_scan_channel(
+            labelled, "telegram", exact_values=["diff"])
+        self.assertIn("code: diff", cleaned)
+        self.assertIn("Brier difference favours", cleaned)
+        findings = reader_wording.scan_channel_text(
+            labelled, "telegram", exact_values=["diff"])
+        self.assertEqual(
+            [f["token"] for f in findings], ["diff"], labelled)
         for prose in ("diff in Brier score favours the engine.",
-                      "Evidence: diff favours the engine."):
+                      "Evidence: diff favours the engine.",
+                      "The cancelled fixture shows diff in "
+                      "Brier score."):
             cleaned = reader_wording.clean_and_scan_channel(
                 prose, "telegram", exact_values=["diff"])
             self.assertIn("difference", cleaned, prose)
@@ -467,12 +488,17 @@ class ReviewBlockerTests(unittest.TestCase):
 
     def test_capitalised_residual_forms_are_banned(self):
         cleaned = reader_wording.clean_and_scan_channel(
-            "Min -6, Max +12, Devig result, Nb corners.",
+            "Min -6, Max +12, Devig result, Nb corners, "
+            "Diff here, Nats there, Top5 tier, DEVIG note.",
             "telegram")
         self.assertIn("Minimum -6", cleaned)
         self.assertIn("Maximum +12", cleaned)
         self.assertIn("Bookmaker margin removal result", cleaned)
         self.assertIn("Negative binomial corners", cleaned)
+        self.assertIn("Difference here", cleaned)
+        self.assertIn("Natural log units there", cleaned)
+        self.assertIn("Top five tier", cleaned)
+        self.assertIn("Bookmaker margin removal note", cleaned)
 
     def test_lower_and_unhyphenated_forms_are_banned(self):
         findings = reader_wording.scan_channel_text(

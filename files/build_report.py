@@ -396,16 +396,21 @@ def _cancelled_codes_line(codes_doc, extra_docs=None):
         return ""
     parts = []
     if cancelled:
+        # Every entry carries its own code label, so a code
+        # spelled like a shorthand word is still named as a
+        # code however far into a long list it sits.
         parts.append(
             "Cancelled codes, do not use: "
-            + "; ".join("%s %s" % pair for pair in cancelled)
+            + "; ".join("%s code: %s" % pair
+                        for pair in cancelled)
             + ". These codes are cancelled or superseded. Do not "
               "load them.")
     if reissued:
         parts.append(
             "Reissued and reload-verified separately: "
-            + "; ".join("%s %s (reissue of %s)" % row
-                        for row in reissued)
+            + "; ".join(
+                "%s code: %s (reissue of code: %s)" % row
+                for row in reissued)
             + ". A reissue is a new code for the identical leg set. "
               "The cancelled code it replaces stays do not use.")
     parts.append(
@@ -6415,6 +6420,17 @@ without scattering audit tables through the main reading path.</p>
                         and slip["code"]
                         for part in booking_links.split_codes(
                             slip["code"])]
+    # Cancelled, reissued source and early pass codes print
+    # in the do not use list, so they are named exact too.
+    # A cancelled code the reader cannot identify exactly
+    # is a code the reader might still place.
+    for _name, code in _cancelled_codes(codes_raw):
+        exact_parts += booking_links.split_codes(code)
+    for _name, code in _cancelled_codes(early_codes):
+        exact_parts += booking_links.split_codes(code)
+    for _name, code, source in _reissued_codes(codes_raw):
+        exact_parts += booking_links.split_codes(code)
+        exact_parts += booking_links.split_codes(source)
     # Only validated booking code shapes may be named exact,
     # so a stray recorded string can never mask shorthand.
     exact_codes = []

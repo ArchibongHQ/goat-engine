@@ -123,8 +123,10 @@ class ReportEnvelopeAndSupport(unittest.TestCase):
                        "code": "NEW456",
                        "superseded": [{"code": "OLD789"}]}]})
         self.assertIn("Cancelled codes, do not use", cancelled)
-        self.assertIn("Lottery ticket OLD123", cancelled)
-        self.assertIn("Steady 5 OLD789", cancelled)
+        # Test-change-reason (lane 119): every cancelled
+        # entry carries its own code label.
+        self.assertIn("Lottery ticket code: OLD123", cancelled)
+        self.assertIn("Steady 5 code: OLD789", cancelled)
         self.assertNotIn("NEW456", cancelled)
 
     def test_gated_slips_loader_carries_coverage_census(self):
