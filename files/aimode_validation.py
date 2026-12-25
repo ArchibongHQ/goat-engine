@@ -710,7 +710,9 @@ RATE_FIELD_BOUNDS = {
 RATE_MIN_SAMPLE = 5
 # Preferred source domains named in the query so first answers cite
 # allowlisted team pages. Naming a preference never widens the
-# allowlist. Expansion is a Peter ruling after a terms check.
+# allowlist. Coordinator decision C1: named domains only, each
+# after a per-domain terms check, widening waits for the first
+# live run quarantine census by reason. Never any https page.
 PREFERRED_SOURCE_DOMAINS = (
     "soccerway.com", "playmakerstats.com", "zerozero.pt",
     "besoccer.com", "futbol24.com", "sofascore.com",
@@ -720,7 +722,8 @@ PREFERRED_SOURCE_DOMAINS = (
 
 def validate_rate_record(record, *, field, expected_team,
                          competition=None, season=None, kickoff=None,
-                         aliases=()) -> dict:
+                         aliases=(),
+                         equal_copy_requery_confirmed=False) -> dict:
     """Validate one rate-field answer for one team side.
 
     Returns status accepted, unavailable or quarantined with named
@@ -800,6 +803,21 @@ def validate_rate_record(record, *, field, expected_team,
     if (rates.get("for") == 0 and rates.get("against") == 0
             and matches is not None and matches >= 10):
         reasons.append("zero_rates_implausible_sample")
+    # Coordinator decision C2, corrected 15:35 WAT against lane
+    # 323: equal for and against rates alone trigger the
+    # exact-copy guard for rate fields. Totals are not required
+    # before it runs, because this validator reads no totals.
+    # First sight quarantines for one requery and never
+    # consumes. A repeated equal figure accepts only through
+    # the confirmed flag, which the collector sets after the
+    # requery repeats equal with allowlisted identity and exact
+    # team, competition and season, all checked above and below
+    # on the repeated answer itself. Both-zero over sample ten
+    # or more still quarantines under C3 even when confirmed.
+    if (rates.get("for") is not None
+            and rates.get("for") == rates.get("against")
+            and not equal_copy_requery_confirmed):
+        reasons.append("equal_for_against_exact_copy_requery")
     urls = []
     for key in ("source_urls", "sources"):
         value = record.get(key)
@@ -880,7 +898,8 @@ def validate_rate_record(record, *, field, expected_team,
 
 def parse_rate_answer(answer, *, field, expected_team,
                       competition=None, season=None, kickoff=None,
-                      aliases=()) -> dict:
+                      aliases=(),
+                      equal_copy_requery_confirmed=False) -> dict:
     """Parse one rate answer, JSON object or text carrying one.
 
     Prose with no JSON object quarantines by name and never
@@ -904,4 +923,5 @@ def parse_rate_answer(answer, *, field, expected_team,
     return validate_rate_record(
         record, field=field, expected_team=expected_team,
         competition=competition, season=season, kickoff=kickoff,
-        aliases=aliases)
+        aliases=aliases,
+        equal_copy_requery_confirmed=equal_copy_requery_confirmed)

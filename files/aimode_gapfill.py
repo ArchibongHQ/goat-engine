@@ -489,6 +489,8 @@ def detect_gaps(events, enrichment_by_id=None, verdicts_by_id=None,
                     "team": team, "eventId": eid,
                     "home": event.get("home"), "away": event.get("away"),
                     "league": event.get("league"),
+                    "competition": event.get("league"),
+                    "season": event.get("season"),
                     "kickoff_wat": event.get("kickoff_wat"),
                     "state": state, "thin_data": thin,
                     "placeholder": placeholder,
@@ -517,7 +519,16 @@ def build_queue(gaps):
             # average and both injury sides, the Oracle shape.
             key = "referee_injuries|%s" % gap["eventId"]
         elif gap["scope"] == "side":
-            key = "%s|%s" % (gap["field"], _team_key(gap["team"]))
+            # Lane 315 Medium 4: rates are competition and season
+            # figures. One deduped query must never serve a league
+            # fixture and a cup fixture for the same team, because
+            # the validator rightly quarantines the second scope
+            # and the cup question was never asked.
+            key = "%s|%s|%s|%s" % (
+                gap["field"], _team_key(gap["team"]),
+                " ".join(_fold(gap.get("competition")
+                               or gap.get("league"))),
+                " ".join(_fold(gap.get("season"))))
         else:
             key = "%s|%s" % (gap["field"], gap["eventId"])
         if key in seen:
@@ -804,21 +815,54 @@ def _recent_block_usable(block, field):
             and (_num(block.get("matches")) or 0) >= 5)
 
 
+def _lambda_per_match_source(ngr, stem):
+    """True when the non-goal lambda picks per-match rows for this
+    side, mirroring goat_scoring._ng_side_rates precedence: usable
+    rows only, corners excluded-family rows never count, numeric
+    for-rate, at least three rows, corners average above the
+    plausibility bound quarantines that source and falls through.
+    Writing a last-extended block beside a picked per-match source
+    moves nothing, so it earns no consumed credit."""
+    rows = [r for r in (_d(ngr).get("per_match") or [])
+            if isinstance(r, dict) and r.get("usable")
+            and not (stem == "corners"
+                     and "corners" in (r.get("excluded_families")
+                                       or []))]
+    vals = [_num(r.get(stem + "_for")) for r in rows]
+    vals = [v for v in vals if v is not None]
+    if len(vals) < 3:
+        return False
+    if stem == "corners" and sum(vals) / len(vals) > 15.0:
+        return False
+    return True
+
+
 def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
-    """Mirror accepted values into shapes story/Arbiter already read."""
+    """Mirror accepted values into shapes story/Arbiter already read.
+
+    Lane 315 High 1 and Low 8: consumed only when the accepted
+    value is the source the named reader actually picks. A present
+    usable structured source in either reader shape, per-match
+    rows the lambda picks, the last-extended block, or the recent
+    mirror, governs both readers and earns backfill no credit. An
+    earlier own block with different rates updates to the accepted
+    value. Shots and big chances have no lambda caller, so a
+    landed block is joined, never consumed.
+    """
     written = []
     enrich = event.setdefault("enrichment", {})
     if not isinstance(enrich, dict):
         enrich = event["enrichment"] = {}
     v = value if isinstance(value, dict) else {}
+
+    def _out(shape, consumed, joined=None):
+        if reader_out is not None:
+            reader_out["reader_shape"] = shape
+            reader_out["consumed"] = bool(consumed)
+            reader_out["joined"] = bool(consumed if joined is None
+                                        else joined)
+
     if field in RATE_FIELDS and side:
-        # Lane 262 High 2: a partial block, counts below five or
-        # rates missing or out of bounds, is replaced by the
-        # accepted proof block so the lambda reads the accepted
-        # value. A present usable block is never overwritten:
-        # structured supply wins and backfill claims no consumed
-        # credit for it. A usable block this writer wrote earlier
-        # is idempotent and still counts consumed.
         stem = field[:-len("_for_against")]
         n = int(_num(v.get("matches_sample") or v.get("matches")
                      or v.get("n")) or 0)
@@ -828,85 +872,178 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
                                            v.get("against",
                                                  v.get("against_avg")))),
                  "for_n": n, "against_n": n, "source": SOURCE}
-        if block["for_avg"] is not None and block["against_avg"] is not None:
-            ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
-            key = stem + "_lastxextended"
-            existing = ngr.get(key)
-            per_match = [r for r in (ngr.get("per_match") or [])
-                         if isinstance(r, dict)
-                         and _num(r.get(stem + "_for")) is not None
-                         and _num(r.get(stem + "_against")) is not None]
-            if _rate_block_usable(existing, field):
-                if reader_out is not None:
-                    own = existing.get("source") == SOURCE
-                    reader_out["reader_shape"] = (
-                        "already_usable_gapfill" if own
-                        else "already_present_structured")
-                    reader_out["consumed"] = bool(own)
-            elif len(per_match) >= 5 and existing is None:
-                if reader_out is not None:
-                    reader_out["reader_shape"] = \
-                        "already_present_structured"
-                    reader_out["consumed"] = False
-            else:
-                replaced = existing is not None
+        if block["for_avg"] is None or block["against_avg"] is None:
+            _out("not_written", False, joined=False)
+            return written
+        ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
+        key = stem + "_lastxextended"
+        existing = ngr.get(key)
+        stats_key = ("recentCorners" if stem == "corners" else
+                     "recent" + stem.replace("_", " ").title()
+                     .replace(" ", ""))
+        recent = stats.setdefault(stats_key, {})
+        recent_side = recent.get(side)
+        lambda_field = stem in ("corners", "shots_on_target")
+        # The lambda picks usable per-match rows before any
+        # last-extended block. Unusable or excluded rows are
+        # discarded by the lambda and block nothing.
+        if lambda_field and _lambda_per_match_source(ngr, stem):
+            _out("already_present_structured", False, joined=False)
+            return written
+        # Recent mirror structured supply governs story and
+        # Arbiter readers. Writing a different accepted value
+        # into the lambda block would split the readers, so the
+        # structured figure wins both and earns no credit, unless
+        # it already equals the accepted value.
+        if _recent_block_usable(recent_side, field) and \
+                recent_side.get("source") != SOURCE and not (
+                    _num(recent_side.get("for")) == block["for_avg"]
+                    and _num(recent_side.get("against"))
+                    == block["against_avg"]):
+            _out("already_present_structured", False, joined=False)
+            return written
+        if _rate_block_usable(existing, field):
+            own = existing.get("source") == SOURCE
+            same = (_num(existing.get("for_avg")) == block["for_avg"]
+                    and _num(existing.get("against_avg"))
+                    == block["against_avg"])
+            if not own and not same:
+                _out("already_present_structured", False,
+                     joined=False)
+                return written
+            if own and not same:
+                # Earlier own block superseded by the newly
+                # accepted value, so the reader actually moves.
                 ngr[key] = block
                 written.append(
                     "enrichment.non_goal_rates.%s.%s" % (side, key))
-                stats_key = ("recentCorners" if stem == "corners" else
-                             "recent" + stem.replace("_", " ").title()
-                             .replace(" ", ""))
-                recent = stats.setdefault(stats_key, {})
-                if not _recent_block_usable(recent.get(side), field):
+                if not _recent_block_usable(recent_side, field) or \
+                        recent_side.get("source") == SOURCE:
                     recent[side] = {
                         "for": block["for_avg"],
                         "against": block["against_avg"],
                         "matches": n, "source": SOURCE}
                     written.append(
                         "oracle_stats.%s.%s" % (stats_key, side))
-                if reader_out is not None:
-                    reader_out["reader_shape"] = (
-                        "replaced_partial" if replaced else "written")
-                    reader_out["consumed"] = True
-    elif field == "halves" and side:
+                _out("updated_own_gapfill", lambda_field,
+                     joined=True)
+                return written
+            _out("already_usable_gapfill" if own
+                 else "already_present_structured",
+                 bool(own and lambda_field), joined=bool(own))
+            return written
+        replaced = existing is not None
+        ngr[key] = block
+        written.append("enrichment.non_goal_rates.%s.%s" % (side, key))
+        if not _recent_block_usable(recent_side, field) or \
+                recent_side.get("source") == SOURCE:
+            recent[side] = {"for": block["for_avg"],
+                            "against": block["against_avg"],
+                            "matches": n, "source": SOURCE}
+            written.append("oracle_stats.%s.%s" % (stats_key, side))
+        if lambda_field:
+            _out("replaced_partial" if replaced else "written", True)
+        else:
+            _out("joined_not_consumed_no_lambda_caller", False,
+                 joined=True)
+        return written
+    if field == "halves" and side:
         block = dict(v, source=SOURCE)
         block.setdefault("matches", int(_num(v.get("n")) or 0))
-        enrich.setdefault("goal_timing_halves", {}).setdefault(side, block)
-        stats.setdefault("seasonHalves", {}).setdefault(side, block)
-        written += ["enrichment.goal_timing_halves." + side,
-                    "oracle_stats.seasonHalves." + side]
-    elif field in ("clean_sheets", "btts_rate", "home_away_splits") and side:
-        scoring = stats.setdefault("scoringConceding", {}).setdefault(side, {})
+        targets = ((enrich.setdefault("goal_timing_halves", {}),
+                    "enrichment.goal_timing_halves." + side),
+                   (stats.setdefault("seasonHalves", {}),
+                    "oracle_stats.seasonHalves." + side))
+        present = [(_d(bucket.get(side)), name)
+                   for bucket, name in targets
+                   if isinstance(bucket.get(side), dict)
+                   and bucket[side]]
+        structured = [b for b, _name in present
+                      if b.get("source") != SOURCE]
+        if structured:
+            _out("already_present_structured", False, joined=False)
+            return written
+        own_same = present and all(
+            _num(b.get("avg_1h_goals_for"))
+            == _num(block.get("avg_1h_goals_for"))
+            and _num(b.get("avg_1h_goals_against"))
+            == _num(block.get("avg_1h_goals_against"))
+            for b, _name in present)
+        for bucket, name in targets:
+            if bucket.get(side) != block:
+                bucket[side] = dict(block)
+                written.append(name)
+        _out("already_usable_gapfill" if own_same and not written
+             else "written", True)
+        return written
+    if field in ("clean_sheets", "btts_rate",
+                 "home_away_splits") and side:
+        scoring = stats.setdefault("scoringConceding", {}) \
+            .setdefault(side, {})
         over = stats.setdefault("overunder", {}).setdefault(side, {})
+        enrich_side = enrich.setdefault(field, {}).get(side)
+        # Present structured values govern. Only keys actually
+        # missing land, and written_to names only real writes.
+        changed = False
         for k, val in v.items():
-            scoring.setdefault(k, val)
-            if k in ("btts_rate", "matches"):
-                over.setdefault(k, val)
-        scoring.setdefault("source", SOURCE)
-        enrich.setdefault(field, {}).setdefault(side, dict(v, source=SOURCE))
-        written += ["oracle_stats.scoringConceding." + side,
-                    "enrichment.%s.%s" % (field, side)]
-    elif field == "rest_congestion":
+            if k not in scoring:
+                scoring[k] = val
+                changed = True
+            if k in ("btts_rate", "matches") and k not in over:
+                over[k] = val
+                changed = True
+        if changed:
+            scoring.setdefault("source", SOURCE)
+            written.append("oracle_stats.scoringConceding." + side)
+        if not isinstance(enrich_side, dict) or not enrich_side:
+            enrich.setdefault(field, {})[side] = dict(v, source=SOURCE)
+            written.append("enrichment.%s.%s" % (field, side))
+            changed = True
+        elif enrich_side.get("source") == SOURCE and \
+                any(enrich_side.get(k) != val for k, val in v.items()):
+            enrich[field][side] = dict(v, source=SOURCE)
+            written.append("enrichment.%s.%s" % (field, side))
+            changed = True
+        own_same = isinstance(enrich_side, dict) and \
+            enrich_side.get("source") == SOURCE and not changed
+        _out("written" if changed else
+             "already_usable_gapfill" if own_same else
+             "already_present_structured",
+             bool(changed or own_same),
+             joined=bool(changed or own_same))
+        return written
+    if field == "rest_congestion":
         congestion = stats.setdefault("congestion", {})
         rest = enrich.setdefault("rest_days", {})
         for sd in ("home", "away"):
             blk = _d(v.get(sd)) or (v if side == sd else {})
             if blk:
-                congestion.setdefault(sd, dict(blk, source=SOURCE))
-                if _num(blk.get("rest_days")) is not None:
-                    rest.setdefault(sd, _num(blk["rest_days"]))
-                written.append("oracle_stats.congestion." + sd)
-    elif field == "lineups_availability":
+                if sd not in congestion:
+                    congestion[sd] = dict(blk, source=SOURCE)
+                    written.append("oracle_stats.congestion." + sd)
+                if _num(blk.get("rest_days")) is not None and \
+                        sd not in rest:
+                    rest[sd] = _num(blk["rest_days"])
+        _out("written" if written else "already_present_structured",
+             bool(written), joined=bool(written))
+        return written
+    if field == "lineups_availability":
         lineups = v.get("lineups") if isinstance(v.get("lineups"), dict) else v
         if isinstance(lineups, dict) and lineups:
-            enrich.setdefault("lineups", lineups)
-            event.setdefault("lineups", lineups)
-            written += ["enrichment.lineups", "event.lineups"]
-        if v.get("availability") is not None:
-            enrich.setdefault("availability", v["availability"])
+            if "lineups" not in enrich:
+                enrich["lineups"] = lineups
+                written.append("enrichment.lineups")
+            if "lineups" not in event:
+                event["lineups"] = lineups
+                written.append("event.lineups")
+        if v.get("availability") is not None and \
+                "availability" not in enrich:
+            enrich["availability"] = v["availability"]
             written.append("enrichment.availability")
+        _out("written" if written else "already_present_structured",
+             bool(written), joined=bool(written))
+        return written
     return written
-
 
 
 RATE_FIELDS = ("corners_for_against", "shots_for_against",
@@ -914,7 +1051,15 @@ RATE_FIELDS = ("corners_for_against", "shots_for_against",
                "big_chances_for_against")
 
 
-def _clean_rate_value(event, field, side, value):
+def _clean_rate_value(event, field, side, value, run_date=None):
+    clean, _reason = _clean_rate_value_reason(
+        event, field, side, value, run_date=run_date)
+    return clean
+
+
+def _clean_rate_value_reason(event, field, side, value,
+                             run_date=None,
+                             equal_copy_requery_confirmed=False):
     """Writer defence for rate fields, lane 224 Medium 3.
 
     Status accepted alone never writes. A proof-shaped value, one
@@ -927,9 +1072,9 @@ def _clean_rate_value(event, field, side, value):
     the clean value, or None to refuse the write.
     """
     if not isinstance(value, dict) or not side:
-        return None
+        return None, "rate_value_not_object"
     if str(value.get("basis") or "").strip().lower() == "unavailable":
-        return None
+        return None, "basis_unavailable"
     team = event.get(side)
     proof_shaped = any(value.get(k) is not None for k in
                        ("competition", "season", "as_of",
@@ -937,19 +1082,25 @@ def _clean_rate_value(event, field, side, value):
     if proof_shaped:
         import aimode_validation as _val
         kickoff = str(event.get("kickoff_wat")
-                      or event.get("kickoff") or "")[:10] or None
+                      or event.get("kickoff") or "")[:10] \
+            or (str(run_date)[:10] if run_date else None)
         verdict = _val.validate_rate_record(
             value, field=field, expected_team=team,
             competition=event.get("league") or None,
-            season=event.get("season") or None, kickoff=kickoff)
-        return verdict["payload"] if verdict["status"] == "accepted" \
-            else None
+            season=event.get("season") or None, kickoff=kickoff,
+            equal_copy_requery_confirmed=
+            equal_copy_requery_confirmed)
+        if verdict["status"] == "accepted":
+            return verdict["payload"], None
+        return None, (verdict["reasons"][0]
+                      if verdict.get("reasons")
+                      else "rate_validator_quarantined")
     if value.get("team") is not None and not _same_team(
             team, value.get("team")):
-        return None
+        return None, "team_mismatch"
     if value.get("basis") is not None and str(
             value["basis"]).strip().lower() != "measured":
-        return None
+        return None, "basis_not_measured"
     import aimode_validation as _val
     low, high = _val.RATE_FIELD_BOUNDS[field]
     rates = {}
@@ -962,20 +1113,20 @@ def _clean_rate_value(event, field, side, value):
                 rates[label] = _num(value.get(key))
                 break
         if rates[label] is None or not low <= rates[label] <= high:
-            return None
+            return None, "rate_out_of_bounds"
     n = _num(value.get("matches_sample", value.get(
         "matches", value.get("n"))))
     if n is None or n < _val.RATE_MIN_SAMPLE or int(n) != n:
-        return None
+        return None, "sample_below_floor_or_not_whole"
     if rates["for"] == 0 and rates["against"] == 0 and n >= 10:
-        return None
+        return None, "zero_rates_implausible_sample"
     return {"team": team, "matches_sample": int(n),
             "for_per_match": rates["for"],
             "against_per_match": rates["against"],
-            "basis": "measured"}
+            "basis": "measured"}, None
 
 
-def apply_gapfill(event, entries):
+def apply_gapfill(event, entries, run_date=None):
     """Write accepted gap-fill values where analysis already reads.
 
     entries: list of {field, side, value, status}. Only accepted or
@@ -1009,11 +1160,19 @@ def apply_gapfill(event, entries):
                           "written_to": [], "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
             continue
         if field in RATE_FIELDS:
-            value = _clean_rate_value(event, field, side, value)
+            value, _reason = _clean_rate_value_reason(
+                event, field, side, value, run_date=run_date,
+                equal_copy_requery_confirmed=bool(
+                    (entry.get("audit") or {}).get(
+                        "equal_copy_requery_confirmed"))
+                if isinstance(entry.get("audit"), dict)
+                else False)
             if value is None:
                 trace.append({"field": field, "side": side,
                               "status": "quarantined",
-                              "written_to": [], "source": SOURCE})
+                              "quarantine_reasons": [_reason],
+                              "written_to": [], "consumed": False,
+                              "joined": False, "source": SOURCE})
                 continue
         _prior_gapfill = None
         _had_prior_gapfill = False
@@ -1024,6 +1183,8 @@ def apply_gapfill(event, entries):
                 _prior_gapfill = _bucket.get(side)
                 _bucket[side] = value
         else:
+            _had_prior_gapfill = field in gapfill
+            _prior_gapfill = gapfill.get(field)
             gapfill[field] = value
         written.append("event.gapfill." + field)
         if field == "xg" and side:
@@ -1081,11 +1242,11 @@ def apply_gapfill(event, entries):
             # The raw value, source addresses included, never
             # mirrors into oracle_stats under the field name.
             pass
-        elif field == "halves" and side:
-            block = stats.setdefault("seasonHalves", {})
-            if side not in block:
-                block[side] = value
-                written.append("oracle_stats.seasonHalves." + side)
+        elif field in ("halves", "clean_sheets", "btts_rate",
+                       "home_away_splits") and side:
+            # Reader shapes below own these writes, so a present
+            # structured block is never claimed as written here.
+            pass
         elif side:
             block = stats.setdefault(field, {})
             if isinstance(block, dict) and side not in block:
@@ -1103,7 +1264,10 @@ def apply_gapfill(event, entries):
         # block keeps its value and earns backfill no credit, and
         # the gapfill store does not keep the unused value.
         consumed = reader_out.get("consumed", bool(written))
-        if field in RATE_FIELDS and not consumed:
+        joined = reader_out.get("joined", bool(consumed or written))
+        if not joined:
+            # The accepted value landed nowhere a reader picks,
+            # so the gapfill store must not keep it as if used.
             written = [w for w in written
                        if not w.startswith("event.gapfill.")]
             if side and isinstance(gapfill.get(field), dict):
@@ -1111,8 +1275,14 @@ def apply_gapfill(event, entries):
                     gapfill[field][side] = _prior_gapfill
                 else:
                     gapfill[field].pop(side, None)
+            elif not side and field in gapfill:
+                if _had_prior_gapfill:
+                    gapfill[field] = _prior_gapfill
+                else:
+                    gapfill.pop(field, None)
         row_trace = {"field": field, "side": side, "status": status,
                      "written_to": written, "consumed": bool(consumed),
+                     "joined": bool(joined),
                      "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE}
         if reader_out.get("reader_shape"):
             row_trace["reader_shape"] = reader_out["reader_shape"]
