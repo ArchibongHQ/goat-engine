@@ -4042,16 +4042,21 @@ def build_cloud_query_pack(events, date: str, run_dir,
         if g["field"] in _rate_gapfill.RATE_FIELDS]
     _eligible_ids = {f["eventId"] for f in eligible_shaped}
     rate_entries = []
-    _rate_seen = set()
+    _rate_by_key = {}
     for gap in _rate_gaps:
         if str(gap["eventId"]) not in _eligible_ids:
             continue
         key = (gap["field"], str(gap["team"] or "").lower())
-        if key in _rate_seen:
+        if key in _rate_by_key:
+            # Lane 262 High 1: the deduped query serves every
+            # fixture this team appears in, and the side is
+            # recorded per event because home in one fixture can
+            # be away in another.
+            _rate_by_key[key]["event_sides"][
+                str(gap["eventId"])] = gap["side"]
             continue
-        _rate_seen.add(key)
         fixture = by_id.get(str(gap["eventId"])) or {}
-        rate_entries.append(_pack_entry(
+        entry = _pack_entry(
             len(rate_entries) + 1, "rate_fields", fixture,
             gap["query"], root / "gapfill_answers.json",
             "Rate validator: exact team, competition, season, "
@@ -4061,7 +4066,10 @@ def build_cloud_query_pack(events, date: str, run_dir,
             "prose quarantines and never consumes",
             side=gap["side"], team=gap["team"],
             severity=gap.get("priority", 0),
-            gap_reasons=[gap["reason"]], field=gap["field"]))
+            gap_reasons=[gap["reason"]], field=gap["field"])
+        entry["event_sides"] = {str(gap["eventId"]): gap["side"]}
+        _rate_by_key[key] = entry
+        rate_entries.append(entry)
 
     tiers = [
         {"tier": "stats_gap_thin", "fixtures": len(gap_fixtures),
@@ -4084,7 +4092,9 @@ def build_cloud_query_pack(events, date: str, run_dir,
                  "team has no structured expected-goals record",
          "entries": xg_entries},
         {"tier": "rate_fields",
-         "fixtures": len({e["eventId"] for e in rate_entries}),
+         "fixtures": len({eid for e in rate_entries
+                          for eid in e.get("event_sides") or
+                          {e["eventId"]: e.get("side")}}),
          "queries": len(rate_entries), "deferred": 0,
          "note": "corners, shots, shots on target and big "
                  "chances gaps only, one atomic exact query per "
@@ -4178,7 +4188,23 @@ def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
         counts["answered"] += 1
         for event_id in item["event_ids"]:
             event = by_id.get(str(event_id)) or {}
-            side = item["side"]
+            # Lane 262 High 1: side is derived from this event,
+            # never copied from the deduped queue item. The same
+            # team can be home in one fixture and away in the
+            # next, and the queue item only knows the first.
+            side = None
+            for candidate in ("home", "away"):
+                if _val.same_team(event.get(candidate),
+                                  item.get("team")):
+                    side = candidate
+                    break
+            if side is None:
+                counts["quarantined"] += 1
+                counts.setdefault("quarantine_reasons", []).append({
+                    "field": item["field"], "team": item["team"],
+                    "eventId": str(event_id),
+                    "reasons": ["side_unmatched_for_event"]})
+                continue
             verdict = _val.parse_rate_answer(
                 answer, field=item["field"],
                 expected_team=item["team"],
@@ -4217,6 +4243,24 @@ def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
     write_json_atomic(root / "gapfill_answers.json",
                       {"entries": entries})
     counts["route_blocked"] = bool(counts["remaining"]) and not routes
+    # Lane 262 High 1: funnel units differ by layer and are now
+    # labelled in the counts themselves. Gap counts fixture
+    # sides, queried and answered count deduped queries, parsed,
+    # accepted, unavailable and quarantined count event entries.
+    counts["units"] = {
+        "gap": "fixture_sides", "queued": "deduped_queries",
+        "queried": "deduped_queries",
+        "answered": "deduped_queries", "parsed": "event_entries",
+        "accepted": "event_entries",
+        "unavailable": "event_entries",
+        "quarantined": "event_entries"}
+    counts["gap_fixture_sides"] = counts["gap"]
+    counts["queried_deduped_queries"] = counts["queried"]
+    counts["answered_deduped_queries"] = counts["answered"]
+    counts["parsed_event_entries"] = counts["parsed"]
+    counts["accepted_event_entries"] = counts["accepted"]
+    counts["unavailable_event_entries"] = counts["unavailable"]
+    counts["quarantined_event_entries"] = counts["quarantined"]
     return counts
 
 
@@ -4442,6 +4486,56 @@ def apply_backfill_to_events(events, date: str, run_dir,
                    "rest_congestion", "lineups_availability"}
     _rows_by_id = {str(r.get("eventId") or r.get("event_id") or ""): r
                    for r in rows if isinstance(r, dict)}
+    _evidence_manifest = load_json(
+        root / "aimode" / ("evidence_manifest_%s.json" % date), {})
+    _manifest_derived = {
+        (str(m.get("eventId")), m.get("field"), m.get("side"),
+         m.get("rows_hash"), m.get("value_hash"))
+        for m in (_evidence_manifest.get("entries") or [])
+        if isinstance(m, dict) and m.get("status") == "accepted"
+        and m.get("derived_kind") == "profile_truth_gate"}
+    def _legacy_corners_ok(entry):
+        # Lane 262 Medium 3: a legacy corners entry without a
+        # validator audit must bind to the judged profile rows it
+        # was derived from. Team identity must match this fixture
+        # side, the value must carry the exact derived key shape,
+        # and the rows hash, counts and value hash must match an
+        # accepted entry in the evidence manifest written by the
+        # same ingest. A self-asserted truth block alone refuses.
+        event = _rows_by_id.get(str(entry.get("eventId"))) or {}
+        side = entry.get("side")
+        import aimode_validation as _val
+        if not _val.same_team(event.get(side), entry.get("team")):
+            return False
+        value = entry.get("value")
+        if not isinstance(value, dict) or set(value) != {
+                "for", "against", "matches"}:
+            return False
+        truth = entry.get("truth") or {}
+        derived = entry.get("derived") or {}
+        if not (isinstance(truth, dict)
+                and type(truth.get("confirmed")) is int
+                and truth["confirmed"] >= 5
+                and truth.get("conflict") == 0):
+            return False
+        if not (isinstance(derived, dict)
+                and derived.get("kind") == "profile_truth_gate"
+                and derived.get("confirmed") == truth["confirmed"]
+                and derived.get("conflict") == 0
+                and isinstance(derived.get("rows_hash"), str)
+                and len(derived["rows_hash"]) == 64
+                and all(c in "0123456789abcdef"
+                        for c in derived["rows_hash"])):
+            return False
+        expected_hash = _canonical_hash({
+            "eventId": str(entry.get("eventId")),
+            "field": entry.get("field"), "side": side,
+            "team": entry.get("team"), "value": value,
+            "truth": truth, "rows_hash": derived["rows_hash"]})
+        if derived.get("value_hash") != expected_hash:
+            return False
+        return (str(entry.get("eventId")), entry.get("field"), side,
+                derived["rows_hash"], expected_hash) in _manifest_derived
     def _gap_entry_ok(entry):
         # Lane 230: rate fields enter only through the rate
         # validator verdict, revalidated here against the fixture
@@ -4487,6 +4581,8 @@ def apply_backfill_to_events(events, date: str, run_dir,
                                   "shots_on_target_for_against",
                                   "big_chances_for_against"):
             return False
+        if entry.get("field") == "corners_for_against":
+            return _legacy_corners_ok(entry)
         truth = entry.get("truth") or {}
         if not (isinstance(truth, dict)
                 and isinstance(truth.get("confirmed"), int)
@@ -4530,7 +4626,11 @@ def apply_backfill_to_events(events, date: str, run_dir,
         if not entries:
             continue
         trace = _gapfill.apply_gapfill(row, entries)
-        landed = {t["field"] for t in trace if t.get("written_to")}
+        # Lane 262 High 2: a trace row that only stored the value
+        # beside a present structured block is not landed and
+        # never counts consumed in the census.
+        landed = {t["field"] for t in trace
+                  if t.get("consumed", bool(t.get("written_to")))}
         fields = row.setdefault("backfill_fields", [])
         for field in sorted(landed):
             label = field_label.get(field, field)
@@ -5535,14 +5635,38 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if _splits:
                 _derived.append(("home_away_splits",
                                  dict(_splits, matches=_n)))
+        _rows_hash = _canonical_hash(_confirmed)
         for _field, _value in _derived:
+            _truth = {"confirmed": _judged["counts"]["confirmed"],
+                      "conflict": 0}
+            _value_hash = _canonical_hash({
+                "eventId": str(_rec.get("eventId")),
+                "field": _field, "side": _side,
+                "team": _rec.get("team"), "value": _value,
+                "truth": _truth, "rows_hash": _rows_hash})
             _entry = {"eventId": _rec.get("eventId"), "field": _field,
-                      "side": _side, "value": _value,
+                      "side": _side, "team": _rec.get("team"),
+                      "value": _value,
                       "status": "accepted",
-                      "truth": {"confirmed": _judged["counts"]["confirmed"],
-                                "conflict": 0}}
+                      "truth": _truth,
+                      "derived": {
+                          "kind": "profile_truth_gate",
+                          "rows_hash": _rows_hash,
+                          "confirmed": _truth["confirmed"],
+                          "conflict": 0,
+                          "value_hash": _value_hash}}
             if _entry not in _gap_entries:
                 _gap_entries.append(_entry)
+            _manifest_row = {
+                "eventId": str(_rec.get("eventId")),
+                "field": _field, "side": _side,
+                "team": _rec.get("team"), "status": "accepted",
+                "derived_kind": "profile_truth_gate",
+                "rows_hash": _rows_hash,
+                "confirmed": _truth["confirmed"], "conflict": 0,
+                "value_hash": _value_hash}
+            if _manifest_row not in manifest["entries"]:
+                manifest["entries"].append(_manifest_row)
         if _derived:
             _rec.update({"accepted": 1, "still_missing": 0,
                          "still_missing_reason": None,
@@ -5552,6 +5676,11 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "profile_rows_no_derivable_field_sample_below_5")
         records.append(_rec)
     write_json_atomic(_gap_path, {"entries": _gap_entries})
+    # Lane 262 Medium 3: derived bindings join the evidence
+    # manifest the apply gate checks legacy corners against.
+    write_json_atomic(
+        root / "aimode" / ("evidence_manifest_%s.json" % date),
+        manifest)
     for row in stats_rows:
         records.append({
             "field": "recent_results", "unit_id": row.get("team") or row.get("query_team") or row.get("named"),
@@ -6265,6 +6394,13 @@ def run_backfill_stage(events, date: str, run_dir,
                     "shots_for_against",
                     "big_chances_for_against")),
             "remaining": rate_fields["remaining"],
+            "units": rate_fields.get("units") or {},
+            "gap_fixture_sides":
+                rate_fields.get("gap_fixture_sides"),
+            "queried_deduped_queries":
+                rate_fields.get("queried_deduped_queries"),
+            "accepted_event_entries":
+                rate_fields.get("accepted_event_entries"),
             "route_blocked": rate_fields["route_blocked"]},
         "cloud_queue": {"queried": cloud_queue.get("queried", 0),
                         "answered": cloud_queue.get("answered", 0),
