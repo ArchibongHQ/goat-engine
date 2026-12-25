@@ -454,6 +454,10 @@ class ReviewBlockerTests(unittest.TestCase):
             "Steady 5 diff " + link,
             "Steady 5 diff\n" + link,
             "Steady 5 diff - " + link,
+            "Steady 5 diff: " + link,
+            "Steady 5 diff, " + link,
+            "Steady 5 (diff) " + link,
+            "Steady 5 diff | " + link,
             long_cancelled,
             "Reissued code: wat999 (reissue of code: diff).",
             "Codes\ndiff\nBold 10 wat123",
@@ -485,6 +489,45 @@ class ReviewBlockerTests(unittest.TestCase):
                 prose, "telegram", exact_values=["diff"])
             self.assertEqual(
                 [f["token"] for f in findings], ["diff"], prose)
+
+    def test_prose_beside_unrelated_link_still_scans(self):
+        unrelated = "https://example.com/report"
+        for text in (
+                "Brier diff here " + unrelated,
+                unrelated + " Brier diff here",
+                "Brier diff: " + unrelated,
+                unrelated + ": diff in Brier score"):
+            cleaned = reader_wording.clean_and_scan_channel(
+                text, "telegram", exact_values=["diff"])
+            self.assertIn("difference", cleaned, text)
+            findings = reader_wording.scan_channel_text(
+                text, "telegram", exact_values=["diff"])
+            self.assertEqual(
+                [f["token"] for f in findings], ["diff"], text)
+
+    def test_case_families_and_estimated_arrival_are_banned(self):
+        text = (
+            "DIFF NATS TOP5 MIN MAX VS PTS XG ETA. "
+            "Vs Pts Ev Llm Roi Npa Ppg Wdl Clv Utc Srl Ci "
+            "Wat Eta eta.")
+        cleaned = reader_wording.clean_and_scan_channel(
+            text, "telegram")
+        for words in (
+                "Difference", "Natural log units", "Top five",
+                "Minimum", "Maximum", "Against", "Points",
+                "Expected goals", "Estimated arrival time",
+                "Value margin", "Language model",
+                "Return on stakes", "Not publicly available",
+                "Points per game", "Wins, draws and losses",
+                "Closing line value",
+                "Coordinated Universal Time",
+                "Simulated reality league",
+                "Confidence interval", "Nigerian time",
+                "estimated arrival time"):
+            self.assertIn(words, cleaned)
+        self.assertEqual(
+            reader_wording.scan_channel_text(cleaned, "telegram"),
+            [])
 
     def test_capitalised_residual_forms_are_banned(self):
         cleaned = reader_wording.clean_and_scan_channel(

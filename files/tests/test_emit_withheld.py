@@ -74,10 +74,12 @@ class TestWithheldPageFixNote(unittest.TestCase):
             run_date="2026-12-02", run_dir_name="2026-12-02",
             artifact="report.html", failing=[_item("an-dnb", "FAIL")],
             fix_note="Custom ETA: fixed board by 07:00 WAT.")
-        # Test-change-reason (lane 114): the recorded fix
-        # note time prints Nigerian time in full words.
+        # Test-change-reason (lane 140): the recorded fix
+        # note prints estimated arrival time and Nigerian
+        # time in full words, at the same strength.
         self.assertIn(
-            "Custom ETA: fixed board by 07:00 Nigerian time.",
+            "Custom Estimated arrival time: fixed board by "
+            "07:00 Nigerian time.",
             page)
 
     def test_no_fix_note_when_nothing_withheld(self):

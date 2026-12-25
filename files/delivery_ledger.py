@@ -418,7 +418,38 @@ def _latest_entry(ledger, run_date, artifact, chat_id):
     return family[-1]
 
 
-def check_before_send(ledger, run_date, artifact, chat_id):
+def _withheld_page_hash_entry(ledger, run_date, artifact,
+                              chat_id, page_hash):
+    """Existing withheld send for this exact page and channel kind.
+
+    The withheld page may go once to each approved channel
+    kind. A second attempt under a different chat label for
+    the same kind and the same current page hash is still a
+    duplicate, so the guard keys the page hash and the
+    channel kind together. Verified not sent and superseded
+    entries do not block a lawful fresh attempt.
+    """
+    if artifact != NOTICE_ARTIFACT or not page_hash:
+        return None, None
+    kind = channel_kind(chat_id)
+    for key, entry in ledger.get("entries", {}).items():
+        if entry.get("run_date") != run_date:
+            continue
+        if entry.get("artifact") != artifact:
+            continue
+        if entry.get("content_sha256") != page_hash:
+            continue
+        entry_channel = entry.get("channel") or entry.get("chat_id")
+        if channel_kind(entry_channel) != kind:
+            continue
+        if entry.get("status") in (SENT, INTENDED, AMBIGUOUS,
+                                   FAILED_TERMINAL):
+            return key, entry
+    return None, None
+
+
+def check_before_send(ledger, run_date, artifact, chat_id,
+                      content_sha256=None):
     """Pre-send dedupe check. Returns (allowed, reason, existing_status).
 
     The check resolves the send family and applies the rules to the
@@ -429,6 +460,16 @@ def check_before_send(ledger, run_date, artifact, chat_id):
     NEW entry under ``base|attempt-N`` (see record_intent), never
     reusing the old one.
     """
+    page_key, page_entry = _withheld_page_hash_entry(
+        ledger, run_date, artifact, chat_id, content_sha256)
+    if page_entry is not None:
+        return (False,
+                "withheld page hash %s already %s for %s channel "
+                "kind (%s); refusing a duplicate send of the same "
+                "exact page bytes"
+                % (content_sha256, page_entry.get("status"),
+                   channel_kind(chat_id), page_key),
+                page_entry.get("status"))
     key, entry = _latest_entry(ledger, run_date, artifact, chat_id)
     if entry is None:
         return True, "no prior send for %s" % make_key(
@@ -491,11 +532,16 @@ def record_intent(path, run_date, artifact, chat_id, note=None,
         if content is None:
             content = proof_for_file(source_file)
     ledger = load_ledger(path, init=init)
-    allowed, reason, _ = check_before_send(ledger, run_date, artifact,
-                                           chat_id)
+    allowed, reason, _ = check_before_send(
+        ledger, run_date, artifact, chat_id,
+        content_sha256=(content or {}).get("content_sha256"))
     if not allowed:
         _, entry = _latest_entry(ledger, run_date, artifact, chat_id)
-        if (entry or {}).get("status") == SENT:
+        _, page_entry = _withheld_page_hash_entry(
+            ledger, run_date, artifact, chat_id,
+            (content or {}).get("content_sha256"))
+        if (entry or {}).get("status") == SENT or \
+                (page_entry or {}).get("status") == SENT:
             raise AlreadyDeliveredError(reason)
         raise UnresolvedAttemptError(reason)
     now = _now_iso()
@@ -912,11 +958,37 @@ def record_notice(path, run_date, *, artifact=None,
         except OSError:
             source_proof = None
     business_id = notice_business_id(run_date, chat_id, artifact, digest)
+    page_hash = (source_proof or {}).get("content_sha256")
+    page_hashes = {page_hash} if page_hash else set()
+    page_hashes.update(re.findall(r"\b[0-9a-f]{64}\b",
+                                  str(note or "")))
+    page_hash_business_id = (
+        notice_business_id(run_date, "withheld-page", artifact,
+                           page_hash) if page_hash else None)
     ledger = load_ledger(path, init=init)
     for existing in ledger.get("notices", []):
         if _existing_notice_business_id(existing) == business_id:
             out = dict(existing)
             out["business_id"] = business_id
+            out["deduplicated"] = True
+            return out
+        if artifact != NOTICE_ARTIFACT or not page_hashes:
+            continue
+        if existing.get("run_date") != run_date:
+            continue
+        if existing.get("artifact") != artifact:
+            continue
+        existing_hashes = {
+            existing.get("source_sha256"),
+            existing.get("page_sha256"),
+            existing.get("content_sha256"),
+        }
+        existing_hashes.update(re.findall(
+            r"\b[0-9a-f]{64}\b", str(existing.get("note") or "")))
+        if page_hashes.intersection(existing_hashes):
+            out = dict(existing)
+            out["business_id"] = _existing_notice_business_id(existing)
+            out["page_hash_business_id"] = page_hash_business_id
             out["deduplicated"] = True
             return out
     notice = {
@@ -934,6 +1006,8 @@ def record_notice(path, run_date, *, artifact=None,
                         if source_file else None),
         "source_sha256": (source_proof or {}).get("content_sha256"),
         "source_byte_length": (source_proof or {}).get("byte_length"),
+        "page_sha256": page_hash,
+        "page_hash_business_id": page_hash_business_id,
     }
     ledger.setdefault("notices", []).append(notice)
     _save_ledger(path, ledger)
@@ -1356,8 +1430,20 @@ def record_channel_delivery(path, run_date, channel, artifact, evidence,
                 "time; clock conflict, refusing to record"
                 % presented_wat)
     ledger = load_ledger(path, init=init)
-    _k, latest = _latest_entry(ledger, run_date, artifact, channel)
     new_hash = content.get("content_sha256") if content else None
+    page_key, page_entry = _withheld_page_hash_entry(
+        ledger, run_date, artifact, channel, new_hash)
+    if page_entry is not None and page_entry.get("status") == SENT:
+        if channel_kind(channel) == "whatsapp":
+            _mark_whatsapp_job_registered(
+                source_file, artifact, _wat_iso(_now_iso()))
+        _post_delivery_reconcile(
+            path, run_date,
+            run_dir or (os.path.dirname(os.path.abspath(source_file))
+                        if source_file else None))
+        return {"key": page_key, "status": SENT,
+                "deduplicated": True}
+    _k, latest = _latest_entry(ledger, run_date, artifact, channel)
     new_pid = presentation_id_of(evidence)
     old_pid = presentation_id_of(latest.get("evidence")) if latest else None
     distinct_presentation = bool(new_pid and old_pid

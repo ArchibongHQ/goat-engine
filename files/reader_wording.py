@@ -51,7 +51,14 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "log-loss", "R12", "top5", "vs", "de-vigged",
              "de-vig", "devigged", "devig", "Devig", "nats",
              "min", "max", "Min", "Max", "Nb", "Diff",
-             "Nats", "Top5", "DEVIG")
+             "Nats", "Top5", "DEVIG", "DIFF", "NATS", "TOP5",
+             "MIN", "MAX", "VS", "Vs", "PTS", "Pts", "XG", "Xg",
+             "Ev", "Llm", "Roi", "Npa", "Ppg", "Wdl", "AVG",
+             "Clv", "Utc", "Srl", "Harm", "harm", "Ci",
+             "Log-loss", "LOG-LOSS", "r12", "Wat", "C_hat",
+             "C_HAT", "LB_EV", "Lb_ev", "Final_p", "FINAL_P",
+             "DEVIGGED", "De-vigged", "DE-VIGGED", "De-vig",
+             "DE-VIG", "W-hat", "W-HAT", "ETA", "eta", "Eta")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -139,6 +146,50 @@ _TOKEN_REPLACEMENTS = (
     ("Nats", "Natural log units"),
     ("Top5", "Top five"),
     ("DEVIG", "Bookmaker margin removal"),
+    ("DIFF", "Difference"),
+    ("NATS", "Natural log units"),
+    ("TOP5", "Top five"),
+    ("MIN", "Minimum"),
+    ("MAX", "Maximum"),
+    ("VS", "Against"),
+    ("Vs", "Against"),
+    ("PTS", "Points"),
+    ("Pts", "Points"),
+    ("XG", "Expected goals"),
+    ("Xg", "Expected goals"),
+    ("Ev", "Value margin"),
+    ("Llm", "Language model"),
+    ("Roi", "Return on stakes"),
+    ("Npa", "Not publicly available"),
+    ("Ppg", "Points per game"),
+    ("Wdl", "Wins, draws and losses"),
+    ("AVG", "Average"),
+    ("Clv", "Closing line value"),
+    ("Utc", "Coordinated Universal Time"),
+    ("Srl", "Simulated reality league"),
+    ("Harm", "Harm"),
+    ("harm", "harm"),
+    ("Ci", "Confidence interval"),
+    ("Log-loss", "Log loss"),
+    ("LOG-LOSS", "Log loss"),
+    ("r12", "sample size requirements"),
+    ("Wat", "Nigerian time"),
+    ("C_hat", "Estimated chance"),
+    ("C_HAT", "Estimated chance"),
+    ("LB_EV", "Cautious value margin"),
+    ("Lb_ev", "Cautious value margin"),
+    ("Final_p", "Final estimated chance"),
+    ("FINAL_P", "Final estimated chance"),
+    ("DEVIGGED", "With bookmaker margin removed"),
+    ("De-vigged", "With bookmaker margin removed"),
+    ("DE-VIGGED", "With bookmaker margin removed"),
+    ("De-vig", "Bookmaker margin removal"),
+    ("DE-VIG", "Bookmaker margin removal"),
+    ("W-hat", "Learned engine weight"),
+    ("W-HAT", "Learned engine weight"),
+    ("ETA", "Estimated arrival time"),
+    ("eta", "estimated arrival time"),
+    ("Eta", "Estimated arrival time"),
 )
 
 # Exact values keep their exact bytes. Approved category names
@@ -227,13 +278,23 @@ def _protect_exact(text, exact_values=()):
         kept.append(match.group(0))
         return "%s%d\ue001" % (sentinel, len(kept) - 1)
 
-    out = _EXACT_RE.sub(_keep, text)
+    def _keep_generic(match):
+        # A banned shorthand token that is also code shaped,
+        # such as the top five short form in capital letters,
+        # is prose unless the producer names it as an exact
+        # booking code. Generic shape alone never protects it.
+        if match.group(0) in SHORTHAND:
+            return match.group(0)
+        return _keep(match)
+
+    out = _EXACT_RE.sub(_keep_generic, text)
     for value in _exact_values(exact_values):
-        if _sub_exact(out, value, None) != out:
+        if _sub_exact(out, value, None, kept, sentinel) != out:
             kept.append(value)
             out = _sub_exact(
                 out, value,
-                "%s%d\ue001" % (sentinel, len(kept) - 1))
+                "%s%d\ue001" % (sentinel, len(kept) - 1),
+                kept, sentinel)
     return out, kept, sentinel
 
 
@@ -259,13 +320,43 @@ _CODE_FOLLOW = re.compile(
     r"(do not (place|use)|load|link)\b")
 # A protected load link placeholder standing right beside
 # the occurrence: compact formats strip the code label and
-# leave the bare code beside its own load link.
-_LINK_BESIDE = re.compile(
-    r"\ue000+\d+\ue001[\s-]{0,4}$"
-    r"|^[\s-]{0,4}\ue000+\d+\ue001")
+# leave the bare code beside its own load link. The same
+# separator decision applies in the cleaner and the
+# scanner: spaces, a hyphen, a colon, a comma, brackets or
+# a vertical bar, at most four characters, anchored to the
+# token. Only a placeholder whose kept value is a link
+# carrying this exact code counts, so prose beside an
+# unrelated link stays prose in both paths.
+_LINK_SEPARATOR = r"[\s\-:,()\[\]|]{0,4}"
 
 
-def _sub_exact(text, value, replacement):
+def _placeholder_link_beside(before, after, value, kept,
+                             sentinel):
+    if not kept or not sentinel:
+        return False
+    patterns = (
+        (before, re.escape(sentinel) + r"(\d+)\ue001"
+         + _LINK_SEPARATOR + r"$"),
+        (after, r"^" + _LINK_SEPARATOR
+         + re.escape(sentinel) + r"(\d+)\ue001"),
+    )
+    for text, pattern in patterns:
+        match = re.search(pattern, text)
+        if not match:
+            continue
+        index = int(match.group(1))
+        if index >= len(kept):
+            continue
+        link = str(kept[index])
+        if re.search(r"https?://\S*shareCode="
+                     + re.escape(value)
+                     + r"(?![A-Za-z0-9_-])", link):
+            return True
+    return False
+
+
+def _sub_exact(text, value, replacement, kept=None,
+               sentinel=None):
     """Replace whole-value occurrences of one exact value.
 
     A named code inside a longer word is part of that word,
@@ -302,18 +393,19 @@ def _sub_exact(text, value, replacement):
             # carries the same adjacency.
             own_link = bool(
                 re.match(
-                    r"[\s-]{0,4}https?://\S*shareCode="
+                    _LINK_SEPARATOR + r"https?://\S*shareCode="
                     + re.escape(value) + r"(?![A-Za-z0-9_-])",
                     after)
                 or re.search(
                     r"https?://\S*shareCode="
                     + re.escape(value)
-                    + r"(?![A-Za-z0-9_-])\S*[\s-]{0,4}$",
+                    + r"(?![A-Za-z0-9_-])\S*"
+                    + _LINK_SEPARATOR + r"$",
                     before))
             if not (_CODE_CONTEXT.search(before)
                     or _CODE_FOLLOW.search(after)
-                    or _LINK_BESIDE.search(before)
-                    or _LINK_BESIDE.search(after)
+                    or _placeholder_link_beside(
+                        before, after, value, kept, sentinel)
                     or own_link or alone):
                 continue
         changed = True
@@ -338,7 +430,9 @@ def _mask_exact(text, exact_values=()):
     out = text
     for value in _exact_values(exact_values):
         out = _sub_exact(out, value, " ")
-    return _EXACT_RE.sub(" ", out)
+    return _EXACT_RE.sub(
+        lambda match: match.group(0)
+        if match.group(0) in SHORTHAND else " ", out)
 
 
 def _decode_entities(text):
