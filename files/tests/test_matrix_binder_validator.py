@@ -1767,5 +1767,115 @@ class Lane785RevocationTests(unittest.TestCase):
             self.assertTrue(verdict["decision_ready"], sentence)
 
 
+class Lane798VariantRelevanceTests(unittest.TestCase):
+    """Lane 791 medium: relevance and shaped matching used exact
+    row and scope strings while markers matched case
+    insensitively, so a revocation naming row and scope in
+    substance with typographic variants passed beside a valid
+    template. Coordinator Option A: normalise relevance and
+    shaped matching only, template stays byte exact, shaped
+    widens to row plus board date. No single-naming broadening:
+    free words naming the row alone still pass."""
+
+    EXPIRY = Lane770AssentTests.EXPIRY
+    SCOPE = Lane770AssentTests.SCOPE
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    assent = Lane770AssentTests.assent
+    judged = Lane770AssentTests.judged
+    refused = Lane770AssentTests.refused
+
+    def test_listed_verb_variant_spellings_refused_negated(self):
+        for sentence in (
+                # Lowercase row, title case scope.
+                "This record cancels row d09 scope 2026-12-26 "
+                "Board Only.",
+                # Zero width space inside row and scope.
+                "This record cancels row D\u200b09 scope "
+                "2026-12-26 board\u200bonly.",
+                # Relevance alone, variant spelling, one naming.
+                "This record cancels row d09.",
+                "This record cancels scope 2026-12-26 Board Only.",
+                # Row with ordinary negation, variant row.
+                "Row d09 is not proven yet."):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_negated")
+
+    def test_unlisted_verb_variant_spellings_refused_conflicting(self):
+        for sentence in (
+                # Variant row, exact scope.
+                "This record kills row d09 scope %s." % self.SCOPE,
+                # Double space and non-breaking space in scope.
+                "This record kills row D09 scope 2026-12-26  "
+                "board only.",
+                "This record kills row D09 scope 2026-12-26"
+                "\u00a0board only.",
+                # Uppercase scope, lowercase row.
+                "This record repeals row d09 scope 2026-12-26 "
+                "BOARD ONLY.",
+                # Zero width inside row and scope, unlisted verb.
+                "This record kills row D\u200b09 scope "
+                "2026-12-26 board\u200bonly."):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_conflicting")
+
+    def test_row_plus_board_date_shaped_refused(self):
+        for sentence in (
+                # No scope word only, either date spelling.
+                "This record kills row D09 for the 2026-12-26 "
+                "board.",
+                "This record kills row D09 for the 26 December "
+                "2026 board.",
+                # Failing closed cost, named: discussion naming
+                # row and board date beside assent conflicts; the
+                # record omits it or moves it outside exact text.
+                "Peter noted row D09 and the 2026-12-26 board at "
+                "length."):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_conflicting")
+
+    def test_variant_discussion_scope_row_conflicts(self):
+        self.refused(
+            self.assent() + " The scope 2026-12-26 Board Only was "
+            "discussed for row d09 earlier.",
+            "ruling_assent_conflicting")
+
+    def test_controls_still_pass(self):
+        for sentence in (
+                # Discussion naming neither, or only one with no
+                # marker, variant spelling included.
+                "The weather was discussed earlier.",
+                "Row d09 was discussed earlier.",
+                "Scope 2026-12-26 Board Only was discussed "
+                "earlier.",
+                # Free words naming row only, Option A keeps this.
+                "Peter noted row D09 at length.",
+                # Unrelated negation naming none of row, scope,
+                # or board date.
+                "This ruling does not lift the halt."):
+            verdict = self.judged(self.assent() + " " + sentence)
+            self.assertEqual(verdict["failures"], [],
+                             (sentence, verdict["failures"]))
+            self.assertTrue(verdict["decision_ready"], sentence)
+        verdict = self.judged(self.assent())
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertTrue(verdict["decision_ready"])
+
+    def test_void_slip_identifier_still_refused_negated(self):
+        # No quiet exemption: identifier marker cost stays until
+        # schema settlement says otherwise with probes.
+        scope = self.SCOPE + " for the named category"
+        self.refused(
+            self.assent(scope=scope, ident=", category Void Slip"),
+            "ruling_assent_negated", scope=scope)
+
+
 if __name__ == "__main__":
     unittest.main()

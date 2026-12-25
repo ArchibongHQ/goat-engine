@@ -435,6 +435,32 @@ SURFACE_IDENTIFIERS = (
 )
 
 
+# Lane 798, coordinator Option A: relevance and shaped matching
+# read row and scope exact while markers read case insensitively,
+# so a revocation naming both in substance with typographic
+# variants, lowercase row, title case scope, double or
+# non-breaking space, zero width characters, passed beside a
+# valid template. Relevance and shaped matching now normalise:
+# casefold, collapse whitespace including non-breaking space,
+# strip zero width characters. The template itself stays byte
+# exact; normalising it would widen assent, which is schema
+# settlement, not this fix. Shaped also widens to row plus the
+# board date in either spelling, since that names the ruling
+# almost as plainly as row plus scope; discussion naming row
+# and board date beside assent then conflicts, the same failing
+# closed cost already accepted for scope and row. No
+# single-naming broadening: free words naming the row alone
+# still pass. Single-naming unlisted revocation, scope-partial,
+# slash-date, and distant unnamed shapes stay named limits
+# owned by producer, attestation, and S3 record integrity.
+ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))
+
+
+def _normalised(text):
+    return re.sub(r"\s+", " ",
+                  text.translate(ZERO_WIDTH).casefold())
+
+
 def _assent_code(exact_text, row_id, board_date, scope,
                  expiry_wat, expiry_event, generation_id):
     """None where recorded words assent, else (code, observed).
@@ -464,10 +490,19 @@ def _assent_code(exact_text, row_id, board_date, scope,
                              "2026-12-26 board only")):
             if scope.startswith(head):
                 spellings.add(other + scope[len(head):])
-    for body in bodies:
-        relevant = row_id in body or any(
-            spelling in body for spelling in spellings)
-        if relevant and NEGATION_RE.search(body):
+    norm_row = _normalised(row_id)
+    norm_spellings = {_normalised(spelling)
+                      for spelling in spellings}
+    date_spellings = {board_date} if board_date else set()
+    if board_date == "2026-12-26":
+        date_spellings.add("26 December 2026")
+    norm_dates = {_normalised(spelling)
+                  for spelling in date_spellings}
+    norm_bodies = [_normalised(body) for body in bodies]
+    for norm_body in norm_bodies:
+        relevant = norm_row in norm_body or any(
+            spelling in norm_body for spelling in norm_spellings)
+        if relevant and NEGATION_RE.search(norm_body):
             return ("ruling_assent_negated", "negated sentence")
     template = [sentence for sentence, body
                 in zip(sentences, bodies)
@@ -477,13 +512,17 @@ def _assent_code(exact_text, row_id, board_date, scope,
                 "multiple assent sentences")
     valid = []
     shaped = []
-    for sentence, body in zip(sentences, bodies):
+    for sentence, body, norm_body in zip(sentences, bodies,
+                                         norm_bodies):
         match = ASSENT_RE.match(body) if sentence.endswith(".") \
             else None
         if match is None:
-            if row_id in body and any(
-                    spelling in body for spelling in spellings):
-                shaped.append(body)
+            if norm_row in norm_body and (
+                    any(spelling in norm_body
+                        for spelling in norm_spellings)
+                    or any(spelling in norm_body
+                           for spelling in norm_dates)):
+                shaped.append(norm_body)
             continue
         verb, assent_row, assent_date, scope_part, expiry_part = \
             match.groups()
@@ -546,14 +585,19 @@ def _assent_code(exact_text, row_id, board_date, scope,
         # sentence naming scope and row beside a valid assent
         # conflicts, discussion and history included; the next
         # revocation synonym cannot fall through unnamed.
+        # Lane 798: naming is normalised, and row plus board
+        # date counts as shaped beside scope and row.
         if shaped:
             return ("ruling_assent_conflicting",
                     "assent shaped sentence beside assent")
         return None
-    for body in shaped:
-        spelling = next(spelling for spelling in spellings
-                        if spelling in body)
-        tail = body.split(spelling, 1)[1]
+    for norm_body in shaped:
+        spelling = next(
+            (spelling for spelling in norm_spellings
+             if spelling in norm_body), None) or next(
+            spelling for spelling in norm_dates
+            if spelling in norm_body)
+        tail = norm_body.split(spelling, 1)[1]
         if WIDER_TAIL_RE.search(tail):
             return ("ruling_scope_too_wide",
                     "wider tail after scope")
