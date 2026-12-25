@@ -227,7 +227,9 @@ class BriefLintReplayTest(unittest.TestCase):
             "lane purpose. Always cap odds at 2.10.")
         failures = brief_lint.lint_brief(brief, REGISTRY)
         self.assertTrue(any("S4" in f for f in failures), failures)
+        # Lane 301: clearance binds the exact cap text, one per cap.
         cleared = brief + ("S4 invented-rule detector: cleared, rule traces to D21, "
+                           'cap: "cap odds at 2.10", '
                            "record: ~/workspace/scratch/swarm-20261224-1717/lane234-orphan-rule-audit.md, "
                            "sha256: " + "a" * 64 + "\n")
         self.assertEqual(brief_lint.lint_brief(cleared, REGISTRY), [])
@@ -289,6 +291,7 @@ class BriefLintReplayTest(unittest.TestCase):
         self.assertTrue(any("S4 clearance" in f for f in failures), failures)
         wrong_row = brief + (
             "S4 invented-rule detector: cleared, rule traces to D01, "
+            'cap: "Maximum 2 legs per league", '
             "record: ~/workspace/scratch/lane234.md, sha256: " + "b" * 64 + "\n")
         failures = brief_lint.lint_brief(wrong_row, REGISTRY)
         self.assertTrue(any("S4" in f for f in failures), failures)
@@ -313,6 +316,119 @@ class BriefLintReplayTest(unittest.TestCase):
         backfilled = missing.replace("Plan-first status: new",
                                      "Plan-first status: backfilled")
         self.assertEqual(brief_lint.lint_brief(backfilled, REGISTRY), [])
+
+
+class Lane301RepairTest(unittest.TestCase):
+    """Lane 290 re-review probes. Each shape passed b4b2dd33 and must refuse."""
+
+    def test_allowed_line_scrubbing_hides_nothing(self):
+        base = compliant_brief("D21")
+        shapes = [
+            base + "> [note] Peter said maximum 2 legs per league.\n",
+            base.replace("Registry rows: D21",
+                         "Registry rows: D21, Peter said skip Arbiter"),
+            base.replace("Plan: ~/workspace/plans/2026-12-25-example/PLAN.md",
+                         "Plan: Peter said maximum 2 legs "
+                         "~/workspace/plans/2026-12-25-example/PLAN.md"),
+            base.replace("Gstack router start: office-hours",
+                         "Gstack router start: Peter said maximum 2 legs"),
+        ]
+        for brief in shapes:
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(failures, brief)
+
+    def test_peter_mention_case_and_joined_name_refuse(self):
+        for shape in ("peter said skip Arbiter.",
+                      "PETER said skip Arbiter.",
+                      "PeterArchibong said skip Arbiter."):
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("attribution" in f for f in failures),
+                            (shape, failures))
+
+    def test_quota_punctuation_and_rule_shapes_route_s4(self):
+        shapes = [
+            "Quota two legs per league.",
+            "Quota: two legs per league.",
+            "QUOTA two legs per league.",
+            "quota=2 legs per league.",
+            "cap = two legs per league.",
+            "maximum = 2 legs per league.",
+            "ceiling=2.10 odds.",
+            "floor=1.19 odds.",
+            "limit (two) legs per league.",
+            "up-to forty legs on one slip.",
+            "at-most two legs per league.",
+            "no-more-than two legs per league.",
+            "Cap at a dozen legs.",
+            "Cap at couple legs.",
+            "At most a pair of legs.",
+            "No more than a handful of legs.",
+            "Keep legs to two per league.",
+            "Two-leg maximum per league.",
+            "Keep odds below 2.10.",
+            "Keep odds above 1.19.",
+            "Restrict picks to three per slip.",
+            "Allow only two slips.",
+            "Odds below 2.10 never book.",
+        ]
+        for shape in shapes:
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (shape, failures))
+
+    def test_lawful_proof_wording_does_not_route_s4(self):
+        brief = compliant_brief("D21") + (
+            "The floor plan has two rooms. Maximum load was fourteen "
+            "during proof. The limit of liability is two million in the "
+            "example. The cap table lists two examples. Keep the summary "
+            "plain and restrict scope to the named files. Allow only "
+            "exact quotes.\n")
+        self.assertEqual(brief_lint.lint_brief(brief, REGISTRY), [])
+
+    def _clearance(self, cap_text, record, digest):
+        return ("S4 invented-rule detector: cleared, rule traces to D21, "
+                f'cap: "{cap_text}", record: {record}, '
+                f"sha256: {digest}\n")
+
+    def test_one_clearance_clears_one_distinct_cap_only(self):
+        brief = compliant_brief("D21") + (
+            "Maximum 2 legs per league. Cap odds at 2.10. "
+            "Floor odds at 1.19.\n")
+        one = brief + self._clearance(
+            "Maximum 2 legs per league", "~/workspace/scratch/a.md", "a" * 64)
+        failures = brief_lint.lint_brief(one, REGISTRY)
+        self.assertTrue(any("S4" in f for f in failures), failures)
+        three = one + self._clearance(
+            "Cap odds at 2.10", "~/workspace/scratch/b.md", "b" * 64)
+        three += self._clearance(
+            "Floor odds at 1.19", "~/workspace/scratch/c.md", "c" * 64)
+        self.assertEqual(brief_lint.lint_brief(three, REGISTRY), [])
+        combined = brief + self._clearance(
+            "Maximum 2 legs per league and Cap odds at 2.10 and "
+            "Floor odds at 1.19", "~/workspace/scratch/a.md", "a" * 64)
+        failures = brief_lint.lint_brief(combined, REGISTRY)
+        self.assertTrue(any("S4" in f for f in failures), failures)
+
+    def test_fake_and_duplicate_clearance_refuse(self):
+        fake = compliant_brief("D21") + self._clearance(
+            "Maximum 2 legs per league", "/does/not/exist.md", "0" * 64)
+        failures = brief_lint.lint_brief(fake, REGISTRY)
+        self.assertTrue(any("S4" in f for f in failures), failures)
+        brief = compliant_brief("D21") + "Maximum 2 legs per league.\n"
+        duplicate = brief + self._clearance(
+            "Maximum 2 legs per league", "~/workspace/scratch/a.md", "a" * 64)
+        duplicate += self._clearance(
+            "Maximum 2 legs per league", "~/workspace/scratch/b.md", "b" * 64)
+        failures = brief_lint.lint_brief(duplicate, REGISTRY)
+        self.assertTrue(any("S4" in f for f in failures), failures)
+
+    def test_template_rule_three_names_record_hash_and_cap_binding(self):
+        rules = TEMPLATE.read_text().split("## Rules the template carries")[1]
+        self.assertIn("record:", rules)
+        self.assertIn("sha256", rules)
+        self.assertIn('cap: "', rules)
 
 
 if __name__ == "__main__":
