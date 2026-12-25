@@ -348,6 +348,11 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             if s in STORIES]
     nonsenior_booked = ruling.get("nonsenior_booked") is True
     cfg = dict(cfg or {})
+    # Explicit caller overrides are stamped on every entry,
+    # never silent: a reader can always tell imported defaults
+    # from a caller-named ruling or mapping decision.
+    cfg_override_keys = sorted(cfg)
+    ruling_source = ruling.get("source")
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
     band = dict(DEFAULT_BAND, **(cfg.pop("band", None) or {}))
     chosen = list(chosen or [])
@@ -494,6 +499,9 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             "%d fixture(s) in this category repeat across native "
             "categories; repetition is printed, never hidden"
             % len(repeated) if repeated else None)
+    for entry in entries:
+        entry["ruling_source"] = ruling_source
+        entry["cfg_override_keys"] = list(cfg_override_keys)
     return entries
 
 
@@ -548,6 +556,7 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
                    "board reflection close it"),
         "booked_surface": False,
         "ruling_input": ruling,
+        "cfg_override_keys": sorted(cfg or {}),
         "categories": entries,
         "excluded_finals": excluded,
         "uncovered_finals": uncovered,
