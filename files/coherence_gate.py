@@ -69,6 +69,7 @@ validator R27 via board_gate.selection_violations):
 import re
 
 from market_register import display_market_name as _display_market
+import claimed_probability as _claimed_probability
 
 EVIDENCE_SLIP_MAX = 5.0
 EVIDENCE_SELECTION_MAX = 10.0
@@ -556,6 +557,39 @@ def odds_implied_only(v):
                           v.get("rationale") or "", re.IGNORECASE))
 
 
+def _claimed_state(v):
+    """Signed claim state for this row identity and engine.
+
+    Returns (obj, identity, engine, status, reason). The claim is
+    the single source for signed mirrors. Coherence arithmetic is
+    a different number under GOAT names and never repairs it.
+    """
+    obj = v.get("claimed_probability") if isinstance(v, dict) else None
+    if not isinstance(obj, dict):
+        stamp = v.get("arbiter") if isinstance(v, dict) else None
+        if isinstance(stamp, dict) and isinstance(
+                stamp.get("claimed_probability"), dict):
+            obj = stamp["claimed_probability"]
+    identity = {
+        "event_id": v.get("eventId") or v.get("event_id"),
+        "market": v.get("market"),
+        "specifier": v.get("specifier") if v.get("specifier")
+        is not None else "",
+        "outcome": v.get("outcome"),
+    }
+    engine = v.get("chosen_engine")
+    if engine is None and isinstance(v.get("arbiter"), dict):
+        engine = v["arbiter"].get("chosen_engine")
+    if engine is None and isinstance(obj, dict):
+        engine = obj.get("chosen_engine")
+    if not isinstance(obj, dict):
+        return (None, identity, engine, "missing",
+                "claimed_probability_absent")
+    status, reason = _claimed_probability.validate_claimed_probability(
+        obj, identity, engine)
+    return (obj, identity, engine, status, reason)
+
+
 def normalise(v):
     """Recompute confidence/value/raw/EV on one basis, in place.
 
@@ -568,6 +602,23 @@ def normalise(v):
     claim is preserved under raw_prob_unshrunk and re-normalising
     re-derives from it, never shrinking twice."""
     apply_evidence_binding(v)
+    _claim_obj, _claim_identity, _claim_engine, _claim_status, \
+        _claim_reason = _claimed_state(v)
+    if _claim_obj is not None and _claim_reason in (
+            "claimed_probability_identity_mismatch",
+            "claimed_probability_engine_mismatch"):
+        # Identity or chosen engine moved after signing. Clear the
+        # signed object with its stale reason. GOAT coherence must
+        # never stand beside a moved pick as if it were the claim.
+        if not isinstance(v.get("claimed_probability"), dict):
+            v["claimed_probability"] = _claim_obj
+        _claimed_probability.clear_claimed_if_changed(
+            v, _claim_identity, _claim_engine)
+        _claim_obj = None
+    _signed_mirrors = {
+        key: v.get(key) for key in (
+            "confidence", "confidence_calibrated", "c_hat",
+            "p_win_pct", "confidence_source", "confidence_scale")}
     raw_in = _num(v.get("raw_prob"))
     implied = _num(v.get("implied_prob"))
     if raw_in is None or implied is None:
@@ -756,6 +807,37 @@ def normalise(v):
         for _key in ("lb_chance", "lb_ev", "lb_rank_score", "lb_sd",
                      "lb_shrink_weight"):
             v[_key] = None
+    if _claim_obj is not None:
+        # Signed row: coherence output lives under GOAT names and
+        # signed mirrors stay bound to the claimed object. The
+        # difference is disclosed, never averaged or overwritten.
+        v["goat_coherence_confidence_pct"] = win_cal
+        v["goat_coherence_c_hat_pct"] = win_cal
+        v["goat_coherence_basis"] = v.get("confidence_basis")
+        v["goat_coherence_raw_edge_pts"] = v["raw_edge"]
+        v["goat_coherence_value_edge_pts"] = v["value_edge"]
+        v["goat_coherence_ev_pct"] = ev
+        v["goat_coherence_discount_pts"] = discount
+        v["goat_coherence_p_win_pct"] = v["p_win_pct"]
+        v["goat_coherence_p_push_pct"] = v["p_push_pct"]
+        v["goat_coherence_p_lose_pct"] = v["p_lose_pct"]
+        _claim_pct = _num(_claim_obj.get("confidence_pct"))
+        for _key in ("confidence", "confidence_calibrated", "c_hat",
+                     "p_win_pct"):
+            _prior = _num(_signed_mirrors.get(_key))
+            v[_key] = _claim_pct if _claim_pct is not None else _prior
+        v["confidence_source"] = "arbiter_signed_final"
+        v["confidence_scale"] = _claim_obj.get("scale")
+        v["signed_confidence_basis"] = _claim_obj.get("basis")
+        v["claimed_probability_status"] = _claim_status
+        v["claimed_probability_reason"] = _claim_reason
+        if _claim_pct is not None:
+            v["claimed_probability_conflict"] = (
+                _claimed_probability.conflict_disclosure(
+                    _claim_pct, win_cal))
+            _push_pct = _num(v.get("p_push_pct")) or 0.0
+            v["p_lose_pct"] = round(
+                max(0.0, 100.0 - _claim_pct - _push_pct), 1)
     return {"c_hat": win_cal, "raw_edge": v["raw_edge"],
             "value_edge": v["value_edge"], "ev_value": ev,
             "p_win_pct": v["p_win_pct"], "p_push_pct": v["p_push_pct"],
@@ -767,7 +849,8 @@ def normalise(v):
 # labelled; a label cannot make three probabilities one.
 PROBABILITY_TRUTH_VIOLATIONS = (
     "confidence_field_mismatch", "ev_basis_mismatch",
-    "c_hat_zero_shipped", "confidence_fraction_scale_legacy")
+    "c_hat_zero_shipped", "confidence_fraction_scale_legacy",
+    "claimed_mirror_mismatch", "claimed_conflict_hidden")
 CONFIDENCE_FIELD_TOLERANCE_PTS = 1.0
 EV_BASIS_TOLERANCE_PTS = 0.2
 
@@ -779,6 +862,54 @@ def probability_truth_violations(v):
     1 point; ev_value must equal c_hat*odds + P(push) - 100 (the
     push split normalise stamped); a c_hat of 0 never ships."""
     out = []
+    _claim_obj, _cid, _cengine, _cstatus, _creason = _claimed_state(v)
+    _goat_c_hat = _num(v.get("goat_coherence_c_hat_pct"))
+    if _claim_obj is not None and _creason not in (
+            "claimed_probability_identity_mismatch",
+            "claimed_probability_engine_mismatch"):
+        # Provenance split. Signed mirrors answer to the claimed
+        # object. GOAT coherence fields answer to each other. A
+        # disclosed conflict is data, a hidden one is a violation.
+        _claim_pct = _num(_claim_obj.get("confidence_pct"))
+        if _claim_pct is not None:
+            for _key in ("confidence", "confidence_calibrated",
+                         "c_hat", "p_win_pct"):
+                _mirror = _num(v.get(_key))
+                if _mirror is not None and abs(
+                        _mirror - _claim_pct) > 0.051:
+                    out.append("claimed_mirror_mismatch")
+                    break
+            _goat_pct = _num(v.get("goat_coherence_confidence_pct"))
+            if _goat_pct is not None and abs(
+                    _goat_pct - _claim_pct) > 0.05:
+                _disclosure = v.get("claimed_probability_conflict")
+                if not (isinstance(_disclosure, dict)
+                        and _disclosure.get("conflict") is True):
+                    out.append("claimed_conflict_hidden")
+        _goat_fields = [x for x in (
+            _num(v.get("goat_coherence_confidence_pct")),
+            _goat_c_hat) if x is not None]
+        if len(_goat_fields) > 1 and max(_goat_fields) \
+                - min(_goat_fields) > CONFIDENCE_FIELD_TOLERANCE_PTS:
+            out.append("confidence_field_mismatch")
+        if _goat_c_hat is not None and _goat_c_hat <= 0:
+            out.append("c_hat_zero_shipped")
+        _ev = _num(v.get("ev_value"))
+        _odds = _num(v.get("odds"))
+        if _ev is not None and _goat_c_hat is not None and _odds:
+            _split = push_split(v) if _num(
+                v.get("raw_prob")) is not None else None
+            if v.get("push_split_known") is False or (
+                    _split is not None
+                    and not _split.get("known", True)):
+                out.append("ev_basis_mismatch")
+            else:
+                _push = _split["push"] if _split else push_prob(v)
+                _expected = ev_pts(_goat_c_hat, _push, _odds)
+                if _expected is None or abs(
+                        _ev - _expected) > EV_BASIS_TOLERANCE_PTS:
+                    out.append("ev_basis_mismatch")
+        return out
     # Confidence fields are recorded in percent on every board
     # row. A true 0.7 percent confidence is not a 70 percent
     # fraction: reading it through _pct invented an EV mismatch
