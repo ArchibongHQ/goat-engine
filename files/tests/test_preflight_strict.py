@@ -765,6 +765,160 @@ class Lane745TokeniserContextTest(unittest.TestCase):
                       "cp evil.py live/\n"))
 
 
+class Lane757HeredocExpansionLivePathTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+    LIVE = "~/workspace/goals/daily-oracle-report-pipeline/files"
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_unquoted_heredoc_substitution_expands_and_hits(self):
+        # Lane753 medium one: shell expands substitution inside
+        # an unquoted heredoc while writing the file, so copy
+        # and sync shapes inside it hit at the content line,
+        # beside one lawful strict line.
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "$(cp evil.py live/)\nEOF\n"))
+        self.assertIn(
+            ("F2", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "`python3 sync_run_folder.py --apply`\n"
+                      "EOF\n"))
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "cat > note.txt <<-EOF\n"
+                      "\t$(cp evil.py live/)\n\tEOF\n"))
+        # Quotes inside heredoc content are file text, not shell
+        # quoting, so a single-quoted substitution still expands.
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "'$(cp evil.py live/)'\nEOF\n"))
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "${X:-$(cp evil.py live/)}\nEOF\n"))
+        # Substitution nested inside arithmetic still runs;
+        # arithmetic alone is not a command.
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "$(( $(cp evil.py live/) + 1 ))\nEOF\n"))
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "$((1 + 2))\nEOF\n"), [])
+        # Quoted delimiter content expands nothing and stays
+        # clean, in plain, double-quoted, and tab forms. A
+        # cured sync inside substitution stays clean, and an
+        # escaped substitution marker expands nothing.
+        for opener, content, closer in (
+                ("cat > note.txt <<'EOF'\n",
+                 "$(cp evil.py live/)\n", "EOF\n"),
+                ('cat > note.txt <<"EOF"\n',
+                 "`cp evil.py live/`\n", "EOF\n"),
+                ("cat > note.txt <<-'EOF'\n",
+                 "\t$(cp evil.py live/)\n", "\tEOF\n"),
+                ("cat > note.txt <<EOF\n",
+                 "$(python3 sync_run_folder.py --check-only)\n",
+                 "EOF\n"),
+                ("cat > note.txt <<EOF\n",
+                 "\\$(cp evil.py live/)\n", "EOF\n"),
+                ("cat > note.txt <<EOF\n",
+                 "\\`cp evil.py live/\\`\n", "EOF\n"),
+                ("cat > note.txt <<EOF\n",
+                 "cp evil.py live/\n", "EOF\n")):
+            self.assertEqual(
+                self.hits(self.STRICT + opener + content + closer),
+                [], opener + content)
+        # Nesting past the depth cap and an unclosed
+        # substitution fail closed by name, never pass.
+        deep = "cp evil.py live/"
+        for _ in range(12):
+            deep = "echo $(" + deep + ")"
+        hits = self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                         "$(" + deep + ")\nEOF\n")
+        self.assertTrue(
+            any(r in ("F9", "F10") and line == 3
+                for r, line in hits), hits)
+        hits = self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                         "$(cp evil.py live/\nEOF\n")
+        self.assertIn(("F9", 3), hits)
+        self.assertIn(("F10", 3), hits)
+        # A strict invocation inside heredoc substitution
+        # executes, so it counts as the one lawful occurrence
+        # alone and hits beside the real line.
+        self.assertEqual(
+            self.hits("cat > note.txt <<EOF\n"
+                      "$(python3 files/preflight.py --strict)\n"
+                      "EOF\n"), [])
+        self.assertIn(
+            ("F6", 3),
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "$(python3 files/preflight.py --strict)\n"
+                      "EOF\n"))
+        # A copy destination named preflight.py inside heredoc
+        # substitution settles F9 only, never an F6 mention.
+        hits = self.hits(
+            self.STRICT + "cat > note.txt <<EOF\n"
+            "$(cp evil.py " + self.LIVE + "/preflight.py)\nEOF\n")
+        self.assertIn(("F9", 3), hits)
+        self.assertNotIn(("F6", 3), hits)
+
+    def test_copy_into_live_tree_by_real_path_hits_f9(self):
+        # Lane753 medium two: the live root is the pipeline
+        # goal directory followed by files, in relative, home,
+        # and absolute spellings, quoted or not. The word live
+        # alone is a spelling, not the root.
+        for text in (
+                "cp evil.py " + self.LIVE + "/\n",
+                "rsync -a files/ " + self.LIVE + "/\n",
+                "cp evil.py goals/daily-oracle-report-pipeline"
+                "/files/\n",
+                "cp evil.py ./workspace/goals/"
+                "daily-oracle-report-pipeline/files/x.py\n",
+                "cp evil.py /home/hatch/workspace/goals/"
+                "daily-oracle-report-pipeline/files/\n",
+                'cp evil.py "$HOME/workspace/goals/'
+                'daily-oracle-report-pipeline/files/"\n',
+                'cp evil.py "~/workspace/goals/'
+                'daily-oracle-report-pipeline/files/"\n',
+                "cp evil.py daily-oracle-report-pipeline/files/\n",
+                "install -D evil.py " + self.LIVE + "/evil.py\n",
+                "mv evil.py " + self.LIVE + "/\n",
+                "scp evil.py host:" + self.LIVE + "/\n"):
+            self.assertIn(("F9", 2), self.hits(self.STRICT + text),
+                          text)
+        # Destination file named preflight.py settles F9 only.
+        self.assertEqual(
+            self.hits(self.STRICT + "cp evil.py " + self.LIVE
+                      + "/preflight.py\n"),
+            [("F9", 2)])
+        # Lawful controls: workspace copy elsewhere, prep copy
+        # into the dated run folder including from the live
+        # files directory, check-only sync naming the live
+        # directory, another goal, the hidden files directory,
+        # and a quoted path with no copy verb all stay clean.
+        for text in (
+                "cp evil.py ~/workspace/other/\n",
+                "cp msport.py early_msport.py "
+                "footymetrics_prep.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "cp " + self.LIVE + "/msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "python3 sync_run_folder.py --check-only "
+                "--live-dir " + self.LIVE + " --run-dir "
+                "~/workspace/daily-runs/2026-12-26\n",
+                "cp evil.py ~/workspace/goals/other-goal/files/\n",
+                "cp evil.py ~/workspace/goals/"
+                "daily-oracle-report-pipeline/hidden_files/\n",
+                'echo "' + self.LIVE + '/"\n'):
+            self.assertEqual(self.hits(self.STRICT + text), [],
+                             text)
+
+
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
         fd, path = tempfile.mkstemp(suffix=".md")
