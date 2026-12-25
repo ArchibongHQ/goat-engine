@@ -751,6 +751,12 @@ class Lane745TokeniserContextTest(unittest.TestCase):
         hits = self.hits(self.STRICT + "cat > note.txt <<EOF\n"
                          "text with no delimiter\n")
         self.assertIn(("F10", 2), hits)
+        # The lawful prep copy feeding a heredoc stays exempt;
+        # the delimiter token is not its destination.
+        self.assertEqual(
+            self.hits(self.STRICT + "cp files/msport.py "
+                      "~/workspace/daily-runs/2026-12-26/ <<EOF\n"
+                      "text\nEOF\n"), [])
         # A herestring is not a heredoc: the next line scans.
         self.assertIn(
             ("F9", 3),
