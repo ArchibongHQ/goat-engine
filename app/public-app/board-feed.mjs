@@ -11,6 +11,7 @@ import { createHash, verify } from 'node:crypto';
 import { CATEGORY_DEFS, fingerprint } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
 import { runDateNames } from './public-record.mjs';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
@@ -370,8 +371,10 @@ function loadSignedBoard(dir, env, now) {
   const envelope = readJson(path);
   const payload = envelope?.payload;
   const nowMs = (now instanceof Date ? now : new Date(now ?? Date.now())).getTime();
-  const issuedMs = Date.parse(envelope?.issuedAt);
-  const expiresMs = Date.parse(envelope?.expiresAt);
+  // Lane807: strict parse. An overflow expiry inside the signed
+  // string must never extend validity by rolling forward.
+  const issuedMs = parseStrictTimestampMs(envelope?.issuedAt);
+  const expiresMs = parseStrictTimestampMs(envelope?.expiresAt);
   const categoryIds = Array.isArray(payload?.categories)
     ? payload.categories.map((c) => c?.category) : [];
   const ok = envelope && payload && typeof payload === 'object'

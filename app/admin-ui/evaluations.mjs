@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { calendarDate } from './run-date.mjs';
 
 export const WORKFLOWS = Object.freeze([
   'acquisition', 'identity_matching', 'enrichment', 'goat_story',
@@ -225,7 +226,7 @@ export function loadEvaluationRecords(dailyRunsDir) {
   let folders = [];
   try {
     folders = readdirSync(dailyRunsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}/.test(e.name))
+      .filter((e) => e.isDirectory() && calendarDate(e.name))
       .map((e) => ({ name: e.name,
         mtime: statSync(join(dailyRunsDir, e.name)).mtimeMs }))
       .sort((a, b) => b.name.slice(0, 10).localeCompare(a.name.slice(0, 10))

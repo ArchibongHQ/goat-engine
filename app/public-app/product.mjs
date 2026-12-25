@@ -13,6 +13,7 @@ import { BOOKMAKER_WALL } from '../board-product/src/index.js';
 import { createFanOutJobs, wallHealth, PROVEN_WORDING } from '../conversion/src/spike.js';
 import { trackSlip } from './live-tracking.mjs';
 import { createTrackingAlerts } from './tracking-alerts.mjs';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 export const TRIAL_DAYS = 1;
 export const REFERRAL_DAYS = 3;
@@ -136,7 +137,7 @@ export function normalizeAiSearchScores(rows, nowMs = Date.now()) {
   let dropped = 0;
   for (const r of Array.isArray(rows) ? rows : []) {
     const goals = (v) => Number.isInteger(v) && v >= 0 && v <= 30;
-    const seen = Date.parse(r?.observedAt || '');
+    const seen = parseStrictTimestampMs(r?.observedAt);
     let source = null;
     try { source = new URL(r?.sourceUrl || ''); } catch { source = null; }
     if (!r?.home || !r?.away || !goals(r.homeGoals) || !goals(r.awayGoals)
