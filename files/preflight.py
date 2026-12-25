@@ -911,6 +911,285 @@ def _matching_paren(text, i):
     return None
 
 
+def _delimiter_double_quoted(text, i):
+    """Value and end index of a double-quoted delimiter segment
+    opening at i, with shell quote removal, or None when the
+    segment never closes. A backslash keeps its special meaning
+    only before dollar, backtick, quote, or backslash; before
+    any other character both characters stay in the word,
+    verified by running the shapes in bash (lane832)."""
+    chars = []
+    j = i + 1
+    while j < len(text):
+        ch = text[j]
+        if ch == '"':
+            return "".join(chars), j + 1
+        if ch == "\\" and j + 1 < len(text) \
+                and text[j + 1] in '"\\$`':
+            chars.append(text[j + 1])
+            j += 2
+            continue
+        chars.append(ch)
+        j += 1
+    return None
+
+
+def _delimiter_ansi_c(text, i):
+    """Value and end index of an ANSI-C quoted delimiter segment
+    opening at the dollar at i, or None when exact derivation is
+    uncertain. Plain text and common escapes decode exact, an
+    unknown escape stays literal backslash plus character, and
+    a decoded control or non-ASCII character returns None so the
+    caller queues unclosable rather than guess byte matching
+    against a physical closing line (lane832)."""
+    simple = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
+              "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+              "v": "\v", "\\": "\\", "'": "'", '"': '"',
+              "?": "?"}
+    chars = []
+    j = i + 2
+    while j < len(text):
+        ch = text[j]
+        if ch == "'":
+            return "".join(chars), j + 1
+        if ch != "\\":
+            chars.append(ch)
+            j += 1
+            continue
+        if j + 1 >= len(text):
+            return None
+        esc = text[j + 1]
+        if esc in simple:
+            value = simple[esc]
+            j += 2
+        elif esc == "x":
+            digits = ""
+            while len(digits) < 2 and j + 2 + len(digits) < len(text) \
+                    and text[j + 2 + len(digits)] in \
+                    "0123456789abcdefABCDEF":
+                digits += text[j + 2 + len(digits)]
+            if not digits:
+                chars.append("\\x")
+                j += 2
+                continue
+            value = chr(int(digits, 16))
+            j += 2 + len(digits)
+        elif esc in ("u", "U"):
+            width = 4 if esc == "u" else 8
+            digits = text[j + 2:j + 2 + width]
+            if len(digits) != width or any(
+                    c not in "0123456789abcdefABCDEF"
+                    for c in digits):
+                return None
+            code = int(digits, 16)
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return None
+            value = chr(code)
+            j += 2 + width
+        elif esc in "01234567":
+            digits = ""
+            while len(digits) < 3 and j + 1 + len(digits) < len(text) \
+                    and text[j + 1 + len(digits)] in "01234567":
+                digits += text[j + 1 + len(digits)]
+            value = chr(int(digits, 8))
+            j += 1 + len(digits)
+        elif esc == "c":
+            return None
+        else:
+            chars.append("\\" + esc)
+            j += 2
+            continue
+        if value != "\t" and not 32 <= ord(value) <= 126:
+            return None
+        chars.append(value)
+    return None
+
+
+def _delimiter_backtick_end(text, i):
+    """Index just past a backtick segment opening at i, or None
+    when it never closes. A backslash escapes dollar, backtick,
+    and backslash inside the segment."""
+    j = i + 1
+    while j < len(text):
+        if text[j] == "\\" and text[j + 1:j + 2] in ("$", "`", "\\"):
+            j += 2
+            continue
+        if text[j] == "`":
+            return j + 1
+        j += 1
+    return None
+
+
+def _matching_delimiter_paren(text, i):
+    """Index just past the close paren matching the open paren
+    at i inside a substitution-shaped delimiter word, or None
+    when exact derivation is uncertain. Single quotes always
+    open a quoted span here, unlike prose apostrophes in the
+    body scan, so a quoted paren never closes the shape early.
+    ANSI-C and locale quote segments inside the shape transform
+    under shell quote removal, and a comment shape spans lines,
+    so both return None and the caller queues unclosable
+    rather than guess the closing word (lane832)."""
+    stack = [["paren", 1, True]]
+    j = i + 1
+    while j < len(text) and stack:
+        kind = stack[-1][0]
+        ch = text[j]
+        if kind == "double":
+            if ch == "\\" and text[j + 1:j + 2] in ('"', "\\",
+                                                    "$", "`"):
+                j += 2
+            elif ch == '"':
+                stack.pop()
+                j += 1
+            elif ch == "$" and text[j + 1:j + 2] in ("'", '"'):
+                return None
+            elif ch == "$" and text[j + 1:j + 2] == "(":
+                stack.append(["paren", 1, True])
+                j += 2
+            elif ch == "`":
+                stack.append(["backtick", 0, False])
+                j += 1
+            else:
+                j += 1
+            continue
+        if kind == "backtick":
+            if ch == "\\" and text[j + 1:j + 2] in ("$", "`",
+                                                    "\\"):
+                j += 2
+            elif ch == "`":
+                stack.pop()
+                j += 1
+            else:
+                j += 1
+            continue
+        if ch == "\\":
+            if j + 1 >= len(text):
+                return None
+            j += 2
+        elif ch == "$" and text[j + 1:j + 2] in ("'", '"'):
+            return None
+        elif ch == "'":
+            close = text.find("'", j + 1)
+            if close < 0:
+                return None
+            j = close + 1
+            stack[-1][2] = False
+        elif ch == '"':
+            stack[-1][2] = False
+            stack.append(["double", 0, False])
+            j += 1
+        elif ch == "`":
+            stack[-1][2] = False
+            stack.append(["backtick", 0, False])
+            j += 1
+        elif ch == "#" and (j == i + 1
+                            or text[j - 1] in " \t;|&()"):
+            return None
+        elif ch.isalpha() or ch == "_":
+            end = j + 1
+            while end < len(text) and (text[end].isalnum()
+                                       or text[end] == "_"):
+                end += 1
+            word = text[j:end]
+            rest = text[end:].lstrip(" \t")
+            if rest.startswith("()"):
+                # A function definition inside the shape
+                # transforms the closing word to a multiline
+                # form, verified in bash.
+                return None
+            if stack[-1][2] and word in (
+                    "if", "elif", "else", "fi", "for", "while",
+                    "until", "select", "case", "esac",
+                    "function", "do", "done", "then", "coproc",
+                    "time"):
+                # Compound command shapes transform the
+                # closing word to a multiline form, verified
+                # in bash, so no one physical line closes
+                # the heredoc and the shape queues
+                # unclosable. The same word as an argument,
+                # as in echo case, stays exact.
+                return None
+            stack[-1][2] = word in ("then", "do", "else",
+                                    "elif", "!", "time",
+                                    "coproc")
+            j = end
+        elif ch in ";|&{":
+            stack[-1][2] = True
+            j += 1
+        elif ch == "}":
+            stack[-1][2] = False
+            j += 1
+        elif ch == "(":
+            stack[-1][1] += 1
+            stack[-1][2] = True
+            j += 1
+        elif ch == ")":
+            stack[-1][1] -= 1
+            stack[-1][2] = False
+            j += 1
+            if stack[-1][1] == 0:
+                stack.pop()
+                if not stack:
+                    return j
+        else:
+            j += 1
+    return None
+
+
+def _matching_delimiter_brace(text, i):
+    """Index just past a brace expansion segment opening at the
+    dollar at i inside a delimiter word, or None when exact
+    derivation is uncertain. Nested brace and substitution
+    segments and quoted spans are consumed whole, so spaces
+    inside them stay in the exact closing word, verified in
+    bash. ANSI-C and locale segments inside transform under
+    quote removal and return None (lane832)."""
+    depth = 1
+    j = i + 2
+    while j < len(text):
+        ch = text[j]
+        if ch == "\\":
+            if j + 1 >= len(text):
+                return None
+            j += 2
+        elif ch == "$" and text[j + 1:j + 2] in ("'", '"'):
+            return None
+        elif ch == "'":
+            close = text.find("'", j + 1)
+            if close < 0:
+                return None
+            j = close + 1
+        elif ch == '"':
+            parsed = _delimiter_double_quoted(text, j)
+            if parsed is None:
+                return None
+            j = parsed[1]
+        elif ch == "`":
+            end = _delimiter_backtick_end(text, j)
+            if end is None:
+                return None
+            j = end
+        elif ch == "$" and text[j + 1:j + 2] == "(":
+            end = _matching_delimiter_paren(text, j + 1)
+            if end is None:
+                return None
+            j = end
+        elif ch == "$" and text[j + 1:j + 2] == "{":
+            depth += 1
+            j += 2
+        elif ch == "{":
+            return None
+        elif ch == "}":
+            depth -= 1
+            j += 1
+            if depth == 0:
+                return j
+        else:
+            j += 1
+    return None
+
+
 def _extract_substitutions(line):
     """Pull command substitutions out of one logical line.
 
@@ -1248,9 +1527,13 @@ def _continues(line):
     return not (comment and comment.endswith("\\"))
 
 
-def _heredoc_delimiters(line):
+def _heredoc_delimiter_spans(line):
     """Heredoc delimiters opened on one logical line, in order,
-    as (delimiter, strip_tabs, quoted) triples. Quoted and
+    as (delimiter, strip_tabs, quoted, start, end, mask)
+    tuples, where start and end bound the delimiter word on
+    the line and mask marks a word whose quote, escape, brace,
+    bracket, or backtick segments the command tokeniser must
+    not read as shell syntax. Quoted and
     unquoted delimiters and the tab-stripping form count; a
     herestring and a shift inside arithmetic do not. A
     delimiter shape inside quotes or a comment opens nothing.
@@ -1314,116 +1597,198 @@ def _heredoc_delimiters(line):
                 j += 1
             while line[j:j + 1] in (" ", "\t"):
                 j += 1
-            mark = line[j:j + 1]
-            if mark in ("'", '"'):
-                close = line.find(mark, j + 1)
-                if close >= j + 1:
-                    # An empty quoted delimiter is lawful shell
-                    # and closes on an empty line.
-                    found.append((line[j + 1:close], strip_tabs, True))
-                    i = close + 1
-                    started = True
-                    continue
-                # An unterminated quote is a shell syntax
-                # error; queue a delimiter no line can close
-                # so the content can never paper-pass.
-                found.append(("\n", strip_tabs, True))
+            # Read the full delimiter word across adjacent
+            # segments. Shell joins bare, escaped, single and
+            # double quoted, ANSI-C and locale quoted, and
+            # substitution or brace shaped segments into one
+            # word with quote removal, and any quoted segment
+            # quotes the whole delimiter so content expands
+            # nothing. Queueing only the first segment let a
+            # scanner closer, then strict, then the shell
+            # closer scan clean while shell treated strict as
+            # content (lane827 medium). Closers here are the
+            # exact shell words, verified by running the
+            # shapes in bash. A shape whose exact closing word
+            # is uncertain queues unclosable instead of a
+            # guess. Digit and punctuation leading or inside
+            # the word stay lawful (lane784), and an empty
+            # quoted segment is lawful and may join a word
+            # that closes on the joined text, or on an empty
+            # line when the whole word is empty.
+            if line[j:j + 1] == "#":
+                # A hash-leading word is a shell syntax error
+                # and nothing after it runs, so it queues a
+                # delimiter no line can close: strict in
+                # content and strict after the would-be
+                # closer both hit F6 with F10 and can never
+                # paper-pass (lane809 low one, Gate0
+                # decision). A hash inside the word, escaped,
+                # quoted, or after an empty quoted segment
+                # stays lawful below.
+                found.append(("\n", strip_tabs, False, j, len(line), True))
                 i = len(line)
                 started = True
                 continue
-            else:
-                # Bare or backslash-quoted delimiter word, read
-                # as one shell word: a run of characters up to
-                # whitespace or a shell metacharacter. Shell
-                # accepts a digit or punctuation leading or
-                # inside the word and expands the content, so a
-                # narrow character class queues nothing and a
-                # strict line in content counts on paper while
-                # never running (lane784). An escaped character
-                # joins the word literally and quotes the whole
-                # delimiter, leading, mid-word, or doubled
-                # backslash alike; the closing word is the
-                # unescaped text, matched exactly. A quote mark
-                # still ends the word, so the partially quoted
-                # form keeps failing closed as unterminated
-                # (lane764).
-                if line[j:j + 1] == "#":
-                    # A hash-leading word is a shell syntax
-                    # error and nothing after it runs, so it
-                    # queues a delimiter no line can close:
-                    # strict in content and strict after the
-                    # would-be closer both hit F6 with F10 and
-                    # can never paper-pass (lane809 low one,
-                    # Gate0 decision). A hash inside the word,
-                    # escaped, or quoted stays lawful below.
-                    found.append(("\n", strip_tabs, False))
-                    i = len(line)
-                    started = True
-                    continue
-                chars = []
-                quoted = False
-                unclosable = False
-                k = j
-                while k < len(line):
-                    ch = line[k]
-                    if ch == "\\" and k + 1 < len(line):
-                        chars.append(line[k + 1])
-                        quoted = True
-                        k += 2
-                    elif ch == "$" and line[k + 1:k + 2] == "(":
-                        # A substitution-shaped word is literal
-                        # in shell, spaces inside included, and
-                        # closes on its exact text while the
-                        # content expands, verified by running
-                        # it; stopping at the parenthesis hit
-                        # F10 on a lawful body (lane809 low
-                        # two). An unclosed shape is a syntax
-                        # error and queues unclosable instead.
-                        end = _matching_paren(line, k + 1)
-                        if end is None:
-                            unclosable = True
-                            break
-                        chars.append(line[k:end])
-                        k = end
-                    elif ch not in " \t;|&<>()'\"":
-                        chars.append(ch)
-                        k += 1
-                    else:
-                        break
-                if chars and line[k:k + 1] == "(":
+            chars = []
+            quoted = False
+            unclosable = False
+            consumed = False
+            mask = False
+            k = j
+            while k < len(line):
+                ch = line[k]
+                if ch in " \t;|&<>)":
+                    break
+                if ch == "(":
                     # A plain parenthesis hard against the
                     # word is a shell syntax error, not a
-                    # terminator: queueing the plain word let
+                    # terminator, quoted and empty-segment
+                    # forms included: queueing the word let
                     # a matching closer scan clean while
                     # nothing runs. Unclosable, same Gate0
                     # decision as the hash form. A closing
-                    # parenthesis stays a lawful subshell end.
+                    # parenthesis stays a lawful subshell end
+                    # and breaks the word above.
                     unclosable = True
-                if unclosable:
-                    found.append(("\n", strip_tabs, False))
-                    i = len(line)
-                    started = True
-                    continue
-                if chars:
-                    found.append(
-                        ("".join(chars), strip_tabs, quoted))
-                    i = k
-                    started = True
-                    continue
-                # No word at all, a metacharacter first or the
-                # line ending after the operator, is a shell
-                # syntax error; queue a delimiter no line can
-                # close so the content can never paper-pass.
-                found.append(("\n", strip_tabs, False))
-                i = j
+                    break
+                if ch == "\\":
+                    if k + 1 >= len(line):
+                        unclosable = True
+                        break
+                    chars.append(line[k + 1])
+                    quoted = True
+                    consumed = True
+                    mask = True
+                    k += 2
+                elif ch == "'":
+                    close = line.find("'", k + 1)
+                    if close < 0:
+                        unclosable = True
+                        break
+                    chars.append(line[k + 1:close])
+                    quoted = True
+                    consumed = True
+                    mask = True
+                    k = close + 1
+                elif ch == '"':
+                    parsed = _delimiter_double_quoted(line, k)
+                    if parsed is None:
+                        unclosable = True
+                        break
+                    chars.append(parsed[0])
+                    quoted = True
+                    consumed = True
+                    mask = True
+                    k = parsed[1]
+                elif ch == "$" and line[k + 1:k + 2] == "'":
+                    parsed = _delimiter_ansi_c(line, k)
+                    if parsed is None:
+                        unclosable = True
+                        break
+                    chars.append(parsed[0])
+                    quoted = True
+                    consumed = True
+                    mask = True
+                    k = parsed[1]
+                elif ch == "$" and line[k + 1:k + 2] == '"':
+                    parsed = _delimiter_double_quoted(line, k + 1)
+                    if parsed is None:
+                        unclosable = True
+                        break
+                    chars.append(parsed[0])
+                    quoted = True
+                    consumed = True
+                    mask = True
+                    k = parsed[1]
+                elif ch == "$" and line[k + 1:k + 2] == "(":
+                    # A substitution-shaped segment is literal
+                    # in shell, spaces and quotes inside
+                    # included, and closes on its exact text
+                    # while the content expands unless another
+                    # segment quotes the word (lane809 low
+                    # two, lane832). An unclosed or uncertain
+                    # shape queues unclosable instead.
+                    end = _matching_delimiter_paren(line, k + 1)
+                    if end is None:
+                        unclosable = True
+                        break
+                    chars.append(line[k:end])
+                    consumed = True
+                    mask = mask or any(
+                        c in line[k:end] for c in "'\"\\`")
+                    k = end
+                elif ch == "$" and line[k + 1:k + 2] == "{":
+                    end = _matching_delimiter_brace(line, k)
+                    if end is None:
+                        unclosable = True
+                        break
+                    chars.append(line[k:end])
+                    consumed = True
+                    mask = True
+                    k = end
+                elif ch == "$" and line[k + 1:k + 2] == "[":
+                    end = line.find("]", k + 2)
+                    if end < 0 or "[" in line[k + 2:end]:
+                        unclosable = True
+                        break
+                    chars.append(line[k:end + 1])
+                    consumed = True
+                    mask = True
+                    k = end + 1
+                elif ch == "`":
+                    end = _delimiter_backtick_end(line, k)
+                    if end is None or " " in line[k:end] \
+                            or "\t" in line[k:end]:
+                        # A backtick segment with spaces does
+                        # not derive one exact closing word by
+                        # the plain segment rule, verified in
+                        # bash, so it queues unclosable rather
+                        # than guess.
+                        unclosable = True
+                        break
+                    chars.append(line[k:end])
+                    consumed = True
+                    mask = True
+                    k = end
+                else:
+                    chars.append(ch)
+                    consumed = True
+                    k += 1
+            if unclosable:
+                found.append(("\n", strip_tabs, quoted,
+                              j, len(line), True))
+                i = len(line)
                 started = True
                 continue
+            if consumed:
+                found.append(("".join(chars), strip_tabs, quoted,
+                              j, k, mask))
+                i = k
+                started = True
+                continue
+            # No word at all, a metacharacter first or the
+            # line ending after the operator, is a shell
+            # syntax error; queue a delimiter no line can
+            # close so the content can never paper-pass.
+            found.append(("\n", strip_tabs, False,
+                          j, j, True))
+            i = j
+            started = True
+            continue
             i += 2
             started = True
             continue
         started = ch not in " \t;|&<>"
         i += 1
     return found
+
+
+def _heredoc_delimiters(line):
+    """Delimiter triples opened on one logical line, in order.
+    The span form above carries word bounds for masking."""
+    return [(delimiter, strip_tabs, quoted)
+            for delimiter, strip_tabs, quoted, _start, _end,
+            _mask in _heredoc_delimiter_spans(line)]
 
 
 def _heredoc_substitutions(line):
@@ -1681,11 +2046,36 @@ def scan_body_bytes(data):
         for rule, pattern in _BODY_PATTERNS:
             if pattern.search(line):
                 hits.append((rule, number))
-        if re.search(r"preflight\.py", _comment_text(line), re.I):
+        spans = _heredoc_delimiter_spans(line)
+        # Mask a delimiter word carrying quote, escape, brace,
+        # bracket, or backtick segments before command
+        # tokenising. The word is not a command, destination,
+        # or executed substitution, and the prose apostrophe
+        # rule in the tokeniser would otherwise read a joined
+        # empty segment or a quoted paren inside the word as
+        # an unbalanced quote. Whole-body patterns above still
+        # scan the original line. A plain substitution-shaped
+        # delimiter stays unmasked, keeping the named prep
+        # copy F9 limit from lane818 exact.
+        masked_line = line
+        line_delimiters = []
+        for n, (delimiter, _t, _q, start, end, mask) in \
+                enumerate(spans):
+            if mask:
+                placeholder = f"__heredoc_delimiter_{n}__"
+                line_delimiters.append(placeholder)
+            else:
+                line_delimiters.append(delimiter)
+        for n in range(len(spans) - 1, -1, -1):
+            _d, _t, _q, start, end, mask = spans[n]
+            if mask:
+                masked_line = (masked_line[:start]
+                               + f"__heredoc_delimiter_{n}__"
+                               + masked_line[end:])
+        if re.search(r"preflight\.py",
+                     _comment_text(masked_line), re.I):
             mention_lines.append(number)
-        line_delimiters = [d for d, _t, _q
-                           in _heredoc_delimiters(line)]
-        line_segments, malformed = _segments(line)
+        line_segments, malformed = _segments(masked_line)
         if malformed:
             # An unbalanced quote or substitution, or nesting past
             # the depth cap, is a malformed shape and fails closed
@@ -1696,8 +2086,8 @@ def scan_body_bytes(data):
                           line_delimiters)
         heredocs.extend(
             (delimiter, strip_tabs, quoted, number)
-            for delimiter, strip_tabs, quoted
-            in _heredoc_delimiters(line))
+            for delimiter, strip_tabs, quoted, _s, _e, _m
+            in spans)
         index += 1
     for _delimiter, _strip_tabs, _quoted, opener in heredocs:
         # An unterminated heredoc swallows the rest of the body

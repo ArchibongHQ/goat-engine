@@ -975,8 +975,11 @@ class Lane771DelimiterPathTest(unittest.TestCase):
         self.assertIn(("F10", 2), hits)
         # Controls already right stay right: plain, quoted,
         # spaced, and tab forms hit F6 at line 1 for strict
-        # only in content, and the partially quoted form fails
-        # closed with F10 beside F6.
+        # only in content. The partially quoted form joins
+        # into one exact delimiter word since lane832, so it
+        # closes on the joined text and hits F6 only, with no
+        # F10: the strict line is content, never the lawful
+        # invocation, and the heredoc is well formed.
         for opener, closer in (("cat > note.txt <<EOF\n", "EOF\n"),
                                ("cat > note.txt <<'EOF'\n", "EOF\n"),
                                ('cat > note.txt <<"EOF"\n', "EOF\n"),
@@ -989,7 +992,7 @@ class Lane771DelimiterPathTest(unittest.TestCase):
                 opener)
         hits = self.hits("cat > note.txt <<E'OF'\n"
                          + strict + "EOF\n")
-        self.assertIn(("F10", 1), hits)
+        self.assertNotIn(("F10", 1), hits)
         self.assertIn(("F6", 1), hits)
 
     def test_live_path_separator_spellings_hit_f9(self):
@@ -1306,6 +1309,225 @@ class Lane818StrictLowsTest(unittest.TestCase):
             [])
         hits = self.hits(self.STRICT + "echo \\\\$HOME\n")
         self.assertIn(("F10", 2), hits)
+
+
+class Lane832AdjacentQuoteDelimiterTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+    LIVE = "~/workspace/goals/daily-oracle-report-pipeline/files"
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_adjacent_segments_join_one_delimiter_word(self):
+        # Lane827 medium: shell joins adjacent quoted and
+        # unquoted segments into one delimiter word with quote
+        # removal, verified by running each shape in bash.
+        # The reader queued only the first segment, so the
+        # scanner closer first, then strict, then the shell
+        # closer scanned clean while shell treated strict as
+        # heredoc content. That ordering must hit F6, with no
+        # F10 because the shell closer does close the heredoc.
+        strict = "python3 files/preflight.py --strict\n"
+        for opener, scanner_closer, shell_closer in (
+                ("cat > note.txt <<9'EOF'\n", "9\n", "9EOF\n"),
+                ("cat > note.txt <<'EOF'X\n", "EOF\n", "EOFX\n"),
+                ("cat > note.txt <<$(EOF)'X'\n", "$(EOF)\n",
+                 "$(EOF)X\n"),
+                ("cat > note.txt <<$'EOF'X\n", "$\n", "EOFX\n"),
+                ('cat > note.txt <<$"EOF"X\n', "$\n", "EOFX\n")):
+            hits = self.hits(opener + "text\n" + scanner_closer
+                             + strict + shell_closer)
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertNotIn("F10", [r for r, _ in hits], opener)
+            # Lawful beside the real line: any quoted segment
+            # quotes the whole delimiter, so substitution in
+            # content expands nothing.
+            self.assertEqual(
+                self.hits(self.STRICT + opener
+                          + "$(cp evil.py live/)\n"
+                          + shell_closer),
+                [], opener)
+
+    def test_joined_delimiter_controls_close_exact(self):
+        # Empty segments, mixed quote kinds, escaped quote
+        # joins, a hash after an empty quoted segment, ANSI-C
+        # and locale quoted segments, and a quoted
+        # substitution shape all join one word. Closers below
+        # are the exact shell words, verified in bash.
+        strict = "python3 files/preflight.py --strict\n"
+        for opener, closer in (
+                ("cat > note.txt <<''EOF\n", "EOF\n"),
+                ("cat > note.txt <<EOF''\n", "EOF\n"),
+                ("cat > note.txt <<''$(EOF)\n", "$(EOF)\n"),
+                ("cat > note.txt <<$(EOF)''\n", "$(EOF)\n"),
+                ("cat > note.txt <<\"E\"'O'F\n", "EOF\n"),
+                ('cat > note.txt <<"E\\"OF"\n', 'E"OF\n'),
+                ('cat > note.txt <<"E\\OF"\n', "E\\OF\n"),
+                ("cat > note.txt <<'E'\\''OF'\n", "E'OF\n"),
+                ("cat > note.txt <<''#EOF\n", "#EOF\n"),
+                ('cat > note.txt <<""#EOF\n', "#EOF\n"),
+                ("cat > note.txt <<$'EOF'\n", "EOF\n"),
+                ("cat > note.txt <<$'\\x45OF'\n", "EOF\n"),
+                ("cat > note.txt <<$'\\qOF'\n", "\\qOF\n"),
+                ('cat > note.txt <<$"EOF"\n', "EOF\n"),
+                ('cat > note.txt <<"$(echo hi)"X\n',
+                 "$(echo hi)X\n"),
+                ("cat > note.txt <<'$(EOF)'X\n", "$(EOF)X\n"),
+                ("cat > note.txt <<$((1+2))'X'\n",
+                 "$((1+2))X\n"),
+                ("cat > note.txt <<`EOF`'X'\n", "`EOF`X\n"),
+                ("cat > note.txt <<EOF$'X'\n", "EOFX\n"),
+                ('cat > note.txt <<EOF$"X"\n', "EOFX\n"),
+                ("cat > note.txt <<$(EOF)'(x)'\n", "$(EOF)(x)\n"),
+                ("cat > note.txt <<'EOF'\\(x\\)\n", "EOF(x)\n"),
+                ("cat > note.txt <<$[1 + 2]'X'\n",
+                 "$[1 + 2]X\n")):
+            self.assertEqual(
+                self.hits(self.STRICT + opener
+                          + "$(cp evil.py live/)\n" + closer),
+                [], opener)
+            hits = self.hits(opener + strict + closer)
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertNotIn("F10", [r for r, _ in hits], opener)
+        # A brace segment joins too, but the plain brace word
+        # keeps the whole-body placeholder F10 limit, so it
+        # is never a paper pass and never claimed clean.
+        hits = self.hits(self.STRICT
+                         + "cat > note.txt <<${EOF}'X'\n"
+                         "text\n${EOF}X\n")
+        self.assertIn(("F10", 2), hits)
+        self.assertNotIn("F6", [r for r, _ in hits])
+
+    def test_plain_parenthesis_touching_joined_word_unclosable(self):
+        # Lane827 syntax-error side: a plain parenthesis hard
+        # against a quoted, empty-segment, or substitution
+        # delimiter word is a shell syntax error, verified in
+        # bash. Strict after the would-be closer never runs,
+        # so F6 with F10, never a paper pass. A closing
+        # parenthesis and other metacharacters still end the
+        # joined word lawfully.
+        for opener, closer in (
+                ("cat > note.txt <<'EOF'(x)\n", "EOF\n"),
+                ("cat > note.txt <<EOF''(x)\n", "EOF\n"),
+                ("cat > note.txt <<''(x)\n", "\n"),
+                ("cat > note.txt <<$(EOF)(x)\n", "$(EOF)\n"),
+                ("cat > note.txt <<$(EOF)''(x)\n", "$(EOF)\n")):
+            hits = self.hits(opener + "text\n" + closer
+                             + self.STRICT)
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertIn(("F10", 1), hits, opener)
+            hits = self.hits(self.STRICT + opener + "text\n"
+                             + closer)
+            self.assertIn(("F10", 2), hits, opener)
+        for opener, closer in (
+                ("cat <<'EOF'X; echo done\n", "EOFX\n"),
+                ("cat <<'EOF'X|cat\n", "EOFX\n"),
+                ("cat <<'EOF'X>other.txt\n", "EOFX\n"),
+                ("(cat <<'EOF'X)\n", "EOFX\n")):
+            self.assertEqual(
+                self.hits(self.STRICT + opener + "text\n"
+                          + closer), [], opener)
+
+    def test_quote_and_backslash_inside_substitution_delimiter(self):
+        # A substitution-shaped delimiter closes on its exact
+        # text, quote and backslash inside included, verified
+        # in bash. Content still expands because no segment
+        # quotes the word, so a substitution copy beside the
+        # real line hits F9. A brace segment with quoted
+        # spaces likewise closes exact and content expands.
+        strict = "python3 files/preflight.py --strict\n"
+        for delim in ("$(echo 'hi there')",
+                      '$(echo "hi there")',
+                      "$(echo \\hi)",
+                      "$(echo \\))",
+                      "$(echo a')'b)",
+                      '$(echo a")"b)',
+                      "$(echo `echo )`)",
+                      "${x:-'a b'}",
+                      '${x:-"a b"}',
+                      "${x:-$(echo hi)}"):
+            self.assertEqual(
+                self.hits(self.STRICT + "cat > note.txt <<"
+                          + delim + "\ntext\n" + delim + "\n"),
+                [], delim)
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             + strict + delim + "\n")
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertNotIn("F10", [r for r, _ in hits], delim)
+            hits = self.hits(
+                self.STRICT + "cat > note.txt <<" + delim + "\n"
+                "$(cp evil.py " + self.LIVE + "/)\n"
+                + delim + "\n")
+            self.assertIn(("F9", 3), hits, delim)
+        # A brace delimiter holding a bare variable shape is
+        # an unresolved placeholder in the saved body, so F10
+        # fails closed on the opener even though the exact
+        # text would close the heredoc in shell. Masking the
+        # delimiter word for command tokenising must never
+        # mask whole-body placeholder shapes.
+        self.assertEqual(
+            self.hits(self.STRICT
+                      + "cat > note.txt <<${x:-${y}}\n"
+                      "text\n${x:-${y}}\n"),
+            [("F10", 2)])
+
+    def test_compound_substitution_delimiter_unclosable(self):
+        # Compound command shapes inside a substitution-shaped
+        # delimiter transform the closing word to a multiline
+        # form in bash, so the exact one-line text never
+        # closes the heredoc. Queueing it exact let that line
+        # plus strict scan clean while strict stayed content.
+        # The same keyword as an argument stays exact.
+        for delim in ("$(if true; then echo hi; fi)",
+                      "$(for i in 1; do echo hi; done)",
+                      "$(case x in (x) echo hi;; esac)",
+                      "$(f() { echo hi; }; f)",
+                      "$(echo $'a')"):
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             "text\n" + delim + "\n"
+                             + self.STRICT)
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertIn(("F10", 1), hits, delim)
+        self.assertEqual(
+            self.hits(self.STRICT
+                      + "cat > note.txt <<$(echo case)\n"
+                      "text\n$(echo case)\n"), [])
+
+    def test_unterminated_joined_quote_unclosable(self):
+        # A quote segment that never closes anywhere in the
+        # joined word is a shell syntax error. Strict after
+        # the would-be closer hits F6 with F10.
+        for opener in ("cat > note.txt <<EOF'EOF\n",
+                       "cat > note.txt <<'EOF'X'\n",
+                       'cat > note.txt <<"EOF"X"\n',
+                       "cat > note.txt <<$'EOF\n"):
+            hits = self.hits(opener + "text\nEOF\n"
+                             + self.STRICT)
+            self.assertIn(("F6", 1), hits, opener)
+            self.assertIn(("F10", 1), hits, opener)
+
+    def test_prep_substitution_heredoc_limit_kept(self):
+        # Lane818 named limit stands: a prep copy feeding a
+        # substitution-shaped heredoc hits F9 fail closed,
+        # while a strict line and a check-only sync line
+        # feeding the same heredoc stay clean.
+        hits = self.hits(
+            self.STRICT + "cp files/msport.py "
+            "~/workspace/daily-runs/2026-12-26/ <<$(EOF)\n"
+            "text\n$(EOF)\n")
+        self.assertIn(("F9", 2), hits)
+        self.assertEqual(
+            self.hits("python3 files/preflight.py --strict "
+                      "--expect-head x <<$(EOF)\n"
+                      "text\n$(EOF)\n"), [])
+        self.assertEqual(
+            self.hits(
+                self.STRICT
+                + "python3 sync_run_folder.py --check-only "
+                "--live-dir " + self.LIVE
+                + " --run-dir ~/workspace/daily-runs/2026-12-26 "
+                "<<$(EOF)\ntext\n$(EOF)\n"), [])
 
 
 class BodyBindingTest(StrictRunCase):
