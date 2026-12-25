@@ -228,6 +228,23 @@ def _judge_cli_args_from_env(environ=None):
     return args
 
 
+def _producer_environ(environ=None):
+    """Producer subprocess environment, dark-slot flag stripped.
+
+    Lane 747: subprocess.run without an env argument inherits
+    the full parent environment, so a stray GOAT_JUDGE_DARK_SLOT
+    value, padded or exact, would reach the producer and could
+    arm a dark Claude or Vercel judge route beside the route,
+    connector, and model names forwarded as command arguments.
+    The producer strips it again before the checker; this is
+    the first of the two strips. Route, connector, and model
+    settings are untouched.
+    """
+    env = dict(os.environ if environ is None else environ)
+    env.pop("GOAT_JUDGE_DARK_SLOT", None)
+    return env
+
+
 def _run_arbiter_producer_or_die(run_dir):
     """Run the Arbiter producer on the early pair, bindingly.
 
@@ -250,7 +267,8 @@ def _run_arbiter_producer_or_die(run_dir):
                    "--early"]
         command.extend(_judge_cli_args_from_env())
         proc = subprocess.run(
-            command, capture_output=True, text=True, timeout=1800)
+            command, capture_output=True, text=True, timeout=1800,
+            env=_producer_environ())
     except subprocess.TimeoutExpired:
         _withhold_early(
             run_dir,
