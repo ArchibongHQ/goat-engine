@@ -25,7 +25,7 @@ def verdict(**kw):
          "league": "Premier League", "level": "Senior",
          "kickoff_wat": "2026-12-02 18:00:00+01:00",
          "verdict": "SELECTION", "market": "Over/Under", "market_family": "totals",
-         "market_id": "5", "specifier": "", "outcome": "Over 1.5", "odds": 1.30,
+         "market_id": "18", "specifier": "total=1.5", "outcome": "Over 1.5", "odds": 1.30,
          "raw_prob": 88, "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          "combined_score": 70.0,
          "score_breakdown": {"edge": 70, "confidence": 70, "data": 70, "lowvar": 70, "news": 70},
@@ -236,7 +236,7 @@ class TestR17(unittest.TestCase):
         # directly; A2: btts is kept, so the board passes).
         for outcome in ("Yes/No", "No/Yes"):
             with self.subTest(outcome=outcome):
-                v = verdict(market="1st Half - GG/NG", market_family="btts", outcome=outcome)
+                v = verdict(market="1st/2nd Half GG/NG", market_family="btts", outcome=outcome)
                 self.assertFalse(vb.is_under(v))
                 code, out = run_validator([v])
                 self.assertEqual(code, 0, out)
@@ -681,7 +681,13 @@ class TestR24R26(unittest.TestCase):
         self.assertIn("R24", out)
 
     def test_specifier_empty_string_passes(self):
-        v = verdict(specifier="")
+        # Empty specifier is lawful identity for a market with no
+        # line. A totals pick with an empty specifier is a
+        # malformed grading record under rule thirty-four, so this
+        # parity case uses a match result pick.
+        v = verdict(market="1X2", market_family="1x2",
+                    market_id="1", specifier="", outcome="Home",
+                    odds=2.00)
         code, out = run_validator([v], {"top_10": {"legs": [v]}})
         self.assertEqual(code, 0, out)
 
