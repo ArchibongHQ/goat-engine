@@ -1,0 +1,322 @@
+// Lane841 producer identity entry. Disposable synthetic boards and
+// stores only. The synthetic code value is generated at runtime and
+// asserted absent by boolean from payloads, responses, and stores.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { createProduct } from '../product.mjs';
+import { createApp } from '../server.mjs';
+import { createLocalDb } from '../local-services.mjs';
+import { buildBoardIdentity, publishBoardIdentity }
+  from '../publish-board-identity.mjs';
+
+const synthetic = () => randomBytes(4).toString('hex').toUpperCase();
+const hash = (kind, value) => createHash('sha256')
+  .update(`free-trial-b8:${kind}:${value}`).digest('hex');
+const legs = () => [
+  { eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5',
+    outcome: 'Over 1.5' },
+  { eventId: 'sr:match:2', market: 'Both Teams To Score',
+    specifier: '', outcome: 'Yes' },
+];
+const tuples = () => legs().map((l) => [l.eventId, l.market,
+  l.specifier, l.outcome]).sort((a, b) =>
+  JSON.stringify(a).localeCompare(JSON.stringify(b)));
+const at = (date) => Date.parse(`${date}T10:00:00+01:00`);
+const coded = (date, code, gen = `gen-${date}`, legSet = legs()) => ({
+  status: 'published', date, generationId: gen,
+  freeTrialSlip: { category: 'three_odds', name: '3 odds', code,
+    legs: legSet, combinedOdds: 3.1 },
+  slips: [],
+});
+const identityFor = (board, over = {}) => ({
+  boardDate: board.date, status: 'coded',
+  generationId: board.generationId, category: 'three_odds',
+  codeHash: hash('code', board.freeTrialSlip.code),
+  legIdentityHash: hash('legs', JSON.stringify(tuples())),
+  legIdentityHashLimit: null, legCount: 2, combinedOdds: 3.1,
+  legTuples: tuples(), ...over,
+});
+function rig(board, db = createLocalDb({})) {
+  let nowMs = at(board.date);
+  let current = board;
+  const product = createProduct({ db, prices: {}, now: () => nowMs,
+    getBoard: () => current });
+  return { db, product,
+    setClock(date) { nowMs = at(date); },
+    setBoard(b) { current = b; } };
+}
+
+test('producer identity records coded day hashes only, idempotent', () => {
+  const code = synthetic();
+  const board = coded('2026-12-26', code);
+  const r = rig(board);
+  const identity = identityFor(board);
+  assert.equal(JSON.stringify(identity).includes(code), false);
+  const first = r.product.publishBoardIdentity(identity, board);
+  assert.deepEqual([first.ok, first.recorded, first.status],
+    [true, true, 'coded']);
+  const again = r.product.publishBoardIdentity(identity, board);
+  assert.deepEqual([again.ok, again.recorded], [true, false]);
+  assert.equal(r.db.data.codedDayRegistry.length, 1);
+  const row = r.db.data.codedDayRegistry[0];
+  assert.equal(row.codeHash, identity.codeHash);
+  assert.equal(row.legIdentityHash, identity.legIdentityHash);
+  assert.equal(JSON.stringify(r.db.data).includes(code), false);
+  assert.equal('legTuples' in row, false);
+});
+
+test('producer identity mismatch variants record nothing', () => {
+  const code = synthetic();
+  const board = coded('2026-12-26', code);
+  const variants = [
+    { generationId: 'gen-other' },
+    { codeHash: hash('code', synthetic()) },
+    { legIdentityHash: hash('legs', '[]'), legTuples: undefined },
+    { legCount: 3 },
+    { combinedOdds: 3.2 },
+    { boardDate: '2026-12-25' },
+    { legTuples: [['sr:match:9', 'Total Goals', '1.5', 'Over 1.5'],
+      tuples()[1]] },
+  ];
+  for (const over of variants) {
+    const r = rig(board);
+    const identity = identityFor(board, over);
+    if (over.legTuples === undefined && 'legTuples' in over) {
+      delete identity.legTuples;
+    }
+    const res = r.product.publishBoardIdentity(identity, board);
+    assert.equal(res.ok, false, JSON.stringify(Object.keys(over)));
+    assert.equal(res.reason, 'board_identity_mismatch');
+    assert.equal((r.db.data.codedDayRegistry || []).length, 0);
+  }
+});
+
+test('producer identity refuses code field, extra keys, bad shapes', () => {
+  const code = synthetic();
+  const board = coded('2026-12-26', code);
+  const bad = [
+    identityFor(board, { code }),
+    identityFor(board, { slip: { code } }),
+    identityFor(board, { boardDate: '2026-02-30' }),
+    identityFor(board, { codeHash: 'not-a-hash' }),
+    identityFor(board, { legCount: 0 }),
+    identityFor(board, { combinedOdds: '3.1' }),
+    identityFor(board, { legTuples: [['only-one']] }),
+    identityFor(board, { category: 'steady_5' }),
+    null, [], 'identity',
+  ];
+  for (const identity of bad) {
+    const r = rig(board);
+    const res = r.product.publishBoardIdentity(identity, board);
+    assert.equal(res.ok, false);
+    assert.equal((r.db.data.codedDayRegistry || []).length, 0);
+    assert.equal(JSON.stringify(res).includes(code), false);
+  }
+  const r = rig(board);
+  const res = r.product.publishBoardIdentity(
+    identityFor(board, { code }), board);
+  assert.equal(res.reason, 'board_identity_code_forbidden');
+});
+
+test('producer identity future and out-of-order refuse by name', () => {
+  const code = synthetic();
+  const future = coded('2026-12-28', code);
+  const r = rig(future);
+  r.setClock('2026-12-26');
+  const res = r.product.publishBoardIdentity(identityFor(future), future);
+  assert.deepEqual([res.ok, res.reason],
+    [false, 'board_publication_future_date']);
+  assert.equal((r.db.data.codedDayRegistry || []).length, 0);
+
+  const later = coded('2026-12-27', synthetic());
+  const r2 = rig(later);
+  assert.equal(r2.product.publishBoardIdentity(
+    identityFor(later), later).ok, true);
+  const earlier = coded('2026-12-26', code);
+  r2.setBoard(earlier);
+  const late = r2.product.publishBoardIdentity(
+    identityFor(earlier), earlier);
+  assert.deepEqual([late.ok, late.reason],
+    [false, 'board_publication_out_of_order']);
+  assert.equal(r2.db.data.codedDayRegistry.length, 1);
+});
+
+test('producer identity unavailable statuses record and consume nothing', () => {
+  const boards = [
+    { status: 'withheld', date: '2026-12-26', generationId: 'gen-w',
+      freeTrialSlip: null, slips: [] },
+    { status: 'published', date: '2026-12-27', generationId: 'gen-e',
+      freeTrialSlip: { category: 'three_odds', code: null, legs: [],
+        combinedOdds: null }, slips: [] },
+    { status: 'unknown', date: '2026-12-28', generationId: null,
+      freeTrialSlip: null, slips: [] },
+  ];
+  const statuses = ['withheld', 'empty', 'unknown'];
+  const r = rig(boards[0]);
+  boards.forEach((board, i) => {
+    r.setClock(board.date);
+    r.setBoard(board);
+    const res = r.product.publishBoardIdentity({
+      boardDate: board.date, status: statuses[i],
+      generationId: board.generationId, category: 'three_odds',
+      codeHash: null, legIdentityHash: null,
+      legIdentityHashLimit: null, legCount: null, combinedOdds: null,
+    }, board);
+    assert.deepEqual([res.ok, res.recorded, res.status],
+      [true, true, statuses[i]]);
+  });
+  assert.deepEqual(r.db.data.codedDayRegistry.map((x) => x.status),
+    statuses);
+  // A coded identity against a withheld board is a mismatch.
+  const code = synthetic();
+  const codedBoard = coded('2026-12-29', code);
+  r.setClock('2026-12-29');
+  const res = r.product.publishBoardIdentity(
+    identityFor(codedBoard), boards[0]);
+  assert.deepEqual([res.ok, res.reason],
+    [false, 'board_identity_mismatch']);
+});
+
+test('leg tuples prove stripped slip, claim journals proven hash', () => {
+  const code = synthetic();
+  // Served shape: slip legs stripped to a count, bound claim
+  // identity present as board-feed computes it from raw legs.
+  const stripped = coded('2026-12-26', code, 'gen-strip', 2);
+  stripped.freeTrialClaim = { category: 'three_odds',
+    boardDate: '2026-12-26', generationId: 'gen-strip',
+    legIdentityHash: hash('legs', JSON.stringify(tuples())),
+    codeHash: hash('code', code), legCount: 2, combinedOdds: 3.1 };
+  const r = rig(stripped);
+  const identity = identityFor(stripped);
+  const pub = r.product.publishBoardIdentity(identity, stripped);
+  assert.deepEqual([pub.ok, pub.recorded], [true, true]);
+  assert.equal(r.db.data.codedDayRegistry[0].legIdentityHash,
+    identity.legIdentityHash);
+  assert.equal(r.product.startTrial('u1').ok, true);
+  const claim = r.product.claimFreeTrialCode('u1', stripped);
+  assert.equal(claim.state, 'revealed');
+  assert.ok(claim.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims[0].legIdentityHash,
+    identity.legIdentityHash);
+  assert.equal(r.db.data.freeTrialClaims[0].legIdentityHashLimit, null);
+});
+
+test('record failure then crash retry records one row', () => {
+  const code = synthetic();
+  const board = coded('2026-12-26', code);
+  const db = createLocalDb({});
+  const realTransact = db.transact?.bind(db);
+  let fail = true;
+  const flaky = { ...db, data: db.data,
+    transact(mutator) {
+      if (fail) throw new Error('store down');
+      return realTransact ? realTransact(mutator) : mutator(db.data);
+    },
+    save() { if (db.save) db.save(); } };
+  const r = rig(board, flaky);
+  const identity = identityFor(board);
+  const first = r.product.publishBoardIdentity(identity, board);
+  assert.deepEqual([first.ok, first.reason],
+    [false, 'board_record_failed']);
+  fail = false;
+  const retry = r.product.publishBoardIdentity(identity, board);
+  assert.deepEqual([retry.ok, retry.recorded], [true, true]);
+  const again = r.product.publishBoardIdentity(identity, board);
+  assert.deepEqual([again.ok, again.recorded], [true, false]);
+  assert.equal(db.data.codedDayRegistry.length, 1);
+});
+
+test('client builds identity stripping code, retry bounded', async () => {
+  const code = synthetic();
+  const board = coded('2026-12-26', code);
+  const identity = buildBoardIdentity(board);
+  assert.equal(JSON.stringify(identity).includes(code), false);
+  assert.equal(identity.codeHash, hash('code', code));
+  assert.deepEqual(identity.legTuples, tuples());
+
+  let calls = 0;
+  const bodies = [];
+  const flakyFetch = async (url, opts) => {
+    calls += 1;
+    bodies.push(opts.body);
+    assert.equal(opts.headers['x-board-identity-secret'], 's3cret-test');
+    if (calls < 3) return { status: 503,
+      json: async () => ({ ok: false, reason: 'board_record_failed' }) };
+    return { status: 200,
+      json: async () => ({ ok: true, recorded: true, status: 'coded' }) };
+  };
+  const res = await publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: flakyFetch, retries: 3, delayMs: 0 });
+  assert.deepEqual([res.ok, res.attempts], [true, 3]);
+  assert.equal(bodies.every((b) => !b.includes(code)), true);
+
+  let refused = 0;
+  const refuseFetch = async () => { refused += 1;
+    return { status: 422,
+      json: async () => ({ ok: false,
+        reason: 'board_identity_mismatch' }) }; };
+  const no = await publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: refuseFetch, retries: 3, delayMs: 0 });
+  assert.deepEqual([no.ok, no.attempts, refused], [false, 1, 1]);
+
+  const noSecret = await publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: '',
+    fetchImpl: refuseFetch, delayMs: 0 });
+  assert.deepEqual([noSecret.ok, noSecret.reason],
+    [false, 'board_identity_secret_missing']);
+  const withCode = await publishBoardIdentity({
+    identity: { ...identity, code },
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: refuseFetch, delayMs: 0 });
+  assert.deepEqual([withCode.ok, withCode.reason],
+    [false, 'board_identity_code_forbidden']);
+});
+
+test('internal route auth, records identity, response has no code', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-lane841-'));
+  const code = synthetic();
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify({
+    date: '2026-12-26', generation_id: 'gen-route',
+    codes: { '3 odds': code },
+    slips: [{ category: 'three_odds', display_name: '3 odds', code,
+      status: 'booked', legs: legs(), combined_odds: 3.1 }],
+  }));
+  writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({
+    date: '2026-12-26', generation_id: 'gen-route', verdicts: [],
+  }));
+  const board = coded('2026-12-26', code, 'gen-route');
+  const identity = identityFor(board);
+  const server = createApp({
+    env: { GOAT_BOARD_IDENTITY_SECRET: 'route-secret-test' },
+    boardDir: dir, now: () => new Date(at('2026-12-26')) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = async (headers) => {
+    const res = await fetch(`${base}/api/internal/board-identity`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(identity) });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    assert.equal((await post({})).status, 401);
+    assert.equal((await post(
+      { 'x-board-identity-secret': 'wrong' })).status, 401);
+    const ok = await post(
+      { 'x-board-identity-secret': 'route-secret-test' });
+    assert.equal(ok.status, 200);
+    assert.deepEqual([ok.body.ok, ok.body.recorded], [true, true]);
+    assert.equal(JSON.stringify(ok.body).includes(code), false);
+    const again = await post(
+      { 'x-board-identity-secret': 'route-secret-test' });
+    assert.deepEqual([again.body.ok, again.body.recorded], [true, false]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
