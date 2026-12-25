@@ -16,6 +16,7 @@ import { loadBoard, findBoardDir as findBoardDirForTest,
 import { bestPriceTable } from '../best-price.mjs';
 import { normalizeAiSearchScores } from '../product.mjs';
 import { diffLegAlerts } from '../tracking-alerts.mjs';
+import { parseStrictTimestampMs } from '../strict-timestamp.mjs';
 import { personalRecords } from '../subscriber-ledger.mjs';
 import { createApp } from '../server.mjs';
 import { signBundle, CATEGORY_DEFS } from '../../board-product/src/index.js';
@@ -198,4 +199,35 @@ test('directory review: date-named files are not run directories', () => {
   writeFileSync(join(runs, '2029-01-01'), 'not a directory');
   writeFileSync(join(runs, '2029-02-30'), 'not a directory');
   assert.equal(findBoardDirForTest({}, runs), join(runs, '2028-03-01'));
+});
+
+test('tracking legacy invalid previous score is no score at all', () => {
+  const leg = (goals, observedAt) => ({ fixtureId: 'f1', home: 'A',
+    away: 'B', market: '1x2', selection: 'A', state: 'live',
+    score: { homeGoals: goals, awayGoals: 0, minute: 50,
+      finished: false, sourceUrl: 'https://example.com/m',
+      observedAt, stale: false } });
+  // Stored before the strict fix, so the previous stamp is an
+  // impossible day. It must not be kept, echoed, or alerted from.
+  const prev = [leg(1, '2026-02-30T10:00:00Z')];
+  const bothBad = diffLegAlerts(prev, [leg(2, '2026-02-31T10:00:00Z')]);
+  assert.deepEqual(bothBad.alerts, []);
+  assert.equal(bothBad.legs[0].score, null);
+  assert.equal(JSON.stringify(bothBad).includes('2026-02-30'), false);
+  assert.equal(JSON.stringify(bothBad).includes('2026-02-31'), false);
+  // A valid incoming score stands on its own: first sourced
+  // score, never a goal against the impossible baseline.
+  const good = diffLegAlerts(prev, [leg(2, '2026-12-25T10:00:00Z')]);
+  assert.deepEqual(good.alerts.map((a) => a.kind), ['first_score']);
+  assert.equal(good.legs[0].score.homeGoals, 2);
+  assert.equal(JSON.stringify(good).includes('2026-02-30'), false);
+});
+
+test('strict timestamp offsets bound to real zones, minus 12 to plus 14', () => {
+  const at = (zone) => parseStrictTimestampMs(`2026-03-01T12:00:00${zone}`);
+  assert.equal(at('-12:00'), Date.parse('2026-03-02T00:00:00Z'));
+  assert.equal(at('+14:00'), Date.parse('2026-02-28T22:00:00Z'));
+  for (const zone of ['-12:01', '-13:45', '-14:00', '+14:01']) {
+    assert.equal(Number.isNaN(at(zone)), true, zone);
+  }
 });
