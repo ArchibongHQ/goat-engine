@@ -1856,7 +1856,9 @@ def board_data(verdicts, build_time, delivery_time=None,
         _stamp = v.get("arbiter") if isinstance(
             v.get("arbiter"), dict) else {}
         _claimed_obj = v.get("claimed_probability") or (
-            None if v.get("claimed_probability_stale_reason")
+            None if claimed_probability.stale_reason_label(
+                v.get("claimed_probability_stale_reason"))
+            is not None
             else _stamp.get("claimed_probability"))
         _signed = bool(v.get("arbiter_final")
                        or _stamp.get("final_pick")
