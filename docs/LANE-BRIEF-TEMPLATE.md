@@ -7,30 +7,66 @@ and run the lint before dispatch:
     python3 scripts/brief_lint.py path/to/brief.md
 
 The lint fails a brief with no registry rows, a paraphrased quote, a
-fabricated quote for a verbatim unknown row, a missing artefact field, or
-a summary that is not labelled non-authoritative. A brief that fails does
-not dispatch. Fix the brief, never weaken the lint.
+fabricated quote for a verbatim unknown row, an unknown row without its
+recorded substance line, a partial row without what the fragment does
+not cover, fabricated Peter attribution outside a quote block, a
+numeric cap invented in the summary, a missing artefact field, a
+summary that is not labelled non-authoritative, or missing S7 plan
+path and Gstack proof fields. A brief that fails does not dispatch.
+Fix the brief, never weaken the lint.
+
+Dispatch wiring: the coordinator writes each brief to a file in the
+lane plan folder before spawn, runs the lint, records the pass line
+plus brief and registry hashes with Nigerian time in the plan
+check-in, and the spawn message carries the brief path and hashes.
+The lane verifies both hashes first. A failing lint means no spawn
+and the refusal is recorded in the plan. Follow-up and replacement
+briefs use the same step. The repository lint checks field shape;
+the coordinator checks plan file existence and hashes.
 
 ## Example brief that passes
 
 Registry rows: D04, D01
-> [D04 exact] "it is extremely important that we fix 3 odds because new user signs up depends on it"
+Plan-first status: new
+Plan: ~/workspace/plans/2026-12-25-example/PLAN.md
+Gstack router start: office-hours
+Gstack session identifier: example-session
+Gstack agents digest read: yes, digest read before dispatch
+Gstack review before finishing: independent review named
+Gstack closing telemetry: recorded at closeout
+> [D04 partial] "it is extremely important that we fix 3 odds because new user signs up depends on it" Quote covers: the 3 odds priority emphasis only; the Free Trial one-code rule in this row is recorded substance, not covered by the quote
+Recorded substance (D04, not Peter words): Exact fragment recorded. The rest of this row is recorded substance, not Peter words.
 > [D01 verbatim unknown] Unknown verbatim. Recorded substance only, not Peter words.
+Recorded substance (D01, not Peter words): Unknown verbatim in records read. Standing rule recorded in memory and lane 210 programme. Do not reconstruct wording.
 Artefact field (D04): slips.json three_odds legs and code, Free Trial reveal record
 Artefact field (D01): slips.json native_invocation_stamp
 Summary (non-authoritative): Lane owner, purpose in plain words, starting
 truth with artefact evidence, work scope, what must never happen, proof
 owed, merge and heavy gate serialisation, skills with paths, report shape.
-The summary explains the work. The quoted registry rows govern it. Where
-the two disagree, the quote wins and the disagreement is reported, never
-silently resolved in favour of the summary.
+The summary explains the work. The quoted registry rows and recorded
+substance lines govern it. Where the two disagree, the quote wins and
+the disagreement is reported, never silently resolved in favour of
+the summary.
 
 ## Rules the template carries
 
 One, quote each cited row character for character from
-docs/directive-registry.json, or declare verbatim unknown in the exact
-words the lint expects. Two, name the artefact field for each row, copied
-from the registry, so done means reflected in that field and not merely
-present in code. Three, label every summary non-authoritative. Four, cite
-the superseding row beside any superseded row. Five, coordinator verifies
-the artefact field after the lane reports, never the lane claim alone.
+docs/directive-registry.json. Exact rows quote the whole recorded
+directive. Partial rows quote the exact fragment and name what it
+does not cover, with the recorded substance line for the rest.
+Unknown rows declare verbatim unknown and copy the recorded
+substance line labelled not Peter words, so the summary can never
+become the directive. Two, never attribute words to Peter outside a
+quote block; attribution is the quote block or nothing. Three, a
+numeric cap, ceiling, floor or limit stated outside a quote block
+routes to the S4 invented-rule detector and refuses until cleared
+against a cited registry row with the clearance line naming that
+row. Four, name the artefact field for each row as an exact whole
+line copied from the registry, so done means reflected in that
+field and not merely present in code. Five, label every summary
+non-authoritative. Six, cite the superseding row beside any
+superseded row. Seven, carry the S7 plan path, plan-first status and
+five Gstack proof fields; new tasks fail on missing Gstack fields,
+backfilled lanes keep historical missing marked as missing. Eight,
+coordinator verifies the artefact field after the lane reports,
+never the lane claim alone.
