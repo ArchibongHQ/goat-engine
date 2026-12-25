@@ -90,14 +90,14 @@ def _day_rows(runs_dir):
                 continue
             row = bands.setdefault(band["band"], {
                 "band": band["band"], "wins": 0, "losses": 0,
-                "claimed_sum": 0.0, "claimed_n": 0})
+                "band_midpoint_sum": 0.0, "band_midpoint_n": 0})
             row["wins"] += band.get("n_win", 0)
             row["losses"] += band.get("n_loss", 0)
-            claimed = _num(band.get("claimed"))
+            claimed = _num(band.get("band_midpoint_fraction", band.get("claimed")))
             n = band.get("n_win", 0) + band.get("n_loss", 0)
             if claimed is not None and n:
-                row["claimed_sum"] += claimed * 100 * n
-                row["claimed_n"] += n
+                row["band_midpoint_sum"] += claimed * 100 * n
+                row["band_midpoint_n"] += n
     band_rows = []
     for band in sorted(bands):
         row = bands[band]
@@ -105,8 +105,12 @@ def _day_rows(runs_dir):
         band_rows.append({
             "band": band, "resolved": resolved, "wins": row["wins"],
             "losses": row["losses"],
-            "claimed_confidence_pct": round(row["claimed_sum"] / row["claimed_n"], 1)
-            if row["claimed_n"] else None,
+            "band_midpoint_diagnostic_pct": round(
+                row["band_midpoint_sum"] / row["band_midpoint_n"], 1)
+            if row["band_midpoint_n"] else None,
+            "band_midpoint_label":
+                "band midpoint diagnostic only, not signed claimed "
+                "probability",
             "hit_rate_pct": round(100 * row["wins"] / resolved, 1) if resolved else None})
     return days, band_rows, sources, round(flat_units, 2), flat_graded
 
@@ -223,14 +227,14 @@ def render_markdown(artifact):
         "",
         "## Calibration by band",
         "",
-        "| Band | Resolved | Wins | Losses | Stated | Hit rate |",
+        "| Band | Resolved | Wins | Losses | Band midpoint diagnostic | Hit rate |",
         "|---|---|---|---|---|---|",
     ]
     for band in artifact["calibration_bands"]:
         lines.append("| %s | %d | %d | %d | %s | %s |" % (
             band["band"].replace("%", " percent"), band["resolved"],
             band["wins"], band["losses"],
-            _show(band["claimed_confidence_pct"]), _show(band["hit_rate_pct"])))
+            _show(band["band_midpoint_diagnostic_pct"]), _show(band["hit_rate_pct"])))
     lines += ["", "## Scored days", "",
               "| Date | Graded | Wins | Losses | Hit rate | Flat units |",
               "|---|---|---|---|---|---|"]

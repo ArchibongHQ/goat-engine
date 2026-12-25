@@ -413,3 +413,142 @@ class TestLane719CoherenceSigningProducer(unittest.TestCase):
         self.assertIsNone(card["confidence_pct"])
         self.assertEqual(card["claimed_probability_status"], "invalid")
         self.assertIn("specifier", card["claimed_probability_reason"])
+
+
+class TestLane719LedgerMorningBand(unittest.TestCase):
+    def _empty_spec_pick(self, **over):
+        obj = claim(ident=dict(IDENT, specifier=""))
+        p = pick(obj=obj, specifier="")
+        p.update(over)
+        return p
+
+    def test_missing_specifier_every_seam_join_fault(self):
+        p = self._empty_spec_pick()
+        del p["specifier"]
+        row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+        self.assertIsNone(row["p"])
+        self.assertEqual(row["claimed_probability_status"], "invalid")
+        self.assertIn("specifier", row["claimed_probability_reason"])
+        rows = scoring_mod.to_ledger_rows(
+            "2026-12-26", [copy.deepcopy(p)], {})
+        self.assertIsNone(rows[0]["p_ship"])
+        self.assertEqual(rows[0]["claimed_probability_status"], "invalid")
+        self.assertIn("specifier", rows[0]["claimed_probability_reason"])
+        block = morning_mod.claimed_block([copy.deepcopy(p)], 1.0)
+        self.assertEqual(block["present"], 0)
+        self.assertEqual(block["invalid"], 1)
+        leg = {"eventId": "sr:match:1", "market": "Over/Under",
+               "outcome": "Over", "odds": 1.9}
+        v = verdict(claimed_probability=claim(
+            ident=dict(IDENT, specifier="")), specifier="")
+        sb._carry_claimed_probability(leg, v)
+        self.assertNotIn("claimed_probability", leg)
+        self.assertEqual(leg["claimed_probability_status"], "missing")
+        self.assertIn("specifier", leg["claimed_probability_reason"])
+
+    def test_duplicate_ledger_rows_and_summary_stop_truthful(self):
+        with self.assertRaisesRegex(
+                ValueError, "claimed_probability_duplicate_identity"):
+            scoring_mod.to_ledger_rows(
+                "2026-12-26", [pick(), pick(result="L")], {})
+        rows = scoring_mod.to_ledger_rows("2026-12-26", [pick()], {})
+        summary = scoring_mod.claimed_ledger_summary(rows + rows)
+        self.assertEqual(summary["brier_status"], "stopped")
+        self.assertEqual(summary["stopped_reason"],
+                         "claimed_probability_duplicate_identity")
+        self.assertEqual(summary["denominator"], 2)
+        self.assertEqual(summary["present"], 2)
+        self.assertIsNone(summary["brier"])
+        self.assertIsNone(summary["mean_claimed_fraction"])
+        panel_block = panel_mod.calibration_block_for_picks(
+            [pick(), pick(result="L")])
+        self.assertEqual(panel_block["claimed"]["present"], 2)
+        self.assertEqual(panel_block["claimed"]["invalid"], 0)
+        self.assertEqual(panel_block["claimed"]["brier_status"],
+                         "stopped")
+        self.assertIsNone(panel_block["brier_present_subset_mean"])
+        self.assertEqual(panel_block["present_subset_n"], 0)
+        morning = morning_mod.claimed_block(
+            [pick(), pick(result="L")], 0.5)
+        self.assertEqual(morning["present"], 2)
+        self.assertEqual(morning["brier_status"], "stopped")
+        self.assertIsNone(morning["mean_claimed_confidence_all"])
+        self.assertIsNone(morning["mean_claimed_confidence_graded"])
+
+    def test_forged_ledger_labels_recomputed(self):
+        rows = scoring_mod.to_ledger_rows("2026-12-26", [pick()], {})
+        forged = copy.deepcopy(rows)
+        forged[0]["p_ship"] = 0.99
+        forged[0]["claimed_probability_fraction"] = 0.99
+        forged[0]["claimed_probability_sha256"] = "0" * 64
+        summary = scoring_mod.claimed_ledger_summary(forged)
+        self.assertEqual(summary["present"], 0)
+        self.assertEqual(summary["invalid"], 1)
+        self.assertIsNone(summary["brier"])
+        self.assertNotEqual(summary["brier_status"], "complete")
+        label_only = copy.deepcopy(rows)
+        del label_only[0]["claimed_probability"]
+        summary = scoring_mod.claimed_ledger_summary(label_only)
+        self.assertEqual(summary["present"], 0)
+        self.assertEqual(summary["invalid"], 1)
+
+    def test_morning_brier_block_partial_nulls_headline(self):
+        calibration = {"brier_oracle": 0.16, "brier_market": 0.20,
+                       "brier_skill": 0.04, "logloss_oracle": 0.5,
+                       "logloss_market": 0.6, "n": 2,
+                       "brier_present_subset_mean": 0.16,
+                       "claimed": {"brier_status": "partial",
+                                   "log_loss_status": "partial",
+                                   "present": 1, "denominator": 2,
+                                   "missing": 1, "invalid": 0,
+                                   "excluded": 0, "conflict_count": 0,
+                                   "scale": "fraction_0_to_1"}}
+        block = morning_mod.brier_block(calibration)
+        self.assertIsNone(block["model"])
+        self.assertIsNone(block["market"])
+        self.assertIsNone(block["skill"])
+        self.assertEqual(block["brier_present_subset_mean"], 0.16)
+        self.assertEqual(block["present_subset_n"], 1)
+        self.assertIn("diagnostic", block["present_subset_label"])
+
+    def test_morning_subset_means_labelled_with_count(self):
+        block = morning_mod.claimed_block(
+            [pick(), pick(obj=None, eventId="sr:match:2",
+                          result="L")], 0.5)
+        self.assertAlmostEqual(
+            block["mean_claimed_confidence_graded"], 60.0)
+        self.assertEqual(block["mean_claimed_confidence_graded_n"], 1)
+        self.assertIn("subset", block[
+            "mean_claimed_confidence_graded_label"])
+        self.assertEqual(block["mean_claimed_confidence_all_n"], 1)
+        self.assertIn("subset", block[
+            "mean_claimed_confidence_all_label"])
+
+    def test_band_midpoint_diagnostic_never_claimed(self):
+        rows = [{"confidence": 65.0,
+                 "grade": {"outcome": "W", "profit_units": 0.5}},
+                {"confidence": 65.0,
+                 "grade": {"outcome": "L", "profit_units": -1.0}}]
+        out = scoring_mod.by_confidence_band_split(rows)
+        self.assertNotIn("claimed", out[0])
+        self.assertEqual(out[0]["band_midpoint_fraction"], 0.65)
+        self.assertIn("diagnostic", out[0]["band_midpoint_label"])
+        self.assertAlmostEqual(out[0]["band_midpoint_gap"], -0.15)
+
+    def test_card_corroboration_wired_or_named_limit(self):
+        block = panel_mod.calibration_block_for_picks([pick()])
+        self.assertEqual(block["card_corroboration"]["status"],
+                         "absent")
+        self.assertEqual(block["card_corroboration"]["limit"],
+                         "card_absent")
+        good = pick(confidence_pct=60.0, confidence_fraction=0.6)
+        block = panel_mod.calibration_block_for_picks([good])
+        self.assertEqual(block["card_corroboration"]["status"],
+                         "present")
+        self.assertEqual(block["brier_status"], "complete")
+        bad = pick(confidence_pct=99.0, confidence_fraction=0.99)
+        block = panel_mod.calibration_block_for_picks([bad])
+        self.assertEqual(block["card_corroboration"]["status"],
+                         "invalid")
+        self.assertEqual(block["brier_status"], "stopped")
+        self.assertIsNone(block["brier_oracle"])
