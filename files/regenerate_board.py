@@ -465,7 +465,7 @@ def merge_missing_story_verdicts(run_dir):
             # the report tally. Normalise to board shape
             # without changing the pick: the story selection
             # dictionary is preserved whole beside it.
-            if isinstance(addition.get("selection"), dict):
+            if addition.get("selection") is not None:
                 addition["story_selection"] = addition["selection"]
                 addition["selection"] = None
             addition.setdefault(
