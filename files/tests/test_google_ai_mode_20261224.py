@@ -1352,6 +1352,33 @@ class Lane185ProducerAccountingTest(unittest.TestCase):
                       + stats["explicit_unavailable_count"])
         self.assertEqual(classified, stats["answered"])
 
+    def test_collector_never_invents_classification_reasons(self):
+        # Lane 187, lane 186 finding 4: a listed team with no
+        # recorded reason stays reasonless in the collector
+        # record stream, so the census counts it as a defect
+        # instead of reading invented evidence as lawful.
+        events = [{"eventId": "sr:match:1", "home": "Alpha FC",
+                   "away": "Beta FC"}]
+        xg = {"quarantined": ["Alpha FC"],
+              "unparsed": ["Beta FC"],
+              "explicit_unavailable": [],
+              "quarantine_reasons": {},
+              "unparsed_reasons": {},
+              "explicit_unavailable_reasons": {}}
+        records = gam.collector_consumption_records(
+            {}, {}, xg, events)
+        rows = {row["team"]: row for row in records
+                if row["field"] == "expected_goals"}
+        self.assertEqual(rows["Alpha FC"]["answered"], 1)
+        self.assertNotIn("lawful_quarantined_count",
+                         rows["Alpha FC"])
+        self.assertNotIn("quarantine_reasons", rows["Alpha FC"])
+        self.assertIsNone(
+            rows["Alpha FC"]["still_missing_reason"])
+        self.assertNotIn("unparsed_count", rows["Beta FC"])
+        self.assertNotIn("unparsed_reasons", rows["Beta FC"])
+        self.assertIsNone(rows["Beta FC"]["still_missing_reason"])
+
     def test_apply_stats_cache_form_shapes_fail_closed(self):
         shapes = [
             ("list", ["W", "W", "D"], False),

@@ -290,6 +290,139 @@ class CensusChainTest(unittest.TestCase):
         self.assertEqual(xg["defect_missing"], 2)
         self.assertFalse(census["passed"])
 
+    def _xg_field(self, summary):
+        census = acc.build_aimode_consumption_census(
+            summary=summary)
+        return census, [f for f in census["fields"]
+                        if f["field"] == "expected_goals"][0]
+
+    def test_bare_count_with_generic_token_is_defect(self):
+        # Lane 187, lane 186 finding 4: a stamped count beside
+        # one generic word is not per-unit reason evidence.
+        census, xg = self._xg_field({"xg": {
+            "teams": 2, "gap": 2, "queried": 2, "answered": 2,
+            "parsed": 2, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "lawful_quarantined_count": 2,
+            "lawful_quarantined_reasons": ["quarantine"],
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 2)
+        self.assertFalse(census["passed"])
+
+    def test_generic_or_missing_reasons_per_unit_are_defect(self):
+        census, xg = self._xg_field({"xg": {
+            "teams": 3, "gap": 3, "queried": 3, "answered": 3,
+            "parsed": 3, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "quarantined": ["Alpha FC", "Beta FC", "Gamma FC"],
+            "quarantine_reasons": {
+                "Alpha FC": ["quarantine"],
+                "Beta FC": ["parser"],
+                "Gamma FC": ["validator_reason_missing"]},
+            "lawful_quarantined_count": 3,
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 3)
+        self.assertFalse(census["passed"])
+
+    def test_reason_tally_counts_only_when_count_bound(self):
+        census, xg = self._xg_field({"xg": {
+            "teams": 2, "gap": 2, "queried": 2, "answered": 2,
+            "parsed": 2, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "lawful_quarantined_count": 2,
+            "lawful_quarantined_reasons": {
+                "sample_size_missing": 2},
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 2)
+        self.assertEqual(xg["defect_missing"], 0)
+        self.assertTrue(census["passed"], census["alarms"])
+        # The stamped count cannot outrun the named tally.
+        census, xg = self._xg_field({"xg": {
+            "teams": 3, "gap": 3, "queried": 3, "answered": 3,
+            "parsed": 3, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "lawful_quarantined_count": 3,
+            "lawful_quarantined_reasons": {
+                "sample_size_missing": 2},
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 2)
+        self.assertEqual(xg["defect_missing"], 1)
+        # A generic tally name is not a named validator reason.
+        census, xg = self._xg_field({"xg": {
+            "teams": 2, "gap": 2, "queried": 2, "answered": 2,
+            "parsed": 2, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "lawful_quarantined_count": 2,
+            "lawful_quarantined_reasons": {"quarantine": 2},
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 2)
+
+    def test_same_unit_in_two_classes_counts_once_and_conflicts(self):
+        census, xg = self._xg_field({"xg": {
+            "teams": 2, "gap": 2, "queried": 2, "answered": 2,
+            "parsed": 1, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "quarantined": ["Alpha FC"],
+            "quarantine_reasons": {
+                "Alpha FC": ["sample_size_missing"]},
+            "lawful_quarantined_count": 1,
+            "unparsed": ["Alpha FC"],
+            "unparsed_reasons": {
+                "Alpha FC": ["no_json_object_in_answer"]},
+            "unparsed_count": 1,
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 1)
+        self.assertEqual(xg["unparsed_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 1)
+        self.assertTrue(any(
+            "classification_conflict" in reason
+            for reason in xg["still_missing_reasons"]),
+            xg["still_missing_reasons"])
+        self.assertFalse(census["passed"])
+
+    def test_old_summary_48_40_joined_8_unstamped_is_defect_8(self):
+        quarantined = ["Team %02d FC" % i for i in range(40)]
+        census, xg = self._xg_field({
+            "xg": {
+                "teams": 48, "gap": 48, "queried": 48,
+                "answered": 48, "parsed": 40, "accepted": 0,
+                "matched": 0, "joined": 0, "consumed": 0,
+                "quarantined": quarantined,
+            },
+            "xg_quarantined": [
+                {"eventId": "sr:match:%d" % i, "side": "home",
+                 "team": team,
+                 "reasons": ["sample_size_missing"]}
+                for i, team in enumerate(quarantined)],
+        })
+        self.assertEqual(xg["lawful_quarantined"], 40)
+        self.assertEqual(xg["unparsed_quarantined"], 0)
+        self.assertEqual(xg["explicit_unavailable"], 0)
+        self.assertEqual(xg["defect_missing"], 8)
+        self.assertFalse(census["passed"])
+
+    def test_reason_must_match_its_class(self):
+        census, xg = self._xg_field({"xg": {
+            "teams": 2, "gap": 2, "queried": 2, "answered": 2,
+            "parsed": 0, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "unparsed": ["Alpha FC"],
+            "unparsed_reasons": {
+                "Alpha FC": ["sample_size_missing"]},
+            "unparsed_count": 1,
+            "explicit_unavailable": ["Beta FC"],
+            "explicit_unavailable_reasons": {
+                "Beta FC": ["unavailable"]},
+            "explicit_unavailable_count": 1,
+        }})
+        self.assertEqual(xg["unparsed_quarantined"], 0)
+        self.assertEqual(xg["explicit_unavailable"], 0)
+        self.assertEqual(xg["defect_missing"], 2)
+        self.assertFalse(census["passed"])
+
     def test_explicit_unavailable_is_not_quarantine_or_defect(self):
         summary = {"xg": {
             "teams": 1, "gap": 1, "queried": 1,

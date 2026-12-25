@@ -1914,7 +1914,7 @@ def _xg_reason_list(reasons, fallback):
         text = str(reason or "").strip()
         if text and text not in out:
             out.append(text)
-    return out or [fallback]
+    return out or ([fallback] if fallback else [])
 
 
 def _xg_stamp_classification(stats, kind, team, reasons):
@@ -1922,28 +1922,29 @@ def _xg_stamp_classification(stats, kind, team, reasons):
     if kind == "quarantine":
         names_key = "quarantined"
         reasons_key = "quarantine_reasons"
-        fallback = "validator_reason_missing"
     elif kind == "unparsed":
         names_key = "unparsed"
         reasons_key = "unparsed_reasons"
-        fallback = "no_expected_goals_record_in_answer"
     else:
         names_key = "explicit_unavailable"
         reasons_key = "explicit_unavailable_reasons"
-        fallback = "explicit_unavailable"
     if team not in stats[names_key]:
         stats[names_key].append(team)
-    stats[reasons_key][team] = _xg_reason_list(reasons, fallback)
+    # True reasons only. No fallback reason is invented for a
+    # listed team, and the stamped count binds only units
+    # that carry recorded reasons, so a reasonless unit stays
+    # a census defect instead of lawful evidence.
+    stats[reasons_key][team] = _xg_reason_list(reasons, "")
+    reasoned = sum(
+        1 for values in stats[reasons_key].values() if values)
     if kind == "quarantine":
         stats["lawful_quarantined_reasons"] = dict(
             stats["quarantine_reasons"])
-        stats["lawful_quarantined_count"] = len(
-            stats["quarantined"])
+        stats["lawful_quarantined_count"] = reasoned
     elif kind == "unparsed":
-        stats["unparsed_count"] = len(stats["unparsed"])
+        stats["unparsed_count"] = reasoned
     else:
-        stats["explicit_unavailable_count"] = len(
-            stats["explicit_unavailable"])
+        stats["explicit_unavailable_count"] = reasoned
 
 
 def _xg_explicit_unavailable_reasons(answer, parsed_record,
@@ -2227,9 +2228,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                         list(dict.fromkeys(unavailable_reasons)))
                 else:
                     reasons = list(dict.fromkeys(
-                        parser_reasons
-                        or ["no_json_object_in_answer",
-                            "no_expected_goals_record_in_answer"]))
+                        parser_reasons))
                     _xg_stamp_classification(
                         stats, "unparsed", team, reasons)
             stats["remaining_teams"].append(team)
@@ -5610,18 +5609,22 @@ def collector_consumption_records(shared, stats, xg, applied_events):
             answered = gapfill or quarantined or unparsed \
                 or unavailable
             parsed = gapfill or quarantined
-            team_quarantine_reasons = _xg_reason_list(
-                quarantine_reasons.get(team)
-                if isinstance(quarantine_reasons, dict) else None,
-                "expected_goals_identity_quarantine")
-            team_unparsed_reasons = _xg_reason_list(
-                unparsed_reasons.get(team)
-                if isinstance(unparsed_reasons, dict) else None,
-                "no_expected_goals_record_in_answer")
-            team_unavailable_reasons = _xg_reason_list(
-                unavailable_reasons.get(team)
-                if isinstance(unavailable_reasons, dict) else None,
-                "explicit_unavailable")
+            # Recorded reasons only. A listed team with no
+            # recorded reason stays reasonless in the record
+            # stream, so the census counts it as a defect
+            # instead of reading an invented fallback reason
+            # as lawful evidence (lane 186 finding 4).
+            def _recorded(mapping):
+                values = _xg_reason_list(
+                    mapping.get(team)
+                    if isinstance(mapping, dict) else None, "")
+                return [value for value in values if value]
+
+            team_quarantine_reasons = _recorded(
+                quarantine_reasons)
+            team_unparsed_reasons = _recorded(unparsed_reasons)
+            team_unavailable_reasons = _recorded(
+                unavailable_reasons)
             record = {
                 "field": "expected_goals", "eventId": event_id,
                 "unit_id": team, "team": team, "side": side,
@@ -5636,26 +5639,25 @@ def collector_consumption_records(shared, stats, xg, applied_events):
                 "still_missing": 0 if gapfill or supplied else 1,
                 "still_missing_reason": None if gapfill else
                 "supplied_value_already_present" if supplied else
-                "; ".join(team_quarantine_reasons)
+                "; ".join(team_quarantine_reasons) or None
                 if quarantined else
-                "; ".join(team_unparsed_reasons)
+                "; ".join(team_unparsed_reasons) or None
                 if unparsed else
-                "; ".join(team_unavailable_reasons)
-                if unavailable else
-                "expected_goals_not_publicly_available"}
-            if quarantined:
+                "; ".join(team_unavailable_reasons) or None
+                if unavailable else None}
+            if quarantined and team_quarantine_reasons:
                 record["quarantined"] = [team]
                 record["quarantine_reasons"] = {
                     team: team_quarantine_reasons}
                 record["lawful_quarantined_count"] = 1
                 record["lawful_quarantined_reasons"] = {
                     team: team_quarantine_reasons}
-            if unparsed:
+            if unparsed and team_unparsed_reasons:
                 record["unparsed"] = [team]
                 record["unparsed_count"] = 1
                 record["unparsed_reasons"] = {
                     team: team_unparsed_reasons}
-            if unavailable:
+            if unavailable and team_unavailable_reasons:
                 record["explicit_unavailable"] = [team]
                 record["explicit_unavailable_count"] = 1
                 record["explicit_unavailable_reasons"] = {

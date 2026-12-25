@@ -642,15 +642,91 @@ def _new_field(field, denominator):
         "unique_consumed_values": None,
         "constant": False,
         "_units": set(),
+        "_conflicts": set(),
+        "classification_conflicts": 0,
         "_values": [],
         "_provenance": [],
     }
 
 
+# Generic class words are labels, not evidence. A bare count
+# beside one of these tokens classified answered units with no
+# per-unit reason at all (lane 186 finding 4). Reasons that
+# record their own absence are anti-evidence and never count.
+_GENERIC_REASONS = {
+    "quarantine", "quarantined", "parser", "unparsed",
+    "unavailable", "explicit_unavailable", "malformed",
+    "validator", "reason", "unknown", "missing", "defect",
+    "lawful_quarantine", "lawful_quarantined",
+}
+_ANTI_EVIDENCE = (
+    "validator_reason_missing", "classification_reason_missing",
+    "reason_missing", "no_reason_recorded",
+)
+
+# Named reason vocabulary per class. A validator reason cannot
+# classify an unparsed unit, a parser reason cannot classify
+# a quarantined unit, and only explicit unavailable evidence
+# earns the unavailable class.
+_CLASS_REASON_WORDS = {
+    "quarantine": (
+        "missing", "mismatch", "wrong_team", "out_of_bounds",
+        "inconsistent", "below", "implausible", "stale",
+        "after_kickoff", "contradicts", "disagreement",
+        "not_list", "not_string", "no_allowlisted",
+        "generic_source", "source_flag", "identity_flag",
+        "identity_quarantine", "truth_quarantine", "truth_gate",
+        "conflict", "prose_xg", "goals_estimate", "metric_kind",
+        "instruction_text", "oversized", "quarantined_in_cache",
+        "malformed_", "sample", "source", "as_of", "season",
+        "competition", "basis", "unsourced", "duplicate_",
+        "not_measured", "cross_source", "not_matched",
+        "not_publicly_announced", "unknown_not_none",
+        "no_card_sample", "card_sample_below", "names_no_proven",
+        "record_missing", "oversized_nesting",
+    ),
+    "unparsed": (
+        "no_json", "no json", "json_object",
+        "no_expected_goals_record", "parser_exception",
+        "parse_error", "unparsed_", "no_record_in_answer",
+        "malformed_json", "answer_not_json",
+        "no_parseable_record",
+    ),
+    "unavailable": (
+        "explicit_unavailable:", "not_publicly_available",
+        "not publicly available", "no publicly available",
+        "unavailable:", "expected_goals_unavailable",
+        "xg_unavailable", "data_unavailable",
+        "figure_unavailable", "no_available_expected_goals",
+        "not_available_for",
+    ),
+}
+
+
+def _specific_reason(reason):
+    """True for a named reason, false for a generic label."""
+    text = str(reason or "").strip().lower()
+    if not text or text in _GENERIC_REASONS:
+        return False
+    if any(marker in text for marker in _ANTI_EVIDENCE):
+        return False
+    return ("_" in text or ":" in text
+            or len(text.split()) >= 3)
+
+
+def _named_reason(reason, kind):
+    """True when a reason names evidence for its own class."""
+    if not _specific_reason(reason):
+        return False
+    text = str(reason).strip().lower()
+    return any(word in text
+               for word in _CLASS_REASON_WORDS[kind])
+
+
 def _lawful_reason(reason):
     text = str(reason or "").strip().lower()
-    return bool(text) and any(word in text
-                              for word in _LAWFUL_REASON_WORDS)
+    return _specific_reason(reason) and any(
+        word in text for word in _LAWFUL_REASON_WORDS)
 
 
 def _reason_count(record, *keys):
@@ -705,99 +781,128 @@ def _reason_values(value):
     return []
 
 
-def _classified_evidence(record, kind):
-    """Count classified answered units with reason evidence.
+def _classified_evidence_all(record):
+    """Classified counts with per-unit or count-bound evidence.
 
-    A bare count never counts. A unit counts when its own record
-    or unit to reasons map carries a named lawful validator,
-    parser or unavailable reason. An aggregate count counts only
-    beside named lawful reasons. The same team in the producer
+    Returns ({kind: (count, reason_counts)}, conflicts).
+
+    A bare stamped count never counts, and neither does a bare
+    count beside a generic class word. A unit counts when its
+    own record or unit to reasons map carries a named reason
+    for that class. An aggregate reason tally counts only
+    when each tally name is a named reason for the class and
+    the tally is bound by the stamped count when one stands.
+    Classes are mutually exclusive per unit: the same unit in
+    two classes counts once, in the first class in quarantine,
+    unparsed, unavailable order, and the duplicate membership
+    is named as a classification conflict instead of covering
+    a second unclassified unit. The same team in the producer
     quarantined list and in joined quarantine records counts
     once, because both name the same answered unit.
     """
+    kinds = ("quarantine", "unparsed", "unavailable")
+    empty = {kind: (0, {}) for kind in kinds}
     if not isinstance(record, dict):
-        return 0, {}
-    shape = _CLASSIFICATION_SHAPES[kind]
-    units = {}
-    aggregate_reason_counts = {}
-    aggregate_reasons = []
+        return empty, []
+    per_kind = {}
+    for kind in kinds:
+        shape = _CLASSIFICATION_SHAPES[kind]
+        units = {}
+        tally = {}
 
-    def add_unit(unit, reasons):
-        lawful = [str(reason).strip() for reason in reasons
-                  if _lawful_reason(reason)]
-        if unit is None or not lawful:
-            return
-        key = str(unit).strip().lower()
-        if not key:
-            return
-        units.setdefault(key, set()).update(lawful)
+        def add_unit(unit, reasons, units=units, kind=kind):
+            named = [str(reason).strip() for reason in reasons
+                     if _named_reason(reason, kind)]
+            if unit is None or not named:
+                return
+            key = str(unit).strip().lower()
+            if key:
+                units.setdefault(key, set()).update(named)
 
-    for key in shape["unit_keys"]:
-        value = record.get(key)
-        if isinstance(value, dict):
-            for unit, reasons in value.items():
-                add_unit(unit, _reason_values(reasons))
-        elif isinstance(value, (list, tuple, set)):
-            for entry in value:
-                if isinstance(entry, dict):
-                    unit = (
-                        entry.get("team") or entry.get("unit")
-                        or entry.get("unit_id")
-                        or entry.get("name"))
-                    if not unit and entry.get("eventId"):
-                        unit = "%s:%s" % (
-                            entry.get("eventId"),
-                            entry.get("side") or "")
-                    add_unit(unit, _reason_values(entry))
-                elif isinstance(entry, str):
-                    # A named unit with no reason yet. The unit
-                    # to reasons map below may complete it. It
-                    # is not counted from the name alone.
-                    units.setdefault(entry.strip().lower(), set())
-    for key in shape["reason_keys"]:
-        value = record.get(key)
-        if isinstance(value, dict):
+        for key in shape["unit_keys"]:
+            value = record.get(key)
+            if isinstance(value, dict):
+                for unit, reasons in value.items():
+                    add_unit(unit, _reason_values(reasons))
+            elif isinstance(value, (list, tuple, set)):
+                for entry in value:
+                    if isinstance(entry, dict):
+                        unit = (
+                            entry.get("team") or entry.get("unit")
+                            or entry.get("unit_id")
+                            or entry.get("name"))
+                        if not unit and entry.get("eventId"):
+                            unit = "%s:%s" % (
+                                entry.get("eventId"),
+                                entry.get("side") or "")
+                        add_unit(unit, _reason_values(entry))
+        for key in shape["reason_keys"]:
+            value = record.get(key)
+            if not isinstance(value, dict):
+                # A bare aggregate reason list beside a count
+                # is not evidence for any unit. Only per-unit
+                # maps and count-bound tallies count.
+                continue
             for name, item in value.items():
-                if isinstance(item, (int, float)) \
-                        and not isinstance(item, bool):
-                    if _lawful_reason(name):
-                        aggregate_reason_counts[str(name)] = (
-                            aggregate_reason_counts.get(
-                                str(name), 0) + _count(item))
-                        aggregate_reasons.append(str(name))
+                if isinstance(item, bool):
+                    continue
+                if isinstance(item, (int, float)):
+                    if _named_reason(name, kind) \
+                            and float(item).is_integer() \
+                            and item > 0:
+                        tally[str(name)] = (
+                            tally.get(str(name), 0) + int(item))
                 else:
-                    reasons = _reason_values(item)
-                    if reasons:
-                        add_unit(name, reasons)
-                    elif _lawful_reason(name):
-                        aggregate_reasons.append(str(name))
+                    add_unit(name, _reason_values(item))
+        stamped = _reason_count(record, *shape["count_keys"])
+        per_kind[kind] = (units, tally, stamped)
+    seen = {}
+    conflicts = []
+    out = {}
+    for kind in kinds:
+        units, tally, stamped = per_kind[kind]
+        counted = {}
+        for unit, reasons in units.items():
+            if unit in seen:
+                conflicts.append(
+                    "classification_conflict:%s:%s+%s"
+                    % (unit, seen[unit], kind))
+                continue
+            seen[unit] = kind
+            counted[unit] = reasons
+        unit_count = len(counted)
+        tally_total = sum(tally.values())
+        count = max(unit_count, tally_total)
+        if stamped:
+            # The stamped count binds the evidence. Evidence
+            # beyond it is a contradiction the census does not
+            # spend, and a stamped count beyond the evidence
+            # leaves the remainder as defect.
+            count = min(count, stamped)
+        if tally_total >= unit_count and tally:
+            reason_counts = {}
+            remaining = count
+            for reason in sorted(tally):
+                if remaining <= 0:
+                    break
+                amount = min(tally[reason], remaining)
+                reason_counts[reason] = amount
+                remaining -= amount
         else:
-            for reason in _reason_values(value):
-                if _lawful_reason(reason):
-                    aggregate_reasons.append(reason)
-    reason_counts = {}
-    unit_count = 0
-    for reasons in units.values():
-        if not reasons:
-            continue
-        unit_count += 1
-        for reason in reasons:
-            reason_counts[reason] = (
-                reason_counts.get(reason, 0) + 1)
-    stamped = _reason_count(record, *shape["count_keys"])
-    aggregate_count = sum(aggregate_reason_counts.values())
-    count = unit_count
-    if aggregate_count:
-        count = max(count, aggregate_count)
-    if stamped is not None and aggregate_reasons:
-        count = max(count, stamped)
-    for reason, amount in aggregate_reason_counts.items():
-        reason_counts[reason] = max(
-            reason_counts.get(reason, 0), amount)
-    if count and not reason_counts:
-        for reason in sorted(set(aggregate_reasons)):
-            reason_counts[reason] = count
-    return count, reason_counts
+            reason_counts = {}
+            for reasons in counted.values():
+                for reason in reasons:
+                    reason_counts[reason] = (
+                        reason_counts.get(reason, 0) + 1)
+        out[kind] = (count, reason_counts)
+    return out, conflicts
+
+
+def _classified_evidence(record, kind):
+    """One class count and reason counts. See the all-class
+    reader for the evidence rules and conflict handling."""
+    evidence, _conflicts = _classified_evidence_all(record)
+    return evidence[kind]
 
 
 def build_aimode_consumption_census(records=None, verdicts=None,
@@ -940,12 +1045,18 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             or record.get("missing_reason")
         classified_reasons = set()
         classified_total = 0
+        evidence, conflicts = _classified_evidence_all(record)
+        for conflict in conflicts:
+            if conflict not in rec["_conflicts"]:
+                rec["_conflicts"].add(conflict)
+                rec["still_missing_reasons"][conflict] = \
+                    rec["still_missing_reasons"].get(
+                        conflict, 0) + 1
         for kind, output_key in (
                 ("quarantine", "lawful_quarantined"),
                 ("unparsed", "unparsed_quarantined"),
                 ("unavailable", "explicit_unavailable")):
-            count, reason_counts = _classified_evidence(
-                record, kind)
+            count, reason_counts = evidence[kind]
             if count:
                 rec[output_key] += count
                 classified_total += count
@@ -955,29 +1066,40 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                         rec["still_missing_reasons"].get(
                             name, 0) + amount
         if not classified_total and reason \
-                and _lawful_reason(reason) and \
+                and _specific_reason(reason) and \
                 _count(record.get("answered")) > \
                 _count(record.get("accepted")):
             # One stopped unit record with one named reason.
             # Explicit unavailable and parser reasons keep
             # their own class instead of inflating quarantine.
+            # An aggregate record with no unit identity can
+            # evidence one unit from one reason string, or as
+            # many as its explicit reason count binds. One
+            # string never classifies a whole summary.
             stopped = max(
                 0, _count(record.get("answered"))
                 - _count(record.get("accepted")))
-            text = str(reason).lower()
-            if "unavailable" in text \
-                    or "not publicly available" in text \
-                    or "not_publicly_available" in text:
+            bound = _reason_count(
+                record, "still_missing_reason_count")
+            if bound is not None:
+                stopped = min(stopped, bound)
+            elif not (unit or _event_id(record)):
+                stopped = min(stopped, 1)
+            if _named_reason(reason, "unavailable"):
                 rec["explicit_unavailable"] += stopped
-            elif "unparsed" in text or "no_json" in text \
-                    or "parser" in text:
+            elif _named_reason(reason, "unparsed"):
                 rec["unparsed_quarantined"] += stopped
-            else:
+            elif _named_reason(reason, "quarantine") \
+                    or _lawful_reason(reason):
                 rec["lawful_quarantined"] += stopped
-            classified_reasons.add(str(reason).strip())
-            rec["still_missing_reasons"][str(reason).strip()] = \
-                rec["still_missing_reasons"].get(
-                    str(reason).strip(), 0) + stopped
+            else:
+                stopped = 0
+            if stopped:
+                classified_reasons.add(str(reason).strip())
+                rec["still_missing_reasons"][
+                    str(reason).strip()] = \
+                    rec["still_missing_reasons"].get(
+                        str(reason).strip(), 0) + stopped
         if reason and reason not in (
                 not_joined_reason, not_consumed_reason) \
                 and str(reason).strip() not in classified_reasons \
@@ -1050,6 +1172,7 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     for (field, denominator), rec in sorted(fields.items()):
         claim = rec.pop("_summary_claim")
         units = rec.pop("_units")
+        conflicts = rec.pop("_conflicts")
         if claim is not None and claim.get("denominator") is not None:
             rec["denominator"] = max(
                 rec["denominator"], _count(claim["denominator"]))
@@ -1078,18 +1201,26 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             # record stream up to the answered unit count. It
             # never adds a second stream on top, and a bare
             # count with no reason evidence tops up nothing.
+            evidence, claim_conflicts = \
+                _classified_evidence_all(claim)
+            for conflict in claim_conflicts:
+                if conflict not in conflicts:
+                    conflicts.add(conflict)
+                    rec["still_missing_reasons"][conflict] = \
+                        rec["still_missing_reasons"].get(
+                            conflict, 0) + 1
             for kind, output_key in (
                     ("quarantine", "lawful_quarantined"),
                     ("unparsed", "unparsed_quarantined"),
                     ("unavailable", "explicit_unavailable")):
-                count, reason_counts = _classified_evidence(
-                    claim, kind)
+                count, reason_counts = evidence[kind]
                 if count > rec[output_key]:
                     rec[output_key] = count
                     for name, amount in reason_counts.items():
                         rec["still_missing_reasons"][name] = max(
                             rec["still_missing_reasons"].get(
                                 name, 0), amount)
+        rec["classification_conflicts"] = len(conflicts)
         # Classified answered units cannot exceed the answered
         # units that were not accepted. Duplicate evidence for
         # one unit is capped here rather than hiding a defect
@@ -1225,6 +1356,19 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                         rec["unparsed_quarantined"],
                         rec["explicit_unavailable"],
                         answered_not_accepted)),
+            })
+        if rec["classification_conflicts"]:
+            alarms.append({
+                "code": "aimode_classification_conflict",
+                "field": field,
+                "message": (
+                    "%s: %d answered unit(s) carry two "
+                    "classification classes at once (%s). Each "
+                    "unit counts once and the duplicate "
+                    "membership is a defect in the producer "
+                    "record, never cover for another unit."
+                    % (label, rec["classification_conflicts"],
+                       "; ".join(sorted(conflicts)))),
             })
         if rec["constant"]:
             alarms.append({
