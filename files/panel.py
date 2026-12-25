@@ -114,18 +114,27 @@ def _pick_claimed_state(pick):
 def _market_odds_state(odds):
     """Classify a taken price for the market denominator.
 
-    Only a finite number strictly above 1, boolean excluded, is a
-    usable market price. None (absent or explicit) is missing.
-    Everything else stated, including zero, 1.0, below 1,
-    negative, boolean, string, and non-finite shapes, is invalid
-    and refused by name. This never raises and never coerces a
-    string price into a number.
+    Only a finite int or float price strictly above 1, boolean
+    excluded, is a usable market price. None (absent or
+    explicit) is missing. Everything else stated, including
+    zero, 1.0, below 1, negative, boolean, string, Decimal,
+    Fraction, and non-finite shapes, is invalid and refused by
+    name. A huge integer beyond float range is invalid by the
+    same name. This never raises and never coerces a string
+    price into a number.
     """
     if odds is None:
         return "missing"
     if isinstance(odds, bool) or not isinstance(odds, (int, float)):
         return "invalid"
-    if not math.isfinite(odds) or odds <= 1.0:
+    try:
+        finite = math.isfinite(odds)
+    except OverflowError:
+        # Huge integer price: converting it to float overflows.
+        # It is a corrupt stated price, invalid by name, and the
+        # fair conversion below never sees it.
+        return "invalid"
+    if not finite or odds <= 1.0:
         return "invalid"
     return "valid"
 

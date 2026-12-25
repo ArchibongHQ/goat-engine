@@ -309,6 +309,69 @@ class TestMorningSeam(unittest.TestCase):
         self.assertIsNone(block["market"])
         self.assertEqual(block["brier_status"], "partial")
 
+    def test_morning_market_partial_forces_partial(self):
+        # Lane845: market_status partial forces both outer
+        # statuses partial and re-nulls, whatever the claimed or
+        # outer status says. Both inconsistent shapes from
+        # lane838: no outer status with claimed complete, and
+        # outer complete beside market partial.
+        base = {"brier_oracle": 0.5, "brier_market": 0.5,
+                "brier_skill": 0.5, "logloss_oracle": 0.5,
+                "logloss_market": 0.5, "n": 4,
+                "market_status": "partial",
+                "market_denominator": 4, "market_valid": 3,
+                "market_missing": 1, "market_invalid": 0,
+                "market_reason": "market_odds_missing",
+                "claimed": {"brier_status": "complete",
+                            "log_loss_status": "complete",
+                            "present": 4, "denominator": 4,
+                            "missing": 0, "invalid": 0,
+                            "excluded": 0, "conflict_count": 0,
+                            "scale": "fraction_0_to_1"}}
+        for outer in (None, "complete"):
+            with self.subTest(outer=outer):
+                calibration = copy.deepcopy(base)
+                if outer is not None:
+                    calibration["brier_status"] = outer
+                    calibration["log_loss_status"] = outer
+                block = morning_mod.brier_block(calibration)
+                self.assertIsNone(block["model"])
+                self.assertIsNone(block["market"])
+                self.assertIsNone(block["skill"])
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertEqual(block["log_loss_status"], "partial")
+                self.assertEqual(block["market_status"], "partial")
+                self.assertIn("claimed calibration partial",
+                              block["note"])
+                self.assertIn("market odds valid 3 of present 4",
+                              block["note"])
+                self.assertNotIn("log-loss 0.5", block["note"])
+
+    def test_huge_claimed_fraction_invalid_never_raised(self):
+        # Lane845 audit: the claimed number guard converts to
+        # float, so a huge integer fraction or percent must read
+        # invalid by name, never raise OverflowError. Decimal
+        # and Fraction shapes stay invalid, fail closed.
+        from decimal import Decimal
+        from fractions import Fraction
+        for field, value in (
+                ("probability_fraction", 10 ** 400),
+                ("probability_fraction", -(10 ** 400)),
+                ("confidence_pct", 10 ** 400),
+                ("probability_fraction", Decimal("0.6")),
+                ("probability_fraction", Fraction(3, 5))):
+            with self.subTest(field=field, kind=type(value).__name__):
+                obj = claim()
+                obj[field] = value
+                status, reason = cp.validate_claimed_probability(
+                    obj, IDENT, "goat")
+                self.assertEqual(status, "invalid")
+                self.assertIn(reason, (
+                    "claimed_probability_fraction_invalid",
+                    "claimed_probability_percent_mismatch"))
+        with self.assertRaises(ValueError):
+            claim(fraction=10 ** 400)
+
     def test_build_day_record_v2_dry_in_memory(self):
         scores = {"picks": [pick(in_slip=True)],
                   "summary": {"overall": {"hit_rate": 1.0,
