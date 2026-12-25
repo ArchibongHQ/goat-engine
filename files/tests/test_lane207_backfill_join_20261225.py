@@ -130,6 +130,6 @@ class StoryVerdictMergeTest(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertTrue(rows[1]["universe_refresh_addition"])
             self.assertEqual(rows[1]["verdict"], "SELECTION")
-            self.assertIsNone(rows[1]["selection"])
+            self.assertEqual(rows[1]["selection"], "Home")
             self.assertAlmostEqual(
                 rows[1]["implied_prob"], round(1 / 1.8, 6))
