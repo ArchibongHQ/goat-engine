@@ -38,7 +38,7 @@ Status: violated. Owner: Lane 212 with lane 213.
 
 Superseded by: none. Supersedes: none.
 
-Verbatim recovery priority: 2. Places checked: none checked yet. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
+Verbatim recovery priority: 2. Places checked: IMPLEMENTATION-LOG.md line 4619 substance 06:39 WAT 21 Dec copy as is order, no quoted original, IMPLEMENTATION-LOG.md lines 4635-4667 substance 06:41 and 06:47 WAT 21 Dec, memory search 25 Dec substance only. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
 
 ## D02
 
@@ -62,7 +62,7 @@ Status: violated. Owner: Lane 212.
 
 Superseded by: none. Supersedes: none.
 
-Verbatim recovery priority: 3. Places checked: none checked yet. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
+Verbatim recovery priority: 3. Places checked: memory/2026-12-24.md and topics grep 25 Dec, no adoption directive wording, registry note carries Peter 14:35 WAT 25 Dec question in substance, question is not the adoption directive. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
 
 ## D03
 
@@ -130,7 +130,7 @@ Status: violated. Owner: Lane 213, review lane 223.
 
 Superseded by: none. Supersedes: none.
 
-Verbatim recovery priority: 1. Places checked: none checked yet. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
+Verbatim recovery priority: 1. Places checked: memory/2026-12-20.md L899 substance 20 Dec correction, no quoted original, IMPLEMENTATION-LOG.md lines 2371-2385 substance 21:23 WAT 20 Dec, no quoted original, memory/topics/goat-ai-engine-decisions.md line 62 substance, runtime.messages original chat search timed out twice 25 Dec, not completed. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
 
 ## D06
 
@@ -220,7 +220,7 @@ Status: violated. Owner: Lane 212 and lane 213.
 
 Superseded by: none. Supersedes: none.
 
-Verbatim recovery priority: 5. Places checked: none checked yet. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
+Verbatim recovery priority: 5. Places checked: IMPLEMENTATION-LOG.md grep maximum two legs, demotion, captcha stop, no quoted original, registry note substance 24 Dec corrections only. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
 
 ## D10
 
@@ -244,7 +244,7 @@ Status: violated. Owner: Lane 213.
 
 Superseded by: none. Supersedes: none.
 
-Verbatim recovery priority: 4. Places checked: none checked yet. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
+Verbatim recovery priority: 4. Places checked: memory/2026-12-23.md L465 substance 23 Dec directive, no quoted original, IMPLEMENTATION-LOG.md grep every selected and reaches slips, no match. Recovery bar: original Peter message in chat records, implementation log or memory detail, copied with date, Nigerian time, chat source and message reference; a second independent record or the original message itself. Lane summaries are leads, never proof. No quote is reconstructed or assembled from fragments; where only substance survives the row stays unknown and places checked are recorded.
 
 ## D11
 
