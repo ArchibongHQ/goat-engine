@@ -552,6 +552,41 @@ def _digits_line(value):
     return str(int(round(value * 100))).zfill(3)
 
 
+_KNOWN_MISSING_BASIS_PHRASES = (
+    "result feed does not carry",
+    "result feed did not carry",
+    "semantics not proven",
+    "meaning is not proven",
+    "needs a sound half-time score",
+    "needs the half-time score",
+    "need the half-time score",
+    "needs the tie outcome",
+    "half-time score absent",
+    "count absent",
+    "never supplied",
+    "no match_details",
+    "colour-blind card total cannot be used",
+)
+
+
+def refusal_kind(reason):
+    """Structured refusal kind for one not gradeable reason.
+
+    Known missing basis means the market meaning is proven and the
+    result feed simply carries no basis to settle it, so a selected
+    pick stays selected with that basis named. Every other refusal
+    is a malformed record: an unparseable outcome, a missing or
+    invalid specifier or line, an outcome that is not offered, or
+    an internal grading failure. Malformed is the default, so a
+    new refusal reason can never silently read as a missing basis
+    until its basis wording is proven and added above.
+    """
+    text = str(reason or "").lower()
+    if any(phrase in text for phrase in _KNOWN_MISSING_BASIS_PHRASES):
+        return "known_missing_basis"
+    return "malformed_record"
+
+
 def _grade_via_leg(market_type, mr, odds, line=None):
     """grade_leg wrapper -> GOAT AI grade dict.
 
@@ -570,7 +605,8 @@ def _grade_via_leg(market_type, mr, odds, line=None):
                 % (market_type, reason))
         return {"outcome": "not_gradeable", "outcome_word": None,
                 "profit_fraction": None, "profit_units": None,
-                "reason": reason}
+                "reason": reason,
+                "refusal_kind": refusal_kind(reason)}
     letter = og.RESULT_LETTER[grade.outcome]
     frac = STAKE_FRACTION[grade.outcome]
     pnl = grade.pnl
@@ -583,7 +619,8 @@ def _grade_via_leg(market_type, mr, odds, line=None):
 
 def _not_gradeable(reason):
     return {"outcome": "not_gradeable", "outcome_word": None,
-            "profit_fraction": None, "profit_units": None, "reason": reason}
+            "profit_fraction": None, "profit_units": None,
+            "reason": reason, "refusal_kind": refusal_kind(reason)}
 
 
 def _half_score(mr, market):
@@ -1120,6 +1157,17 @@ def grade_goat_pick(pick, result_row):
                     "profit_units": profit_units(frac, odds) if odds is not None else None,
                     "reason": None}
         if fam == "btts":
+            if "&" in market or "&" in outcome:
+                # A combination market stamped as plain both teams
+                # to score is mapped and evaluated, never priced as
+                # a candidate source. Its combined settlement
+                # meaning is not proven in this adapter, so refuse
+                # as a known missing basis instead of calling the
+                # signed record malformed or guessing one leg.
+                return _not_gradeable(
+                    "combo outcome semantics not proven for market "
+                    "%r and outcome %r, refusing to guess"
+                    % (market, outcome))
             if market in ("1st Half - GG/NG", "2nd Half - GG/NG"):
                 _score = _half_score(mr, market)
                 if _score is None:
