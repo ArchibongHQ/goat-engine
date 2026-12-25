@@ -8,19 +8,27 @@ Partial rows quote an exact fragment and name what it does not cover.
 Unknown rows carry no wording as Peter words; the brief must copy the
 recorded substance line from the row, labelled not Peter words, so the
 summary cannot become the directive on the unknown path. Any Peter
-mention outside a quote block, an exact recorded substance line, an
-exact artefact field line or a named structural field refuses unless
-it sits inside cited exact words, so attribution shapes the word list
-never named still refuse, including attribution split across lines.
-A cap, ceiling, floor, limit or quota stated outside a quote block,
-in digits or spelled numbers, joined across lines, routes to the S4
-invented-rule detector (lane 234) and refuses until an S4 clearance
-line binds it to a cited row, a clearance record path and that
-record sha256. The lint checks clearance shape only; the coordinator
-must verify at dispatch that the record exists, its hash matches and
-it actually clears the stated rule, or the brief is not cleared. A
+mention, in any case or joined full-name shape, outside an exact
+validated quote line for a cited row, an exact recorded substance
+line or an exact artefact field line refuses unless it sits inside
+cited exact words, so attribution shapes the word list never named
+still refuse, including attribution split across lines. Structural
+field values are shape validated and scanned like any other line, so
+a registry, plan or Gstack line cannot hide attribution or a cap
+behind its label. A cap, ceiling, floor, limit or quota stated
+outside an exact quote line, in digits or spelled numbers, joined
+across lines, routes to the S4 invented-rule detector (lane 234)
+and refuses until an S4 clearance line binds that exact cap text to
+a cited row, a clearance record path and that record sha256. One
+clearance clears one distinct cap shape; a clearance naming no
+stated cap, or naming several caps in one line, refuses. The lint
+checks clearance shape only; the coordinator must verify at
+dispatch that the record exists, its hash matches and its content
+actually clears the stated cap, or the brief is not cleared. A
 clearance line the brief author writes with no record and hash is
-self-signed and refuses.
+self-signed and refuses. Cap detection is a word list and stays a
+named limit: novel wording for the same rule is owned by S4 diff
+review, never by this lint alone.
 S7 plan-first fields join the same lint: plan path, plan-first status
 and the five Gstack proof fields. New tasks fail on missing Gstack
 fields; backfilled lanes keep historical missing marked as missing.
@@ -52,8 +60,8 @@ Brief contract, one block per cited row:
     Recorded substance (D01, not Peter words): <verbatim_note copied exactly>
     Artefact field (D21): <artefact_field copied from the registry row>
     Summary (non-authoritative): <lane summary, never a substitute>
-    S4 invented-rule detector: cleared, rule traces to D21, record: <path>, sha256: <64 hex>
-    (clearance line only when a cap or quota is stated outside a quote)
+    S4 invented-rule detector: cleared, rule traces to D21, cap: "<exact cap text>", record: <path>, sha256: <64 hex>
+    (one clearance line per distinct cap stated outside a quote)
 
 Dispatch wiring: the coordinator writes each brief to a file in the
 lane plan folder before spawn, runs this lint, records the pass line
@@ -63,7 +71,10 @@ The lane verifies both hashes first. A failing lint means no spawn
 and the refusal is recorded in the plan. Follow-up and replacement
 briefs use the same step. This repository lint checks field shape;
 the coordinator checks plan file existence and hashes, so repository
-tests never depend on home plan folders.
+tests never depend on home plan folders. Until that wiring lands in
+the same merge train with a live refusal proof, this is an isolated
+checker: a merge record for it must say dispatch proof is not
+claimed, and nobody may read a lint pass as a dispatch gate.
 
 Usage:
     brief_lint.py [--registry PATH] BRIEF.md
@@ -101,7 +112,7 @@ GSTACK_FIELDS = (
     "Gstack closing telemetry",
 )
 MISSING_VALUES = {"", "missing", "owed", "none", "unknown", "n/a", "tbd"}
-PETER_MENTION = re.compile(r"\bPeter\b")
+PETER_MENTION = re.compile(r"\bpeter(?:archibong)?\b", re.IGNORECASE)
 _NUMBER_WORD = (
     r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
     r"twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|"
@@ -109,33 +120,60 @@ _NUMBER_WORD = (
     r"hundred|thousand)")
 NUMBER = (r"(?:\d+(?:\.\d+)?|" + _NUMBER_WORD +
           r"(?:[- ]" + _NUMBER_WORD + r")?)")
-_CAP_KEYWORD = (r"(?:at\s+most|no\s+more\s+than|not\s+more\s+than|"
-                r"never\s+more\s+than|maximum|max|cap|capped|ceiling|"
-                r"floor|limit|limited|exceed|exceeds|exceeding)")
+# Quantity also covers the vague counts a cap hides behind: a dozen,
+# a pair, a handful, couple.
+QUANTITY = (r"(?:\d+(?:\.\d+)?|" + _NUMBER_WORD +
+            r"(?:[- ]" + _NUMBER_WORD + r")?|"
+            r"(?:a\s+)?(?:dozen|pair|handful)|couple)")
+_RULE_NOUN = r"(?:legs?|picks?|fixtures?|selections?|codes?|slips?|odds)"
+# Lawful contexts narrowed by name so ordinary proof wording does not
+# route to S4: floor plan, cap table, maximum load, limit of
+# liability, load limit. A rule written in those exact words is novel
+# wording and stays S4 diff review territory, the named word-list
+# limit in the module docstring.
+_CAP_KEYWORD = (r"(?:at[\s-]+most|no[\s-]+more[\s-]+than|"
+                r"not[\s-]+more[\s-]+than|never[\s-]+more[\s-]+than|"
+                r"maximum(?!\s+load\b)|max|cap(?!\s+table\b)|capped|"
+                r"ceiling|floor(?!\s+plan\b)|"
+                r"(?<!load\s)limit(?!\s+of\s+liability\b)|limited|quota|"
+                r"exceed|exceeds|exceeding)")
 _WORDS_BETWEEN = r"(?:[^\s.;]+[\s:]+){0,6}?"
 CAP_PATTERNS = (
     # Keyword first: "cap legs per league at two", "limit: two",
-    # "never exceed 2.10", "at most two legs".
-    re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:]+" + _WORDS_BETWEEN +
-               r"\b" + NUMBER + r"\b", re.IGNORECASE),
+    # "quota=2", "limit (two)", "never exceed 2.10", "at-most two".
+    re.compile(r"\b" + _CAP_KEYWORD + r"\b[\s:=()]+" + _WORDS_BETWEEN +
+               r"\(?\s*\b" + QUANTITY + r"\b", re.IGNORECASE),
     # Number first: "two legs per league max".
-    re.compile(r"\b" + NUMBER + r"\b\s+(?:[^\s.;]+\s+){0,4}?"
-               r"(?:max|maximum|cap|ceiling|limit)\b", re.IGNORECASE),
+    re.compile(r"\b" + QUANTITY + r"\b\s+(?:[^\s.;]+\s+){0,4}?"
+               r"(?:max|maximum|cap|ceiling|limit|quota)\b", re.IGNORECASE),
+    # Number-hyphen-noun maximum: "two-leg maximum".
+    re.compile(r"\b" + NUMBER + r"[- ]" + _RULE_NOUN +
+               r"[- ](?:max|maximum|cap|ceiling|limit|quota)\b",
+               re.IGNORECASE),
     # Bare quota shape: "two legs per league" stated as a rule.
-    re.compile(r"\b" + NUMBER +
+    re.compile(r"\b" + QUANTITY +
                r"\s+(?:legs?|picks?|fixtures?|selections?|codes?|slips?)"
                r"\s+per\s+\w+", re.IGNORECASE),
-    # Up-to shape bound to a slip noun: "up to forty legs".
-    re.compile(r"\bup\s+to\s+" + NUMBER +
-               r"\s+(?:legs?|picks?|fixtures?|selections?|codes?|slips?|odds)\b",
+    # Up-to shape bound to a slip noun: "up to forty legs", "up-to".
+    re.compile(r"\bup[\s-]+to\s+" + QUANTITY +
+               r"\s+" + _RULE_NOUN + r"\b", re.IGNORECASE),
+    # Keep, restrict or hold a rule noun to, below or above a quantity:
+    # "keep legs to two per league", "keep odds below 2.10".
+    re.compile(r"\b(?:keep|restrict|hold)\s+(?:\w+\s+){0,3}?" +
+               _RULE_NOUN + r"\b(?:\s+\w+){0,2}?\s+"
+               r"(?:to|below|above|under|over)\s+" + QUANTITY + r"\b",
+               re.IGNORECASE),
+    # Allow only a quantity of a rule noun: "allow only two slips".
+    re.compile(r"\ballow\s+only\s+" + QUANTITY + r"\s+" + _RULE_NOUN +
+               r"\b", re.IGNORECASE),
+    # Rule noun below or above a quantity: "odds below 2.10".
+    re.compile(r"\b" + _RULE_NOUN + r"\b(?:\s+\w+){0,2}?\s+"
+               r"(?:below|above|under|over)\s+" + QUANTITY + r"\b",
                re.IGNORECASE),
 )
 S4_CLEARANCE = re.compile(
-    r"^S4 invented-rule detector: cleared, rule traces to (D\d+), "
-    r"record: (\S+), sha256: ([0-9a-f]{64})\s*$")
-STRUCTURAL_PREFIXES = (
-    "Registry rows:", "Plan-first status:", "Plan:",
-) + tuple(label + ":" for label in GSTACK_FIELDS)
+    r'^S4 invented-rule detector: cleared, rule traces to (D\d+), '
+    r'cap: "([^"]+)", record: (\S+), sha256: ([0-9a-f]{64})\s*$')
 
 
 def load_registry(path: pathlib.Path) -> dict:
@@ -312,7 +350,12 @@ def lint_brief(text: str, registry: dict) -> list[str]:
 
     cited = []
     for match in re.finditer(r"^Registry rows:\s*(.+)$", text, re.MULTILINE):
-        cited.extend(re.findall(r"D\d+", match.group(1)))
+        value = match.group(1).strip()
+        if not re.fullmatch(r"D\d+(?:\s*,\s*D\d+)*", value):
+            failures.append(
+                "Registry rows: value must list row identifiers only, "
+                f"comma separated, nothing else on the line: {value!r}")
+        cited.extend(re.findall(r"D\d+", value))
     if not cited:
         failures.append(
             "brief cites no registry rows. Add a 'Registry rows: Dxx' line. "
@@ -330,8 +373,10 @@ def lint_brief(text: str, registry: dict) -> list[str]:
     if status_value not in ("new", "backfilled"):
         failures.append("Plan-first status: must read 'new' or 'backfilled' (S7 plan-first)")
     plan_value = _field_value(lines, "Plan")
-    if not plan_value or not plan_value.endswith("PLAN.md"):
-        failures.append("Plan: must name the saved plan path ending PLAN.md (S7 plan-first); "
+    if not plan_value or not plan_value.endswith("PLAN.md") \
+            or any(char.isspace() for char in plan_value):
+        failures.append("Plan: must name one saved plan path token ending PLAN.md "
+                        "with nothing else on the line (S7 plan-first); "
                         "the coordinator verifies the file exists and records its hash")
     for label in GSTACK_FIELDS:
         value = _field_value(lines, label)
@@ -407,13 +452,17 @@ def lint_brief(text: str, registry: dict) -> list[str]:
     for match in re.finditer(r"^Summary(?! \(non-authoritative\))[:\s].*$", text, re.MULTILINE):
         failures.append(f"summary label without non-authoritative marking: {match.group(0)!r}")
 
-    # Peter mentions and invented caps outside allowed lines. Allowed
-    # lines are quote blocks, the exact recorded substance and artefact
-    # field lines for cited rows, named structural fields and a bound
-    # S4 clearance line. Everything else is joined with spaces before
-    # scanning, so a shape split across lines still refuses. Sentence
-    # punctuation stays, so a cap keyword cannot reach a number in the
-    # next sentence and lawful proof numbers do not route to S4.
+    # Peter mentions and invented caps outside allowed lines. The
+    # only scrubbed lines are the exact validated quote line for each
+    # cited row, the exact recorded substance and artefact field
+    # lines for cited rows, and a shape-valid bound S4 clearance
+    # line. Structural field lines are shape validated above and
+    # scanned here like any other line, so a label cannot hide
+    # attribution or a cap. Everything else is joined with spaces
+    # before scanning, so a shape split across lines still refuses.
+    # Sentence punctuation stays, so a cap keyword cannot reach a
+    # number in the next sentence and lawful proof numbers do not
+    # route to S4.
     cited_words = [rows[r]["exact_peter_words"] for r in cited
                    if r in rows and rows[r].get("exact_peter_words")]
     allowed_exact = set()
@@ -421,32 +470,60 @@ def lint_brief(text: str, registry: dict) -> list[str]:
         row = rows.get(rid)
         if row is None:
             continue
+        if row["verbatim_status"] == "exact":
+            allowed_exact.add(f'> [{rid} exact] "{row["exact_peter_words"]}"')
+        elif row["verbatim_status"] == "partial":
+            allowed_exact.add(
+                f'> [{rid} partial] "{row["exact_peter_words"]}" '
+                f'Quote covers: {row["quote_covers"]}')
+        else:
+            allowed_exact.add(
+                f"> [{rid} verbatim unknown] {UNKNOWN_DECLARATION}")
         allowed_exact.add(
             f"Recorded substance ({rid}, not Peter words): {row['verbatim_note']}")
         allowed_exact.add(f"Artefact field ({rid}): {row['artefact_field']}")
-    s4_cleared = False
+    clearances = []
+    clearance_lines = set()
     for line in lines:
-        if line.startswith("S4 invented-rule detector:"):
-            match = S4_CLEARANCE.match(line)
-            if match and match.group(1) in cited:
-                s4_cleared = True
-            else:
-                failures.append(
-                    "S4 clearance refuses: a clearance line must bind the rule "
-                    "to a cited registry row, a clearance record path and that "
-                    "record sha256, exactly: 'S4 invented-rule detector: "
-                    "cleared, rule traces to Dxx, record: <path>, sha256: "
-                    f"<64 hex>'. A self-signed clearance clears nothing: {line.strip()!r}")
+        if not line.startswith("S4 invented-rule detector:"):
+            continue
+        match = S4_CLEARANCE.match(line)
+        if not match:
+            failures.append(
+                "S4 clearance refuses: a clearance line must bind one "
+                "exact cap text to a cited registry row, a clearance "
+                "record path and that record sha256, exactly: "
+                "'S4 invented-rule detector: cleared, rule traces to "
+                'Dxx, cap: "<exact cap text>", record: <path>, '
+                "sha256: <64 hex>'. A self-signed clearance clears "
+                f"nothing: {line.strip()!r}")
+            continue
+        rid, cap_text, record, _digest = match.groups()
+        # Shape-valid clearance lines are scrubbed from the scan even
+        # when refused below, so the refusal already named is the
+        # signal and its bound cap text is not counted twice.
+        clearance_lines.add(line)
+        if rid not in cited:
+            failures.append(
+                f"S4 clearance refuses: clearance traces to {rid}, which "
+                "the brief does not cite, so it clears nothing: "
+                f"{line.strip()!r}")
+            continue
+        if PETER_MENTION.search(cap_text) or PETER_MENTION.search(record):
+            failures.append(
+                "S4 clearance refuses: the bound cap text or record path "
+                "carries a Peter mention, and attribution inside a "
+                f"clearance line is still attribution: {line.strip()!r}")
+            continue
+        clearances.append(cap_text)
     scrubbed_lines = []
     for line in lines:
-        if line.startswith("> [") or line in allowed_exact \
-                or line.startswith(STRUCTURAL_PREFIXES) \
-                or line.startswith("S4 invented-rule detector:"):
+        if line in allowed_exact or line in clearance_lines:
             scrubbed_lines.append("")
         else:
             scrubbed_lines.append(line)
-        if not line.startswith("> [") and ("\u2014" in line or "\u2013" in line):
-            failures.append(f"banned dash outside a quote block: {line.strip()!r}")
+        if line not in allowed_exact and ("\u2014" in line or "\u2013" in line):
+            failures.append(f"banned dash outside an exact quote line: {line.strip()!r}")
     joined = " ".join(scrubbed_lines)
     cited_spans = []
     for words in cited_words:
@@ -459,25 +536,59 @@ def lint_brief(text: str, registry: dict) -> list[str]:
             continue
         snippet = joined[max(0, match.start() - 40):match.start() + 60].strip()
         failures.append(
-            "Peter mention outside a quote block, exact recorded substance "
-            "line, exact artefact field line or named structural field "
+            "Peter mention outside an exact validated quote line, exact "
+            "recorded substance line or exact artefact field line "
             f"refuses: {snippet!r}. Attribute only by quoting a cited "
-            "registry row exactly; a summary mention is attribution the "
-            "registry never proved.")
-    if not s4_cleared:
-        cap_spans = []
-        for pattern in CAP_PATTERNS:
-            for match in pattern.finditer(joined):
-                if any(match.start() < end and start < match.end()
-                       for start, end in cap_spans):
-                    continue
-                cap_spans.append((match.start(), match.end()))
-                failures.append(
-                    "cap, ceiling, floor, limit or quota stated outside a "
-                    "quote block routes to the S4 invented-rule detector "
-                    "(lane 234) and refuses until a bound S4 clearance line "
-                    "names a cited registry row, a clearance record path "
-                    f"and its sha256: {match.group(0).strip()!r}")
+            "registry row exactly; a summary or structural-field "
+            "mention is attribution the registry never proved.")
+    # Distinct cap shapes stated in the brief. One bound clearance
+    # clears one distinct cap: its cap text must contain that cap
+    # match and no other distinct cap match, every distinct cap
+    # needs exactly one such clearance, and a clearance naming no
+    # stated cap refuses. Shape only: dispatch verifies the record
+    # exists, its hash matches and its content clears the cap.
+    def normalised(value):
+        return " ".join(value.lower().split()).strip(" .,;")
+
+    cap_spans = []
+    distinct_caps = {}
+    for pattern in CAP_PATTERNS:
+        for match in pattern.finditer(joined):
+            if any(match.start() < end and start < match.end()
+                   for start, end in cap_spans):
+                continue
+            cap_spans.append((match.start(), match.end()))
+            distinct_caps.setdefault(normalised(match.group(0)),
+                                     match.group(0).strip())
+    cleared_by = {cap: [] for cap in distinct_caps}
+    for cap_text in clearances:
+        bound = normalised(cap_text)
+        hits = [cap for cap in distinct_caps if cap in bound]
+        if not hits:
+            failures.append(
+                "S4 clearance refuses: clearance cap text names no cap "
+                f"stated in the brief, so it clears nothing: {cap_text!r}")
+        elif len(hits) > 1:
+            failures.append(
+                "S4 clearance refuses: one clearance binds several "
+                "distinct caps "
+                f"{[distinct_caps[h] for h in hits]!r}; one clearance "
+                "line per distinct cap, each naming its exact cap text")
+        else:
+            cleared_by[hits[0]].append(cap_text)
+    for cap, original in distinct_caps.items():
+        if not cleared_by[cap]:
+            failures.append(
+                "cap, ceiling, floor, limit or quota stated outside an "
+                "exact quote line routes to the S4 invented-rule "
+                "detector (lane 234) and refuses until a bound S4 "
+                "clearance line names this exact cap text, a cited "
+                f"registry row, a clearance record path and its sha256: {original!r}")
+        elif len(cleared_by[cap]) > 1:
+            failures.append(
+                "S4 clearance refuses: duplicate clearances bind the "
+                f"same distinct cap {original!r}; exactly one clearance "
+                "line per distinct cap")
     return failures
 
 
