@@ -49,8 +49,8 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "n/a", "CLV", "clv", "UTC", "utc", "SRL", "srl",
              "NB", "nb", "HARM", "w-hat", "CI", "diff",
              "log-loss", "R12", "top5", "vs", "de-vigged",
-             "de-vig", "devigged", "devig", "nats", "min",
-             "max")
+             "de-vig", "devigged", "devig", "Devig", "nats",
+             "min", "max", "Min", "Max", "Nb")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -127,9 +127,13 @@ _TOKEN_REPLACEMENTS = (
     ("de-vig", "bookmaker margin removal"),
     ("devigged", "with bookmaker margin removed"),
     ("devig", "bookmaker margin removal"),
+    ("Devig", "Bookmaker margin removal"),
     ("nats", "natural log units"),
     ("min", "minimum"),
     ("max", "maximum"),
+    ("Min", "Minimum"),
+    ("Max", "Maximum"),
+    ("Nb", "Negative binomial"),
 )
 
 # Exact values keep their exact bytes. Approved category names
@@ -235,12 +239,26 @@ def _restore_exact(text, kept, sentinel):
     return text
 
 
+# A code label stands right beside its code, punctuation
+# only between. A cancelled warning stands further away,
+# with a slip name between the warning and the code, so
+# that context reaches across the list heading. Keeping
+# the label context short stops a labelled code early in
+# a sentence from masking the same word in prose later in
+# that sentence.
 _CODE_CONTEXT = re.compile(
-    r"(?i)\b(codes?|cancelled|do not (place|use)|load|link)"
-    r"\b[^A-Za-z0-9_-]{0,30}$|<code>\s*$")
+    r"(?i)\b(codes?|load|link)\b[^A-Za-z0-9_-]{0,30}$"
+    r"|\b(cancelled|do not (place|use)|reissue of)\b"
+    r"[^\n]{0,80}$|<code>\s*$")
 _CODE_FOLLOW = re.compile(
     r"(?i)^\s*</code>|^[^A-Za-z0-9_-]{0,30}\b"
     r"(do not (place|use)|load|link)\b")
+# A protected load link placeholder standing right beside
+# the occurrence: compact formats strip the code label and
+# leave the bare code beside its own load link.
+_LINK_BESIDE = re.compile(
+    r"\ue000+\d+\ue001[^A-Za-z0-9_-]{0,3}$"
+    r"|^[ \t]*\ue000+\d+\ue001")
 
 
 def _sub_exact(text, value, replacement):
@@ -250,8 +268,9 @@ def _sub_exact(text, value, replacement):
     never a code occurrence. When the value is itself a
     banned shorthand token, only an occurrence in code
     context counts: beside a code label, inside a code
-    element, or beside a load link or do not place warning.
-    The same word in ordinary prose stays for the cleaner
+    element, beside its own load link, in a cancelled list
+    under its warning, or alone on its line. The same word
+    in ordinary prose stays for the cleaner
     and the scan to judge. A replacement of None only
     reports whether any protected occurrence exists.
     """
@@ -264,14 +283,20 @@ def _sub_exact(text, value, replacement):
     changed = False
     for match in pattern.finditer(text):
         if scoped:
-            before = text[max(0, match.start() - 64):match.start()]
-            after = text[match.end():match.end() + 64]
-            alone = (before.rstrip().endswith(("\n", ":"))
-                     or not before.strip()) and \
-                (after.lstrip().startswith(("\n", ""))
-                 or not after.strip())
+            before = text[max(0, match.start() - 160):match.start()]
+            after = text[match.end():match.end() + 160]
+            # Alone on its line, judged on the unstripped
+            # text. A colon on the same line is prose, never
+            # a code occurrence by itself.
+            alone = bool(
+                re.search(r"(?:^|\n)[ \t]*$", before)
+                and re.match(r"[ \t]*(?:\n|$)", after))
+            own_link = ("shareCode=" + value) in (before + after)
             if not (_CODE_CONTEXT.search(before)
-                    or _CODE_FOLLOW.search(after) or alone):
+                    or _CODE_FOLLOW.search(after)
+                    or _LINK_BESIDE.search(before)
+                    or _LINK_BESIDE.search(after)
+                    or own_link or alone):
                 continue
         changed = True
         if replacement is None:
@@ -288,10 +313,14 @@ def _sub_exact(text, value, replacement):
 
 
 def _mask_exact(text, exact_values=()):
-    out = _EXACT_RE.sub(" ", text)
+    # Named values mask first, while a bare code still
+    # stands beside its own load link in the raw text.
+    # Generic shapes mask after, so link addresses and
+    # other exact spans never count as shorthand.
+    out = text
     for value in _exact_values(exact_values):
         out = _sub_exact(out, value, " ")
-    return out
+    return _EXACT_RE.sub(" ", out)
 
 
 def _decode_entities(text):

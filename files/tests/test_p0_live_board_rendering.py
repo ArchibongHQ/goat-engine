@@ -262,7 +262,9 @@ class TestSuppliedJson(P0LiveCase):
         self.assertIn(
             "Shin for three outcome books, power otherwise, live",
             html)
-        self.assertIn("2 marked live/deciding", html)
+        # Test-change-reason (lane 119): recorded method
+        # counts print as plain labelled pairs.
+        self.assertIn("2 marked live and deciding", html)
 
     def test_corrupt_json_fails_open(self):
         self.write("information_test_%s.json" % DATE, "{not json")

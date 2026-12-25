@@ -440,6 +440,40 @@ class ReviewBlockerTests(unittest.TestCase):
         self.assertEqual(
             [f["token"] for f in findings], ["diff"], findings)
 
+    def test_exact_banned_code_formats(self):
+        link = ("https://www.sportybet.com/ng/?shareCode=diff"
+                "&c=web")
+        cases = (
+            "Steady 5 diff " + link,
+            "Do not use these cancelled codes. Steady 5 diff, "
+            "Bold 10 wat123.",
+            "Reissued code wat999 (reissue of diff).",
+            "Codes\ndiff\nBold 10 wat123",
+        )
+        for text in cases:
+            cleaned = reader_wording.clean_and_scan_channel(
+                text, "telegram", exact_values=["diff"])
+            self.assertIn("diff", cleaned, text)
+            self.assertNotIn("difference", cleaned, text)
+        for prose in ("diff in Brier score favours the engine.",
+                      "Evidence: diff favours the engine."):
+            cleaned = reader_wording.clean_and_scan_channel(
+                prose, "telegram", exact_values=["diff"])
+            self.assertIn("difference", cleaned, prose)
+            findings = reader_wording.scan_channel_text(
+                prose, "telegram", exact_values=["diff"])
+            self.assertEqual(
+                [f["token"] for f in findings], ["diff"], prose)
+
+    def test_capitalised_residual_forms_are_banned(self):
+        cleaned = reader_wording.clean_and_scan_channel(
+            "Min -6, Max +12, Devig result, Nb corners.",
+            "telegram")
+        self.assertIn("Minimum -6", cleaned)
+        self.assertIn("Maximum +12", cleaned)
+        self.assertIn("Bookmaker margin removal result", cleaned)
+        self.assertIn("Negative binomial corners", cleaned)
+
     def test_lower_and_unhyphenated_forms_are_banned(self):
         findings = reader_wording.scan_channel_text(
             "nb corners, devig result, min -6, max +12",

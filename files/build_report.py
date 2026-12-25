@@ -4906,8 +4906,10 @@ def _p0_devig_html(run_dir, date, verdicts):
         live_recs = sum(1 for r in data if isinstance(r, dict)
                         and r.get("decides"))
         detail = (" Records (%s): %d records, methods %s, %d marked "
-                  "live/deciding." % (esc(fname), len(data),
-                                      esc(dict(counts)), live_recs))
+                  "live and deciding." % (
+                      esc(fname), len(data),
+                      esc(_plain_recorded(dict(counts))),
+                      live_recs))
     elif corrupt:
         detail = " " + _p0_unavailable(
             "Margin removal comparison result",
@@ -4920,7 +4922,8 @@ def _p0_devig_html(run_dir, date, verdicts):
         if isinstance(v, dict) and v.get("devig_method_live"))
     if live_methods:
         live_txt = ("Shin for three outcome books, power otherwise, live; "
-                    "methods on shipped picks %s" % dict(live_methods))
+                    "methods on shipped picks %s"
+                    % _plain_recorded(dict(live_methods)))
     else:
         live_name = ("Shin for three outcome books, power otherwise"
                      if "shin" in str(live or "").lower()
@@ -4933,7 +4936,9 @@ def _p0_devig_html(run_dir, date, verdicts):
             "board: %s. Comparison methods recorded only: %s, "
             "against power and proportional, the earlier "
             "method.%s</p>"
-            % (esc(live_txt), esc(dict(basis) or "none"),
+            % (esc(live_txt),
+               esc(_plain_recorded(dict(basis)) if basis
+                   else "none"),
                esc(shadow_method or "Shin for three outcome books, "
                                      "power as fallback, power "
                                      "otherwise"),
@@ -5293,7 +5298,11 @@ def audit_live_section(run_dir=None, date=None):
     ledger = rep.get("ledger") or {}
     claims = rep.get("claims") or {}
     rows = "".join(
-        "<tr><td>%s</td><td>%s</td></tr>" % (esc(k), esc(v))
+        "<tr><td>%s</td><td>%s</td></tr>" % (
+            esc(str(k).replace("_", " ")),
+            esc(_plain_recorded(v)
+                if isinstance(v, dict)
+                else str(v).replace("_", " ")))
         for k, v in sorted((rep.get("items") or {}).items()))
     extra = []
     for fname, label, keys in (
