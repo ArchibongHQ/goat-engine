@@ -4,8 +4,8 @@ Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
 independent review, in lane 283 after the lane 272 re-review, in
 lane 304 after the lane 299 re-review, in lane 328 after the
 lane 321 re-review, in lane 372 after the lane 346 re-review, in
-lane 390 after the lane 382 re-review and in lane 405 after the
-lane 399 re-review. A
+lane 390 after the lane 382 re-review, in lane 405 after the
+lane 399 re-review and in lane 416 after the lane 413 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -32,7 +32,7 @@ from the integrated tree, never force the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
-After the central shapes added through lane 405, remaining synonyms
+After the central shapes added through lane 416, remaining synonyms
 are a named shape limit in this code and in the merge record: the
 list does not chase synonyms forever, the coordinator still verifies
 the draft against artefacts, and a pass is never proof the report is
@@ -109,6 +109,10 @@ CLAIM_WORDS = (
 # subscribers have access, anyone with the link can view, codes
 # sit with Peter, Peter got his codes, codes reached Peter, main
 # has, includes or carries the fix and the fix reached main.
+# Lane 416 added the last central shapes lane 413 named: tests
+# came back green beside checks, and main already has, includes
+# or carries beside main now. The fix is on main already matched
+# the is on main arm and is proved in lane 416 tests.
 # After these central shapes, remaining synonyms are the named
 # shape limit in the module docstring, never chased forever. One list
 # feeds the standalone claim check, the stage clause check and the
@@ -168,6 +172,8 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\b(?:all|every)\s+checks?\s+came\s+back\s+green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:all|every)\s+tests?\s+came\s+back\s+green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\bchecks?\s+(?:are|is)\s+all\s+green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\bevery\s+tests?\s+(?:is|are)\s+green\b"
@@ -190,7 +196,8 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"
      r"|\b(?:landed|sits|is|are|was|were|now)\s+on\s+(?:the\s+)?main"
      r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"
-     r"|\bmain\s+(?:now\s+)?(?:contains|has|includes|carries)\s+"
+     r"|\bmain\s+(?:(?:now|already)\s+)?"
+     r"(?:contains|has|includes|carries)\s+"
      r"(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\b"
      r"|\b(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\s+"
      r"(?:has\s+)?reached\s+(?:the\s+)?main(?:\s+branch)?\b"
@@ -222,7 +229,7 @@ CLAIM_PHRASES = (
               r"|when\s+you))"),
     ("working", r"\b(?:is\s+working|working\s+(?:for|live|now|as\s+intended|end\s+to\s+end))\b"),
     ("green", r"\b(?:suite|tests?|gate|build)\b"
-              r"(?![^.;]{0,30}?\bnot\s+green\b)"
+              r"(?![^.;]{0,30}?\bnot\s+(?:\w+\s+){0,3}green\b)"
               r"[^.;]{0,30}?\bgreen\b"
               r"|\bgreen\b[^.;]{0,30}?\b(?:suite|tests?|gate|build)\b"
               r"|\ball\s+green\b"),
@@ -590,13 +597,13 @@ def _validate_facts(facts):
     Lane 299: facts live as the string "false" or as zero passed a
     live claim with no contradiction, because the check is identity
     with False and a JSON facts file can carry either shape by
-    mistake. Booleans for live, delivered and proven, a number for
+    mistake. Booleans for merged, live, delivered and proven, a number for
     expected goals consumed, strings or null for the named states.
     """
     if not isinstance(facts, dict):
         raise ValueError("facts must be a mapping of verified artefact "
                          "truth, got " + type(facts).__name__)
-    for key in ("live", "delivered", "proven"):
+    for key in ("merged", "live", "delivered", "proven"):
         if key in facts and not isinstance(facts[key], bool):
             raise ValueError(
                 "facts['" + key + "'] must be a boolean true or false, "
@@ -627,7 +634,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     facts carries artefact truth the coordinator already verified, for
     contradiction checks. Known keys: three_odds_manifest, merged_scope,
-    oracle_views, expected_goals_consumed, live, delivered, proven.
+    oracle_views, expected_goals_consumed, merged, live, delivered, proven.
     expected_codes lists exact booking codes that must appear byte for
     byte as whole tokens. Profile coordinator requires the six stage
     fields. Profile channel is for delivery messages, which carry no
@@ -890,9 +897,12 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     # State shapes contradict the matching false fact, lane 328.
     # Board possession and using the board claim live and delivered.
     # Code possession claims delivered. Checks passed and result
-    # stands claim proven. In main claims merged only, never live,
-    # so it carries evidence demand and stage polarity but no live
-    # contradiction.
+    # stands claim proven. In main claims merged only, never live:
+    # lane 416 gave it the merged contradiction lane 413 named, so
+    # evidence alone cannot carry main already has the fix or the
+    # fix is on main past a merged false fact, and a negative
+    # Merged entry carrying an in-main shape contradicts itself
+    # in its own words.
     _state_patterns = dict(_STATE_CLAIM_PHRASES)
 
     def _state_claim(labels):
@@ -959,6 +969,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
               r"\b(?:verified|confirmed)\b"
               r"|\b(?:is|are|was|were)\s+(?:verified|confirmed)\b"))
     synonym_claims = {
+        "merged": _state_claim(("in main",)),
         "live": live_claim,
         "delivered": (_any_claim(("delivered", "shipped", "sent",
                                    "published"))
@@ -978,7 +989,8 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                        text, r"\b(?:not|never)\s+un(?:proven|validated|"
                              r"verified|confirmed)\b"))),
     }
-    for key, code in (("live", "CONTRADICTION_NOT_LIVE"),
+    for key, code in (("merged", "CONTRADICTION_NOT_MERGED"),
+                      ("live", "CONTRADICTION_NOT_LIVE"),
                       ("delivered", "CONTRADICTION_NOT_DELIVERED"),
                       ("proven", "CONTRADICTION_NOT_PROVEN")):
         if facts.get(key) is False and synonym_claims[key]:
@@ -987,6 +999,28 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                 "Verified artefact state says " + key + " is false, so the "
                 "report claim contradicts the artefact.",
             ))
+
+    # A negative Merged entry carrying an in-main shape contradicts
+    # itself, lane 416. Evidence in the entry does not cure it. The
+    # merged false fact path above already names the same refusal,
+    # so this fires only where no such fact was supplied.
+    if facts.get("merged") is not False:
+        for segment in _stage_entries(text).get("merged", []):
+            value = segment.strip().lower().strip("*_` ")
+            negative_start = any(
+                value == start or value.startswith(start + " ")
+                or value.startswith(start + ",")
+                for start in _NEGATIVE_STAGE_STARTS)
+            if negative_start and any(True for _ in _affirmative_matches(
+                    segment, _state_patterns["in main"])):
+                findings.append(_finding(
+                    "CONTRADICTION_NOT_MERGED",
+                    "Merged stage entry starts negative and then claims "
+                    "the fix is in main. One stage, one value: state "
+                    "merged with its own evidence, or state no with "
+                    "the reason and no in-main claim.",
+                    "merged: " + segment,
+                ))
 
     for code in expected_codes or []:
         token_re = r"(?<![A-Za-z0-9_-])" + re.escape(code) + r"(?![A-Za-z0-9_-])"
