@@ -470,6 +470,85 @@ test('B8 unreadable lock path fails by name inside the wait bound', async () => 
   assert.equal(existsSync(path), false, 'nothing written');
 });
 
+test('B8 steal unlink failure after recorded append fails inside bound', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  writeFileSync(`${path}.lock`, JSON.stringify(
+    { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
+  // Module hook swaps node:fs for local-services only, so the
+  // sidecar append succeeds and only the lock unlink throws.
+  // Permission bits cannot simulate this because tests run as root.
+  writeFileSync(join(dir, 'fs-wrapper.mjs'), `
+import * as real from 'fs';
+export const appendFileSync = real.appendFileSync;
+export const closeSync = real.closeSync;
+export const existsSync = real.existsSync;
+export const fsyncSync = real.fsyncSync;
+export const fstatSync = real.fstatSync;
+export const mkdirSync = real.mkdirSync;
+export const openSync = real.openSync;
+export const readFileSync = real.readFileSync;
+export const renameSync = real.renameSync;
+export const statSync = real.statSync;
+export const writeSync = real.writeSync;
+export const unlinkSync = (p) => {
+  if (String(p).endsWith('.lock')) {
+    const e = new Error('unlink blocked by probe'); e.code = 'EPERM';
+    throw e;
+  }
+  return real.unlinkSync(p);
+};
+`);
+  writeFileSync(join(dir, 'hooks.mjs'), `
+export async function resolve(specifier, context, next) {
+  if (specifier === 'node:fs'
+    && context.parentURL?.includes('local-services')) {
+    return { url: new URL('./fs-wrapper.mjs', import.meta.url).href,
+      shortCircuit: true };
+  }
+  return next(specifier, context);
+}
+`);
+  const here = new URL('.', import.meta.url).pathname;
+  const child = join(dir, 'transact-unlink.mjs');
+  writeFileSync(child, `
+import { register } from 'node:module';
+register('./hooks.mjs', import.meta.url);
+const { createLocalDb } = await import(
+  ${JSON.stringify(join(here, '..', 'local-services.mjs'))});
+const db = createLocalDb({ path: process.env.B8_DB, lockWaitMs: 300 });
+try {
+  db.transact((data) => {
+    data.audit.push({ id: 1, action: 'probe', detail: {}, at: 'x' });
+    return { commit: true };
+  });
+  console.log(JSON.stringify({ ok: true }));
+} catch (e) {
+  console.log(JSON.stringify({ ok: false, code: e.code || null,
+    detail: e.detail || null }));
+}
+`);
+  const started = Date.now();
+  const { err, out } = await new Promise((resolve) => {
+    execFile(process.execPath, [child],
+      { timeout: 5000, killSignal: 'SIGKILL',
+        env: { ...process.env, B8_DB: path } },
+      (error, stdout) => resolve({ err: error,
+        out: stdout ? JSON.parse(stdout) : null }));
+  });
+  assert.equal(err, null, 'child must return, not be killed by timeout');
+  assert.ok(Date.now() - started < 4000, 'elapsed inside hard bound');
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'claim_persistence_failed');
+  assert.equal(out.detail?.sidecar, 'unlink_failed');
+  assert.equal(out.detail?.lock, 'dead_owner');
+  assert.equal(existsSync(path), false, 'nothing written');
+  assert.equal(existsSync(`${path}.lock`), true, 'lock remains, steal recorded');
+  const steals = readFileSync(`${path}.lock-steals.log`, 'utf8')
+    .trim().split('\n').filter(Boolean);
+  assert.equal(steals.length, 1, 'recorded once, retries do not spam sidecar');
+});
+
 test('B8 two stealers on a dead lock reveal once, never twice', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-'));
   const path = join(dir, 'db.json');
