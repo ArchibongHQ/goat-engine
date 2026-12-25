@@ -1471,7 +1471,7 @@ def strict_config_refusals(env, expect_head, job, override_reason,
     Environment values are never echoed, only variable names."""
     refusals = []
     for name in STRICT_FORBIDDEN_ENV:
-        if env.get(name):
+        if name in env:
             refusals.append(
                 f"{name} is set; override and release environment "
                 "values never substitute for the recorded release, "
