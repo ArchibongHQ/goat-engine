@@ -383,6 +383,81 @@ def iter_universe(run_dir):
             "so the manifest step fails closed") from exc
 
 
+BACKFILL_JOIN_KEYS = (
+    "xg", "referee", "injuries", "backfill_fields",
+    "oracle_stats", "oracle_xg", "gapfill", "gapfill_trace",
+    "lineups",
+)
+
+
+def join_backfill_into_events(run_dir):
+    """Join validated backfill rows into events.json by eventId.
+
+    Lane 207, 25 Dec 2026: the Google backfill stage writes
+    events_backfilled.json, acquire rewrites events.json without
+    the backfill keys, and the story stage slim-reads
+    events.json. Acquired data therefore sat beside the
+    analysis instead of inside it, and a regenerated board ran
+    on structured core only. This join runs after acquire and
+    enrich, before the slim story projection. It fills only
+    keys missing or empty on the event, so structured data
+    already present always wins. Identity is the Sportradar
+    event identifier only. A backfill row with no matching
+    event joins nothing and is counted unmatched. A missing
+    backfill file is a named zero. Nothing is invented.
+    Returns the join counts for the stage record.
+    """
+    events_path = os.path.join(run_dir, "events.json")
+    backfill_path = os.path.join(run_dir, "events_backfilled.json")
+    counts = {"backfill_file": "absent", "fixtures_joined": 0,
+              "keys_filled": 0, "backfill_rows_unmatched": 0}
+    if not os.path.exists(backfill_path):
+        print("[regen] backfill join: events_backfilled.json "
+              "absent, zero fixtures joined, named not hidden")
+        return counts
+    with open(backfill_path, encoding="utf-8") as fh:
+        backfill = json.load(fh)
+    if isinstance(backfill, dict):
+        backfill = backfill.get("events") or []
+    by_id = {}
+    for row in backfill or []:
+        if isinstance(row, dict) and row.get("eventId"):
+            by_id[row["eventId"]] = {
+                key: row[key] for key in BACKFILL_JOIN_KEYS
+                if row.get(key) not in (None, {}, [], "")}
+    with open(events_path, encoding="utf-8") as fh:
+        events = json.load(fh)
+    rows = events.get("events") if isinstance(events, dict) else events
+    matched = set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        fill = by_id.get(row.get("eventId"))
+        if not fill:
+            continue
+        matched.add(row["eventId"])
+        filled = 0
+        for key, value in fill.items():
+            if row.get(key) in (None, {}, [], ""):
+                row[key] = value
+                filled += 1
+        if filled:
+            counts["fixtures_joined"] += 1
+            counts["keys_filled"] += filled
+    counts["backfill_file"] = "present"
+    counts["backfill_rows_unmatched"] = len(
+        [event_id for event_id in by_id if event_id not in matched])
+    tmp_path = events_path + ".lane207.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(events, fh)
+    os.replace(tmp_path, events_path)
+    print("[regen] backfill join: %d fixtures joined, %d keys "
+          "filled, %d backfill rows unmatched"
+          % (counts["fixtures_joined"], counts["keys_filled"],
+             counts["backfill_rows_unmatched"]))
+    return counts
+
+
 def _exclusion_code(kickoff, wall_now):
     """Kicked off only when actually kicked off at the wall clock."""
     return "kicked_off" if kickoff <= wall_now else "buffer"
@@ -1330,6 +1405,10 @@ def _main(argv=None):
             # slim file is still over 400 MB, then run the stage on
             # the slim file. No fallback to events.json and no
             # sharding until that gate trips.
+            # Lane 207: join validated backfill into events
+            # before the slim projection, so acquired Google
+            # data is inside the analysis the story stage reads.
+            join_backfill_into_events(run_dir)
             run_step("slim (events_story.json)",
                      [sys.executable,
                       os.path.join(LIVE_FILES, "slim_events.py"),

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Lane 207: regeneration must join Google backfill into events.
+
+On 25 Dec 2026 the backfill stage wrote events_backfilled.json
+while regeneration slim-read events.json, which acquire rewrites
+without the backfill keys. Acquired data therefore sat beside
+the analysis instead of inside it. The join fills only missing
+keys, structured data already on the event wins, identity is
+the Sportradar event identifier, and a missing backfill file is
+a named zero, never a crash and never invented data.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, STAGE)
+import regenerate_board as rb
+
+
+class BackfillJoinTest(unittest.TestCase):
+    def _write(self, folder, name, rows):
+        with open(os.path.join(folder, name), "w") as fh:
+            json.dump(rows, fh)
+
+    def test_join_fills_missing_and_structured_wins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._write(folder, "events.json", [
+                {"eventId": "sr:match:1", "home": "A", "away": "B"},
+                {"eventId": "sr:match:2", "home": "C", "away": "D",
+                 "xg": {"home": {"xgf": 1.0, "xga": 1.0, "n": 10,
+                                  "src": "fotmob"}}},
+            ])
+            self._write(folder, "events_backfilled.json", [
+                {"eventId": "sr:match:1",
+                 "xg": {"home": {"xgf": 1.4, "xga": 0.9, "n": 8,
+                                 "src": "backfill_xg"}},
+                 "referee": {"name": "Ref One"},
+                 "backfill_fields": ["xg", "referee"]},
+                {"eventId": "sr:match:2",
+                 "xg": {"home": {"xgf": 9.9, "xga": 9.9, "n": 1,
+                                 "src": "backfill_xg"}}},
+                {"eventId": "sr:match:999",
+                 "xg": {"home": {"xgf": 2.0, "xga": 2.0, "n": 5,
+                                 "src": "backfill_xg"}}},
+            ])
+            counts = rb.join_backfill_into_events(folder)
+            with open(os.path.join(folder, "events.json")) as fh:
+                rows = json.load(fh)
+            self.assertEqual(rows[0]["xg"]["home"]["xgf"], 1.4)
+            self.assertEqual(rows[0]["referee"]["name"], "Ref One")
+            self.assertEqual(rows[1]["xg"]["home"]["xgf"], 1.0)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(counts["fixtures_joined"], 1)
+            self.assertEqual(counts["keys_filled"], 3)
+            self.assertEqual(counts["backfill_rows_unmatched"], 1)
+
+    def test_missing_backfill_file_is_named_zero(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self._write(folder, "events.json",
+                        [{"eventId": "sr:match:1"}])
+            counts = rb.join_backfill_into_events(folder)
+            self.assertEqual(counts["fixtures_joined"], 0)
+            self.assertEqual(counts["backfill_file"], "absent")
+
+
+if __name__ == "__main__":
+    unittest.main()
