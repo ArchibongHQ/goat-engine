@@ -1531,9 +1531,9 @@ def _heredoc_delimiter_spans(line):
     """Heredoc delimiters opened on one logical line, in order,
     as (delimiter, strip_tabs, quoted, start, end, mask)
     tuples, where start and end bound the delimiter word on
-    the line and mask marks a word whose quote, escape, brace,
-    bracket, or backtick segments the command tokeniser must
-    not read as shell syntax. Quoted and
+    the line and mask marks a word whose quote, escape,
+    substitution, brace, bracket, or backtick segments the
+    command tokeniser must not read as shell syntax. Quoted and
     unquoted delimiters and the tab-stripping form count; a
     herestring and a shift inside arithmetic do not. A
     delimiter shape inside quotes or a comment opens nothing.
@@ -1714,8 +1714,18 @@ def _heredoc_delimiter_spans(line):
                         break
                     chars.append(line[k:end])
                     consumed = True
-                    mask = mask or any(
-                        c in line[k:end] for c in "'\"\\`")
+                    # Mask like every other segment. Shell
+                    # never executes a delimiter word, so a
+                    # strict or copy shape inside the plain
+                    # substitution text is literal closer
+                    # text, never an invocation or a copy
+                    # destination. Leaving it unmasked let
+                    # the tokeniser count strict inside the
+                    # delimiter as the lawful line (lane849
+                    # medium) and kept a prep copy feeding
+                    # the heredoc at F9 (lane818 limit, now
+                    # retired by this masking).
+                    mask = True
                     k = end
                 elif ch == "$" and line[k + 1:k + 2] == "{":
                     end = _matching_delimiter_brace(line, k)
@@ -2047,16 +2057,18 @@ def scan_body_bytes(data):
             if pattern.search(line):
                 hits.append((rule, number))
         spans = _heredoc_delimiter_spans(line)
-        # Mask a delimiter word carrying quote, escape, brace,
-        # bracket, or backtick segments before command
-        # tokenising. The word is not a command, destination,
-        # or executed substitution, and the prose apostrophe
-        # rule in the tokeniser would otherwise read a joined
-        # empty segment or a quoted paren inside the word as
-        # an unbalanced quote. Whole-body patterns above still
-        # scan the original line. A plain substitution-shaped
-        # delimiter stays unmasked, keeping the named prep
-        # copy F9 limit from lane818 exact.
+        # Mask a delimiter word carrying quote, escape,
+        # substitution, brace, bracket, or backtick segments
+        # before command tokenising. The word is not a
+        # command, destination, or executed substitution, and
+        # the prose apostrophe rule in the tokeniser would
+        # otherwise read a joined empty segment or a quoted
+        # paren inside the word as an unbalanced quote, or
+        # count a strict or copy shape inside a plain
+        # substitution segment as executed (lane849 medium).
+        # Whole-body patterns above still scan the original
+        # line, so placeholder shapes inside the word still
+        # hit F10.
         masked_line = line
         line_delimiters = []
         for n, (delimiter, _t, _q, start, end, mask) in \

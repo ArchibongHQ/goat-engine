@@ -1507,14 +1507,23 @@ class Lane832AdjacentQuoteDelimiterTest(unittest.TestCase):
             self.assertIn(("F6", 1), hits, opener)
             self.assertIn(("F10", 1), hits, opener)
 
-    def test_prep_substitution_heredoc_limit_kept(self):
-        # Lane818 named limit stands: a prep copy feeding a
-        # substitution-shaped heredoc hits F9 fail closed,
-        # while a strict line and a check-only sync line
-        # feeding the same heredoc stay clean.
+    def test_prep_substitution_heredoc_masked_exempt(self):
+        # Lane863 moves the lane818 limit expectation by name:
+        # the plain substitution delimiter word is masked like
+        # every other segment, because shell never executes a
+        # delimiter word, so a prep copy feeding that heredoc
+        # is exempt clean. A strict line and a check-only sync
+        # line feeding the same heredoc stay clean, and a real
+        # substitution argument beside it still hits F9.
+        self.assertEqual(
+            self.hits(
+                self.STRICT + "cp files/msport.py "
+                "~/workspace/daily-runs/2026-12-26/ <<$(EOF)\n"
+                "text\n$(EOF)\n"), [])
         hits = self.hits(
             self.STRICT + "cp files/msport.py "
-            "~/workspace/daily-runs/2026-12-26/ <<$(EOF)\n"
+            "~/workspace/daily-runs/$(echo 2026-12-26)/ "
+            "<<$(EOF)\n"
             "text\n$(EOF)\n")
         self.assertIn(("F9", 2), hits)
         self.assertEqual(
@@ -1528,6 +1537,47 @@ class Lane832AdjacentQuoteDelimiterTest(unittest.TestCase):
                 "--live-dir " + self.LIVE
                 + " --run-dir ~/workspace/daily-runs/2026-12-26 "
                 "<<$(EOF)\ntext\n$(EOF)\n"), [])
+
+
+class Lane863SubstitutionDelimiterMaskTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_strict_inside_substitution_delimiter_never_counts(self):
+        # Lane849 medium: shell never executes a heredoc
+        # delimiter word, quote removal only, and the closer
+        # is the literal text. A plain substitution segment
+        # stayed unmasked, so the tokeniser classified its
+        # inner strict text as the one lawful invocation and
+        # a body with no real strict line scanned clean. The
+        # bare suffix joined form and the arithmetic nested
+        # form are the same paper pass one segment over.
+        for delim in ("$(python3 preflight.py --strict)",
+                      "$(python3 preflight.py --strict)X",
+                      "$((1+$(python3 preflight.py --strict)))"):
+            hits = self.hits("cat > note.txt <<" + delim + "\n"
+                             "text\n" + delim + "\n")
+            self.assertIn(("F6", 1), hits, delim)
+            self.assertNotIn("F10", [r for r, _ in hits], delim)
+
+    def test_copy_inside_substitution_delimiter_never_runs(self):
+        # Mirror of the same hole, fail closed before: a copy
+        # verb inside a substitution delimiter hit F9 although
+        # shell executes none of the delimiter word. Masked,
+        # it settles clean beside the real line, and alone it
+        # leaves only the missing strict invocation.
+        delim = ("$(cp evil.py "
+                 "~/workspace/daily-runs/2026-12-26/)")
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<" + delim
+                      + "\ntext\n" + delim + "\n"), [])
+        self.assertEqual(
+            self.hits("cat > note.txt <<" + delim
+                      + "\ntext\n" + delim + "\n"),
+            [("F6", 1)])
 
 
 class BodyBindingTest(StrictRunCase):
