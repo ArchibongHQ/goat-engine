@@ -547,6 +547,10 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "%d eligible selections, with %d unique fixtures "
              "in overlap bound core slips and %d unique "
              "fixtures in overlap exempt categories. "
+             "The core and exempt counts are diagnostic only "
+             "and are not a gate. The standing coverage "
+             "floor judges unique fixtures across every "
+             "category together. "
              "Coverage collapsed. Fix slip filling before "
              "booking, never pad."
              % (unique_booked, coverage_base, core_unique,
@@ -567,10 +571,17 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "Optional, Lottery and Singles Basket repetition "
              "is overlap exempt and is not counted here. Fix "
              "item: widen core slip filling across the "
-             "eligible pool. This warning never withholds "
+             "eligible pool. Core slips cover %d unique "
+             "fixtures and overlap exempt categories cover "
+             "%d unique fixtures. The core and exempt "
+             "counts are diagnostic only and are not a "
+             "gate. The standing coverage floor judges "
+             "unique fixtures across every category "
+             "together. This warning never withholds "
              "the board by itself."
              % (len(scoped_entries), scoped_unique, ratio,
-                REPETITION_RATIO_CEILING))
+                REPETITION_RATIO_CEILING, core_unique,
+                exempt_unique))
 
     for row in rows:
         name = "%s against %s" % (row.get("home"), row.get("away"))

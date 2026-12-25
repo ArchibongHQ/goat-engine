@@ -291,6 +291,14 @@ class RepetitionAndCoverage(unittest.TestCase):
         result = verifier.verify_board(board_rows(), slips=slips)
         codes = {f["code"] for f in result["failures"]}
         self.assertIn("slip_coverage_collapsed", codes)
+        details = [f["detail"] for f in result["failures"]
+                   if f["code"] == "slip_coverage_collapsed"]
+        self.assertTrue(any(
+            "The core and exempt counts are diagnostic only "
+            "and are not a gate. The standing coverage "
+            "floor judges unique fixtures across every "
+            "category together." in detail
+            for detail in details))
         self.assertTrue(result["withheld"])
         self.assertFalse(result["booking_allowed"])
 
@@ -330,6 +338,18 @@ class RepetitionAndCoverage(unittest.TestCase):
             "10 entries over 3 unique fixtures",
             warnings["slip_repetition_high"])
         self.assertIn("3.33", warnings["slip_repetition_high"])
+        self.assertIn(
+            "Core slips cover 3 unique fixtures and overlap "
+            "exempt categories cover 12 unique fixtures. "
+            "The core and exempt counts are diagnostic only "
+            "and are not a gate. The standing coverage "
+            "floor judges unique fixtures across every "
+            "category together.",
+            warnings["slip_repetition_high"])
+        self.assertEqual(
+            result["counts"]["core_unique_booked"], 3)
+        self.assertEqual(
+            result["counts"]["exempt_unique_booked"], 12)
         self.assertIn("slip_repetition_high",
                       result["fix_dispatch"])
 
