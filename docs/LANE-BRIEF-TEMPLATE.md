@@ -9,11 +9,12 @@ and run the lint before dispatch:
 The lint fails a brief with no registry rows, a paraphrased quote, a
 fabricated quote for a verbatim unknown row, an unknown row without its
 recorded substance line, a partial row without what the fragment does
-not cover, any Peter mention outside a quote block, exact recorded substance
-line, exact artefact field line or named structural field, a cap,
+not cover, any Peter mention in any case outside an exact validated
+quote line, exact recorded substance line or exact artefact field
+line, structural field values included, a cap,
 ceiling, floor, limit or quota invented in the summary in digits or
-spelled numbers, a self-signed S4 clearance with no record path and
-hash, a missing artefact field, a
+spelled numbers, a self-signed S4 clearance with no exact cap text,
+record path and hash, a missing artefact field, a
 summary that is not labelled non-authoritative, or missing S7 plan
 path and Gstack proof fields. A brief that fails does not dispatch.
 Fix the brief, never weaken the lint.
@@ -25,7 +26,10 @@ check-in, and the spawn message carries the brief path and hashes.
 The lane verifies both hashes first. A failing lint means no spawn
 and the refusal is recorded in the plan. Follow-up and replacement
 briefs use the same step. The repository lint checks field shape;
-the coordinator checks plan file existence and hashes.
+the coordinator checks plan file existence and hashes. Until that
+wiring lands in the same merge train with a live refusal proof, the
+lint is an isolated checker: a merge record for it must say dispatch
+proof is not claimed, and a lint pass is never a dispatch gate.
 
 ## Example brief that passes
 
@@ -59,12 +63,18 @@ directive. Partial rows quote the exact fragment and name what it
 does not cover, with the recorded substance line for the rest.
 Unknown rows declare verbatim unknown and copy the recorded
 substance line labelled not Peter words, so the summary can never
-become the directive. Two, never attribute words to Peter outside a
-quote block; attribution is the quote block or nothing. Three, a
-numeric cap, ceiling, floor or limit stated outside a quote block
-routes to the S4 invented-rule detector and refuses until cleared
-against a cited registry row with the clearance line naming that
-row. Four, name the artefact field for each row as an exact whole
+become the directive. Two, never attribute words to Peter outside an
+exact validated quote line, in any case and in structural fields
+too; attribution is the quote line or nothing. Three, a
+numeric cap, ceiling, floor, limit or quota stated outside an exact
+quote line routes to the S4 invented-rule detector and refuses
+until one clearance line per distinct cap binds that exact cap
+text, in the shape: S4 invented-rule detector: cleared, rule traces
+to Dxx, cap: "<exact cap text>", record: <path>, sha256: <64 hex>.
+The lint checks that shape only; dispatch verifies the record
+exists, its hash matches and its content clears the stated cap, or
+the brief is not cleared. Cap detection is a word list, so novel
+wording for the same rule stays with S4 diff review. Four, name the artefact field for each row as an exact whole
 line copied from the registry, so done means reflected in that
 field and not merely present in code. Five, label every summary
 non-authoritative. Six, cite the superseding row beside any
