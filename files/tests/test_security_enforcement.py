@@ -34,8 +34,49 @@ def write(root, rel, text):
 
 
 class ScannerTest(unittest.TestCase):
+    def outside_checkout_parent(self):
+        # The suite runner may point the temporary folder inside
+        # this checkout. Choose a parent outside this repository
+        # and outside every other git checkout, and prove that
+        # choice with a git probe, so a case that means to prove
+        # the outside checkout shape does not depend on the
+        # runner temporary folder location.
+        repo_root = os.path.realpath(
+            os.path.dirname(os.path.dirname(HERE)))
+        candidates = []
+        for candidate in ("/tmp", os.path.expanduser("~"),
+                          tempfile.gettempdir()):
+            real = os.path.realpath(candidate)
+            if real not in candidates and os.path.isdir(real):
+                candidates.append(real)
+        clean_env = {name: value
+                     for name, value in os.environ.items()
+                     if not name.startswith("GIT_")}
+
+        def outside_every_checkout(candidate):
+            if candidate == repo_root or os.path.commonpath(
+                    [candidate, repo_root]) == repo_root:
+                return False
+            probe = subprocess.run(
+                ["git", "-C", candidate, "rev-parse",
+                 "--show-toplevel"],
+                capture_output=True, env=clean_env)
+            return probe.returncode != 0
+
+        parent = next(
+            (candidate for candidate in candidates
+             if outside_every_checkout(candidate)),
+            None)
+        if parent is None:
+            self.fail(
+                "no temporary parent outside every git checkout "
+                "is available, so the outside checkout case "
+                "cannot be proven in this environment")
+        return parent
+
     def test_clean_fixture_ships(self):
-        with tempfile.TemporaryDirectory() as root:
+        with tempfile.TemporaryDirectory(
+                dir=self.outside_checkout_parent()) as root:
             write(root, "app.py",
                   "import os\nKEY = os.environ['SERVICE_KEY']\n"
                   "URL = 'https://example.org'\n")
@@ -47,6 +88,9 @@ class ScannerTest(unittest.TestCase):
                              "ship with named warnings")
             self.assertEqual(result["exit_code"], 1)
             self.assertEqual(result["scope"]["files_scanned"], 1)
+            self.assertEqual(result["head"], "")
+            self.assertIn("scan root is not a git checkout",
+                          " ".join(result["warnings"]))
 
     def test_planted_fake_secret_blocks_and_never_prints_value(self):
         fake = "ghp_" + "A1b2C3d4" * 4
@@ -1017,43 +1061,12 @@ class ScannerTest(unittest.TestCase):
                              len(entries))
 
     def test_tracked_only_outside_git_checkout_fails_closed(self):
-        # The suite runner may point the temporary folder inside
-        # this checkout. Choose a parent outside this repository
-        # when one is available, so this case proves the outside
-        # checkout refusal rather than depending on the runner
-        # temporary folder location. The implicit subfolder case
-        # above covers the inside-checkout shape either way.
-        repo_root = os.path.realpath(
-            os.path.dirname(os.path.dirname(HERE)))
-        candidates = []
-        for candidate in ("/tmp", os.path.expanduser("~"),
-                          tempfile.gettempdir()):
-            real = os.path.realpath(candidate)
-            if real not in candidates and os.path.isdir(real):
-                candidates.append(real)
-        clean_env = {name: value
-                     for name, value in os.environ.items()
-                     if not name.startswith("GIT_")}
-
-        def outside_every_checkout(candidate):
-            if candidate == repo_root or os.path.commonpath(
-                    [candidate, repo_root]) == repo_root:
-                return False
-            probe = subprocess.run(
-                ["git", "-C", candidate, "rev-parse",
-                 "--show-toplevel"],
-                capture_output=True, env=clean_env)
-            return probe.returncode != 0
-
-        parent = next(
-            (candidate for candidate in candidates
-             if outside_every_checkout(candidate)),
-            None)
-        if parent is None:
-            self.fail(
-                "no temporary parent outside every git checkout "
-                "is available, so the outside checkout case "
-                "cannot be proven in this environment")
+        # The shared helper chooses a parent outside every git
+        # checkout, so this case proves the outside checkout
+        # refusal rather than depending on the runner temporary
+        # folder location. The implicit subfolder case above
+        # covers the inside-checkout shape either way.
+        parent = self.outside_checkout_parent()
         with tempfile.TemporaryDirectory(dir=parent) as root:
             write(root, "app.py", "VALUE = 1\n")
             result = se.scan(root, today=TODAY, tracked_only=True)
