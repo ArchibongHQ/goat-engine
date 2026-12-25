@@ -1,0 +1,181 @@
+{
+  "schema": "goat-shipping-halt-v1",
+  "issued_at_wat": "2026-12-25T14:29:00+01:00",
+  "review_by_wat": "2026-12-26T22:00:00+01:00",
+  "timezone": "Africa/Lagos",
+  "active": true,
+  "peter_halt_words": "No board should be sent or generated without all these issues being fixed and reflected on that board. Don't book or send anything with these being present. This are very important parts of GOAT, especially Arbiter.",
+  "peter_assign_words": "A sign an agent to each of these 8 issues, they don't stop until all issue has been fixed, solutions implemented and issue closed out.",
+  "scope": "No board booked, sent or generated as shippable until all eight issues are fixed and reflected on that board, then Peter lift recorded. Gate on all eight exactly as listed, confirmed 14:33 Nigerian time 25 December 2026, substance recorded, exact text of confirmation not supplied to this lane.",
+  "eight_issues": {
+    "three_odds_enhanced": {
+      "status": "open",
+      "proof": null
+    },
+    "arbiter_reconciliation": {
+      "status": "open",
+      "proof": null
+    },
+    "judge_transport": {
+      "status": "open",
+      "proof": null
+    },
+    "suite_booking_delivery": {
+      "status": "open",
+      "proof": null
+    },
+    "expected_goals_consumption": {
+      "status": "open",
+      "proof": null
+    },
+    "push_live_sync": {
+      "status": "open",
+      "proof": null
+    },
+    "scoring_settlement_2026_12_24": {
+      "status": "open",
+      "proof": null
+    },
+    "launch_proof": {
+      "status": "open",
+      "proof": null
+    }
+  },
+  "matrix_rows": {
+    "D01": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D02": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D03": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D04": {
+      "status": "unproven",
+      "peter_ruling": null
+    },
+    "D05": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D06": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D07": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D08": {
+      "status": "unproven",
+      "peter_ruling": null
+    },
+    "D09": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D10": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D11": {
+      "status": "unproven",
+      "peter_ruling": null
+    },
+    "D12": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D13": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D14": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D15": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D16": {
+      "status": "violated",
+      "peter_ruling": null
+    },
+    "D17": {
+      "status": "proven",
+      "peter_ruling": null
+    },
+    "D18": {
+      "status": "unproven",
+      "peter_ruling": null
+    },
+    "D19": {
+      "status": "proven",
+      "peter_ruling": null
+    },
+    "D20": {
+      "status": "violated",
+      "peter_ruling": null
+    }
+  },
+  "matrix_source": "lane227-directive-compliance-matrix.json, 20 rows, 14 violated, 4 unproven, 2 proven narrowly at issue",
+  "disabled_jobs": [
+    {
+      "id": "daily-oracle-prep",
+      "schedule_wat": "22:00",
+      "prior_enabled": true,
+      "action": "disable",
+      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "next_runs_suppressed": true
+    },
+    {
+      "id": "daily-oracle-early-pass",
+      "schedule_wat": "22:00",
+      "prior_enabled": true,
+      "action": "disable",
+      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "next_runs_suppressed": true
+    },
+    {
+      "id": "goat-withheld-watcher-evening",
+      "schedule_wat": "22:45",
+      "prior_enabled": true,
+      "action": "disable",
+      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "next_runs_suppressed": true
+    },
+    {
+      "id": "goat-withheld-watcher-morning",
+      "schedule_wat": "06:25",
+      "prior_enabled": true,
+      "action": "disable",
+      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "next_runs_suppressed": true
+    },
+    {
+      "id": "daily-oracle-pipeline",
+      "schedule_wat": "01:00",
+      "prior_enabled": true,
+      "action": "disable",
+      "action_date_wat": "2026-12-25 afternoon Africa/Lagos",
+      "next_runs_suppressed": true
+    }
+  ],
+  "restore_rule": "Restore exact enabled state only on recorded Peter lift after all-eight closeout with proof, plus lane fifteen cron audit groups decision, plus halt flag proof recorded before any re-enable. Re-enabling a job alone never ships: halt_gate refuses generation, booking and delivery until lift conditions pass.",
+  "boundary": "Preparation cache warming, withheld watcher reporting, fix work, scoring, settlement, closing capture and health checks never ship a board and are allowed by the checker only. That allowance changes no scheduled job state. All five jobs above stay disabled under coordinator decision of 25 December 2026 afternoon, Peter decide-best-proceed direction 14:46 Nigerian time.",
+  "feeling_lucky": "goat-feeling-lucky disabled before this halt and stays disabled. Feeling Lucky action refuses under halt, containment unchanged, WhatsApp only last after coded receipts if ever lifted.",
+  "cron_audit_decision": {
+    "recorded": false,
+    "decision": null,
+    "decided_at_wat": null
+  },
+  "halt_flag_proof": null,
+  "lift": null,
+  "codes_booked_under_halt": 0,
+  "delivery_under_halt": "none after morning withheld receipts"
+}

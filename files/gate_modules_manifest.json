@@ -92,6 +92,8 @@
     "slip_contract.py",
     "book_main_slips.py",
     "suite_gate.py",
+    "halt_gate.py",
+    "halt_record.json",
     "safety_gates.py",
     "one_engine.py",
     "selector_maths.py",
