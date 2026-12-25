@@ -156,23 +156,23 @@ class TestConfidenceBands(unittest.TestCase):
         out = scoring_mod.by_confidence_band_split(rows)
         self.assertEqual([r["band"] for r in out], ["60-70%", "80-90%"])
 
-    def test_claimed_and_gap(self):
+    def test_band_midpoint_diagnostic_and_gap(self):
         rows = ([make_pick(confidence=65.0, grade="W", profit=0.5) for _ in range(3)]
                 + [make_pick(confidence=65.0, grade="L", profit=-1.0)])
         out = scoring_mod.by_confidence_band_split(rows)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["band"], "60-70%")
-        self.assertEqual(out[0]["claimed"], 0.65)
+        self.assertEqual(out[0]["band_midpoint_fraction"], 0.65)
         self.assertAlmostEqual(out[0]["hit_rate"], 0.75)
-        self.assertAlmostEqual(out[0]["gap"], 0.10)
+        self.assertAlmostEqual(out[0]["band_midpoint_gap"], 0.10)
 
     def test_unknown_band_for_missing_confidence(self):
         rows = [make_pick(confidence=None, grade="W", profit=0.5),
                 make_pick(confidence=65.0, grade="W", profit=0.5)]
         out = scoring_mod.by_confidence_band_split(rows)
         by_band = {r["band"]: r for r in out}
-        self.assertIsNone(by_band["unknown"]["claimed"])
-        self.assertIsNone(by_band["unknown"]["gap"])
+        self.assertIsNone(by_band["unknown"]["band_midpoint_fraction"])
+        self.assertIsNone(by_band["unknown"]["band_midpoint_gap"])
         self.assertEqual(by_band["unknown"]["n"], 1)
 
 
