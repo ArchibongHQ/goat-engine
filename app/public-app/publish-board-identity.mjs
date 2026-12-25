@@ -238,6 +238,95 @@ export async function publishBoardIdentity({ identity, url, secret,
   return last;
 }
 
+// Lane1129 generation completion call site. The generation runner
+// hands over every finished board, viewed or unviewed, plus its own
+// bundle signing step and serving pointer step. Order is fixed
+// here so no caller can reorder it: sign first, publish identity
+// second, move the serving pointer third. Boards publish in date
+// order, once per exact date and generation identity, so an
+// unviewed coded day still records and exact republication stays
+// idempotent at the app. Identity is built locally, so the code
+// is stripped before any request and only identity crosses the
+// wire. A record failure still moves the pointer, because the
+// board itself serves and only the trial reveal blocks closed by
+// name; later dates then stop, so a retry publishes the failed
+// day before any later day can poison the recorded order. A
+// signing failure publishes nothing and moves no pointer.
+export async function completeGeneration({ boards, signBundle,
+  moveServingPointer, publishIdentity = null, url = null,
+  secret = '', fetchImpl = fetch } = {}) {
+  const malformed = { ok: false,
+    reason: 'generation_completion_malformed',
+    revealBlockedByRecordFailure: true, results: [] };
+  if (!Array.isArray(boards) || typeof signBundle !== 'function'
+    || typeof moveServingPointer !== 'function'
+    || (publishIdentity !== null
+      && typeof publishIdentity !== 'function')) return malformed;
+  const entries = [];
+  const seen = new Set();
+  for (const board of boards) {
+    const identity = buildBoardIdentity(board);
+    if (!identity || calendarDate(identity.boardDate)
+      !== identity.boardDate) return malformed;
+    const key = JSON.stringify(identity);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ board, identity });
+  }
+  // Stable sort by date only: same-date generations keep the
+  // order generation produced them, so a replacement never
+  // publishes ahead of the generation it replaced.
+  entries.sort((a, b) => a.identity.boardDate
+    .localeCompare(b.identity.boardDate));
+  const results = [];
+  for (const { board, identity } of entries) {
+    const row = { boardDate: identity.boardDate,
+      generationId: identity.generationId, status: identity.status,
+      recorded: false, reason: null, pointerMoved: false };
+    let signed;
+    try {
+      signed = await signBundle(board);
+      if (!signed) throw new Error('unsigned');
+    } catch {
+      row.reason = 'board_bundle_signing_failed';
+      results.push(row);
+      return { ok: false, reason: row.reason,
+        revealBlockedByRecordFailure: true, results };
+    }
+    let published;
+    try {
+      published = publishIdentity
+        ? await publishIdentity(identity)
+        : await publishBoardIdentity({ identity, url, secret,
+          fetchImpl });
+    } catch {
+      published = { ok: false, reason: 'board_record_failed' };
+    }
+    row.recorded = published?.ok === true
+      && published?.recorded === true;
+    row.reason = published?.ok === true ? null
+      : (closedReason(published?.reason)
+        || 'board_record_failed');
+    try {
+      await moveServingPointer(board, signed);
+      row.pointerMoved = true;
+    } catch {
+      row.reason = row.reason || 'board_pointer_move_failed';
+      results.push(row);
+      return { ok: false, reason: row.reason,
+        revealBlockedByRecordFailure: published?.ok !== true,
+        results };
+    }
+    results.push(row);
+    if (published?.ok !== true) {
+      return { ok: false, reason: row.reason,
+        revealBlockedByRecordFailure: true, results };
+    }
+  }
+  return { ok: true, reason: null,
+    revealBlockedByRecordFailure: false, results };
+}
+
 // Command line entry for the generation step. Reads a generation
 // board JSON file, or a prebuilt identity JSON file with
 // --identity, and posts identity only. The secret comes from
