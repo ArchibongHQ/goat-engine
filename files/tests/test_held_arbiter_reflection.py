@@ -456,6 +456,194 @@ class TestHeldAssertions(HeldFixture):
                      "withheld: true", "Issue 2 open"):
             self.assertIn(line, rendered)
 
+def _signed_final(**over):
+    row = {
+        "eventId": "sr:match:76937396", "home": "Manama Club",
+        "away": "Al-Najma Manama", "league": "Premier League",
+        "level": "Senior", "kickoff_wat": "2026-12-25 16:00:00+01:00",
+        "verdict": "SELECTION", "market": "2nd Half - Home Team Total",
+        "specifier": "total=0.5", "outcome": "Over 0.5", "odds": 1.58,
+        "confidence": 62.0, "combined_score": 55.0,
+        "thin_data": False, "arbiter_final": True,
+        "arbiter": {"mode": "live", "chosen_engine": "goat"},
+        "evidence_verdict": "NOT_SUPPORTED",
+        "gate_labels": ["audit_not_supported"],
+        "lb_ev": -0.05, "lb_chance": 0.60, "ev_value": -5.0,
+        "goal_verifier": {"action": "KEEP", "evidence_audit": {
+            "verdict": "NOT_SUPPORTED"}},
+    }
+    row.update(over)
+    return row
+
+
+class TestHeldCommit7(HeldFixture):
+    """P7.1 to P7.8, lane616 commit 7."""
+
+    def test_producer_held_mode_refuses_booking_delivery_and_canonical_write(self):
+        import arbiter_producer
+        run_dir = self.canonical
+        before = held._hash_tree(run_dir)
+        with mock.patch.object(
+                arbiter_producer, "build",
+                wraps=lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("held main must not build live"))):
+            pass
+        # Held main on an empty run folder refuses by name before
+        # any canonical write, promotion, booking, or delivery.
+        with self.assertRaises((ValueError, SystemExit)):
+            arbiter_producer.main(
+                ["--run-dir", str(run_dir), "--held"])
+        self.assertEqual(held._hash_tree(run_dir), before)
+        # A checker may not be injected into held mode: held
+        # judgement is deterministic fallback, named degraded.
+        with self.assertRaises(ValueError) as caught:
+            arbiter_producer.build(
+                str(run_dir), checker=lambda *a: None, held=True)
+        self.assertIn("held", str(caught.exception))
+
+    def test_held_envelope_codes_zero_booking_false_withheld_truthful(self):
+        import arbiter_producer
+        result = {"summary": {"model_fact_checks_ran": 0,
+                              "deterministic_fallbacks": 2,
+                              "judge_fallback_causes": {}},
+                  "judge_contract": {"checker_injected": False}}
+        envelope = arbiter_producer.held_envelope(result)
+        self.assertTrue(envelope["held"])
+        self.assertEqual(envelope["codes"], [])
+        self.assertEqual(envelope["code_count"], 0)
+        self.assertFalse(envelope["booking_allowed"])
+        self.assertTrue(envelope["withheld"])
+        held._scan_nested_codes(envelope)
+
+    def test_held_checker_absence_prints_degraded_never_approval(self):
+        import arbiter_producer
+        result = {"summary": {"model_fact_checks_ran": 0,
+                              "deterministic_fallbacks": 2,
+                              "judge_fallback_causes": {}},
+                  "judge_contract": {"checker_injected": False}}
+        line = arbiter_producer.held_judge_line(result)
+        self.assertIn("degraded", line)
+        self.assertIn("not judge approval", line)
+        self.assertNotIn("judge approved", line)
+        rendered = held._render_binding(
+            {"judge_line": line, "withheld": True, "limits": []})
+        self.assertIn("degraded", rendered)
+        self.assertIn("not judge approval", rendered)
+
+    def test_held_forbidden_import_or_call_faults(self):
+        record = held._record_import_boundary(
+            ["json", "arbiter_producer", "slip_builder"])
+        self.assertEqual(record["forbidden"], [])
+        for name in ("book_slips_api", "delivery_ledger",
+                     "send_telegram", "create_whatsapp_jobs",
+                     "booking_journal", "arbiter_booking"):
+            with self.assertRaises(held.HeldRefusal) as caught:
+                held._record_import_boundary(["json", name])
+            self.assertEqual(caught.exception.code,
+                             "forbidden_import")
+            self.assertEqual(caught.exception.field, name)
+        with self.assertRaises(held.HeldRefusal):
+            held._record_import_boundary(
+                ["json"], calls=["book_slips_api.book"])
+
+    def test_held_reviewer_limit_matrix_matches_governing_limits(self):
+        rows = held._run_behaviour_probes()
+        shapes = [row["shape"] for row in rows]
+        self.assertEqual(shapes, [
+            "copied stamp with no parity", "empty parity",
+            "ok true no-identity parity",
+            "no-identity ok false parity",
+            "stored signed provenance with no distinct verdict",
+            "forged parity beside unsigned verdict",
+            "legacy identity without provenance",
+            "explicit false provenance",
+            "no parity beside signed real verdict",
+            "thin exact", "thin cross-market",
+            "NOT_SUPPORTED exact", "NOT_SUPPORTED cross-market",
+            "NOT_SUPPORTED unsigned",
+            "already-booked Overnight exception",
+            "mirrored oracle thin drop beside slip admission "
+            "thin exact label"])
+        for row in rows:
+            for field in ("surface", "expected", "label", "limit"):
+                self.assertTrue(row[field], (row["shape"], field))
+            self.assertIn(row["expected"],
+                          ("admit labelled", "fence", "drop",
+                           "exception only"))
+
+    def test_held_thin_exact_label_beside_oracle_thin_drop(self):
+        import oracle_views
+        import slip_builder
+        cfg = slip_builder.load_config()
+        row = _signed_final(
+            thin_data=True, evidence_verdict="SUPPORTED",
+            gate_labels=["thin_data"],
+            goal_verifier={"action": "KEEP", "evidence_audit": {
+                "verdict": "SUPPORTED"}})
+        ok, reasons = slip_builder.slip_admission(
+            dict(row), cfg, "steady_5", verdict=row)
+        self.assertTrue(ok, reasons)
+        self.assertIn("thin_data",
+                      slip_builder.slip_ranking_labels(
+                          dict(row), cfg, "steady_5", verdict=row)
+                      + list(row["gate_labels"]))
+        # Mirrored oracle view drops the thin leg either way.
+        self.assertIsNone(oracle_views._selection_leg(dict(row)))
+
+    def test_held_not_supported_exact_label_and_penalty_not_fence(self):
+        import release_gates
+        import slip_builder
+        cfg = slip_builder.load_config()
+        row = _signed_final()
+        ok, reasons = slip_builder.slip_admission(
+            dict(row), cfg, "steady_5", verdict=row)
+        self.assertTrue(ok, reasons)
+        self.assertNotIn("audit_not_supported", reasons)
+        self.assertIn("audit_not_supported",
+                      slip_builder.slip_ranking_labels(
+                          dict(row), cfg, "steady_5", verdict=row))
+        self.assertGreaterEqual(
+            slip_builder.penalty_pts(dict(row)), 25.0)
+        disp = release_gates.audit_disposition(dict(row))
+        self.assertEqual(disp["status"], "ok")
+        self.assertIn("audit_not_supported", disp["reasons"])
+        unsigned = _signed_final(arbiter_final=False, arbiter=None)
+        ok, reasons = slip_builder.slip_admission(
+            unsigned, cfg, "steady_5", verdict=unsigned)
+        self.assertFalse(ok)
+        self.assertIn("audit_not_supported", reasons)
+
+    def test_held_binding_prints_exact_coverage_and_limits_in_full(self):
+        binding = {
+            "held": True, "codes": [], "code_count": 0,
+            "booking_allowed": False, "withheld": True,
+            "judge_line": "judge: degraded deterministic "
+                          "fallback, not judge approval",
+            "arithmetic": {
+                "counts": {"signed": 27, "exact_covered": 16},
+                "fixture_coverage": "26 of 27",
+                "exact_coverage": "16 of 27",
+                "exact_uncovered": ["e1"]},
+            "exact_uncovered_reasons": {"e1": "no lawful home"},
+            "verifier_failures": [], "verifier_warnings": [],
+            "faults": [],
+            "limits": ["copied stamp limit named",
+                       "Issue 2 open until held proof"],
+            "behaviour_probes": 16,
+            "import_boundary": {"forbidden": []},
+        }
+        rendered = held._render_binding(binding)
+        for line in ("held: true", "exact coverage: 16 of 27",
+                     "fixture coverage: 26 of 27",
+                     "e1: no lawful home", "degraded",
+                     "not judge approval", "behaviour probes: 16",
+                     "import boundary forbidden: none",
+                     "limit: copied stamp limit named",
+                     "limit: Issue 2 open until held proof",
+                     "codes: zero", "booking allowed: false",
+                     "withheld: true"):
+            self.assertIn(line, rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
