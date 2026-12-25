@@ -362,16 +362,24 @@ def canonical_json(value):
             raise ValueError("non finite number has no canonical form")
         return _number_text(value).encode()
     if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False).encode("utf-8")
+        try:
+            return json.dumps(
+                value, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("lone surrogate has no canonical form")
     if isinstance(value, (list, tuple)):
         return b"[" + b",".join(canonical_json(v) for v in value) + b"]"
     if isinstance(value, dict):
         parts = []
         for key in sorted(value):
+            try:
+                encoded_key = json.dumps(
+                    key, ensure_ascii=False).encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(
+                    "lone surrogate has no canonical form")
             parts.append(
-                json.dumps(key, ensure_ascii=False).encode("utf-8")
-                + b":" + canonical_json(value[key])
-            )
+                encoded_key + b":" + canonical_json(value[key]))
         return b"{" + b",".join(parts) + b"}"
     raise TypeError("value has no canonical JSON form: %r" % type(value))
 
@@ -443,21 +451,34 @@ def _strict_parse(raw):
             text, object_pairs_hook=pairs, parse_constant=constant)
     except _ParseRefusal:
         raise
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         raise _ParseRefusal("invalid_json")
 
-    def finite(node):
+    # Iterative walk: finite numbers, no lone surrogates in any
+    # string or key, nesting depth capped. Lawful binder depth is
+    # under ten; the cap of 100 is a named settlement, no design
+    # packet fixes a depth number, and the margin is wide. A
+    # parseable malformed binder refuses by name here instead of
+    # crashing the caller on canonical encoding or recursion.
+    stack = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > 100:
+            raise _ParseRefusal("invalid_json")
         if isinstance(node, float):
             if node != node or node in (float("inf"), float("-inf")):
                 raise _ParseRefusal("non_finite_number")
+        elif isinstance(node, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in node):
+                raise _ParseRefusal("invalid_json")
         elif isinstance(node, dict):
-            for item in node.values():
-                finite(item)
+            for key, item in node.items():
+                if any(0xD800 <= ord(ch) <= 0xDFFF for ch in key):
+                    raise _ParseRefusal("invalid_json")
+                stack.append((item, depth + 1))
         elif isinstance(node, list):
             for item in node:
-                finite(item)
-
-    finite(value)
+                stack.append((item, depth + 1))
     return value
 
 
@@ -562,7 +583,7 @@ def _extract(data, field_path, extractor_id, extractors, row_id,
             return _MISSING
     try:
         doc = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         failures.add("extractor_unsupported", row_id,
                      path + "/extractor_id")
         return _MISSING
@@ -613,10 +634,13 @@ def _value_pair(item, value_field, hash_field, row_id, path, failures):
 
 
 def _matches(extracted, kind, value):
-    if kind == "raw":
-        return canonical_json(extracted) == canonical_json(value)
-    if kind == "hash":
-        return _canonical_sha(extracted) == value
+    try:
+        if kind == "raw":
+            return canonical_json(extracted) == canonical_json(value)
+        if kind == "hash":
+            return _canonical_sha(extracted) == value
+    except (TypeError, ValueError, RecursionError):
+        return False
     return False
 
 

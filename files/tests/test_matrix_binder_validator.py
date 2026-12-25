@@ -1070,5 +1070,39 @@ class Lane734ScopeExpiryTests(unittest.TestCase):
         self.assertFalse(verdict["decision_ready"])
 
 
+class Lane734ParseHardeningTests(unittest.TestCase):
+    def roots(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return {"run_folder": tmp.name, "repository": tmp.name}
+
+    def test_lone_surrogate_refuses_by_name(self):
+        raw = b'{"schema_version": "x", "label": "\\ud800"}'
+        verdict = validator.validate_binder(raw, self.roots())
+        self.assertEqual(codes(verdict), ["invalid_json"])
+        self.assertEqual(verdict["row_verdicts"], [])
+        self.assertEqual(sum(verdict["status_counts"].values()), 0)
+        self.assertFalse(verdict["decision_ready"])
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_deep_nesting_refuses_by_name(self):
+        raw = b"[" * 5000 + b"]" * 5000
+        verdict = validator.validate_binder(raw, self.roots())
+        self.assertEqual(codes(verdict), ["invalid_json"])
+        self.assertEqual(verdict["row_verdicts"], [])
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_depth_beyond_cap_in_object_refuses(self):
+        raw = b'{"a":' * 150 + b"1" + b"}" * 150
+        verdict = validator.validate_binder(raw, self.roots())
+        self.assertEqual(codes(verdict), ["invalid_json"])
+
+    def test_canonical_encoding_never_raises_unicode_error(self):
+        with self.assertRaises(ValueError):
+            validator.canonical_json("\ud800")
+        with self.assertRaises(ValueError):
+            validator.canonical_json({"\ud800": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
