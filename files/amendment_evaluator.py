@@ -1739,12 +1739,16 @@ def _check_controls_actual(add, evidence, executed):
     for control_id, result in sorted(results.items()):
         kind = reliance.classify_control_id(control_id)
         if kind is None:
+            # Lane729: the raw identifier is withheld, placeholder
+            # and bounded length only, so a secret used as a
+            # control identifier never echoes in the finding.
             add("control_id_unclassified", "SS11", "controls",
                 "control_results",
-                "control identifier %s matches neither exact "
-                "C-LAW-<digits> nor C-BAN-<digits>; it is named "
-                "unclassified and never guessed lawful or banned "
-                "from a loose prefix" % control_id,
+                "control identifier <unclassified-control-id> of "
+                "length %d matches neither exact C-LAW-<digits> "
+                "nor C-BAN-<digits>; it is named unclassified and "
+                "never guessed lawful or banned from a loose prefix"
+                % len(control_id),
                 "void" if executed else "stopped")
             continue
         if kind == "lawful":

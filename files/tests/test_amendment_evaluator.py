@@ -685,7 +685,9 @@ class StopShapeTests(unittest.TestCase):
     def test_control_id_unclassified_never_guessed(self):
         # Lane712 exact prefixes: a loose prefix is not lawful, and
         # an unknown shape is named, never silently ignored.
-        for control_id in ("C-LAWFUL-1", "C-XYZ-1"):
+        secret = "".join(map(chr, [115, 107, 45, 120, 121, 122, 57,
+                                   45, 120, 121, 122, 57, 57, 57]))
+        for control_id in ("C-LAWFUL-1", "C-XYZ-1", secret):
             bundle = build_bundle()
             bundle["evidence"]["control_results"][control_id] = {
                 "register": "banned", "native": "banned"}
@@ -694,6 +696,13 @@ class StopShapeTests(unittest.TestCase):
                           control_id)
             self.assertNotIn("lawful_control_banned", codes(result),
                              control_id)
+            # Lane729: the unclassified finding withholds the raw
+            # identifier; a secret used as one never echoes.
+            self.assertNotIn(control_id, json.dumps(result))
+            finding = [item for item in result["findings"]
+                       if item["code"] == "control_id_unclassified"]
+            self.assertIn("C-LAW-<digits>", finding[0]["detail"])
+            self.assertIn("C-BAN-<digits>", finding[0]["detail"])
 
     def test_ss12_signed_record_edited_in_place(self):
         bundle = build_bundle()
