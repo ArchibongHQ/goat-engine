@@ -112,6 +112,10 @@ HELPER_CAP = re.compile(
     r"\w*\s*\("
     r"|\bkeep_(?:one|two|three|four|five|six|seven|eight|nine|ten"
     r"|dozen|\d+)\s*\("
+    r"|\b(?:first|take|choose|best|pick|select|keep|top|head)"
+    r"(?:_(?:top|best))?_(?:one|two|three|four|five|six|seven"
+    r"|eight|nine|ten|dozen|\d+)\w*\s*\("
+    r"|\b(?:top|first|best|pick|take|choose|select|keep)\d+\w*\s*\("
     r"|\b(?:keep_best|keep_top|select_best|best_of|top_n|head"
     r"|first_n|take_first|trim|truncate|limit_to|cap_at|keep|take"
     r"|first|limit|cap)\w*\s*\(.*\,\s*\d+\s*\)",
@@ -123,7 +127,12 @@ FILTER_ASSIGN = re.compile(
     r"^\s*\w+\s*=\s*(?:(?:list|tuple|set)\s*\()?\s*"
     r"(?:\[.+\bfor\b.+\bif\b"
     r"|[^=]*\bfor\b.+\bif\b.+\))"
-    r"|^\s*\w+\s*=\s*(?:list\s*\(\s*)?filter\s*\(")
+    r"|^\s*\w+\s*=\s*(?:list\s*\(\s*)?filter\s*\("
+    r"|^\s*[\w.]+\[\s*:\s*\]\s*=\s*"
+    r"(?:(?:list|tuple|set)\s*\()?\s*"
+    r"(?:\[.+\bfor\b.+\bif\b|[^=]*\bfor\b.+\bif\b.+\))"
+    r"|^\s*[\w.]+\[\s*:\s*\]\s*=\s*"
+    r"(?:list\s*\(\s*)?filter\s*\(")
 DELETE_STMT = re.compile(
     r"^\s*del\s+\w+(?:\s*\[[^\]]+\]|\s*\.\w+)?\s*(?:#.*)?$")
 _FLAG_NAMES = (r"(?:bookable|eligible|allowed|admitted|qualified"
@@ -132,7 +141,14 @@ _FLAG_NAMES = (r"(?:bookable|eligible|allowed|admitted|qualified"
 FLAG_ASSIGN = re.compile(
     r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*(?:True|False)\b"
     r"|^\s*\w+\[\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*\]\s*=\s*(?:True|False)\b")
+    + r"['\"]\s*\]\s*=\s*(?:True|False)\b"
+    r"|^\s*setattr\s*\(\s*[\w.]+\s*,\s*['\"]" + _FLAG_NAMES
+    + r"['\"]\s*,\s*(?:True|False)\b"
+    r"|^\s*[\w.]+\.update\s*\(\s*"
+    r"(?:\w+\s*=\s*[^,()]+,\s*)*" + _FLAG_NAMES
+    + r"\s*=\s*(?:True|False)\b"
+    r"|^\s*[\w.]+\.update\s*\(\s*\{\s*['\"]" + _FLAG_NAMES
+    + r"['\"]\s*:\s*(?:True|False)\b")
 SET_DIFF_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*\1\s*-\s*[\{\[]")
 CONFIG_LIMIT = re.compile(
     r"(?:['\"](?:per[-_]?\w+|max[-_]?\w*|min[-_]?\w*|cap|limit|quota"
@@ -159,14 +175,14 @@ PETER_EFFECTS = {
     "cap", "ceiling", "floor", "fence", "gate", "filter",
     "exclusion", "exclude", "demotion", "demote", "watchlist",
     "threshold", "quota", "ban", "reject", "cutoff", "limit",
-    "finality", "final", "selection", "select", "booking", "book",
+    "finality", "final", "booking", "book",
     "delivery", "deliver", "halt", "buffer", "rank", "ranking",
     "log", "logging", "print", "printing", "label", "labelling",
     "labeling", "stop", "withhold", "provisional", "eligibility",
     "admission", "send", "generate",
 }
 # Generic words such as market, odds, rule, directive, decision,
-# category, population and selection are deliberately absent: a
+# category, population, selection and select are absent: a
 # shared generic word between effect and scope is not relevance.
 GENERIC_REVIEWERS = {
     "anyone", "everyone", "somebody", "anybody", "all", "team",
@@ -238,7 +254,11 @@ def _reviewer_named(reviewer):
     lane317 or a dotted handle names somebody the coordinator can
     verify. anyone, team, agent or peter names nobody checkable,
     and a Peter acceptance belongs in the registry with exact
-    words, never in an annotation claim.
+    words, never in an annotation claim. Named limit: the shape
+    is not identity proof. anyone.smith, peter.archibong and
+    lane999 pass the shape and land as a warn, never a pass.
+    Warns fail by default and the coordinator verifies the named
+    reviewer actually accepted before clearing one.
     """
     if not reviewer:
         return False
@@ -253,9 +273,10 @@ def _reviewer_named(reviewer):
 def _body_shape(line):
     """Enforcing body shapes with no block action word.
 
-    Filter by assignment, a removal helper assignment, deletion
-    and an eligibility flag assignment are ordinary ways to write
-    the same fence inside a rule condition.
+    Filter by assignment, slice assign filter comprehension, a
+    removal helper assignment, deletion and an eligibility flag
+    write by assignment, setattr or dict update are ordinary ways
+    to write the same fence inside a rule condition.
     """
     return bool(FILTER_ASSIGN.search(line)
                 or REMOVAL_ASSIGN.search(line)
@@ -1130,9 +1151,9 @@ def main(argv=None):
                         help="census reporting only; the merge caller "
                              "must never pass this")
     parser.add_argument("--allow-empty-diff", action="store_true",
-                        help="accept an empty diff as no change "
-                             "judged; the merge caller must refuse "
-                             "an empty diff for a branch with commits")
+                        help="census reporting only; refused in "
+                             "pinned gate mode, where an empty diff "
+                             "is no change judged and exits 2")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -1171,6 +1192,14 @@ def main(argv=None):
                     "registry row cannot stand in unpinned. Use "
                     "--census for an unpinned census only run, "
                     "which is not a gate verdict")
+        if (args.allow_warn or args.allow_empty_diff) and not (
+                args.census and not args.registry_sha256):
+            raise _UsageError(
+                "--allow-warn and --allow-empty-diff are census "
+                "reporting only; in pinned gate mode warns fail "
+                "and an empty diff refuses, so the merge caller "
+                "line must carry neither flag. Use --census for "
+                "a census only run, which is not a gate verdict")
         errors = []
         if args.decision_log:
             errors = validate_decision_log(

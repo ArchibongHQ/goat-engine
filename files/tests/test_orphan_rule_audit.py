@@ -418,13 +418,24 @@ class CliRepair(unittest.TestCase):
                      "--registry-sha256", digest, "--diff", diff])
             self.assertEqual(code, 2)
             self.assertIn("no change judged", out.getvalue())
+            # Lane 339: allow-empty-diff is census reporting only,
+            # so the pinned gate line refuses it by name. Census
+            # mode keeps it, printed census only.
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = audit.main(
                     ["--registry", registry,
                      "--registry-sha256", digest, "--diff", diff,
                      "--allow-empty-diff"])
+            self.assertEqual(code, 2)
+            self.assertIn("census", out.getvalue().lower())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry, "--census",
+                     "--diff", diff, "--allow-empty-diff"])
             self.assertEqual(code, 0)
+            self.assertIn("CENSUS ONLY", out.getvalue())
             self.assertIn("no change judged", out.getvalue())
 
     def test_missing_and_malformed_files_exit_two_named(self):
@@ -794,6 +805,121 @@ class Lane317Probes(unittest.TestCase):
                     ["--registry", registry,
                      "--registry-sha256", digest, "--diff", diff])
             self.assertEqual(code, 0)
+
+class Lane339Probes(unittest.TestCase):
+    """Fresh bypass probes from lane 339 re-review must block."""
+
+    def test_flag_writes_and_slice_filter_body_block(self):
+        bodies = [
+            "    setattr(leg, 'bookable', False)\n",
+            "    setattr(leg, 'eligible', False)\n",
+            "    leg.update(bookable=False)\n",
+            "    leg.update({'eligible': False})\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        league = ("if league_count > 2:\n"
+                  "    legs[:] = [l for l in legs if l.ok]\n")
+        self.assertTrue(full_blocks(league), league)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    setattr(leg, 'seen', True)\n"
+                  "    leg.update(label='long odds')\n"
+                  "    legs[:] = sorted(legs, key=rank)\n"
+                  "    labels[:] = [l.label for l in legs]\n")
+        self.assertEqual(full_blocks(lawful), [])
+        standalone = "legs[:] = [l for l in legs if l.ok]\n"
+        self.assertEqual(full_blocks(standalone), [])
+
+    def test_count_in_name_helpers_block(self):
+        shapes = [
+            "legs = first_two(legs)\n",
+            "legs = take_two(legs)\n",
+            "legs = choose_two(legs)\n",
+            "legs = best_two(legs)\n",
+            "legs = pick_top_two(legs)\n",
+            "legs = top2(legs)\n",
+        ]
+        for shape in shapes:
+            self.assertTrue(full_blocks(shape), shape)
+        lawful = ("legs = trim(legs)\n"
+                  "best = keep_best(legs)\n"
+                  "top = head(legs)\n"
+                  "name = first_name(leg)\n"
+                  "snap = take_snapshot(legs)\n"
+                  "effort = best_effort(legs)\n"
+                  "picked = pick_top(legs)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_generic_selection_effect_blocks(self):
+        registry = audit.load_registry({"entries": [
+            {"id": "D31", "kind": "peter_directive",
+             "date_wat": "2026-12-25", "scope": "selection population",
+             "exact_words": "selection considered in turn"}]})
+        for effect in ("selection", "select"):
+            found = audit.scan_text(
+                "files/x.py",
+                "# rule-map: D31 effect=%s\n"
+                "MAX_LEGS_PER_LEAGUE = 2\n" % effect, registry)
+            self.assertEqual([f["verdict"] for f in found], ["block"],
+                             effect)
+
+    def test_allow_flags_refuse_in_gate_mode(self):
+        import contextlib
+        import hashlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = os.path.join(tmp, "registry.json")
+            with open(registry, "w") as handle:
+                json.dump({"entries": [
+                    {"id": "LC1", "kind": "lane_choice",
+                     "date_wat": "2026-12-25", "scope": "ranking only",
+                     "owner": "lane 212",
+                     "review_date": "2026-12-26"}]}, handle)
+            digest = hashlib.sha256(
+                open(registry, "rb").read()).hexdigest()
+            warn_diff = os.path.join(tmp, "warn.diff")
+            with open(warn_diff, "w") as handle:
+                handle.write(
+                    "+++ b/files/x.py\n@@ -0,0 +2 @@\n"
+                    "+# rule-map: LC1 effect=rank\n"
+                    "+penalty = league_floor_penalty(leg)\n")
+            empty_diff = os.path.join(tmp, "empty.diff")
+            open(empty_diff, "w").write("")
+            pinned = ["--registry", registry,
+                      "--registry-sha256", digest]
+            for extra, diff in ((["--allow-warn"], warn_diff),
+                                (["--allow-empty-diff"], empty_diff)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = audit.main(pinned + ["--diff", diff] + extra)
+                self.assertEqual(code, 2, extra)
+                self.assertIn("census", out.getvalue().lower())
+            # Census mode keeps both flags, printed census only.
+            for extra, diff in ((["--allow-warn"], warn_diff),
+                                (["--allow-empty-diff"], empty_diff)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = audit.main(
+                        ["--registry", registry, "--census",
+                         "--diff", diff] + extra)
+                self.assertEqual(code, 0, extra)
+                self.assertIn("CENSUS ONLY", out.getvalue())
+
+    def test_reviewer_shape_limit_warns_never_passes(self):
+        # Named limit: a dotted handle or lane number shape is not
+        # identity proof. It warns, warns fail by default, and the
+        # coordinator verifies acceptance before clearing.
+        for reviewer in ("anyone.smith", "peter.archibong",
+                         "lane999"):
+            found = audit.scan_text(
+                "files/x.py",
+                "# rule-map: D05 effect=cap reviewer=%s\n"
+                "MAX_LEGS_PER_LEAGUE = 2\n" % reviewer, FULL_REGISTRY)
+            self.assertEqual([f["verdict"] for f in found], ["warn"],
+                             reviewer)
+
 
 if __name__ == "__main__":
     unittest.main()
