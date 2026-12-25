@@ -1454,8 +1454,49 @@ def _source_envelope(run_dir, early=False):
         return json.load(fh), True
 
 
+def held_judge_line(result):
+    """Plain held judge line. Checker absence is degraded.
+
+    Held mode injects no judge checker, so deterministic
+    fallback decides. That is degraded behaviour named in
+    full, never judge approval, whatever the fallback chose.
+    """
+    summary = (result or {}).get("summary") or {}
+    ran = summary.get("model_fact_checks_ran") or 0
+    fallbacks = summary.get("deterministic_fallbacks") or 0
+    if ran:
+        return ("judge: model fact checks ran %s in held "
+                "input, deterministic fallbacks %s, held "
+                "envelope still books and delivers nothing"
+                % (ran, fallbacks))
+    return ("judge: degraded deterministic fallback, "
+            "checker absent in held mode, deterministic "
+            "fallbacks %s, not judge approval" % fallbacks)
+
+
+def held_envelope(result):
+    """Held envelope stamps over one producer result.
+
+    Codes empty, code count zero, booking false, withheld
+    truthful: a held board is withheld from shipping even
+    when verification passes, because no Peter lift has
+    authorised booking or delivery from held proof.
+    """
+    envelope = dict(result or {})
+    envelope.update({
+        "held": True, "codes": [], "code_count": 0,
+        "booking_allowed": False, "withheld": True,
+        "judge_line": held_judge_line(result),
+    })
+    contract = dict(envelope.get("judge_contract") or {})
+    contract["held_checker_absent"] = True
+    contract["judge_line"] = envelope["judge_line"]
+    envelope["judge_contract"] = contract
+    return envelope
+
+
 def build(run_dir, now=None, future_only=True, checker=None,
-          early=False, board_type=None):
+          early=False, board_type=None, held=False):
     """Build the live Arbiter record for one run folder.
 
     GOAT and Oracle cards come from the card producers in
@@ -1465,6 +1506,11 @@ def build(run_dir, now=None, future_only=True, checker=None,
     injected, the deterministic fallback decides and the record,
     the summary and the board stamp name that plainly.
     """
+    if held and checker is not None:
+        raise ValueError(
+            "held mode refuses an injected judge checker: "
+            "held judgement is deterministic fallback named "
+            "degraded, never judge approval")
     now = now or datetime.now(WAT)
     names = run_names(early)
     verdicts, _kept_source = _source_envelope(run_dir, early)
@@ -1579,7 +1625,7 @@ def build(run_dir, now=None, future_only=True, checker=None,
     result["repository_slips"] = repository_slips(
         result, applied, now, run_dir=run_dir,
         document=slips_document, early=early,
-        board_type=board_type)
+        board_type=board_type, held=held)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
     # Reconciliation counted after finals are applied, lane
@@ -1645,6 +1691,11 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if not verdict["ok"]:
         result["booking_allowed"] = False
         result["withheld"] = True
+    if held:
+        # Held stamps last, over every earlier field: no
+        # verification pass inside held mode may turn booking
+        # on, mint a code, or call the board shippable.
+        result.update(held_envelope(result))
     return result, rows, selected
 
 
@@ -2961,7 +3012,8 @@ def _repository_leg_projection(leg, finals_by_id=None):
 
 
 def repository_slips(result, applied, now, run_dir=None,
-                     document=None, early=False, board_type=None):
+                     document=None, early=False, board_type=None,
+                     held=False):
     """Fill slips through the repository slip builder only.
 
     The pool is the Arbiter final picks and nothing else. Each final
@@ -3008,11 +3060,17 @@ def repository_slips(result, applied, now, run_dir=None,
             tomorrow_close.stamp_slips(doc["slips"])
             document.update(doc)
     except Exception as exc:
-        return {"source": "repository_slip_builder",
-                "pool": "arbiter_final_picks_only",
-                "status": "failed_closed",
-                "failure": "%s: %s" % (type(exc).__name__, exc),
-                "categories": {}}
+        failed = {"source": "repository_slip_builder",
+                  "pool": "arbiter_final_picks_only",
+                  "status": "failed_closed",
+                  "failure": "%s: %s" % (type(exc).__name__, exc),
+                  "categories": {}}
+        if held:
+            failed.update({"held": True, "codes": [],
+                           "code_count": 0,
+                           "booking_allowed": False,
+                           "withheld": True})
+        return failed
     finals_by_id = {str(row.get("eventId") or ""): row
                     for row in finals}
     categories = {}
@@ -3025,11 +3083,20 @@ def repository_slips(result, applied, now, run_dir=None,
             "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
-    return {"source": "repository_slip_builder",
-            "pool": "arbiter_final_picks_only",
-            "status": "built",
-            "final_picks_in_pool": len(finals),
-            "categories": categories}
+    built_record = {"source": "repository_slip_builder",
+                    "pool": "arbiter_final_picks_only",
+                    "status": "built",
+                    "final_picks_in_pool": len(finals),
+                    "categories": categories}
+    if held:
+        # Builder entry needs no held flag: build_slips
+        # writes nothing and mints nothing, so held stamps
+        # ride the producer envelope around it.
+        built_record.update({"held": True, "codes": [],
+                             "code_count": 0,
+                             "booking_allowed": False,
+                             "withheld": True})
+    return built_record
 
 
 def main(argv=None):
@@ -3041,6 +3108,11 @@ def main(argv=None):
                                   "early"), default=None,
         help="declare the board type before slips are built; "
              "remaining-fixtures is never inferred after empties")
+    parser.add_argument(
+        "--held", action="store_true",
+        help="held proof only: build in memory with no judge "
+             "checker, print the held envelope, and write no "
+             "canonical file, journal, receipt, or code")
     parser.add_argument(
         "--early", action="store_true",
         help="promote the early pass files (early_verdicts.json "
@@ -3065,6 +3137,33 @@ def main(argv=None):
             now = now.replace(tzinfo=WAT)
         now = now.astimezone(WAT)
     names = run_names(args.early)
+    if args.held:
+        # Held mode returns before source promotion and every
+        # canonical write below. Booking, delivery, journal,
+        # receipt, scheduler, and network surfaces are never
+        # reached from this path.
+        try:
+            result, _rows, _selected = build(
+                args.run_dir, now=now,
+                future_only=not args.all_fixtures,
+                checker=None, early=args.early,
+                board_type=args.board_type, held=True)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                "held input missing, refusing before any "
+                "canonical write: %s" % exc.filename) from exc
+        print(json.dumps({
+            "held": True, "codes": [], "code_count": 0,
+            "booking_allowed": False, "withheld": True,
+            "judge_line": result.get("judge_line"),
+            "summary": result.get("summary"),
+            "reconciliation": result.get("reconciliation"),
+            "board_verification": {
+                key: (result.get("board_verification") or {}).get(key)
+                for key in ("ok", "withheld", "booking_allowed",
+                            "counts")},
+        }, sort_keys=True, default=str))
+        return 0
     source_envelope, kept_source = _source_envelope(
         args.run_dir, args.early)
     result, rows, selected = build(

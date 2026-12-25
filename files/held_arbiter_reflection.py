@@ -1,4 +1,4 @@
-"""Held Arbiter reflection wrapper, commits 1 and 2.
+"""Held Arbiter reflection wrapper, commits 1, 2, and 7.
 
 Coordinator proof tool outside the gate manifest. No shipping caller may
 import this module; a shipping import flips classification and stops the
@@ -12,8 +12,12 @@ after the binding write; arithmetic set partitions by event identity;
 named identity and label assertions; slips document cross-check against
 repository categories with combined odds recomputed; nested code scan;
 and a two-stage binding writer whose digest recomputes outside itself,
-with a plain binding print. Nothing here books, delivers, mints, or
-writes outside held output.
+with a plain binding print. Commit 7 adds the reviewer limit behaviour
+matrix, the import boundary recorder over denied booking, delivery,
+journal, receipt, minting, Telegram, and WhatsApp surfaces, and the
+degraded judge line in the binding print. Checker absence in held mode
+is degraded deterministic fallback, never judge approval. Nothing here
+books, delivers, mints, or writes outside held output.
 """
 
 import argparse
@@ -484,6 +488,144 @@ def _scan_nested_codes(payload, path=""):
                 raise HeldRefusal("nested_code", path or "value")
     return True
 
+FORBIDDEN_IMPORT_ROOTS = frozenset({
+    "arbiter_booking", "book_early_slips", "book_feeling_lucky",
+    "book_main_slips", "book_signals", "book_slips_api",
+    "booking_journal", "booking_links",
+    "build_telegram_codes_message", "create_whatsapp_jobs",
+    "delivery_guard", "delivery_ledger", "delivery_receipts",
+    "post_delivery_audit", "rebook_commit", "send_document_telegram",
+    "send_late_added_telegram", "send_telegram", "telegram_agent",
+})
+
+# Reviewer limit matrix, lane616 commit 7. Each row names the
+# shape, the surface judged, the expected admit or fence, the
+# label printed, and the governing limit relied on. Rows are
+# declarations checked for completeness here; the thin exact
+# and NOT_SUPPORTED exact rows also run as live behaviour
+# probes in the test file against slip admission, oracle
+# views, and the release gate.
+REVIEWER_LIMIT_MATRIX = (
+    ("copied stamp with no parity", "slip admission",
+     "admit labelled", "audit_not_supported where audited",
+     "copied stamp with no parity record and no verdict "
+     "identity reads as final row where no distinct verdict "
+     "is supplied"),
+    ("empty parity", "slip admission", "admit labelled",
+     "audit_not_supported where audited",
+     "empty parity beside no distinct verdict keeps the "
+     "copied stamp limit"),
+    ("ok true no-identity parity", "release gate",
+     "admit labelled", "parity ok printed",
+     "ok true parity with no identity is trusted only where "
+     "no distinct verdict is supplied"),
+    ("no-identity ok false parity", "release gate", "fence",
+     "parity fault named",
+     "no-identity parity ok false passes audit disposition "
+     "alone beside a signed verdict and is fenced by parity"),
+    ("stored signed provenance with no distinct verdict",
+     "slip admission", "admit labelled",
+     "signed provenance printed",
+     "stored signed provenance with parity ok true is "
+     "trusted where no distinct verdict is supplied, and a "
+     "fully forged record is indistinguishable there"),
+    ("forged parity beside unsigned verdict", "release gate",
+     "fence", "audit_not_supported",
+     "an unsigned distinct verdict removes copied stamp "
+     "and forged parity exemption"),
+    ("legacy identity without provenance", "slip admission",
+     "fence", "audit_not_supported",
+     "legacy identity without signed provenance keeps the "
+     "unsigned fence"),
+    ("explicit false provenance", "release gate", "fence",
+     "audit_not_supported",
+     "explicit false stamp wins over a copied source label"),
+    ("no parity beside signed real verdict", "shipped legs",
+     "admit labelled", "exact final label printed",
+     "no parity beside a signed real verdict gets the "
+     "cross-market audit exemption at admission and audit, "
+     "with parity enforced later at shipped-leg and slip "
+     "gate"),
+    ("thin exact", "slip admission", "admit labelled",
+     "thin_data",
+     "thin exact signed final admits with label and penalty, "
+     "downstream never erases the signed final"),
+    ("thin cross-market", "slip admission", "fence",
+     "thin_data",
+     "thin synthetic leg fences either way, cross-market "
+     "audit label does not cure thin data"),
+    ("NOT_SUPPORTED exact", "slip admission",
+     "admit labelled", "audit_not_supported",
+     "NOT_SUPPORTED exact signed final admits with label "
+     "and penalty, never a fence"),
+    ("NOT_SUPPORTED cross-market", "slip admission",
+     "admit labelled", "audit_not_supported",
+     "cross-market synthetic leg keeps the audit label "
+     "printed and penalty-ranked and does not fence on it"),
+    ("NOT_SUPPORTED unsigned", "release gate", "fence",
+     "audit_not_supported",
+     "unsigned NOT_SUPPORTED hard-blocks everywhere"),
+    ("already-booked Overnight exception", "slip gate",
+     "exception only", "already booked named",
+     "already-booked Overnight is the one named exception "
+     "and widens to no other category"),
+    ("mirrored oracle thin drop beside slip admission "
+     "thin exact label", "oracle views", "drop",
+     "thin_data label at slip admission",
+     "mirrored oracle view drops the thin exact signed "
+     "leg while slip admission admits it with its label"),
+)
+
+
+def _record_import_boundary(imported, calls=()):
+    """Import boundary recorder. Forbidden import or call faults.
+
+    Denied surfaces are booker, delivery, journal, receipt,
+    code minting, Telegram, and WhatsApp modules. The record
+    names what was checked and proves the forbidden set is
+    empty, or faults naming the first forbidden root.
+    """
+    roots = sorted({str(name).split(".")[0] for name in imported})
+    for root in roots:
+        if root in FORBIDDEN_IMPORT_ROOTS:
+            raise HeldRefusal("forbidden_import", root)
+    for call in calls:
+        root = str(call).split(".")[0]
+        if root in FORBIDDEN_IMPORT_ROOTS:
+            raise HeldRefusal("forbidden_call", str(call))
+    return {"checked_roots": roots, "forbidden": [],
+            "calls_checked": sorted(str(c) for c in calls)}
+
+
+def _run_behaviour_probes(matrix=REVIEWER_LIMIT_MATRIX):
+    """Behaviour probe runner over the reviewer limit matrix.
+
+    Every row must name shape, surface, expected admit or
+    fence, label printed, and governing limit. An incomplete
+    or duplicated row faults by shape name, so silence about
+    a limit can never read as a ruling.
+    """
+    rows = []
+    seen = set()
+    for entry in matrix:
+        if len(entry) != 5 or not all(
+                isinstance(part, str) and part.strip()
+                for part in entry):
+            raise HeldRefusal(
+                "behaviour_probe_incomplete",
+                str(entry[0]) if entry else "empty row")
+        shape, surface, expected, label, limit = entry
+        if shape in seen:
+            raise HeldRefusal("behaviour_probe_duplicate", shape)
+        seen.add(shape)
+        if expected not in ("admit labelled", "fence", "drop",
+                            "exception only"):
+            raise HeldRefusal("behaviour_probe_expected", shape)
+        rows.append({"shape": shape, "surface": surface,
+                     "expected": expected, "label": label,
+                     "limit": limit})
+    return rows
+
 
 def _binding_digest(binding):
     """Canonical digest of the binding outside its own digest field."""
@@ -588,6 +730,19 @@ def _render_binding(binding):
     lines.append(
         f"verifier warnings: {binding.get('verifier_warnings', 'not recorded')}")
     lines.append(f"faults: {binding.get('faults', 'not recorded')}")
+    if binding.get("held") is True:
+        lines.append("held: true")
+    if binding.get("judge_line"):
+        lines.append(str(binding["judge_line"]))
+    if binding.get("behaviour_probes") is not None:
+        lines.append(
+            f"behaviour probes: {binding['behaviour_probes']}")
+    boundary = binding.get("import_boundary") or {}
+    if boundary:
+        forbidden = boundary.get("forbidden") or []
+        lines.append(
+            "import boundary forbidden: "
+            + (", ".join(forbidden) if forbidden else "none"))
     lines.append("codes: zero")
     lines.append("booking allowed: false")
     lines.append(f"withheld: {str(binding.get('withheld', True)).lower()}")
@@ -637,6 +792,11 @@ def main(argv=None):
         binding = _bind_checkout_and_modules(
             paths["repo"], args.expected_head, args.expected_tree,
             expected_modules)
+        import_boundary = _record_import_boundary(
+            [name for name in sys.modules
+             if name.split(".")[0] in FORBIDDEN_IMPORT_ROOTS]
+            or ["held_arbiter_reflection"])
+        behaviour_probes = _run_behaviour_probes()
         assertions = {}
         if args.census_json:
             assertions["arithmetic"] = _assert_arithmetic_partitions(
@@ -667,6 +827,12 @@ def main(argv=None):
             "canonical_unchanged": True,
             "binding": binding,
             "assertions": assertions,
+            "judge_line": "judge: degraded deterministic "
+                          "fallback, checker absent in held "
+                          "mode, not judge approval",
+            "behaviour_probes": len(behaviour_probes),
+            "behaviour_probe_rows": behaviour_probes,
+            "import_boundary": import_boundary,
             "environment": {
                 "TZ": os.environ.get("TZ"),
                 "PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"),
