@@ -370,7 +370,6 @@ def build_rehearsal(folder):
     ], len(board_rows),
         now=datetime(2026, 12, 25, 12, 0, tzinfo=WAT))
     coverage_manifest.validate_manifest(coverage)
-    coverage["status"] = "pass"
     coverage["counts"] = counts
 
     checklist_items = [
@@ -393,12 +392,31 @@ def build_rehearsal(folder):
     ]
     blocked, nonblocking = run_checklist.final_gate(
         checklist_items, final=True)
+    summary = {status: sum(
+        1 for item in checklist_items if item["status"] == status)
+        for status in ("PASS", "FAIL", "WARN", "N/A", "PENDING")}
     checklist = {
-        "status": "pass", "validator_exit": validator["exit_code"],
+        "validator_exit": validator["exit_code"],
+        "verifier_exit": 0,
         "verifier_result": verdict_word,
-        "ship_with_fail_reason": None,
-        "final_gate": {"blocked": blocked,
-                       "nonblocking_fails": nonblocking},
+        "final_gate": {
+            "final": True, "blocked": blocked,
+            "nonblocking_fails": nonblocking,
+            "ship_with_fail_reason": None,
+            "shipped_with_fail_disclosure": bool(
+                nonblocking and not blocked)},
+        "summary": summary,
+        "board_fingerprint": {
+            "verdicts": {
+                "file": "verdicts.json",
+                "sha256": hashlib.sha256(
+                    artefacts["verdicts"]).hexdigest()},
+            "slips": {
+                "file": "slips.json",
+                "sha256": hashlib.sha256(
+                    artefacts["slips"]).hexdigest()},
+            "verdicts_count": counts["fixture_count"],
+            "slips_count": counts["leg_entries"]},
         "items": checklist_items, "counts": counts,
     }
 
@@ -451,7 +469,7 @@ def build_rehearsal(folder):
     records = {
         name: agreement.stamp_record(
             record, generation_id=GENERATION, artefacts=artefacts,
-            code_head=CODE_HEAD, counts=counts)
+            code_head=CODE_HEAD, run_date=RUN_DATE, counts=counts)
         for name, record in records.items()}
     return artefacts, records
 
@@ -482,8 +500,8 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
              "sequencer"})
         for record in records.values():
             self.assertEqual(record["generation_id"], GENERATION)
-            self.assertEqual(record["board_fingerprint"],
-                             result["board_fingerprint"])
+            self.assertEqual(record["generation_fingerprint"],
+                             result["generation_fingerprint"])
             self.assertEqual(record["artefact_sha256"],
                              result["artefact_sha256"])
             self.assertEqual(record["code_head"], CODE_HEAD)
@@ -493,7 +511,7 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
         source = {"status": "pass"}
         stamped = agreement.stamp_record(
             source, generation_id=GENERATION, artefacts=artefacts,
-            code_head=CODE_HEAD)
+            code_head=CODE_HEAD, run_date=RUN_DATE)
         self.assertEqual(source, {"status": "pass"})
         self.assertEqual(stamped["generation_id"], GENERATION)
 
@@ -510,8 +528,10 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
         cases.append((stale_generation, "validator generation identity"))
 
         stale_fingerprint = copy.deepcopy(records)
-        stale_fingerprint["release"]["board_fingerprint"] = "0" * 64
-        cases.append((stale_fingerprint, "release board fingerprint"))
+        stale_fingerprint["release"][
+            "generation_fingerprint"] = "0" * 64
+        cases.append((stale_fingerprint,
+                      "release generation fingerprint"))
 
         stale_hash = copy.deepcopy(records)
         stale_hash["checklist"]["artefact_sha256"]["slips"] = "0" * 64
@@ -555,7 +575,8 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
                 ValueError, "verdict envelope generation identity"):
             agreement.stamp_record(
                 {"status": "pass"}, generation_id=GENERATION,
-                artefacts=old_artefacts, code_head=CODE_HEAD)
+                artefacts=old_artefacts, code_head=CODE_HEAD,
+                run_date=RUN_DATE)
         result = self.assess(old_artefacts, records)
         self.assertFalse(result["passed"], result)
         self.assertTrue(any(
@@ -571,7 +592,8 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
                 ValueError, "quality control content"):
             agreement.stamp_record(
                 {"status": "pass"}, generation_id=GENERATION,
-                artefacts=stale_quality, code_head=CODE_HEAD)
+                artefacts=stale_quality, code_head=CODE_HEAD,
+                run_date=RUN_DATE)
         result = self.assess(stale_quality, records)
         self.assertFalse(result["passed"], result)
         self.assertTrue(any(
@@ -584,7 +606,8 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
                 ValueError, "already carries a different"):
             agreement.stamp_record(
                 old_record, generation_id=GENERATION,
-                artefacts=artefacts, code_head=CODE_HEAD)
+                artefacts=artefacts, code_head=CODE_HEAD,
+                run_date=RUN_DATE)
 
     def test_each_record_pass_meaning_is_checked(self):
         artefacts, records = self.built()
@@ -594,8 +617,11 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
              "arbiter_verifier did not pass"),
             ("self_check", {"verdict": "WITHHELD"},
              "self_check verdict word"),
-            ("checklist", {"final_gate": {"blocked": True,
-                                          "nonblocking_fails": []}},
+            ("checklist", {"final_gate": {
+                "final": True, "blocked": True,
+                "nonblocking_fails": [],
+                "ship_with_fail_reason": None,
+                "shipped_with_fail_disclosure": False}},
              "checklist did not pass"),
             ("release", {"passed": False, "withheld": True},
              "release did not pass"),
@@ -675,6 +701,33 @@ class BoardRegenerationAgreementTests(unittest.TestCase):
         changed = copy.deepcopy(records)
         del changed["sequencer"]["required_receipt"]
         mutations.append((changed, "receipts are missing"))
+        changed = copy.deepcopy(records)
+        changed["checklist"]["final_gate"]["final"] = False
+        mutations.append((changed, "checklist did not pass"))
+        changed = copy.deepcopy(records)
+        changed["checklist"]["summary"]["FAIL"] = 9
+        mutations.append((changed, "summary tally"))
+        changed = copy.deepcopy(records)
+        changed["self_check"]["status"] = "fail"
+        mutations.append((changed, "self_check did not pass"))
+        changed = copy.deepcopy(records)
+        changed["release"]["diagnostics"]["exclusions"] = ["hidden"]
+        mutations.append((changed, "release diagnostics"))
+        changed = copy.deepcopy(records)
+        changed["acceptance"]["metrics"]["arbiter_finals"] = 0
+        mutations.append((changed, "Arbiter final metrics"))
+        changed = copy.deepcopy(records)
+        changed["arbiter_verifier"]["counts"]["arbiter_finals"] = 0
+        mutations.append((changed, "arbiter_verifier internal count"))
+        changed = copy.deepcopy(records)
+        changed["coverage"]["stale_after_hours"] = 10000
+        mutations.append((changed, "coverage record is malformed"))
+        changed = copy.deepcopy(records)
+        changed["sequencer"]["receipt"]["written_wat"] = (
+            "2026-12-24T12:00:00+01:00")
+        changed["sequencer"]["required_receipt"] = copy.deepcopy(
+            changed["sequencer"]["receipt"])
+        mutations.append((changed, "sequencer receipt"))
         for changed, text in mutations:
             with self.subTest(text=text):
                 result = self.assess(artefacts, changed)
