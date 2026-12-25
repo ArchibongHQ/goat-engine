@@ -68,12 +68,19 @@ A dispatchable brief carries all of these:
 
 Lane 846 brief fields join the same slice: exactly one Owner line
 naming this lane, exactly one Successor line naming a different lane
-or the coordinator, a timed Nigerian dispatch stamp that is not in
-the future, skill names with existing SKILL.md paths for Humanizer,
+by lane number or the coordinator, a timed Nigerian dispatch stamp
+that is not in the future with its fraction counted, skill names with
+existing SKILL.md paths inside the named skill folder for Humanizer,
 Ponytail and Security Enforcement plus QA Enforcement by path or the
 exact absent-and-named wording, and Proof, Gates, Load and Halt lines
 with the load ceiling, sole-heavy exact suite, halt and codes-zero
-rules stated. The whole brief is capped at 100000 characters, a local
+rules stated and not negated. Duplicate Gstack fields, duplicate
+Plan-first status lines and label variants of any plain field beside
+the exact line refuse, so no field carries two values. Only
+well-formed registry quote, recorded substance and artefact lines are
+exempt from the banned dash and shorthand scan, and unassigned code
+points read as invisible. Invalid UTF-8 in brief or plan refuses by
+name. The whole brief is capped at 100000 characters, a local
 checker bound and not a directive rule. Invisible-only quote text
 refuses, including combining marks, variation selectors, braille
 blank, Hangul and halfwidth fillers and object replacement, which is
@@ -214,8 +221,14 @@ def _plan_problems(text, lines, brief_path):
     if not os.path.isfile(plan_path):
         problems.append(f"saved plan path does not exist on disk: {plan_path}")
         return problems, plan_path
-    with open(plan_path) as f:
-        plan_text = f.read()
+    try:
+        with open(plan_path, encoding="utf-8") as f:
+            plan_text = f.read()
+    except (OSError, UnicodeDecodeError) as error:
+        problems.append(
+            "saved plan unreadable, not valid utf-8 text, dispatch "
+            f"refuses by name: {plan_path}: {error}")
+        return problems, plan_path
     if not plan_text.strip():
         problems.append(f"saved plan is empty: {plan_path}")
         return problems, plan_path
@@ -305,10 +318,17 @@ def _gstack_problems(text, plan_dir=None, lane=None):
     problems = []
     values = {}
     for name, pattern in GSTK_FIELDS:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if not match:
+        matches = list(re.finditer(pattern, text, re.IGNORECASE))
+        if not matches:
             problems.append(f"gstack proof field absent: {name}")
             continue
+        if len(matches) > 1:
+            problems.append(
+                f"gstack proof field {name} must appear exactly once "
+                f"in brief, found {len(matches)}, duplicate evidence "
+                "pointers refuse")
+            continue
+        match = matches[0]
         value = match.group(1).strip().rstrip(".")
         values[name] = value
         if "<" in value or ">" in value:
@@ -377,7 +397,7 @@ _INVISIBLE_EXTRA = frozenset(
 _NIGERIAN_OFFSET = datetime.timezone(datetime.timedelta(hours=1))
 _DISPATCH_STAMP = re.compile(
     r"^(\d{4}-\d{2}-\d{2})(?:T| |, )(\d{2}):(\d{2})"
-    r"(?::(\d{2})(?:\.\d+)?)?"
+    r"(?::(\d{2})(?:\.(\d+))?)?"
     r"(?: (?:WAT|Nigerian time|Africa/Lagos)| ?\+01(?::00|00)?)$")
 
 
@@ -385,19 +405,37 @@ def _has_visible_content(value):
     for char in value or "":
         if char.isspace() or char in _INVISIBLE_EXTRA:
             continue
-        if unicodedata.category(char) in ("Cf", "Mn", "Me"):
+        if unicodedata.category(char) in ("Cf", "Mn", "Me", "Cn"):
             continue
         return True
     return False
 
 
+def _label_variant_count(lines, label):
+    """Count label lines in any recognised shape, exact included.
+
+    Bullet, numbered, quote, heading, bold, lowercase and equals,
+    dash or table pipe separator shapes all count, so a formatted
+    second line is a duplicate, never invisible beside the exact
+    line the replay record binds.
+    """
+    pattern = re.compile(
+        r"^\s*(?:>\s*)?(?:#{1,6}\s*)?(?:[-*+]\s*|\d+[.)]\s*)?"
+        r"(?:\|\s*)?(?:\*\*|__)?" + re.escape(label) +
+        r"(?:\*\*|__)?\s*(?:[:=|]|--?(?!>))",
+        re.IGNORECASE)
+    return sum(1 for line in lines if pattern.match(line))
+
+
 def _single_field(lines, label, problems):
     values = [line[len(label) + 1:].strip() for line in lines
               if line.startswith(label + ":")]
-    if len(values) != 1:
+    variants = _label_variant_count(lines, label)
+    if len(values) != 1 or variants != 1:
         problems.append(
-            f"{label.lower()} field must appear exactly once in brief, "
-            f"found {len(values)}")
+            f"{label.lower()} field must appear exactly once in brief "
+            f"in the exact shape with no label variant beside it, "
+            f"found {len(values)} exact and {variants} in any shape")
         return None
     return values[0]
 
@@ -414,7 +452,7 @@ def _plain_field_problems(lines, lane):
     if successor is not None:
         match = re.fullmatch(r"lane[\s-]*(\d+)", successor, re.IGNORECASE)
         if successor.lower() != "coordinator" and not (
-                match and match.group(1) != lane):
+                match and lane and int(match.group(1)) != int(lane)):
             problems.append(
                 "successor field must name a different lane or the "
                 f"coordinator, got: {successor!r}")
@@ -429,6 +467,12 @@ def _plain_field_problems(lines, lane):
                     day.year, day.month, day.day,
                     int(match.group(2)), int(match.group(3)),
                     int(match.group(4) or 0), tzinfo=_NIGERIAN_OFFSET)
+                fraction = match.group(5) or ""
+                if fraction:
+                    micros = int((fraction + "000000")[:6])
+                    if len(fraction) > 6 and int(fraction[6:]):
+                        micros += 1
+                    moment += datetime.timedelta(microseconds=micros)
                 valid = moment <= datetime.datetime.now(_NIGERIAN_OFFSET)
             except ValueError:
                 valid = False
@@ -439,17 +483,24 @@ def _plain_field_problems(lines, lane):
                 f"future, got: {stamp!r}")
     skills = _single_field(lines, "Skills", problems)
     if skills is not None:
-        for name in ("Humanizer", "Ponytail", "Security Enforcement"):
+        for name, slug in (("Humanizer", "humanizer"),
+                           ("Ponytail", "ponytail"),
+                           ("Security Enforcement",
+                            "security-enforcement")):
             named = re.search(
                 rf"{re.escape(name)}\s+(\S+/SKILL\.md)", skills)
-            if not named or not os.path.isfile(
-                    os.path.expanduser(named.group(1))):
+            path = os.path.expanduser(named.group(1)) if named else ""
+            if not named or not os.path.isfile(path) or \
+                    os.path.basename(os.path.dirname(path)) != slug:
                 problems.append(
                     f"skills field must name {name} with an existing "
-                    "SKILL.md path")
+                    f"SKILL.md path inside the {slug} skill folder")
         qa = re.search(r"QA Enforcement\s+(\S+/SKILL\.md)", skills)
+        qa_path = os.path.expanduser(qa.group(1)) if qa else ""
         if "QA Enforcement absent, named" not in skills and not (
-                qa and os.path.isfile(os.path.expanduser(qa.group(1)))):
+                qa and os.path.isfile(qa_path)
+                and os.path.basename(os.path.dirname(qa_path))
+                == "qa-enforcement"):
             problems.append(
                 "skills field must name QA Enforcement with an existing "
                 "SKILL.md path or the exact absent, named wording")
@@ -467,19 +518,29 @@ def _plain_field_problems(lines, lane):
         lowered = load.lower()
         if not all(phrase in lowered for phrase in (
                 "load1", "below 8", "exact suite", "sole heavy",
-                "two workers")):
+                "two workers")) or re.search(
+                r"\b(not|never|no longer|does not|doesn't|is not|"
+                r"isn't|above 8|at or above)\b", lowered):
             problems.append(
                 "load field must state targeted work while load1 is "
-                "below 8 and the exact suite sole heavy with two workers")
+                "below 8 and the exact suite sole heavy with two "
+                "workers, stated plainly and not negated")
     halt = _single_field(lines, "Halt", problems)
     if halt is not None:
         lowered = halt.lower()
+        negated = re.search(
+            r"\bhalt\s+(does not|doesn't|is not|isn't|not|never)\b"
+            r"|\bno halt\b"
+            r"|\bcodes\s+(not|non-?zero|above zero)\b"
+            r"|\b(merge|booking|delivery)\s+"
+            r"(allowed|permitted|approved|proceed)\b", lowered)
         if not all(phrase in lowered for phrase in (
-                "halt", "codes zero", "no merge", "booking",
-                "delivery")):
+                "halt stands", "codes zero", "no merge", "booking",
+                "delivery")) or negated:
             problems.append(
                 "halt field must state halt stands, codes zero, and no "
-                "merge, booking or delivery")
+                "merge, booking or delivery, stated plainly and not "
+                "negated")
     return problems
 
 
@@ -500,9 +561,12 @@ def _writing_problems(text, lines):
             problems.append(
                 f"{match.group(1)} quoted words exceed the "
                 f"{MAX_BRIEF_CHARS} character cap")
+    exempt = re.compile(
+        r"^> \[D\d+ (exact|partial|verbatim unknown)\]"
+        r"|^Recorded substance \(D\d+, not Peter words\):"
+        r"|^Artefact field \(D\d+\):")
     for line in lines:
-        if line.startswith(("> [", "Recorded substance (",
-                            "Artefact field (")):
+        if exempt.match(line):
             continue
         if "\u2014" in line or "\u2013" in line:
             problems.append(
@@ -510,9 +574,7 @@ def _writing_problems(text, lines):
                 "quote, recorded substance or artefact field line")
             break
     prose = "\n".join(
-        line for line in lines
-        if not line.startswith(("> [", "Recorded substance (",
-                                "Artefact field (")))
+        line for line in lines if not exempt.match(line))
     for word in SHORTHAND:
         if re.search(rf"\b{word}\b", prose, re.IGNORECASE):
             problems.append(
@@ -525,6 +587,10 @@ def lint_brief(text, brief_path=None):
     problems = []
     lines = text.splitlines()
     status = _field(lines, "Plan-first status")
+    if _label_variant_count(lines, "Plan-first status") != 1:
+        problems.append(
+            "plan-first status field must appear exactly once in "
+            "brief in the exact shape with no label variant beside it")
     if status == "backfilled":
         problems.append(
             "Plan-first status backfilled is a historical record state, never a "
@@ -532,9 +598,10 @@ def lint_brief(text, brief_path=None):
             "with fresh proof fields")
     elif status != "new":
         problems.append("Plan-first status: must read 'new' for dispatch")
-    if sum(1 for line in lines if line.startswith("Lane:")) > 1:
+    if _label_variant_count(lines, "Lane") > 1:
         problems.append(
-            "more than one Lane line in brief, exactly one names the lane")
+            "more than one Lane line in brief in any label shape, "
+            "exactly one names the lane")
     plan_problems, plan_path = _plan_problems(text, lines, brief_path)
     problems.extend(plan_problems)
     if not re.search(r"^Registry rows:.*\bD\d+\b", text, re.MULTILINE):
@@ -556,8 +623,15 @@ def main(argv):
         print("usage: plan_brief_lint.py <brief-file>")
         print("S7 slice only, never a dispatch pass alone; run dispatch_lint.py")
         return 2
-    with open(argv[1]) as f:
-        problems = lint_brief(f.read(), brief_path=argv[1])
+    try:
+        with open(argv[1], encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as error:
+        print("BRIEF INCOMPLETE, S7 slice only, never a dispatch pass alone")
+        print(f"- brief unreadable, not valid utf-8 text, dispatch "
+              f"refuses by name: {error}")
+        return 2
+    problems = lint_brief(text, brief_path=argv[1])
     if problems:
         print("BRIEF INCOMPLETE, S7 slice only, never a dispatch pass alone")
         for problem in problems:
