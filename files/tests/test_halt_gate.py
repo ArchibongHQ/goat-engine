@@ -10,7 +10,9 @@ import unittest
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 import halt_gate as h
+from halt_gate_test_support import evaluate
 
 NOW = datetime(2026, 12, 25, 13, 50, tzinfo=timezone.utc)
 LIFT_NOW = datetime(2026, 12, 26, 10, 30, tzinfo=timezone.utc)
@@ -29,18 +31,52 @@ class Artefacts:
         self.dir = tempfile.mkdtemp(prefix="halt-gate-test-")
         self.paths = []
 
-    def evidence(self, name, text):
+    def evidence(self, name, payload):
+        if isinstance(payload, str):
+            payload = {"raw": payload}
+        text = json.dumps(payload, sort_keys=True)
         path = os.path.join(self.dir, "%03d-%s" % (len(self.paths), name))
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
         self.paths.append(path)
         return {
+            "kind": payload.get("kind", "issue_proof"),
             "artefact_path": path,
             "artefact_sha256": hashlib.sha256(
                 text.encode("utf-8")).hexdigest(),
             "head": HEAD,
             "generation": GENERATION,
         }
+
+    def proof(self, name, kind, subject, verdict, extra=None):
+        payload = {
+            "kind": kind, "subject": subject, "head": HEAD,
+            "generation": GENERATION, "verdict": verdict,
+            "summary": "Structured proof content for %s with "
+                       "named checks." % subject,
+            "checks": [{"name": "content_checked",
+                        "result": "pass"}],
+        }
+        if extra:
+            payload.update(extra)
+        return self.evidence(name, payload)
+
+    def decision(self, name, subject, exact_words, decided_at):
+        return self.proof(
+            name, "decision_source", subject, "recorded", {
+                "source_kind": "chat_message",
+                "source_id": "msg-20261226-%s" % subject,
+                "author": "Peter Archibong",
+                "exact_words": exact_words,
+                "decided_at_wat": decided_at})
+
+    def matrix(self, ruled=()):
+        return self.proof(
+            "matrix-%s.json" % len(self.paths), "matrix_binding",
+            "directive_matrix", "proven_or_ruled",
+            {"rows": {name: {"status": "ruled" if name in ruled
+                             else "proven"}
+                      for name in h.MATRIX_ROWS}})
 
     def cleanup(self):
         for path in self.paths:
@@ -52,29 +88,37 @@ def lifted(artefacts):
     record = load()
     record["active"] = False
     record["lift_binding"] = {"head": HEAD, "generation": GENERATION}
-    record["matrix_binding"] = artefacts.evidence(
-        "matrix.json", " ".join(h.MATRIX_ROWS))
+    record["matrix_binding"] = artefacts.matrix()
     for name, issue in record["eight_issues"].items():
-        issue.update(status="closed_proven", proof=artefacts.evidence(
-            "issue-%s.txt" % name, "proof for %s" % name))
+        issue.update(status="closed_proven", proof=artefacts.proof(
+            "issue-%s.json" % name, "issue_proof", name,
+            "closed_proven"))
     for name, row in record["matrix_rows"].items():
         row.update(status="proven", peter_ruling=None,
-                   evidence=artefacts.evidence(
-                       "row-%s.txt" % name, "evidence for %s" % name))
+                   evidence=artefacts.proof(
+                       "row-%s.json" % name, "matrix_row_evidence",
+                       name, "proven"))
     record["cron_audit_decision"] = {
         "recorded": True, "decision": "groups decided",
         "decided_at_wat": "2026-12-26T10:00:00+01:00",
-        "evidence": artefacts.evidence("cron-audit.txt", "audit")}
-    record["halt_flag_proof"] = artefacts.evidence(
-        "halt-proof.txt", "wired replay refusal and lift pass")
+        "evidence": artefacts.proof(
+            "cron-audit.json", "cron_audit", "cron_audit",
+            "recorded", {"decision": "groups decided",
+                         "groups": ["shipping_adjacent",
+                                    "reporting"]})}
+    record["halt_flag_proof"] = artefacts.proof(
+        "halt-proof.json", "halt_flag_proof", "halt_flag", "pass",
+        {"checks": [
+            {"name": "wired_replay_refusal", "result": "pass"},
+            {"name": "lift_pass", "result": "pass"}]})
     record["lift"] = {
         "decided_by": "Peter Archibong",
         "exact_words": "Lift the halt and ship.",
         "decided_at_wat": "2026-12-26T11:00:00+01:00",
         "scope": ["all_shipping"],
-        "decision_source": artefacts.evidence(
-            "lift-decision.txt",
-            "Peter Archibong said: Lift the halt and ship.")}
+        "decision_source": artefacts.decision(
+            "lift-decision.json", "lift", "Lift the halt and ship.",
+            "2026-12-26T11:00:00+01:00")}
     return record
 
 
@@ -87,7 +131,7 @@ class HaltGateTest(unittest.TestCase):
         return lifted(self.artefacts)
 
     def test_early_pipeline_entry_refused_codes_zero(self):
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "early_generation", load(), NOW)
         self.assertFalse(allowed)
         self.assertIn("codes stay zero", reasons[0])
@@ -96,16 +140,16 @@ class HaltGateTest(unittest.TestCase):
         for action in ("generation", "booking", "delivery",
                        "telegram_delivery", "whatsapp_delivery",
                        "feeling_lucky", "withheld_notice"):
-            allowed, _ = h.evaluate_for_tests(action, load(), NOW)
+            allowed, _ = evaluate(action, load(), NOW)
             self.assertFalse(allowed, action)
 
     def test_boundary_actions_narrow_and_jobs_stay_disabled(self):
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "prep_cache_warming", {}, NOW)
         self.assertTrue(allowed)
         self.assertIn("never fixture sweep", reasons[0])
         self.assertIn("daily-oracle-prep stays disabled", reasons[0])
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "withheld_watcher_report", {}, NOW)
         self.assertTrue(allowed)
         self.assertIn("never a channel send", reasons[0])
@@ -125,7 +169,7 @@ class HaltGateTest(unittest.TestCase):
         os.environ["GOAT_HALT_RECORD"] = path
         try:
             with self.assertRaises(h.HaltRefusal):
-                h.require_allowed("booking", now=LIFT_NOW)
+                h.require_allowed("booking")
         finally:
             if old is None:
                 del os.environ["GOAT_HALT_RECORD"]
@@ -135,10 +179,12 @@ class HaltGateTest(unittest.TestCase):
         params = inspect.signature(h.require_allowed).parameters
         self.assertNotIn("record_path", params)
         self.assertNotIn("record", params)
+        self.assertNotIn("now", params)
+        self.assertEqual(list(params), ["action"])
 
     def test_stale_record_refuses_even_with_lift(self):
         late = datetime(2026, 12, 27, tzinfo=timezone.utc)
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", self.lifted(), late)
         self.assertFalse(allowed)
         self.assertTrue(any("stale" in r for r in reasons))
@@ -146,20 +192,20 @@ class HaltGateTest(unittest.TestCase):
     def test_inactive_without_lift_refuses(self):
         record = load()
         record["active"] = False
-        allowed, reasons = h.evaluate_for_tests("booking", record, NOW)
+        allowed, reasons = evaluate("booking", record, NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("no recorded Peter lift" in r
                             for r in reasons))
 
     def test_complete_structured_lift_passes_test_entry_only(self):
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", self.lifted(), LIFT_NOW)
         self.assertTrue(allowed, reasons)
 
     def test_active_true_complete_lift_still_refuses(self):
         record = self.lifted()
         record["active"] = True
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("same recorded change must set active "
@@ -181,7 +227,7 @@ class HaltGateTest(unittest.TestCase):
             "decided_by": "Peter Archibong", "exact_words": "invented",
             "decided_at_wat": "2026-12-26T11:00:00+01:00",
             "scope": ["all_shipping"], "decision_source": "x"}
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("proof" in r for r in reasons))
@@ -190,7 +236,7 @@ class HaltGateTest(unittest.TestCase):
         record = self.lifted()
         record["eight_issues"]["arbiter_reconciliation"]["proof"][
             "artefact_sha256"] = "0" * 64
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("hash does not match" in r
@@ -198,25 +244,27 @@ class HaltGateTest(unittest.TestCase):
 
         record = self.lifted()
         record["halt_flag_proof"]["head"] = "deadbee"
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("lift binding head" in r for r in reasons))
 
         record = self.lifted()
-        record["lift"]["decision_source"] = self.artefacts.evidence(
-            "wrong-source.txt", "no exact words here")
-        allowed, reasons = h.evaluate_for_tests(
+        record["lift"]["decision_source"] = \
+            self.artefacts.decision(
+                "wrong-source.json", "lift", "different words here",
+                "2026-12-26T11:00:00+01:00")
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
-        self.assertTrue(any("does not carry the exact words" in r
+        self.assertTrue(any("provenance exact words" in r
                             for r in reasons))
 
     def test_one_open_issue_blocks_lift(self):
         record = self.lifted()
         record["eight_issues"]["arbiter_reconciliation"]["status"] = \
             "open"
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("arbiter_reconciliation" in r
@@ -227,17 +275,20 @@ class HaltGateTest(unittest.TestCase):
         record["matrix_rows"]["D04"] = {
             "status": "unproven", "peter_ruling": None,
             "evidence": None}
-        allowed, _ = h.evaluate_for_tests("booking", record, LIFT_NOW)
+        allowed, _ = evaluate("booking", record, LIFT_NOW)
         self.assertFalse(allowed)
+        record["matrix_binding"] = self.artefacts.matrix(
+            ruled=("D04",))
         record["matrix_rows"]["D04"]["peter_ruling"] = {
             "decided_by": "Peter Archibong",
             "exact_words": "Ship with D04 named.",
             "decided_at_wat": "2026-12-26T11:00:00+01:00",
             "scope": ["D04"],
             "expiry_wat": "2026-12-27T11:00:00+01:00",
-            "decision_source": self.artefacts.evidence(
-                "d04-ruling.txt", "Ship with D04 named.")}
-        allowed, reasons = h.evaluate_for_tests(
+            "decision_source": self.artefacts.decision(
+                "d04-ruling.json", "D04", "Ship with D04 named.",
+                "2026-12-26T11:00:00+01:00")}
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertTrue(allowed, reasons)
 
@@ -259,33 +310,36 @@ class HaltGateTest(unittest.TestCase):
             ruling.update(
                 decided_by="Peter Archibong",
                 exact_words="Ship with D04 named.",
-                decision_source=self.artefacts.evidence(
-                    "ruling-%s.txt" % len(self.artefacts.paths),
-                    "Ship with D04 named."))
+                decision_source=self.artefacts.decision(
+                    "ruling-%s.json" % len(self.artefacts.paths),
+                    "D04", "Ship with D04 named.",
+                    ruling["decided_at_wat"]))
+            record["matrix_binding"] = self.artefacts.matrix(
+                ruled=("D04",))
             record["matrix_rows"]["D04"] = {
                 "status": "unproven", "peter_ruling": ruling,
                 "evidence": None}
-            allowed, _ = h.evaluate_for_tests(
+            allowed, _ = evaluate(
                 "booking", record, LIFT_NOW)
             self.assertFalse(allowed, ruling)
 
     def test_lift_scope_exact_list_and_date_after_halt(self):
         record = self.lifted()
         record["lift"]["scope"] = ["generation"]
-        allowed, _ = h.evaluate_for_tests("booking", record, LIFT_NOW)
+        allowed, _ = evaluate("booking", record, LIFT_NOW)
         self.assertFalse(allowed)
-        allowed, _ = h.evaluate_for_tests(
+        allowed, _ = evaluate(
             "generation", record, LIFT_NOW)
         self.assertTrue(allowed)
         for scope in ("all_shipping_evil", ["all_shipping_evil"], 7):
             record = self.lifted()
             record["lift"]["scope"] = scope
-            allowed, _ = h.evaluate_for_tests(
+            allowed, _ = evaluate(
                 "booking", record, LIFT_NOW)
             self.assertFalse(allowed, scope)
         record = self.lifted()
         record["lift"]["decided_at_wat"] = "2020-01-01T00:00:00+01:00"
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("predates the halt" in r for r in reasons))
@@ -309,12 +363,12 @@ class HaltGateTest(unittest.TestCase):
         for mutate in mutations:
             record = self.lifted()
             mutate(record)
-            allowed, reasons = h.evaluate_for_tests(
+            allowed, reasons = evaluate(
                 "booking", record, LIFT_NOW)
             self.assertFalse(allowed)
             self.assertTrue(reasons)
         for bad in (None, [], "record", 7):
-            allowed, _ = h.evaluate_for_tests("booking", bad, NOW)
+            allowed, _ = evaluate("booking", bad, NOW)
             self.assertFalse(allowed)
 
     def test_erased_disabled_jobs_or_restore_refuses(self):
@@ -323,24 +377,24 @@ class HaltGateTest(unittest.TestCase):
                       "lift_procedure"):
             record = self.lifted()
             del record[field]
-            allowed, _ = h.evaluate_for_tests(
+            allowed, _ = evaluate(
                 "booking", record, LIFT_NOW)
             self.assertFalse(allowed, field)
         record = self.lifted()
         record["disabled_jobs"][0]["prior_enabled"] = False
-        allowed, _ = h.evaluate_for_tests("booking", record, LIFT_NOW)
+        allowed, _ = evaluate("booking", record, LIFT_NOW)
         self.assertFalse(allowed)
 
     def test_exact_words_tamper_refuses(self):
         record = self.lifted()
         record["peter_halt_words"] = "summary instead of exact words"
-        allowed, reasons = h.evaluate_for_tests(
+        allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("exact halt words" in r for r in reasons))
 
     def test_unknown_action_refuses(self):
-        allowed, _ = h.evaluate_for_tests(
+        allowed, _ = evaluate(
             "ship_it_anyway", self.lifted(), LIFT_NOW)
         self.assertFalse(allowed)
 
@@ -350,17 +404,17 @@ class HaltGateTest(unittest.TestCase):
         for action in ("early_generation", "generation", "booking",
                        "delivery"):
             run = subprocess.run(
-                [sys.executable, script, "--action", action,
-                 "--now", "2026-12-25T14:50:00+01:00"],
+                [sys.executable, script, "--action", action],
                 capture_output=True, text=True)
             self.assertEqual(run.returncode, 2, action)
             self.assertIn("HALT GATE REFUSED", run.stdout)
-        run = subprocess.run(
-            [sys.executable, script, "--action", "booking",
-             "--record", "/tmp/fabricated.json"],
-            capture_output=True, text=True)
-        self.assertEqual(run.returncode, 2)
-        self.assertIn("unrecognized arguments", run.stderr)
+        for extra in (["--record", "/tmp/fabricated.json"],
+                      ["--now", "2026-12-26T10:00:00+01:00"]):
+            run = subprocess.run(
+                [sys.executable, script, "--action", "booking"]
+                + extra, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 2, extra)
+            self.assertIn("unrecognized arguments", run.stderr)
 
     def test_record_names_five_disabled_jobs_prior_enabled(self):
         jobs = load()["disabled_jobs"]
@@ -387,6 +441,15 @@ class HaltGateTest(unittest.TestCase):
             ("delivery_ledger.py", "record_result"),
             ("delivery_receipts.py", "record_receipt"),
             ("delivery_guard.py", "plan_delivery"),
+            ("stage_run_chain.py", "stage_chain"),
+            ("early_artifacts.py", "build_early_report"),
+            ("early_artifacts.py", "main"),
+            ("early_artifacts.py", "_all_fixtures"),
+            ("build_fixtures_file.py", "main"),
+            ("merge_early_pass.py", "stamp_fixtures_early_flags"),
+            ("build_scorecard.py", "main"),
+            ("board_generation.py", "promote_generation"),
+            ("engine_selfcheck.py", "promote_and_gate"),
         }
         seen = {(e[0], e[1]) for e in h.ENTRY_POINTS}
         self.assertTrue(required <= seen, required - seen)
@@ -399,7 +462,7 @@ class HaltGateTest(unittest.TestCase):
             if kind in ("shipping", "held_diagnostic",
                         "library_caller_guarded"):
                 self.assertIn(action, h.SHIPPING_ACTIONS)
-                allowed, _ = h.evaluate_for_tests(action, active, NOW)
+                allowed, _ = evaluate(action, active, NOW)
                 self.assertFalse(
                     allowed, "%s.%s %s" % (filename, function, action))
             elif kind == "record_only":
@@ -410,13 +473,182 @@ class HaltGateTest(unittest.TestCase):
                 self.assertEqual(action, "sync_protection")
                 self.assertTrue(
                     "halt override" in placement
-                    or "older hash" in placement)
+                    or "older hash" in placement
+                    or "merged head" in placement)
             else:
                 self.fail("unknown entry kind %s" % kind)
         held = {(e[0], e[1]) for e in h.ENTRY_POINTS
                 if e[3] == "held_diagnostic"}
         self.assertIn(("arbiter_producer.py", "build"), held)
         self.assertIn(("build_report.py", "main"), held)
+
+
+class Lane287RepairTest(unittest.TestCase):
+    def setUp(self):
+        self.artefacts = Artefacts()
+        self.addCleanup(self.artefacts.cleanup)
+
+    def lifted(self):
+        return lifted(self.artefacts)
+
+    def test_junk_x_evidence_and_deadbee_binding_refuse(self):
+        record = self.lifted()
+        record["lift_binding"] = {"head": "deadbee",
+                                  "generation": "fake-generation"}
+        def junk(name):
+            e = self.artefacts.evidence(name, "x")
+            e["head"] = "deadbee"
+            e["generation"] = "fake-generation"
+            e["kind"] = "issue_proof"
+            return e
+        record["matrix_binding"] = junk("m.txt")
+        for name, issue in record["eight_issues"].items():
+            issue["proof"] = junk(name + ".txt")
+        record["lift"]["exact_words"] = "x"
+        record["lift"]["decision_source"] = junk("lift.txt")
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("expected current repository head" in r
+                            for r in reasons), reasons)
+        self.assertTrue(any("meaningful exact Peter words" in r
+                            for r in reasons), reasons)
+
+    def test_expected_binding_mismatch_refuses(self):
+        record = self.lifted()
+        allowed, reasons = evaluate(
+            "booking", record, LIFT_NOW,
+            expected={"head": "abcdef123456",
+                      "generation": GENERATION})
+        self.assertFalse(allowed)
+        self.assertTrue(any("expected current repository head" in r
+                            for r in reasons))
+        allowed, reasons = evaluate(
+            "booking", record, LIFT_NOW,
+            expected={"head": HEAD, "generation": "other-gen"})
+        self.assertFalse(allowed)
+        self.assertTrue(any("expected current board generation" in r
+                            for r in reasons))
+        allowed, reasons = evaluate(
+            "booking", record, LIFT_NOW, expected={})
+        self.assertFalse(allowed)
+        self.assertTrue(any("not supplied independently" in r
+                            for r in reasons))
+
+    def test_ruling_scope_duplicate_evil_and_x_words_refuse(self):
+        record = self.lifted()
+        record["matrix_binding"] = self.artefacts.matrix(
+            ruled=("D04",))
+        record["matrix_rows"]["D04"] = {
+            "status": "unproven", "evidence": None,
+            "peter_ruling": {
+                "decided_by": "Peter Archibong",
+                "exact_words": "x",
+                "decided_at_wat": "2026-12-26T11:00:00+01:00",
+                "scope": ["D04", "all_shipping_evil", "D04"],
+                "expiry_wat": "2026-12-27T11:00:00+01:00",
+                "decision_source": self.artefacts.decision(
+                    "d04.json", "D04", "x",
+                    "2026-12-26T11:00:00+01:00")}}
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("duplicate-free" in r for r in reasons),
+                        reasons)
+        self.assertTrue(any("meaningful exact Peter words" in r
+                            for r in reasons), reasons)
+
+    def test_decision_provenance_fields_required(self):
+        record = self.lifted()
+        source = self.artefacts.proof(
+            "lift2.json", "decision_source", "lift", "recorded",
+            {"source_kind": "chat_message", "source_id": "x",
+             "author": "Coordinator",
+             "exact_words": "Lift the halt and ship.",
+             "decided_at_wat": "2026-12-26T11:00:00+01:00"})
+        record["lift"]["decision_source"] = source
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("provenance source identifier" in r
+                            for r in reasons), reasons)
+        self.assertTrue(any("provenance author" in r
+                            for r in reasons), reasons)
+
+    def test_matrix_binding_text_only_refuses(self):
+        record = self.lifted()
+        e = self.artefacts.evidence(
+            "matrix.txt", " ".join(h.MATRIX_ROWS))
+        e["kind"] = "matrix_binding"
+        record["matrix_binding"] = e
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("not parsed JSON" in r
+                            or "kind" in r for r in reasons), reasons)
+
+    def test_production_clock_and_boundary_entry(self):
+        self.assertEqual(
+            list(inspect.signature(h.require_allowed).parameters),
+            ["action"])
+        with self.assertRaises(h.HaltRefusal):
+            h.require_allowed("fix_work")
+        with self.assertRaises(h.HaltRefusal):
+            h.require_allowed(["booking"])
+        self.assertTrue(h.boundary_fix_work_allowed())
+        allowed, reasons = evaluate(
+            "booking", self.lifted(),
+            datetime(2026, 12, 26, 10, 30))
+        self.assertFalse(allowed)
+        self.assertTrue(any("timezone-aware" in r for r in reasons))
+        allowed, reasons = evaluate(["booking"], load(), NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("hard-coded action string" in r
+                            for r in reasons))
+
+    def test_literal_wrappers_and_no_test_evaluator_in_module(self):
+        for action in sorted(h.SHIPPING_ACTIONS):
+            name = "require_%s_allowed" % action
+            fn = getattr(h, name)
+            self.assertIn('require_allowed("%s")' % action,
+                          inspect.getsource(fn))
+        with open(os.path.join(os.path.dirname(__file__), "..",
+                               "halt_gate.py"),
+                  encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertNotIn("evaluate_for_tests", source)
+        self.assertNotIn("--now", source)
+
+    def test_evidence_symlink_outside_roots_refuses(self):
+        record = self.lifted()
+        outside = "/etc/hostname"
+        with open(outside, "rb") as handle:
+            data = handle.read()
+        link = os.path.join(self.artefacts.dir, "link.json")
+        os.symlink(outside, link)
+        self.artefacts.paths.append(link)
+        proof = dict(record["halt_flag_proof"])
+        proof["artefact_path"] = link
+        proof["artefact_sha256"] = hashlib.sha256(data).hexdigest()
+        record["halt_flag_proof"] = proof
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("outside allowed evidence roots" in r
+                            for r in reasons), reasons)
+
+    def test_manifest_companion_exception_and_recount(self):
+        path = os.path.join(os.path.dirname(__file__), "..",
+                            "gate_modules_manifest.json")
+        with open(path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        self.assertEqual(len(manifest["modules"]), 51)
+        self.assertEqual(len(manifest["import_closure"]), 343)
+        self.assertEqual(
+            len(set(manifest["modules"])
+                | set(manifest["import_closure"])), 394)
+        self.assertIn("halt_gate.py", manifest["import_closure"])
+        self.assertIn("halt_record.json",
+                      manifest["import_closure"])
+        self.assertIn("Named companion exception",
+                      manifest["import_closure_why"])
+        self.assertIn("neither is imported by a core module today",
+                      manifest["import_closure_why"])
 
 
 if __name__ == "__main__":
