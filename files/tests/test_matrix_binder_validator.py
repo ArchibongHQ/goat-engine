@@ -1658,5 +1658,114 @@ class Lane770AssentTests(unittest.TestCase):
             "ruling_assent_conflicting")
 
 
+class Lane785RevocationTests(unittest.TestCase):
+    """Lane 779 medium: a revocation sentence naming row and
+    scope with a verb outside the closed negation list, not
+    naming Peter Archibong, passed beside a valid template.
+    Approval plus refusal counted again in synonym form."""
+
+    EXPIRY = Lane770AssentTests.EXPIRY
+    SCOPE = Lane770AssentTests.SCOPE
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    assent = Lane770AssentTests.assent
+    judged = Lane770AssentTests.judged
+    refused = Lane770AssentTests.refused
+
+    def test_revocation_verbs_beside_valid_refused(self):
+        for verb in ("cancels", "rescinds", "retracts", "annuls",
+                     "voids", "supersedes", "overrules",
+                     "disapproves", "opposes", "withholds"):
+            self.refused(
+                self.assent() + " This record %s row D09 scope %s."
+                % (verb, self.SCOPE),
+                "ruling_assent_negated")
+
+    def test_revocation_base_forms_beside_valid_refused(self):
+        for verb in ("cancel", "rescind", "retract", "annul",
+                     "void", "supersede", "overrule", "disapprove",
+                     "oppose", "withhold"):
+            self.refused(
+                self.assent() + " This record will %s row D09 "
+                "scope %s." % (verb, self.SCOPE),
+                "ruling_assent_negated")
+
+    def test_passive_and_nominal_revocation_refused(self):
+        for sentence in (
+                "Approval for row D09 scope %s is void.",
+                "Row D09 scope %s is superseded.",
+                "Row D09 scope %s is voided.",
+                "Row D09 scope %s is rescinded.",
+                "Row D09 scope %s is retracted.",
+                "Row D09 scope %s is annulled.",
+                "Row D09 scope %s is overruled.",
+                "Row D09 scope %s is disapproved.",
+                "Row D09 scope %s is opposed.",
+                "Row D09 scope %s is withheld.",
+                "Row D09 scope %s is cancelled.",
+                "Revocation of row D09 scope %s is recorded.",
+                "Cancellation of row D09 scope %s stands.",
+                "Withdrawal of row D09 scope %s stands."):
+            self.refused(self.assent() + " " + sentence % self.SCOPE,
+                         "ruling_assent_negated")
+
+    def test_scope_only_revocation_refused(self):
+        for sentence in (
+                "This record cancels scope %s." % self.SCOPE,
+                "Scope %s is void." % self.SCOPE,
+                "This cancels scope 26 December 2026 board only."):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_negated")
+
+    def test_row_only_revocation_refused(self):
+        for sentence in (
+                "This record cancels row D09.",
+                "Row D09 approval is withheld.",
+                "This record rescinds row D09 for the 2026-12-26 "
+                "board."):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_negated")
+
+    def test_board_date_words_revocation_refused(self):
+        self.refused(
+            self.assent() + " This record cancels row D09 scope "
+            "26 December 2026 board only.",
+            "ruling_assent_negated")
+
+    def test_revocation_without_assent_refused_negated(self):
+        self.refused(
+            "This record cancels row D09 scope %s." % self.SCOPE,
+            "ruling_assent_negated")
+
+    def test_plain_discussion_scope_row_beside_valid_conflicts(self):
+        # Failing closed cost, named: discussion or history naming
+        # scope and row beside a valid assent refuses. The record
+        # omits it or moves it outside exact text.
+        for sentence in (
+                "The scope %s was discussed for row D09 earlier."
+                % self.SCOPE,
+                "Row D09 scope %s was approved yesterday."
+                % self.SCOPE):
+            self.refused(self.assent() + " " + sentence,
+                         "ruling_assent_conflicting")
+
+    def test_discussion_naming_neither_or_one_passes(self):
+        for sentence in (
+                "The weather was discussed earlier.",
+                "Row D09 was discussed earlier.",
+                "Scope %s was discussed earlier." % self.SCOPE):
+            verdict = self.judged(self.assent() + " " + sentence)
+            self.assertEqual(verdict["failures"], [],
+                             (sentence, verdict["failures"]))
+            self.assertTrue(verdict["decision_ready"], sentence)
+
+
 if __name__ == "__main__":
     unittest.main()

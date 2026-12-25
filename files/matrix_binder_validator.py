@@ -391,11 +391,34 @@ ASSENT_RE = re.compile(
     r"^I, Peter Archibong, (rule|approve|adopt) row (D[0-9]{2}) "
     r"for the ([0-9]{4}-[0-9]{2}-[0-9]{2}|26 December 2026) "
     r"board, scope (.+), expiry (.+), gap named in the binder$")
+# Lane 785: revocation synonyms beside a valid template counted
+# as approval plus refusal in one record, because the marker
+# list held no cancel family verb and the shaped conflict below
+# also required naming the decider. Markers now carry the whole
+# revocation family, verb, passive, and nominal forms, and the
+# shaped conflict drops the decider condition. Cost named: a
+# plain discussion or history sentence naming scope and row
+# beside a valid assent refuses; the record omits it or moves
+# it outside exact text. Distant unnamed shapes, take that
+# back, that approval is void, conditional assent, name none
+# of scope, row, or board and stay a named limit owned by
+# producer, attestation, and S3 record integrity.
 NEGATION_RE = re.compile(
     r"\b(not|never|no|refuse|refuses|refused|refusing|reject|"
     r"rejects|rejected|decline|declines|declined|deny|denies|"
     r"denied|veto|vetoes|vetoed|withdraw|withdraws|withdrew|"
-    r"revoke|revokes|revoked|against|cannot|without)\b"
+    r"withdrawing|withdrawal|revoke|revokes|revoked|revoking|"
+    r"revocation|against|cannot|without|"
+    r"cancel|cancels|cancelled|canceled|cancelling|canceling|"
+    r"cancellation|rescind|rescinds|rescinded|rescinding|"
+    r"rescission|retract|retracts|retracted|retracting|"
+    r"retraction|annul|annuls|annulled|annulling|annulment|"
+    r"void|voids|voided|voiding|supersede|supersedes|"
+    r"superseded|superseding|overrule|overrules|overruled|"
+    r"overruling|disapprove|disapproves|disapproved|"
+    r"disapproving|disapproval|oppose|opposes|opposed|"
+    r"opposing|opposition|withhold|withholds|withheld|"
+    r"withholding)\b"
     r"|don'?t|won'?t|can'?t", re.IGNORECASE)
 WIDER_TAIL_RE = re.compile(
     r"\b(and|plus|also|every|all|later|tomorrow|next|future|"
@@ -429,10 +452,21 @@ def _assent_code(exact_text, row_id, board_date, scope,
                  if part.strip()]
     bodies = [part[:-1] if part.endswith(".") else part
               for part in sentences]
+    # Either scope spelling names the same closed scope: the
+    # board date form and, for 26 December 2026, the recorded
+    # words form. A revocation naming only the scope in the
+    # other spelling, or only the row, is still relevant.
+    spellings = {scope}
+    if board_date == "2026-12-26":
+        for head, other in (("2026-12-26 board only",
+                             "26 December 2026 board only"),
+                            ("26 December 2026 board only",
+                             "2026-12-26 board only")):
+            if scope.startswith(head):
+                spellings.add(other + scope[len(head):])
     for body in bodies:
-        relevant = scope in body or (
-            row_id in body and (board_date in body
-                                or "Peter Archibong" in body))
+        relevant = row_id in body or any(
+            spelling in body for spelling in spellings)
         if relevant and NEGATION_RE.search(body):
             return ("ruling_assent_negated", "negated sentence")
     template = [sentence for sentence, body
@@ -447,7 +481,8 @@ def _assent_code(exact_text, row_id, board_date, scope,
         match = ASSENT_RE.match(body) if sentence.endswith(".") \
             else None
         if match is None:
-            if scope in body and row_id in body:
+            if row_id in body and any(
+                    spelling in body for spelling in spellings):
                 shaped.append(body)
             continue
         verb, assent_row, assent_date, scope_part, expiry_part = \
@@ -507,13 +542,18 @@ def _assent_code(exact_text, row_id, board_date, scope,
             return ("ruling_assent_conflicting", "assent expiry")
         valid.append(sentence)
     if valid:
-        for body in shaped:
-            if "Peter Archibong" in body:
-                return ("ruling_assent_conflicting",
-                        "assent shaped sentence beside assent")
+        # Lane 785: no decider condition. Any non-template
+        # sentence naming scope and row beside a valid assent
+        # conflicts, discussion and history included; the next
+        # revocation synonym cannot fall through unnamed.
+        if shaped:
+            return ("ruling_assent_conflicting",
+                    "assent shaped sentence beside assent")
         return None
     for body in shaped:
-        tail = body.split(scope, 1)[1]
+        spelling = next(spelling for spelling in spellings
+                        if spelling in body)
+        tail = body.split(spelling, 1)[1]
         if WIDER_TAIL_RE.search(tail):
             return ("ruling_scope_too_wide",
                     "wider tail after scope")
