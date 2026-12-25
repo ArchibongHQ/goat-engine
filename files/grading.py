@@ -529,23 +529,45 @@ def _spec_value(specifier, key):
     return float(m.group(1)) if m else None
 
 
-def _side_from_outcome(outcome):
-    # The side word must stand alone or be followed by a plain
-    # space. Draw-no-bet and half draw-no-bet producers record the
-    # bare word ("Home", "Away"); Asian handicap book keys carry
-    # the line after a space ("Home (-0.5)", older packets
-    # "Home -0.5"), and the bare word also appears with the line in
-    # the hcp specifier. A bare prefix read would grade an outcome
-    # that merely starts with the letters Home or Away, such as
-    # "Homestead" or "Awayward (-0.5)", as naming that side, which
-    # guesses the booked proposition. No proven producer shape
-    # joins the side word to what follows it, so those refuse.
+def _bare_side_from_outcome(outcome):
+    # Draw-no-bet and half draw-no-bet producers record only the
+    # bare side word ("Home", "Away") with no suffix at all. Any
+    # word or line after the side word, such as "Home Win" or
+    # "Home (-0.5)" on those markets, is not a proven producer
+    # shape, and grading it as the side proposition would guess
+    # the booked proposition, so it refuses.
     text = (outcome or "").strip()
-    if text == "Home" or text.startswith("Home "):
+    if text == "Home":
         return "home"
-    if text == "Away" or text.startswith("Away "):
+    if text == "Away":
         return "away"
     return None
+
+
+_AH_OUTCOME_RE = re.compile(
+    r"^(Home|Away)(?: \(([+-]?\d+(?:\.\d+)?)\)"
+    r"| ([+-]\d+(?:\.\d+)?))?$")
+
+
+def _asian_handicap_side_and_line(outcome):
+    # Asian handicap producers record the bare side word with the
+    # line in the hcp specifier, or the side word, one plain
+    # space, and the side's own signed line: parenthesised in the
+    # real book spelling ("Home (-0.5)", "Away (+0.5)", the zero
+    # line as "Home (0)"), or bare signed in older packets
+    # ("Home -0.5", "Away +0.5"). Anything else after the side
+    # word, including extra words, a double space, spaces inside
+    # the parentheses, or an unsigned bare line, is not a proven
+    # producer shape and refuses. Returns (side, written line) or
+    # (side, None) for the bare word, and (None, None) when the
+    # outcome names no proven shape. The caller compares a
+    # written line against the home handicap specifier.
+    m = _AH_OUTCOME_RE.match((outcome or "").strip())
+    if not m:
+        return None, None
+    side = "home" if m.group(1) == "Home" else "away"
+    written = m.group(2) if m.group(2) is not None else m.group(3)
+    return side, (float(written) if written is not None else None)
 
 
 def _digits_line(value):
@@ -1077,7 +1099,7 @@ def grade_goat_pick(pick, result_row):
                 return _not_gradeable(f"unparseable DC outcome: {outcome!r}")
             return _grade_via_leg(mt, mr, odds)
         if fam == "draw_no_bet":
-            side = _side_from_outcome(outcome)
+            side = _bare_side_from_outcome(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable DNB outcome: {outcome!r}")
             return _grade_via_leg(f"dnb_{side}", mr, odds)
@@ -1085,11 +1107,21 @@ def grade_goat_pick(pick, result_row):
             hcp = _spec_value(spec, "hcp")
             if hcp is None:
                 return _not_gradeable(f"AH pick without hcp specifier: {spec!r}")
-            side = _side_from_outcome(outcome)
+            side, written_line = _asian_handicap_side_and_line(outcome)
             if side is None:
                 return _not_gradeable(f"unparseable AH outcome: {outcome!r}")
             # Bookie hcp is the HOME handicap: Away line is -hcp.
             line = hcp if side == "home" else -hcp
+            if written_line is not None and abs(written_line - line) > 1e-9:
+                # The outcome writes the side's own line and the
+                # specifier writes the home line, so the two name
+                # the same proposition only when they agree on
+                # these terms. A disagreement means one record is
+                # wrong, and grading either guesses which.
+                return _not_gradeable(
+                    f"unparseable AH outcome: {outcome!r} written "
+                    f"line {written_line} disagrees with hcp "
+                    f"specifier {spec!r}, refusing to guess")
             if not og.is_settleable_line(line):
                 return _not_gradeable(
                     f"AH line {line} is not a whole/half/quarter line -- feed bug, refusing to guess")
@@ -1279,7 +1311,7 @@ def grade_goat_pick(pick, result_row):
                     return _not_gradeable(
                         "half draw-no-bet market needs a sound "
                         "half-time score")
-                side = _side_from_outcome(outcome)
+                side = _bare_side_from_outcome(outcome)
                 if side is None:
                     return _not_gradeable(
                         "unparseable half draw-no-bet outcome: %r"
