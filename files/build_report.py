@@ -4428,11 +4428,10 @@ def _arbiter_disclosure_line(verdicts, slips):
     cause_text = ", ".join(
         "%s %d" % (cause, count)
         for cause, count in sorted(causes.items())) or "none named"
-    known_routes = {
-        "gemini_testing", "kimi_judge", "kimi_token_pass",
-        "deterministic_fallback", "deterministic_fast_path",
-        "deterministic", "judge_route_misconfigured",
-        "none_producer_fault", "controlled_fake", "injected_judge"}
+    # One reader allowlist source in arbiter_core, shared with
+    # the producer judge contract, so dark routes are named
+    # here instead of printing unknown beside the model.
+    known_routes = set(_arbiter_core.JUDGE_READER_ROUTES)
     routes = Counter(
         stamp.get("judge_route")
         if isinstance(stamp.get("judge_route"), str)
@@ -4461,10 +4460,7 @@ def _arbiter_disclosure_line(verdicts, slips):
             latencies[max(0, int(0.95 * len(latencies) + 0.999999) - 1)],
             latencies[-1], len(latencies))
         if latencies else "not recorded")
-    known_providers = {
-        "gemini_testing", "kimi_token_pass",
-        "deterministic_fallback", "controlled_fake",
-        "injected_sender"}
+    known_providers = set(_arbiter_core.JUDGE_READER_PROVIDERS)
     def safe_model(stamp):
         # The shared sanitiser decides the recorded model name,
         # so a safe controlled fake or injected judge model that
