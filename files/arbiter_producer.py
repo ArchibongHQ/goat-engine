@@ -163,9 +163,53 @@ def _plain_pool_reason(reason):
     return "; ".join(parts)
 
 
+
+def _census_leg_identity(row):
+    """Event, market, specifier, outcome normalised for census.
+
+    Mirrors the slip builder identity reader: specifier keeps the
+    value after the equals sign, market and outcome collapse
+    whitespace and case. A synthetic same-fixture leg therefore
+    never matches the exact signed identity.
+    """
+    row = row if isinstance(row, dict) else {}
+    book = row.get("bookAs") if isinstance(
+        row.get("bookAs"), dict) else {}
+    specifier = row.get("specifier")
+    if specifier is None:
+        specifier = book.get("specifier")
+    specifier = str(specifier or "").strip().lower()
+    if "=" in specifier:
+        specifier = specifier.rsplit("=", 1)[1].strip()
+    return (
+        str(row.get("eventId") or row.get("event_id")
+            or "").strip(),
+        " ".join(str(row.get("market") or book.get("market")
+                     or book.get("market_name")
+                     or "").split()).lower(),
+        specifier,
+        " ".join(str(row.get("outcome") or book.get("outcome")
+                     or book.get("selection_desc")
+                     or "").split()).lower(),
+    )
+
+
+def _census_identity_record(row):
+    row = row if isinstance(row, dict) else {}
+    return {
+        "event_id": str(row.get("eventId")
+                        or row.get("event_id") or ""),
+        "market": row.get("market"),
+        "specifier": row.get("specifier") or "",
+        "outcome": row.get("outcome"),
+    }
+
+
 def category_population_census(categories, final_event_ids,
                                uncovered_reasons=None,
-                               builder_status=None):
+                               builder_status=None,
+                               signed_final_identities=None,
+                               exact_coverage=None):
     """Category population beside the Arbiter choice census.
 
     Lane 213 addendum, 25 Dec 2026, supporting the lane 212
@@ -212,6 +256,7 @@ def category_population_census(categories, final_event_ids,
                if str(value or "").strip()}
     per_category = {}
     covered = set()
+    leg_identities = set()
     total_legs = 0
     malformed_legs = 0
     malformed_categories = []
@@ -250,6 +295,7 @@ def category_population_census(categories, final_event_ids,
                     malformed_categories.append(name)
                 continue
             events.append(str(event_id).strip())
+            leg_identities.add(_census_leg_identity(leg))
         covered.update(events)
         total_legs += len(legs)
         per_category[name] = {
@@ -311,6 +357,83 @@ def category_population_census(categories, final_event_ids,
                ", ".join(empty_without_reason)))
     else:
         empty_words = "%s empty with a named reason each" % empty
+    # Exact coverage beside fixture coverage, lane616 commit 3.
+    # Fixture coverage counts any slip leg for the fixture. Exact
+    # coverage counts only the signed market, specifier, and
+    # outcome itself. Synthetic-only finals are fixture covered
+    # and exact uncovered, named separately, never a lawful
+    # exception by themselves.
+    identity_rows = []
+    seen_identity_events = set()
+    for row in signed_final_identities or []:
+        if not isinstance(row, dict):
+            continue
+        event_id = str(row.get("eventId")
+                       or row.get("event_id") or "").strip()
+        if not event_id or event_id in seen_identity_events:
+            continue
+        seen_identity_events.add(event_id)
+        identity_rows.append(row)
+    if identity_rows:
+        exact_covered_ids = [
+            str(row.get("eventId") or row.get("event_id"))
+            for row in identity_rows
+            if _census_leg_identity(row) in leg_identities]
+        fixture_covered_ids = [
+            event_id for event_id in finals
+            if event_id in covered]
+    else:
+        fixture_covered_ids = [
+            event_id for event_id in finals
+            if event_id in covered]
+        # Without signed identities exact coverage cannot be
+        # judged apart from fixture coverage; legacy callers keep
+        # the fixture count and no exact fault is invented.
+        exact_covered_ids = list(fixture_covered_ids)
+    exact_covered_set = set(exact_covered_ids)
+    fixture_covered_set = set(fixture_covered_ids)
+    synthetic_only_ids = [
+        event_id for event_id in finals
+        if event_id in fixture_covered_set
+        and event_id not in exact_covered_set]
+    builder_refusals = {}
+    if isinstance(exact_coverage, dict):
+        for row in exact_coverage.get("exact_uncovered") or []:
+            if isinstance(row, dict) and row.get("event_id"):
+                builder_refusals[str(row["event_id"])] = row
+    identity_by_event = {
+        str(row.get("eventId") or row.get("event_id")): row
+        for row in identity_rows}
+    exact_uncovered = []
+    for event_id in finals:
+        if event_id in exact_covered_set:
+            continue
+        builder_row = builder_refusals.get(event_id) or {}
+        exact_uncovered.append({
+            "fault": "exact_final_uncovered",
+            "event_id": event_id,
+            "exact_identity": (
+                builder_row.get("exact_identity")
+                or _census_identity_record(
+                    identity_by_event.get(event_id) or {})),
+            "category_refusals": (
+                builder_row.get("category_refusals") or {}),
+            "reason": reasons.get(event_id) or (
+                "unexplained: the exact signed leg reached no "
+                "slip claim and no builder record named a "
+                "category refusal, so synthetic fixture coverage "
+                "never cures this drop"),
+        })
+    if identity_rows and exact_uncovered:
+        faults.append(
+            "exact coverage %s of %s signed finals, with %s "
+            "exact signed final%s missing as themselves (%s), "
+            "so downstream finality is not proven"
+            % (len(exact_covered_ids), len(finals),
+               len(exact_uncovered),
+               "" if len(exact_uncovered) == 1 else "s",
+               ", ".join(row["event_id"]
+                         for row in exact_uncovered)))
     fault_words = ""
     if faults:
         fault_words = (" Census fault: %s. This census is "
@@ -346,11 +469,24 @@ def category_population_census(categories, final_event_ids,
         "finals_covered_by_slip_legs": len(finals) - len(uncovered),
         "finals_uncovered": uncovered,
         "finals_uncovered_event_ids": uncovered_ids,
+        "fixture_covered_finals": len(fixture_covered_ids),
+        "fixture_covered_event_ids": fixture_covered_ids,
+        "exact_covered_finals": len(exact_covered_ids),
+        "exact_covered_event_ids": exact_covered_ids,
+        "synthetic_only_finals": len(synthetic_only_ids),
+        "synthetic_only_event_ids": synthetic_only_ids,
+        "exact_uncovered_finals": len(exact_uncovered),
+        "exact_uncovered": exact_uncovered,
+        "exact_uncovered_event_ids": [
+            row["event_id"] for row in exact_uncovered],
+        "exact_coverage_record": exact_coverage,
         "oracle_native_categories_live_proven": False,
         "plain": (
             "Slip population built %s categories, %s filled and "
             "%s, %s legs in total. Signed Arbiter finals "
-            "covered by at least one slip leg: %s of %s. Every "
+            "covered by at least one slip leg: %s of %s, "
+            "fixture coverage %s of %s, exact coverage %s of %s, "
+            "synthetic-only %s. Every "
             "uncovered final is named by event identifier with "
             "its reason, and an uncovered final with no pool "
             "reason on record is named unexplained. Oracle "
@@ -358,7 +494,9 @@ def category_population_census(categories, final_event_ids,
             "this board.%s"
             % (len(per_category), filled, empty_words,
                total_legs, len(finals) - len(uncovered),
-               len(finals), fault_words)),
+               len(finals), len(fixture_covered_ids),
+               len(finals), len(exact_covered_ids), len(finals),
+               len(synthetic_only_ids), fault_words)),
     }
 
 
@@ -1466,7 +1604,13 @@ def build(run_dir, now=None, future_only=True, checker=None,
              and row.get("arbiter_final") is True],
             uncovered_reasons=_uncovered_reasons,
             builder_status=(result["repository_slips"] or {})
-            .get("status"))
+            .get("status"),
+            signed_final_identities=[
+                row for row in applied
+                if row.get("verdict") == "SELECTION"
+                and row.get("arbiter_final") is True],
+            exact_coverage=slips_document.get(
+                "exact_final_coverage"))
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
     # withholds loudly and names the fix. A collapsed board
