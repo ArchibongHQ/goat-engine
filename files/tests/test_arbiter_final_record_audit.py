@@ -14,7 +14,9 @@ to watchlist only or block clean category consideration. They rank
 cleanest first and are labelled honestly. The clean value floor,
 the overlap cap of three, banned markets and no padding stay.
 Hard blocks stay for kicked off, no markets, banned direction,
-not supported audit where doctrine is hard, and stale audit.
+not supported audit on an unsigned row, and stale audit. On
+the exact signed final that audit label ranks and prints,
+lane 213 and lane 229 on 25 December 2026.
 """
 import json
 import os
@@ -162,9 +164,14 @@ class ArbiterFinalRecord(unittest.TestCase):
 
     def test_thin_stamp_alone_does_not_fence_arbiter_final(self):
         row = chelsea_row()
+        # Test-change-reason: lane 229, 25 December 2026.
+        # Signed detection reads the explicit stamp only,
+        # because mode live alone also rides No bet rows and
+        # refused finals. Production applied rows carry
+        # arbiter_final true, so this row now carries it too.
         row.update(thin_data=True, data_tier="thin",
                    story_thin_data=True, story_data_100=35.0,
-                   data_score_published=35.0,
+                   data_score_published=35.0, arbiter_final=True,
                    arbiter={"mode": "live", "chosen_engine": "oracle"},
                    slip_eligible=True)
         self.assertTrue(bp.gate_pass(row, NOW))
@@ -178,7 +185,7 @@ class ArbiterFinalRecord(unittest.TestCase):
         base = chelsea_row()
         base.update(arbiter={"mode": "live",
                              "chosen_engine": "oracle"},
-                    slip_eligible=True)
+                    arbiter_final=True, slip_eligible=True)
         below_floor = dict(base, lb_ev=-0.30)
         # Test-change-reason: Peter 24 Dec 2026 discard
         # authorisation. Below the former clean floor is a
@@ -189,7 +196,18 @@ class ArbiterFinalRecord(unittest.TestCase):
         not_supported = json.loads(json.dumps(base))
         not_supported["goal_verifier"]["evidence_audit"][
             "verdict"] = "NOT_SUPPORTED"
-        self.assertFalse(bp.gate_pass(not_supported, NOW))
+        # Test-change-reason: lane 213 and lane 229, 25
+        # December 2026. NOT_SUPPORTED on the exact signed
+        # final ranks behind cleaner legs and never watchlists
+        # it, on the card exactly as in slip admission. The
+        # same label on an unsigned row still fences, and
+        # synthetic legs keep the parity fence pending
+        # Peter's ruling.
+        self.assertTrue(bp.gate_pass(not_supported, NOW))
+        unsigned = json.loads(json.dumps(not_supported))
+        unsigned["arbiter_final"] = False
+        unsigned.pop("arbiter", None)
+        self.assertFalse(bp.gate_pass(unsigned, NOW))
         banned = dict(base, market="Over/Under", outcome="Under 2.5")
         self.assertFalse(bp.gate_pass(banned, NOW))
         started = dict(base,

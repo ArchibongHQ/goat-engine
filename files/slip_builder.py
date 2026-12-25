@@ -1403,7 +1403,15 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
 # Build rules section 5, staged 18 Dec 2026. This replaces the
 # C-plus labels-only rule for the named cases; the board pick is
 # unchanged (F-351), only slip admission changes:
-# - NOT_SUPPORTED audit: no slip at all, Lottery included.
+# - NOT_SUPPORTED audit: fences an unsigned row from every
+#   slip, Lottery included. On the exact signed Arbiter final
+#   it prints and penalty-ranks behind cleaner legs and never
+#   fences, because downstream code must not erase what
+#   Arbiter signed (lane 213 and lane 229, 25 Dec 2026).
+#   Synthetic legs from a signed fixture keep the parity
+#   evidence_floor fence pending Peter's ruling, named in
+#   leg_parity.stamp_parity. Do not rebuild the signed fence
+#   from this comment block.
 # - M1 hard trigger: no clean slip; Lottery only, labelled
 #   speculative on the leg and the slip.
 # - thin_data: no slip at all (was config-flag-only; xG, NONSENIOR
@@ -1540,8 +1548,15 @@ def _arbiter_final(v):
     """Arbiter final selection, one definition in leg_parity."""
     if _parity is not None:
         return _parity.arbiter_final(v)
-    arbiter = (v or {}).get("arbiter")
-    return isinstance(arbiter, dict) and arbiter.get("mode") == "live"
+    # Explicit stamp only, lane 229: mode live alone rides
+    # No bet rows and refused finals and never proves a
+    # signed final. An explicit false stamp wins.
+    v = v or {}
+    if v.get("arbiter_final") is True:
+        return True
+    if v.get("arbiter_final") is False:
+        return False
+    return v.get("source") == "arbiter_final"
 
 
 def speculative_labels(v, cfg=None):
@@ -1765,8 +1780,9 @@ def slip_admission(leg, cfg, category, verdict=None):
             and category != LOTTERY_CATEGORY:
         # Supported-only nowhere (24 Dec 2026): a weakly
         # supported clean sheet leg ranks with its label and
-        # penalty. NOT_SUPPORTED still fences above, for every
-        # category. The alt disclosure below still binds.
+        # penalty. NOT_SUPPORTED still fences an unsigned leg
+        # above, for every category, and ranks a signed final.
+        # The alt disclosure below still binds.
         is_alt = bool(leg.get("is_alt")) or str(
             leg.get("sourced_from") or "").startswith(
                 ("family_best_line", "family_priced_line"))

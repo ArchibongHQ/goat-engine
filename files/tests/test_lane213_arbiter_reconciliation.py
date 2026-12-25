@@ -28,6 +28,7 @@ STAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, STAGE)
 
 import arbiter_producer  # noqa: E402
+import board_presentation  # noqa: E402
 import leg_parity  # noqa: E402
 import release_gates  # noqa: E402
 import slip_builder  # noqa: E402
@@ -157,6 +158,243 @@ class TestBufferFixturesNeverSigned(unittest.TestCase):
         for entry in excluded:
             self.assertIn("buffer", entry["reason"])
             self.assertIn("Nigerian time", entry["reason"])
+
+
+class TestPresentationNeverWatchlistsSignedFinal(unittest.TestCase):
+    """Lane 229 review repair, 25 December 2026.
+
+    The slip builder admitted the signed final while the card
+    still called it watchlist and analysis only. One label must
+    read the same way on every surface: ranking evidence on the
+    exact signed leg, a fence on unsigned rows.
+    """
+
+    NOW = datetime(2026, 12, 25, 13, 50, tzinfo=WAT)
+
+    def row(self, **kw):
+        base = final_row(implied_prob=63.3, slip_eligible=True)
+        base.update(kw)
+        return base
+
+    def test_gate_pass_and_watchlist_reason_admit_signed_final(self):
+        row = self.row()
+        self.assertFalse(board_presentation.audit_blocked(row))
+        self.assertTrue(
+            board_presentation.gate_pass(row, self.NOW))
+        self.assertEqual(
+            board_presentation.watchlist_reason(row, self.NOW), "")
+        self.assertEqual(
+            board_presentation.pick_label(row, self.NOW),
+            "Slip-eligible")
+
+    def test_card_text_prints_ranking_evidence_not_analysis_only(self):
+        text = board_presentation.card_text(self.row(), self.NOW)
+        self.assertIn("ranks it behind cleaner legs", text)
+        self.assertNotIn("analysis only and not in slips", text)
+        self.assertNotIn("cannot enter any slip", text)
+
+    def test_signed_final_blocked_for_other_reason_names_no_audit_fence(self):
+        row = self.row(slip_eligible=False)
+        reason = board_presentation.watchlist_reason(row, self.NOW)
+        self.assertIn("not allowed in slips", reason)
+        self.assertNotIn("cannot enter any slip", reason)
+
+    def test_unsigned_row_still_watchlisted_by_audit_label(self):
+        row = self.row(arbiter_final=False, arbiter=None)
+        self.assertTrue(board_presentation.audit_blocked(row))
+        self.assertFalse(
+            board_presentation.gate_pass(row, self.NOW))
+        self.assertIn(
+            "cannot enter any slip",
+            board_presentation.watchlist_reason(row, self.NOW))
+
+    def test_mode_live_alone_is_not_a_signed_final(self):
+        # A No bet row carries the live Arbiter stamp for the
+        # record with arbiter_final false. Mode alone must never
+        # promote it, or a refused stamp reads as signed.
+        row = self.row(arbiter_final=False,
+                       arbiter={"mode": "live",
+                                "chosen_engine": "goat"})
+        self.assertFalse(leg_parity.arbiter_final(row))
+        self.assertFalse(board_presentation.arbiter_final(row))
+        self.assertTrue(board_presentation.audit_blocked(row))
+        self.assertEqual(
+            release_gates.audit_disposition(row)["status"],
+            "hard_block")
+
+    def test_explicit_stamps_are_the_signed_detection(self):
+        self.assertTrue(leg_parity.arbiter_final(
+            {"arbiter_final": True}))
+        self.assertTrue(leg_parity.arbiter_final(
+            {"source": "arbiter_final"}))
+        # An explicit false stamp wins over a copied source
+        # label: the producer refused or never applied that
+        # final, and no reader may resurrect it.
+        self.assertFalse(leg_parity.arbiter_final(
+            {"arbiter_final": False, "source": "arbiter_final",
+             "arbiter": {"mode": "live"}}))
+
+
+class TestReconciliationCountsAppliedRows(unittest.TestCase):
+    def build_record(self, future_only=True):
+        result = {
+            "summary": {"chosen": 2, "chosen_goat": 1,
+                        "chosen_oracle": 1, "producer_faults": 1},
+            "fixtures": [
+                {"event_id": "sr:match:1",
+                 "final_pick": {"chosen_engine": "goat"}},
+                {"event_id": "sr:match:2",
+                 "final_pick": {"chosen_engine": "oracle"}},
+                {"event_id": "sr:match:3", "final_pick": None},
+            ],
+        }
+        applied = [
+            {"eventId": "sr:match:1", "verdict": "SELECTION",
+             "arbiter_final": True},
+            {"eventId": "sr:match:2", "verdict": "NO_BET",
+             "arbiter_final": False,
+             "no_bet_reason": "gate blocked"},
+            {"eventId": "sr:match:3", "verdict": "NO_BET",
+             "arbiter_final": False},
+            {"eventId": "sr:match:4", "verdict": "NO_BET",
+             "arbiter_final": False},
+            {"eventId": "sr:match:5", "verdict": "NO_BET",
+             "arbiter_final": False},
+            {"eventId": "sr:match:6", "verdict": "NO_BET",
+             "arbiter_final": False},
+            {"eventId": "sr:match:7", "verdict": "NO_BET",
+             "arbiter_final": False},
+        ]
+        universe = [{"eventId": "sr:match:%d" % n}
+                    for n in range(1, 8)]
+        selected = universe[:5]
+        skipped = [
+            {"event_id": "sr:match:4",
+             "reason": "srl_simulated: Simulated fixture"},
+            {"event_id": "sr:match:5",
+             "reason": "no exact offered markets"},
+        ]
+        buffer_exclusions = [{
+            "event_id": "sr:match:6",
+            "reason": "No bet (buffer): inside the buffer"}]
+        return arbiter_producer.reconciliation_record(
+            result, applied, universe, selected, skipped,
+            buffer_exclusions if future_only else [],
+            future_only=future_only)
+
+    def test_signed_selections_counted_from_applied_rows(self):
+        rec = self.build_record()
+        self.assertEqual(rec["universe_verdict_rows"], 7)
+        self.assertEqual(rec["arbiter_choices"], 2)
+        self.assertEqual(rec["signed_selections"], 1)
+        self.assertEqual(rec["producer_faults"], 1)
+        self.assertEqual(
+            rec["choice_to_selection_exclusion_count"], 1)
+        exclusion = rec["choice_to_selection_exclusions"][0]
+        self.assertEqual(exclusion["event_id"], "sr:match:2")
+        self.assertIn("No bet", exclusion["reason"])
+        self.assertEqual(rec["buffer_exclusions"], 1)
+        self.assertEqual(rec["producer_skipped"], 2)
+        self.assertEqual(
+            len(rec["producer_skipped_entries"]), 2)
+        self.assertEqual(
+            rec["producer_skipped_by_reason"],
+            {"srl_simulated: Simulated fixture": 1,
+             "no exact offered markets": 1})
+        self.assertEqual(
+            rec["not_considered_for_signing_count"], 1)
+        self.assertIn("1 signed selection", rec["plain"])
+        self.assertNotIn("every choice is a signed selection",
+                         rec["plain"])
+
+    def test_all_fixtures_pass_prints_no_buffer_sentence(self):
+        rec = self.build_record(future_only=False)
+        self.assertEqual(rec["buffer_exclusions"], 0)
+        self.assertIn("did not run", rec["plain"])
+        self.assertNotIn(
+            "excluded by name before signing", rec["plain"])
+
+
+class TestCensusReasonsFailClosed(unittest.TestCase):
+    def test_empty_category_without_reason_fails_census_closed(self):
+        census = arbiter_producer.category_population_census(
+            {"three_odds": {"legs": [], "empty_reason": None},
+             "lottery_ticket": {
+                 "legs": [{"event_id": "sr:match:1"}],
+                 "empty_reason": None}},
+            ["sr:match:1", "sr:match:2"],
+            uncovered_reasons={
+                "sr:match:2": "lottery_full_40: Lottery already "
+                              "carries forty legs"})
+        self.assertFalse(census["census_complete"])
+        self.assertEqual(
+            census["empty_categories_without_reason"],
+            ["three_odds"])
+        self.assertIn("without a named reason", census["plain"])
+        self.assertNotIn("empty with a named reason each",
+                         census["plain"])
+        self.assertEqual(
+            census["finals_uncovered"],
+            [{"event_id": "sr:match:2",
+              "reason": "lottery_full_40: Lottery already "
+                        "carries forty legs"}])
+
+    def test_uncovered_final_without_pool_reason_is_unexplained(self):
+        census = arbiter_producer.category_population_census(
+            {"lottery_ticket": {"legs": [],
+                                "empty_reason": "no candidate"}},
+            ["sr:match:9"])
+        self.assertTrue(census["census_complete"])
+        uncovered = census["finals_uncovered"][0]
+        self.assertEqual(uncovered["event_id"], "sr:match:9")
+        self.assertIn("unexplained", uncovered["reason"])
+
+
+class TestSyntheticParityBoundaryPendingRuling(unittest.TestCase):
+    """The audit label on a synthetic leg, a different market
+    from the signed final, still fences through parity. That
+    fence is Peter's pending ruling: keep it, narrow it to its
+    own market, or remove it. Lane 229 does not remove it and
+    does not claim the audit fence is closed. The exact signed
+    leg reaches slips, proven above. The synthetic leg stays
+    fenced until Peter rules.
+    """
+
+    def test_synthetic_leg_still_fenced_by_parity_evidence_floor(self):
+        verdict = final_row(implied_prob=63.3)
+        synthetic = {
+            "eventId": verdict["eventId"],
+            "market": "Over/Under", "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": 1.17,
+            "confidence": 80.0, "c_hat": 80.0,
+            "ev_value": round(80.0 * 1.17 - 100.0, 1),
+            "sourced_from": "family_best_line",
+            "evidence_verdict": "NOT_SUPPORTED",
+        }
+        record = leg_parity.stamp_parity(synthetic, verdict)
+        self.assertFalse(record["ok"])
+        self.assertIn("evidence_floor", record["reasons"])
+        self.assertTrue(leg_parity.parity_required(synthetic))
+
+    def test_exact_signed_leg_admission_stays_open(self):
+        cfg = slip_builder.load_config(CONFIG)
+        ok, reasons = slip_builder.slip_admission(
+            final_row(), cfg, "lottery_ticket")
+        self.assertTrue(ok, reasons)
+
+
+class TestStaleContractCommentsRemoved(unittest.TestCase):
+    def test_no_comment_rebuilds_the_signed_final_fence(self):
+        stale = {
+            "slip_builder.py": "no slip at all, Lottery included",
+            "leg_parity.py": "block every slip at booking too",
+            "release_gates.py": "hard-block everywhere",
+            "board_presentation.py": "hard block, Q4",
+        }
+        for name, phrase in stale.items():
+            with open(os.path.join(STAGE, name),
+                      encoding="utf-8") as fh:
+                self.assertFalse(phrase in fh.read(), name)
 
 
 if __name__ == "__main__":

@@ -99,11 +99,22 @@ def arbiter_final(leg):
     Hard blocks still fence it. This one definition is read by
     the board cards, the clean pool and the slip builder, so the
     three surfaces cannot split again.
+
+    Lane 229, 25 December 2026: detection reads the explicit
+    stamp only. The producer stamps arbiter_final true on a
+    signed selection row and false on a No bet row that keeps
+    the live Arbiter record for scoring, and on a row whose
+    final record was refused as malformed. Mode live alone
+    therefore never proves a signed final, and an explicit
+    false stamp wins over a copied source label. A final pick
+    leg itself carries source arbiter_final with no row stamp,
+    and that leg stamp still counts.
     """
     leg = leg or {}
-    arbiter = leg.get("arbiter")
-    if isinstance(arbiter, dict) and arbiter.get("mode") == "live":
+    if leg.get("arbiter_final") is True:
         return True
+    if leg.get("arbiter_final") is False:
+        return False
     return leg.get("source") == "arbiter_final"
 CLEAN_CATEGORIES = frozenset({
     # Strategy slips, 17 Dec 2026 (12 categories, clean floor).
@@ -440,6 +451,18 @@ def stamp_parity(leg, verdict, bound_odds=None):
     evidence = evidence_verdict_of(leg, verdict)
     leg["evidence_verdict"] = evidence
     if evidence == "NOT_SUPPORTED":
+        # Pending Peter ruling boundary, named lane 229 on
+        # 25 December 2026. Parity judges synthetic legs, a
+        # different market from the signed final, and the
+        # audit label earned on the final market still fences
+        # those legs here, in Tier 1 admission and in the
+        # oracle views. Whether that cross-market fence stays,
+        # narrows to its own market, or goes is Peter's ruling
+        # to make. The exact signed leg itself is not judged
+        # here: slip admission admits it with the label
+        # printed and penalty ranked, and no lane may claim
+        # the audit fence is closed while this synthetic
+        # fence stands.
         reasons.append("evidence_floor")
     elif evidence == "UNVERIFIABLE":
         labels.append("audit_unverifiable")
@@ -697,9 +720,14 @@ def slip_admission_ok(category, leg, odds=None):
     Overnight record keeps its label-only exception."""
     if overnight_record_exempt(category, leg):
         return True
-    # B3: NOT_SUPPORTED and thin block every slip at booking too,
-    # Lottery included, no exception. The carried Overnight record
-    # above is already booked and cannot be unbooked.
+    # Audit bars at booking: NOT_SUPPORTED fences an unsigned
+    # leg on every slip, Lottery included, and ranks a signed
+    # Arbiter final behind cleaner legs with the label printed
+    # (lane 213, 25 December 2026). Thin data follows the same
+    # signed scope below. The carried Overnight record above
+    # is already booked and cannot be unbooked. Synthetic legs
+    # from a signed fixture still fence through parity
+    # evidence_floor, pending Peter's ruling named there.
     if audit_block_reasons(leg, category):
         return False
     if (leg or {}).get("thin_data") and not arbiter_final(leg):

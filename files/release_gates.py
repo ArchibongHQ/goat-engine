@@ -26,8 +26,14 @@ Rules carried here:
 - Exact leg identity is market name plus specifier plus
   outcome. Card, verifier and slip must match on identity,
   odds and probability, or the card is withheld.
-- Stale audit and NOT_SUPPORTED hard-block everywhere, Lottery
-  included. UNVERIFIABLE on its own is a printed label and a
+- Stale audit hard-blocks everywhere, Lottery included.
+  NOT_SUPPORTED hard-blocks an unsigned row everywhere and
+  ranks the exact signed Arbiter final behind cleaner legs
+  with the label printed, never erasing it downstream (lane
+  213 and lane 229, 25 December 2026). Synthetic legs from
+  a signed fixture keep their parity fence pending Peter's
+  ruling, named in leg_parity. UNVERIFIABLE on its own is a
+  printed label and a
   ranking penalty on every slip, three odds and Enhanced
   included, never a fence (Peter standing rule; lane 197,
   25 Dec 2026, after the label alone emptied both three odds
@@ -545,8 +551,9 @@ def audit_disposition(v, cfg=None):
     ranks without fencing (Peter standing rule; lane 197,
     25 Dec 2026). A config copy that still lists UNVERIFIABLE
     as ineligible cannot bring the fence back. Hard reasons
-    are unchanged: NOT_SUPPORTED, a stale audit under config,
-    a missing audit and an unknown verdict still block, and
+    are unchanged for unsigned rows: NOT_SUPPORTED, a stale
+    audit under config, a missing audit and an unknown
+    verdict still block, and
     when one rides with the label the hard reason is named
     first and the label follows it."""
     t = _cfg(cfg)["thresholds"]
@@ -554,12 +561,17 @@ def audit_disposition(v, cfg=None):
     # Lane 213, 25 Dec 2026: NOT_SUPPORTED on a signed Arbiter
     # final is a printed ranking label, never a hard block
     # that withholds the board and erases the final downstream.
-    _arb = v.get("arbiter") if isinstance(v, dict) else None
-    _signed = (isinstance(v, dict) and (
-        v.get("arbiter_final") is True
-        or v.get("source") == "arbiter_final"
-        or (isinstance(_arb, dict)
-            and _arb.get("mode") == "live")))
+    # Lane 229: explicit stamp only. Mode live alone rides
+    # No bet rows and refused finals, so it never proves a
+    # signed final here, and an explicit false stamp wins
+    # over a copied source label. One definition with
+    # leg_parity.arbiter_final.
+    _signed = False
+    if isinstance(v, dict):
+        if v.get("arbiter_final") is True:
+            _signed = True
+        elif v.get("arbiter_final") is not False:
+            _signed = v.get("source") == "arbiter_final"
     if _signed and labels == ["NOT_SUPPORTED"]:
         return {"status": "ok", "reasons": ["audit_not_supported"]}
     label_reasons = (["audit_unverifiable"]

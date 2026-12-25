@@ -99,7 +99,8 @@ def _kickoff(row):
     return parsed
 
 
-def category_population_census(categories, final_event_ids):
+def category_population_census(categories, final_event_ids,
+                               uncovered_reasons=None):
     """Category population beside the Arbiter choice census.
 
     Lane 213 addendum, 25 Dec 2026, supporting the lane 212
@@ -110,10 +111,21 @@ def category_population_census(categories, final_event_ids):
     census reports the categories actually built and never
     claims a native family that did not populate. Every
     signed final is either covered by at least one slip leg
-    or named uncovered, so choices, selections and slip legs
-    reconcile per category and in total.
+    or named uncovered with a reason, so choices, selections
+    and slip legs reconcile per category and in total.
+
+    Lane 229 review repair: an identifier is not an exception
+    reason, and an empty category with no recorded reason
+    fails this census closed. The plain sentence follows the
+    counted numbers and never claims a named reason that the
+    record does not carry. An uncovered final with no pool
+    reason on record is named unexplained, in full words, so
+    the drop can never read as a lawful exception.
     """
     finals = [str(event_id) for event_id in final_event_ids or []]
+    reasons = {str(key): str(value)
+               for key, value in (uncovered_reasons or {}).items()
+               if str(value or "").strip()}
     per_category = {}
     covered = set()
     total_legs = 0
@@ -128,34 +140,186 @@ def category_population_census(categories, final_event_ids):
             "unique_fixtures": len(set(events)),
             "empty_reason": (info or {}).get("empty_reason"),
         }
-    uncovered = [event_id for event_id in finals
-                 if event_id not in covered]
+    empty_without_reason = sorted(
+        name for name, row in per_category.items()
+        if not row["legs"]
+        and not str(row.get("empty_reason") or "").strip())
+    uncovered_ids = [event_id for event_id in finals
+                     if event_id not in covered]
+    uncovered = [{
+        "event_id": event_id,
+        "reason": reasons.get(event_id) or (
+            "unexplained: no slip leg carried this signed "
+            "final and no pool record named a reason, so "
+            "this drop is a defect to fix before booking, "
+            "never a lawful exception"),
+    } for event_id in uncovered_ids]
+    filled = sum(1 for row in per_category.values() if row["legs"])
+    empty = len(per_category) - filled
+    if empty_without_reason:
+        empty_words = (
+            "%s empty, %s of them without a named reason "
+            "(%s), so this census does not prove lawful "
+            "emptiness and fails closed"
+            % (empty, len(empty_without_reason),
+               ", ".join(empty_without_reason)))
+    else:
+        empty_words = "%s empty with a named reason each" % empty
     return {
         "categories": per_category,
         "category_count": len(per_category),
-        "filled_categories": sum(
-            1 for row in per_category.values() if row["legs"]),
-        "empty_categories": sum(
-            1 for row in per_category.values() if not row["legs"]),
+        "filled_categories": filled,
+        "empty_categories": empty,
+        "empty_categories_without_reason": empty_without_reason,
+        "census_complete": not empty_without_reason,
         "total_legs": total_legs,
         "signed_finals": len(finals),
         "finals_covered_by_slip_legs": len(finals) - len(uncovered),
-        "finals_uncovered_event_ids": uncovered,
+        "finals_uncovered": uncovered,
+        "finals_uncovered_event_ids": uncovered_ids,
         "oracle_native_categories_live_proven": False,
         "plain": (
             "Slip population built %s categories, %s filled and "
-            "%s empty with a named reason each, %s legs in "
-            "total. Signed Arbiter finals covered by at least "
-            "one slip leg: %s of %s. Uncovered finals are named "
-            "by event identifier and are never silently "
-            "dropped. Oracle native slip categories are not "
-            "live proven on this board."
-            % (len(per_category),
-               sum(1 for row in per_category.values() if row["legs"]),
-               sum(1 for row in per_category.values()
-                   if not row["legs"]),
+            "%s, %s legs in total. Signed Arbiter finals "
+            "covered by at least one slip leg: %s of %s. Every "
+            "uncovered final is named by event identifier with "
+            "its reason, and an uncovered final with no pool "
+            "reason on record is named unexplained. Oracle "
+            "native slip categories are not live proven on "
+            "this board."
+            % (len(per_category), filled, empty_words,
                total_legs, len(finals) - len(uncovered),
                len(finals))),
+    }
+
+
+def reconciliation_record(result, applied, universe_rows,
+                          selected_rows, skipped,
+                          buffer_exclusions, future_only=True):
+    """Arbiter choices reconciled to applied board rows.
+
+    Lane 229 review repair, 25 December 2026. The first
+    record set signed selections equal to the summary chosen
+    count, which counts fixtures with a final pick. Applied
+    selections can be fewer: a No bet verdict row keeps its
+    verdict with the final in the stamp for the record and
+    scoring, and a malformed final record is refused and
+    clears the stamp. This record counts signed selections
+    from the applied rows themselves, names every choice
+    that did not become a signed selection by event and
+    reason, counts producer skips by reason with one name
+    carrying one meaning, and reconciles the universe rows
+    to signing. The plain sentence follows the counted
+    numbers. On the all-fixtures pass the buffer exclusion
+    did not run, and the sentence says so instead of
+    printing a buffer claim that never happened.
+    """
+    summary = (result or {}).get("summary") or {}
+    fixtures = (result or {}).get("fixtures") or []
+    applied_by_id = {
+        str(row.get("eventId")): row for row in applied or []
+        if isinstance(row, dict)}
+    signed = [row for row in applied or []
+              if isinstance(row, dict)
+              and row.get("verdict") == "SELECTION"
+              and row.get("arbiter_final") is True]
+    exclusions = []
+    for fixture in fixtures:
+        if not fixture.get("final_pick"):
+            continue
+        event_id = str(fixture.get("event_id"))
+        row = applied_by_id.get(event_id) or {}
+        if row.get("verdict") == "SELECTION" \
+                and row.get("arbiter_final") is True:
+            continue
+        if row.get("double_chance_cover_refused_reason"):
+            reason = ("the Arbiter final record was refused: "
+                      + str(row[
+                          "double_chance_cover_refused_reason"]))
+        elif row.get("verdict") != "SELECTION":
+            reason = (
+                "the board verdict stayed No bet, so this "
+                "Arbiter choice is kept in the stamp for the "
+                "record and for scoring and does not enter "
+                "the slip pool")
+            if row.get("no_bet_reason"):
+                reason += ": " + str(row["no_bet_reason"])
+        else:
+            reason = (
+                "the applied selection carries no explicit "
+                "signed final stamp, so this choice did not "
+                "become a signed selection and the missing "
+                "stamp is the named fault")
+        exclusions.append({"event_id": event_id,
+                           "reason": reason})
+    skipped = list(skipped or [])
+    skipped_by_reason = {}
+    for entry in skipped:
+        reason = str((entry or {}).get("reason") or
+                     "reason not recorded")
+        skipped_by_reason[reason] = \
+            skipped_by_reason.get(reason, 0) + 1
+    buffer_exclusions = list(buffer_exclusions or [])
+    universe_ids = [str(row.get("eventId"))
+                    for row in universe_rows or []
+                    if isinstance(row, dict)]
+    considered_ids = {str(row.get("eventId"))
+                      for row in selected_rows or []
+                      if isinstance(row, dict)}
+    buffer_ids = {str(entry.get("event_id"))
+                  for entry in buffer_exclusions}
+    not_considered = [event_id for event_id in universe_ids
+                      if event_id not in considered_ids
+                      and event_id not in buffer_ids]
+    choices = summary.get("chosen")
+    if future_only:
+        buffer_words = (
+            "Fixtures inside the thirty minute buffer are "
+            "excluded by name before signing: %s on this "
+            "board." % len(buffer_exclusions))
+    else:
+        buffer_words = (
+            "This was the all-fixtures pass, so the thirty "
+            "minute buffer exclusion did not run and no "
+            "buffer claim is made for this board.")
+    plain = (
+        "Arbiter made %s choices, %s GOAT and %s Oracle. "
+        "Counted on the applied board rows, %s signed "
+        "selection%s reached the board, and %s choice%s did "
+        "not become a signed selection, each named by event "
+        "identifier with its reason. Producer faults with no "
+        "final pick: %s. Producer skips before signing: %s, "
+        "counted by reason. %s"
+        % (choices, summary.get("chosen_goat"),
+           summary.get("chosen_oracle"), len(signed),
+           "" if len(signed) == 1 else "s", len(exclusions),
+           "" if len(exclusions) == 1 else "s",
+           summary.get("producer_faults"), len(skipped),
+           buffer_words))
+    return {
+        "universe_verdict_rows": len(universe_ids),
+        "rows_considered_for_signing": len(considered_ids),
+        "not_considered_for_signing_count": len(not_considered),
+        "not_considered_for_signing_event_ids": not_considered,
+        "arbiter_choices": choices,
+        "chosen_goat": summary.get("chosen_goat"),
+        "chosen_oracle": summary.get("chosen_oracle"),
+        "producer_faults": summary.get("producer_faults"),
+        "signed_selections": len(signed),
+        "signed_selection_event_ids": [
+            str(row.get("eventId")) for row in signed],
+        "choice_to_selection_exclusion_count": len(exclusions),
+        "choice_to_selection_exclusions": exclusions,
+        "buffer_exclusions": len(buffer_exclusions),
+        "buffer_excluded_event_ids": [
+            entry["event_id"] for entry in buffer_exclusions],
+        "buffer_exclusion_entries": buffer_exclusions,
+        "producer_skipped": len(skipped),
+        "producer_skipped_entries": skipped,
+        "producer_skipped_by_reason": dict(
+            sorted(skipped_by_reason.items())),
+        "future_only": bool(future_only),
+        "plain": plain,
     }
 
 
@@ -959,27 +1123,10 @@ def build(run_dir, now=None, future_only=True, checker=None,
     result = arbiter_live.run_live(bundle, checker=checker)
     result["future_fixtures"] = len(prepared)
     result["buffer_exclusions"] = buffer_exclusions
-    result["producer_skipped"] = skipped + buffer_exclusions
-    summary = result.get("summary") or {}
-    result["reconciliation"] = {
-        "arbiter_choices": summary.get("chosen"),
-        "chosen_goat": summary.get("chosen_goat"),
-        "chosen_oracle": summary.get("chosen_oracle"),
-        "signed_selections": summary.get("chosen"),
-        "buffer_exclusions": len(buffer_exclusions),
-        "buffer_excluded_event_ids": [
-            entry["event_id"] for entry in buffer_exclusions],
-        "producer_skipped": len(skipped),
-        "plain": (
-            "Arbiter made %s choices, %s GOAT and %s Oracle, "
-            "and every choice is a signed selection because "
-            "fixtures inside the thirty minute buffer are "
-            "excluded by name before signing. Buffer "
-            "exclusions on this board: %s."
-            % (summary.get("chosen"), summary.get("chosen_goat"),
-               summary.get("chosen_oracle"),
-               len(buffer_exclusions))),
-    }
+    # One name, one meaning, lane 229: producer_skipped holds
+    # producer skips only. Buffer exclusions ride their own
+    # field above and are never folded into the skip count.
+    result["producer_skipped"] = skipped
     result["restored_missing_kicked_off"] = [
         row["eventId"] for row in restored]
     result["generated_at_wat"] = now.isoformat()
@@ -1010,12 +1157,28 @@ def build(run_dir, now=None, future_only=True, checker=None,
         board_type=board_type)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
+    # Reconciliation counted after finals are applied, lane
+    # 229: signed selections come from the applied rows, and
+    # every choice that did not become one is named. The
+    # category census rides the same record, with uncovered
+    # reasons read from the slip builder fixture coverage
+    # pool record where it named them.
+    result["reconciliation"] = reconciliation_record(
+        result, applied, rows, selected, skipped,
+        buffer_exclusions, future_only=future_only)
+    _coverage = (slips_document.get("fixture_coverage")
+                 or {})
+    _uncovered_reasons = {
+        str(entry.get("eventId")): entry.get("reason")
+        for entry in _coverage.get("uncovered") or []
+        if isinstance(entry, dict)}
     result["reconciliation"]["category_population"] = \
         category_population_census(
             (result["repository_slips"] or {}).get("categories"),
             [row.get("eventId") for row in applied
              if row.get("verdict") == "SELECTION"
-             and row.get("arbiter_final")])
+             and row.get("arbiter_final") is True],
+            uncovered_reasons=_uncovered_reasons)
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
     # withholds loudly and names the fix. A collapsed board
