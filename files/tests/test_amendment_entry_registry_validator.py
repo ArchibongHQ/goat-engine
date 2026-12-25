@@ -748,5 +748,37 @@ class WrapperTest(unittest.TestCase):
             self.assertNotIn(banned, source)
 
 
+class DepthGuardTests(unittest.TestCase):
+    # Lane741: hostile nesting refuses by name before the parser
+    # or the marker walk can recurse into a crash. Depth counts
+    # nested containers, root object included.
+    def nested_bytes(self, depth):
+        return ('{"a":' + "[" * (depth - 1) + "1"
+                + "]" * (depth - 1) + "}\n").encode()
+
+    def test_depth_at_cap_passes_parse(self):
+        obj, errors = validator.strict_load_registry(
+            self.nested_bytes(reliance.MAX_NESTING_DEPTH))
+        self.assertEqual(errors, [])
+        self.assertIsInstance(obj, dict)
+
+    def test_depth_beyond_cap_refuses_by_name(self):
+        for depth in (reliance.MAX_NESTING_DEPTH + 1, 1200):
+            obj, errors = validator.strict_load_registry(
+                self.nested_bytes(depth))
+            self.assertIsNone(obj, depth)
+            self.assertEqual([e["code"] for e in errors],
+                             ["nesting_too_deep"], depth)
+
+    def test_canonical_bytes_deep_object_refuses_by_name(self):
+        root = current = []
+        for _ in range(reliance.MAX_NESTING_DEPTH):
+            child = []
+            current.append(child)
+            current = child
+        with self.assertRaises(reliance.NestingTooDeep):
+            validator.canonical_registry_bytes(root)
+
+
 if __name__ == "__main__":
     unittest.main()

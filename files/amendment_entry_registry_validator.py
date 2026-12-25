@@ -144,6 +144,19 @@ def strict_load_registry(data):
                              "Leading whitespace breaks canonical form.",
                              "VA")]
 
+    # Lane741: hostile nesting refuses by name before the
+    # duplicate scanner, the parser, or the marker walk can
+    # recurse into a crash. The cap sits above the scanner cap,
+    # so a duplicate at depth 210 keeps its placeholder refusal.
+    try:
+        reliance.check_json_text_depth(text)
+    except reliance.NestingTooDeep:
+        return None, [_error(
+            "nesting_too_deep", "artefact bytes",
+            "Artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed.", "VA")]
+
     # Lane729: duplicate locators carry the parent path from the
     # reliance scanner, formatted through the closed allowlist, so
     # a known schema key locates exactly and every other key name
@@ -187,6 +200,16 @@ def strict_load_registry(data):
             "parse_invalid_utf8", "artefact bytes",
             "Artefact carries a number token beyond the parser "
             "conversion limit and refuses before judgement.", "VA")]
+    except RecursionError:
+        # Lane741 defence in depth: the text depth pre-scan makes
+        # this unreachable at the shared cap, but a caller running
+        # under a lowered recursion limit still meets a named
+        # refusal, never a crash.
+        return None, [_error(
+            "nesting_too_deep", "artefact bytes",
+            "Artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed.", "VA")]
     for _ in range(hook_duplicates[0] - len(scanned_duplicates)):
         errors.append(_error(
             "duplicate_key", "/<duplicate-key>",
@@ -218,20 +241,54 @@ def strict_load_registry(data):
 
 
 def _find_markers(value, path, errors):
-    if isinstance(value, _Marker):
-        errors.append(_error(value.kind, path or "/",
-                             "Only plain integers are lawful numbers "
-                             "in this artefact.", "VA"))
-    elif isinstance(value, dict):
-        for key in sorted(value):
-            segment = key if key in LOCATOR_KNOWN_KEYS else "<key>"
-            _find_markers(value[key], path + "/" + segment, errors)
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            _find_markers(item, "%s/%d" % (path, index), errors)
+    # Lane741: iterative walk, same document order as the old
+    # recursion (sorted object keys, list order), with the shared
+    # depth cap as a guard for direct callers. The strict loader
+    # pre-scans text depth, so the guard is defence in depth; a
+    # branch beyond the cap names nesting_too_deep once and is
+    # not descended.
+    stack = [(value, path, 0)]
+    while stack:
+        item, item_path, parent_depth = stack.pop()
+        if isinstance(item, _Marker):
+            errors.append(_error(
+                item.kind, item_path or "/",
+                "Only plain integers are lawful numbers "
+                "in this artefact.", "VA"))
+        elif isinstance(item, dict):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                errors.append(_error(
+                    "nesting_too_deep", item_path or "/",
+                    "Artefact nesting exceeds the shared depth "
+                    "cap and refuses before judgement; no part "
+                    "of the nested value is echoed.", "VA"))
+                continue
+            for key in reversed(sorted(item)):
+                segment = (key if key in LOCATOR_KNOWN_KEYS
+                           else "<key>")
+                stack.append((item[key],
+                              item_path + "/" + segment, depth))
+        elif isinstance(item, list):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                errors.append(_error(
+                    "nesting_too_deep", item_path or "/",
+                    "Artefact nesting exceeds the shared depth "
+                    "cap and refuses before judgement; no part "
+                    "of the nested value is echoed.", "VA"))
+                continue
+            for index in range(len(item) - 1, -1, -1):
+                stack.append((item[index],
+                              "%s/%d" % (item_path, index), depth))
 
 
 def canonical_registry_bytes(obj):
+    # Lane741: the encoder recurses, so the shared cap is checked
+    # first. The judged path reaches here only after closed-shape
+    # checks bound the depth near five; a deep direct value
+    # refuses by name instead of crashing.
+    reliance.check_value_depth(obj)
     text = json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False)
     return (text + "\n").encode("utf-8")
@@ -816,8 +873,12 @@ def main(argv=None, expected_sources=None):
         if raw is None:
             return None
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+            text = raw.decode("utf-8")
+            # Lane741: bundle records are untrusted bytes too, so
+            # the shared depth cap refuses before the parser.
+            reliance.check_json_text_depth(text)
+            return json.loads(text)
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise _BundleRecordRefusal(name)
 
     try:

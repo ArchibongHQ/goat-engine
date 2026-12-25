@@ -139,5 +139,53 @@ class DuplicateKeyPathTests(unittest.TestCase):
         self.assertEqual(reliance.duplicate_key_paths('not json'), [])
 
 
+class DepthGuardTests(unittest.TestCase):
+    # Lane741: one shared nesting cap. A real registry nests about
+    # five deep and a record schema under ten, so the cap carries
+    # wide headroom while staying far from the recursion limit.
+    def test_cap_and_text_depth_boundary(self):
+        cap = reliance.MAX_NESTING_DEPTH
+        self.assertEqual(cap, 256)
+        at_cap = "[" * cap + "1" + "]" * cap
+        self.assertEqual(reliance.check_json_text_depth(at_cap), cap)
+        for depth in (cap + 1, 1200):
+            text = "[" * depth + "1" + "]" * depth
+            with self.assertRaises(reliance.NestingTooDeep):
+                reliance.check_json_text_depth(text)
+        # Brackets inside strings, escaped quotes included, are
+        # text and never nesting.
+        self.assertEqual(
+            reliance.check_json_text_depth(
+                '{"a":"[[[\\"{{{"}'), 1)
+
+    def test_value_depth_boundary_and_cycle(self):
+        def nested(depth):
+            root = current = []
+            for _ in range(depth - 1):
+                child = []
+                current.append(child)
+                current = child
+            current.append(1)
+            return root
+
+        cap = reliance.MAX_NESTING_DEPTH
+        self.assertEqual(reliance.check_value_depth(1), 0)
+        self.assertEqual(reliance.check_value_depth({"a": [1]}), 2)
+        self.assertEqual(reliance.check_value_depth(nested(cap)), cap)
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.check_value_depth(nested(cap + 1))
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.check_value_depth(nested(1200))
+        cyclic = []
+        cyclic.append(cyclic)
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.check_value_depth(cyclic)
+
+    def test_duplicate_scanner_refuses_extreme_depth_by_name(self):
+        text = "[" * 1200 + "1" + "]" * 1200
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.duplicate_key_paths(text)
+
+
 if __name__ == "__main__":
     unittest.main()

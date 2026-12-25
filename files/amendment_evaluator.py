@@ -93,16 +93,31 @@ def sha256_hex(data):
 
 
 def _reject_floats(value, path="$"):
-    if isinstance(value, float):
-        raise ValueError("float at %s" % path)
-    if isinstance(value, dict):
-        for key, item in value.items():
+    # Lane741: iterative walk, same document order as the old
+    # recursion, with the shared depth cap. A deep or cyclic
+    # direct-caller value raises NestingTooDeep by name instead
+    # of recursing into a crash, and canonical encoding after
+    # this walk stays inside the cap.
+    stack = [(value, path, 0)]
+    while stack:
+        item, item_path, parent_depth = stack.pop()
+        if isinstance(item, float):
+            raise ValueError("float at %s" % item_path)
+        if isinstance(item, dict):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                raise reliance.NestingTooDeep()
             # Key names are withheld from locators, lane712: a
             # secret used as a key name must never echo.
-            _reject_floats(item, path + ".<key>")
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            _reject_floats(item, "%s[%d]" % (path, index))
+            for child in reversed(list(item.values())):
+                stack.append((child, item_path + ".<key>", depth))
+        elif isinstance(item, (list, tuple)):
+            depth = parent_depth + 1
+            if depth > reliance.MAX_NESTING_DEPTH:
+                raise reliance.NestingTooDeep()
+            for index in range(len(item) - 1, -1, -1):
+                stack.append((item[index],
+                              "%s[%d]" % (item_path, index), depth))
 
 
 def canonical_json_bytes(value):
@@ -187,6 +202,19 @@ def strict_load_json_bytes(data, label):
         raise RefusalError([_error(
             "unparseable_json", label, "artefact is not UTF-8 JSON")])
 
+    # Lane741: hostile nesting refuses by name before the
+    # duplicate scanner or the parser can recurse into a crash.
+    # The cap sits above the scanner cap, so a duplicate at
+    # depth 210 keeps its placeholder refusal.
+    try:
+        reliance.check_json_text_depth(text)
+    except reliance.NestingTooDeep:
+        raise RefusalError([_error(
+            "nesting_too_deep", label,
+            "artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
+
     duplicates = reliance.duplicate_key_paths(text)
     if duplicates:
         parent, key = duplicates[0]
@@ -217,6 +245,16 @@ def strict_load_json_bytes(data, label):
         parse_constant=no_constant, parse_float=no_float)
     try:
         value, end = decoder.raw_decode(text)
+    except RecursionError:
+        # Lane741 defence in depth: the text depth pre-scan makes
+        # this unreachable at the shared cap, but a caller running
+        # under a lowered recursion limit still meets a named
+        # refusal, never a crash.
+        raise RefusalError([_error(
+            "nesting_too_deep", label,
+            "artefact nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
     except ValueError as exc:
         raise RefusalError([_error(
             "unparseable_json", label, "strict JSON refused: %s" % exc)])
@@ -953,6 +991,13 @@ def validate_record_schema(record):
                        "the amendment record is one JSON object")]
     try:
         _reject_floats(record)
+    except reliance.NestingTooDeep:
+        # Lane741: deep nesting is its own named refusal, never
+        # folded into the float wording and never a crash.
+        schema.err("nesting_too_deep", "record",
+                   "record nesting exceeds the shared depth cap "
+                   "and refuses before judgement; no part of the "
+                   "nested value is echoed")
     except ValueError as exc:
         schema.err("wrong_type", "record",
                    "a float anywhere refuses: %s" % exc)
@@ -1117,6 +1162,16 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "synthetic_bundle_refused", "bundle.synthetic",
             "a synthetic bundle refuses without the test allowance, "
             "which the wrapper never passes")])
+    # Lane741: a deep or cyclic direct-caller record refuses by
+    # name before any serialisation walk, grants fixed false.
+    try:
+        reliance.check_value_depth(record)
+    except reliance.NestingTooDeep:
+        return dict(fixed, refusal=True, errors=[_error(
+            "nesting_too_deep", "record",
+            "record nesting exceeds the shared depth cap and "
+            "refuses before judgement; no part of the nested "
+            "value is echoed")])
     if not bundle.get("synthetic") and "syn571-" in json.dumps(record):
         return dict(fixed, refusal=True, errors=[_error(
             "synthetic_value_in_real_bundle", "record",

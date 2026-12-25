@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import amendment_evaluator as evaluator
+import amendment_reliance as reliance
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 TREE = "b" * 40
@@ -983,6 +984,62 @@ class RobustnessTests(unittest.TestCase):
         self.assertIsNotNone(refusal)
         self.assertIn("a.txt", refusal["detail"])
         self.assertIsNone(evaluator.compare_hash_maps(before, before))
+
+
+class DepthGuardTests(unittest.TestCase):
+    # Lane741: hostile nesting refuses by name in the strict
+    # loader, the schema walk, the pure entry, and canonical
+    # encoding. Depth counts nested containers.
+    def nested_bytes(self, depth):
+        return ("[" * depth + "1" + "]" * depth).encode()
+
+    def nested_object(self, depth):
+        root = current = {}
+        for _ in range(depth - 1):
+            child = {}
+            current["a"] = child
+            current = child
+        return root
+
+    def test_strict_load_depth_boundary(self):
+        cap = reliance.MAX_NESTING_DEPTH
+        value = evaluator.strict_load_json_bytes(
+            self.nested_bytes(cap), "record")
+        self.assertIsInstance(value, list)
+        for depth in (cap + 1, 1200):
+            with self.assertRaises(evaluator.RefusalError) as caught:
+                evaluator.strict_load_json_bytes(
+                    self.nested_bytes(depth), "record")
+            self.assertEqual(
+                [e["code"] for e in caught.exception.errors],
+                ["nesting_too_deep"], depth)
+
+    def test_deep_record_refuses_by_name_grants_false(self):
+        record = self.nested_object(1200)
+        errors = evaluator.validate_record_schema(record)
+        self.assertIn("nesting_too_deep",
+                      [e["code"] for e in errors])
+        result = evaluator.evaluate_amendment(
+            {"record": record, "evidence": {}})
+        self.assertTrue(result["refusal"])
+        self.assertIn("nesting_too_deep",
+                      [e["code"] for e in result["errors"]])
+        for grant in ("closes_issue_1", "census_pass",
+                      "permission_granted", "halt_lift_granted"):
+            self.assertFalse(result[grant], grant)
+
+    def test_canonical_bytes_depth_boundary(self):
+        cap = reliance.MAX_NESTING_DEPTH
+        root = current = []
+        for _ in range(cap - 1):
+            child = []
+            current.append(child)
+            current = child
+        current.append(1)
+        self.assertTrue(evaluator.canonical_json_bytes(root))
+        current.append([1])
+        with self.assertRaises(reliance.NestingTooDeep):
+            evaluator.canonical_json_bytes(root)
 
 
 if __name__ == "__main__":

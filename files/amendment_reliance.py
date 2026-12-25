@@ -111,6 +111,94 @@ def recount_probe_denominator(output_bytes):
     return recount
 
 
+# Nesting depth cap, lane741. Depth counts nested containers,
+# root included; scalars add nothing. A real registry artefact
+# nests about five deep and a record schema under ten, so 256
+# carries wide headroom for lawful shapes while keeping every
+# parser, walk, and encoder in both tools far from the Python
+# recursion limit, even inside a deep caller stack. It also
+# stays above the duplicate scanner cap of 200, so a duplicate
+# at depth 210 keeps its placeholder refusal instead of turning
+# into a depth refusal. Beyond the cap the artefact refuses by
+# name before judgement; nothing is judged, granted, or echoed.
+MAX_NESTING_DEPTH = 256
+
+
+class NestingTooDeep(ValueError):
+    """Artefact nesting exceeds MAX_NESTING_DEPTH, lane741.
+
+    Named refusal instead of a RecursionError crash in a parser
+    or walk: judgement stops, grants stay false, and no part of
+    the nested value is echoed.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "nesting deeper than %d containers refuses before "
+            "judgement; no part of the nested value is echoed"
+            % MAX_NESTING_DEPTH)
+
+
+def check_json_text_depth(text):
+    """Return the bracket depth of JSON text, or refuse by name.
+
+    Iterative scan before either strict parser runs, so hostile
+    nesting meets the cap before parser recursion. Brackets
+    inside strings never count. Malformed text is not judged
+    here; the strict parser still refuses it by its own name.
+    """
+    depth = 0
+    deepest = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_NESTING_DEPTH:
+                raise NestingTooDeep()
+            deepest = max(deepest, depth)
+        elif char in "]}":
+            if depth > 0:
+                depth -= 1
+    return deepest
+
+
+def check_value_depth(value):
+    """Return the container depth of a Python value, or refuse.
+
+    Iterative, so a deep or cyclic direct-caller value meets the
+    cap by name instead of recursing into a crash. A cycle
+    descends one level per lap and reaches the cap the same way.
+    """
+    deepest = 0
+    stack = [(value, 0)]
+    while stack:
+        item, parent_depth = stack.pop()
+        if isinstance(item, dict):
+            depth = parent_depth + 1
+            if depth > MAX_NESTING_DEPTH:
+                raise NestingTooDeep()
+            deepest = max(deepest, depth)
+            stack.extend((child, depth) for child in item.values())
+        elif isinstance(item, (list, tuple)):
+            depth = parent_depth + 1
+            if depth > MAX_NESTING_DEPTH:
+                raise NestingTooDeep()
+            deepest = max(deepest, depth)
+            stack.extend((child, depth) for child in item)
+    return deepest
+
+
 class _ScanStop(Exception):
     """Internal: duplicate scanner reached malformed or deep text."""
 
@@ -136,7 +224,10 @@ def duplicate_key_paths(text):
     Parent path segments are decoded object keys (str) and array
     indices (int). Malformed text returns the duplicates found
     before the fault; judgement refusal stays with the parser.
+    Text nested beyond MAX_NESTING_DEPTH raises NestingTooDeep
+    by name, lane741, before the recursive scan starts.
     """
+    check_json_text_depth(text)
     found = []
     length = len(text)
 
@@ -223,6 +314,10 @@ def duplicate_key_paths(text):
 
 
 def _canonical_json_bytes(value):
+    # Lane741: the encoder recurses, so the cap is checked first.
+    # The two callers pass module constants about four deep; a
+    # deep direct value refuses by name instead of crashing.
+    check_value_depth(value)
     text = json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False)
     return (text + "\n").encode("utf-8")
