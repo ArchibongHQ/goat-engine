@@ -4077,7 +4077,8 @@ def _carry_claimed_probability(leg, v):
     deep, so leg mutation never reaches the signed verdict.
     """
     source = (v or {}).get("claimed_probability")
-    if not isinstance(source, dict):
+    if not isinstance(source, dict) and not (v or {}).get(
+            "claimed_probability_stale_reason"):
         stamp = (v or {}).get("arbiter")
         if isinstance(stamp, dict):
             source = stamp.get("claimed_probability")
@@ -4098,7 +4099,8 @@ def _carry_claimed_probability(leg, v):
     if not isinstance(source, dict):
         leg.pop("claimed_probability", None)
         leg["claimed_probability_status"] = "missing"
-        leg["claimed_probability_reason"] = \
+        leg["claimed_probability_reason"] = (v or {}).get(
+            "claimed_probability_stale_reason") or \
             "claimed_probability_absent"
         return leg
     copied, reason = _claimed_probability.copy_claimed_for_identity(
