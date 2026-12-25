@@ -272,50 +272,111 @@ def roi_t_stat(picks):
     return mean / (sd / math.sqrt(len(profits)))
 
 
+_STATUS_RANK = {"complete": 0, "partial": 1,
+                "not_applicable": 2, "stopped": 3}
+
+
+def _canonical_status(value):
+    """One status word against the closed producer vocabulary.
+
+    Absent stays absent. A present word canonicalises case and
+    surrounding space only; a word outside the vocabulary, or a
+    non-string status, reads partial, fail closed, so a corrupt
+    spelling can never print a complete headline.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in _STATUS_RANK:
+            return word
+    return "partial"
+
+
+def _stronger_status(*values):
+    """The stronger truth among canonical status words."""
+    present = [v for v in values if v is not None]
+    if not present:
+        return None
+    return max(present, key=_STATUS_RANK.__getitem__)
+
+
 def brier_block(calibration):
     """The tracker brier block, claimed status beside the value.
 
     Partial or stopped claimed state prints headline model null
     with denominator, present, missing, invalid, excluded, and
     conflict counts, and so does a partial market denominator
-    beside a complete claim. A present subset mean never reads
-    as the headline, and a complete denominator names itself
-    complete with no subset mean. Legacy calibration without
-    claimed provenance keeps the old shape. The note mirrors
-    existing tracker rows so the loader log-loss parser keeps
-    working.
+    beside a complete claim, or beside no claimed record at
+    all: a stated partial market never prints headline values
+    on any path. Outer and nested statuses resolve by stronger
+    truth, stopped over not_applicable over partial over
+    complete. A present subset mean never reads as the
+    headline, and a complete denominator names itself complete
+    with no subset mean. Legacy calibration without claimed
+    provenance and without market fields keeps the old shape.
+    The note mirrors existing tracker rows so the loader
+    log-loss parser keeps working. A numeric subclass whose
+    comparison raises is outside the JSON shapes this block
+    reads and stays a named limit, not a handled path.
     """
-    if not calibration:
+    if not isinstance(calibration, dict) or not calibration:
         return None
-    claimed = calibration.get("claimed") or {}
+    claimed_raw = calibration.get("claimed")
+    claimed = claimed_raw if isinstance(claimed_raw, dict) else {}
+    corrupt_claimed = claimed_raw is not None \
+        and not isinstance(claimed_raw, dict)
+    market_status = _canonical_status(
+        calibration.get("market_status"))
     model = calibration.get("brier_oracle")
     market = calibration.get("brier_market")
     skill = calibration.get("brier_skill")
     log_m = calibration.get("logloss_oracle")
     log_k = calibration.get("logloss_market")
     n = calibration.get("n")
-    if claimed:
+    outer_status = _canonical_status(
+        calibration.get("brier_status"))
+    outer_log_status = _canonical_status(
+        calibration.get("log_loss_status"))
+    if claimed or corrupt_claimed \
+            or market_status in ("partial", "not_applicable") \
+            or outer_status in ("partial", "not_applicable",
+                                "stopped") \
+            or outer_log_status in ("partial", "not_applicable",
+                                    "stopped"):
         # The outer calibration status is the headline truth: it
         # is partial when the market denominator is partial even
         # beside a complete claim. The nested claimed status is
-        # claimed-only. Legacy blocks without an outer status
-        # fall back to the claimed status.
-        status = calibration.get("brier_status") or \
-            claimed.get("brier_status")
-        log_status = calibration.get("log_loss_status") or \
-            claimed.get("log_loss_status")
-        if calibration.get("market_status") == "partial":
+        # claimed-only. Neither may outvote the stronger truth:
+        # nested stopped beside outer complete is stopped, and
+        # outer partial beside claimed complete is partial. A
+        # stated complete market or outer status alone, with no
+        # claimed record, stays on the legacy path below.
+        status = _stronger_status(
+            outer_status,
+            _canonical_status(claimed.get("brier_status")))
+        log_status = _stronger_status(
+            outer_log_status,
+            _canonical_status(claimed.get("log_loss_status")))
+        if corrupt_claimed:
+            # A present claimed record of the wrong shape is a
+            # stopped state, never a crash and never a headline.
+            status = _stronger_status(status, "stopped")
+            log_status = _stronger_status(log_status, "stopped")
+        if market_status in ("partial", "not_applicable"):
             # A partial market denominator can never print a
             # complete headline, whatever the claimed or outer
-            # status says. The production block already carries
-            # partial outer statuses here; this forces the same
-            # truth on an inconsistent or legacy-shaped block.
-            # A stopped claimed state is stronger and stays
-            # stopped, with values re-nulled below either way.
-            if status in (None, "complete"):
-                status = "partial"
-            if log_status in (None, "complete"):
-                log_status = "partial"
+            # status says, and neither can an empty one beside
+            # stated values. The production block already
+            # carries partial outer statuses here; this forces
+            # the same truth on an inconsistent, legacy-shaped,
+            # or claimed-absent block. Stopped and not_applicable
+            # claimed states are stronger and stay themselves,
+            # with values re-nulled below either way.
+            status = _stronger_status(status, "partial")
+            log_status = _stronger_status(log_status, "partial")
+        if log_status is None:
+            log_status = status
         note = ("claimed calibration %s (present %s of "
                 "denominator %s, missing %s, invalid %s, "
                 "excluded %s, conflicts %s)"
@@ -324,7 +385,7 @@ def brier_block(calibration):
                    claimed.get("missing"), claimed.get("invalid"),
                    claimed.get("excluded"),
                    claimed.get("conflict_count")))
-        if calibration.get("market_status") == "partial":
+        if market_status == "partial":
             note += ("; market odds valid %s of present %s, "
                      "missing %s, invalid %s"
                      % (calibration.get("market_valid"),
@@ -338,6 +399,28 @@ def brier_block(calibration):
         if status != "complete":
             # Never trust that every caller nulled the headline.
             model = market = skill = None
+        # Subset fields read with the resolved status, never
+        # against it: complete carries no subset, and a
+        # complete-labelled subset under a forced partial takes
+        # the market valid count with the diagnostic label.
+        subset_n = calibration.get("present_subset_n")
+        subset_label = calibration.get("present_subset_label")
+        if status == "complete":
+            subset_n = 0
+            subset_label = "complete denominator, no subset mean"
+        elif not isinstance(subset_label, str) \
+                or subset_label.startswith("complete denominator"):
+            if market_status == "partial":
+                subset_n = calibration.get("market_valid")
+                subset_label = ("market odds incomplete, subset "
+                                "diagnostic only, not headline")
+            else:
+                if subset_n is None:
+                    subset_n = claimed.get("present")
+                subset_label = ("present subset diagnostic only, "
+                                "not headline")
+        elif subset_n is None:
+            subset_n = claimed.get("present")
         return {"model": model, "market": market, "skill": skill,
                 "note": note, "tracker_version": 2,
                 "brier_status": status,
@@ -357,25 +440,12 @@ def brier_block(calibration):
                 "market_valid": calibration.get("market_valid"),
                 "market_missing": calibration.get("market_missing"),
                 "market_invalid": calibration.get("market_invalid"),
-                "market_status": calibration.get("market_status"),
+                "market_status": market_status,
                 "market_reason": calibration.get("market_reason"),
                 "brier_present_subset_mean": calibration.get(
                     "brier_present_subset_mean"),
-                # A complete denominator has no subset: count
-                # zero and a complete label, never a diagnostic
-                # label beside the headline rows themselves.
-                # Legacy non-complete blocks keep the diagnostic
-                # default beside their present count.
-                "present_subset_n": calibration.get(
-                    "present_subset_n",
-                    0 if status == "complete"
-                    else claimed.get("present")),
-                "present_subset_label": calibration.get(
-                    "present_subset_label",
-                    "complete denominator, no subset mean"
-                    if status == "complete"
-                    else "present subset diagnostic only, "
-                         "not headline")}
+                "present_subset_n": subset_n,
+                "present_subset_label": subset_label}
     if model is None or market is None:
         return None
     if skill is not None and skill > 0:
