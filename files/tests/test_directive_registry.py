@@ -819,7 +819,7 @@ class Lane823S1LowTest(unittest.TestCase):
                 (stamp, failures))
         self.assertEqual(self.mutated(
             lambda r: r.update(
-                generated_at_wat="2028-02-29 Nigerian time, lane 823")),
+                generated_at_wat="2024-02-29 Nigerian time, lane 823")),
             [])
 
     def test_recovery_caps_named_and_duplicate_places_refuse(self):
@@ -847,6 +847,125 @@ class Lane823S1LowTest(unittest.TestCase):
             r["rows"][1]["recovery_priority"] = \
                 r["rows"][0]["recovery_priority"]
         self.assertEqual(self.mutated(tie), [])
+
+
+class Lane830S1InvisibleCapStampTest(unittest.TestCase):
+    """Lane 830: invisible-only text, quote cap, exact stamp shape."""
+
+    INVISIBLE = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff",
+                 "\u00ad", "\u200b \u200d\ufeff")
+
+    def mutated(self, fn):
+        registry = json.loads(json.dumps(REGISTRY))
+        fn(registry)
+        return brief_lint.check_registry(registry)
+
+    def row(self, registry, rid):
+        return [x for x in registry["rows"] if x["id"] == rid][0]
+
+    def test_invisible_only_words_refuse_even_with_recomputed_hash(self):
+        for rid in ("D21", "D04"):
+            for words in self.INVISIBLE:
+                def mutate(r, rid=rid, words=words):
+                    row = self.row(r, rid)
+                    row["exact_peter_words"] = words
+                    row["verbatim_sha256"] = hashlib.sha256(
+                        words.encode("utf-8")).hexdigest()
+                self.assertTrue(self.mutated(mutate), (rid, repr(words)))
+
+    def test_invisible_only_text_fields_refuse(self):
+        cases = [
+            lambda r, v: r.update(authority_rule=v),
+            lambda r, v: r["rows"][0].update(directive_summary=v),
+            lambda r, v: r["rows"][0].update(owner=v),
+            lambda r, v: self.row(r, "D04").update(quote_covers=v),
+            lambda r, v: r["rows"][0].update(
+                recovery_places_checked=[v]),
+        ]
+        for value in self.INVISIBLE:
+            for fn in cases:
+                self.assertTrue(
+                    self.mutated(lambda r, fn=fn, v=value: fn(r, v)),
+                    (repr(value), fn))
+
+    def test_visible_wording_with_invisible_inside_passes_byte_exact(self):
+        def words(r):
+            row = self.row(r, "D21")
+            row["exact_peter_words"] = "Keep\u200bthis \ufeffexact."
+            row["verbatim_sha256"] = hashlib.sha256(
+                row["exact_peter_words"].encode("utf-8")).hexdigest()
+        self.assertEqual(self.mutated(words), [])
+        self.assertEqual(self.mutated(
+            lambda r: r.update(
+                authority_rule="Exact\u200drows govern.")), [])
+
+    def test_recovery_duplicate_variants_refuse(self):
+        variants = [
+            ["place a", "place a "],
+            ["place a", "place\u00a0a"],
+            ["place a", "place\u200b a"],
+            ["place a", "\ufeffplace a"],
+        ]
+        for places in variants:
+            failures = self.mutated(lambda r, p=places: r["rows"][0].update(
+                recovery_places_checked=p))
+            self.assertTrue(any("distinct" in f for f in failures),
+                            (places, failures))
+        # Stored values stay byte exact; distinct places still pass.
+        self.assertEqual(self.mutated(lambda r: r["rows"][0].update(
+            recovery_places_checked=["place a", "place b"])), [])
+
+    def test_quote_covers_capped_at_named_bound(self):
+        over = self.mutated(lambda r: self.row(r, "D04").update(
+            quote_covers="x" * 100001))
+        self.assertTrue(any("quote_covers" in f for f in over), over)
+        self.assertEqual(self.mutated(lambda r: self.row(r, "D04").update(
+            quote_covers="x" * 100000)), [])
+
+    def test_generated_stamp_exact_shape_and_zone(self):
+        lawful = [
+            "2026-12-25 Nigerian time, lane 232",
+            "2026-12-24T22:34:00+01:00",
+            "2026-12-24T22:34+0100",
+            "2026-12-24 22:34 WAT",
+            "2026-12-24, 22:34 Africa/Lagos",
+            "2026-12-24 22:34:00 Nigerian time",
+            "2026-12-24 22:34 +01",
+            "2024-02-29 Nigerian time, lane 830",
+        ]
+        for stamp in lawful:
+            self.assertEqual(self.mutated(
+                lambda r, s=stamp: r.update(generated_at_wat=s)),
+                [], stamp)
+        refused = [
+            "2026-12-24",
+            "2026-12-24 UTC",
+            "2026-12-24 22:34 UTC",
+            "2026-12-24T22:34:00+02:00",
+            "2026-12-24 22:34 GMT",
+            "2026-12-24 any words at all",
+            "2026-12-24T22:34:00",
+            "2026-12-24T25:00:00+01:00",
+            "2026-12-24 22:60 WAT",
+            "2026-02-30T10:00:00+01:00",
+            "2026-12-24 Nigerian time, anything else",
+        ]
+        for stamp in refused:
+            failures = self.mutated(
+                lambda r, s=stamp: r.update(generated_at_wat=s))
+            self.assertTrue(
+                any("generated_at_wat" in f for f in failures),
+                (stamp, failures))
+
+    def test_generated_stamp_future_refuses(self):
+        for stamp in ("2999-01-01 Nigerian time",
+                      "2999-01-01T00:00:00+01:00",
+                      "2999-01-01 00:00 WAT"):
+            failures = self.mutated(
+                lambda r, s=stamp: r.update(generated_at_wat=s))
+            self.assertTrue(
+                any("generated_at_wat" in f and "future" in f
+                    for f in failures), (stamp, failures))
 
 
 if __name__ == "__main__":
