@@ -35,7 +35,11 @@ writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-17', v
 
 let server, base;
 before(async () => {
-  server = createApp({ env: {}, boardDir: dir });
+  // Lane759: pin the app clock to the fixture board date. The
+  // date guard correctly refuses a stale coded reveal, so a
+  // fixture board dated before Lagos today can no longer reveal.
+  server = createApp({ env: {}, boardDir: dir,
+    now: () => new Date(Date.parse('2026-12-17T10:00:00+01:00')) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });

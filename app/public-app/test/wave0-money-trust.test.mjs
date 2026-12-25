@@ -12,16 +12,30 @@ import { join } from 'node:path';
 import { createApp } from '../server.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'goat-wave0-'));
+// Lane759 neighbour repair, same shape as lane742: the 3 odds
+// slip carries generation and leg tuples so board-feed can bind
+// the B8 claim identity. Without them the coded day reads
+// identity unbound and the reveal correctly refuses.
 writeFileSync(join(dir, 'codes.json'), JSON.stringify({
   date: '2026-12-23',
+  generation_id: 'gen-2026-12-23-fixture',
   codes: { '3 odds': 'TEST03' },
-  slips: [{ category: 'three_odds', display_name: '3 odds', code: 'TEST03', legs: 3, combined_odds: 3.1 }],
+  slips: [{ category: 'three_odds', display_name: '3 odds', code: 'TEST03',
+    combined_odds: 3.1,
+    legs: [
+      { eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
+      { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' },
+      { eventId: 'sr:match:3', market: 'Home Win', specifier: '', outcome: 'Home' },
+    ] }],
 }));
 writeFileSync(join(dir, 'verdicts.json'), JSON.stringify({ date: '2026-12-23', verdicts: [] }));
 
 let server, base;
 before(async () => {
-  server = createApp({ env: {}, boardDir: dir });
+  // Lane759: pin the app clock to the fixture board date; the
+  // date guard correctly refuses a stale coded reveal.
+  server = createApp({ env: {}, boardDir: dir,
+    now: () => new Date(Date.parse('2026-12-23T10:00:00+01:00')) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
