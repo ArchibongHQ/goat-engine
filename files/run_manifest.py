@@ -33,6 +33,7 @@ Usage:
 
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -651,27 +652,27 @@ def check_manifest_against_run(manifest, run_dir):
         problems.append(
             "manifest stale: bound generation %s but slips.json "
             "generation is %s" % (bound_gen, disk_gen))
-    totals = manifest.get("totals") or {}
-    if not isinstance(totals, dict):
+    def recorded_object(container, key, label):
+        # Absent is judged by the stale arms below. Present
+        # but not an object is malformed by name even when
+        # falsy: codes [], codes 0, totals [] and totals 0
+        # never read as an empty object (lane 393).
+        if key not in container:
+            return {}
+        value = container.get(key)
+        if isinstance(value, dict):
+            return value
         problems.append(
-            "manifest malformed: totals recorded %r is not an "
+            "manifest malformed: %s recorded %r is not an "
             "object; rerun manifest, gate and checklist on the "
-            "current slips" % (totals,))
-        totals = {}
-    recorded = totals.get("combined_odds_by_slip") or {}
-    if not isinstance(recorded, dict):
-        problems.append(
-            "manifest malformed: totals.combined_odds_by_slip "
-            "recorded %r is not an object; rerun manifest, gate "
-            "and checklist on the current slips" % (recorded,))
-        recorded = {}
-    codes = manifest.get("codes") or {}
-    if not isinstance(codes, dict):
-        problems.append(
-            "manifest malformed: codes recorded %r is not an "
-            "object; rerun manifest, gate and checklist on the "
-            "current slips" % (codes,))
-        codes = {}
+            "current slips" % (label, value))
+        return {}
+
+    totals = recorded_object(manifest, "totals", "totals")
+    recorded = recorded_object(
+        totals, "combined_odds_by_slip",
+        "totals.combined_odds_by_slip")
+    codes = recorded_object(manifest, "codes", "codes")
     slip_legs = _slips_by_name(slips_doc)
     bound_identities = binding.get("slip_leg_identities")
     if isinstance(bound_identities, dict):
@@ -699,25 +700,32 @@ def check_manifest_against_run(manifest, run_dir):
             continue  # identity and count judged above and below
         odds = [_leg_odds(leg) for leg in legs]
         expected = None
-        if odds and all(o is not None for o in odds):
+        if odds and all(o is not None and math.isfinite(o)
+                        for o in odds):
             expected = 1.0
             for o in odds:
                 expected *= o
             expected = round(expected, 2)
+            if not math.isfinite(expected):
+                expected = None
         got = recorded.get(name)
         if expected is None and got is None:
             continue
         got_number = None
         if isinstance(got, (int, float)) and not isinstance(got, bool):
             got_number = float(got)
-        if got is not None and got_number is None:
+        if got is not None and (got_number is None
+                                or not math.isfinite(got_number)):
             # A malformed total refuses by name in every caller,
             # booking composition and delivery alike (lane 361).
-            # It never raises out of the stale check.
+            # Non-finite odds are malformed too: NaN comparisons
+            # never trip, so NaN must refuse before the stale
+            # comparison, never pass it (lane 393). It never
+            # raises out of the stale check.
             problems.append(
                 "manifest malformed: %s combined odds recorded "
-                "%r is not a number; rerun manifest, gate and "
-                "checklist on the current slips" % (name, got))
+                "%r is not a finite number; rerun manifest, gate "
+                "and checklist on the current slips" % (name, got))
             continue
         if (expected is None or got_number is None
                 or abs(got_number - expected) > 0.011):
