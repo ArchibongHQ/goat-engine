@@ -60,6 +60,18 @@ if ! git diff "$BASE"...HEAD >"$LOGDIR/pr.diff"; then
 fi
 run weaken-scan python3 .qa/qa_enforcement.py weaken-scan \
   --diff-file "$LOGDIR/pr.diff" --message "${PR_BODY:-}"
+# S4 orphan rule audit: every enforced rule this diff adds traces to
+# a pinned S1 registry row carrying Peter exact words, or the merge
+# blocks with the rule named. The registry lands in the S1 serial
+# slot before S4; an absent registry or a pin mismatch exits 2 and
+# fails this gate closed by name, never passes silently. Neither
+# census allow flag belongs on this caller line: warns fail, and an
+# empty diff refuses. A registry change is a new serial slot that
+# updates this pin in the same commit, with fresh review.
+run orphan-rule-audit python3 files/orphan_rule_audit.py \
+  --registry docs/directive-registry.json \
+  --registry-sha256 679dbd13e22ebcb2d2bc967744afefdd830563e512f6150c7aa67db834de1127 \
+  --base "$BASE" --head HEAD
 run writing-scan python3 .qa/qa_enforcement.py writing-scan --root .
 # B35: a secret committed then removed still sits in history. Scan
 # the pull request range; findings print commit, file and rule only.
