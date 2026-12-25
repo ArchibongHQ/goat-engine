@@ -418,6 +418,60 @@ def iter_universe(run_dir):
             "so the manifest step fails closed") from exc
 
 
+def merge_missing_story_verdicts(run_dir):
+    """Append story verdicts for fixtures absent from verdicts.
+
+    Lane 207, 25 Dec 2026: a universe refresh confirmed three
+    senior fixtures after the morning freeze. Acquisition and
+    the story engine analysed all sixty two fixtures, while
+    the analyse merge still carried the fifty nine morning
+    batch verdicts, so the three new fixtures had analysis
+    beside the board instead of on it and the checklist
+    rightly failed the count. A story row for a fixture with
+    no board verdict is appended whole, stamped as a universe
+    refresh addition, and then passes the same consensus,
+    slip, self-check, board gate and Arbiter steps as every
+    other row. Nothing is invented and no existing verdict is
+    touched. Returns the appended count.
+    """
+    verdicts_path = os.path.join(run_dir, "verdicts.json")
+    story_path = os.path.join(run_dir, "story_verdicts.json")
+    if not (os.path.exists(verdicts_path)
+            and os.path.exists(story_path)):
+        print("[regen] story verdict merge: a source file is "
+              "absent, zero rows appended, named not hidden")
+        return 0
+    with open(verdicts_path, encoding="utf-8") as fh:
+        verdicts = json.load(fh)
+    rows = (verdicts.get("verdicts")
+            if isinstance(verdicts, dict) else verdicts)
+    known = {row.get("eventId") for row in rows or []
+             if isinstance(row, dict)}
+    with open(story_path, encoding="utf-8") as fh:
+        story = json.load(fh)
+    story_rows = (story.get("verdicts")
+                  if isinstance(story, dict) else story)
+    appended = []
+    for row in story_rows or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("eventId") and row["eventId"] not in known:
+            addition = dict(row)
+            addition["universe_refresh_addition"] = True
+            appended.append(addition)
+            known.add(row["eventId"])
+    if appended:
+        rows.extend(appended)
+        tmp_path = verdicts_path + ".lane207.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump(verdicts, fh)
+        os.replace(tmp_path, verdicts_path)
+    print("[regen] story verdict merge: %d universe refresh "
+          "fixture verdicts appended to the board"
+          % len(appended))
+    return len(appended)
+
+
 BACKFILL_JOIN_KEYS = (
     "xg", "referee", "injuries", "backfill_fields",
     "oracle_stats", "oracle_xg", "gapfill", "gapfill_trace",
@@ -1490,6 +1544,7 @@ def _main(argv=None):
                           "--out", run_dir, "--date", date, "--live"]
             run_step("story (story engine --live)", story_cmd, run_dir,
                      env_extra)
+            merge_missing_story_verdicts(run_dir)
             continue
         if name == "consensus":
             # PIPELINE_WIRING.md §1b: build_consensus.py is disabled-safe
