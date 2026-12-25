@@ -220,7 +220,17 @@ class ScannerTest(unittest.TestCase):
                           " ".join(result["warnings"]))
 
     def test_tracked_only_outside_git_checkout_fails_closed(self):
-        with tempfile.TemporaryDirectory() as root:
+        # The suite runner points the temporary directory
+        # inside this repository, so a plain temporary folder
+        # is inside a git checkout and the tracked-only scan
+        # lawfully finds the parent repository with zero
+        # tracked files under it. That is the warning case
+        # proven above, not the refusal case. Create the
+        # folder under the system temporary directory, which
+        # is outside every checkout, so the refusal is what
+        # this test proves in every runner.
+        outside = "/tmp" if os.path.isdir("/tmp") else None
+        with tempfile.TemporaryDirectory(dir=outside) as root:
             write(root, "app.py", "VALUE = 1\n")
             result = se.scan(root, today=TODAY, tracked_only=True)
             self.assertEqual(result["verdict"], "do not ship")
