@@ -893,6 +893,9 @@ def main(argv=None):
         parser.add_argument("--board-hash")
         parser.add_argument("--withheld-delivered",
                             action="store_true")
+        parser.add_argument("--record-out")
+        parser.add_argument("--generation-id")
+        parser.add_argument("--stamp-ledger")
         args = parser.parse_args(argv)
         try:
             if command == "acquire":
@@ -931,8 +934,59 @@ def main(argv=None):
                     sort_keys=True))
                 return 0
             if command == "gate":
+                if args.record_out:
+                    try:
+                        import generation_producers as _gp_q
+                        _gp_q.quarantine_stale_record(
+                            args.record_out)
+                    except Exception:
+                        pass
                 code, record = gate_before_booking(
                     args.state_dir, args.run_date, args.qc_path)
+                if args.record_out:
+                    # Producer stamping phase one (lane 133):
+                    # assemble the sequencer governing record at
+                    # its producer and record it in the stamp
+                    # ledger. Default output is unchanged.
+                    try:
+                        import generation_producers as _gp
+                        _require_code, _required = \
+                            require_gate_receipt(
+                                args.state_dir, args.run_date)
+                        _assembled = _gp.build_sequencer_record(
+                            record, _required,
+                            run_date=args.run_date,
+                            gate_exit_code=code,
+                            require_exit_code=_require_code)
+                        _ledger = args.stamp_ledger or os.path.join(
+                            os.path.dirname(os.path.abspath(
+                                args.record_out)),
+                            _gp.LEDGER_NAME)
+                        _generation = args.generation_id
+                        if not _generation and args.qc_path:
+                            try:
+                                _generation = read_json(
+                                    args.qc_path, {}).get(
+                                        "generation_id")
+                            except Exception:
+                                _generation = None
+                        _run_dir = os.path.dirname(
+                            os.path.abspath(args.record_out))
+                        _assembled = _gp.record_gate_at_source(
+                            "sequencer", _assembled,
+                            generation_id=_generation,
+                            ledger_path=_ledger,
+                            producer=_gp.PRODUCERS["sequencer"],
+                            judged_board_fingerprint_sha256=
+                            _gp._judged_fingerprint_from_run_dir(
+                                _run_dir))
+                        _gp.atomic_write_json(
+                            args.record_out, _assembled)
+                    except Exception as _stamp_exc:
+                        print("worker_sequencer: producer stamp "
+                              "failed: %s" % _stamp_exc,
+                              file=sys.stderr)
+                        code = 2
                 print(json.dumps(record, sort_keys=True))
                 return code
             if command == "require-gate":

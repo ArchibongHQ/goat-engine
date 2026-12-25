@@ -673,6 +673,7 @@ def main():
     # verdicts.json [--slips f] [--events f]. Flags win over positionals.
     # B1: optional [--story-verdicts story_verdicts.json] [--benchmark f].
     pos, slips_path, events_path = [], None, None
+    record_out = None
     story_path = benchmark_path = None  # B1: always initialised (a plain
     # v3 board run must never hit an uninitialised-variable NameError).
     i = 0
@@ -689,6 +690,9 @@ def main():
         elif args[i] == "--benchmark" and i + 1 < len(args):
             benchmark_path = args[i + 1]
             i += 2
+        elif args[i] == "--record-out" and i + 1 < len(args):
+            record_out = args[i + 1]
+            i += 2
         elif args[i].startswith("--"):
             print(f"validate_board: unknown option {args[i]}")
             return 2
@@ -698,6 +702,12 @@ def main():
     if not pos:
         print("usage: validate_board.py verdicts.json [--slips slips.json] [--events events.json]")
         return 2
+    if record_out:
+        try:
+            import generation_producers as _gp_quarantine
+            _gp_quarantine.quarantine_stale_record(record_out)
+        except Exception:
+            pass
     if slips_path is None and len(pos) > 1:
         slips_path = pos[1]
     if events_path is None and len(pos) > 2:
@@ -1417,6 +1427,44 @@ def main():
     for f in fails:
         print("  FAIL " + f)
     print("RESULT: " + ("PASS — board may be booked" if not fails else "FAIL — do not book"))
+    if record_out:
+        # Producer stamping phase one (lane 133): write the
+        # validator record this gate produced and record it in
+        # the generation stamp ledger at source. Default
+        # behaviour without --record-out is unchanged.
+        try:
+            import generation_producers as _generation_producers
+            _generation = None
+            try:
+                with open(pos[0], encoding="utf-8") as _handle:
+                    _envelope = json.load(_handle)
+                if isinstance(_envelope, dict):
+                    _generation = _envelope.get("generation_id")
+            except Exception:
+                _generation = None
+            _record = {
+                "status": "fail" if fails else "pass",
+                "exit_code": 1 if fails else 0,
+                "failures": list(fails),
+                "warnings": list(warns),
+                "withheld": bool(fails),
+                "generation_id": _generation,
+                "counts": {"verdicts_checked": len(vs)},
+            }
+            _generation_producers.atomic_write_json(
+                record_out, _record)
+            _stamp = _generation_producers.record_gate_file(
+                "validator", record_out,
+                os.path.dirname(os.path.abspath(pos[0])),
+                generation_id=_generation)
+            if _stamp.get("status") == "refused":
+                print("validate_board: producer stamp refused: "
+                      "%s" % _stamp.get("reason"))
+                return 1
+        except Exception as _stamp_exc:
+            print("validate_board: producer stamp failed: %s"
+                  % _stamp_exc)
+            return 1
     return 1 if fails else 0
 
 

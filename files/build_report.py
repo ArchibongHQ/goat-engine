@@ -5748,6 +5748,32 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
     with open(os.path.join(BASE, "release_gate.json"), "w",
               encoding="utf-8") as _fh:
         json.dump(_gate, _fh, indent=2)
+    # Producer stamping phase one (lane 133): record the exact
+    # release record this gate produced, before the report
+    # exists. Binding to frozen artefacts happens later and
+    # refuses a record with no gate entry. A refused stamp
+    # leaves agreement to fail closed by name.
+    try:
+        import generation_producers as _generation_producers
+        _stamp = _generation_producers.record_gate_file(
+            "release", os.path.join(BASE, "release_gate.json"),
+            BASE, generation_id=generation_id)
+        if _stamp.get("status") == "refused":
+            print("build_report: release producer stamp "
+                  "refused: %s" % _stamp.get("reason"))
+            if generation_id:
+                raise SystemExit(
+                    "release producer stamp refused, board "
+                    "withheld: %s" % _stamp.get("reason"))
+    except SystemExit:
+        raise
+    except Exception as _stamp_exc:
+        print("build_report: release producer stamp failed: %s"
+              % _stamp_exc)
+        if generation_id:
+            raise SystemExit(
+                "release producer stamp failed, board "
+                "withheld: %s" % _stamp_exc)
     if not _gate["passed"]:
         with open(os.path.join(BASE, "withheld_release_gate.txt"),
                   "w", encoding="utf-8") as _fh:

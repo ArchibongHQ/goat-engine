@@ -419,8 +419,10 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
                           % esc(str(checklist_path)))
 
     generation_meta = (
+        '<meta name="board-generation" content="%s">\n'
         '<meta name="board-generation-id" content="%s">\n'
-        % esc(str(generation_id), quote=True)
+        % (esc(str(generation_id), quote=True),
+           esc(str(generation_id), quote=True))
         if generation_id else "")
     page = ("""<!DOCTYPE html>
 <html lang="en">
@@ -488,20 +490,42 @@ sent regardless of the fix outcome, never silently missing.</p>
         page = _reader_wording().clean_and_scan(
             page, "withheld page")
     except Exception:
-        page = (
-            "<!DOCTYPE html>\n<html lang=\"en\"><head>"
-            "<meta charset=\"utf-8\">" + generation_meta +
-            "<meta name=\"viewport\" content=\"width=device-width, "
-            "initial-scale=1\">"
-            "<title>Board withheld</title></head><body>"
-            "<h1>Board withheld for %s</h1>"
-            "<p>The board did not pass its release checks, so "
-            "nothing was booked or delivered. A fix is underway "
-            "and the board will follow if the checks pass. This "
-            "page carries no selections and no slip codes. The "
-            "full failure detail could not be printed safely, "
-            "so only this plain notice is shown.</p>"
-            "</body></html>\n" % esc(run_date))
+        if failing:
+            page = (
+                "<!DOCTYPE html>\n<html lang=\"en\"><head>"
+                "<meta charset=\"utf-8\">" + generation_meta +
+                "<meta name=\"viewport\" content=\"width=device-width, "
+                "initial-scale=1\">"
+                "<title>Board withheld</title></head><body>"
+                "<h1>Board withheld for %s</h1>"
+                "<p>The board did not pass its release checks, so "
+                "nothing was booked or delivered. A fix is underway "
+                "and the board will follow if the checks pass. This "
+                "page carries no selections and no slip codes. The "
+                "full failure detail could not be printed safely, "
+                "so only this plain notice is shown.</p>"
+                "</body></html>\n" % esc(run_date))
+        else:
+            page = (
+                "<!DOCTYPE html>\n<html lang=\"en\"><head>"
+                "<meta charset=\"utf-8\">" + generation_meta +
+                "<meta name=\"viewport\" content=\"width=device-width, "
+                "initial-scale=1\">"
+                "<title>Nothing withheld</title></head><body>"
+                "<h1>Nothing withheld for %s</h1>"
+                "<p>The run checklist recorded no failing checks, "
+                "so no board was withheld on checklist grounds. "
+                "This plain record carries no selections and no "
+                "slip codes. The full checklist detail could not "
+                "be printed safely, so only this plain notice is "
+                "shown.</p>"
+                "</body></html>\n" % esc(run_date))
+    if generation_id and 'name="board-generation"' not in page:
+        # The minimal fallback page still names its generation,
+        # so a withheld notice can never be mistaken for a
+        # notice from another board.
+        page = page.replace(
+            "<head>", "<head>" + generation_meta, 1)
     # Correction C2 (1 Dec 2026): the page must be provably code-free.
     assert_code_free(page)
     return page

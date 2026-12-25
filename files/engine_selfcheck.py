@@ -962,6 +962,21 @@ def main(argv=None):
         print("engine_selfcheck: --promote needs --run-dir and --date")
         return 2
     inner = [a for a in argv if a != "--promote"] if promote else argv
+    # Snapshot any existing self-check result before the verifier
+    # runs, so a stale passing file from an earlier run on the
+    # same date can never receive a fresh producer stamp.
+    _result_before = None
+    if run_dir and date:
+        _prefix_before = ("early_" if os.path.basename(
+            verdicts_path or "").startswith("early_") else "")
+        _path_before = os.path.join(
+            run_dir, "%sengine_selfcheck_result_%s.json"
+            % (_prefix_before, date))
+        try:
+            with open(_path_before, "rb") as _handle:
+                _result_before = _handle.read()
+        except OSError:
+            _result_before = None
     if not phase5_verifier_foldin():
         # Flag OFF: the moved verifier, unchanged apart from promote.
         rc = _gv.main(inner)
@@ -992,6 +1007,73 @@ def main(argv=None):
             return 2
         rc = _gv.run_goal_verifier(
             args, params, _gv._now_iso(args["fixed_timestamp"]))
+    # Producer stamping phase one (lane 133): record the exact
+    # self-check result file this invocation wrote, pass or
+    # fail, completed to agreement shape from its real fields.
+    # An unchanged file is a stale result from an earlier run
+    # and is never stamped.
+    if run_dir and date:
+        try:
+            import generation_producers as _generation_producers
+            _prefix = ("early_" if os.path.basename(
+                verdicts_path or "").startswith("early_") else "")
+            _result_path = os.path.join(
+                run_dir,
+                "%sengine_selfcheck_result_%s.json"
+                % (_prefix, date))
+            _result_after = None
+            try:
+                with open(_result_path, "rb") as _handle:
+                    _result_after = _handle.read()
+            except OSError:
+                _result_after = None
+            if _result_after is None:
+                print("engine_selfcheck: producer stamp skipped; "
+                      "this invocation wrote no result file")
+            elif _result_after == _result_before:
+                print("engine_selfcheck: producer stamp refused; "
+                      "result file is unchanged from before this "
+                      "invocation, so it is a stale result")
+                _generation_producers.quarantine_stale_record(
+                    _result_path)
+                rc = 2
+            else:
+                _record = json.loads(
+                    _result_after.decode("utf-8"))
+                _slips_path = _arg_value(argv, "--slips") or \
+                    os.path.join(run_dir, "slips.json")
+                _verdicts_doc = {}
+                _slips_doc = {}
+                try:
+                    with open(verdicts_path or os.path.join(
+                            run_dir, "verdicts.json"),
+                            encoding="utf-8") as _handle:
+                        _verdicts_doc = json.load(_handle)
+                    with open(_slips_path,
+                              encoding="utf-8") as _handle:
+                        _slips_doc = json.load(_handle)
+                except Exception:
+                    _verdicts_doc, _slips_doc = {}, {}
+                _rows = _verdicts_doc.get("verdicts") \
+                    if isinstance(_verdicts_doc, dict) \
+                    else _verdicts_doc
+                _record = _generation_producers.\
+                    normalise_self_check_record(
+                        _record, _slips_doc, _rows or [])
+                _generation_producers.atomic_write_json(
+                    _result_path, _record)
+                _stamp = _generation_producers.record_gate_file(
+                    "self_check", _result_path, run_dir,
+                    variant=("early" if _prefix else "main"))
+                if _stamp.get("status") == "refused":
+                    print("engine_selfcheck: producer stamp "
+                          "refused: %s" % _stamp.get("reason"))
+                    if _record.get("generation_id"):
+                        rc = 2
+        except Exception as _stamp_exc:
+            print("engine_selfcheck: producer stamp failed: %s"
+                  % _stamp_exc)
+            rc = 2
     if rc == 0:
         rc = _ledger_gate(run_dir)
     if not promote:
