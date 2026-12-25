@@ -286,58 +286,74 @@ def parse_answer(text, expected_team):
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
                        % (named, expected_team))
-    stated_f = obj.get("xg_for_per_match", obj.get("xgf_per_match"))
-    stated_a = obj.get("xg_against_per_match",
-                       obj.get("xga_per_match"))
-    xgf = _f(stated_f)
-    xga = _f(stated_a)
-    # A stated rate that is not a finite number refuses by
-    # name. It is never coerced, and a total must not silently
-    # derive a replacement over the stated field; derivation
-    # below is only for a rate the answer left unstated or
-    # null, which the template invites.
-    for label, stated, value in (
-            ("xg_for_per_match", stated_f, xgf),
-            ("xg_against_per_match", stated_a, xga)):
-        if stated is not None and value is None:
-            reasons.append(
-                "%s not a finite number; never coerced" % label)
-    n = _f(obj.get("matches_sample", obj.get("matches")))
-    # Stated totals enter uncoerced under every spelling and
-    # are judged at the one judgement point the boundary map
-    # uses, so a string or boolean total refuses by name here
-    # instead of arriving as a number, and duplicate-spelling
-    # totals are visible and conflict-judged, never invisible
-    # and never first-wins. A lone null stays lawful absence.
-    from google_ai_mode import judge_xg_totals
-    total_f, total_a, total_codes = judge_xg_totals(obj)
-    for code in total_codes:
-        if code == "xg_name_conflict":
-            reasons.append(
-                "xg_name_conflict: stated total spellings "
-                "disagree; never first-wins")
+    # Every stated rate, sample, and total spelling enters
+    # uncoerced and is judged at the one judgement point the
+    # boundary map uses, so duplicate spellings are visible
+    # and conflict-judged, never pre-collapsed, never
+    # first-wins, and a string or boolean figure refuses by
+    # name here instead of arriving as a number. A lone null
+    # rate or total stays lawful absence, which the template
+    # invites; a null beside a stated spelling conflicts. A
+    # stated invalid rate refuses by name, and a total must
+    # not silently derive a replacement over it; derivation
+    # below is only for a rate left unstated or lone null.
+    from google_ai_mode import judge_xg_numeric
+    judged, codes, stated = judge_xg_numeric(obj, (
+        "xg_for", "xg_against", "matches",
+        "xg_for_total", "xg_against_total"))
+    bad_fields = set()
+    conflict_phrase = ("xg_name_conflict: stated spellings "
+                       "disagree; never first-wins")
+    for code in codes:
+        if code.startswith("xg_name_conflict:"):
+            bad_fields.add(code.split(":", 1)[1])
+            if conflict_phrase not in reasons:
+                reasons.append(conflict_phrase)
+        elif code == "xg_for_not_numeric":
+            bad_fields.add("xg_for")
+            reasons.append("xg_for_per_match not a finite "
+                           "number; never coerced")
+        elif code == "xg_against_not_numeric":
+            bad_fields.add("xg_against")
+            reasons.append("xg_against_per_match not a finite "
+                           "number; never coerced")
+        elif code == "matches_not_numeric":
+            bad_fields.add("matches")
+            reasons.append("matches_sample not a finite "
+                           "number; never coerced")
         else:
+            bad_fields.add(code[:-len("_not_numeric")])
             reasons.append(
                 "%s: stated total is not a finite number; "
                 "never coerced" % code)
-    total_f = float(total_f) if total_f is not None else None
-    total_a = float(total_a) if total_a is not None else None
-    # Totals with a sample derive the per-match rate; rates with a
-    # sample must agree with totals when both are stated.
-    if xgf is None and stated_f is None and total_f is not None and n:
+    xgf = _f(judged["xg_for"])
+    xga = _f(judged["xg_against"])
+    n = _f(judged["matches"])
+    total_f = _f(judged["xg_for_total"])
+    total_a = _f(judged["xg_against_total"])
+    # Totals with a sample derive the per-match rate only
+    # when the rate itself was left unstated or lone null;
+    # rates with a sample must agree with totals when both
+    # are stated.
+    if xgf is None and "xg_for" not in stated \
+            and total_f is not None and n:
         xgf = total_f / n
-    if xga is None and stated_a is None and total_a is not None and n:
+    if xga is None and "xg_against" not in stated \
+            and total_a is not None and n:
         xga = total_a / n
-    for label, v in (("xg_for_per_match", xgf),
-                     ("xg_against_per_match", xga)):
+    for label, canonical, v in (
+            ("xg_for_per_match", "xg_for", xgf),
+            ("xg_against_per_match", "xg_against", xga)):
         if v is None:
-            reasons.append("%s missing" % label)
+            if canonical not in bad_fields:
+                reasons.append("%s missing" % label)
         elif not (RATE_MIN <= v <= RATE_MAX):
             reasons.append("%s %.3f outside plausible %.2f to %.2f"
                            % (label, v, RATE_MIN, RATE_MAX))
-    if n is None or n < SAMPLE_MIN:
-        reasons.append("matches_sample %r below minimum %d"
-                       % (obj.get("matches_sample"), SAMPLE_MIN))
+    if (n is None or n < SAMPLE_MIN) \
+            and "matches" not in bad_fields:
+        reasons.append("matches_sample below minimum %d"
+                       % SAMPLE_MIN)
     if n and total_f is not None and xgf is not None:
         if abs(total_f / n - xgf) > 0.15:
             reasons.append("xg_for_total/sample %.3f disagrees with "

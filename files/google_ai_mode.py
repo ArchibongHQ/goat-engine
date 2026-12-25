@@ -1806,58 +1806,98 @@ def _judge_xg_spellings(canonical, spellings, rec):
 
     Returns (value, reasons, conflict). Equal duplicate
     spellings collapse to the stated value; different duplicates
-    conflict, never first-wins. A stated total that is not a
-    finite number quarantines by its not-numeric name and the
-    value is None, so the raw value cannot travel. A lone null
-    total is lawful absence; a null beside a stated spelling
-    conflicts. This is the one judgement point: the boundary
-    map below and the answer parser both call it, so a total
-    is judged identically however it arrives.
+    conflict, never first-wins. Every canonical field here is
+    numeric: sample, both per-match rates, and both totals. A
+    stated value that is not a finite number, boolean, string,
+    list, object, NaN or infinity under any spelling,
+    quarantines by its not-numeric name and the value is None,
+    so the raw value cannot travel and is never coerced or
+    echoed. A lone null is lawful absence where the template
+    asks number or null; a null beside a stated spelling
+    disagrees with that spelling and conflicts. This is the
+    one judgement point: the boundary map below and the answer
+    parser both call it, so a rate, sample, or total is judged
+    identically however it arrives.
     """
     present = [rec[name] for name in spellings
                if rec.get(name) is not None]
     reasons = []
-    bad_total = False
-    if canonical in ("xg_for_total", "xg_against_total"):
-        if present and any(name in rec and rec[name] is None
-                           for name in spellings):
-            reasons.append("xg_name_conflict")
-            bad_total = True
-        if any(isinstance(value, bool) or
-               not isinstance(value, (int, float)) or
-               value != value or
-               value in (float("inf"), float("-inf"))
-               for value in present):
-            reasons.append("%s_not_numeric" % canonical)
-            bad_total = True
+    bad = False
+    if present and any(name in rec and rec[name] is None
+                       for name in spellings):
+        reasons.append("xg_name_conflict")
+        bad = True
+    if any(isinstance(value, bool) or
+           not isinstance(value, (int, float)) or
+           value != value or
+           value in (float("inf"), float("-inf"))
+           for value in present):
+        reasons.append("%s_not_numeric" % canonical)
+        bad = True
     conflict = bool(present) and not all(
         _xg_spellings_equal(present[0], value)
         for value in present[1:])
-    if not present or bad_total or conflict:
+    if not present or bad or conflict:
         return None, reasons, conflict
     return present[0], reasons, conflict
+
+
+def judge_xg_numeric(rec, canonicals):
+    """Judge stated numeric fields in one answer record.
+
+    Returns (values, reasons, stated) for the named canonical
+    fields under every spelling, through the same
+    _judge_xg_spellings the boundary map uses. The parser
+    hands stated values through exactly as written, so a
+    string or boolean rate, sample, or total refuses by name
+    here instead of arriving as a number, and duplicate
+    spellings are visible and conflict-judged, never
+    pre-collapsed and never first-wins. A conflict reason
+    carries its canonical field after a colon so the parser
+    can phrase it per field; stated names the fields with any
+    non-null spelling, which is how the parser tells a stated
+    invalid rate from a lone null it may derive over.
+    """
+    rec = rec if isinstance(rec, dict) else {}
+    values = {}
+    reasons = []
+    stated = set()
+    for canonical in canonicals:
+        spellings = _XG_NAME_SPELLINGS[canonical]
+        value, judged, conflict = _judge_xg_spellings(
+            canonical, spellings, rec)
+        for reason in judged:
+            reasons.append(
+                "xg_name_conflict:%s" % canonical
+                if reason == "xg_name_conflict" else reason)
+        if conflict:
+            tag = "xg_name_conflict:%s" % canonical
+            if tag not in reasons:
+                reasons.append(tag)
+        if any(rec.get(name) is not None for name in spellings):
+            stated.add(canonical)
+        values[canonical] = value
+    return values, reasons, stated
 
 
 def judge_xg_totals(rec):
     """Judge stated totals in one answer record, uncoerced.
 
     Returns (xg_for_total, xg_against_total, reasons) under
-    every spelling, through the same _judge_xg_spellings the
-    boundary map uses. The parser hands stated values through
-    exactly as written, so a string or boolean total refuses
-    by name here instead of arriving as a number.
+    every spelling, through judge_xg_numeric. Conflict
+    reasons lose their field tag here, keeping the codes the
+    totals route has always printed.
     """
-    rec = rec if isinstance(rec, dict) else {}
-    totals = {}
+    values, tagged, _stated = judge_xg_numeric(
+        rec, ("xg_for_total", "xg_against_total"))
     reasons = []
-    for canonical in ("xg_for_total", "xg_against_total"):
-        value, judged, conflict = _judge_xg_spellings(
-            canonical, _XG_NAME_SPELLINGS[canonical], rec)
-        reasons.extend(judged)
-        if conflict and "xg_name_conflict" not in reasons:
-            reasons.append("xg_name_conflict")
-        totals[canonical] = value
-    return (totals["xg_for_total"], totals["xg_against_total"],
+    for reason in tagged:
+        plain = ("xg_name_conflict"
+                 if reason.startswith("xg_name_conflict:")
+                 else reason)
+        if plain not in reasons:
+            reasons.append(plain)
+    return (values["xg_for_total"], values["xg_against_total"],
             reasons)
 
 
@@ -1871,14 +1911,19 @@ def canonical_xg_names(rec):
     xg_name_conflict, never first-wins. Totals spellings are
     conflict-judged the same way, and the collapsed total still
     reaches the validator, which judges it against the per-match
-    rate and sample. A stated total that is not a finite number,
-    boolean, string, list, object, NaN or infinity under any
-    spelling, quarantines by name as xg_for_total_not_numeric or
-    xg_against_total_not_numeric, never coerced and never carried
-    raw into an accepted payload. A lone null total stays lawful
-    absence, because the query template asks for a season total
-    or null; a null stated beside a numeric spelling disagrees
-    with that spelling and conflicts by name. Missing basis
+    rate and sample. Rate and sample spellings are judged to the
+    same standard: equal duplicates collapse, different
+    duplicates conflict, and a null beside a stated spelling
+    conflicts. A stated sample, rate, or total that is not a
+    finite number, boolean, string, list, object, NaN or
+    infinity under any spelling, quarantines by name as
+    matches_not_numeric, xg_for_not_numeric,
+    xg_against_not_numeric, xg_for_total_not_numeric, or
+    xg_against_total_not_numeric, never coerced, never echoed,
+    and never carried raw into an accepted payload. A lone null
+    rate or total stays lawful absence, because the query
+    template asks number or null and season total or null.
+    Missing basis
     quarantines metric_kind_missing and unknown basis
     metric_kind_mismatch;
     legacy rows without metric proof flip on replay, named.
