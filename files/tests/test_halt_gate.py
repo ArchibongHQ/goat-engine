@@ -17,7 +17,7 @@ from halt_gate_test_support import evaluate
 NOW = datetime(2026, 12, 25, 13, 50, tzinfo=timezone.utc)
 LIFT_NOW = datetime(2026, 12, 26, 10, 30, tzinfo=timezone.utc)
 RECORD = os.path.join(os.path.dirname(__file__), "..", "halt_record.json")
-HEAD = "2337c32b"
+HEAD = "2337c32b" + "0" * 32
 GENERATION = "2026-12-26-main-held-proof"
 
 
@@ -28,7 +28,11 @@ def load():
 
 class Artefacts:
     def __init__(self):
-        self.dir = tempfile.mkdtemp(prefix="halt-gate-test-")
+        # Evidence roots are named folders only, never the system
+        # temporary folder, so test artefacts live under files/.
+        self.dir = tempfile.mkdtemp(
+            prefix=".halt-gate-test-",
+            dir=os.path.join(os.path.dirname(__file__), ".."))
         self.paths = []
 
     def evidence(self, name, payload):
@@ -49,14 +53,38 @@ class Artefacts:
         }
 
     def proof(self, name, kind, subject, verdict, extra=None):
+        if kind == "issue_proof":
+            required = h.ISSUE_REQUIRED_CHECKS[subject]
+        else:
+            required = h.KIND_REQUIRED_CHECKS[kind]
         payload = {
             "kind": kind, "subject": subject, "head": HEAD,
             "generation": GENERATION, "verdict": verdict,
             "summary": "Structured proof content for %s with "
-                       "named checks." % subject,
-            "checks": [{"name": "content_checked",
-                        "result": "pass"}],
+                       "pinned named checks and cross-bound "
+                       "fields." % subject,
+            "checks": [{"name": check, "result": "pass"}
+                       for check in sorted(required)],
         }
+        if kind == "issue_proof":
+            payload.update(
+                board_reflection="held board reflects %s" % subject,
+                regression_replay="bad-day replay recorded",
+                live_sync_sha256="a" * 64)
+        if kind == "matrix_row_evidence":
+            payload.update(
+                row_id=subject, evidence_field="status",
+                evidence_artefact_sha256="b" * 64,
+                readback_value="proven")
+        if kind == "cron_audit":
+            payload["job_states"] = [
+                {"id": job_id, "enabled": False, "next_run": None}
+                for job_id, _ in h.DISABLED_JOBS]
+        if kind == "halt_flag_proof":
+            payload.update(
+                wired_entry_count=len(h.ENTRY_POINTS),
+                codes_booked_under_halt=0,
+                canonical_record_sha256=h.CANONICAL_RECORD_SHA256)
         if extra:
             payload.update(extra)
         return self.evidence(name, payload)
@@ -70,12 +98,14 @@ class Artefacts:
                 "exact_words": exact_words,
                 "decided_at_wat": decided_at})
 
-    def matrix(self, ruled=()):
+    def matrix(self, ruled=(), hashes=None):
+        hashes = hashes or {}
         return self.proof(
             "matrix-%s.json" % len(self.paths), "matrix_binding",
             "directive_matrix", "proven_or_ruled",
-            {"rows": {name: {"status": "ruled" if name in ruled
-                             else "proven"}
+            {"rows": {name: {
+                "status": "ruled" if name in ruled else "proven",
+                "evidence_sha256": hashes.get(name, "0" * 64)}
                       for name in h.MATRIX_ROWS}})
 
     def cleanup(self):
@@ -88,7 +118,6 @@ def lifted(artefacts):
     record = load()
     record["active"] = False
     record["lift_binding"] = {"head": HEAD, "generation": GENERATION}
-    record["matrix_binding"] = artefacts.matrix()
     for name, issue in record["eight_issues"].items():
         issue.update(status="closed_proven", proof=artefacts.proof(
             "issue-%s.json" % name, "issue_proof", name,
@@ -98,6 +127,9 @@ def lifted(artefacts):
                    evidence=artefacts.proof(
                        "row-%s.json" % name, "matrix_row_evidence",
                        name, "proven"))
+    record["matrix_binding"] = artefacts.matrix(hashes={
+        name: row["evidence"]["artefact_sha256"]
+        for name, row in record["matrix_rows"].items()})
     record["cron_audit_decision"] = {
         "recorded": True, "decision": "groups decided",
         "decided_at_wat": "2026-12-26T10:00:00+01:00",
@@ -107,10 +139,7 @@ def lifted(artefacts):
                          "groups": ["shipping_adjacent",
                                     "reporting"]})}
     record["halt_flag_proof"] = artefacts.proof(
-        "halt-proof.json", "halt_flag_proof", "halt_flag", "pass",
-        {"checks": [
-            {"name": "wired_replay_refusal", "result": "pass"},
-            {"name": "lift_pass", "result": "pass"}]})
+        "halt-proof.json", "halt_flag_proof", "halt_flag", "pass")
     record["lift"] = {
         "decided_by": "Peter Archibong",
         "exact_words": "Lift the halt and ship.",
@@ -247,7 +276,9 @@ class HaltGateTest(unittest.TestCase):
         allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
-        self.assertTrue(any("lift binding head" in r for r in reasons))
+        self.assertTrue(any("head is not a commit head" in r
+                            or "lift binding head" in r
+                            for r in reasons), reasons)
 
         record = self.lifted()
         record["lift"]["decision_source"] = \
@@ -277,8 +308,6 @@ class HaltGateTest(unittest.TestCase):
             "evidence": None}
         allowed, _ = evaluate("booking", record, LIFT_NOW)
         self.assertFalse(allowed)
-        record["matrix_binding"] = self.artefacts.matrix(
-            ruled=("D04",))
         record["matrix_rows"]["D04"]["peter_ruling"] = {
             "decided_by": "Peter Archibong",
             "exact_words": "Ship with D04 named.",
@@ -288,6 +317,14 @@ class HaltGateTest(unittest.TestCase):
             "decision_source": self.artefacts.decision(
                 "d04-ruling.json", "D04", "Ship with D04 named.",
                 "2026-12-26T11:00:00+01:00")}
+        hashes = {
+            name: (row["evidence"]["artefact_sha256"]
+                   if row.get("evidence") else
+                   row["peter_ruling"]["decision_source"]
+                   ["artefact_sha256"])
+            for name, row in record["matrix_rows"].items()}
+        record["matrix_binding"] = self.artefacts.matrix(
+            ruled=("D04",), hashes=hashes)
         allowed, reasons = evaluate(
             "booking", record, LIFT_NOW)
         self.assertTrue(allowed, reasons)
@@ -314,11 +351,17 @@ class HaltGateTest(unittest.TestCase):
                     "ruling-%s.json" % len(self.artefacts.paths),
                     "D04", "Ship with D04 named.",
                     ruling["decided_at_wat"]))
-            record["matrix_binding"] = self.artefacts.matrix(
-                ruled=("D04",))
             record["matrix_rows"]["D04"] = {
                 "status": "unproven", "peter_ruling": ruling,
                 "evidence": None}
+            record["matrix_binding"] = self.artefacts.matrix(
+                ruled=("D04",), hashes={
+                    "D04": ruling["decision_source"]
+                    ["artefact_sha256"],
+                    **{name: row["evidence"]["artefact_sha256"]
+                       for name, row in
+                       record["matrix_rows"].items()
+                       if row.get("evidence")}})
             allowed, _ = evaluate(
                 "booking", record, LIFT_NOW)
             self.assertFalse(allowed, ruling)
@@ -508,19 +551,23 @@ class Lane287RepairTest(unittest.TestCase):
         record["lift"]["decision_source"] = junk("lift.txt")
         allowed, reasons = evaluate("booking", record, LIFT_NOW)
         self.assertFalse(allowed)
-        self.assertTrue(any("expected current repository head" in r
-                            for r in reasons), reasons)
-        self.assertTrue(any("meaningful exact Peter words" in r
+        self.assertTrue(any("full expected current head" in r
+                            or "lift_binding head is not a commit"
+                            in r for r in reasons), reasons)
+        # Full-head shape refuses at record stage, before lift
+        # exact-words judging; meaningful-words refusal is covered
+        # by the ruling and lane 319 floor tests.
+        self.assertTrue(any("head is not a commit head" in r
                             for r in reasons), reasons)
 
     def test_expected_binding_mismatch_refuses(self):
         record = self.lifted()
         allowed, reasons = evaluate(
             "booking", record, LIFT_NOW,
-            expected={"head": "abcdef123456",
+            expected={"head": "abcdef1234" * 4,
                       "generation": GENERATION})
         self.assertFalse(allowed)
-        self.assertTrue(any("expected current repository head" in r
+        self.assertTrue(any("full expected current head" in r
                             for r in reasons))
         allowed, reasons = evaluate(
             "booking", record, LIFT_NOW,
@@ -531,13 +578,11 @@ class Lane287RepairTest(unittest.TestCase):
         allowed, reasons = evaluate(
             "booking", record, LIFT_NOW, expected={})
         self.assertFalse(allowed)
-        self.assertTrue(any("not supplied independently" in r
+        self.assertTrue(any("pinned expected binding record" in r
                             for r in reasons))
 
     def test_ruling_scope_duplicate_evil_and_x_words_refuse(self):
         record = self.lifted()
-        record["matrix_binding"] = self.artefacts.matrix(
-            ruled=("D04",))
         record["matrix_rows"]["D04"] = {
             "status": "unproven", "evidence": None,
             "peter_ruling": {
@@ -549,7 +594,16 @@ class Lane287RepairTest(unittest.TestCase):
                 "decision_source": self.artefacts.decision(
                     "d04.json", "D04", "x",
                     "2026-12-26T11:00:00+01:00")}}
-        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        record["matrix_binding"] = self.artefacts.matrix(
+            ruled=("D04",), hashes={
+                "D04": record["matrix_rows"]["D04"]
+                ["peter_ruling"]["decision_source"]
+                ["artefact_sha256"],
+                **{name: row["evidence"]["artefact_sha256"]
+                   for name, row in record["matrix_rows"].items()
+                   if row.get("evidence")}})
+        allowed, reasons = evaluate(
+            "booking", record, LIFT_NOW)
         self.assertFalse(allowed)
         self.assertTrue(any("duplicate-free" in r for r in reasons),
                         reasons)
@@ -645,10 +699,228 @@ class Lane287RepairTest(unittest.TestCase):
         self.assertIn("halt_gate.py", manifest["import_closure"])
         self.assertIn("halt_record.json",
                       manifest["import_closure"])
+        self.assertTrue(manifest["import_closure_why"].startswith(
+            "Every file above except the named companion "
+            "exception halt_gate.py and halt_record.json"))
         self.assertIn("Named companion exception",
                       manifest["import_closure_why"])
+        self.assertIn("halt_expected_binding.json is generated "
+                      "by wiring", manifest["import_closure_why"])
         self.assertIn("neither is imported by a core module today",
                       manifest["import_closure_why"])
+
+
+
+class Lane319RepairTest(unittest.TestCase):
+    def setUp(self):
+        self.artefacts = Artefacts()
+        self.addCleanup(self.artefacts.cleanup)
+
+    def lifted(self):
+        return lifted(self.artefacts)
+
+    def generic(self, name, kind, subject, verdict):
+        return self.artefacts.evidence(name, {
+            "kind": kind, "subject": subject, "head": HEAD,
+            "generation": GENERATION, "verdict": verdict,
+            "summary": "Generic summary written by the packet "
+                       "author alone.",
+            "checks": [{"name": "content_checked",
+                        "result": "pass"}]})
+
+    def test_generic_self_authored_packet_refuses(self):
+        record = self.lifted()
+        for name, issue in record["eight_issues"].items():
+            issue["proof"] = self.generic(
+                "generic-issue-%s.json" % name, "issue_proof",
+                name, "closed_proven")
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("pinned checks" in r for r in reasons),
+                        reasons)
+        record = self.lifted()
+        record["matrix_binding"] = self.artefacts.proof(
+            "matrix-no-cross.json", "matrix_binding",
+            "directive_matrix", "proven_or_ruled",
+            {"rows": {name: {"status": "proven"}
+                      for name in h.MATRIX_ROWS}})
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("cross-bound" in r for r in reasons),
+                        reasons)
+        record = self.lifted()
+        record["cron_audit_decision"]["evidence"] = self.generic(
+            "generic-cron.json", "cron_audit", "cron_audit",
+            "recorded")
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("pinned checks" in r
+                            or "job_states" in r for r in reasons),
+                        reasons)
+
+    def test_allowed_reason_claim_narrowed(self):
+        allowed, reasons = evaluate(
+            "booking", self.lifted(), LIFT_NOW)
+        self.assertTrue(allowed, reasons)
+        self.assertIn("record integrity and consistency only",
+                      reasons[0])
+        self.assertIn("not verified by this checker", reasons[0])
+        self.assertNotIn("provenance-checked", reasons[0])
+        self.assertNotIn("verified against artefact hashes",
+                         reasons[0])
+
+    def test_working_folder_binding_ignored_pinned_only(self):
+        pinned = os.path.join(os.path.dirname(__file__), "..",
+                              h.EXPECTED_BINDING_NAME)
+        self.assertFalse(os.path.exists(pinned),
+                         "binding record is wiring-generated, "
+                         "never a repository file")
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(
+                    folder, "board_generation.json"), "w",
+                    encoding="utf-8") as handle:
+                json.dump({"generation": "fake-generation"}, handle)
+            with open(os.path.join(
+                    folder, h.EXPECTED_BINDING_NAME), "w",
+                    encoding="utf-8") as handle:
+                json.dump({
+                    "schema": h.EXPECTED_BINDING_SCHEMA,
+                    "head": HEAD, "generation": "fake-generation",
+                    "head_source": "merged_live_manifest",
+                    "generation_source": "board_generation_record",
+                    "head_record_sha256": "c" * 64,
+                    "generation_record_sha256": "d" * 64,
+                    "recorded_at_wat":
+                        "2026-12-26T10:00:00+01:00"}, handle)
+            old = os.getcwd()
+            os.chdir(folder)
+            try:
+                self.assertIsNone(h._expected_binding())
+            finally:
+                os.chdir(old)
+        with open(os.path.join(os.path.dirname(__file__), "..",
+                               "halt_gate.py"),
+                  encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertNotIn("os.getcwd", source)
+        self.assertNotIn("import subprocess", source)
+        self.assertNotIn("import tempfile", source)
+        self.assertNotIn('expanduser("~/workspace")', source)
+
+    def test_pinned_binding_parser_full_head_and_sources(self):
+        doc = {
+            "schema": h.EXPECTED_BINDING_SCHEMA, "head": HEAD,
+            "generation": GENERATION,
+            "head_source": "sync_hash_proof",
+            "generation_source": "board_generation_record",
+            "head_record_sha256": "c" * 64,
+            "generation_record_sha256": "d" * 64,
+            "recorded_at_wat": "2026-12-26T10:00:00+01:00"}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "binding.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(doc, handle)
+            self.assertEqual(
+                h._read_expected_binding(path),
+                {"head": HEAD, "generation": GENERATION})
+            for mutate in (
+                    lambda d: d.update(head=HEAD[:7]),
+                    lambda d: d.update(head_source="working_folder"),
+                    lambda d: d.update(
+                        generation_source="caller_argument"),
+                    lambda d: d.update(extra=True),
+                    lambda d: d.update(
+                        head_record_sha256="not-a-hash")):
+                bad = dict(doc)
+                mutate(bad)
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(bad, handle)
+                self.assertIsNone(h._read_expected_binding(path))
+        record = self.lifted()
+        record["lift_binding"]["head"] = HEAD[:7]
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("full expected current head" in r
+                            or "lift_binding head is not a commit"
+                            in r for r in reasons), reasons)
+
+    def test_evidence_in_system_temp_refuses_outside_roots(self):
+        record = self.lifted()
+        payload = {
+            "kind": "halt_flag_proof", "subject": "halt_flag",
+            "head": HEAD, "generation": GENERATION,
+            "verdict": "pass",
+            "summary": "Structured proof content with pinned "
+                       "named checks and cross-bound fields.",
+            "checks": [{"name": check, "result": "pass"} for check
+                       in sorted(h.KIND_REQUIRED_CHECKS[
+                           "halt_flag_proof"])],
+            "wired_entry_count": len(h.ENTRY_POINTS),
+            "codes_booked_under_halt": 0,
+            "canonical_record_sha256": h.CANONICAL_RECORD_SHA256}
+        text = json.dumps(payload, sort_keys=True)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".json", delete=False) as handle:
+            handle.write(text)
+            path = handle.name
+        try:
+            proof = dict(record["halt_flag_proof"])
+            proof["artefact_path"] = path
+            proof["artefact_sha256"] = hashlib.sha256(
+                text.encode("utf-8")).hexdigest()
+            record["halt_flag_proof"] = proof
+            allowed, reasons = evaluate(
+                "booking", record, LIFT_NOW)
+            self.assertFalse(allowed)
+            self.assertTrue(any(
+                "outside allowed evidence roots" in r
+                for r in reasons), reasons)
+        finally:
+            os.unlink(path)
+
+    def test_active_true_short_circuits_evidence_and_binding(self):
+        record = self.lifted()
+        record["active"] = True
+        record["halt_flag_proof"] = dict(record["halt_flag_proof"])
+        record["halt_flag_proof"]["artefact_path"] = os.path.join(
+            self.artefacts.dir, "missing-proof.json")
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertEqual(len(reasons), 1, reasons)
+        self.assertIn("codes stay zero", reasons[0])
+        original = h._expected_binding
+        h._expected_binding = lambda: (_ for _ in ()).throw(
+            AssertionError("binding read while halt active"))
+        try:
+            with self.assertRaises(h.HaltRefusal) as caught:
+                h.require_allowed("booking")
+        finally:
+            h._expected_binding = original
+        self.assertIn("shipping halt active",
+                      caught.exception.reasons[0])
+
+    def test_decision_source_id_and_exact_words_floor(self):
+        record = self.lifted()
+        record["lift"]["decision_source"] = self.artefacts.proof(
+            "short-source.json", "decision_source", "lift",
+            "recorded", {
+                "source_kind": "chat_message", "source_id": "msg-1",
+                "author": "Peter Archibong",
+                "exact_words": "Lift the halt and ship.",
+                "decided_at_wat": "2026-12-26T11:00:00+01:00"})
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("identifier shape" in r
+                            for r in reasons), reasons)
+        record = self.lifted()
+        record["lift"]["exact_words"] = "Lift halt now."
+        record["lift"]["decision_source"] = self.artefacts.decision(
+            "short-words.json", "lift", "Lift halt now.",
+            "2026-12-26T11:00:00+01:00")
+        allowed, reasons = evaluate("booking", record, LIFT_NOW)
+        self.assertFalse(allowed)
+        self.assertTrue(any("meaningful exact Peter words" in r
+                            for r in reasons), reasons)
 
 
 if __name__ == "__main__":

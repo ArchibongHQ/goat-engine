@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import halt_gate as _h
 
-EXPECTED_HEAD = "2337c32b"
+EXPECTED_HEAD = "2337c32b" + "0" * 32
 EXPECTED_GENERATION = "2026-12-26-main-held-proof"
 
 
