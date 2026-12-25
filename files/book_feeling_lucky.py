@@ -55,6 +55,13 @@ from datetime import datetime, timezone
 # if it is absent the import fails and nothing mints.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from release_gate_composition import assess_release_composition  # noqa: E402
+# Shared suite stop gate (lane684 c2): same check as the early
+# and main bookers, so a red, missing, stale, wrong-date or
+# later-red-log suite state refuses before composition, journal
+# touch, slip load for booking, or binding. The module syncs
+# with the gate set; if it is absent the import fails and
+# nothing mints, which is the safe direction.
+from suite_gate import suite_gate_or_stop  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # book_main_slips.py lives in the run folder (the copy the board used);
@@ -150,6 +157,8 @@ def main():
         os.path.expanduser(f"~/workspace/daily-runs/{today}")
     out_dir = args.out_dir or run_dir
     if not args.dry_run:
+        if not suite_gate_or_stop(run_dir):
+            return 2
         composition = assess_release_composition(run_dir)
         if not composition["booking_allowed"]:
             for failure in composition["failures"]:
