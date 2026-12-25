@@ -9,8 +9,11 @@ and run the lint before dispatch:
 The lint fails a brief with no registry rows, a paraphrased quote, a
 fabricated quote for a verbatim unknown row, an unknown row without its
 recorded substance line, a partial row without what the fragment does
-not cover, fabricated Peter attribution outside a quote block, a
-numeric cap invented in the summary, a missing artefact field, a
+not cover, any Peter mention outside a quote block, exact recorded substance
+line, exact artefact field line or named structural field, a cap,
+ceiling, floor, limit or quota invented in the summary in digits or
+spelled numbers, a self-signed S4 clearance with no record path and
+hash, a missing artefact field, a
 summary that is not labelled non-authoritative, or missing S7 plan
 path and Gstack proof fields. A brief that fails does not dispatch.
 Fix the brief, never weaken the lint.
@@ -67,6 +70,15 @@ field and not merely present in code. Five, label every summary
 non-authoritative. Six, cite the superseding row beside any
 superseded row. Seven, carry the S7 plan path, plan-first status and
 five Gstack proof fields; new tasks fail on missing Gstack fields,
-backfilled lanes keep historical missing marked as missing. Eight,
-coordinator verifies the artefact field after the lane reports,
-never the lane claim alone.
+backfilled lanes keep historical missing marked as missing. The plan
+path and Gstack fields are shape only in this lint: fake values and
+a nonexistent plan path pass here. Dispatch wiring in the same merge
+train must verify the plan file exists, record brief, registry and
+plan hashes, and check Gstack evidence pointers against the plan
+check-in, or the S7 fields are decoration and dispatch must not
+claim them as proof. Eight, coordinator verifies the artefact
+field after the lane reports, never the lane claim alone. Nine, the
+lint cannot judge a summary that contradicts the quote under it;
+coordinator artefact verification and the S3 directive matrix gate
+own that semantic check, and where summary and quote disagree the
+quote wins and the disagreement is reported.
