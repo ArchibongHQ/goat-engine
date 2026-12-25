@@ -666,5 +666,151 @@ class ExactFinalHardGate(unittest.TestCase):
         self.assertTrue(result["withheld"])
 
 
+class ExactIdentityOddsSingleSource(unittest.TestCase):
+    """Lane616 commit 6: five held mismatch shapes, one source.
+
+    JS Djidjel shape: slip leg odds 1.52 beside refreshed signed
+    final odds 1.55 on the exact same identity. The refreshed
+    signed verdict row is the single odds and claim source.
+    """
+
+    def signed(self):
+        return {
+            "eventId": "sr:match:677", "home": "JS Djidjel",
+            "away": "MO Bejaia", "league": "Ligue 2",
+            "level": "Senior",
+            "kickoff_wat": "2026-12-25 18:00:00+01:00",
+            "verdict": "SELECTION", "market": "Over/Under",
+            "market_id": "18", "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": 1.55,
+            "implied_prob": 64.516, "value_edge": 5.484,
+            "raw_edge": 7.484, "claimed_raw_edge_pts": 7.5,
+            "ev_value": 8.5, "confidence": 70.0,
+            "raw_prob": 72.0, "combined_score": 80.0,
+            "thin_data": False, "arbiter_final": True,
+            "arbiter": {"mode": "live", "chosen_engine": "goat"},
+            "evidence_verdict": "SUPPORTED",
+            "odds_age_hours": 0.5,
+            "odds_retrieved_at": "2026-12-25T12:00:00+01:00",
+            "odds_snapshot_id": "snap-677",
+            "goal_verifier": {"evidence_audit": {
+                "verdict": "SUPPORTED",
+                "audited_market": "Over/Under",
+                "audited_specifier": "total=1.5",
+                "audited_outcome": "Over 1.5",
+                "audited_odds": 1.50}},
+            "bookAs": {"market_id": "18",
+                       "market_name": "Over/Under",
+                       "specifier": "total=1.5",
+                       "selection_desc": "Over 1.5"},
+        }
+
+    def line(self):
+        return {
+            "market": "Over/Under", "market_id": "18",
+            "specifier": "total=1.5", "outcome": "Over 1.5",
+            "odds": 1.52, "implied_prob": 65.789,
+            "value_edge": 4.211, "raw_edge": 6.211,
+            "ev_value": 6.4, "raw_prob": 72.0,
+            "confidence": 70.0, "combined_score": 80.0,
+            "odds_age_hours": 9.0,
+        }
+
+    def assert_signed_binding(self, leg):
+        self.assertEqual(leg["odds"], 1.55)
+        self.assertEqual(leg["implied_prob"], 64.516)
+        self.assertEqual(leg["value_edge"], 5.484)
+        self.assertEqual(leg["raw_edge"], 7.484)
+        self.assertEqual(leg["ev_value"], 8.5)
+        self.assertEqual(leg["odds_age_hours"], 0.5)
+        self.assertEqual(leg["odds_retrieved_at"],
+                         "2026-12-25T12:00:00+01:00")
+        self.assertEqual(leg["odds_snapshot_id"], "snap-677")
+        self.assertEqual(leg["audited_odds"], 1.50)
+        self.assertEqual(
+            leg["odds_binding"]["source"],
+            "refreshed_signed_verdict_row")
+
+    def test_exact_identity_family_leg_uses_refreshed_signed_odds(self):
+        import slip_builder
+        leg = slip_builder._family_synthetic_leg(
+            self.signed(), "totals", self.line())
+        self.assert_signed_binding(leg)
+        self.assertEqual(leg["slip_leg"]["odds"], 1.55)
+        self.assertEqual(leg["board_pick"]["odds"], 1.55)
+
+    def test_exact_identity_synthetic_constructor_uses_signed_odds(self):
+        import slip_builder
+        leg = slip_builder._synthetic_leg(self.signed(), self.line())
+        self.assert_signed_binding(leg)
+        tier1 = slip_builder._tier1_synthetic_leg(
+            self.signed(),
+            {"eventId": "sr:match:677", "home": "JS Djidjel",
+             "away": "MO Bejaia", "league": "Ligue 2",
+             "ft_over15_odds": 1.52, "c_hat": 70.0,
+             "p_model_pct": 72.0, "p_market_pct": 65.789})
+        self.assert_signed_binding(tier1)
+
+    def test_exact_identity_dedup_keeps_signed_row_copy(self):
+        import slip_builder
+        verdict = self.signed()
+        synthetic = slip_builder._family_synthetic_leg(
+            verdict, "totals", self.line())
+        signed_copy = dict(verdict)
+        signed_copy["sourced_from"] = "family_final_selection"
+        built = {"lottery_ticket": {
+            "legs": [synthetic, signed_copy],
+            "combined_odds": 1.52 * 1.55, "notes": []}}
+        slip_builder.apply_exact_duplicate_dedup(built)
+        legs = built["lottery_ticket"]["legs"]
+        self.assertEqual(len(legs), 1)
+        self.assertEqual(legs[0]["sourced_from"],
+                         "family_final_selection")
+        self.assertEqual(legs[0]["odds"], 1.55)
+        self.assertEqual(
+            built["lottery_ticket"]["combined_odds"], 1.55)
+
+    def test_exact_identity_parity_and_projection_share_signed_odds(self):
+        import arbiter_producer
+        import leg_parity
+        import slip_builder
+        verdict = self.signed()
+        leg = slip_builder._family_synthetic_leg(
+            verdict, "totals", self.line())
+        leg["odds"] = 1.52
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertEqual(record["analysed_odds"], 1.55)
+        self.assertEqual(record["bound_odds"], 1.55)
+        self.assertEqual(record["odds_snapshot_id"], "snap-677")
+        self.assertEqual(record["audited_odds"], 1.50)
+        projected = slip_builder.leg_object(leg)
+        self.assertEqual(projected["odds_binding"]["odds"], 1.55)
+        self.assertEqual(projected["odds_snapshot_id"], "snap-677")
+        repo = arbiter_producer._repository_leg_projection(
+            leg, {verdict["eventId"]: verdict})
+        self.assertEqual(repo["odds"], 1.55)
+        self.assertEqual(repo["implied_prob"], 64.516)
+        self.assertEqual(repo["odds_snapshot_id"], "snap-677")
+        self.assertEqual(repo["audited_odds"], 1.50)
+
+    def test_exact_identity_odds_mismatch_faults_by_identity(self):
+        import slip_builder
+        verdict = self.signed()
+        leg = dict(verdict)
+        leg["odds"] = 1.52
+        built = {"three_odds": {"legs": [leg]}}
+        with self.assertRaises(ValueError) as caught:
+            slip_builder._assert_exact_signed_odds(built, [verdict])
+        message = str(caught.exception)
+        self.assertIn("exact_identity_odds_mismatch", message)
+        self.assertIn("sr:match:677", message)
+        self.assertIn("Over/Under", message)
+        self.assertIn("1.52", message)
+        self.assertIn("1.55", message)
+        leg["odds"] = 1.55
+        slip_builder._assert_exact_signed_odds(built, [verdict])
+
+
+
 if __name__ == "__main__":
     unittest.main()

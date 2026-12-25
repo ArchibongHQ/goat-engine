@@ -1003,5 +1003,56 @@ class ArbiterFinalRefreshTest(_TmpDir):
             "dc_partial_split_contradiction")
 
 
+class ExactIdentityCopyRefreshTest(unittest.TestCase):
+    def test_exact_identity_evaluated_copies_refresh_with_signed_row(self):
+        verdict = {
+            "eventId": "sr:match:677", "verdict": "SELECTION",
+            "market": "Over/Under", "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": 1.55,
+            "implied_prob": 64.516, "value_edge": 5.484,
+            "raw_edge": 7.484, "claimed_raw_edge_pts": 7.5,
+            "ev_value": 8.5, "odds_age_hours": 0.5,
+            "odds_retrieved_at": "2026-12-25T12:00:00+01:00",
+            "odds_snapshot_id": "snap-677",
+            "arbiter_final": True,
+            "bookAs": {"market_id": "18",
+                       "market_name": "Over/Under",
+                       "specifier": "total=1.5",
+                       "selection_desc": "Over 1.5"},
+            "goal_verifier": {"evidence_audit": {
+                "verdict": "SUPPORTED", "audited_odds": 1.50}},
+            "evaluated_families": {"totals": {
+                "best_line": {
+                    "market": "Over/Under", "market_id": "18",
+                    "specifier": "total=1.5",
+                    "outcome": "Over 1.5", "odds": 1.52,
+                    "implied_prob": 65.789, "value_edge": 4.211,
+                    "raw_edge": 6.211, "ev_value": 6.4,
+                    "odds_age_hours": 9.0,
+                    "goal_verifier": {"evidence_audit": {
+                        "verdict": "SUPPORTED",
+                        "audited_odds": 1.52}}},
+                "priced_legs": [{
+                    "market": "Over/Under", "market_id": "18",
+                    "specifier": "total=2.5",
+                    "outcome": "Over 2.5", "odds": 2.10}]}},
+        }
+        refresh_mod._stamp_arbiter_refresh(verdict, 1.52, "test")
+        line = verdict["evaluated_families"]["totals"]["best_line"]
+        self.assertEqual(line["odds"], 1.55)
+        self.assertEqual(line["implied_prob"], 64.516)
+        self.assertEqual(line["value_edge"], 5.484)
+        self.assertEqual(line["raw_edge"], 7.484)
+        self.assertEqual(line["ev_value"], 8.5)
+        self.assertEqual(line["odds_age_hours"], 0.5)
+        self.assertEqual(line["odds_snapshot_id"], "snap-677")
+        self.assertEqual(
+            line["goal_verifier"]["evidence_audit"]["audited_odds"],
+            1.50)
+        other = verdict["evaluated_families"]["totals"]["priced_legs"][0]
+        self.assertEqual(other["odds"], 2.10)
+
+
+
 if __name__ == "__main__":
     unittest.main()
