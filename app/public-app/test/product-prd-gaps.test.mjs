@@ -201,17 +201,27 @@ test('conversion fan-out: per-direction outcomes, Betway refused, code never min
 // slip, must not consume the one time reveal.
 test('trial: empty 3 odds day does not consume the one time reveal', () => {
   const db = { data: { trials: [], entitlements: [] }, save() {}, audit() {} };
-  const product = createProduct({ db, prices: {}, now: () => 1000,
-    getBoard: () => ({ date: '2026-12-20', freeTrialSlip: null }) });
+  const legs = [{ eventId: 'sr:match:1', market: 'Total Goals',
+    specifier: '1.5', outcome: 'Over 1.5' }];
+  const codedDay = { status: 'published', date: '2026-12-21',
+    generationId: 'gen-2026-12-21',
+    freeTrialSlip: { category: 'three_odds', code: 'TEST03', legs,
+      combinedOdds: 3.1 } };
+  let clock = Date.parse('2026-12-20T10:00:00+01:00');
+  const product = createProduct({ db, prices: {}, now: () => clock,
+    getBoard: () => ({ status: 'published', date: '2026-12-20',
+      generationId: 'gen-2026-12-20', freeTrialSlip: null }) });
   assert.equal(product.startTrial('u1').ok, true);
   const empty = product.revealFreeTrialCode('u1',
-    { date: '2026-12-20', freeTrialSlip: { category: 'three_odds', code: null } });
-  assert.deepEqual(empty, { slip: null, state: 'empty-today' });
-  const revealed = product.revealFreeTrialCode('u1',
-    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
+    { status: 'published', date: '2026-12-20', generationId: 'gen-2026-12-20',
+      freeTrialSlip: { category: 'three_odds', code: null } });
+  assert.deepEqual(empty,
+    { slip: null, state: 'empty-today', reason: 'three_odds_empty' });
+  clock = Date.parse('2026-12-21T10:00:00+01:00');
+  const revealed = product.revealFreeTrialCode('u1', codedDay);
   assert.equal(revealed.state, 'revealed');
-  assert.equal(revealed.slip.code, 'TEST03');
-  const again = product.revealFreeTrialCode('u1',
-    { date: '2026-12-21', freeTrialSlip: { category: 'three_odds', code: 'TEST03' } });
-  assert.deepEqual(again, { slip: null, state: 'already-revealed' });
+  assert.ok(revealed.slip.code === 'TEST03');
+  const again = product.revealFreeTrialCode('u1', codedDay);
+  assert.deepEqual(again,
+    { slip: null, state: 'already-revealed', reason: 'already_revealed' });
 });

@@ -183,17 +183,32 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   }
 
   const trialRow = (userId) => db.data.trials.find((x) => x.userId === userId) || null;
-  const trialView = (row) => row && {
-    startedAt: row.startedAt, expiresAt: row.expiresAt,
-    active: now() < row.expiresAt, days: TRIAL_DAYS, cardRequired: false,
-    chat: false, fullBoard: false,
-    freeTrialCode: {
-      category: 'three_odds', name: '3 odds',
-      revealed: Boolean(row.freeTrialCodeRevealedAt),
-      revealedAt: row.freeTrialCodeRevealedAt || null,
-      boardDate: row.freeTrialCodeBoardDate || null,
-    },
-    note: 'One day, no card, no chat. The only Free Trial value is the 3 odds slip code, shown one time only.',
+  const trialView = (row) => {
+    if (!row) return row;
+    const ft = row.freeTrialCode?.version === 2 ? row.freeTrialCode : null;
+    const lastUnavailable = ft?.unavailableDays?.length
+      ? ft.unavailableDays[ft.unavailableDays.length - 1] : null;
+    return {
+      startedAt: row.startedAt, expiresAt: row.expiresAt,
+      active: now() < row.expiresAt, days: TRIAL_DAYS, cardRequired: false,
+      chat: false, fullBoard: false,
+      freeTrialCode: {
+        category: 'three_odds', name: '3 odds',
+        state: ft?.state || (row.freeTrialCodeRevealedAt ? 'revealed'
+          : 'awaiting_coded_day'),
+        eligibleCodedBoardDate: ft?.eligibleCodedBoardDate || null,
+        revealDeadlineDate: ft?.revealDeadlineDate || null,
+        carryoverPending: Boolean(ft?.carryoverPending),
+        carryoverUsed: Boolean(ft?.carryoverUsed),
+        unavailableReason: ft?.state === 'awaiting_coded_day' && lastUnavailable
+          ? 'That board day had no coded 3 odds slip, so the reveal was not used. The next coded day is the one reveal day.'
+          : null,
+        revealed: Boolean(row.freeTrialCodeRevealedAt),
+        revealedAt: row.freeTrialCodeRevealedAt || null,
+        boardDate: row.freeTrialCodeBoardDate || null,
+      },
+      note: 'One coded 3 odds day only, no card, no chat. Withheld, empty, or unknown days before that coded day do not use the reveal. If the coded day passes unrevealed, it does not carry to another coded day.',
+    };
   };
 
   function referralRow(userId) {
@@ -281,53 +296,437 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     + `the local adapters make no live bookmaker call. ${cap.used} of ${cap.dailyCap} free guest conversions used today, ${cap.remaining} left. `
     + `Proven wording: ${PROVEN_WORDING}.`;
 
+  // B8 Free Trial: one coded opportunity total. Withheld, empty,
+  // unknown, and identity-unbound days before the first coded day
+  // do not consume the reveal. The next coded day is the sole
+  // reveal day and expires at the end of that Lagos board date if
+  // unrevealed. A coded first day missed gets no second coded day.
+  // Same-date replacement generation is the same coded day. The
+  // registry and claim journal store hashes only, never the code.
+  const lagosDateOf = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
+  const validDate = (d) => typeof d === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+  const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY)
+    .toISOString().slice(0, 10);
+  const b8Hash = (kind, value) => createHash('sha256')
+    .update(`free-trial-b8:${kind}:${value}`).digest('hex');
+  const ensureB8 = (data) => {
+    for (const key of ['trials', 'codedDayRegistry', 'freeTrialClaims',
+      'freeTrialClaimIntents', 'audit']) {
+      if (!Array.isArray(data[key])) data[key] = [];
+    }
+  };
+  const appendAudit = (data, action, detail) => {
+    data.audit.push({ id: data.audit.length + 1, action, detail,
+      at: new Date(now()).toISOString() });
+  };
+  const runTransact = (mutator) => {
+    if (typeof db.transact === 'function') return db.transact(mutator);
+    const snapshot = structuredClone(db.data);
+    try {
+      const result = mutator(db.data);
+      if (result?.commit === false) {
+        for (const key of Object.keys(db.data)) delete db.data[key];
+        Object.assign(db.data, snapshot);
+      } else if (typeof db.save === 'function') db.save();
+      return result;
+    } catch (e) {
+      for (const key of Object.keys(db.data)) delete db.data[key];
+      Object.assign(db.data, snapshot);
+      throw e;
+    }
+  };
+  const legIdentityHash = (slip) => {
+    if (!Array.isArray(slip?.legs) || !slip.legs.length) return null;
+    const tuples = [];
+    for (const leg of slip.legs) {
+      const event = leg?.eventId ?? leg?.event_id ?? leg?.fixtureId;
+      const market = leg?.market ?? leg?.market_name;
+      const hasSpecifier = leg && ('specifier' in leg);
+      const outcome = leg?.outcome ?? leg?.selection;
+      if (!event || !market || !hasSpecifier || !outcome) return null;
+      tuples.push([String(event), String(market),
+        String(leg.specifier ?? ''), String(outcome)]);
+    }
+    tuples.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    return b8Hash('legs', JSON.stringify(tuples));
+  };
+  const boardSlip = (board) => board?.freeTrialSlip
+    || (board?.slips || []).find((x) => x.category === 'three_odds') || null;
+  const claimIdentity = (board, slip) => {
+    const bound = board?.freeTrialClaim;
+    if (bound) {
+      const ok = bound.category === 'three_odds'
+        && bound.boardDate === board.date
+        && typeof bound.generationId === 'string' && bound.generationId
+        && /^[0-9a-f]{64}$/.test(bound.legIdentityHash || '')
+        && /^[0-9a-f]{64}$/.test(bound.codeHash || '')
+        && Number.isInteger(bound.legCount) && bound.legCount > 0;
+      return ok ? { category: 'three_odds', boardDate: bound.boardDate,
+        generationId: bound.generationId,
+        legIdentityHash: bound.legIdentityHash, codeHash: bound.codeHash,
+        legCount: bound.legCount,
+        combinedOdds: bound.combinedOdds ?? null } : null;
+    }
+    const generationId = board?.generationId || board?.generation_id
+      || slip?.generationId || slip?.generation_id || null;
+    const legsHash = legIdentityHash(slip);
+    if (!generationId || !slip?.code || !legsHash) return null;
+    return { category: 'three_odds', boardDate: board.date,
+      generationId: String(generationId), legIdentityHash: legsHash,
+      codeHash: b8Hash('code', String(slip.code)),
+      legCount: slip.legs.length,
+      combinedOdds: slip.combinedOdds ?? slip.combined_odds ?? null };
+  };
+  const observeBoard = (board) => {
+    const boardDate = validDate(board?.date) ? board.date : null;
+    if (!boardDate || !board || board.status === 'unknown'
+      || board.status === 'empty') {
+      return { boardDate, status: 'unknown', reason: 'board_unavailable',
+        identity: null };
+    }
+    if (board.status === 'withheld') {
+      return { boardDate, status: 'withheld', reason: 'board_withheld',
+        identity: null };
+    }
+    if (board.status !== 'published') {
+      return { boardDate, status: 'unknown', reason: 'board_unavailable',
+        identity: null };
+    }
+    const slip = boardSlip(board);
+    if (!slip || slip.category !== 'three_odds' || !slip.code) {
+      return { boardDate, status: 'empty', reason: 'three_odds_empty',
+        identity: null };
+    }
+    const identity = claimIdentity(board, slip);
+    if (!identity) {
+      return { boardDate, status: 'identity_unbound',
+        reason: 'board_identity_unbound', identity: null };
+    }
+    return { boardDate, status: 'coded', reason: null, identity };
+  };
+  // Records one registry row per board date and generation, hashes
+  // only. Returns true on identity mismatch: same generation bound
+  // to different leg or code hashes. A replacement generation on
+  // the same date is a new row on the same coded day, not mismatch.
+  const recordObservation = (data, obs) => {
+    if (!obs.boardDate) return false;
+    if (obs.status === 'coded') {
+      const same = data.codedDayRegistry.find((r) => r.status === 'coded'
+        && r.boardDate === obs.boardDate
+        && r.generationId === obs.identity.generationId);
+      if (same) {
+        return same.legIdentityHash !== obs.identity.legIdentityHash
+          || same.codeHash !== obs.identity.codeHash;
+      }
+      data.codedDayRegistry.push({ ...obs.identity, status: 'coded',
+        publishedAt: now() });
+      return false;
+    }
+    const exists = data.codedDayRegistry.some((r) => r.boardDate === obs.boardDate
+      && r.status === obs.status);
+    if (!exists) {
+      data.codedDayRegistry.push({ boardDate: obs.boardDate, status: obs.status,
+        reason: obs.reason, generationId: null, category: 'three_odds',
+        publishedAt: now() });
+    }
+    return false;
+  };
+  const firstCodedDate = (data, fromDate) => {
+    const dates = data.codedDayRegistry
+      .filter((r) => r.status === 'coded' && r.boardDate >= fromDate)
+      .map((r) => r.boardDate).sort();
+    return dates[0] || null;
+  };
+  const historyComplete = (data, row, toDate) => {
+    const from = row.freeTrialCode?.startedBoardDate || row.boardDate
+      || lagosDateOf(row.startedAt || now());
+    if (!validDate(from) || !validDate(toDate) || toDate < from) return false;
+    for (let d = from; d <= toDate; d = addDays(d, 1)) {
+      const known = data.codedDayRegistry.some((r) => r.boardDate === d)
+        || (row.freeTrialCode?.unavailableDays || [])
+          .some((u) => u.boardDate === d);
+      if (!known) return false;
+    }
+    return true;
+  };
+  const blankState = (row, startedBoardDate) => ({
+    version: 2, state: 'awaiting_coded_day',
+    startedAt: row.startedAt, startedBoardDate,
+    unavailableDays: [], carryoverPending: false,
+    eligibleCodedBoardDate: null, revealDeadlineDate: null,
+    carryoverUsed: false, claim: null,
+  });
+  // Legacy rows migrate in place. Revealed legacy never reveals
+  // again. Unrevealed legacy with a passed coded date expires for
+  // support review; wall expiry alone never resurrects it. Missing
+  // history stays awaiting and claim refuses by name. Tombstones
+  // are never touched here.
+  const classifyLegacy = (data, row, today) => {
+    if (row.freeTrialCode?.version === 2) return 'unchangedVersion2';
+    if (row.freeTrialCodeRevealedAt) return 'legacyRevealed';
+    const from = row.boardDate || lagosDateOf(row.startedAt || now());
+    const first = firstCodedDate(data, from);
+    if (first && first < today) return 'expiredPassedCoded';
+    const probe = { ...row, freeTrialCode: blankState(row, from) };
+    if (!historyComplete(data, probe, today)) return 'historyUnavailable';
+    if (first && first === today) return 'availableCodedDay';
+    return 'awaitingCodedDay';
+  };
+  const applyLegacy = (data, row, kind, today) => {
+    const from = row.boardDate || lagosDateOf(row.startedAt || now());
+    const state = blankState(row, from);
+    if (kind === 'legacyRevealed') {
+      state.state = 'revealed';
+      state.claim = { claimId: null, category: 'three_odds',
+        boardDate: row.freeTrialCodeBoardDate || null, generationId: null,
+        legIdentityHash: null, codeHash: null, legCount: null,
+        combinedOdds: null, revealedAt: row.freeTrialCodeRevealedAt,
+        carryoverUsed: false, legacyUnbound: true };
+    } else if (kind === 'expiredPassedCoded') {
+      const first = firstCodedDate(data, from);
+      state.state = 'expired';
+      state.eligibleCodedBoardDate = first;
+      state.revealDeadlineDate = first;
+      state.supportReview = true;
+    } else if (kind === 'availableCodedDay') {
+      state.state = 'available';
+      state.eligibleCodedBoardDate = today;
+      state.revealDeadlineDate = today;
+      state.carryoverPending = from < today;
+    } else {
+      state.carryoverPending = true;
+      if (kind === 'historyUnavailable') state.historyUnavailable = true;
+    }
+    row.freeTrialCode = state;
+  };
+  const ensureState = (data, row) => {
+    if (row.freeTrialCode?.version === 2) return row.freeTrialCode;
+    const today = lagosDateOf(now());
+    applyLegacy(data, row, classifyLegacy(data, row, today), today);
+    return row.freeTrialCode;
+  };
+  const refusal = (state, reason) => ({ slip: null, state, reason });
+  const claimFailed = (e) => refusal('claim_failed',
+    e?.code === 'claim_outcome_unknown'
+      ? 'claim_outcome_unknown' : 'claim_persistence_failed');
+
   return {
     trialStatus(userId) {
       const row = trialRow(userId);
       return row ? { ok: true, trial: trialView(row) }
-        : { ok: true, trial: null, note: 'Trial not started. One day, no card, no chat. The only Free Trial value is the 3 odds slip code, shown one time only.' };
+        : { ok: true, trial: null, note: 'Trial not started. One coded 3 odds day only, no card, no chat. Withheld or empty days before that coded day do not use the reveal.' };
+    },
+    // Publication seam: record one board day in the coded-day
+    // registry, hashes only. Claim evaluation reads this history;
+    // a missing date refuses by name and consumes nothing.
+    recordBoardDay(board) {
+      const obs = observeBoard(board);
+      let mismatch = false;
+      runTransact((data) => {
+        ensureB8(data);
+        mismatch = recordObservation(data, obs);
+        return { commit: !mismatch };
+      });
+      return { ok: !mismatch, status: obs.status, reason: obs.reason,
+        boardDate: obs.boardDate, mismatch };
+    },
+    migrateFreeTrials({ dryRun = false } = {}) {
+      const today = lagosDateOf(now());
+      const counts = { legacyRevealed: 0, expiredPassedCoded: 0,
+        awaitingCodedDay: 0, availableCodedDay: 0, historyUnavailable: 0,
+        unchangedVersion2: 0 };
+      runTransact((data) => {
+        ensureB8(data);
+        for (const row of data.trials) {
+          const kind = classifyLegacy(data, row, today);
+          counts[kind] += 1;
+          if (!dryRun && kind !== 'unchangedVersion2') {
+            applyLegacy(data, row, kind, today);
+          }
+        }
+        return { commit: !dryRun };
+      });
+      return { ok: true, dryRun, counts };
     },
     startTrial(userId) {
-      if (trialRow(userId)) return { ok: false, reason: 'trial_already_used' };
-      // SEC-015: a deleted account that rejoins under the same
-      // identity carries this flag from its tombstone, so delete
-      // and rejoin cannot mint a second one-time trial.
-      const owner = (db.data.users || []).find((u) => u.id === userId);
-      if (owner?.trialUsedBeforeDeletion) return { ok: false, reason: 'trial_already_used' };
       const board = getBoard();
+      const obs = observeBoard(board);
       const t = now();
-      // No code is captured or shown at trial start. The 3 odds code
-      // is revealed one time only through revealFreeTrialCode, which
-      // records the reveal against this account before returning it.
-      const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
-        boardDate: board.date || null,
-        freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null };
-      db.data.trials.push(row);
-      audit('trial.started', { userId, boardDate: row.boardDate });
-      db.save();
-      return { ok: true, trial: trialView(row) };
+      let outcome = null;
+      runTransact((data) => {
+        ensureB8(data);
+        if (data.trials.some((x) => x.userId === userId)) {
+          outcome = { ok: false, reason: 'trial_already_used' };
+          return { commit: false };
+        }
+        // SEC-015: a deleted account that rejoins under the same
+        // identity carries this flag from its tombstone, so delete
+        // and rejoin cannot mint a second one-time trial. The
+        // tombstone itself is never changed by B8 migration.
+        const owner = (data.users || []).find((u) => u.id === userId);
+        if (owner?.trialUsedBeforeDeletion) {
+          outcome = { ok: false, reason: 'trial_already_used' };
+          return { commit: false };
+        }
+        recordObservation(data, obs);
+        const startedBoardDate = obs.boardDate || lagosDateOf(t);
+        // No code is captured or shown at trial start. Reveal is
+        // one coded day only, claimed through claimFreeTrialCode.
+        const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
+          boardDate: startedBoardDate,
+          freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null,
+          freeTrialCode: blankState({ startedAt: t }, startedBoardDate) };
+        if (obs.status === 'coded') {
+          row.freeTrialCode.state = 'available';
+          row.freeTrialCode.eligibleCodedBoardDate = obs.boardDate;
+          row.freeTrialCode.revealDeadlineDate = obs.boardDate;
+        } else {
+          row.freeTrialCode.carryoverPending = true;
+          row.freeTrialCode.unavailableDays.push({
+            boardDate: startedBoardDate, generationId: null,
+            reason: obs.reason });
+        }
+        data.trials.push(row);
+        appendAudit(data, 'trial.started',
+          { userId, boardDate: startedBoardDate });
+        outcome = { ok: true, row };
+        return { commit: true };
+      });
+      return outcome.ok ? { ok: true, trial: trialView(outcome.row) } : outcome;
     },
-    // The one time Free Trial reveal, recorded against the account.
-    // A day with no 3 odds code, because the rollover guard refused
-    // to pad the slip, returns an honest empty state and does not
-    // consume the reveal. A second call never returns the code.
+    // The one coded Free Trial claim. Category validation runs
+    // first; Enhanced and every other category refuse by name and
+    // never substitute. Evaluation, registry record, and a claim
+    // intent commit in one locked transaction; the claim journal
+    // row, trial state, and audit row commit together in a second
+    // locked transaction. The slip returns only after that commit.
+    // A crashed or unknown final commit leaves the intent behind,
+    // so a retry refuses and never reshows the code. Trial access
+    // expiry never blocks the preserved sole coded day reveal.
+    claimFreeTrialCode(userId, board, { requestedCategory = 'three_odds' } = {}) {
+      if (requestedCategory === 'three_odds_enhanced') {
+        return refusal('category_not_free_trial', 'enhanced_not_free_trial');
+      }
+      if (requestedCategory !== 'three_odds') {
+        return refusal('category_not_free_trial', 'category_not_free_trial');
+      }
+      const slip = boardSlip(board);
+      const obs = observeBoard(board);
+      let phase;
+      try {
+        phase = runTransact((data) => {
+          ensureB8(data);
+          const row = data.trials.find((x) => x.userId === userId);
+          if (!row) {
+            return { commit: false,
+              result: refusal('trial_not_started', 'trial_not_started') };
+          }
+          const state = ensureState(data, row);
+          if (state.state === 'revealed'
+            || data.freeTrialClaims.some((c) => c.userId === userId)) {
+            return { commit: false,
+              result: refusal('already-revealed', 'already_revealed') };
+          }
+          if (state.state === 'expired') {
+            return { commit: false,
+              result: refusal('trial_expired', 'coded_day_expired') };
+          }
+          if (data.freeTrialClaimIntents.some((c) => c.userId === userId)) {
+            return { commit: false, result: refusal('already-revealed',
+              'claim_conflict_already_revealed') };
+          }
+          if (!obs.boardDate || obs.boardDate < state.startedBoardDate) {
+            return { commit: false,
+              result: refusal('empty-today', 'board_unavailable') };
+          }
+          if (recordObservation(data, obs)) {
+            return { commit: false,
+              result: refusal('empty-today', 'board_identity_mismatch') };
+          }
+          if (obs.status !== 'coded'
+            && !state.unavailableDays.some((u) => u.boardDate === obs.boardDate)) {
+            state.unavailableDays.push({ boardDate: obs.boardDate,
+              generationId: null, reason: obs.reason });
+          }
+          if (!historyComplete(data, row, obs.boardDate)) {
+            return { commit: true, result: refusal('empty-today',
+              'coded_day_history_unavailable') };
+          }
+          const first = firstCodedDate(data, state.startedBoardDate);
+          if (first && first < obs.boardDate) {
+            state.state = 'expired';
+            state.eligibleCodedBoardDate = first;
+            state.revealDeadlineDate = first;
+            state.carryoverPending = false;
+            return { commit: true,
+              result: refusal('trial_expired', 'coded_day_expired') };
+          }
+          if (obs.status !== 'coded') {
+            state.state = 'awaiting_coded_day';
+            state.carryoverPending = true;
+            return { commit: true, result: refusal('empty-today', obs.reason) };
+          }
+          const carryoverUsed = state.unavailableDays
+            .some((u) => u.boardDate < obs.boardDate);
+          state.state = 'available';
+          state.eligibleCodedBoardDate = obs.boardDate;
+          state.revealDeadlineDate = obs.boardDate;
+          state.carryoverPending = false;
+          const intent = { claimId: `ftc-${randomBytes(8).toString('hex')}`,
+            userId, ...obs.identity, carryoverUsed, createdAt: now() };
+          data.freeTrialClaimIntents.push(intent);
+          return { commit: true, intent };
+        });
+      } catch (e) { return claimFailed(e); }
+      if (phase.result) return phase.result;
+      const intent = phase.intent;
+      try {
+        const final = runTransact((data) => {
+          ensureB8(data);
+          const row = data.trials.find((x) => x.userId === userId);
+          const held = data.freeTrialClaimIntents
+            .find((c) => c.claimId === intent.claimId);
+          if (data.freeTrialClaims.some((c) => c.userId === userId)) {
+            data.freeTrialClaimIntents = data.freeTrialClaimIntents
+              .filter((c) => c.claimId !== intent.claimId);
+            return { commit: true, result: refusal('already-revealed',
+              'claim_conflict_already_revealed') };
+          }
+          if (!row || !held) {
+            return { commit: false, result: refusal('claim_failed',
+              'claim_outcome_unknown') };
+          }
+          const claim = { claimId: held.claimId, userId,
+            category: 'three_odds', boardDate: held.boardDate,
+            generationId: held.generationId,
+            legIdentityHash: held.legIdentityHash, codeHash: held.codeHash,
+            legCount: held.legCount, combinedOdds: held.combinedOdds,
+            revealedAt: now(), carryoverUsed: held.carryoverUsed };
+          data.freeTrialClaims.push(claim);
+          const state = ensureState(data, row);
+          state.state = 'revealed';
+          state.claim = claim;
+          state.carryoverUsed = held.carryoverUsed;
+          row.freeTrialCodeRevealedAt = claim.revealedAt;
+          row.freeTrialCodeBoardDate = claim.boardDate;
+          data.freeTrialClaimIntents = data.freeTrialClaimIntents
+            .filter((c) => c.claimId !== intent.claimId);
+          appendAudit(data, 'trial.free_trial_code_revealed',
+            { userId, boardDate: claim.boardDate,
+              generationId: claim.generationId, claimId: claim.claimId });
+          return { commit: true, revealed: true };
+        });
+        if (final.result) return final.result;
+      } catch (e) { return claimFailed(e); }
+      return { slip, state: 'revealed', reason: null,
+        boardDate: intent.boardDate };
+    },
+    // Compatibility wrapper: implicit board reads request only
+    // three_odds, never Enhanced.
     revealFreeTrialCode(userId, board) {
-      const row = userId && trialRow(userId);
-      if (!row || now() >= row.expiresAt) {
-        return { slip: null, state: 'trial_not_active' };
-      }
-      if (row.freeTrialCodeRevealedAt) {
-        return { slip: null, state: 'already-revealed' };
-      }
-      const slip = board?.freeTrialSlip || (board?.slips || []).find((x) => x.category === 'three_odds');
-      if (!slip || slip.category !== 'three_odds' || !slip.code) {
-        return { slip: null, state: 'empty-today' };
-      }
-      row.freeTrialCodeRevealedAt = now();
-      row.freeTrialCodeBoardDate = board.date || null;
-      audit('trial.free_trial_code_revealed', { userId, boardDate: row.freeTrialCodeBoardDate });
-      db.save();
-      return { slip, state: 'revealed' };
+      return this.claimFreeTrialCode(userId, board,
+        { requestedCategory: 'three_odds' });
     },
     trialActive(userId) {
       const row = userId && trialRow(userId);
