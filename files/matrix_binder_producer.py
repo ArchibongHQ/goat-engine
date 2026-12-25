@@ -88,7 +88,11 @@ def _timestamp(value):
 
 
 def _nonempty(value):
-    return isinstance(value, str) and bool(value.strip())
+    # Visible content is the floor, one helper in the validator:
+    # invisible-only words, roles, scope, and paths prove
+    # nothing, while visible wording carrying invisible or
+    # combining marks inside it passes byte exact.
+    return validator._visible_content(value)
 
 
 def _refuse(code, row_id=None, field=None):
@@ -154,9 +158,30 @@ def _shape_ok(value, path=()):
 
 
 def _bytes_or_none(value):
-    if isinstance(value, (bytes, bytearray)):
-        return bytes(value)
+    # Exact bytes only: a bytearray is a mutable copy shape,
+    # never the artefact bytes themselves.
+    if isinstance(value, bytes):
+        return value
     return None
+
+
+def _canonical_source_path(path):
+    """Canonical relative provenance path, or False.
+
+    Segments are nonempty visible names: no doubled or trailing
+    slash, no dot segment or dotfile segment, no backslash, no
+    surrounding whitespace, no control or format character. The
+    recorded path is then the canonical relative path itself,
+    not a wider spelling the S3 freeze check must reinterpret.
+    """
+    if not _nonempty(path) or path != path.strip() \
+            or "\\" in path or Path(path).is_absolute():
+        return False
+    if any(unicodedata.category(char) in ("Cc", "Cf")
+           for char in path):
+        return False
+    return all(segment and not segment.startswith(".")
+               for segment in path.split("/"))
 
 
 def _check_evidence(item, row_id, envelope, frozen_at):
@@ -292,9 +317,11 @@ def produce_candidate(spec):
     Raises ProducerRefusal with a named code on any unbound shape.
     Derives no status, judges no real binder, and grants nothing.
     The frozen status source record carries exactly path, sha256,
-    bytes, and content, the path has no dot segment, and the
+    bytes, and content, the path is a canonical relative path
+    with nonempty non-dot segments and no backslash, and the
     content must be the exact frozen artefact bytes, never text
-    re-encoded here, in the shape {"status_before": {row: status}};
+    or a bytearray copy re-encoded here, in the shape
+    {"status_before": {row: status}};
     S3 sources that artefact and records its hash, never a silent
     transform of some other census format. Board date truth is
     owned by the validator expected date and the S3 caller.
@@ -350,14 +377,9 @@ def produce_candidate(spec):
     if isinstance(frozen_source, dict) \
             and set(frozen_source) == {
                 "path", "sha256", "bytes", "content"} \
-            and _nonempty(frozen_source.get("path")) \
-            and not Path(frozen_source["path"]).is_absolute() \
-            and ".." not in Path(frozen_source["path"]).parts \
-            and "." not in frozen_source["path"].split("/"):
+            and _canonical_source_path(frozen_source.get("path")):
         content = frozen_source.get("content")
-        if isinstance(content, bytearray):
-            content = bytes(content)
-        elif not isinstance(content, bytes):
+        if not isinstance(content, bytes):
             content = None
         if content is not None \
                 and _is_hash(frozen_source.get("sha256")) \
@@ -817,14 +839,17 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
     field_type_invalid instead of skipping their window. The D06
     attester must be a nonempty role separate from creator and
     evidence producers, and every evidence producer and reviewer
-    role must be a nonempty string attested or not. Ruling exact
-    text must be nonempty, a D06 ruling must carry its D06 object
-    with scope attested, and a D06 object on another row refuses.
-    A supplied prior binder that does not strict-parse, or whose
-    rows are not records with a string row_id once each, names
-    prior_binder_unparseable instead of emptying or last-wins
-    shrinking append-only checking. Related narrowing hashes are
-    append-only against that prior: a removed hash refuses, and
+    role must be a visible-content string attested or not.
+    Ruling exact text and scope must carry visible content and
+    the decider must read Peter Archibong exactly, a D06 ruling
+    must carry its D06 object with scope attested, and a D06
+    object on another row refuses. A supplied prior binder that
+    does not strict-parse, or whose rows are not records with an
+    exact row identity D01 to D20 once each, names
+    prior_binder_unparseable instead of emptying, renaming, or
+    last-wins shrinking append-only checking. A current row
+    outside the twenty identities names field_type_invalid.
+    Related narrowing hashes are append-only against that prior: a removed hash refuses, and
     a related hash alone never covers a row. Malformed shapes
     refuse by name, never by traceback. Exotic spelling residue
     is named as a limit for record reading at S3, never widened
@@ -864,12 +889,14 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
                 prior_rows = []
             for row in prior_rows:
                 # Prior row shape is part of the append-only claim:
-                # a non-record row, a non-string row_id, a present
-                # non-record ruling, or a duplicate row_id must
-                # name prior_binder_unparseable, never skip or
+                # a non-record row, a row_id outside the exact
+                # twenty identities (trailing space, D99, case
+                # variant), a present non-record ruling, or a
+                # duplicate row_id must name
+                # prior_binder_unparseable, never skip, rename, or
                 # last-wins shrink the related set being checked.
                 if not isinstance(row, dict) \
-                        or not _nonempty(row.get("row_id")) \
+                        or row.get("row_id") not in validator.ROW_IDS \
                         or row["row_id"] in prior_related:
                     failures.append("prior_binder_unparseable")
                     continue
@@ -898,6 +925,11 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             failures.append("field_type_invalid")
             continue
         row_id = row.get("row_id")
+        if row_id not in validator.ROW_IDS:
+            # A renamed current row never meets its prior row, so
+            # append-only checking would empty from this side too.
+            failures.append("field_type_invalid")
+            continue
         producers = set()
         evidence = row.get("evidence")
         if evidence is None:
@@ -943,10 +975,15 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             "record reading." % row_id)
         text = ruling.get("exact_text")
         if not _nonempty(text):
-            # Empty text binds vacuously to every record; the
-            # producer and validator both require nonempty words.
+            # Empty or invisible-only text binds to a record
+            # carrying the same invisible bytes and proves no
+            # ruling words; visible content is the floor.
             failures.append("field_type_invalid")
             text = text if isinstance(text, str) else ""
+        if not _nonempty(ruling.get("scope")):
+            failures.append("field_type_invalid")
+        if ruling.get("decider") != "Peter Archibong":
+            failures.append("field_type_invalid")
         try:
             text_bytes = text.encode("utf-8")
         except UnicodeEncodeError:

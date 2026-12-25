@@ -27,6 +27,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -39,6 +40,7 @@ FROZEN_GENERATION = "2026-12-25-main-134957-470e9ec4"
 FROZEN_HEAD_PREFIX = "eff8b67b"
 HARD_ROWS = ("D03", "D05", "D10", "D13")
 ROW_IDS = tuple("D%02d" % n for n in range(1, 21))
+ARTEFACT_ROOTS = ("run_folder", "repository")
 CLEAR_PATH = {
     "D01": "split", "D02": "split", "D03": "held", "D04": "split",
     "D05": "held", "D06": "split", "D07": "live", "D08": "held",
@@ -790,8 +792,29 @@ def _timestamp(value):
         return None
 
 
+# Invisible-only text proves no words: whitespace, format and
+# combining characters, control characters, and named blank
+# glyphs carry no visible content. Real wording carrying such
+# characters inside visible text still passes byte exact.
+_INVISIBLE_GLYPHS = {"\u115f", "\u1160", "\u2800", "\u3164",
+                     "\uffa0", "\ufffc"}
+
+
+def _visible_content(value):
+    if not isinstance(value, str):
+        return False
+    for char in value:
+        if char.isspace() or char in _INVISIBLE_GLYPHS:
+            continue
+        if unicodedata.category(char) in (
+                "Cf", "Cc", "Mn", "Mc", "Me"):
+            continue
+        return True
+    return False
+
+
 def _nonempty(value):
-    return isinstance(value, str) and bool(value.strip())
+    return _visible_content(value)
 
 
 def _role_ok(value):
@@ -821,6 +844,37 @@ def _enum(value, allowed, row_id, path, failures):
         failures.add("enum_value_invalid", row_id, path)
         return False
     return True
+
+
+def _roots_failure_fields(roots):
+    """Field paths for every malformed roots entry, at entry.
+
+    Roots are exact caller shape: the two named roots only,
+    each a visible string or path value. An unknown root, a
+    missing root, or a non-path value names field_type_invalid
+    whether or not any artefact resolves, so a malformed other
+    root beside present artefacts is never silent.
+    """
+    if not isinstance(roots, dict):
+        return ["roots"]
+    fields = []
+    for name in ARTEFACT_ROOTS:
+        if name not in roots:
+            fields.append("roots/" + name)
+            continue
+        value = roots[name]
+        if isinstance(value, str):
+            ok = _visible_content(value) and value == value.strip()
+        elif isinstance(value, Path):
+            ok = str(value) not in ("", ".") and \
+                _visible_content(str(value))
+        else:
+            ok = False
+        if not ok:
+            fields.append("roots/" + name)
+    if any(name not in ARTEFACT_ROOTS for name in roots):
+        fields.append("roots")
+    return fields
 
 
 def _resolve_artefact(item, roots, row_id, path, failures):
@@ -2068,9 +2122,12 @@ def _check_overall_words(row, envelope, derived_status, derived_mark,
         failures.add("d06_overall_words_mismatch", "D06", path)
 
 
-def _empty_verdict(code, binder_schema, recomputed):
+def _empty_verdict(code, binder_schema, recomputed,
+                   extra_fields=()):
     failures = _Failures()
     failures.add(code, None, "schema_version")
+    for field in extra_fields:
+        failures.add("field_type_invalid", None, field)
     return {
         "schema_version": VERDICT_SCHEMA,
         "binder_schema_version": binder_schema,
@@ -2099,32 +2156,40 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
                     prior_binder_bytes=None,
                     expected_board_date=None, mode="decision",
                     extractors=None):
-    """Judge one binder. Inputs are bytes and named roots, never a
-    summary. Returns the exact verdict object. Decision ready is
+    """Judge one binder. Inputs are exact bytes and the two named
+    roots run_folder and repository, validated at entry whether
+    or not artefacts resolve, never a summary. Words, roles, and
+    scope need visible content; invisible-only text proves no
+    ruling. Returns the exact verdict object. Decision ready is
     not a lift and grants nothing."""
     failures = _Failures()
-    if not isinstance(binder_bytes, (bytes, bytearray)):
-        return _empty_verdict("field_type_invalid", None, _sha(b""))
-    binder_bytes = bytes(binder_bytes)
+    roots_fields = _roots_failure_fields(roots)
+    if not isinstance(binder_bytes, bytes):
+        # Exact bytes only: a bytearray is a mutable copy shape,
+        # never the artefact bytes themselves.
+        return _empty_verdict("field_type_invalid", None, _sha(b""),
+                              roots_fields)
+    for field in roots_fields:
+        failures.add("field_type_invalid", None, field)
     optional = []
     for name, value in (
             ("matrix_source_bytes", matrix_source_bytes),
             ("decision_record_bytes", decision_record_bytes),
             ("prior_binder_bytes", prior_binder_bytes)):
-        if value is not None and not isinstance(
-                value, (bytes, bytearray)):
+        if value is not None and not isinstance(value, bytes):
             failures.add("field_type_invalid", None, name)
             value = None
-        optional.append(bytes(value) if value is not None else None)
+        optional.append(value)
     (matrix_source_bytes, decision_record_bytes,
      prior_binder_bytes) = optional
     try:
         binder = _strict_parse(binder_bytes)
     except _ParseRefusal as refusal:
-        return _empty_verdict(refusal.code, None, _sha(binder_bytes))
+        return _empty_verdict(refusal.code, None,
+                                  _sha(binder_bytes), roots_fields)
     if not isinstance(binder, dict):
         return _empty_verdict("field_type_invalid", None,
-                              _sha(binder_bytes))
+                              _sha(binder_bytes), roots_fields)
     body = {k: v for k, v in binder.items() if k != "binder_sha256"}
     try:
         recomputed = _canonical_sha(body)
@@ -2132,13 +2197,15 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
         recomputed = _sha(binder_bytes)
     # Version gate before any row is judged.
     if "schema_version" not in binder:
-        return _empty_verdict("missing_field", None, recomputed)
+        return _empty_verdict("missing_field", None, recomputed,
+                              roots_fields)
     if not isinstance(binder["schema_version"], str):
-        return _empty_verdict("field_type_invalid", None, recomputed)
+        return _empty_verdict("field_type_invalid", None,
+                              recomputed, roots_fields)
     if binder["schema_version"] != BINDER_SCHEMA:
         return _empty_verdict(
             "schema_version_unsupported_for_decision",
-            binder["schema_version"], recomputed)
+            binder["schema_version"], recomputed, roots_fields)
     _exact_fields(binder, ENVELOPE_FIELDS, None, "", failures)
     if expected_board_date is not None and \
             binder.get("board_date") != expected_board_date:
