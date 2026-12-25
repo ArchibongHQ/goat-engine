@@ -176,7 +176,8 @@ def strict_load_registry(data):
             if key in obj:
                 errors.append(_error(
                     "duplicate_key", "/" + key,
-                    "Duplicate key %s refuses before judgement." % key,
+                    "Duplicate key at this field path refuses "
+                    "before judgement.",
                     "VA"))
             obj[key] = value
         return obj
@@ -187,10 +188,15 @@ def strict_load_registry(data):
         parse_constant=lambda token: _Marker("non_finite_number"))
     try:
         obj, end = decoder.raw_decode(text)
-    except json.JSONDecodeError as exc:
+    except json.JSONDecodeError:
         return None, [_error("parse_invalid_utf8", "artefact bytes",
-                             "Artefact is not one JSON value: %s." % exc,
+                             "Artefact is not one JSON value.",
                              "VA")]
+    except ValueError:
+        return None, [_error(
+            "parse_invalid_utf8", "artefact bytes",
+            "Artefact carries a number token beyond the parser "
+            "conversion limit and refuses before judgement.", "VA")]
     remainder = text[end:]
     if remainder == "":
         errors.append(_error("canonical_bytes_mismatch", "artefact bytes",
@@ -240,11 +246,13 @@ def _check_exact_fields(obj, expected, path, errors):
         return False
     for name in sorted(expected - set(obj)):
         errors.append(_error("missing_field", path + "/" + name,
-                             "Required field %s is missing." % name, "VA"))
+                             "Required field at this field path is "
+                             "missing.", "VA"))
     for name in sorted(set(obj) - expected):
         errors.append(_error(
             "unknown_field", path + "/" + name,
-            "Field %s widens the closed shape and refuses." % name, "VA"))
+            "Field at this field path widens the closed shape "
+            "and refuses.", "VA"))
     return True
 
 
@@ -252,8 +260,9 @@ def _identity(obj, name, expected, path, errors):
     if name in obj and obj[name] != expected:
         errors.append(_error(
             "identity_mismatch", path + "/" + name,
-            "Identity constant must be %r, found %r."
-            % (expected, obj[name]), "VA"))
+            "Identity constant at this field path does not match "
+            "the exact required value; the found value is never "
+            "echoed.", "VA"))
 
 
 def check_closed_shape(obj):
@@ -369,7 +378,8 @@ def check_closed_shape(obj):
                                   or not entry[name]):
                 errors.append(_error(
                     "field_type_invalid", path + "/" + name,
-                    "Field %s must be a non-empty string." % name, "VA"))
+                    "Field at this field path must be a non-empty "
+                    "string.", "VA"))
         if "family" in entry and entry["family"] not in FAMILIES:
             errors.append(_error("enum_invalid", path + "/family",
                                  "Family must be one closed letter.",
@@ -451,19 +461,22 @@ def derive_sequence_and_counts(obj):
         detail = []
         for index, (found, wanted) in enumerate(zip(ids, EXPECTED_IDS)):
             if found != wanted:
-                detail.append("position %d holds %s, expected %s"
-                              % (index, found, wanted))
+                detail.append("position %d differs from the expected "
+                              "identifier" % index)
             if len(detail) >= 4:
                 break
         duplicates = sorted({i for i in ids if ids.count(i) > 1})
         missing = [i for i in EXPECTED_IDS if i not in ids]
         extra = [i for i in ids if i not in EXPECTED_IDS]
         if duplicates:
-            detail.append("duplicate " + ", ".join(duplicates))
+            detail.append("%d duplicate identifier positions"
+                          % len(duplicates))
         if missing:
-            detail.append("missing " + ", ".join(missing[:6]))
+            detail.append("%d expected identifiers missing"
+                          % len(missing))
         if extra:
-            detail.append("extra " + ", ".join(extra[:6]))
+            detail.append("%d unexpected identifiers present"
+                          % len(extra))
         findings.append(_error(
             "sequence_mismatch", "/entries",
             "Identifier sequence must equal lane 636 order P01 to "
@@ -502,14 +515,13 @@ def check_boundary_and_repair(obj):
         layer, exit_code, kind = expected_placement(entry_id)
         broken = []
         if entry["layer"] != layer:
-            broken.append("layer states %s, expected %s"
-                          % (entry["layer"], layer))
+            broken.append("layer differs from its exact placement")
         if entry["exit_code"] != exit_code:
-            broken.append("exit_code states %d, expected %d"
-                          % (entry["exit_code"], exit_code))
+            broken.append("exit_code differs from its exact "
+                          "placement")
         if entry["derived_kind"] != kind:
-            broken.append("derived_kind states %r, expected %r"
-                          % (entry["derived_kind"], kind))
+            broken.append("derived_kind differs from its exact "
+                          "placement")
         if broken:
             findings.append(_error(
                 "boundary_outcome_mismatch", entry_id,
@@ -552,8 +564,8 @@ def check_boundary_and_repair(obj):
         if placement:
             findings.append(_error(
                 "cross_field_mismatch", entry_id + "/repair_code",
-                "Repair placement is exact: %s; %s states %s."
-                % (placement, entry_id, repair), "VB"))
+                "Repair placement is exact: %s."
+                % placement, "VB"))
     return findings
 
 
@@ -760,6 +772,14 @@ def render_result(result):
                       ensure_ascii=False) + "\n"
 
 
+class _BundleRecordRefusal(Exception):
+    """One named bundle record is not readable JSON."""
+
+    def __init__(self, record_name):
+        super().__init__(record_name)
+        self.record_name = record_name
+
+
 def main(argv=None, expected_sources=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     options = dict(zip(argv[::2], argv[1::2]))
@@ -774,12 +794,17 @@ def main(argv=None, expected_sources=None):
         "rerun_scope": bundle_dir / "rerun_scope.json",
     }
     root = bundle_dir.resolve()
-    resolved_out = (root / out.name) if not out.is_absolute() \
-        else out.resolve()
-    if out.parent not in (Path("."), bundle_dir) \
-            and resolved_out.parent != root:
-        print("Refused: output path escapes the bundle root.",
+    if not out.is_absolute() and out.parent != Path("."):
+        print("Refused: relative output with a subfolder refuses "
+              "by name; name one plain file inside the bundle root.",
               file=sys.stderr)
+        return 2
+    resolved_out = (root / out.name).resolve() if not out.is_absolute() \
+        else out.resolve()
+    if resolved_out.parent != root:
+        print("Refused: resolved output path escapes the bundle "
+              "root; a symlink out of the root refuses the same as "
+              "a named path out of the root.", file=sys.stderr)
         return 2
     if any(resolved_out == path.resolve() for path in inputs.values()):
         print("Refused: output path equals an input path.",
@@ -790,16 +815,26 @@ def main(argv=None, expected_sources=None):
 
     def load_json(name):
         raw = before[name]
-        return json.loads(raw.decode("utf-8")) if raw is not None \
-            else None
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise _BundleRecordRefusal(name)
 
-    bundle = {
-        "artefact_bytes": before["artefact_bytes"],
-        "source_bytes": {630: before[630], 636: before[636]},
-        "transcription": load_json("transcription"),
-        "binding": load_json("binding"),
-        "rerun_scope": load_json("rerun_scope"),
-    }
+    try:
+        bundle = {
+            "artefact_bytes": before["artefact_bytes"],
+            "source_bytes": {630: before[630], 636: before[636]},
+            "transcription": load_json("transcription"),
+            "binding": load_json("binding"),
+            "rerun_scope": load_json("rerun_scope"),
+        }
+    except _BundleRecordRefusal as refusal:
+        print("Refused: bundle record %s is not valid JSON; no "
+              "verdict is written." % refusal.record_name,
+              file=sys.stderr)
+        return 2
     result = validate_registry(bundle, expected_sources=expected_sources)
     after = {name: path.read_bytes() if path.exists() else None
              for name, path in inputs.items()}

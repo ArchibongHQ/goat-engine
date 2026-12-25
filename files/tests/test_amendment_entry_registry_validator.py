@@ -194,6 +194,34 @@ class ControlsTest(unittest.TestCase):
         bundle["transcription"] = transcription_of(obj)
         self.assertEqual(judge(bundle)["exit_code"], 0)
 
+    def test_k08_separate_hash_contexts_pass(self):
+        bundle = bundle_for(build_a0())
+        other = hashlib.sha256(b"lane 612 artefact bytes\n").hexdigest()
+        bundle["binding"]["separate_binding_contexts"] = {
+            "lane612_amendment_registry": {
+                "amendment_registry_sha256": other}}
+        self.assertNotEqual(
+            other,
+            bundle["binding"]["amendment_entry_registry_sha256"])
+        result = judge(bundle)
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertEqual(result["findings"], [])
+
+    def test_k10_fault_wording_inside_deltas_passes(self):
+        obj = build_a0()
+        by_id(obj, "S10")["delta"] = (
+            "Fault wording names ss_case_registry_sha256, copied "
+            "manifest counts 51 and 341, a shipping caller, and "
+            "equal signature times.")
+        by_id(obj, "B28")["delta"] = (
+            "Fault wording names copied manifest counts and a "
+            "shipping caller beside equal signature times.")
+        bundle = bundle_for(obj)
+        bundle["transcription"] = transcription_of(obj)
+        result = judge(bundle)
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertEqual(result["findings"], [])
+
 
 class ParseRefusalsTest(unittest.TestCase):
     def assert_refusal(self, bundle, code):
@@ -277,6 +305,24 @@ class ParseRefusalsTest(unittest.TestCase):
         data = b"[" + validator.canonical_registry_bytes(build_a0())[:-1] \
             + b"]\n"
         self.assert_refusal(self.raw(data), "top_level_shape")
+
+    def test_oversize_integer_token_refuses_by_name(self):
+        data = validator.canonical_registry_bytes(build_a0())
+        big = b"1" + b"0" * 5000
+        result = judge(self.raw(data.replace(
+            b'"registry_rows":186', b'"registry_rows":' + big)))
+        self.assertEqual(result["exit_code"], 2, result)
+        self.assertIn("parse_invalid_utf8", codes(result))
+        self.assertEqual(result["findings"], [])
+
+    def test_secret_shaped_identity_value_never_echoed(self):
+        secret = "sk-live-SECRETVALUE1234567890"
+        result = judge(mutated(
+            lambda o: o["header"].update(schema_version=secret)))
+        self.assertEqual(result["exit_code"], 2, result)
+        self.assertIn("identity_mismatch", codes(result))
+        self.assertIn("/header/schema_version", fields(result))
+        self.assertNotIn(secret, json.dumps(result))
 
 
 class ShapeRefusalsTest(unittest.TestCase):
@@ -382,6 +428,8 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(result["exit_code"], 1, result)
         self.assertIn(code, codes(result))
         self.assertEqual(result["errors"], [])
+        self.assertTrue(all(item["repair"] == "VB"
+                            for item in result["findings"]), result)
         if field_part:
             self.assertTrue(any(field_part in field
                                 for field in fields(result)), result)
@@ -478,6 +526,8 @@ class BundleFindingsTest(unittest.TestCase):
         self.assertEqual(result["exit_code"], 1, result)
         self.assertIn(code, codes(result))
         self.assertEqual(result["errors"], [])
+        self.assertTrue(all(item["repair"] == "VB"
+                            for item in result["findings"]), result)
         if field_part:
             self.assertTrue(any(field_part in field
                                 for field in fields(result)), result)
@@ -590,6 +640,57 @@ class WrapperTest(unittest.TestCase):
                  "--out", str(root / "artefact.json")],
                 expected_sources=EXPECTED_SOURCES)
             self.assertEqual(code, 2)
+
+    def write_bundle(self, root):
+        bundle = bundle_for(build_a0())
+        (root / "artefact.json").write_bytes(bundle["artefact_bytes"])
+        (root / "lane630.md").write_bytes(SOURCE_BYTES[630])
+        (root / "lane636.md").write_bytes(SOURCE_BYTES[636])
+        (root / "transcription.json").write_text(
+            json.dumps(bundle["transcription"]))
+        (root / "binding.json").write_text(json.dumps(bundle["binding"]))
+        (root / "rerun_scope.json").write_text(
+            json.dumps(bundle["rerun_scope"]))
+        return bundle
+
+    def test_wrapper_symlink_escape_refuses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "bundle"
+            root.mkdir()
+            self.write_bundle(root)
+            outside = Path(folder) / "outside.json"
+            outside.write_text("sentinel\n")
+            (root / "result.json").symlink_to(outside)
+            code = validator.main(
+                ["--bundle-dir", str(root),
+                 "--out", str(root / "result.json")],
+                expected_sources=EXPECTED_SOURCES)
+            self.assertEqual(code, 2)
+            self.assertEqual(outside.read_text(), "sentinel\n")
+
+    def test_wrapper_relative_subfolder_output_refuses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.write_bundle(root)
+            code = validator.main(
+                ["--bundle-dir", str(root),
+                 "--out", "sub/result.json"],
+                expected_sources=EXPECTED_SOURCES)
+            self.assertEqual(code, 2)
+            self.assertFalse((root / "result.json").exists())
+            self.assertFalse((root / "sub" / "result.json").exists())
+
+    def test_wrapper_malformed_bundle_json_refuses_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.write_bundle(root)
+            (root / "binding.json").write_text("{not json")
+            out = root / "result.json"
+            code = validator.main(
+                ["--bundle-dir", str(root), "--out", str(out)],
+                expected_sources=EXPECTED_SOURCES)
+            self.assertEqual(code, 2)
+            self.assertFalse(out.exists())
 
     def test_import_boundary(self):
         source = Path(validator.__file__).read_text()
