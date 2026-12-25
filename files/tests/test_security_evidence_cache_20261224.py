@@ -7,7 +7,7 @@ import google_ai_mode as gam
 DATE="2026-12-24"
 def event(): return {"eventId":"sr:match:1","home":"Alpha FC","away":"Beta FC","league":"Test League","season":"2026/27","kickoff_wat":DATE+"T20:00:00+01:00","stats":{}}
 def xg(team="Alpha FC",**kw):
- r={"team":team,"xgf":1.6,"xga":1.0,"matches":12,"competition":"Test League","season":"2026/27","source":"https://footystats.org/clubs/alpha-1"}
+ r={"team":team,"xgf":1.6,"xga":1.0,"matches":12,"competition":"Test League","season":"2026/27","metric_kind":"measured_xg","source":"https://footystats.org/clubs/alpha-1"}
  r.update(kw); return r
 def canon(v): return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 class EvidenceSecurityTest(unittest.TestCase):

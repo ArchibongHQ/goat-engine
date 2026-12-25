@@ -346,7 +346,7 @@ class PlumbingTest(unittest.TestCase):
             return {"alpha fc": {
                 "team": "Alpha FC", "xgf": 1.4, "xga": 1.1, "n": 11,
                 "competition": "Test League", "season": "2026/27",
-                "as_of": "2026-12-23",
+                "metric_kind": "measured_xg", "as_of": "2026-12-23",
                 "source_urls": ["https://footystats.org/clubs/alpha-1"],
                 "src": "google_ai", "fetched_at": DATE}}
 
