@@ -1403,7 +1403,17 @@ _AUDIT_LABELS = {"NOT_SUPPORTED": "audit_not_supported",
 # Build rules section 5, staged 18 Dec 2026. This replaces the
 # C-plus labels-only rule for the named cases; the board pick is
 # unchanged (F-351), only slip admission changes:
-# - NOT_SUPPORTED audit: no slip at all, Lottery included.
+# - NOT_SUPPORTED audit: fences an unsigned row from every
+#   slip, Lottery included. On the exact signed Arbiter final
+#   it prints and penalty-ranks behind cleaner legs and never
+#   fences, because downstream code must not erase what
+#   Arbiter signed (lane 213 and lane 229, 25 Dec 2026).
+#   Synthetic legs keep the audit fence only in the signed
+#   leg own market (A1 adopted 25 Dec 2026 under Peter
+#   delegated approval); cross-market synthetic legs carry
+#   the label printed and penalty-ranked in slip_admission,
+#   leg_parity.stamp_parity and oracle_views. Do not rebuild
+#   the signed fence from this comment block.
 # - M1 hard trigger: no clean slip; Lottery only, labelled
 #   speculative on the leg and the slip.
 # - thin_data: no slip at all (was config-flag-only; xG, NONSENIOR
@@ -1540,8 +1550,15 @@ def _arbiter_final(v):
     """Arbiter final selection, one definition in leg_parity."""
     if _parity is not None:
         return _parity.arbiter_final(v)
-    arbiter = (v or {}).get("arbiter")
-    return isinstance(arbiter, dict) and arbiter.get("mode") == "live"
+    # Explicit stamp only, lane 229: mode live alone rides
+    # No bet rows and refused finals and never proves a
+    # signed final. An explicit false stamp wins.
+    v = v or {}
+    if v.get("arbiter_final") is True:
+        return True
+    if v.get("arbiter_final") is False:
+        return False
+    return v.get("source") == "arbiter_final"
 
 
 def speculative_labels(v, cfg=None):
@@ -1649,9 +1666,23 @@ def _stamp_corners_labels(leg, verdict=None):
         labels.append("corners_audit_missing")
     if _corners_lambda(v, leg) is None:
         labels.append("corners_lambda_unsourced")
-    gate = leg.setdefault("gate_labels", [])
-    if not isinstance(gate, list):
-        gate = leg["gate_labels"] = list(gate or [])
+    # Lane 386: a string gate_labels value is one label,
+    # never char-split. One helper in leg_parity.
+    if _parity is not None:
+        gate = leg["gate_labels"] = _parity.gate_label_list(
+            leg.get("gate_labels"))
+    else:
+        # Lane 411: mirror the helper fallback exactly. A
+        # non-iterable value such as an integer is no
+        # labels, never a TypeError in this stamper.
+        raw = leg.get("gate_labels")
+        if isinstance(raw, str):
+            gate = leg["gate_labels"] = (
+                [raw.strip()] if raw.strip() else [])
+        elif isinstance(raw, (list, tuple, set, frozenset, dict)):
+            gate = leg["gate_labels"] = list(raw)
+        else:
+            gate = leg["gate_labels"] = []
     added = [lbl for lbl in labels if lbl not in gate]
     gate.extend(added)
     base = _num(leg.get("ranking_penalty_pts"))
@@ -1692,6 +1723,12 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
         if label not in out:
             out.append(label)
     audits = {audit_verdict(leg), audit_verdict(v)}
+    if "NOT_SUPPORTED" in audits:
+        # Printed label in every case (A1, 25 Dec 2026): on
+        # the exact signed final and on a cross-market
+        # synthetic leg it penalty-ranks; own-market and
+        # unsigned legs also fence in slip_admission.
+        out.append("audit_not_supported")
     if "WEAKLY_SUPPORTED" in audits:
         out.append("audit_weakly_supported")
     if "UNVERIFIABLE" in audits:
@@ -1708,6 +1745,81 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
     if is_corners_leg(leg) and _corners_lambda(v, leg) is None:
         out.append("corners_lambda_unsourced")
     return out
+
+
+def _leg_identity(row):
+    """Booking identity of a leg or verdict row: event, market,
+    specifier and outcome, normalised for comparison.
+
+    Lane 386, 25 Dec 2026: one definition in leg_parity.
+    This reader missed bookAs market and outcome keys and
+    numeric or whitespace formatting, the same split class
+    lane 367 found in the parity record, so it delegates
+    to signed_leg_identity instead of rebuilding identity.
+    """
+    if _parity is not None:
+        return _parity.signed_leg_identity(row)
+    row = row if isinstance(row, dict) else {}
+    book = row.get("bookAs") if isinstance(
+        row.get("bookAs"), dict) else {}
+    specifier = row.get("specifier")
+    if specifier is None:
+        specifier = book.get("specifier")
+    specifier = str(specifier or "").strip().lower()
+    if "=" in specifier:
+        specifier = specifier.rsplit("=", 1)[1].strip()
+    return (
+        str(row.get("eventId") or row.get("event_id")
+            or "").strip(),
+        " ".join(str(row.get("market") or book.get("market")
+                     or book.get("market_name")
+                     or "").split()).lower(),
+        specifier,
+        " ".join(str(row.get("outcome") or book.get("outcome")
+                     or book.get("selection_desc")
+                     or "").split()).lower(),
+    )
+
+
+def _is_exact_signed_leg(leg, verdict):
+    """True only when this leg is the exact signed Arbiter leg.
+
+    Lane 350, 25 Dec 2026: one definition in leg_parity,
+    shared by parity, slip admission and oracle views, so
+    the surfaces cannot split again. Identity is event,
+    canonical market, specifier and outcome. A copied
+    signed stamp on a different market is still synthetic.
+    An absent specifier proves the signed line only when
+    the signed specifier is absent and the outcome carries
+    the line; a generic outcome against a signed total is
+    an unknown line and fences in its own market. A1
+    narrows the synthetic audit fence to its own market;
+    cross-market legs are labelled and penalty ranked.
+    """
+    if _parity is None:
+        return False
+    return _parity.exact_signed_leg(
+        leg, verdict if isinstance(verdict, dict) else None)
+
+
+def _cross_market_synthetic(leg, verdict):
+    """True for a synthetic leg in a different canonical
+    market than the signed verdict on the same fixture.
+    Alias spellings canonicalise to one market in
+    leg_parity, so spelling cannot turn an own-market leg
+    cross-market. Unknown market or a different fixture
+    fails closed as not cross-market."""
+    if _parity is None:
+        return False
+    return _parity.cross_market_synthetic(leg, verdict)
+
+
+def _stamp_cross_market_audit_label(leg):
+    """Printed audit label plus the A1 penalty of 25,
+    enforced whether or not the label arrived first and
+    idempotent on the penalty applied (lane 350)."""
+    if _parity is not None:
+        _parity.stamp_audit_label_penalty(leg)
 
 
 def slip_admission(leg, cfg, category, verdict=None):
@@ -1738,12 +1850,31 @@ def slip_admission(leg, cfg, category, verdict=None):
         # Covers Under, GG-No and Both Halves Under 1.5 Yes.
         # Both Halves Under 1.5 No is lawful and passes.
         reasons.append("under_direction")
-    if audit_verdict(v) == "NOT_SUPPORTED" or \
-            audit_verdict(leg) == "NOT_SUPPORTED":
-        reasons.append("audit_not_supported")
-    final = _arbiter_final(v) or _arbiter_final(leg)
-    if (v.get("thin_data") or leg.get("thin_data")) and not (
-            final and category != LOTTERY_CATEGORY):
+    # Lane 213, 25 Dec 2026: the audit label ranks a signed
+    # Arbiter final behind cleaner legs and prints on the card.
+    # It never fences the final out of a slip, because
+    # downstream code must not erase what Arbiter signed.
+    # Manama Club and USM Blida reached no slip leg that day
+    # through this fence. Unsigned rows keep the fence, and
+    # lane 284 scopes the exemption to the exact signed leg
+    # by identity. A1 adopted 25 Dec 2026 under Peter
+    # delegated approval narrows the synthetic audit fence
+    # to its own market: a cross-market synthetic leg keeps
+    # the audit label printed and penalty-ranked and does
+    # not fence on it, an own-market synthetic leg keeps
+    # the audit fence, and thin data fences either way.
+    exact_final = _is_exact_signed_leg(
+        leg, verdict if isinstance(verdict, dict) else None)
+    cross_market = (not exact_final and _cross_market_synthetic(
+        leg, verdict if isinstance(verdict, dict) else None))
+    if (audit_verdict(v) == "NOT_SUPPORTED" or
+            audit_verdict(leg) == "NOT_SUPPORTED"):
+        if cross_market:
+            _stamp_cross_market_audit_label(leg)
+        elif not exact_final:
+            reasons.append("audit_not_supported")
+    if (v.get("thin_data") or leg.get("thin_data")) \
+            and not exact_final:
         reasons.append("thin_data")
     # Judgement labels penalty-rank everywhere (Peter 24 Dec
     # 2026 discard authorisation; directive register rules 3
@@ -1760,8 +1891,9 @@ def slip_admission(leg, cfg, category, verdict=None):
             and category != LOTTERY_CATEGORY:
         # Supported-only nowhere (24 Dec 2026): a weakly
         # supported clean sheet leg ranks with its label and
-        # penalty. NOT_SUPPORTED still fences above, for every
-        # category. The alt disclosure below still binds.
+        # penalty. NOT_SUPPORTED still fences an unsigned leg
+        # above, for every category, and ranks a signed final.
+        # The alt disclosure below still binds.
         is_alt = bool(leg.get("is_alt")) or str(
             leg.get("sourced_from") or "").startswith(
                 ("family_best_line", "family_priced_line"))
@@ -3117,7 +3249,9 @@ def eligibility(v, cfg):
     penalty-ranked cleanest-first."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
-    if audit_verdict(v) == "NOT_SUPPORTED":
+    if audit_verdict(v) == "NOT_SUPPORTED" and not _arbiter_final(v):
+        # Signed final: label and penalty rank only, never the
+        # fence above. See slip_admission, lane 213.
         return False, "audit_not_supported"
     if v.get("thin_data") and not _arbiter_final(v):
         return False, "thin_data"

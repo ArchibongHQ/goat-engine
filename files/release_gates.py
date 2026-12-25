@@ -26,8 +26,14 @@ Rules carried here:
 - Exact leg identity is market name plus specifier plus
   outcome. Card, verifier and slip must match on identity,
   odds and probability, or the card is withheld.
-- Stale audit and NOT_SUPPORTED hard-block everywhere, Lottery
-  included. UNVERIFIABLE on its own is a printed label and a
+- Stale audit hard-blocks everywhere, Lottery included.
+  NOT_SUPPORTED hard-blocks an unsigned row everywhere and
+  ranks the exact signed Arbiter final behind cleaner legs
+  with the label printed, never erasing it downstream (lane
+  213 and lane 229, 25 December 2026). Synthetic legs from
+  a signed fixture keep their parity fence pending Peter's
+  ruling, named in leg_parity. UNVERIFIABLE on its own is a
+  printed label and a
   ranking penalty on every slip, three odds and Enhanced
   included, never a fence (Peter standing rule; lane 197,
   25 Dec 2026, after the label alone emptied both three odds
@@ -535,7 +541,7 @@ _KNOWN_OK_VERDICTS = frozenset(
     {"SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE"})
 
 
-def audit_disposition(v, cfg=None):
+def audit_disposition(v, cfg=None, verdict=None):
     """ok, watchlist or hard_block for one card or leg, judged
     by audit_ineligible_verdicts and audit_stale_ineligible in
     the config. Unknown verdicts fail closed to watchlist.
@@ -545,12 +551,60 @@ def audit_disposition(v, cfg=None):
     ranks without fencing (Peter standing rule; lane 197,
     25 Dec 2026). A config copy that still lists UNVERIFIABLE
     as ineligible cannot bring the fence back. Hard reasons
-    are unchanged: NOT_SUPPORTED, a stale audit under config,
-    a missing audit and an unknown verdict still block, and
+    are unchanged for unsigned rows: NOT_SUPPORTED, a stale
+    audit under config, a missing audit and an unknown
+    verdict still block, and
     when one rides with the label the hard reason is named
     first and the label follows it."""
     t = _cfg(cfg)["thresholds"]
     labels = [x.upper() for x in _audit_labels(v)]
+    # Lane 213, 25 Dec 2026: NOT_SUPPORTED on a signed Arbiter
+    # final is a printed ranking label, never a hard block
+    # that withholds the board and erases the final downstream.
+    # Lane 229: explicit stamp only. Mode live alone rides
+    # No bet rows and refused finals, so it never proves a
+    # signed final here, and an explicit false stamp wins
+    # over a copied source label. One definition with
+    # leg_parity.arbiter_final.
+    _signed = False
+    if isinstance(v, dict):
+        if v.get("arbiter_final") is True:
+            _signed = True
+        elif v.get("arbiter_final") is not False:
+            _signed = v.get("source") == "arbiter_final"
+    # A distinct card beside the leg is row authority. An
+    # unsigned card removes a copied stamp or forged parity
+    # provenance exemption; a signed card still needs the
+    # exact or lawful cross-market identity below. A leg
+    # passed as its own verdict is no context (lane 447,
+    # 25 Dec 2026).
+    _context = verdict if isinstance(verdict, dict) \
+        and verdict is not v else None
+    if _context is not None:
+        try:
+            import leg_parity as _context_parity
+            _signed = _context_parity.arbiter_final(_context)
+        except Exception:  # noqa: BLE001 - fail closed
+            _signed = False
+    if _signed and labels == ["NOT_SUPPORTED"]:
+        # A stamp alone does not prove this leg is the exact
+        # signed final or a lawful signed cross-market leg.
+        # When a parity record names the verdict identity,
+        # the shared audit definition judges stored signed
+        # provenance and event; unsigned, legacy synthetic
+        # and explicit-false records hard-block here too
+        # (lane 447, 25 Dec 2026). No parity identity keeps
+        # the named copied-stamp limit in leg_parity.
+        try:
+            import leg_parity as _leg_parity
+            _probe = dict(v)
+            _probe["evidence_verdict"] = "NOT_SUPPORTED"
+            if not _leg_parity.audit_block_reasons(
+                    _probe, verdict=_context):
+                return {"status": "ok",
+                        "reasons": ["audit_not_supported"]}
+        except Exception:  # noqa: BLE001 - fail closed below
+            pass
     label_reasons = (["audit_unverifiable"]
                      if "UNVERIFIABLE" in labels else [])
     ineligible = [str(x).upper()
@@ -729,7 +783,7 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
         out.extend(synthetic_leg_reconciliation(leg))
     source = leg if synthetic or _audit_labels(leg) \
         else (verdict or leg)
-    disp = audit_disposition(source, cfg)
+    disp = audit_disposition(source, cfg, verdict=verdict)
     if disp["status"] != "ok":
         # The audit_unverifiable label is never a violation on
         # any category, three odds and Enhanced included. When
@@ -1067,9 +1121,17 @@ def release_gate(board, cfg=None):
                     t["odds_age_slip_reprice_hours"] and not repriced:
                 checks["freshness"].append(
                     label + ": odds over 4 hours old, no reprice")
+            # Provenance context always reads the fixture
+            # card, including a tier-one synthetic leg whose
+            # reconciliation card stays None above. The card
+            # never substitutes for the leg audit identity;
+            # it only proves or removes signed provenance.
+            provenance_card = card if card is not None else \
+                by_event.get(str(leg.get("eventId") or ""))
             disp = audit_disposition(
                 leg if synthetic or _audit_labels(leg)
-                else (card or leg), cfg)
+                else (card or leg), cfg,
+                verdict=provenance_card)
             if disp["status"] != "ok":
                 # Label only on every category, not Lottery
                 # alone. A hard reason beside the label still
@@ -1080,7 +1142,8 @@ def release_gate(board, cfg=None):
                     checks["audit_completeness"].append(
                         label + ": " + ", ".join(reasons))
             for reason in slip_leg_violations(
-                    category, leg, verdict=card, cfg=cfg):
+                    category, leg, verdict=provenance_card,
+                    cfg=cfg):
                 checks["zero_threshold_violating_slip_legs"].append(
                     label + ": " + reason)
             flag = bind_drift_flag(leg, cfg)

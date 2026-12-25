@@ -199,11 +199,28 @@ def release_gate_reason(category, leg):
         return "release_gates_missing"
     # Exact Slice D signature, confirmed in ds19-gates
     # release_gates.py: slip_leg_violations(category, leg,
-    # verdict=None, cfg=None). The leg is the verdict record in
-    # this pipeline, so it fills verdict. No fallback guessing:
-    # any exception is a named reason and fails closed.
+    # verdict=None, cfg=None). A plain verdict record fills
+    # verdict. A synthetic leg never passes itself as its
+    # own verdict: sourced, alternative or parity-carrying
+    # legs judge by stored parity provenance, so a copied
+    # stamp cannot sign itself (lane 447, 25 Dec 2026). No
+    # fallback guessing: any exception is a named reason
+    # and fails closed.
+    _sourced = str((leg or {}).get("sourced_from") or "")
+    _parity_record = (leg or {}).get("parity") \
+        if isinstance((leg or {}).get("parity"), dict) else {}
+    _synthetic = bool(
+        (_sourced and _sourced != "family_final_selection")
+        or (leg or {}).get("is_alt") is True
+        or any(str(_parity_record.get(key) or "").strip()
+               for key in ("verdict_market", "verdict_specifier",
+                           "verdict_outcome",
+                           "verdict_event_id"))
+        or "verdict_arbiter_final" in _parity_record)
     try:
-        violations = fn(category, leg, verdict=leg)
+        violations = fn(
+            category, leg,
+            verdict=None if _synthetic else leg)
     except Exception as exc:  # noqa: BLE001 - named, fail closed
         return "release_gate_error:%s" % type(exc).__name__
     if isinstance(violations, str):

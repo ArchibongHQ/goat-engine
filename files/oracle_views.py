@@ -26,6 +26,10 @@ try:
     from market_register import is_under_direction as _register_banned
 except Exception:  # noqa: BLE001 - local fallback below
     _register_banned = None
+try:
+    import leg_parity as _parity
+except Exception:  # noqa: BLE001 - audit legs fail closed below
+    _parity = None
 
 MAX_LEGS = 50
 STATS_BEST_MAX = 40
@@ -143,7 +147,36 @@ def _leg_entry(verdict, source):
     if _simulated(merged):
         return None
     if str(merged.get("evidence_verdict") or "") == "NOT_SUPPORTED":
-        return None
+        # A1 adopted 25 Dec 2026 under Peter delegated
+        # approval: the synthetic audit fence narrows to its
+        # own market. A cross-market priced leg ships with
+        # the audit label printed and penalty-ranked; an
+        # own-market synthetic leg still drops. The exact
+        # signed leg is settled and ships labelled here too,
+        # never erased from the view. Thin data drops either
+        # way below, unchanged by A1.
+        # Lane 350: one exact identity definition in
+        # leg_parity, shared with parity and slip
+        # admission. An absent specifier beside a generic
+        # outcome against a signed total is an unknown
+        # line and drops as own-market synthetic. Alias
+        # spellings canonicalise to one market. The A1
+        # penalty of 25 is enforced whether or not the
+        # label arrived first, idempotent on the penalty
+        # applied, never on label presence.
+        probe = dict(row)
+        probe.update({"eventId": event_id, "market": market,
+                      "outcome": outcome})
+        exact_signed = bool(_parity is not None
+                            and _parity.exact_signed_leg(
+                                probe, verdict))
+        cross_market = bool(_parity is not None
+                            and _parity.cross_market_synthetic(
+                                probe, verdict))
+        if not exact_signed and not cross_market:
+            return None
+        if _parity is not None:
+            _parity.stamp_audit_label_penalty(merged)
     if merged.get("thin_data"):
         return None
     leg = copy.deepcopy(merged)

@@ -339,14 +339,24 @@ def _labels(v):
 
 
 def arbiter_final(v):
-    """One definition, shared with the clean pool and slips."""
+    """One definition, shared with the clean pool and slips.
+
+    Explicit stamp only, lane 229 on 25 December 2026: mode
+    live alone also rides No bet rows that keep the Arbiter
+    record for scoring and rows whose final was refused, so
+    it never proves a signed final. An explicit false stamp
+    wins over a copied source label.
+    """
     try:
         import leg_parity
         return leg_parity.arbiter_final(v)
     except Exception:  # noqa: BLE001 - recorded stamp stands
-        arbiter = (v or {}).get("arbiter")
-        return isinstance(arbiter, dict) \
-            and arbiter.get("mode") == "live"
+        v = v or {}
+        if v.get("arbiter_final") is True:
+            return True
+        if v.get("arbiter_final") is False:
+            return False
+        return v.get("source") == "arbiter_final"
 
 
 RANKING_LABELS = ("negative_ev", "negative_value_edge",
@@ -414,10 +424,16 @@ def audit_state(v):
     the exact final selection judges it. A stale or unbound
     audit never supports the pick: SUPPORTED and
     WEAKLY_SUPPORTED read UNVERIFIABLE (watchlist, Q4) and
-    NOT_SUPPORTED stays NOT_SUPPORTED (hard block, Q4).
-    NOT_SUPPORTED recorded in any location wins, fail closed.
-    Header, cards, headline pool and slip pool all read this
-    one label, so they cannot disagree."""
+    NOT_SUPPORTED stays NOT_SUPPORTED. That label fences an
+    unsigned row and ranks a signed Arbiter final behind
+    cleaner legs with the label printed, lane 213 and lane
+    229 on 25 December 2026, because downstream code must
+    not watchlist or erase what Arbiter signed. A stale
+    audit still fences every row, signed included, until a
+    fresh audit on the exact final leg passes.
+    NOT_SUPPORTED recorded in any location wins as the label,
+    fail closed. Header, cards, headline pool and slip pool
+    all read this one label, so they cannot disagree."""
     v = v or {}
     direct = []
     for key in ("evidence_audit_accepted_verdict",
@@ -529,8 +545,27 @@ def audit_stale(v):
 
 
 def audit_blocked(v):
-    return accepted_audit_label(v) in (
-        "NOT_SUPPORTED", "UNVERIFIABLE") or audit_stale(v)
+    """True when the audit label fences this row from slips.
+
+    NOT_SUPPORTED fences an unsigned row. On the exact signed
+    Arbiter final it is ranking evidence only, the same scope
+    slip eligibility, slip admission, booking parity and the
+    release gate already apply, so the card can never call a
+    final watchlist while the slip builder admits it. A stale
+    audit and UNVERIFIABLE still fence every row here.
+    Synthetic legs keep the audit fence only in the signed
+    leg own market (A1 adopted 25 Dec 2026 under Peter
+    delegated approval); cross-market legs are labelled
+    and penalty-ranked, named in leg_parity.
+    """
+    if audit_stale(v):
+        return True
+    label = accepted_audit_label(v)
+    if label == "UNVERIFIABLE":
+        return True
+    if label == "NOT_SUPPORTED":
+        return not arbiter_final(v)
+    return False
 
 
 def _is_corners(v):
@@ -626,8 +661,11 @@ def gate_pass(v, booking_time=None):
     0 slip-eligible while slips booked from the same pool).
     The rule is the slip builder clean-pool admission: a bookable
     SELECTION, not thin, not Under or GG-No, no audit bar
-    (NOT_SUPPORTED, UNVERIFIABLE or stale audit, fresh audit
-    required), not speculative-only, and leg_parity admission
+    (NOT_SUPPORTED on an unsigned row, UNVERIFIABLE or stale
+    audit, fresh audit required; NOT_SUPPORTED on the exact
+    signed Arbiter final ranks behind cleaner legs and never
+    watchlists it, lane 229), not speculative-only, and
+    leg_parity admission
     (coherence proven) with shippable probability proof.
     Ranking labels (negative EV, story disagreement, weak audit,
     and negative lb_ev below the former clean floor since Peter
@@ -658,10 +696,18 @@ def gate_pass(v, booking_time=None):
     # Corners and clean-sheet legs need a SUPPORTED audit in
     # the slip pool, and a corners leg needs its sourced
     # lambda on record, so the card cannot split from slips.
-    if (_is_corners(v) or _is_clean_sheet(v)) \
+    # A signed Arbiter final is exempt from both readings for
+    # the same reason audit_blocked scopes it: slip admission
+    # has no supported-only fence and treats a missing corners
+    # lambda as a printed label with a ranking penalty, never
+    # an admission fence (lane 284). The card must not
+    # watchlist what Arbiter signed and the builder admits.
+    # Headlines keep the stricter bar in headline_pass.
+    if not final and (_is_corners(v) or _is_clean_sheet(v)) \
             and accepted_audit_label(v) != "SUPPORTED":
         return False
-    if _is_corners(v) and not _corners_lambda_sourced(v):
+    if not final and _is_corners(v) \
+            and not _corners_lambda_sourced(v):
         return False
     reasons, shippable = _clean_pool_probe(v)
     return not reasons and shippable
@@ -691,8 +737,16 @@ def watchlist_reason(v, booking_time=None):
     if _under_direction(v):
         parts.append("Under or GG-No direction never slips")
     label = (_audit_label(v) or "").upper()
-    if label == "NOT_SUPPORTED":
+    if label == "NOT_SUPPORTED" and not arbiter_final(v):
         parts.append("the evidence check did not support it, so it cannot enter any slip")
+    elif label == "NOT_SUPPORTED":
+        # Signed final held by some other named blocker. The
+        # audit label is ranking evidence on this row, never
+        # the fence, and the sentence must not claim it is.
+        parts.append("the evidence check did not support it; "
+                     "Arbiter signed it as the final selection, "
+                     "so that label ranks it behind cleaner "
+                     "legs and does not fence it")
     elif label == "UNVERIFIABLE":
         parts.append("the evidence check could not verify it, so it is analysis only")
     if audit_stale(v):
@@ -711,14 +765,20 @@ def watchlist_reason(v, booking_time=None):
     if _speculative_only(v) and not arbiter_final(v):
         parts.append("speculative only, Lottery labelled, never a "
                      "clean slip")
-    if (_is_corners(v) or _is_clean_sheet(v)) \
+    if not arbiter_final(v) and (_is_corners(v)
+            or _is_clean_sheet(v)) \
             and accepted_audit_label(v) != "SUPPORTED":
         kind = "corners" if _is_corners(v) else "clean-sheet"
         parts.append(
             "evidence audit %s; a %s leg needs a SUPPORTED "
             "audit for slips, so this pick is watchlist only"
             % (accepted_audit_label(v) or "not recorded", kind))
-    if _is_corners(v) and not _corners_lambda_sourced(v):
+    if not arbiter_final(v) and _is_corners(v) \
+            and not _corners_lambda_sourced(v):
+        # Unsigned only, lane 284: on the exact signed final a
+        # missing corners lambda is a printed label with a
+        # ranking penalty in the slip builder, never a
+        # watchlist fence, so the card names no lambda fence.
         parts.append("corners lambda not sourced on record; "
                      "watchlist only")
     reasons, shippable = _clean_pool_probe(v)
@@ -767,7 +827,14 @@ def headline_pass(v, booking_time=None):
         score = _num(v.get(key))
         if score is not None and score < 40:
             return False
-    if audit_blocked(v) or _under_direction(v):
+    # Headlines crown Strongest and Best value, so they keep
+    # the positive-proof bar even where slip eligibility now
+    # ranks a signed NOT_SUPPORTED final instead of fencing
+    # it. audit_blocked scopes the signed final for slips;
+    # the headline check names the label itself.
+    if audit_blocked(v) or _under_direction(v) \
+            or accepted_audit_label(v) in (
+                "NOT_SUPPORTED", "UNVERIFIABLE"):
         return False
     # Corners and clean-sheet legs need a SUPPORTED audit in
     # the slip pool (slip_builder.slip_admission). The card
@@ -1704,6 +1771,12 @@ def card_text(v, booking_time=None):
         audit_note = (" Evidence audit is stale for the final "
                       "pick and odds, so this pick is watchlist "
                       "until a fresh exact audit passes.")
+    elif accepted_audit_label(v) == "NOT_SUPPORTED" \
+            and arbiter_final(v):
+        audit_note = (" The evidence check did not support this "
+                      "pick. Arbiter signed it as the final "
+                      "selection, so that label ranks it behind "
+                      "cleaner legs and it stays in slips.")
     elif accepted_audit_label(v) in (
             "NOT_SUPPORTED", "UNVERIFIABLE"):
         audit_note = (" The evidence check did not support this "

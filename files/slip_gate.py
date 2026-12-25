@@ -408,6 +408,24 @@ def validate_post_backfill(category, legs, requested, cfg=None):
                     f"({(leg or {}).get('home')} v "
                     f"{(leg or {}).get('away')}); no code")
         if _parity is not None:
+            # R31 parity ok alone never carries an audit
+            # fenced leg. The shared audit definition reads
+            # stored signed provenance, so a forged or legacy
+            # ok record on an unsigned synthetic leg still
+            # violates here (lane 447, 25 Dec 2026). The
+            # already-booked Overnight record keeps its one
+            # named exception.
+            if not _parity.overnight_record_exempt(
+                    category, leg or {}):
+                _audit_reasons = _parity.audit_block_reasons(
+                    leg or {}, category)
+                if _audit_reasons:
+                    violations.append(
+                        f"audit: {_leg_market(leg)} "
+                        f"{_leg_outcome(leg)!r} is audit blocked "
+                        f"({', '.join(_audit_reasons)}) "
+                        f"({(leg or {}).get('home')} v "
+                        f"{(leg or {}).get('away')})")
             if _parity_required(leg):
                 record = (leg or {}).get("parity") or {}
                 if not record.get("ok"):
@@ -597,6 +615,14 @@ def enforce_post_backfill(category, legs, requested, cfg=None):
             removed.append((leg, "audit_blocked"))
         elif not leg_definition_ok(category, leg, cfg):
             removed.append((leg, "slip_definition"))
+        elif _parity is not None and not \
+                _parity.overnight_record_exempt(
+                    category, leg or {}) and \
+                _parity.audit_block_reasons(leg or {}, category):
+            # Parity ok is not audit proof. Unsigned, legacy
+            # synthetic and explicit-false provenance legs
+            # drop here even under a passing parity record.
+            removed.append((leg, "audit_blocked"))
         elif _parity is not None and _parity_required(leg) and not (
                 (leg or {}).get("parity") or {}).get("ok"):
             removed.append((leg, "parity_fail"))
