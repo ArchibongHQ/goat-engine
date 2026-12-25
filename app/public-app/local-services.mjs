@@ -5,7 +5,7 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const VENDOR_SLOTS = Object.freeze({
@@ -157,7 +157,7 @@ const corruptDb = (detail) => {
   e.code = 'local_db_corrupt';
   return e;
 };
-export function createLocalDb({ path = null } = {}) {
+export function createLocalDb({ path = null, lockWaitMs = 10000, lockStaleMs = 30000 } = {}) {
   let data = emptyDb();
   if (path) {
     let raw = null;
@@ -295,10 +295,23 @@ export function createLocalDb({ path = null } = {}) {
   // commit in the same save, never separately before it. A save
   // failure before rename rolls back as claim_persistence_failed.
   // A failure after rename is claim_outcome_unknown: the caller
-  // must not show the slip and must not reshow on retry. A lock
-  // older than thirty seconds is treated as crashed and stolen;
-  // that is the named crash-recovery limit of the local adapter.
-  // The production database adapter replaces this seam at deploy.
+  // must not show the slip and must not reshow on retry. Lock
+  // ownership is a random token written inside the lock file with
+  // the owner process identifier and heartbeat time. A lock is
+  // stolen only when its owner process is proven dead, or when no
+  // owner can be read from it and its heartbeat is stale beyond
+  // the named bound; every steal is recorded in a sidecar log
+  // beside the database before the lock is removed. A live owner
+  // is never stolen, however stale the heartbeat, because a slow
+  // synchronous save cannot heartbeat while it runs; waiters time
+  // out as claim_persistence_failed instead. Release removes the
+  // lock only when token and inode still prove it is ours, and
+  // ownership lost before the save fails closed as
+  // claim_outcome_unknown with nothing written. A dead owner whose
+  // process identifier was reused by a live process reads as live
+  // and blocks until that process ends; that is the named limit
+  // of the local adapter. The production database adapter
+  // replaces this seam at deploy.
   const transact = (mutator) => {
     if (!path) {
       const snapshot = structuredClone(data);
@@ -310,19 +323,56 @@ export function createLocalDb({ path = null } = {}) {
     }
     mkdirSync(dirname(path), { recursive: true });
     const lockPath = `${path}.lock`;
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + lockWaitMs;
+    const lockToken = randomBytes(16).toString('hex');
+    const parseLock = (raw) => {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number.isInteger(parsed.pid)) return parsed;
+      } catch { /* legacy shape below */ }
+      const legacy = /^(\d+)\s+(\d+)$/.exec(String(raw).trim());
+      return legacy ? { pid: Number(legacy[1]), token: null,
+        heartbeatAt: Number(legacy[2]) } : null;
+    };
+    const pidAlive = (pid) => {
+      if (!Number.isInteger(pid) || pid <= 0) return false;
+      if (pid === process.pid) return true;
+      try { process.kill(pid, 0); return true; }
+      catch (e) { return e.code === 'EPERM'; }
+    };
     let lockFd = null;
     while (lockFd === null) {
       try {
         lockFd = openSync(lockPath, 'wx', 0o600);
-        writeSync(lockFd, `${process.pid} ${Date.now()}`);
+        writeSync(lockFd, JSON.stringify({ pid: process.pid,
+          token: lockToken, startedAt: Date.now(),
+          heartbeatAt: Date.now() }));
+        fsyncSync(lockFd);
       } catch (e) {
         if (e.code !== 'EEXIST') throw e;
-        try {
-          if (Date.now() - statSync(lockPath).mtimeMs > 30000) {
-            unlinkSync(lockPath); continue;
-          }
-        } catch { continue; }
+        let raw = null; let mtimeMs = null;
+        try { raw = readFileSync(lockPath, 'utf8');
+          mtimeMs = statSync(lockPath).mtimeMs; } catch { continue; }
+        const owner = parseLock(raw);
+        const stealReason = owner && !pidAlive(owner.pid) ? 'owner_dead'
+          : !owner && Date.now() - mtimeMs > lockStaleMs
+            ? 'heartbeat_stale_unowned' : null;
+        if (stealReason) {
+          try {
+            appendFileSync(`${path}.lock-steals.log`,
+              `${JSON.stringify({ at: new Date().toISOString(),
+                stolenPid: owner?.pid ?? null,
+                stolenTokenHash: owner?.token
+                  ? createHash('sha256').update(owner.token).digest('hex')
+                  : null,
+                reason: stealReason, byPid: process.pid })}\n`,
+              { mode: 0o600 });
+            // Remove only the exact lock judged stealable. If the
+            // content changed, a new owner holds it; judge again.
+            if (readFileSync(lockPath, 'utf8') === raw) unlinkSync(lockPath);
+          } catch { /* unrecorded steal never happens; wait below */ }
+          continue;
+        }
         if (Date.now() > deadline) {
           const err = new Error('db_lock_timeout');
           err.code = 'claim_persistence_failed';
@@ -331,6 +381,12 @@ export function createLocalDb({ path = null } = {}) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
       }
     }
+    const lockIsOurs = () => {
+      try {
+        return parseLock(readFileSync(lockPath, 'utf8'))?.token === lockToken
+          && statSync(lockPath).ino === fstatSync(lockFd).ino;
+      } catch { return false; }
+    };
     try {
       if (existsSync(path)) {
         let parsed;
@@ -349,6 +405,16 @@ export function createLocalDb({ path = null } = {}) {
       try { result = mutator(data); }
       catch (e) { data = snapshot; throw e; }
       if (result?.commit === false) { data = snapshot; return result; }
+      if (!lockIsOurs()) {
+        // Ownership was lost during the transaction. Another owner
+        // may have committed from a newer reload, so this draft
+        // must not land and the outcome is unknown, never a clean
+        // rollback the caller could retry into a second reveal.
+        data = snapshot;
+        const err = new Error('claim_outcome_unknown');
+        err.code = err.message;
+        throw err;
+      }
       let landed = false;
       try { saveInternal(() => { landed = true; }); }
       catch (e) {
@@ -364,8 +430,10 @@ export function createLocalDb({ path = null } = {}) {
       }
       return result;
     } finally {
+      // Never delete a lock this process does not own: a
+      // replacement owner lock must survive this transaction.
+      try { if (lockIsOurs()) unlinkSync(lockPath); } catch { /* gone */ }
       try { closeSync(lockFd); } catch { /* already closed */ }
-      try { unlinkSync(lockPath); } catch { /* already stolen */ }
     }
   };
   return {
