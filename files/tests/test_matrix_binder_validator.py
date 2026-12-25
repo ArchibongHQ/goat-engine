@@ -1361,6 +1361,64 @@ class Lane756ScopeAndCountsTests(unittest.TestCase):
         self.assertIn("ruling_scope_too_wide", codes(verdict))
         self.assertFalse(verdict["decision_ready"])
 
+    def proven_narrow(self, coverage):
+        binder = copy.deepcopy(self.binder)
+        d06 = next(r for r in binder["rows"] if r["row_id"] == "D06")
+        item = d06["evidence"][10]
+        data = self.builder.artefact("d06-e11.json", True)
+        item.update(observed_value=True, result="pass",
+                    artefact_sha256=sha_bytes(data),
+                    artefact_bytes=len(data))
+        d06.update(status_after="proven_narrow",
+                   ship_disposition="blocking", ruling=None,
+                   remainder="Recheck freeze still owed for D06.")
+        d06["d06_extension"].update(
+            display_mark="proven_narrow",
+            overall_words=(
+                "D06 proven narrow on judged generation %s at merged "
+                "head %s. Routed 29, model fact checks ran 29, model "
+                "decided 29, degraded 0 with exact kinds none, "
+                "unavailable 0. Every class present is covered live "
+                "in this generation: %s. Audit covered live. Audit "
+                "due 1, model-decided audit rows 1, event "
+                "identifiers event-2, seed provenance present on "
+                "each counted row. Degraded rows carry exact kinds "
+                "and no approval wording. This proves judge "
+                "invocation and degraded naming on this generation "
+                "only, not accuracy, quota, cost, Kimi, launch, "
+                "halt lift, or tomorrow go. %s"
+                % (GEN, HEAD, coverage, validator.B3_NOTE)))
+        binder["counts"]["status"].update(unproven=1, proven_narrow=3)
+        binder["counts"]["disposition"].update(ruled_for_board=2,
+                                               blocking=1)
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def test_proven_narrow_coverage_counts_recomputed(self):
+        # Lane 750 probe: count 99 beside one identifier, and a
+        # duplicated class, both passed the pattern check.
+        for coverage in (
+                "disagreement 99 event-1; "
+                "agreement_audit_sample 1 event-2",
+                "disagreement 1 event-1; disagreement 1 event-3; "
+                "agreement_audit_sample 1 event-2",
+                "disagreement 2 event-1, event-1; "
+                "agreement_audit_sample 1 event-2",
+                "disagreement 0 event-1; "
+                "agreement_audit_sample 1 event-2",
+                "disagreement 2 event-1; "
+                "agreement_audit_sample 1 event-2"):
+            verdict = self.proven_narrow(coverage)
+            self.assertIn("d06_overall_words_mismatch",
+                          codes(verdict), coverage)
+
+    def test_proven_narrow_coverage_exact_counts_pass(self):
+        verdict = self.proven_narrow(
+            "disagreement 2 event-1, event-3; "
+            "agreement_audit_sample 1 event-2")
+        self.assertNotIn("d06_overall_words_mismatch",
+                         codes(verdict), verdict["failures"])
+
 
 if __name__ == "__main__":
     unittest.main()

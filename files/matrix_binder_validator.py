@@ -1528,6 +1528,38 @@ def _audit_line_family(text):
         return None
     return None
 
+def _coverage_counts_ok(text):
+    """Proven narrow coverage list recomputed, entry by entry.
+
+    Each entry is "<class> <count> <identifier list>". Classes
+    are unique, count equals the identifier list length and is
+    at least one, and no identifier repeats inside one class.
+    The same event may appear under two classes it triggered;
+    duplication inside one class is the false claim. Parity
+    with the ruled branch, which recomputes its coverage counts
+    from the class lists in the line.
+    """
+    seen_classes = set()
+    for entry in text.split("; "):
+        match = re.fullmatch(
+            r"(conflicting_evidence|disagreement|low_margin|"
+            r"no_bet_against_pick|agreement_audit_sample) "
+            + _INT_SLOT
+            + r" ([A-Za-z0-9][A-Za-z0-9_-]*"
+              r"(?:, [A-Za-z0-9][A-Za-z0-9_-]*)*)", entry)
+        if not match:
+            return False
+        cls, count = match.group(1), int(match.group(2))
+        identifiers = match.group(3).split(", ")
+        if cls in seen_classes:
+            return False
+        seen_classes.add(cls)
+        if count < 1 or count != len(identifiers):
+            return False
+        if len(set(identifiers)) != len(identifiers):
+            return False
+    return bool(seen_classes)
+
 
 def _check_overall_words(row, envelope, derived_status, derived_mark,
                          evidence_results, failures):
@@ -1644,8 +1676,9 @@ def _check_overall_words(row, envelope, derived_status, derived_mark,
         )
         match = re.fullmatch(pattern, words)
         if match:
-            ok = _audit_line_family(
-                match.group(match.lastindex)) == "covered" \
+            ok = _coverage_counts_ok(match.group(7)) \
+                and _audit_line_family(
+                    match.group(match.lastindex)) == "covered" \
                 and e11_accepted
     elif derived_mark == "ruled":
         ruling = row.get("ruling") or {}
