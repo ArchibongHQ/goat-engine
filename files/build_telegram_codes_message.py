@@ -301,7 +301,7 @@ def _revised(old_code_specs, date_label, new_codes):
     revised_board.py still builds the normal board; --revised
     without it fails loud, never ships unlabelled."""
     if old_code_specs is None:
-        return None
+        return None, []
     try:
         import revised_board
     except ImportError as exc:
@@ -314,7 +314,11 @@ def _revised(old_code_specs, date_label, new_codes):
         revised_board.assert_disjoint(pairs, new_codes)
     except ValueError as exc:
         raise SystemExit(str(exc))
-    return revised_board.revised_note(date_label, pairs)
+    # The cancelled morning codes are named exact beside
+    # the note, so a code spelled like a shorthand word
+    # still prints exactly as cancelled.
+    return (revised_board.revised_note(date_label, pairs),
+            [code for _name, code in pairs])
 
 
 def build(run_dir, date, old_code_specs=None, now=None):
@@ -410,7 +414,8 @@ def build(run_dir, date, old_code_specs=None, now=None):
     header_date = "%s %d %s %d" % (weekday, day.day,
                                    day.strftime("%b"), day.year)
 
-    note = _revised(old_code_specs, header_date,
+    note, revised_old_codes = _revised(
+        old_code_specs, header_date,
                     [part.strip() for c in codes.values()
                      if isinstance(c, str) for part in c.split(",")]
                     + [s.get("code") for s in codes_slips
@@ -765,7 +770,7 @@ def build(run_dir, date, old_code_specs=None, now=None):
     # alone cannot tell a lower case code from a shorthand
     # word, and load links keep their exact bytes.
     exact_codes = []
-    for code in codes.values():
+    for code in list(codes.values()) + revised_old_codes:
         if isinstance(code, str) and code:
             for part in booking_links.split_codes(code):
                 try:

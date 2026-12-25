@@ -525,7 +525,7 @@ def revised_note(run_dir, date_str, old_code_specs):
     Lazy import: normal/corrected boards never need revised_board.py;
     --revised without it fails loud, never ships unlabelled."""
     if old_code_specs is None:
-        return None
+        return None, []
     try:
         import revised_board
     except ImportError as exc:
@@ -546,14 +546,19 @@ def revised_note(run_dir, date_str, old_code_specs):
     revised_board.assert_disjoint(pairs, new_codes)
     y, m, d = map(int, date_str.split("-"))
     label = date(y, m, d).strftime("%A %-d %b %Y")
-    return revised_board.revised_note(label, pairs)
+    # Cancelled morning codes are named exact beside the
+    # note, so a code spelled like a shorthand word still
+    # prints exactly as cancelled on every channel.
+    return (revised_board.revised_note(label, pairs),
+            [code for _name, code in pairs])
 
 
 def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
-    note = revised_note(run_dir, date_str, old_code_specs)
+    note, revised_old_codes = revised_note(
+        run_dir, date_str, old_code_specs)
     head = f"{'Corrected board' if corrected else 'Board'} for {label} — " \
            f"{n_fx} fixtures, {n_sel} selections, {n_nb} no-bets."
     if corrected:
@@ -570,7 +575,9 @@ def build_board_payload(run_dir, date_str, corrected, old_code_specs=None):
             "slip — the codes are verified):\n"
             + "\n".join(lines))
     return {"delivery_text": _clean_channel(
-                text, exact_values=_known_codes(run_dir)),
+                text, exact_values=(
+                    _known_codes(run_dir)
+                    + revised_old_codes)),
             "attachment_path": report_path,
             "ledger": ledger_fields(
                 date_str, f"goat-board-whatsapp-{date_str}",
@@ -809,7 +816,8 @@ def write_main_chat_package(run_dir, date_str, corrected,
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
-    note = revised_note(run_dir, date_str, old_code_specs)
+    note, revised_old_codes = revised_note(
+        run_dir, date_str, old_code_specs)
     # Slice C item 4: cosmetic failures disclose on the board face
     # in main chat too, not only on WhatsApp.
     _decision, _err = checklist_delivery_decision(run_dir)
@@ -848,8 +856,10 @@ def write_main_chat_package(run_dir, date_str, corrected,
         pass
     # Lane 119: the main chat package is channel text too, so
     # the exact written bytes clean and scan whole here.
-    text = _clean_channel(text, "main chat",
-                          exact_values=_known_codes(run_dir))
+    text = _clean_channel(
+        text, "main chat",
+        exact_values=_known_codes(run_dir)
+        + revised_old_codes)
     path = os.path.join(run_dir, "main_chat_board_delivery.txt")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

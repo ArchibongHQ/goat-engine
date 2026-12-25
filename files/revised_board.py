@@ -91,7 +91,7 @@ def revised_note(date_label, pairs):
     grouped = []
     for index in range(0, len(pairs), 2):
         grouped.append("; ".join(
-            f"{name} SportyBet code {code}"
+            f"{name} SportyBet code: {code}"
             for name, code in pairs[index:index + 2]))
     old_lines = "\n".join(grouped)
     return (
@@ -108,7 +108,7 @@ def revised_banner_html(date_label, pairs):
     """Report banner: short warning first, old codes collapsed."""
     require_old_codes(pairs)
     items = "".join(
-        "<li>%s SportyBet code <b>%s</b></li>"
+        "<li>%s SportyBet code: <b>%s</b></li>"
         % (html.escape(name), html.escape(code))
         for name, code in pairs)
     return (
