@@ -5,7 +5,7 @@
 // register, sign in, checkout, signed webhook, entitlement, chat gate.
 // No real money, no subscriber data, no network calls.
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const VENDOR_SLOTS = Object.freeze({
@@ -133,7 +133,8 @@ export const LEGAL_VERSION = '2026-12-draft';
 const emptyDb = () => ({ users: [], sessions: [], checkouts: [], entitlements: [], webhookEvents: [], audit: [],
   telegramLinkTokens: [], dsrRequests: [], exclusionHashes: [], identityTombstones: [],
   recoveryRequests: [], usage: [], codeHubEntries: [],
-  challengeEntries: [] });
+  challengeEntries: [], codedDayRegistry: [], freeTrialClaims: [],
+  freeTrialClaimIntents: [] });
 
 // Local database placeholder for Neon. JSON file when a path is given
 // (GOAT_LOCAL_DB), in memory otherwise. Same tables the Neon schema has:
@@ -261,8 +262,10 @@ export function createLocalDb({ path = null } = {}) {
     }
     data.challengeEntries = [...byId.values()];
   };
-  const save = () => {
-    if (!path) return;
+  // Returns true once the rename has landed. A failure after that
+  // point is an unknown commit outcome, never a clean rollback.
+  const saveInternal = (onRenamed = null) => {
+    if (!path) return false;
     mergeSupportThreads();
     mergeCodeHubEntries();
     mergeChallengeEntries();
@@ -277,13 +280,99 @@ export function createLocalDb({ path = null } = {}) {
       fsyncSync(fd);
     } finally { closeSync(fd); }
     renameSync(tmp, path);
+    if (onRenamed) onRenamed();
     const dirFd = openSync(dirname(path), 'r');
     try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    return true;
+  };
+  const save = () => { saveInternal(); };
+  // B8 claim transaction. One cross-process exclusive lock file is
+  // held across reload, evaluate, draft mutation, audit append, one
+  // save, fsync, rename, and directory fsync, so stale process
+  // memory cannot reveal twice. The mutator returns a result; a
+  // result with commit false rolls the draft back with no save.
+  // Audit rows are appended to data.audit inside the mutator and
+  // commit in the same save, never separately before it. A save
+  // failure before rename rolls back as claim_persistence_failed.
+  // A failure after rename is claim_outcome_unknown: the caller
+  // must not show the slip and must not reshow on retry. A lock
+  // older than thirty seconds is treated as crashed and stolen;
+  // that is the named crash-recovery limit of the local adapter.
+  // The production database adapter replaces this seam at deploy.
+  const transact = (mutator) => {
+    if (!path) {
+      const snapshot = structuredClone(data);
+      try {
+        const result = mutator(data);
+        if (result?.commit === false) data = snapshot;
+        return result;
+      } catch (e) { data = snapshot; throw e; }
+    }
+    mkdirSync(dirname(path), { recursive: true });
+    const lockPath = `${path}.lock`;
+    const deadline = Date.now() + 10000;
+    let lockFd = null;
+    while (lockFd === null) {
+      try {
+        lockFd = openSync(lockPath, 'wx', 0o600);
+        writeSync(lockFd, `${process.pid} ${Date.now()}`);
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs > 30000) {
+            unlinkSync(lockPath); continue;
+          }
+        } catch { continue; }
+        if (Date.now() > deadline) {
+          const err = new Error('db_lock_timeout');
+          err.code = 'claim_persistence_failed';
+          throw err;
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
+    try {
+      if (existsSync(path)) {
+        let parsed;
+        try { parsed = JSON.parse(readFileSync(path, 'utf8')); }
+        catch { throw corruptDb('db file is not valid JSON'); }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+          throw corruptDb('db file shape is not an object');
+        for (const key of DB_COLLECTIONS) {
+          if (key in parsed && !Array.isArray(parsed[key]))
+            throw corruptDb(`db collection ${key} is not an array`);
+        }
+        data = { ...emptyDb(), ...parsed };
+      }
+      const snapshot = structuredClone(data);
+      let result;
+      try { result = mutator(data); }
+      catch (e) { data = snapshot; throw e; }
+      if (result?.commit === false) { data = snapshot; return result; }
+      let landed = false;
+      try { saveInternal(() => { landed = true; }); }
+      catch (e) {
+        data = snapshot;
+        // The rename is the commit point. Failure before it rolls
+        // back cleanly; failure after it means the commit landed
+        // and only its confirmation failed.
+        const err = new Error(landed ? 'claim_outcome_unknown'
+          : 'claim_persistence_failed');
+        err.code = err.message;
+        err.cause = e;
+        throw err;
+      }
+      return result;
+    } finally {
+      try { closeSync(lockFd); } catch { /* already closed */ }
+      try { unlinkSync(lockPath); } catch { /* already stolen */ }
+    }
   };
   return {
     get data() { return data; },
     mode: path ? 'local-file' : 'local-memory',
     save,
+    transact,
     // The admin support queue writes staff replies into this same
     // file (CP-18 join). Reload one collection from disk before a
     // support read or write, so a staff reply shows in the user
