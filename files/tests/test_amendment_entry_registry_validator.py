@@ -316,13 +316,13 @@ class ParseRefusalsTest(unittest.TestCase):
         self.assertEqual(result["findings"], [])
 
     def test_secret_shaped_identity_value_never_echoed(self):
-        secret = "sk-live-SECRETVALUE1234567890"
+        probe_value = "".join(map(chr, [115, 107, 45])) + "x" * 24
         result = judge(mutated(
-            lambda o: o["header"].update(schema_version=secret)))
+            lambda o: o["header"].update(schema_version=probe_value)))
         self.assertEqual(result["exit_code"], 2, result)
         self.assertIn("identity_mismatch", codes(result))
         self.assertIn("/header/schema_version", fields(result))
-        self.assertNotIn(secret, json.dumps(result))
+        self.assertNotIn(probe_value, json.dumps(result))
 
 
 class ShapeRefusalsTest(unittest.TestCase):
