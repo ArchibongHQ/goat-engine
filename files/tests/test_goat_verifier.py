@@ -129,7 +129,7 @@ def good_board():
              "outcomes": {"Home": 1.45, "Draw": 4.50, "Away": 7.00}},
             {"id": "10", "name": "Draw No Bet", "specifier": "",
              "outcomes": {"Home": 1.30, "Away": 4.00}},
-            {"id": "18", "name": "Over/Under", "specifier": "2.5",
+            {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
              "outcomes": {"Over": 1.95, "Under": 1.85}},
             {"id": "11", "name": "Double Chance", "specifier": "",
              "outcomes": {"Home or Draw": 1.18, "Home or Away": 1.22, "Draw or Away": 2.60}},
@@ -139,13 +139,13 @@ def good_board():
              "outcomes": {"Home": 1.43, "Draw": 5.00, "Away": 8.00}},
             {"id": "10", "name": "Draw No Bet", "specifier": "",
              "outcomes": {"Home": 1.25, "Away": 3.80}},
-            {"id": "18", "name": "Over/Under", "specifier": "2.5",
+            {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
              "outcomes": {"Over": 1.80, "Under": 2.00}},
         ]),
         make_event("sr:match:1003", "Epsilon FC", "Zeta FC", "Test League", [
             {"id": "1", "name": "1X2", "specifier": "",
              "outcomes": {"Home": 1.40, "Draw": 5.50, "Away": 10.00}},
-            {"id": "18", "name": "Over/Under", "specifier": "2.5",
+            {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
              "outcomes": {"Over": 1.70, "Under": 2.10}},
             {"id": "16", "name": "Win Either Half", "specifier": "",
              "outcomes": {"Home": 1.25, "Away": 2.60}},
@@ -153,7 +153,7 @@ def good_board():
         make_event("sr:match:1004", "Eta FC", "Theta FC", "Test League", [
             {"id": "1", "name": "1X2", "specifier": "",
              "outcomes": {"Home": 1.28, "Draw": 6.50, "Away": 10.00}},
-            {"id": "18", "name": "Over/Under", "specifier": "2.5",
+            {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
              "outcomes": {"Over": 1.48, "Under": 2.90}},
         ]),
         make_event("sr:match:1005", "Iota FC", "Kappa FC", "Test League", [
@@ -226,7 +226,7 @@ def good_board():
     p_over = mm.p_mm_for_market(fit[0], fit[1], "totals", "Over", "2.5", "home")
     verdicts.append(make_verdict(
         "sr:match:1004", "Eta FC", "Theta FC", "Test League",
-        "Over/Under", "18", "2.5", "Over", 1.48, p_over * 100,
+        "Over/Under", "18", "total=2.5", "Over", 1.48, p_over * 100,
         (p_over * 1.48 - 1.0) * 100))
     # F5: Double Chance Home or Draw — recorded from the live 1X2 (D3).
     p5 = mm.devig_power([1.55, 4.00, 6.00])
@@ -558,7 +558,7 @@ class TestMutations(GateTestCase):
         v = board["verdicts"][1]
         v["market"] = "Over/Under"
         v["market_id"] = "18"
-        v["specifier"] = "2.5"
+        v["specifier"] = "total=2.5"
         v["outcome"] = "Under"
         v["odds"] = 2.00
         v["raw_prob"] = 70.0
@@ -867,7 +867,7 @@ def _pool_swap_board():
         # Over @1.65: target EV lower bound > 0, so the R23
         # lower-bound gate (14 Dec audit-live) passes and the pool
         # weight alone decides these tests.
-        {"id": "18", "name": "Over/Under", "specifier": "2.5",
+        {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
          "outcomes": {"Over": 1.65, "Under": 2.60}},
     ])
     board["events"].append(ev)
