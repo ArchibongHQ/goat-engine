@@ -530,10 +530,20 @@ def _spec_value(specifier, key):
 
 
 def _side_from_outcome(outcome):
+    # The side word must stand alone or be followed by a plain
+    # space. Draw-no-bet and half draw-no-bet producers record the
+    # bare word ("Home", "Away"); Asian handicap book keys carry
+    # the line after a space ("Home (-0.5)", older packets
+    # "Home -0.5"), and the bare word also appears with the line in
+    # the hcp specifier. A bare prefix read would grade an outcome
+    # that merely starts with the letters Home or Away, such as
+    # "Homestead" or "Awayward (-0.5)", as naming that side, which
+    # guesses the booked proposition. No proven producer shape
+    # joins the side word to what follows it, so those refuse.
     text = (outcome or "").strip()
-    if text.startswith("Home"):
+    if text == "Home" or text.startswith("Home "):
         return "home"
-    if text.startswith("Away"):
+    if text == "Away" or text.startswith("Away "):
         return "away"
     return None
 
