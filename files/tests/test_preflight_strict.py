@@ -919,6 +919,121 @@ class Lane757HeredocExpansionLivePathTest(unittest.TestCase):
                              text)
 
 
+class Lane771DelimiterPathTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+    LIVE = "~/workspace/goals/daily-oracle-report-pipeline/files"
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_backslash_heredoc_delimiter_is_quoted_content(self):
+        # Lane764 medium one: shell treats a backslash-quoted
+        # delimiter as quoted, nothing expands and the closing
+        # word drops the backslash. A strict line only in such
+        # content never calls strict preflight, so it hits F6
+        # at line 1, tab-stripping form included.
+        strict = "python3 files/preflight.py --strict\n"
+        for opener, closer in (
+                ("cat > note.txt <<\\EOF\n", "EOF\n"),
+                ("cat > note.txt <<-\\EOF\n", "\tEOF\n"),
+                ("cat > note.txt <<E\\OF\n", "EOF\n"),
+                ("cat > note.txt <<\\E\\O\\F\n", "EOF\n")):
+            self.assertIn(
+                ("F6", 1),
+                self.hits(opener + strict + closer),
+                opener)
+        # Beside the real line the content is file text:
+        # substitution expands nothing, a plain sync or copy
+        # line does not scan, and the strict line is a mention
+        # only, never a second invocation.
+        for content in ("$(cp evil.py live/)\n",
+                        "`python3 sync_run_folder.py --apply`\n",
+                        "sync_run_folder.py --apply\n",
+                        "cp evil.py live/\n"):
+            self.assertEqual(
+                self.hits(self.STRICT
+                          + "cat > note.txt <<\\EOF\n"
+                          + content + "EOF\n"),
+                [], content)
+        hits = self.hits(self.STRICT + "cat > note.txt <<\\EOF\n"
+                         + strict + "EOF\n")
+        self.assertIn(("F6", 3), hits)
+        self.assertNotIn(("F10", 2), hits)
+        # The closing word is exact after unescaping: an
+        # escaped character joins the delimiter, a doubled
+        # backslash leaves one backslash in it, and a wrong
+        # closing word leaves the heredoc unterminated, F10.
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<E\\-OF\n"
+                      "text\nE-OF\n"), [])
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<\\\\EOF\n"
+                      "text\n\\EOF\n"), [])
+        hits = self.hits(self.STRICT + "cat > note.txt <<\\EOF\n"
+                         "text\n\\EOF\n")
+        self.assertIn(("F10", 2), hits)
+        # Controls already right stay right: plain, quoted,
+        # spaced, and tab forms hit F6 at line 1 for strict
+        # only in content, and the partially quoted form fails
+        # closed with F10 beside F6.
+        for opener, closer in (("cat > note.txt <<EOF\n", "EOF\n"),
+                               ("cat > note.txt <<'EOF'\n", "EOF\n"),
+                               ('cat > note.txt <<"EOF"\n', "EOF\n"),
+                               ("cat > note.txt << EOF\n", "EOF\n"),
+                               ("cat > note.txt <<-EOF\n",
+                                "\tEOF\n")):
+            self.assertIn(
+                ("F6", 1),
+                self.hits(opener + strict + closer),
+                opener)
+        hits = self.hits("cat > note.txt <<E'OF'\n"
+                         + strict + "EOF\n")
+        self.assertIn(("F10", 1), hits)
+        self.assertIn(("F6", 1), hits)
+
+    def test_live_path_separator_spellings_hit_f9(self):
+        # Lane764 medium two: an empty, dot, or dot-dot
+        # segment between the pipeline goal directory and
+        # files names the same live directory, so the pair
+        # check reads normalised segments. Each shape hits F9
+        # beside one lawful strict line.
+        goal = "~/workspace/goals/daily-oracle-report-pipeline"
+        for text in (
+                "cp evil.py " + goal + "//files/\n",
+                "cp evil.py " + goal + "/./files/\n",
+                "cp evil.py " + goal + "/child/../files/\n",
+                "cp evil.py " + goal + "/.hidden/../files/\n",
+                "cp evil.py " + goal + "//files/evil.py\n",
+                "rsync -a files/ " + goal + "/././files/\n",
+                "mv evil.py goals/./daily-oracle-report-pipeline"
+                "/x/../files/\n",
+                'cp evil.py "' + goal + '//files/"\n',
+                "scp evil.py host:" + goal + "/./files/\n",
+                "cp evil.py /home/hatch/workspace/goals/"
+                "daily-oracle-report-pipeline//files/\n"):
+            self.assertIn(("F9", 2), self.hits(self.STRICT + text),
+                          text)
+        # Lawful controls stay clean after normalisation:
+        # another goal, the hidden files directory, workspace
+        # elsewhere, a path that resolves away from live, the
+        # prep dated run copy from live, and check-only sync
+        # naming live.
+        for text in (
+                "cp evil.py ~/workspace/goals/other-goal//files/\n",
+                "cp evil.py " + goal + "/hidden_files/\n",
+                "cp evil.py " + goal + "/./hidden_files/\n",
+                "cp evil.py ~/workspace/other/./files/\n",
+                "cp evil.py " + goal + "/files/../hidden_files/\n",
+                "cp " + self.LIVE + "/msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "python3 sync_run_folder.py --check-only "
+                "--live-dir " + goal + "//files --run-dir "
+                "~/workspace/daily-runs/2026-12-26\n"):
+            self.assertEqual(self.hits(self.STRICT + text), [],
+                             text)
+
+
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
         fd, path = tempfile.mkstemp(suffix=".md")
