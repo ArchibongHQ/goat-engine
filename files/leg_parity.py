@@ -132,10 +132,19 @@ def _identity_field(row, *keys):
 
 
 def _specifier_value(value):
-    text = str(value or "").strip().lower()
+    text = " ".join(str(value or "").split()).lower()
     if "=" in text:
         text = text.rsplit("=", 1)[1].strip()
-    return text
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    # Lane 386, 25 Dec 2026: total=2.50 and total=2.5 name
+    # one line. Numeric formatting never splits the exact
+    # signed leg from its signed identity.
+    if number == 0:
+        return "0"
+    return format(number, ".10f").rstrip("0").rstrip(".")
 
 
 def _canonical_market(market, specifier=""):
@@ -168,8 +177,11 @@ def signed_leg_identity(row):
             _identity_field(row, "market", "market_name"),
             specifier),
         _specifier_value(specifier),
-        _identity_field(
-            row, "outcome", "selection_desc").lower(),
+        # Lane 386: outcome whitespace collapses, so a
+        # double-spaced copy of the signed outcome stays
+        # the exact leg on every surface.
+        " ".join(_identity_field(
+            row, "outcome", "selection_desc").split()).lower(),
     )
 
 
@@ -196,6 +208,16 @@ def exact_signed_leg(leg, verdict=None):
     record is judged against the verdict identity that
     record names. A signed row with no parity record is
     the final itself and counts exact on its stamp.
+
+    Named limit (lane 367, 25 Dec 2026): a copied-stamp
+    thin or NOT_SUPPORTED leg with no parity record and
+    no verdict beside it reads as the final row itself.
+    Identity cannot be proven from the stamp alone, so
+    the exemption requires the verdict beside the leg or
+    the parity record on it. Family admission passes the
+    verdict and booking legs carry the persisted parity
+    record with parity-ok checks; the merge record must
+    name this limit.
     """
     leg = leg if isinstance(leg, dict) else {}
     if verdict is None:
@@ -252,6 +274,20 @@ def cross_market_synthetic(leg, verdict):
                 and leg_id[1] != verdict_id[1])
 
 
+def gate_label_list(value):
+    """Gate labels as a list, one definition for stampers.
+
+    Lane 386, 25 Dec 2026: a string value is one label.
+    list(value) char-split it, corrupting the printed
+    label list while the penalty still read 25.
+    """
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return list(value or [])
+
+
 def stamp_audit_label_penalty(leg):
     """Printed audit label plus the A1 ranking penalty of 25.
 
@@ -262,9 +298,8 @@ def stamp_audit_label_penalty(leg):
     raised to 25, a higher penalty from other labels is
     kept, and a second stamp adds nothing.
     """
-    gate = leg.setdefault("gate_labels", [])
-    if not isinstance(gate, list):
-        gate = leg["gate_labels"] = list(gate or [])
+    gate = leg["gate_labels"] = gate_label_list(
+        leg.get("gate_labels"))
     if "audit_not_supported" not in gate:
         gate.append("audit_not_supported")
     base = _num(leg.get("ranking_penalty_pts"))
@@ -646,9 +681,19 @@ def stamp_parity(leg, verdict, bound_odds=None):
         "leg_sides": detail["leg_sides"],
         "verdict_sides": detail["verdict_sides"],
         "story_sides": detail["story_sides"],
-        "verdict_market": verdict.get("market"),
-        "verdict_specifier": verdict.get("specifier"),
-        "verdict_outcome": verdict.get("outcome"),
+        # Lane 386, 25 Dec 2026: store the signed identity
+        # through the same bookAs-aware reader
+        # exact_signed_leg judges by. Top-level-only storage
+        # split parity from audit block and admission when
+        # a signed field lived only in bookAs: the exact leg
+        # fenced downstream, and an own-market synthetic
+        # leg parity refused shipped at booking parity.
+        "verdict_market": _identity_field(
+            verdict, "market", "market_name"),
+        "verdict_specifier": _identity_field(
+            verdict, "specifier"),
+        "verdict_outcome": _identity_field(
+            verdict, "outcome", "selection_desc"),
         "story_outcome": (verdict.get("story_pick") or {}).get(
             "outcome"),
         "c_hat": c_hat,

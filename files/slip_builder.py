@@ -1666,9 +1666,17 @@ def _stamp_corners_labels(leg, verdict=None):
         labels.append("corners_audit_missing")
     if _corners_lambda(v, leg) is None:
         labels.append("corners_lambda_unsourced")
-    gate = leg.setdefault("gate_labels", [])
-    if not isinstance(gate, list):
-        gate = leg["gate_labels"] = list(gate or [])
+    # Lane 386: a string gate_labels value is one label,
+    # never char-split. One helper in leg_parity.
+    if _parity is not None:
+        gate = leg["gate_labels"] = _parity.gate_label_list(
+            leg.get("gate_labels"))
+    else:
+        raw = leg.get("gate_labels")
+        gate = leg["gate_labels"] = (
+            [raw.strip()] if isinstance(raw, str) and raw.strip()
+            else list(raw or []) if not isinstance(raw, str)
+            else [])
     added = [lbl for lbl in labels if lbl not in gate]
     gate.extend(added)
     base = _num(leg.get("ranking_penalty_pts"))
@@ -1735,30 +1743,35 @@ def slip_ranking_labels(leg, cfg=None, category=None, verdict=None):
 
 def _leg_identity(row):
     """Booking identity of a leg or verdict row: event, market,
-    specifier and outcome, normalised for comparison. The
-    bookAs block carries the same identity on Tier 1 legs.
-    A missing specifier reads as empty; the outcome usually
-    carries the line, so an empty specifier beside an exact
-    market and outcome match does not split one leg in two."""
+    specifier and outcome, normalised for comparison.
+
+    Lane 386, 25 Dec 2026: one definition in leg_parity.
+    This reader missed bookAs market and outcome keys and
+    numeric or whitespace formatting, the same split class
+    lane 367 found in the parity record, so it delegates
+    to signed_leg_identity instead of rebuilding identity.
+    """
+    if _parity is not None:
+        return _parity.signed_leg_identity(row)
     row = row if isinstance(row, dict) else {}
     book = row.get("bookAs") if isinstance(
         row.get("bookAs"), dict) else {}
-    event = row.get("eventId") or row.get("event_id")
-    market = row.get("market") or book.get("market_name")
     specifier = row.get("specifier")
     if specifier is None:
         specifier = book.get("specifier")
-    outcome = row.get("outcome") or book.get("selection_desc")
     specifier = str(specifier or "").strip().lower()
     if "=" in specifier:
-        # total=0.5 and 0.5 name the same line; the parameter
-        # name is bookkeeping, the value is the identity.
         specifier = specifier.rsplit("=", 1)[1].strip()
     return (
-        str(event or "").strip(),
-        str(market or "").strip().lower(),
+        str(row.get("eventId") or row.get("event_id")
+            or "").strip(),
+        " ".join(str(row.get("market") or book.get("market")
+                     or book.get("market_name")
+                     or "").split()).lower(),
         specifier,
-        str(outcome or "").strip().lower(),
+        " ".join(str(row.get("outcome") or book.get("outcome")
+                     or book.get("selection_desc")
+                     or "").split()).lower(),
     )
 
 

@@ -865,6 +865,99 @@ class TestLane350ArbiterRepair2(unittest.TestCase):
         self.assertIn("malformed", census["plain"])
 
 
+class TestLane386ArbiterRepair3(unittest.TestCase):
+    """Lane 367 findings, repaired lane 386, 25 Dec 2026.
+
+    The parity record must store the signed identity through
+    the same bookAs-aware reader exact_signed_leg judges by,
+    so parity, audit block and admission cannot split on a
+    bookAs-only field. Formatting variants of the exact leg
+    (total=2.50, double-spaced outcome) stay exact, and a
+    string gate_labels value is one label, never char-split.
+    """
+
+    def test_signed_specifier_only_in_bookas_agrees(self):
+        verdict = final_row(
+            market="Both Halves Under 1.5", specifier=None,
+            outcome="No", implied_prob=63.3, ev_value=-2.0,
+            bookAs={"specifier": "total=1.5"})
+        leg = dict(verdict, specifier="total=1.5")
+        del leg["bookAs"]
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(record["verdict_specifier"], "total=1.5")
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+        self.assertNotIn(
+            "audit_not_supported",
+            leg_parity.admission_reasons("steady_5", leg))
+
+    def test_signed_outcome_only_in_bookas_agrees(self):
+        verdict = final_row(
+            outcome=None, implied_prob=63.3, ev_value=-2.0,
+            bookAs={"outcome": "Over 0.5"})
+        leg = dict(verdict, outcome="Over 0.5")
+        del leg["bookAs"]
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(record["verdict_outcome"], "Over 0.5")
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+        self.assertNotIn(
+            "audit_not_supported",
+            leg_parity.admission_reasons("steady_5", leg))
+
+    def test_signed_market_only_in_bookas_synthetic_fences(self):
+        verdict = final_row(
+            market=None, specifier="total=1.5", outcome="No",
+            implied_prob=63.3, ev_value=-2.0,
+            bookAs={"market": "Both Halves Under 1.5"})
+        leg = dict(verdict, market="Both Halves Under 1.5",
+                   outcome="Yes",
+                   sourced_from="family_best_line")
+        del leg["bookAs"]
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertFalse(record["ok"], record)
+        self.assertIn("evidence_floor", record["reasons"])
+        self.assertEqual(
+            record["verdict_market"], "Both Halves Under 1.5")
+        self.assertIn("audit_not_supported",
+                      leg_parity.audit_block_reasons(leg))
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.admission_reasons("steady_5", leg))
+        self.assertFalse(
+            leg_parity.slip_admission_ok("steady_5", leg))
+
+    def test_numeric_specifier_and_spaced_outcome_exact(self):
+        verdict = final_row(
+            market="Over/Under", specifier="total=2.5",
+            outcome="Over 2.5", implied_prob=63.3,
+            ev_value=-2.0)
+        leg = dict(verdict, specifier="total=2.50",
+                   outcome="Over  2.5")
+        self.assertEqual(
+            leg_parity.signed_leg_identity(leg),
+            leg_parity.signed_leg_identity(verdict))
+        self.assertTrue(leg_parity.exact_signed_leg(leg, verdict))
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+
+    def test_string_gate_labels_never_char_split(self):
+        leg = {"gate_labels": "audit_not_supported",
+               "ranking_penalty_pts": 0.0, "combined_score": 55.0}
+        leg_parity.stamp_audit_label_penalty(leg)
+        self.assertEqual(leg["gate_labels"],
+                         ["audit_not_supported"])
+        self.assertEqual(leg["ranking_penalty_pts"], 25.0)
+        leg = {"gate_labels": "thin_data",
+               "ranking_penalty_pts": 0.0}
+        leg_parity.stamp_audit_label_penalty(leg)
+        self.assertEqual(
+            leg["gate_labels"],
+            ["thin_data", "audit_not_supported"])
+        self.assertEqual(leg["ranking_penalty_pts"], 25.0)
+
+
 class TestStaleContractCommentsRemoved(unittest.TestCase):
     def test_no_comment_rebuilds_the_signed_final_fence(self):
         stale = {
