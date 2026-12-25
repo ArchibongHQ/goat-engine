@@ -248,9 +248,10 @@ test('client builds identity stripping code, retry bounded', async () => {
       json: async () => ({ ok: false, reason: 'board_record_failed' }) };
     // Lane892: agreeing own-server success shape, status and
     // boardDate matching the identity sent, mismatch false.
+    // Lane914: coded pairs with reason null beside ok true.
     return { status: 200,
       json: async () => ({ ok: true, recorded: true,
-        status: 'coded', boardDate: '2026-12-26',
+        status: 'coded', reason: null, boardDate: '2026-12-26',
         mismatch: false }) };
   };
   const res = await publishBoardIdentity({ identity,
@@ -655,3 +656,69 @@ test('client ok binds status, mismatch, boardDate agreement',
     assert.deepEqual([withheld.ok, withheld.recorded,
       withheld.reason], [true, true, 'board_withheld']);
   });
+
+// Lane914: ok binds reason and identity lawfulness too. A body
+// agreeing on status and day but printing a refusal reason, an
+// identity status the builder never builds, an impossible identity
+// day echoed back, or no mismatch field is a refused day by its
+// own printed fields. Each lawful status pairs with exactly one
+// own-server reason, coded null included.
+test('client ok binds reason and lawful identity', async () => {
+  const code = synthetic();
+  const identity = buildBoardIdentity(coded('2026-12-26', code));
+  const run = (body, id = identity) => publishBoardIdentity({
+    identity: id, url: 'http://127.0.0.1/internal',
+    secret: 's3cret-test', retries: 1, delayMs: 0,
+    fetchImpl: async () => ({ status: 200,
+      json: async () => body }) });
+  const agreeing = { ok: true, recorded: true, status: 'coded',
+    reason: null, boardDate: '2026-12-26', mismatch: false };
+
+  for (const reason of ['board_identity_mismatch',
+    'b8_store_corrupt']) {
+    const res = await run({ ...agreeing, reason });
+    assert.deepEqual([res.ok, res.recorded, res.reason],
+      [false, false, reason]);
+  }
+  const errorReason = await run({ ...agreeing,
+    error: 'board_identity_mismatch' });
+  assert.deepEqual([errorReason.ok, errorReason.recorded],
+    [false, false]);
+
+  const withheldId = { ...identity, status: 'withheld' };
+  const withheldBad = await run({ ...agreeing, status: 'withheld',
+    reason: 'board_record_failed' }, withheldId);
+  assert.deepEqual([withheldBad.ok, withheldBad.recorded,
+    withheldBad.reason], [false, false, 'board_record_failed']);
+
+  for (const status of ['malformed', 'identity_mismatch']) {
+    const res = await run({ ...agreeing, status,
+      reason: status === 'malformed' ? 'board_malformed'
+        : 'board_identity_mismatch' },
+    { ...identity, status });
+    assert.deepEqual([res.ok, res.recorded], [false, false]);
+  }
+
+  for (const boardDate of ['9999-99-99', '2026-02-30',
+    '1900-02-29']) {
+    const res = await run({ ...agreeing, boardDate },
+      { ...identity, boardDate });
+    assert.deepEqual([res.ok, res.recorded, res.boardDate],
+      [false, false, null]);
+  }
+
+  const { mismatch, ...noMismatch } = agreeing;
+  const absent = await run(noMismatch);
+  assert.deepEqual([absent.ok, absent.recorded, absent.mismatch],
+    [false, false, false]);
+
+  const paired = [['coded', null], ['withheld', 'board_withheld'],
+    ['empty', 'three_odds_empty'], ['unknown', 'board_unavailable'],
+    ['identity_unbound', 'board_identity_unbound']];
+  for (const [status, reason] of paired) {
+    const res = await run({ ...agreeing, status, reason },
+      { ...identity, status });
+    assert.deepEqual([res.ok, res.recorded, res.status, res.reason],
+      [true, true, status, reason]);
+  }
+});

@@ -39,6 +39,13 @@ const RESULT_REASONS = new Set(['board_identity_malformed',
   'invalid_json']);
 const closedStatus = (v) => (RESULT_STATUSES.has(v) ? v : null);
 const closedReason = (v) => (RESULT_REASONS.has(v) ? v : null);
+// Lane914: the five lawful identity statuses, each paired with
+// the one reason the own server prints beside ok true for it,
+// coded null included. Malformed and identity_mismatch are
+// refusal outcomes, never lawful identity statuses.
+const PAIRED_REASONS = { coded: null, withheld: 'board_withheld',
+  empty: 'three_odds_empty', unknown: 'board_unavailable',
+  identity_unbound: 'board_identity_unbound' };
 // Real calendar date, shape plus round-trip, the same check the
 // product validDate uses: an impossible date such as 9999-99-99
 // or 2026-02-30 reads null instead of surviving as a board date.
@@ -190,15 +197,26 @@ export async function publishBoardIdentity({ identity, url, secret,
       // answers 200 only when published.ok and publishObservation
       // ok true only on record or exact republication with the
       // observation status and board date and mismatch false.
-      // Reason needs no separate binding once status agrees,
-      // because unavailable statuses legitimately carry their named
-      // reason beside ok true. Recorded prints true only on a
-      // bound ok record outcome, never beside a refused ok.
+      // Lane914: reason and identity lawfulness bind too. The
+      // identity status must be one of the five lawful statuses,
+      // the identity boardDate a real calendar date, mismatch
+      // strictly false, and reason the one paired reason for that
+      // status with no error fallback beside it: a body printing
+      // mismatch, corrupt store, or record failed beside ok true,
+      // a malformed identity echoed back, an impossible day
+      // echoed back, or no mismatch field at all is a refused day
+      // by its own printed fields. Every own-server ok shape
+      // satisfies this. Recorded prints true only on a bound ok
+      // record outcome, never beside a refused ok.
       const ok = res.status === 200 && body?.ok === true
         && typeof body?.recorded === 'boolean'
-        && body?.mismatch !== true
+        && body?.mismatch === false
+        && Object.hasOwn(PAIRED_REASONS, identity.status)
+        && calendarDate(identity.boardDate) === identity.boardDate
         && body?.status === identity.status
-        && body?.boardDate === identity.boardDate;
+        && body?.boardDate === identity.boardDate
+        && body?.reason === PAIRED_REASONS[identity.status]
+        && body?.error == null;
       last = { ok,
         recorded: ok && body?.recorded === true,
         status: closedStatus(body?.status),
