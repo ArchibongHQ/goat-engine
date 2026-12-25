@@ -14,6 +14,9 @@ import copy
 import hashlib
 import json
 import math
+import re
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 SCHEMA_VERSION = "claimed_probability_v1"
 SCALE = "fraction_0_to_1"
@@ -78,6 +81,33 @@ def _is_number(value):
             and math.isfinite(float(value)))
 
 
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _valid_board_date(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return parsed.strftime("%Y-%m-%d") == value
+
+
+def _valid_signed_at(value):
+    if not isinstance(value, str) or not value.endswith("+01:00"):
+        return False
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S+01:00")
+    except ValueError:
+        return False
+    return parsed.strftime("%Y-%m-%dT%H:%M:%S+01:00") == value
+
+
+def _nonempty_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def identity_key(record):
     """Exact identity tuple from explicit field names only.
 
@@ -132,13 +162,20 @@ def build_claimed_probability(probability_fraction, chosen_engine,
         raise ValueError("claimed_probability_fraction_invalid")
     if chosen_engine not in ("goat", "oracle"):
         raise ValueError("claimed_probability_engine_invalid")
-    if (generation_id is None) == (generation_binding_limit is None):
+    if (generation_id is None) == (generation_binding_limit is None) \
+            or (generation_id is not None
+                and not _nonempty_text(generation_id)) \
+            or (generation_binding_limit is not None
+                and not _nonempty_text(generation_binding_limit)):
         raise ValueError("claimed_probability_generation_binding_invalid")
-    if not isinstance(board_date, str) or len(board_date) != 10:
+    if not _valid_board_date(board_date):
         raise ValueError("claimed_probability_board_date_invalid")
-    if not isinstance(signed_at_wat, str) \
-            or not signed_at_wat.endswith("+01:00"):
+    if not _valid_signed_at(signed_at_wat):
         raise ValueError("claimed_probability_signed_at_invalid")
+    if not _nonempty_text(source_card_field):
+        raise ValueError("claimed_probability_source_card_field_invalid")
+    if not _nonempty_text(probability_source):
+        raise ValueError("claimed_probability_source_invalid")
     event_id, market, specifier, outcome = identity_key(identity)
     semantics = SOURCE_SEMANTICS.get(probability_source) or {
         "engine_claim": False, "basis": "unknown",
@@ -171,9 +208,14 @@ def build_claimed_probability(probability_fraction, chosen_engine,
         obj["push_probability_fraction"] = float(
             push_probability_fraction)
     if odds_snapshot_id is not None:
-        obj["odds_snapshot_id"] = str(odds_snapshot_id)
+        if not _nonempty_text(odds_snapshot_id):
+            raise ValueError("claimed_probability_odds_snapshot_invalid")
+        obj["odds_snapshot_id"] = odds_snapshot_id
     if source_artefact_sha256 is not None:
-        obj["source_artefact_sha256"] = str(source_artefact_sha256)
+        if not isinstance(source_artefact_sha256, str) \
+                or not _SHA256_RE.match(source_artefact_sha256):
+            raise ValueError("claimed_probability_source_artefact_invalid")
+        obj["source_artefact_sha256"] = source_artefact_sha256
     obj["claimed_probability_sha256"] = claimed_hash(obj)
     return obj
 
@@ -207,13 +249,41 @@ def validate_claimed_probability(obj, identity, chosen_engine):
         return ("invalid", "claimed_probability_basis_invalid")
     if obj.get("calibration_status") != "interim_unfitted":
         return ("invalid", "claimed_probability_calibration_invalid")
+    if obj.get("chosen_engine") not in ("goat", "oracle"):
+        return ("invalid", "claimed_probability_engine_invalid")
+    if not _valid_board_date(obj.get("board_date")):
+        return ("invalid", "claimed_probability_board_date_invalid")
     if (obj.get("generation_id") is None) \
-            == (obj.get("generation_binding_limit") is None):
+            == (obj.get("generation_binding_limit") is None) \
+            or (obj.get("generation_id") is not None
+                and not _nonempty_text(obj.get("generation_id"))) \
+            or (obj.get("generation_binding_limit") is not None
+                and not _nonempty_text(
+                    obj.get("generation_binding_limit"))):
         return ("invalid",
                 "claimed_probability_generation_binding_invalid")
-    if not isinstance(obj.get("signed_at_wat"), str) \
-            or not obj["signed_at_wat"].endswith("+01:00"):
+    if not _valid_signed_at(obj.get("signed_at_wat")):
         return ("invalid", "claimed_probability_signed_at_invalid")
+    if not _nonempty_text(obj.get("source_card_field")):
+        return ("invalid",
+                "claimed_probability_source_card_field_invalid")
+    if not _nonempty_text(obj.get("probability_source")):
+        return ("invalid", "claimed_probability_source_invalid")
+    if "push_probability_fraction" in obj and (
+            not _is_number(obj["push_probability_fraction"])
+            or not 0.0 <= float(obj["push_probability_fraction"]) <= 1.0):
+        return ("invalid", "claimed_probability_push_invalid")
+    if "odds_snapshot_id" in obj \
+            and not _nonempty_text(obj["odds_snapshot_id"]):
+        return ("invalid", "claimed_probability_odds_snapshot_invalid")
+    if "source_artefact_sha256" in obj and (
+            not isinstance(obj["source_artefact_sha256"], str)
+            or not _SHA256_RE.match(obj["source_artefact_sha256"])):
+        return ("invalid",
+                "claimed_probability_source_artefact_invalid")
+    if not isinstance(obj.get("claimed_probability_sha256"), str) \
+            or not _SHA256_RE.match(obj["claimed_probability_sha256"]):
+        return ("invalid", "claimed_probability_hash_invalid")
     try:
         signed_identity = identity_key(obj)
         row_identity = identity_key(identity)
@@ -230,10 +300,18 @@ def validate_claimed_probability(obj, identity, chosen_engine):
     if obj.get("claimed_probability_sha256") != digest:
         return ("invalid", "claimed_probability_hash_mismatch")
     semantics = SOURCE_SEMANTICS.get(obj.get("probability_source"))
-    if semantics is None or not semantics["engine_claim"]:
-        if obj.get("probability_source") in SOURCE_SEMANTICS:
-            return ("invalid", "probability_source_not_engine_claim")
+    if semantics is None:
+        if obj.get("basis") != "unknown" or obj.get(
+                "basis_evidence") != "basis_not_proven_at_signing":
+            return ("invalid",
+                    "claimed_probability_basis_evidence_mismatch")
         return ("invalid", "claimed_probability_basis_unknown")
+    if obj.get("basis") != semantics["basis"] or obj.get(
+            "basis_evidence") != semantics["basis_evidence"]:
+        return ("invalid",
+                "claimed_probability_basis_evidence_mismatch")
+    if not semantics["engine_claim"]:
+        return ("invalid", "probability_source_not_engine_claim")
     if obj.get("basis") != "unconditional_win_probability":
         return ("invalid", "claimed_probability_basis_unknown")
     return ("present", None)
@@ -279,15 +357,28 @@ def clear_claimed_if_changed(row, new_identity, new_chosen_engine):
     same_engine = obj.get("chosen_engine") == new_chosen_engine
     if same_identity and same_engine:
         return row
+    stale_reason = ("identity_changed_after_signing"
+                    if not same_identity
+                    else "chosen_engine_changed_after_signing")
     row.pop("claimed_probability", None)
+    row["claimed_probability_status"] = "missing"
+    row["claimed_probability_reason"] = stale_reason
+    stamp = row.get("arbiter")
+    if isinstance(stamp, dict):
+        stamp.pop("claimed_probability", None)
+        stamp["claimed_probability_status"] = "missing"
+        stamp["claimed_probability_reason"] = stale_reason
+        final_pick = stamp.get("final_pick")
+        if isinstance(final_pick, dict):
+            final_pick.pop("claimed_probability", None)
+            final_pick["claimed_probability_status"] = "missing"
+            final_pick["claimed_probability_reason"] = stale_reason
     for mirror in ("confidence", "confidence_calibrated", "c_hat",
                    "p_win_pct", "confidence_source", "confidence_scale"):
         if row.get("confidence_source") == "arbiter_signed_final" \
                 or mirror in ("confidence_source", "confidence_scale"):
             row.pop(mirror, None)
-    row["claimed_probability_stale_reason"] = (
-        "identity_changed_after_signing" if not same_identity
-        else "chosen_engine_changed_after_signing")
+    row["claimed_probability_stale_reason"] = stale_reason
     return row
 
 
@@ -299,15 +390,19 @@ def card_pair(row):
     """
     obj = row.get("claimed_probability") if isinstance(row, dict) \
         else None
-    identity = {k: row.get(k) for k in
-                ("event_id", "market", "specifier", "outcome")} \
-        if isinstance(row, dict) else {}
-    if "event_id" not in identity or identity.get("event_id") is None:
-        identity["event_id"] = row.get("eventId") if isinstance(
-            row, dict) else None
+    identity = {}
+    if isinstance(row, dict):
+        identity = {
+            "event_id": row.get("event_id", row.get("eventId")),
+            "market": row.get("market", row.get("market_name")),
+            "outcome": row.get("outcome"),
+        }
+        if "specifier" in row:
+            identity["specifier"] = row.get("specifier")
     engine = row.get("chosen_engine") if isinstance(row, dict) else None
-    if engine is None and isinstance(obj, dict):
-        engine = obj.get("chosen_engine")
+    if engine is None and isinstance(row, dict) \
+            and isinstance(row.get("arbiter"), dict):
+        engine = row["arbiter"].get("chosen_engine")
     status, reason = validate_claimed_probability(obj, identity, engine)
     pair = {
         "confidence_pct": None,
@@ -334,6 +429,11 @@ def card_corroboration(obj, card):
     """Check a printed card pair against the signed claim."""
     if card is None:
         return ("absent", "card_absent")
+    if not isinstance(obj, dict) or not _is_number(
+            obj.get("probability_fraction")):
+        return ("invalid", "card_corroboration_claim_invalid")
+    if not isinstance(card, dict):
+        return ("invalid", "card_corroboration_mismatch")
     pct = card.get("confidence_pct")
     fraction = card.get("confidence_fraction")
     if not _is_number(pct) or not _is_number(fraction) \
@@ -350,8 +450,14 @@ def conflict_disclosure(signed_pct, verdict_pct):
     Exactly 0.05 does not disclose. Above 0.05 always discloses.
     The two numbers are never averaged.
     """
-    difference = float(verdict_pct) - float(signed_pct)
-    conflict = abs(difference) > 0.05
+    try:
+        difference_dec = (Decimal(str(verdict_pct))
+                          - Decimal(str(signed_pct)))
+    except (InvalidOperation, ValueError):
+        difference_dec = Decimal(str(float(verdict_pct)
+                                     - float(signed_pct)))
+    difference = float(difference_dec)
+    conflict = abs(difference_dec) > Decimal("0.05")
     return {
         "difference_percentage_points": difference,
         "conflict": conflict,
@@ -405,8 +511,7 @@ def summarise_claimed(rows):
             key = (row.get("event_id"), row.get("market"),
                    row.get("specifier"), row.get("outcome"))
         if key in seen:
-            raise ValueError(
-                "claimed_probability_duplicate_identity:%s" % (key,))
+            raise ValueError("claimed_probability_duplicate_identity")
         seen.add(key)
         obj = row.get("claimed_probability")
         if obj is None:
@@ -416,8 +521,7 @@ def summarise_claimed(rows):
                     substitutes.append(field)
             continue
         status, reason = validate_claimed_probability(
-            obj, row, row.get("chosen_engine")
-            or obj.get("chosen_engine"))
+            obj, row, row.get("chosen_engine"))
         if status != "present":
             invalid += 1
             if reason in ("claimed_probability_basis_unknown",
@@ -441,6 +545,9 @@ def summarise_claimed(rows):
         "scale": SCALE if present else None,
         "substitutes_refused": substitutes,
         "mean_claimed_fraction": None,
+        "mean_claimed_present_subset_fraction": None,
+        "mean_claimed_present_subset_n": 0,
+        "mean_claimed_present_subset_label": None,
         "gap": None,
         "brier": None,
         "brier_status": "not_applicable",
@@ -452,6 +559,13 @@ def summarise_claimed(rows):
     if present:
         summary["mean_claimed_fraction"] = (
             sum(fractions) / len(fractions))
+        summary["mean_claimed_present_subset_fraction"] = (
+            sum(fractions) / len(fractions))
+        summary["mean_claimed_present_subset_n"] = present
+        summary["mean_claimed_present_subset_label"] = (
+            "present subset diagnostic only, not headline"
+            if present != denominator else
+            "complete denominator")
     if stopped:
         summary["brier_status"] = "stopped"
         summary["log_loss_status"] = "stopped"
