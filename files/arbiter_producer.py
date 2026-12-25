@@ -79,6 +79,7 @@ import arbiter_core
 import board_generation
 import arbiter_judge
 import arbiter_live
+import claimed_probability
 import arbiter_producers
 from market_register import is_simulated_fixture
 
@@ -2636,6 +2637,40 @@ def apply_to_verdicts(result, rows, now=None):
                     _malformed = (
                         "the Arbiter final odds or probability "
                         "is not a real number")
+                elif _candidate_final.get("claimed_probability") \
+                        is not None:
+                    _claimed = _candidate_final["claimed_probability"]
+                    _status, _reason = (
+                        claimed_probability
+                        .validate_claimed_probability(
+                            _claimed,
+                            {"event_id": _candidate_final.get(
+                                "event_id"),
+                             "market": _candidate_final.get("market"),
+                             "specifier": _candidate_final.get(
+                                 "specifier"),
+                             "outcome": _candidate_final.get(
+                                 "outcome")},
+                            _candidate_final.get("chosen_engine")))
+                    # An invalid claim for a named calibration reason
+                    # (market source, unknown basis) still stamps for
+                    # audit. Identity, engine, schema, or hash faults
+                    # fail closed: the copy cannot be trusted.
+                    if _reason in (
+                            "claimed_probability_identity_mismatch",
+                            "claimed_probability_engine_mismatch",
+                            "claimed_probability_hash_mismatch",
+                            "claimed_probability_hash_uncomputable",
+                            "claimed_probability_unknown_field",
+                            "claimed_probability_missing_field",
+                            "claimed_probability_schema_invalid",
+                            "claimed_probability_fraction_invalid",
+                            "claimed_probability_percent_mismatch",
+                            "claimed_probability_scale_invalid",
+                            "claimed_probability_not_a_record"):
+                        _malformed = (
+                            "the Arbiter final claimed probability "
+                            "is invalid: " + str(_reason))
             if _malformed:
                 # Fail closed by name. The board row stands
                 # as written, no final is applied, no cover
@@ -2732,6 +2767,12 @@ def apply_to_verdicts(result, rows, now=None):
                 "odds_snapshot_id": final.get("odds_snapshot_id"),
                 "odds_source": final.get("odds_source"),
                 "final_pick": final,
+                "claimed_probability": copy.deepcopy(
+                    final.get("claimed_probability")),
+                "claimed_probability_status": final.get(
+                    "claimed_probability_status"),
+                "claimed_probability_reason": final.get(
+                    "claimed_probability_reason"),
             }
             for _attempt_field in (
                     "judge_latency_ms", "judge_attempts",
