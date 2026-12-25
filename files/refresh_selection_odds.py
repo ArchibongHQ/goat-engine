@@ -116,8 +116,18 @@ _GONE_NULL_FIELDS = (
 
 
 SNAPSHOT_WINDOW_SECONDS = 3600.0
-PRICED_ARTEFACTS = ("slips.json", "early_slips.json",
-                    "checklist.json", "report.html")
+# Main priced artefacts are renamed aside on invalidation and
+# rebuilt by regeneration after the refresh. Early pass
+# artefacts are never in this set: the early board is already
+# booked, nothing in main regeneration rebuilds it, and the
+# report carries its standing row and code from these files.
+# Renaming early_slips.json aside made the booked early row
+# vanish from the delivered board face (lane 186 finding 2).
+PRICED_ARTEFACTS = ("slips.json", "checklist.json",
+                    "report.html")
+EARLY_BOOKED_ARTEFACTS = ("early_slips.json",
+                          "early_codes.json",
+                          "early_booking.json")
 
 
 def _new_snapshot_id(now_fn=None):
@@ -662,13 +672,33 @@ def _stamp_arbiter_refresh(verdict, built_odds, source):
             verdict.get("odds_retrieved_at"))
         cover["snapshot_id"] = verdict.get("odds_snapshot_id")
         cover["source"] = source
-    rationale = verdict.get("rationale")
-    if isinstance(rationale, str) and refreshed is not None:
-        verdict["rationale"] = re.sub(
-            r"^(Arbiter final: .*? at odds )"
-            r"\d+(?:\.\d+)?(\.)",
-            r"\g<1>%.2f\g<2>" % refreshed,
-            rationale, count=1, flags=re.S)
+    if refreshed is not None:
+        # Every Arbiter final odds claim moves to the refreshed
+        # price: the opening sentence, the headline divergence
+        # sentence repeated later in the rationale, and the
+        # separate headline divergence field. The written
+        # headline odds are a different claim and stay as
+        # written, because the pattern anchors on the Arbiter
+        # final label (lane 186 finding 5).
+        for field in ("rationale", "headline_divergence"):
+            text = verdict.get(field)
+            if isinstance(text, str):
+                verdict[field] = re.sub(
+                    r"(Arbiter final: (?:[^.]|\.(?=\d))*? at odds )"
+                    r"\d+(?:\.\d+)?",
+                    r"\g<1>%.2f" % refreshed, text)
+    cover = verdict.get("double_chance_cover")
+    if isinstance(cover, dict):
+        note = cover.get("missing_split_note")
+        rationale = verdict.get("rationale")
+        if isinstance(note, str) and note \
+                and isinstance(rationale, str) \
+                and note not in rationale:
+            # The missing win and draw split stays printed in
+            # full words beside the refreshed cover stamp. No
+            # split is invented here.
+            verdict["rationale"] = (rationale.rstrip()
+                                    + " " + note).strip()
     return record
 
 
@@ -892,18 +922,102 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
     return "ok"
 
 
+_DC_OUTCOME_KEYS = {
+    "home or draw": "1X", "1x": "1X", "1 or x": "1X",
+    "home or away": "12", "12": "12", "1 or 2": "12",
+    "draw or away": "X2", "x2": "X2", "x or 2": "X2"}
+
+
+def _is_double_chance(verdict):
+    fam = str(verdict.get("market_family") or "").strip().lower()
+    return fam == "double_chance" or (
+        not fam and "double chance"
+        in str(verdict.get("market") or "").lower())
+
+
+def _dc_pending_reason(verdict, payload):
+    """Named pending reason for a signed Double Chance final.
+
+    A complete actual triple prices the final coherently. An
+    exact outcome offered without the other two outcomes is
+    uncertainty pending the per-event exact read, exactly as
+    a listing absence is: the validator only accepts a Double
+    Chance edge claim priced from the actual triple margin
+    removed, or a suppressed claim on an ineligible pick, and
+    drift alone must never make a signed final ineligible
+    while its exact market stands offered. Invalid exact
+    odds, a partial win and draw split, a cover claim that
+    contradicts the claimed chance, and a contradictory
+    triple all fail closed under their own names. Nothing is
+    applied, swapped or erased on any of these paths, and no
+    split is invented. Returns None when the payload prices
+    the final, or when the exact market is absent and the
+    gone path owns the decision.
+    """
+    if not _is_double_chance(verdict):
+        return None
+    split = [verdict.get("p_win"), verdict.get("p_draw")]
+    numeric_split = [
+        isinstance(value, (int, float))
+        and not isinstance(value, bool) for value in split]
+    if any(numeric_split) and not all(numeric_split):
+        return "dc_partial_split_contradiction"
+    cover = verdict.get("double_chance_cover")
+    if isinstance(cover, dict):
+        cover_pct = cover.get("cover_pct")
+        if isinstance(cover_pct, (int, float)) \
+                and not isinstance(cover_pct, bool):
+            for claim in ("c_hat", "confidence"):
+                claimed = verdict.get(claim)
+                if isinstance(claimed, (int, float)) \
+                        and not isinstance(claimed, bool) \
+                        and abs(float(claimed)
+                                - float(cover_pct)) > 0.6:
+                    return "dc_cover_claim_contradiction"
+    book_as = _book_as(verdict)
+    market = _find_market(payload, book_as)
+    if market is None:
+        return None
+    triple = {}
+    for outcome in market.get("outcomes") or []:
+        if not isinstance(outcome, dict):
+            continue
+        key = _DC_OUTCOME_KEYS.get(
+            str(outcome.get("desc") or "").strip().lower())
+        if not key:
+            continue
+        odds = _numeric_odds(outcome.get("odds"))
+        if outcome.get("desc") == book_as.get("selection_desc") \
+                and odds is None:
+            return "dc_exact_outcome_invalid_odds"
+        if odds is None:
+            continue
+        if key in triple and abs(triple[key] - odds) > 1e-9:
+            return "dc_triple_contradiction"
+        triple[key] = odds
+    selected = _DC_OUTCOME_KEYS.get(
+        str(verdict.get("outcome") or "").strip().lower())
+    if selected is None or selected not in triple:
+        return "dc_exact_outcome_invalid_odds"
+    if len(triple) != 3:
+        return "dc_triple_incomplete_pending_exact_read"
+    return None
+
+
 def _apply_payload_mode(verdict, payload, retrieved_at, source,
                         now_fn, snapshot_id=None,
                         arbiter_final=False):
     """Apply a payload, preserving a signed final exactly.
 
     Ordinary refresh keeps its existing behaviour. Arbiter final
-    mode restores the signed identity and eligibility after the
-    exact price update, then stamps built odds, refreshed odds,
-    drift, retrieved time and snapshot. Odds drift alone never
-    drops or fences the final while the exact market is offered.
-    A separate edge suppression from an unpriceable Double
-    Chance triple stays named and is not hidden by this restore.
+    mode restores the signed identity after the exact price
+    update, recomputes eligibility from the refreshed pricing
+    state, then stamps built odds, refreshed odds, drift,
+    retrieved time and snapshot. Odds drift alone never drops
+    or fences the final while the exact market is offered. A
+    Double Chance final whose payload cannot price it from a
+    complete actual triple stays pending under a named reason
+    with identity, built odds and eligibility untouched.
     """
     if not arbiter_final or not _is_arbiter_final(verdict):
         return _apply_payload(
@@ -917,22 +1031,54 @@ def _apply_payload_mode(verdict, payload, retrieved_at, source,
         and _numeric_odds(prior_record.get("built_odds"))
         is not None else verdict.get("odds"))
     prior_eligible = verdict.get("slip_eligible")
+    prior_suppressed = bool(verdict.get("edge_suppressed"))
+    prior_ineligible_reason = str(
+        verdict.get("slip_ineligible_reason") or "")
     arbiter = verdict.get("arbiter")
     prior_arbiter_eligible = (
         arbiter.get("slip_eligible")
         if isinstance(arbiter, dict) else None)
+    pending_reason = _dc_pending_reason(verdict, payload)
+    if pending_reason:
+        verdict["needs_odds_refresh"] = True
+        verdict["arbiter_refresh_pending_reason"] = pending_reason
+        verdict.pop("odds_snapshot_id", None)
+        verdict.pop("odds_snapshot_carried", None)
+        return "pending"
     outcome = _apply_payload(
         verdict, payload, retrieved_at, source, now_fn,
         snapshot_id=snapshot_id)
     if outcome != "ok":
         return outcome
+    # Pricing repair replaces nested records with its own
+    # copy, so the Arbiter record is read again from the
+    # verdict before eligibility is stamped on it.
+    arbiter = verdict.get("arbiter")
+    verdict.pop("arbiter_refresh_pending_reason", None)
     verdict["verdict"] = "SELECTION"
     verdict["market"] = identity["market"]
     verdict["specifier"] = identity["specifier"]
     verdict["outcome"] = identity["outcome"]
     if identity["bookAs"]:
         verdict["bookAs"] = identity["bookAs"]
-    if not verdict.get("edge_suppressed"):
+    if verdict.get("edge_suppressed"):
+        # A named suppression that still stands after exact
+        # repricing keeps the pick out of slips honestly. The
+        # reason is on the record, never drift alone.
+        verdict["slip_eligible"] = False
+        if isinstance(arbiter, dict):
+            arbiter["slip_eligible"] = False
+    elif prior_suppressed or prior_ineligible_reason.startswith(
+            "edge suppressed"):
+        # The refreshed state prices cleanly, so the prior
+        # suppression stamp must not keep the final out of
+        # slips. Eligibility is recomputed from the priced
+        # state in both directions (lane 186 finding 3).
+        verdict["slip_eligible"] = True
+        verdict["slip_ineligible_reason"] = None
+        if isinstance(arbiter, dict):
+            arbiter["slip_eligible"] = True
+    else:
         if prior_eligible is not None:
             verdict["slip_eligible"] = prior_eligible
         if isinstance(arbiter, dict) \
@@ -1114,6 +1260,7 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
              "candidates": len(candidates), "ok": 0, "gone": 0,
              "candidate_gone": 0, "rescued": 0, "failed": 0,
              "rate_limited": 0, "http_429": 0, "stopped_429": False,
+             "dc_pending": 0,
              "pending_needs": 0, "order": [],
              "snapshot_id": snapshot_id}
     if pending_only:
@@ -1218,7 +1365,17 @@ def refresh(verdicts, fetch_fn, *, date=None, pace=0.0,
                 verdict, payload, retrieved_at, source, now_fn,
                 snapshot_id=snapshot_id,
                 arbiter_final=arbiter_final)
-            if outcome == "gone":
+            if outcome == "pending":
+                # Named uncertainty, not a gone market and not
+                # an ineligible final. The leg stays pending,
+                # the snapshot entry is withdrawn so no
+                # comparator claims this payload priced it, and
+                # pending_needs stops regeneration fail-closed.
+                stats["failed"] += 1
+                stats["dc_pending"] += 1
+                if snapshot is not None:
+                    snapshot.pop(verdict.get("eventId"), None)
+            elif outcome == "gone":
                 if verdict.get("verdict") == "SELECTION":
                     stats["gone"] += 1
                     if arbiter_final \
@@ -1574,7 +1731,12 @@ def batch_refresh(verdicts, *, date=None, include_candidates=False,
             # signed market is gone. Leave the final pending for
             # the per-event exact read in refresh. No rescue and
             # no mark-gone decision is taken from the listing.
+            # A Double Chance listing without the complete
+            # triple is the same uncertainty under its named
+            # pending reason.
             verdict["needs_odds_refresh"] = True
+            if outcome == "pending" and snapshot is not None:
+                snapshot.pop(verdict.get("eventId"), None)
             stats["batch_unresolved"] += 1
         elif verdict.get("verdict") == "SELECTION":
             stats["batch_gone"] += 1
@@ -1827,6 +1989,18 @@ def main(argv=None, fetch_fn=None):
         booked = [n for n in os.listdir(run_dir)
                   if n == "codes.json"
                   or (n.startswith("booking_") and n.endswith(".json"))]
+        # Early booked artefacts are protected in the booked
+        # refusal outside Arbiter final mode, where no
+        # standing-row contract preserves them. Arbiter final
+        # refresh reprices main finals only and leaves every
+        # early artefact byte-identical, so their presence is
+        # the normal morning state there, never a refusal and
+        # never an invalidation target.
+        early_booked = [n for n in EARLY_BOOKED_ARTEFACTS
+                        if os.path.exists(
+                            os.path.join(run_dir, n))]
+        if early_booked and not args.arbiter_final:
+            booked = booked + early_booked
         priced = [n for n in PRICED_ARTEFACTS
                   if os.path.exists(os.path.join(run_dir, n))]
         if booked:
@@ -1956,9 +2130,10 @@ def main(argv=None, fetch_fn=None):
                 1 for v in _finals if v.get("edge_suppressed"))
             _dc_priced = len(_finals) - _dc_suppressed
             print("arbiter final pricing: priced=%d "
-                  "edge_suppressed=%d; no rescue, no regate, "
-                  "no second sweep"
-                  % (_dc_priced, _dc_suppressed), flush=True)
+                  "edge_suppressed=%d dc_pending=%d; no rescue, "
+                  "no regate, no second sweep"
+                  % (_dc_priced, _dc_suppressed,
+                     stats.get("dc_pending", 0)), flush=True)
         else:
             _dc_priced, _dc_suppressed = \
                 _repair_dc_selections(verdicts)

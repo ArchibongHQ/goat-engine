@@ -348,6 +348,7 @@ class RefreshTest(unittest.TestCase):
                                  "failed": 1,
                                  "rate_limited": 0, "http_429": 0,
                                  "stopped_429": False,
+                                 "dc_pending": 0,
                                  "pending_needs": 1,
                                  "order": ["sr:match:1", "sr:match:2",
                                            "sr:match:3"]})
@@ -678,6 +679,287 @@ class ArbiterFinalRefreshTest(_TmpDir):
         with open(os.path.join(self.dir, "verdicts.json")) as fh:
             verdict = json.load(fh)["verdicts"][0]
         self.assertEqual(verdict["odds"], 1.80)
+
+    def test_main_preserves_early_booked_artefacts_byte_identical(self):
+        # Lane 187, lane 186 finding 2: the early pass board is
+        # already booked and nothing in regeneration rebuilds
+        # it, so Arbiter final refresh must leave every early
+        # artefact byte-identical while main priced artefacts
+        # are renamed aside for rebuild.
+        verdict = _arbiter_selection()
+        self.write_json("verdicts.json", {
+            "arbiter_promoted": True, "verdicts": [verdict]})
+        self.write_json("events.json", {"events": [{
+            "eventId": verdict["eventId"], "home": "Home",
+            "away": "Away", "odds": {"markets": []}}]})
+        for name in ("slips.json", "checklist.json",
+                     "report.html"):
+            self.write(name, "stale priced artefact")
+        early = {
+            "early_slips.json": '{"slips": [{"category": '
+                                '"nonsenior", "legs": [1]}]}\n',
+            "early_codes.json": '{"nonsenior": "EARLY1"}\n',
+            "early_booking.json": '{"booked": ["nonsenior"]}\n',
+        }
+        for name, text in early.items():
+            self.write(name, text)
+        code = refresh_mod.main(
+            ["--run-dir", self.dir, "--date", "2026-12-25",
+             "--pace", "0", "--arbiter-final",
+             "--invalidate-priced-board",
+             "--buffer-minutes", "30",
+             "--now", "2026-12-25T10:15:00Z"],
+            fetch_fn=lambda eid: (
+                _payload(price=2.10), "2026-12-25T10:15:00Z"))
+        self.assertEqual(code, 0)
+        for name, text in early.items():
+            with open(os.path.join(self.dir, name),
+                      encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), text, name)
+            self.assertFalse(any(
+                item.startswith(name + ".pre-refresh-")
+                for item in os.listdir(self.dir)), name)
+        self.assertNotIn("early_slips.json",
+                         refresh_mod.PRICED_ARTEFACTS)
+
+    def test_ordinary_refresh_refuses_early_booked_codes(self):
+        # Outside Arbiter final mode there is no standing-row
+        # contract, so early booked codes protect the folder
+        # exactly as main booked codes do.
+        self.write_json("verdicts.json",
+                        {"verdicts": [_selection()]})
+        self.write("early_codes.json", '{"nonsenior": "E1"}\n')
+        code = refresh_mod.main(
+            ["--run-dir", self.dir, "--date", "2026-12-25",
+             "--pace", "0", "--no-regate",
+             "--invalidate-priced-board"],
+            fetch_fn=lambda eid: _payload(price=2.10))
+        self.assertEqual(code, 4)
+        with open(os.path.join(self.dir, "verdicts.json")) as fh:
+            self.assertEqual(
+                json.load(fh)["verdicts"][0]["odds"], 1.80)
+        with open(os.path.join(self.dir, "early_codes.json")) as fh:
+            self.assertEqual(fh.read(), '{"nonsenior": "E1"}\n')
+
+    def test_divergence_sentence_and_field_refresh_odds(self):
+        # Lane 187, lane 186 finding 5: every Arbiter final
+        # odds claim moves to the refreshed price, while the
+        # written headline odds stay as written.
+        verdict = _arbiter_selection()
+        divergence = (
+            "Written analysis headline differed from the "
+            "Arbiter final. Written headline: Over/Under "
+            "Over 2.5 at odds 1.95. Arbiter final: Over/Under "
+            "(total=1.5) Over 1.5 at odds 1.80. The Arbiter "
+            "final is the headline.")
+        verdict["rationale"] += " " + divergence
+        verdict["headline_divergence"] = divergence
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: _payload(price=2.40),
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 1)
+        self.assertEqual(
+            verdict["rationale"].count("at odds 2.40"), 2)
+        self.assertNotIn("Over 1.5 at odds 1.80",
+                         verdict["rationale"])
+        self.assertIn("Over 2.5 at odds 1.95",
+                      verdict["rationale"])
+        self.assertIn("Over 1.5 at odds 2.40",
+                      verdict["headline_divergence"])
+        self.assertNotIn("at odds 1.80",
+                         verdict["headline_divergence"])
+
+    def _dc_selection(self, suppressed=False):
+        note = ("The win and draw split is missing for this "
+                "Double Chance selection. Only the combined "
+                "cover chance is recorded, and the producer "
+                "repair to record the split is queued.")
+        divergence = (
+            "Written analysis headline differed from the "
+            "Arbiter final. Written headline: Over/Under "
+            "Over 2.5 at odds 1.95. Arbiter final: Double "
+            "Chance Home or Draw at odds 1.30. The Arbiter "
+            "final is the headline.")
+        verdict = {
+            "eventId": "sr:match:77", "verdict": "SELECTION",
+            "market": "Double Chance", "outcome": "Home or Draw",
+            "specifier": "", "odds": 1.30,
+            "market_id": "10", "market_family": "double_chance",
+            "confidence": 72.0, "c_hat": 72.0,
+            "raw_prob": 72.0, "implied_prob": 68.0,
+            "p_win_pct": 72.0, "p_push_pct": 0.0,
+            "p_lose_pct": 28.0, "ev_value": -6.4,
+            "ev_printed_pts": -6.4, "raw_edge": 4.0,
+            "value_edge": 4.0, "edge_live_pts": 4.0,
+            "claimed_raw_edge_pts": 4.0,
+            "edge_suppressed": False,
+            "edge_suppressed_reason": None,
+            "slip_eligible": True, "slip_ineligible_reason": None,
+            "arbiter_final": True,
+            "odds_snapshot_id": "snap-old",
+            "odds_retrieved_at": "2026-12-24T21:04:19Z",
+            "rationale": "Arbiter final: Double Chance "
+                         "Home or Draw at odds 1.30. "
+                         + divergence + " " + note,
+            "headline_divergence": divergence,
+            "bookAs": {"market_id": 10, "specifier": "",
+                       "selection_desc": "Home or Draw",
+                       "market_name": "Double Chance"},
+            "odds_check": {"story_odds": 1.30},
+            "double_chance_cover": {
+                "event_id": "sr:match:77",
+                "market": "Double Chance", "specifier": "",
+                "outcome": "Home or Draw",
+                "chosen_engine": "oracle",
+                "source": "book_old",
+                "snapshot_id": "snap-old",
+                "binding": "snapshot_interim_no_generation_identity",
+                "cover_pct": 72.0, "odds": 1.30,
+                "split_status": "missing",
+                "lone_split_field_cleared": None,
+                "missing_split_note": note,
+                "producer_split_repair": "queued"},
+            "arbiter": {
+                "mode": "live", "chosen_engine": "oracle",
+                "slip_eligible": True,
+                "odds_snapshot_id": "snap-old",
+                "odds_source": "book_old",
+                "final_pick": {
+                    "event_id": "sr:match:77",
+                    "market": "Double Chance", "specifier": "",
+                    "outcome": "Home or Draw", "odds": 1.30,
+                    "probability": 0.72,
+                    "chosen_engine": "oracle",
+                    "odds_snapshot_id": "snap-old",
+                    "odds_source": "book_old"}},
+        }
+        if suppressed:
+            verdict.update({
+                "edge_suppressed": True,
+                "edge_suppressed_reason": "dc_no_actual_triple",
+                "ev_value": None, "ev_printed_pts": None,
+                "raw_edge": None, "value_edge": None,
+                "edge_live_pts": None,
+                "claimed_raw_edge_pts": None,
+                "slip_eligible": False,
+                "slip_ineligible_reason":
+                    "edge suppressed: dc_no_actual_triple"})
+            verdict["arbiter"]["slip_eligible"] = False
+        return verdict
+
+    def _dc_payload(self, outcomes):
+        return {"bizCode": 10000, "data": {"markets": [{
+            "id": "10", "name": "Double Chance",
+            "specifier": "",
+            "outcomes": [{"desc": desc, "odds": str(odds)}
+                         for desc, odds in outcomes]}]}}
+
+    def test_dc_complete_triple_restores_suppressed_final(self):
+        # Lane 187, lane 186 finding 3, mirror direction: a
+        # final suppressed for want of a triple prices from
+        # the complete refreshed triple and eligibility is
+        # recomputed from that priced state.
+        verdict = self._dc_selection(suppressed=True)
+        payload = self._dc_payload([
+            ("Home or Draw", 1.35), ("Home or Away", 1.20),
+            ("Draw or Away", 2.60)])
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: payload,
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 1)
+        self.assertEqual(verdict["odds"], 1.35)
+        self.assertFalse(verdict["edge_suppressed"])
+        self.assertTrue(verdict["slip_eligible"])
+        self.assertTrue(verdict["arbiter"]["slip_eligible"])
+        self.assertIsNone(verdict["slip_ineligible_reason"])
+        self.assertAlmostEqual(verdict["ev_value"], -2.8)
+        self.assertEqual(verdict["devig_method_live"],
+                         "dc_margin_removed")
+        self.assertEqual(verdict["dc_odds"],
+                         {"1X": 1.35, "12": 1.20, "X2": 2.60})
+        cover = verdict["double_chance_cover"]
+        self.assertEqual(cover["odds"], 1.35)
+        self.assertEqual(cover["cover_pct"], 72.0)
+        self.assertEqual(cover["split_status"], "missing")
+        self.assertEqual(cover["snapshot_id"],
+                         verdict["odds_snapshot_id"])
+        self.assertIn(cover["missing_split_note"],
+                      verdict["rationale"])
+        self.assertNotIn("p_win", verdict)
+        self.assertNotIn("p_draw", verdict)
+        self.assertEqual(
+            (verdict["market"], verdict["outcome"],
+             verdict["specifier"]),
+            ("Double Chance", "Home or Draw", ""))
+        self.assertIn("at odds 1.35",
+                      verdict["headline_divergence"])
+        self.assertNotIn("at odds 1.30",
+                         verdict["headline_divergence"])
+
+    def test_dc_incomplete_triple_pending_never_ineligible(self):
+        # Exact outcome offered at 1.35 with no complete
+        # triple: uncertainty pending the exact read, named,
+        # never edge suppression or slip ineligibility for
+        # drift while the market stands offered.
+        verdict = self._dc_selection()
+        payload = self._dc_payload([("Home or Draw", 1.35)])
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: payload,
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 0)
+        self.assertEqual(stats["failed"], 1)
+        self.assertEqual(stats["pending_needs"], 1)
+        self.assertEqual(stats["dc_pending"], 1)
+        self.assertEqual(verdict["verdict"], "SELECTION")
+        self.assertEqual(verdict["odds"], 1.30)
+        self.assertTrue(verdict["slip_eligible"])
+        self.assertFalse(verdict["edge_suppressed"])
+        self.assertTrue(verdict["needs_odds_refresh"])
+        self.assertEqual(
+            verdict["arbiter_refresh_pending_reason"],
+            "dc_triple_incomplete_pending_exact_read")
+        self.assertEqual(
+            verdict["double_chance_cover"]["odds"], 1.30)
+        self.assertNotIn("odds_snapshot_id", verdict)
+
+    def test_dc_invalid_exact_odds_fail_closed_named(self):
+        for bad in ("1.00", "x"):
+            verdict = self._dc_selection()
+            payload = self._dc_payload([
+                ("Home or Draw", bad), ("Home or Away", 1.20),
+                ("Draw or Away", 2.60)])
+            stats = refresh_mod.refresh(
+                [verdict], lambda eid: payload,
+                date="2026-12-25", arbiter_final=True,
+                now_fn=lambda: "2026-12-25T10:15:00Z")
+            self.assertEqual(stats["ok"], 0, bad)
+            self.assertEqual(stats["pending_needs"], 1, bad)
+            self.assertEqual(verdict["odds"], 1.30, bad)
+            self.assertTrue(verdict["slip_eligible"], bad)
+            self.assertEqual(
+                verdict["arbiter_refresh_pending_reason"],
+                "dc_exact_outcome_invalid_odds", bad)
+
+    def test_dc_partial_split_contradiction_fails_closed(self):
+        verdict = self._dc_selection()
+        verdict["p_win"] = 0.55
+        payload = self._dc_payload([
+            ("Home or Draw", 1.35), ("Home or Away", 1.20),
+            ("Draw or Away", 2.60)])
+        stats = refresh_mod.refresh(
+            [verdict], lambda eid: payload,
+            date="2026-12-25", arbiter_final=True,
+            now_fn=lambda: "2026-12-25T10:15:00Z")
+        self.assertEqual(stats["ok"], 0)
+        self.assertEqual(stats["pending_needs"], 1)
+        self.assertEqual(verdict["odds"], 1.30)
+        self.assertNotIn("p_draw", verdict)
+        self.assertEqual(
+            verdict["arbiter_refresh_pending_reason"],
+            "dc_partial_split_contradiction")
 
 
 if __name__ == "__main__":
