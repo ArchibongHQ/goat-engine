@@ -5,7 +5,8 @@ independent review, in lane 283 after the lane 272 re-review, in
 lane 304 after the lane 299 re-review, in lane 328 after the
 lane 321 re-review, in lane 372 after the lane 346 re-review, in
 lane 390 after the lane 382 re-review, in lane 405 after the
-lane 399 re-review and in lane 416 after the lane 413 re-review. A
+lane 399 re-review, in lane 416 after the lane 413 re-review and
+in lane 426 after the lane 424 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -32,11 +33,12 @@ from the integrated tree, never force the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
-After the central shapes added through lane 416, remaining synonyms
-are a named shape limit in this code and in the merge record: the
-list does not chase synonyms forever, the coordinator still verifies
-the draft against artefacts, and a pass is never proof the report is
-true. Evidence shape is checked, evidence relevance and truth are
+After the central shapes added through lane 426, remaining synonyms
+and wider rewordings, such as tests all came back green or all of
+the tests came back green, are a named shape limit in this code and
+in the merge record: the list does not chase synonyms forever, the
+coordinator still verifies the draft against artefacts, and a pass
+is never proof the report is true. Evidence shape is checked, evidence relevance and truth are
 not: a path to an unrelated file passes shape, so verified facts
 supplied by the caller carry the truth load through contradiction
 checks. Shorthand coverage is a named token list.
@@ -112,7 +114,11 @@ CLAIM_WORDS = (
 # Lane 416 added the last central shapes lane 413 named: tests
 # came back green beside checks, and main already has, includes
 # or carries beside main now. The fix is on main already matched
-# the is on main arm and is proved in lane 416 tests.
+# the is on main arm and is proved in lane 416 tests. Lane 426
+# added the ordinary grammar lane 424 named on those same shapes:
+# optional the in all the tests or checks came back green, and
+# optional branch in main branch has, includes, carries or
+# contains the fix.
 # After these central shapes, remaining synonyms are the named
 # shape limit in the module docstring, never chased forever. One list
 # feeds the standalone claim check, the stage clause check and the
@@ -170,9 +176,8 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\b(?:all|every)\s+checks?\s+(?:(?:are|is)\s+)?green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
-     r"|\b(?:all|every)\s+checks?\s+came\s+back\s+green\b"
-     r"(?!\s+on\s+(?:the\s+)?branch\b)"
-     r"|\b(?:all|every)\s+tests?\s+came\s+back\s+green\b"
+     r"|\b(?:all|every)\s+(?:the\s+)?(?:checks?|tests?)\s+"
+     r"came\s+back\s+green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\bchecks?\s+(?:are|is)\s+all\s+green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
@@ -196,7 +201,7 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"
      r"|\b(?:landed|sits|is|are|was|were|now)\s+on\s+(?:the\s+)?main"
      r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"
-     r"|\bmain\s+(?:(?:now|already)\s+)?"
+     r"|\bmain\s+(?:branch\s+)?(?:(?:now|already)\s+)?"
      r"(?:contains|has|includes|carries)\s+"
      r"(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\b"
      r"|\b(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\s+"
