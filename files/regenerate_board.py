@@ -466,8 +466,10 @@ def merge_missing_story_verdicts(run_dir):
             # without changing the pick: the story selection
             # dictionary is preserved whole beside it.
             if addition.get("selection") is not None:
+                # The story validator reads the selection
+                # dictionary on story rows, so it stays whole;
+                # a copy is named beside it for board readers.
                 addition["story_selection"] = addition["selection"]
-                addition["selection"] = None
             addition.setdefault(
                 "verdict",
                 "NO_BET" if addition.get("no_bet") else "SELECTION")
