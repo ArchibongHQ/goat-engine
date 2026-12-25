@@ -989,6 +989,74 @@ class RestoreDownload(unittest.TestCase):
             self.assertEqual((td / "out" / "inner.txt").read_bytes(),
                              b"hello restore\n")
 
+    def _synthetic_archive(self, encryption=None):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            data = b"hello restore\n"
+            info = tarfile.TarInfo("inner.txt"); info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        blob = buf.getvalue()
+        half = len(blob) // 2
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob[:half],
+                  "goat-backup/runs/x.tar.xz.part001": blob[half:]}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        if encryption is not None:
+            entry["encryption"] = encryption
+        return chunks, entry
+
+    def _run_restore(self, td, chunks, entry, served=None):
+        served = served or chunks
+        def fake_download(key, token, dest):
+            Path(dest).write_bytes(served[key])
+        with mock.patch.object(r2, "manifest",
+                               return_value={entry["key"]: entry}), \
+                mock.patch.object(r2, "list_r2", return_value=[
+                    {"key": p["key"], "size": p["size"], "etag": "e"}
+                    for p in entry["parts"]]), \
+                mock.patch.object(r2, "mint",
+                                  return_value={k: "t" for k in chunks}), \
+                mock.patch.object(r2, "download_part", fake_download), \
+                mock.patch.object(r2, "LOG", td / "log"):
+            return r2.restore_download(entry["key"], td / "out")
+
+    def test_tampered_part_refused_and_nothing_extracted(self):
+        chunks, entry = self._synthetic_archive()
+        served = dict(chunks)
+        bad = bytearray(served["goat-backup/runs/x.tar.xz.part001"])
+        bad[0] ^= 0xFF
+        served["goat-backup/runs/x.tar.xz.part001"] = bytes(bad)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry, served=served)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out" / "inner.txt").exists())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
+            self.assertIn("sha256 mismatch",
+                          (td / "log").read_text())
+
+    def test_unencrypted_archive_restore_warns_as_limit(self):
+        chunks, entry = self._synthetic_archive()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            log_text = (td / "log").read_text()
+            self.assertIn("unencrypted", log_text)
+            self.assertIn("warning", log_text)
+        enc = {"algorithm": "aes-256-gcm",
+               "key_source": "secure-vault", "key_id": "k1"}
+        chunks, entry = self._synthetic_archive(encryption=enc)
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("unencrypted", (td / "log").read_text())
+
     def test_worker_source_has_authed_download_route(self):
         src = (Path(FILES) / "backup_worker.js").read_text()
         self.assertIn('req.method === "GET"', src)
