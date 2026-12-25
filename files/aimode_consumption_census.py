@@ -31,13 +31,17 @@ booleans or counts. The google_ai_mode.json summary shape from the
 acquisition lane is also read, so the report, checklist and
 release gate can build the same census from the run folder.
 """
+import datetime
 import html
+import math
 import json
 import re
 
 __all__ = [
     "build_aimode_consumption_census",
+    "evaluate_aimode_entry_breach",
     "format_aimode_consumption_census",
+    "format_aimode_entry_breach_block",
     "render_aimode_consumption_html",
     "render_provenance_appendix_html",
 ]
@@ -152,6 +156,8 @@ def _count(value):
     if value is False or value is None:
         return 0
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return 0
         return max(0, int(value))
     if isinstance(value, (list, tuple, set, dict)):
         return len(value)
@@ -172,6 +178,7 @@ def _field_name(raw):
     name = str(raw or "").strip().lower().replace("-", "_")
     name = name.replace(" ", "_")
     aliases = {
+        "xg": "expected_goals",
         "aimode_xg": "expected_goals",
         "aimode_xg_teams": "expected_goals",
         "xg_teams": "expected_goals",
@@ -223,6 +230,454 @@ def _unit_id(record, field):
         if record.get(key):
             return str(record[key])
     return None
+
+
+_BREACH_DISPOSITION = "entry_breach_no_credit"
+_BREACH_CREDIT_KEYS = (
+    "parsed", "accepted", "joined_bucket", "joined", "consumed",
+    "reader_consumed", "consumed_verdict", "consumed_arbiter",
+    "affected_selection", "affected_selections", "lawful_requery",
+    "requery_credit", "exact_unavailable",
+    "exact_unavailable_count", "explicit_unavailable",
+    "explicit_unavailable_count", "unavailable",
+    "unavailable_count",
+)
+
+
+def _is_breach_record(record):
+    marker = record.get("entry_breach")
+    marker_true = marker is True or (
+        isinstance(marker, str)
+        and marker.strip().casefold() in ("true", "yes", "1"))
+    disposition = re.sub(
+        r"[\s-]+", "_",
+        str(record.get("disposition") or "").strip().casefold())
+    return bool(marker_true or disposition == _BREACH_DISPOSITION)
+
+
+def _canonical_identifier(value):
+    return re.sub(r"\s+", "_", str(value).strip()).casefold()
+
+
+def _breach_identifier(record):
+    field = _field_name(record.get("field") or record.get("name"))
+    event_id = _event_id(record)
+    unit = _unit_id(record, field)
+    if not event_id or not unit:
+        return None
+    return _canonical_identifier(
+        "%s:%s:%s" % (field, event_id, unit))
+
+
+def _identifier_list(value):
+    if isinstance(value, (list, tuple, set)):
+        return [_canonical_identifier(item) for item in value
+                if isinstance(item, str) and item.strip()]
+    if isinstance(value, str) and value.strip():
+        return [_canonical_identifier(value)]
+    return []
+
+
+def _has_invalid_identifier(value):
+    if isinstance(value, (list, tuple, set)):
+        return any(not isinstance(item, str) or not item.strip()
+                   for item in value)
+    return value is not None and not (
+        isinstance(value, str) and value.strip())
+
+
+def _summary_breach(summary):
+    if not isinstance(summary, dict):
+        return {}
+    merged = {}
+    conflicts = []
+    for container in (summary, summary.get("xg"),
+                      summary.get("google_ai_mode")):
+        if not isinstance(container, dict):
+            continue
+        breach = container.get("entry_breach")
+        if not isinstance(breach, dict):
+            continue
+        for key, value in breach.items():
+            if key in ("identifiers", "cohort_identifiers",
+                       "cohort", "lawful_requeries",
+                       "lawful_requery_identifiers"):
+                existing = merged.get(key)
+                if isinstance(existing, list) and isinstance(
+                        value, list):
+                    merged[key] = existing + value
+                elif key not in merged:
+                    merged[key] = value
+                elif existing != value:
+                    conflicts.append(key)
+            elif key not in merged or merged[key] in (None, {}, []):
+                merged[key] = value
+            elif merged[key] != value:
+                conflicts.append(key)
+    if conflicts:
+        merged["_conflicts"] = sorted(set(conflicts))
+    return merged
+
+
+def _parse_breach_time(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.datetime.fromisoformat(
+            value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def evaluate_aimode_entry_breach(
+        breach_records=None, summary=None, duplicate_records=None,
+        structured_beside_breach=0, consumed_count=0,
+        aggregate_claims=None, lawful_counts=None):
+    """Judge entry breach accounting without granting credit.
+
+    Checks BE1 to BE8 cover evidence, seal timeline, cohort,
+    denial, partition, structured rows beside breach, headline
+    counts, and resume. A passing verdict means the accounting
+    is coherent. It never closes Issue 5 and never grants ship
+    permission.
+    """
+    breach_records = [r for r in (breach_records or [])
+                      if isinstance(r, dict)]
+    duplicate_records = [r for r in (duplicate_records or [])
+                         if isinstance(r, dict)]
+    breach_summary = _summary_breach(summary)
+    findings = []
+
+    def fail(code, message):
+        findings.append({"code": code, "message": message})
+
+    if breach_summary.get("_conflicts"):
+        fail("BE1_conflicting_summary_breach",
+             "Breach summary evidence conflicts on: %s."
+             % ", ".join(breach_summary["_conflicts"]))
+
+    record_ids = []
+    for record in breach_records:
+        identifier = _breach_identifier(record)
+        if identifier is None:
+            fail("BE1_missing_identifier",
+                 "A breach record has no field, event and unit "
+                 "identifier, so its cohort cannot be recomputed.")
+        else:
+            record_ids.append(identifier)
+    summary_ids = _identifier_list(
+        breach_summary.get("identifiers")
+        or breach_summary.get("cohort_identifiers")
+        or breach_summary.get("cohort"))
+    def match_identifier(value, known):
+        if value in known:
+            return value
+        matches = [item for item in known
+                   if item.split(":", 1)[-1] == value]
+        return matches[0] if len(matches) == 1 else value
+
+    summary_ids = [match_identifier(item, set(record_ids))
+                   for item in summary_ids]
+    identifier_sources = [
+        breach_summary.get("identifiers"),
+        breach_summary.get("cohort_identifiers"),
+        breach_summary.get("cohort"),
+        breach_summary.get("lawful_requeries"),
+        breach_summary.get("lawful_requery_identifiers"),
+    ]
+    partition_raw = breach_summary.get("partition")
+    if isinstance(partition_raw, dict):
+        identifier_sources.extend(partition_raw.values())
+    resume_raw = breach_summary.get("resume")
+    if isinstance(resume_raw, dict):
+        identifier_sources.extend(
+            resume_raw.get(key) for key in ("excluded", "carried"))
+    if any(_has_invalid_identifier(value)
+           for value in identifier_sources):
+        fail("BE1_invalid_identifier",
+             "Breach evidence carries a non-string or empty "
+             "identifier, so the cohort cannot be trusted.")
+    for source, identifiers in (("record", record_ids),
+                                ("summary", summary_ids)):
+        duplicates = sorted({
+            item for item in identifiers
+            if identifiers.count(item) > 1})
+        if duplicates:
+            fail("BE1_duplicate_identifier",
+                 "Duplicate breach identifier in %s evidence: %s."
+                 % (source, ", ".join(duplicates)))
+    identifiers = sorted(set(record_ids) | set(summary_ids))
+    claimed_count = breach_summary.get("claimed_count")
+    if claimed_count is None:
+        claimed_count = breach_summary.get("breach_count")
+    if claimed_count is not None and _count(claimed_count) > 0 \
+            and not identifiers:
+        fail("BE1_missing_identifier",
+             "The summary claims breach units but prints no "
+             "identifier for the cohort.")
+
+    seal_at = _parse_breach_time(breach_summary.get("seal_at"))
+    started_at = _parse_breach_time(
+        breach_summary.get("started_at")
+        or breach_summary.get("first_query_at"))
+    if not seal_at or not started_at:
+        for record in breach_records:
+            seal_at = seal_at or _parse_breach_time(
+                record.get("seal_at"))
+            started_at = started_at or _parse_breach_time(
+                record.get("started_at")
+                or record.get("first_query_at"))
+    void_at = _parse_breach_time(
+        breach_summary.get("void_at")
+        or breach_summary.get("expires_at")
+        or breach_summary.get("expiry_at"))
+    timeline_evidenced = bool(seal_at and started_at)
+    if identifiers and not timeline_evidenced:
+        fail("BE2_timeline_missing",
+             "Breach evidence has no parseable seal and start "
+             "time with timezone offsets.")
+    elif timeline_evidenced and started_at > seal_at and not (
+            void_at and started_at >= void_at):
+        fail("BE2_timeline_not_breach",
+             "The start time is after the seal and before any "
+             "proved void or expiry time, so the breach timeline "
+             "does not recompute.")
+
+    for record in breach_records:
+        disposition = re.sub(
+            r"[\s-]+", "_",
+            str(record.get("disposition") or "").strip().casefold())
+        if disposition != _BREACH_DISPOSITION:
+            fail("BE3_wrong_disposition",
+                 "A breach record does not carry disposition "
+                 "entry_breach_no_credit.")
+            break
+    summary_disposition = breach_summary.get("disposition")
+    if summary_disposition is not None and re.sub(
+            r"[\s-]+", "_",
+            str(summary_disposition).strip().casefold()) \
+            != _BREACH_DISPOSITION:
+        fail("BE3_wrong_disposition",
+             "The breach summary disposition is not "
+             "entry_breach_no_credit.")
+
+    for record in breach_records:
+        leaked = [key for key in _BREACH_CREDIT_KEYS
+                  if _count(record.get(key)) > 0]
+        if leaked:
+            fail("BE4_breach_credit",
+                 "Breach identifier %s claims credit through %s. "
+                 "No credit is granted."
+                 % (_breach_identifier(record) or "unidentified",
+                    ", ".join(leaked)))
+    lawful_requeries = {
+        match_identifier(item, set(identifiers))
+        for item in _identifier_list(
+            breach_summary.get("lawful_requeries")
+            or breach_summary.get("lawful_requery_identifiers"))}
+    if lawful_requeries & set(identifiers):
+        fail("BE4_breach_credit",
+             "A breach identifier also appears in the lawful "
+             "requery set.")
+
+    partition = breach_summary.get("partition")
+    if identifiers and not isinstance(partition, dict):
+        fail("BE5_partition_missing",
+             "Breach cohort has no five-state partition, so "
+             "deferred, buffer, dropped, and exact unavailable "
+             "overlap cannot be recomputed.")
+    if isinstance(partition, dict):
+        states = {}
+        for state in ("lawful", "breach", "deferred", "buffer",
+                      "dropped"):
+            states[state] = {
+                match_identifier(item, set(identifiers))
+                for item in _identifier_list(partition.get(state))}
+        exact_unavailable = {
+            match_identifier(item, set(identifiers))
+            for item in _identifier_list(
+                partition.get("exact_unavailable"))}
+        overlaps = []
+        state_names = sorted(states)
+        for index, left in enumerate(state_names):
+            for right in state_names[index + 1:]:
+                overlap = states[left] & states[right]
+                if overlap:
+                    overlaps.extend(sorted(overlap))
+        if overlaps:
+            fail("BE5_partition_overlap",
+                 "Partition states overlap for: %s."
+                 % ", ".join(sorted(set(overlaps))))
+        if states["breach"] != set(identifiers):
+            fail("BE5_partition_breach_mismatch",
+                 "The partition breach set does not equal the "
+                 "recomputed breach cohort.")
+        pack = {
+            match_identifier(item, set(identifiers))
+            for item in _identifier_list(partition.get("pack"))}
+        if pack and set().union(*states.values()) != pack:
+            fail("BE5_partition_pack_mismatch",
+                 "The five partition states do not union to the "
+                 "printed pack set.")
+        if exact_unavailable & set(identifiers):
+            fail("BE5_breach_exact_unavailable",
+                 "A breach identifier also appears as exact "
+                 "unavailable, which breach can never be.")
+
+    for record in duplicate_records:
+        leaked = [key for key in _BREACH_CREDIT_KEYS
+                  if _count(record.get(key)) > 0]
+        if leaked:
+            fail("BE6_unmarked_duplicate_credit",
+                 "An unmarked duplicate row for breach identifier "
+                 "%s claims credit through %s. Only a structured "
+                 "row may sit beside breach, and it earns no "
+                 "acquisition credit."
+                 % (_breach_identifier(record) or "unidentified",
+                    ", ".join(leaked)))
+
+    if claimed_count is not None and (
+            isinstance(claimed_count, bool)
+            or not isinstance(claimed_count, int)
+            or claimed_count < 0):
+        fail("BE7_claimed_count_invalid",
+             "Claimed breach count is not a non-negative integer.")
+    elif claimed_count is not None and claimed_count \
+            != len(identifiers):
+        fail("BE7_claimed_count_mismatch",
+             "Claimed breach count %d does not equal recomputed "
+             "cohort count %d."
+             % (claimed_count, len(identifiers)))
+    lawful_counts = lawful_counts if isinstance(
+        lawful_counts, dict) else {"consumed": consumed_count}
+    for claim in aggregate_claims or []:
+        if not isinstance(claim, dict):
+            fail("BE7_aggregate_claim_unbound",
+                 "Aggregate claim is not a record, so breach "
+                 "credit cannot be excluded.")
+            break
+        unbound = []
+        for stage in ("parsed", "accepted", "joined_bucket",
+                      "consumed"):
+            claimed_stage = claim.get(stage)
+            if claimed_stage is None and stage == "joined_bucket":
+                claimed_stage = claim.get("joined")
+            if identifiers and _count(claimed_stage) > _count(
+                    lawful_counts.get(stage)):
+                unbound.append(stage)
+        if unbound:
+            fail("BE7_aggregate_claim_unbound",
+                 "Aggregate claim exceeds per-unit lawful counts "
+                 "for %s beside a breach cohort, so breach "
+                 "credit cannot be excluded."
+                 % ", ".join(unbound))
+            break
+
+    resume = breach_summary.get("resume")
+    if isinstance(resume, dict):
+        excluded = {
+            match_identifier(item, set(identifiers))
+            for item in _identifier_list(resume.get("excluded"))}
+        carried = {
+            match_identifier(item, set(identifiers))
+            for item in _identifier_list(resume.get("carried"))}
+        if excluded & carried:
+            fail("BE8_resume_overlap",
+                 "Resume excluded and carried sets overlap.")
+        if carried & set(identifiers):
+            fail("BE8_resume_carries_breach",
+                 "Resume carries a breach identifier forward.")
+        if identifiers and not set(identifiers) <= excluded:
+            fail("BE8_resume_does_not_exclude_breach",
+                 "Resume does not exclude every breach identifier.")
+        second = resume.get("second_breach")
+        if second is True or (isinstance(second, str) and second
+                               .strip().casefold()
+                               in ("true", "yes", "1")):
+            fail("BE8_second_breach",
+                 "A second breach closes the board and needs new "
+                 "Peter words naming both breaches.")
+
+    checks = {}
+    for number in range(1, 9):
+        prefix = "BE%d_" % number
+        if any(f["code"].startswith(prefix) for f in findings):
+            checks["BE%d" % number] = "fail"
+        elif number == 2 and identifiers and not timeline_evidenced:
+            checks["BE2"] = "not_evidenced"
+        elif number == 8 and identifiers and not isinstance(
+                breach_summary.get("resume"), dict):
+            checks["BE8"] = "not_evidenced"
+        else:
+            checks["BE%d" % number] = "pass"
+    return {
+        "passed": not findings,
+        "findings": findings,
+        "checks": checks,
+        "breach_count": len(identifiers),
+        "breach_identifiers": identifiers,
+        "consumed_count": _count(consumed_count),
+        "breach_joined": 0,
+        "breach_consumed": 0,
+        "breach_affected": 0,
+        "structured_beside_breach": _count(
+            structured_beside_breach),
+        "netted": False,
+        "closes_issue_5": False,
+        "ship_permission": False,
+    }
+
+
+def format_aimode_entry_breach_block(census):
+    """Print breach beside consumed, even when breach is zero."""
+    census = census or {}
+    verdict = census.get("breach_evaluation")
+    if not isinstance(verdict, dict):
+        consumed = sum(_count(field.get("consumed"))
+                       for field in census.get("fields") or []
+                       if isinstance(field, dict))
+        verdict = evaluate_aimode_entry_breach(
+            consumed_count=consumed)
+    identifiers = _identifier_list(
+        verdict.get("breach_identifiers"))
+    identifier_text = ", ".join(identifiers) if identifiers else "none"
+    lines = [
+        "Entry breach block: consumed %d beside breach %d, "
+        "never netted. Breach joined %d, breach consumed %d, "
+        "breach affected %d. Structured beside breach %d. "
+        "Breach identifiers: %s. Evaluator %s. "
+        "closes Issue 5 false; ship permission false."
+        % (_count(verdict.get("consumed_count")),
+           _count(verdict.get("breach_count")),
+           _count(verdict.get("breach_joined")),
+           _count(verdict.get("breach_consumed")),
+           _count(verdict.get("breach_affected")),
+           _count(verdict.get("structured_beside_breach")),
+           identifier_text,
+           "passed" if verdict.get("passed") else "failed"),
+    ]
+    findings = verdict.get("findings")
+    if isinstance(findings, list):
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            code = re.sub(r"\s+", "_", str(
+                finding.get("code") or "unknown").strip())
+            message = re.sub(r"\s+", " ", str(
+                finding.get("message") or "").strip())
+            lines.append("Entry breach finding %s: %s"
+                         % (code, message))
+    return lines
+
+
+def _record_fingerprint(record):
+    try:
+        return json.dumps(record, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return repr(record)
 
 
 def _records_from_input(records):
@@ -640,6 +1095,7 @@ def _new_field(field, denominator):
         "evidence_only": 0,
         "denominator_missing": False,
         "_summary_claim": None,
+        "_aggregate_only": False,
         "unique_consumed_values": None,
         "constant": False,
         "_units": set(),
@@ -976,7 +1432,58 @@ def build_aimode_consumption_census(records=None, verdicts=None,
     named lawful reason or it is a defect count and an alarm.
     """
     explicit_summary, claims = _summary_parts(summary)
-    unit_rows = _records_from_input(records) + explicit_summary
+    raw_unit_rows = _records_from_input(records) + explicit_summary
+    breach_rows = []
+    seen_breach_rows = set()
+    for record in raw_unit_rows:
+        if not _is_breach_record(record):
+            continue
+        fingerprint = _record_fingerprint(record)
+        if fingerprint in seen_breach_rows:
+            continue
+        seen_breach_rows.add(fingerprint)
+        breach_rows.append(record)
+    breach_summary = _summary_breach(summary)
+    breach_ids = {
+        identifier for identifier in (
+            [_breach_identifier(r) for r in breach_rows]
+            + _identifier_list(
+                breach_summary.get("identifiers")
+                or breach_summary.get("cohort_identifiers")
+                or breach_summary.get("cohort")))
+        if identifier}
+    duplicate_rows = []
+    structured_beside_breach = 0
+    seen_duplicate_rows = set()
+    unit_rows = []
+    for record in raw_unit_rows:
+        if _is_breach_record(record):
+            continue
+        identifier = _breach_identifier(record)
+        suffix = identifier.split(":", 1)[-1] if identifier else None
+        if identifier in breach_ids or suffix in breach_ids:
+            fingerprint = _record_fingerprint(record)
+            if fingerprint in seen_duplicate_rows:
+                continue
+            seen_duplicate_rows.add(fingerprint)
+            governing = str(
+                record.get("governing_location")
+                or record.get("governing_source")
+                or "").strip().casefold()
+            structured_proof = (
+                record.get("structured_record_id")
+                or record.get("structured_provenance")
+                or record.get("governing_record_id"))
+            if governing == "structured" and structured_proof:
+                structured_beside_breach += 1
+            else:
+                duplicate_rows.append(record)
+            # A structured row beside breach is real structured
+            # evidence, never acquisition credit. An unmarked
+            # duplicate is judged by the breach evaluator. Both
+            # stay out of this acquisition census.
+            continue
+        unit_rows.append(record)
     # Deduplicate the one stream by field, event and unit. The
     # same record passed through slips and summary counts once.
     deduped = {}
@@ -1028,6 +1535,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         denominator = _denominator(record, field)
         key = (field, denominator)
         rec = fields.setdefault(key, _new_field(field, denominator))
+        if record.get("_summary_count") and field not in fields_with_units:
+            rec["_aggregate_only"] = True
         if field in claim_by_field:
             rec["_summary_claim"] = claim_by_field[field]
         unit = _unit_id(record, field)
@@ -1227,6 +1736,8 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         claim = rec.pop("_summary_claim")
         units = rec.pop("_units")
         conflicts = rec.pop("_conflicts")
+        aggregate_only = rec.pop("_aggregate_only", False)
+        rec["_aggregate_only"] = aggregate_only
         if claim is not None and claim.get("denominator") is not None:
             rec["denominator"] = max(
                 rec["denominator"], _count(claim["denominator"]))
@@ -1447,6 +1958,41 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             })
         out_fields.append(rec)
 
+    lawful_fields = [f for f in out_fields
+                     if not f.pop("_aggregate_only", False)]
+    lawful_counts = {
+        stage: sum(f[stage] for f in lawful_fields)
+        for stage in ("parsed", "accepted", "joined_bucket",
+                      "consumed")}
+    breach_evaluation = evaluate_aimode_entry_breach(
+        breach_records=breach_rows,
+        summary=summary,
+        duplicate_records=duplicate_rows,
+        structured_beside_breach=structured_beside_breach,
+        consumed_count=lawful_counts["consumed"],
+        aggregate_claims=claims,
+        lawful_counts=lawful_counts)
+    if breach_evaluation["breach_count"]:
+        alarms.append({
+            "code": "aimode_entry_breach_no_credit",
+            "field": "expected_goals",
+            "message": (
+                "Entry breach cohort %d received no parsed, "
+                "accepted, joined, consumed, affected, requery, "
+                "or exact unavailable credit. Consumed %d is "
+                "printed beside breach and never netted. "
+                "closes Issue 5 false; ship permission false."
+                % (breach_evaluation["breach_count"],
+                   breach_evaluation["consumed_count"])),
+        })
+    for finding in breach_evaluation["findings"]:
+        alarms.append({
+            "code": "aimode_entry_breach_evaluation_failed",
+            "field": "expected_goals",
+            "message": "%s: %s" % (finding["code"],
+                                   finding["message"]),
+        })
+
     return {
         "fields": out_fields,
         "alarms": alarms,
@@ -1455,6 +2001,11 @@ def build_aimode_consumption_census(records=None, verdicts=None,
         "fixtures": fixture_total,
         "teams": sum(f["denominator"] for f in out_fields
                      if f["denominator_type"] == "teams"),
+        "breach_evaluation": breach_evaluation,
+        "breach_block": format_aimode_entry_breach_block({
+            "fields": out_fields,
+            "breach_evaluation": breach_evaluation,
+        }),
     }
 
 
@@ -1494,11 +2045,13 @@ def format_aimode_consumption_census(census):
     census = census or {}
     fields = census.get("fields") or []
     if not fields:
-        return ["AI Mode backfill census: no backfill record in "
-                "this run, so no consumption count is claimed."]
+        return (["AI Mode backfill census: no backfill record in "
+                 "this run, so no consumption count is claimed."]
+                + format_aimode_entry_breach_block(census))
     lines = ["AI Mode backfill census. Counts prove consumption, "
              "not attachment. Accepted values are used as data."]
     lines.extend(_field_line(rec) for rec in fields)
+    lines.extend(format_aimode_entry_breach_block(census))
     for entry in census.get("alarms") or []:
         lines.append("FUNNEL ALARM " + entry["code"] + ": "
                      + entry["message"])
@@ -1516,10 +2069,13 @@ def render_aimode_consumption_html(census):
     its denominator in the same row."""
     census = census or {}
     fields = census.get("fields") or []
+    breach_block = "".join(
+        "<p>%s</p>" % html.escape(line)
+        for line in format_aimode_entry_breach_block(census))
     if not fields:
         return ("<p>AI Mode backfill census: no backfill record "
                 "in this run, so no consumption count is "
-                "claimed.</p>")
+                "claimed.</p>" + breach_block)
     head = "".join(
         "<th scope='col' style='padding:4px 8px;text-align:left'>%s</th>" % html.escape(name)
         for name in (
@@ -1574,7 +2130,7 @@ def render_aimode_consumption_html(census):
         "width:100%;font-size:0.9em'>"
         "<thead><tr>" + head + "</tr></thead>"
         "<tbody>" + "".join(rows) + "</tbody></table></div>"
-        + alarms + warnings)
+        + breach_block + alarms + warnings)
 
 
 def render_provenance_appendix_html(census):
