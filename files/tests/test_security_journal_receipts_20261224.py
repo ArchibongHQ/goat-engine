@@ -1456,3 +1456,105 @@ class TombstoneCase(unittest.TestCase):
         self.assertTrue(row["generation_conflict"])
         self.assertTrue("sha256:" in row["generation_conflict"])
         self.assertFalse(secret in json.dumps(merged))
+
+    def test_merged_deep_conflict_beyond_recursion_limit(self):
+        # Lane867 residual: the recursive sanitise helper raised
+        # RecursionError on a receipt extra nested 500 levels of
+        # record plus list around a generation_conflict, while
+        # parse, the iterative conflict searchers, and dump each
+        # handle depth 2000. The copy must be iterative with an
+        # explicit stack so planted depth merges labelled with
+        # top truthy instead of crashing gate and Feeling
+        # readers. Falsy conflict and a legitimate leaf at the
+        # same depth keep their value. Boolean absence only.
+        secret = "ZXQDEEP99"
+        for depth in (500, 2000):
+            with self.subTest(depth=depth):
+                node = {"generation_conflict":
+                        "deep conflict %s" % secret}
+                for _ in range(depth):
+                    node = {"extra": [node]}
+                run = self.run_dir()
+                doc = {
+                    "schema": delivery_receipts.SCHEMA,
+                    "correction_id": "c1",
+                    "prior_withheld_message_id": None,
+                    "generation_id": None,
+                    "generation_conflict": None,
+                    "cancelled_codes": [],
+                    "corrections": [{
+                        "correction_id": "c1",
+                        "prior_withheld_message_id": None,
+                        "cancelled_codes": [],
+                        "generation_id": None,
+                        "generation_conflict": None,
+                    }],
+                    "receipts": [{
+                        "channel": "main",
+                        "kind": "board",
+                        "status": "failed",
+                        "sequence": 1,
+                        "correction_id": "c1",
+                        "message_id": None,
+                        "text": None,
+                        "text_sha256": None,
+                        "sent_at": None,
+                        "audit": node,
+                    }],
+                }
+                with open(os.path.join(
+                        run, "delivery_receipts.json"),
+                        "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(doc))
+                merged = delivery_receipts.load_delivery_receipts_set(
+                    run)
+                self.assertTrue(merged["generation_conflict"])
+                self.assertFalse(secret in json.dumps(merged))
+                leaf = merged["receipts"][0]["audit"]
+                for _ in range(depth):
+                    leaf = leaf["extra"][0]
+                self.assertTrue(leaf["generation_conflict"])
+                self.assertTrue(
+                    "sha256:" in leaf["generation_conflict"])
+        node = {"generation_conflict": None, "note": "kept"}
+        for _ in range(2000):
+            node = {"extra": [node]}
+        run = self.run_dir()
+        doc = {
+            "schema": delivery_receipts.SCHEMA,
+            "correction_id": "c1",
+            "prior_withheld_message_id": None,
+            "generation_id": None,
+            "generation_conflict": None,
+            "cancelled_codes": [],
+            "corrections": [{
+                "correction_id": "c1",
+                "prior_withheld_message_id": None,
+                "cancelled_codes": [],
+                "generation_id": None,
+                "generation_conflict": None,
+            }],
+            "receipts": [{
+                "channel": "main",
+                "kind": "board",
+                "status": "failed",
+                "sequence": 1,
+                "correction_id": "c1",
+                "message_id": None,
+                "text": None,
+                "text_sha256": None,
+                "sent_at": None,
+                "audit": node,
+            }],
+        }
+        with open(os.path.join(
+                run, "delivery_receipts.json"),
+                "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(doc))
+        merged = delivery_receipts.load_delivery_receipts_set(run)
+        self.assertIsNone(merged["generation_conflict"])
+        leaf = merged["receipts"][0]["audit"]
+        for _ in range(2000):
+            leaf = leaf["extra"][0]
+        self.assertIsNone(leaf["generation_conflict"])
+        self.assertEqual(leaf["note"], "kept")
