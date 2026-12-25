@@ -192,30 +192,100 @@ def check_json_text_depth(text):
     return deepest
 
 
+def _is_container(item):
+    return isinstance(item, (dict, list, tuple))
+
+
+def _container_children(item):
+    if isinstance(item, dict):
+        return list(item.values())
+    if isinstance(item, (list, tuple)):
+        return list(item)
+    return None
+
+
+def substructure_summary(value, is_flagged):
+    """Per-container (height, flagged reachable), by identity.
+
+    Lane773. A direct caller can hand over a shared graph, one
+    list referenced twice at each of many levels; parsed JSON
+    is a tree and cannot share references. Visiting once per
+    reference costs visits exponential in depth, so each
+    distinct container is judged once here. Height is depth
+    independent: one plus the tallest child height, scalars
+    zero, and unbounded (infinite) when a cycle is reachable,
+    so an occurrence walk adds its parent depth to the height
+    and a shallow pass can never memoise as a deep pass.
+    Flagged means is_flagged holds for the container or any
+    reachable child; it is exact whenever height is finite,
+    and a flagged or unbounded subtree is never pruned by the
+    walks, so inexactness inside a cycle cannot hide a finding.
+    The summary lives for one call only: mutation between
+    calls is rejudged, and no value is echoed. Returns the
+    summary with the pinned container references; the caller
+    holds the pins while it reads identities, so a freed
+    container identity can never be reused by a fresh object
+    from an exotic container subclass and read as summarised.
+    """
+    summary = {}
+    pinned = {}
+    visiting = set()
+    stack = [(value, False)]
+    while stack:
+        item, expanded = stack.pop()
+        children = _container_children(item)
+        if children is None:
+            continue
+        identity = id(item)
+        if not expanded:
+            if identity in summary or identity in visiting:
+                continue
+            visiting.add(identity)
+            pinned[identity] = item
+            stack.append((item, True))
+            for child in children:
+                if _is_container(child):
+                    stack.append((child, False))
+            continue
+        visiting.discard(identity)
+        height = 1
+        flagged = bool(is_flagged(item))
+        for child in children:
+            if is_flagged(child):
+                flagged = True
+            if not _is_container(child):
+                continue
+            child_summary = summary.get(id(child))
+            if child_summary is None:
+                # Still visiting: a cycle back to an ancestor.
+                # Height is unbounded, as the old walk found by
+                # descending laps until it met the cap.
+                height = float("inf")
+                continue
+            child_height, child_flagged = child_summary
+            flagged = flagged or child_flagged
+            height = max(height, child_height + 1)
+        summary[identity] = (height, flagged)
+    return summary, pinned
+
+
 def check_value_depth(value):
     """Return the container depth of a Python value, or refuse.
 
-    Iterative, so a deep or cyclic direct-caller value meets the
-    cap by name instead of recursing into a crash. A cycle
-    descends one level per lap and reaches the cap the same way.
+    Iterative over distinct containers, lane773, so a deep,
+    cyclic, or shared direct-caller value meets the cap by
+    name instead of recursing into a crash or visiting once
+    per reference. A cycle has unbounded height and refuses
+    the same way the old lap-by-lap descent met the cap.
     """
-    deepest = 0
-    stack = [(value, 0)]
-    while stack:
-        item, parent_depth = stack.pop()
-        if isinstance(item, dict):
-            depth = parent_depth + 1
-            if depth > MAX_NESTING_DEPTH:
-                raise NestingTooDeep()
-            deepest = max(deepest, depth)
-            stack.extend((child, depth) for child in item.values())
-        elif isinstance(item, (list, tuple)):
-            depth = parent_depth + 1
-            if depth > MAX_NESTING_DEPTH:
-                raise NestingTooDeep()
-            deepest = max(deepest, depth)
-            stack.extend((child, depth) for child in item)
-    return deepest
+    if not _is_container(value):
+        return 0
+    summary, _pinned = substructure_summary(
+        value, lambda item: False)
+    height = summary[id(value)][0]
+    if height > MAX_NESTING_DEPTH:
+        raise NestingTooDeep()
+    return height
 
 
 class _ScanStop(Exception):
@@ -336,6 +406,9 @@ def _canonical_json_bytes(value):
     # Lane741: the encoder recurses, so the cap is checked first.
     # The two callers pass module constants about four deep; a
     # deep direct value refuses by name instead of crashing.
+    # Lane773: the check costs distinct containers; the bytes
+    # are the expanded value, so a shared graph encodes at its
+    # expanded size by construction and no memo shrinks them.
     check_value_depth(value)
     text = json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False)

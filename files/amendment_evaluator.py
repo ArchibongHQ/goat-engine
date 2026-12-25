@@ -97,31 +97,53 @@ def _reject_floats(value, path="$"):
     # recursion, with the shared depth cap. A deep or cyclic
     # direct-caller value raises NestingTooDeep by name instead
     # of recursing into a crash, and canonical encoding after
-    # this walk stays inside the cap.
+    # this walk stays inside the cap. Lane773: a shared graph
+    # is summarised once per distinct container; an occurrence
+    # subtree is pruned only when no float is reachable and
+    # parent depth plus its intrinsic height stays within the
+    # cap, so the first float in document order, float before
+    # cycle and cycle before float precedence included, and
+    # every depth refusal are exactly as the per-reference
+    # walk decided, at distinct-container cost.
+    summary, _pinned = reliance.substructure_summary(
+        value, lambda item: isinstance(item, float))
     stack = [(value, path, 0)]
     while stack:
         item, item_path, parent_depth = stack.pop()
         if isinstance(item, float):
             raise ValueError("float at %s" % item_path)
-        if isinstance(item, dict):
+        if isinstance(item, (dict, list, tuple)):
             depth = parent_depth + 1
             if depth > reliance.MAX_NESTING_DEPTH:
                 raise reliance.NestingTooDeep()
-            # Key names are withheld from locators, lane712: a
-            # secret used as a key name must never echo.
-            for child in reversed(list(item.values())):
-                stack.append((child, item_path + ".<key>", depth))
-        elif isinstance(item, (list, tuple)):
-            depth = parent_depth + 1
-            if depth > reliance.MAX_NESTING_DEPTH:
-                raise reliance.NestingTooDeep()
-            for index in range(len(item) - 1, -1, -1):
-                stack.append((item[index],
-                              "%s[%d]" % (item_path, index), depth))
+            # An exotic container subclass handing back fresh
+            # children per read misses the summary and descends
+            # unpruned, exactly as the old walk did.
+            height, flagged = summary.get(
+                id(item), (float("inf"), True))
+            if not flagged and (
+                    parent_depth + height
+                    <= reliance.MAX_NESTING_DEPTH):
+                continue
+            if isinstance(item, dict):
+                # Key names are withheld from locators, lane712:
+                # a secret used as a key name must never echo.
+                for child in reversed(list(item.values())):
+                    stack.append((child, item_path + ".<key>", depth))
+            else:
+                for index in range(len(item) - 1, -1, -1):
+                    stack.append((item[index],
+                                  "%s[%d]" % (item_path, index), depth))
 
 
 def canonical_json_bytes(value):
-    """Sorted key JSON, explicit nulls, finite numbers, one newline."""
+    """Sorted key JSON, explicit nulls, finite numbers, one newline.
+
+    Lane773: the float and depth pre-check costs distinct
+    containers; the bytes are the expanded value, so a shared
+    graph encodes at its expanded size by construction and no
+    memo shrinks them. Record hash inherits both facts.
+    """
     _reject_floats(value)
     text = json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False)

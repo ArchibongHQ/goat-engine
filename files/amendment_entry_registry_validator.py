@@ -246,7 +246,15 @@ def _find_markers(value, path, errors):
     # depth cap as a guard for direct callers. The strict loader
     # pre-scans text depth, so the guard is defence in depth; a
     # branch beyond the cap names nesting_too_deep once and is
-    # not descended.
+    # not descended. Lane773: a shared graph is summarised once
+    # per distinct container; an occurrence subtree is pruned
+    # only when no marker is reachable and parent depth plus
+    # its intrinsic height stays within the cap, so shared
+    # markers still report once per reference path in order and
+    # a deep occurrence of a shallow-passed branch still names
+    # nesting_too_deep, at distinct-container cost.
+    summary, _pinned = reliance.substructure_summary(
+        value, lambda item: isinstance(item, _Marker))
     stack = [(value, path, 0)]
     while stack:
         item, item_path, parent_depth = stack.pop()
@@ -255,7 +263,7 @@ def _find_markers(value, path, errors):
                 item.kind, item_path or "/",
                 "Only plain integers are lawful numbers "
                 "in this artefact.", "VA"))
-        elif isinstance(item, dict):
+        elif isinstance(item, (dict, list)):
             depth = parent_depth + 1
             if depth > reliance.MAX_NESTING_DEPTH:
                 errors.append(_error(
@@ -264,30 +272,35 @@ def _find_markers(value, path, errors):
                     "cap and refuses before judgement; no part "
                     "of the nested value is echoed.", "VA"))
                 continue
-            for key in reversed(sorted(item)):
-                segment = (key if key in LOCATOR_KNOWN_KEYS
-                           else "<key>")
-                stack.append((item[key],
-                              item_path + "/" + segment, depth))
-        elif isinstance(item, list):
-            depth = parent_depth + 1
-            if depth > reliance.MAX_NESTING_DEPTH:
-                errors.append(_error(
-                    "nesting_too_deep", item_path or "/",
-                    "Artefact nesting exceeds the shared depth "
-                    "cap and refuses before judgement; no part "
-                    "of the nested value is echoed.", "VA"))
+            # An exotic container subclass handing back fresh
+            # children per read misses the summary and descends
+            # unpruned, exactly as the old walk did.
+            height, flagged = summary.get(
+                id(item), (float("inf"), True))
+            if not flagged and (
+                    parent_depth + height
+                    <= reliance.MAX_NESTING_DEPTH):
                 continue
-            for index in range(len(item) - 1, -1, -1):
-                stack.append((item[index],
-                              "%s/%d" % (item_path, index), depth))
+            if isinstance(item, dict):
+                for key in reversed(sorted(item)):
+                    segment = (key if key in LOCATOR_KNOWN_KEYS
+                               else "<key>")
+                    stack.append((item[key],
+                                  item_path + "/" + segment, depth))
+            else:
+                for index in range(len(item) - 1, -1, -1):
+                    stack.append((item[index],
+                                  "%s/%d" % (item_path, index), depth))
 
 
 def canonical_registry_bytes(obj):
     # Lane741: the encoder recurses, so the shared cap is checked
     # first. The judged path reaches here only after closed-shape
     # checks bound the depth near five; a deep direct value
-    # refuses by name instead of crashing.
+    # refuses by name instead of crashing. Lane773: the check
+    # costs distinct containers; the bytes are the expanded
+    # value, so a shared graph encodes at its expanded size by
+    # construction and no memo shrinks them.
     reliance.check_value_depth(obj)
     text = json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False)

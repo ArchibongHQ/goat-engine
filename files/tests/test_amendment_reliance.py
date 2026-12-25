@@ -8,7 +8,9 @@ tests fail until the change is reviewed and the pin is updated in
 the open, instead of the fixture silently following the tool.
 """
 
+import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -185,6 +187,159 @@ class DepthGuardTests(unittest.TestCase):
         text = "[" * 1200 + "1" + "]" * 1200
         with self.assertRaises(reliance.NestingTooDeep):
             reliance.duplicate_key_paths(text)
+
+
+class SharedSubstructureTests(unittest.TestCase):
+    # Lane773: a direct caller can hand over a shared graph, one
+    # list referenced twice at each level. Parsed JSON cannot
+    # share references, so only these direct shapes reach the
+    # walks. Value checks must cost distinct containers, not
+    # references, while marker paths, float order, depth
+    # refusal, and encoded bytes stay exactly as before.
+
+    def shared(self, levels):
+        value = [1]
+        for _ in range(levels):
+            value = [value, value]
+        return value
+
+    def chain(self, depth, leaf=1):
+        root = current = []
+        for _ in range(depth - 1):
+            child = []
+            current.append(child)
+            current = child
+        current.append(leaf)
+        return root
+
+    def test_depth30_shared_doubling_checks_are_bounded(self):
+        # 31 distinct containers, about a billion references.
+        # Before lane773 each check visited once per reference
+        # and did not finish; the boolean here is bounded time
+        # with the exact height and empty findings preserved.
+        value = self.shared(30)
+        started = time.monotonic()
+        self.assertEqual(reliance.check_value_depth(value), 31)
+        errors = []
+        validator._find_markers(value, "", errors)
+        self.assertEqual(errors, [])
+        self.assertIsNone(evaluator._reject_floats(value))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_shared_graph_encodes_identical_bytes_and_hash(self):
+        # Encoded bytes are the expanded value by construction,
+        # so byte equality is probed at depth 12 against a tree
+        # copy with no sharing. All three encoders and the
+        # record hash must agree byte for byte.
+        shared = self.shared(12)
+        expanded = json.loads(json.dumps(shared))
+        for encode in (reliance._canonical_json_bytes,
+                       validator.canonical_registry_bytes,
+                       evaluator.canonical_json_bytes):
+            self.assertEqual(encode(shared), encode(expanded))
+        self.assertEqual(
+            evaluator.record_sha256(
+                {"a": shared, "record_sha256": "stated"}),
+            evaluator.record_sha256(
+                {"a": expanded, "record_sha256": "stated"}))
+
+    def test_shared_branch_passes_shallow_and_refuses_deep(self):
+        # A shallow pass must never memoise as a deep pass: the
+        # same branch object is lawful near the root and beyond
+        # the cap under a deep parent, in all three walks.
+        branch = self.chain(200)
+        self.assertEqual(reliance.check_value_depth([branch]), 201)
+        deep = branch
+        for _ in range(100):
+            deep = [deep]
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.check_value_depth(deep)
+        self.assertEqual(reliance.check_value_depth([branch]), 201)
+
+        marker_branch = self.chain(
+            10, validator._Marker("float_forbidden"))
+        wrapper = marker_branch
+        for _ in range(250):
+            wrapper = [wrapper]
+        errors = []
+        validator._find_markers(
+            {"a": marker_branch, "b": wrapper}, "", errors)
+        self.assertEqual([e["code"] for e in errors],
+                         ["float_forbidden", "nesting_too_deep"])
+
+        float_branch = self.chain(10, 1.5)
+        float_wrapper = float_branch
+        for _ in range(250):
+            float_wrapper = [float_wrapper]
+        with self.assertRaises(reliance.NestingTooDeep):
+            evaluator._reject_floats(
+                {"b": float_wrapper, "a": float_branch})
+        with self.assertRaisesRegex(ValueError, r"float at \$\."):
+            evaluator._reject_floats(
+                {"a": float_branch, "b": float_wrapper})
+
+    def test_shared_marker_and_float_keep_occurrence_order(self):
+        leaf = [validator._Marker("float_forbidden")]
+        pair = [leaf, leaf]
+        errors = []
+        validator._find_markers([pair, pair], "", errors)
+        self.assertEqual(
+            [(e["code"], e["field"]) for e in errors],
+            [("float_forbidden", path) for path in
+             ("/0/0/0", "/0/1/0", "/1/0/0", "/1/1/0")])
+        float_leaf = [1.5]
+        with self.assertRaisesRegex(
+                ValueError, r"float at \$\[0\]\[0\]$"):
+            evaluator._reject_floats([float_leaf, float_leaf])
+
+    def test_cycle_refuses_by_name_and_float_precedence_holds(self):
+        cyclic = []
+        cyclic.append(cyclic)
+        for encode in (reliance._canonical_json_bytes,
+                       validator.canonical_registry_bytes,
+                       evaluator.canonical_json_bytes):
+            with self.assertRaises(reliance.NestingTooDeep):
+                encode(cyclic)
+        with self.assertRaises(reliance.NestingTooDeep):
+            evaluator.record_sha256({"a": cyclic})
+        # Document order decides which named refusal comes
+        # first, exactly as the per-reference walk decided.
+        with self.assertRaisesRegex(ValueError, "float at"):
+            evaluator._reject_floats([1.5, cyclic])
+        with self.assertRaises(reliance.NestingTooDeep):
+            evaluator._reject_floats([cyclic, 1.5])
+
+    def test_mutation_between_calls_is_rejudged(self):
+        # No cache survives a call: the same object mutated
+        # between checks is judged as it now stands.
+        value = [1]
+        self.assertEqual(reliance.check_value_depth(value), 1)
+        value.append(self.chain(300))
+        with self.assertRaises(reliance.NestingTooDeep):
+            reliance.check_value_depth(value)
+        value.pop()
+        self.assertEqual(reliance.check_value_depth(value), 1)
+
+        floats = [1]
+        self.assertIsNone(evaluator._reject_floats(floats))
+        floats.append(1.5)
+        with self.assertRaises(ValueError):
+            evaluator._reject_floats(floats)
+        floats.pop()
+        self.assertIsNone(evaluator._reject_floats(floats))
+
+        markers = [1]
+        errors = []
+        validator._find_markers(markers, "", errors)
+        self.assertEqual(errors, [])
+        markers.append(validator._Marker("float_forbidden"))
+        validator._find_markers(markers, "", errors)
+        self.assertEqual([e["code"] for e in errors],
+                         ["float_forbidden"])
+        markers.pop()
+        errors = []
+        validator._find_markers(markers, "", errors)
+        self.assertEqual(errors, [])
 
 
 class ControlLengthBucketTests(unittest.TestCase):
