@@ -3,8 +3,9 @@
 Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
 independent review, in lane 283 after the lane 272 re-review, in
 lane 304 after the lane 299 re-review, in lane 328 after the
-lane 321 re-review, in lane 372 after the lane 346 re-review and
-in lane 390 after the lane 382 re-review. A
+lane 321 re-review, in lane 372 after the lane 346 re-review, in
+lane 390 after the lane 382 re-review and in lane 405 after the
+lane 399 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -31,10 +32,14 @@ from the integrated tree, never force the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
-Evidence shape is checked, evidence relevance and truth are not: a path
-to an unrelated file passes shape, so verified facts supplied by the
-caller carry the truth load through contradiction checks. Shorthand
-coverage is a named token list.
+After the central shapes added through lane 405, remaining synonyms
+are a named shape limit in this code and in the merge record: the
+list does not chase synonyms forever, the coordinator still verifies
+the draft against artefacts, and a pass is never proof the report is
+true. Evidence shape is checked, evidence relevance and truth are
+not: a path to an unrelated file passes shape, so verified facts
+supplied by the caller carry the truth load through contradiction
+checks. Shorthand coverage is a named token list.
 
 This module reads report text only. It never edits the report, so exact
 booking codes and load links stay byte for byte as written.
@@ -98,7 +103,14 @@ CLAIM_WORDS = (
 # added the lane 382 synonyms: all or every checks green, test
 # suite, suite all and gate passed, board accessible, subscribers
 # access, board in use, codes in Peter hand, Peter holds codes,
-# main contains the fix and part of main. One list
+# main contains the fix and part of main. Lane 405 added the
+# lane 399 central synonyms: checks came back green, test, suite
+# and gate green, everything and CI passed, members board access,
+# subscribers have access, anyone with the link can view, codes
+# sit with Peter, Peter got his codes, codes reached Peter, main
+# has, includes or carries the fix and the fix reached main.
+# After these central shapes, remaining synonyms are the named
+# shape limit in the module docstring, never chased forever. One list
 # feeds the standalone claim check, the stage clause check and the
 # contradiction mapping, so the paths cannot drift. Shapes stay
 # bound to board, codes, checks, tests, audience and main nouns:
@@ -109,25 +121,35 @@ CLAIM_WORDS = (
 # branch remains evidence-bound by the earlier design.
 _STATE_CLAIM_PHRASES = (
     ("board possession",
-     r"\b(?:users?|customers?|subscribers?|peter)\s+"
+     r"\b(?:users?|customers?|subscribers?|members?|peter)\s+"
      r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
-     r"(?:the\s+|their\s+)?board\b"
+     r"(?:the\s+|their\s+|his\s+|her\s+)?board\b"
      r"|\bboard\s+(?:is\s+)?available\s+(?:to|for)\s+(?:the\s+)?"
-     r"(?:public|subscribers?|users?|customers?|everyone)\b"
-     r"|\b(?:users?|customers?|subscribers?|everyone|everybody|anyone)\s+"
-     r"can\s+(?:use|open|access)\s+(?:the\s+|this\s+)?board\b"
+     r"(?:public|subscribers?|members?|users?|customers?|everyone)\b"
+     r"|\b(?:users?|customers?|subscribers?|members?|everyone|"
+     r"everybody|anyone)\s+"
+     r"can\s+(?:use|open|access|view)\s+(?:the\s+|this\s+)?board\b"
+     r"|\banyone\s+with\s+(?:the\s+)?link\s+can\s+"
+     r"(?:view|open|access|use)\s+(?:the\s+|this\s+)?board\b"
+     r"|\b(?:subscribers?|members?|users?|customers?|everyone|"
+     r"anyone)\s+(?:have|has)\s+access\s+to\s+(?:the\s+|this\s+)?"
+     r"board\b"
      r"|\bboard\s+(?:is\s+)?accessible\s+(?:to|for)\s+(?:the\s+)?"
-     r"(?:public|subscribers?|users?|customers?|everyone)\b"
+     r"(?:public|subscribers?|members?|users?|customers?|everyone)\b"
      r"|\bboard\s+is\s+in\s+use\s+by\s+(?:the\s+)?"
-     r"(?:subscribers?|users?|customers?|everyone|peter)\b"
+     r"(?:subscribers?|members?|users?|customers?|everyone|peter)\b"
      r"|\bboard\s+reached\s+(?:the\s+)?"
-     r"(?:subscribers?|users?|customers?|peter)\b"),
+     r"(?:subscribers?|members?|users?|customers?|peter)\b"),
     ("code possession",
-     r"\b(?:users?|customers?|subscribers?|peter)\s+"
+     r"\b(?:users?|customers?|subscribers?|members?|peter)\s+"
      r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
-     r"(?:the\s+|their\s+)?codes?\b"
+     r"(?:the\s+|their\s+|his\s+|her\s+)?codes?\b"
      r"|\bcodes?\s+(?:is|are)\s+with\s+"
-     r"(?:peter|users?|customers?|subscribers?)\b"
+     r"(?:peter|users?|customers?|subscribers?|members?)\b"
+     r"|\bcodes?\s+(?:sit|sits|sat)\s+with\s+"
+     r"(?:peter|users?|customers?|subscribers?|members?)\b"
+     r"|\bcodes?\s+reached\s+(?:the\s+)?"
+     r"(?:peter|users?|customers?|subscribers?|members?)\b"
      r"|\bcodes?\s+(?:is|are)\s+in\s+peter['\u2019]s\s+hands?\b"
      r"|\bpeter\s+(?:is\s+)?holding\s+(?:the\s+)?codes?\b"),
     ("using the board",
@@ -144,12 +166,23 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\b(?:all|every)\s+checks?\s+(?:(?:are|is)\s+)?green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:all|every)\s+checks?\s+came\s+back\s+green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\bchecks?\s+(?:are|is)\s+all\s+green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\bevery\s+tests?\s+(?:is|are)\s+green\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\b(?:the\s+)?(?:test\s+)?suite\s+(?:all\s+)?(?:passed|pass)\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:the\s+)?(?:test\s+)?suite\s+(?:is\s+)?green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\b(?:the\s+|all\s+|every\s+)?gates?\s+(?:all\s+)?"
-     r"(?:passed|pass)\b(?!\s+on\s+(?:the\s+)?branch\b)"),
+     r"(?:passed|pass)\b(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:the\s+|all\s+|every\s+)?gates?\s+(?:is|are)\s+green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\beverything\s+(?:passed|pass)\b"
+     r"|\bci\s+(?:passed|pass|is\s+green)\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"),
     ("result stands",
      r"\bresult\s+stands\b|\bstands\s+as\s+(?:proven|verified)\b"),
     ("in main",
@@ -157,8 +190,11 @@ _STATE_CLAIM_PHRASES = (
      r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"
      r"|\b(?:landed|sits|is|are|was|were|now)\s+on\s+(?:the\s+)?main"
      r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"
-     r"|\bmain\s+(?:now\s+)?contains\s+(?:the\s+|this\s+)?"
-     r"(?:fix|repair|change|patch|commit)\b"
+     r"|\bmain\s+(?:now\s+)?(?:contains|has|includes|carries)\s+"
+     r"(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\b"
+     r"|\b(?:the\s+|this\s+)?(?:fix|repair|change|patch|commit)\s+"
+     r"(?:has\s+)?reached\s+(?:the\s+)?main(?:\s+branch)?\b"
+     r"(?!\s+(?:chat|channel|thread)\b)"
      r"|\bpart\s+of\s+(?:the\s+)?main(?:\s+branch)?\b"
      r"(?!\s+(?:chat|channel|thread)\b)"),
     ("open to the public",
@@ -185,7 +221,9 @@ CLAIM_PHRASES = (
               r"(?![^.;]*\b(?:booking|sending|launch|delivery)\b)"
               r"|when\s+you))"),
     ("working", r"\b(?:is\s+working|working\s+(?:for|live|now|as\s+intended|end\s+to\s+end))\b"),
-    ("green", r"\b(?:suite|tests?|gate|build)\b[^.;]{0,30}?\bgreen\b"
+    ("green", r"\b(?:suite|tests?|gate|build)\b"
+              r"(?![^.;]{0,30}?\bnot\s+green\b)"
+              r"[^.;]{0,30}?\bgreen\b"
               r"|\bgreen\b[^.;]{0,30}?\b(?:suite|tests?|gate|build)\b"
               r"|\ball\s+green\b"),
     ("rolled out", r"\brolled[-\s]out\b"),
@@ -359,15 +397,23 @@ def _mask_quoted(sentence):
     stay visible. Lane 390 judged the whole remainder after lane
     382 showed attached to the board, in today's board, on Peter
     phone, board serves subscribers, beside codes in Peter hand
-    and governing today's board slipping through a verb list. A
+    and governing today's board slipping through a verb list.
+    Lane 405 added this product own places and audience after
+    lane 399 showed the WhatsApp thread, visible in the app, on
+    the website, true of the service, became true, for members,
+    matches reality, in his inbox and after this morning send
+    slipping through. A
     span is masked only where the text after the span is a talk
     predicate, needs evidence, is banned, is a claim word, must
     not appear and their kin, and the whole remainder after that
     predicate carries no applied board, codes, audience, Peter,
-    phone, hand or release wording and no applied location,
-    service, possession or governing verb. Board reports as a
+    phone, hand, WhatsApp, app, website, service, members, inbox
+    or release wording, no truth or reality applied wording and
+    no applied location, service, possession or governing verb.
+    Channel reports as a
     discussion place is stripped first, so banned in board
-    reports still masks, while banned in reports while the board
+    reports and banned in WhatsApp reports still mask, while
+    banned in reports while the board
     serves subscribers stays visible. Genuine discussion ending
     in needs evidence, must not appear, is a claim word or is
     banned still masks. The
@@ -387,10 +433,12 @@ def _mask_quoted(sentence):
         r"refers|referring|receiving|received|holds?|has|have|using|"
         r"use|uses|open|opens|reach|reaches|reached|get|gets|getting|"
         r"attached|governing|governs|serves|serving|printed|shown|"
-        r"displayed|stamped|carried|sits|sitting|placed|written)\b"
-        r"|\b(?:board|codes?|subscribers?|users?|customers?|peter|"
-        r"phone|hands?|public|everyone|everybody|anyone|production|"
-        r"signup|sign-up|release)\b",
+        r"displayed|stamped|carried|sits|sitting|placed|written|"
+        r"visible|matches|matching|became|true|send|sent)\b"
+        r"|\b(?:board|codes?|subscribers?|members?|users?|customers?|"
+        r"peter|phone|hands?|public|everyone|everybody|anyone|"
+        r"production|signup|sign-up|release|whatsapp|telegram|app|"
+        r"website|service|inbox|thread|reality)\b",
         re.IGNORECASE,
     )
 
@@ -399,10 +447,12 @@ def _mask_quoted(sentence):
         if not match:
             return False
         remainder = re.split(r"[.!?\n]", after[match.end():], maxsplit=1)[0]
-        # Board reports names the discussion place, not the board
-        # itself. Strip that phrase, then judge what remains whole.
+        # Channel reports names the discussion place, not the
+        # board or the channel itself. Strip that phrase, then
+        # judge what remains whole.
         remainder = re.sub(
-            r"\bboard\s+reports?\b|\breports?\b", " ", remainder,
+            r"\b(?:board|whatsapp|telegram|channel|app|website|"
+            r"service)\s+reports?\b|\breports?\b", " ", remainder,
             flags=re.IGNORECASE)
         return not applied_remainder.search(remainder)
 
