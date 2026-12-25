@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import board_generation  # noqa: E402
 
 
 def _sha256(path):
@@ -219,6 +220,11 @@ def reconcile_booking(run_dir, date=None):
             return []
     else:
         booking = _load(booking_path)
+    try:
+        generation_id = board_generation.resolve_from_files(
+            run_dir, ("verdicts.json", "slips.json", "codes.json"))
+    except board_generation.GenerationConflict as exc:
+        return ["generation identity conflict: %s" % exc]
     problems = []
     for name, code, booked in mismatches:
         found = None
@@ -242,6 +248,12 @@ def reconcile_booking(run_dir, date=None):
                 "%s and no rebook booking record carries %s; "
                 "reconcile before delivery" % (name, code, booked, code))
             continue
+        if generation_id:
+            try:
+                board_generation.stamp_document(found, generation_id)
+            except board_generation.GenerationConflict as exc:
+                problems.append(str(exc))
+                continue
         found["superseded_entry"] = booking["slips"][name]
         booking["slips"][name] = found
     if problems:
@@ -260,6 +272,22 @@ def reconcile_booking(run_dir, date=None):
     by_reason = {}
     for u in unmatched:
         by_reason[u.get("reason")] = by_reason.get(u.get("reason"), 0) + 1
+    conflict = board_generation.find_generation_conflict(
+        booking, "booking document")
+    if not conflict:
+        stale = board_generation.stale_preserved_entries(
+            booking.get("slips") or {}, generation_id)
+        if stale:
+            conflict = (
+                "preserved booking entry generation is not "
+                "proven for current generation in: %s"
+                % ", ".join(sorted(stale)))
+    if conflict:
+        board_generation.strip_generation_keys(booking)
+        booking["generation_conflict"] = conflict
+    elif generation_id:
+        board_generation.strip_generation_keys(booking)
+        booking["generation_id"] = generation_id
     booking["drops"] = unmatched
     booking["drop_summary"] = {
         "unique_tuples": len(tuples),

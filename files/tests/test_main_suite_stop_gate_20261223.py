@@ -41,6 +41,7 @@ def green_record(**over):
            "suite_dir": REPO_SUITE, "log": "main_suite.log",
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
+           "log_completed_at_utc": NOW.isoformat(),
            "recorded_at_utc": NOW.isoformat()}
     rec.update(suite_gate.suite_provenance(REPO_SUITE))
     rec["suite_log_sha256"] = hashlib.sha256(
@@ -66,7 +67,12 @@ class SuiteGateCase(unittest.TestCase):
         if True:  # bound suite log: green re-run overwrites
             with open(log_path, "w", encoding="utf-8") as f:
                 f.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
-            stamp = NOW.timestamp()
+            completed = rec.get("log_completed_at_utc")
+            try:
+                stamp = datetime.fromisoformat(
+                    completed).timestamp()
+            except (TypeError, ValueError):
+                stamp = NOW.timestamp()
             os.utime(log_path, (stamp, stamp))
 
     def write_log(self, name, text, mtime=None):
@@ -224,6 +230,8 @@ class TestBookingPath(SuiteGateCase):
     def test_red_suite_stops_booking_and_mints_nothing(self):
         self.write_record(green_record(
             status="FAIL", exit_code=1,
+            log_completed_at_utc=datetime.now(
+                timezone.utc).isoformat(),
             recorded_at_utc=datetime.now(timezone.utc).isoformat(),
             result_line="FAILED (failures=27, errors=73)"))
         proc = self.run_booker("--book", "--fallback")
@@ -238,16 +246,22 @@ class TestBookingPath(SuiteGateCase):
         self.assertIn("never recorded", proc.stdout)
         self.assert_nothing_minted()
 
-    def test_fresh_green_suite_lets_booking_proceed_past_gate(self):
+    def test_fresh_green_suite_passes_then_composition_refuses(self):
         self.write_record(green_record(
+            log_completed_at_utc=datetime.now(
+                timezone.utc).isoformat(),
             recorded_at_utc=datetime.now(timezone.utc).isoformat()))
         proc = self.run_booker("--book", "--fallback")
-        # The gate passes and the booker moves on to the board
-        # stage, which then fails on the synthetic folder having
-        # no slips.json. Exit 2 would mean the gate stopped it.
+        # The suite gate passes on the fresh green record. The
+        # release gate composition then refuses by name,
+        # because this synthetic folder carries no governing
+        # release, checklist or Arbiter record on one
+        # generation, and a suite pass alone must never book.
         self.assertIn("suite gate: PASS", proc.stdout)
-        self.assertNotEqual(proc.returncode, 2,
-                            proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 2,
+                         proc.stdout + proc.stderr)
+        self.assertIn("release gate composition", proc.stdout)
+        self.assertIn("release_gate.json is missing", proc.stdout)
         self.assert_nothing_minted()
 
     def test_dry_run_is_not_gated(self):
@@ -257,6 +271,8 @@ class TestBookingPath(SuiteGateCase):
         # where the gate would have printed its stop.
         self.write_record(green_record(
             status="FAIL", exit_code=1,
+            log_completed_at_utc=datetime.now(
+                timezone.utc).isoformat(),
             recorded_at_utc=datetime.now(timezone.utc).isoformat(),
             result_line="FAILED (failures=27, errors=73)"))
         proc = self.run_booker("--dry-run")
@@ -292,6 +308,8 @@ class TestBookingPath(SuiteGateCase):
             capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
         self.write_record(green_record(
+            log_completed_at_utc=datetime.now(
+                timezone.utc).isoformat(),
             recorded_at_utc=datetime.now(timezone.utc).isoformat()))
         proc = subprocess.run(
             [sys.executable, os.path.join(FILES, "suite_gate.py"),

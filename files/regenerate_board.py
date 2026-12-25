@@ -51,13 +51,22 @@ Safety rules (all fail-closed):
 - On start, journaled slips are skipped unless --force.
 - E3 share-code POSTs are retried ONLY on curl exit 6/7, max 3 attempts
   (enforced inside book_slips_api.py, unchanged here).
-- The live test suite must be green before the run starts (pre-flight),
-  unless --skip-suite-check is passed explicitly.
+- Booking mode runs a fresh repository test suite and records it on
+  the regenerated board generation immediately before booking. The
+  suite directory is the --suite-dir argument when given, then the
+  GOAT_SUITE_DIR environment variable, then this script directory,
+  then the repository files directory under the user home folder.
+  Every candidate must prove a repository checkout and the stale
+  live tree never qualifies. --skip-suite-check skips only the
+  early proof that a repository checkout exists; it never skips
+  the fresh suite run or its record. Dry-run runs no suite.
 
 Usage (staged; run from the run folder or pass --run-dir):
     python3 regenerate_board.py --run-dir ~/workspace/daily-runs/2026-12-02 \
         --config slips_config.json --regen-time "2026-12-02 07:40:00+01:00"
     python3 regenerate_board.py --run-dir ... --config ... --book   # live booking
+    python3 regenerate_board.py --run-dir ... --config ... --book \
+        --suite-dir ~/workspace/goat-engine/files   # explicit suite checkout
 
 Each pipeline step is a command template in STEPS; {run_dir}, {config},
 {manifest}, {date} are substituted. NOTE on the kickoff filter: the
@@ -106,6 +115,7 @@ sys.path.insert(0, os.path.expanduser(
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder
+import board_generation
 try:
     import slip_eligibility
 except ImportError:  # F-311 layer absent: base eligibility stands
@@ -131,6 +141,12 @@ STEPS = [
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
     ("verify", None),     # engine self-check — command from --verifier-cmd
     ("report", [sys.executable, "build_report.py"]),
+    # Lane 112 producer order: release record written by the
+    # report build, then the named pre-booking checklist pass,
+    # then the suite result recorded on the final board, then
+    # booking. The post-booking final checklist stays after book.
+    ("prebooking-checklist", None),
+    ("suite-record", None),
     ("book", None),       # book_slips_api.py --book / --dry-run (D-77)
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
@@ -138,6 +154,118 @@ STEPS = [
 
 class RegenError(RuntimeError):
     pass
+
+
+ROLLOUT_FLAGS = (
+    "GOAT_PHASE1_NEW_FAMILIES",
+    "GOAT_PHASE2_STORY_FIRST",
+    "GOAT_PHASE3_EDGE_GATE",
+    "GOAT_PHASE4_PRICE_BLIND_RANKING",
+    "GOAT_PHASE5_VERIFIER_FOLDIN",
+    "GOAT_D42_NON_SENIOR_EXCLUSION",
+    "GOAT_PHASE7_OBJECTIVE",
+)
+
+
+def resolve_suite_dir(suite_dir=None):
+    """Repository files directory for a fresh suite, or None.
+
+    Regeneration mints a new board generation, so the old
+    suite record can never bind to it and the guarded rebind
+    rightly refuses. Booking therefore needs a genuinely
+    fresh suite run recorded on the regenerated generation.
+    That run must happen in a repository checkout, never in
+    the stale live tree and never in a run folder copy. A
+    directory proves itself with the test runner, the gate
+    manifest and a repository marker beside it.
+    """
+    candidates = []
+    if suite_dir:
+        candidates.append(suite_dir)
+    if os.environ.get("GOAT_SUITE_DIR"):
+        candidates.append(os.environ["GOAT_SUITE_DIR"])
+    candidates.append(os.path.dirname(os.path.abspath(__file__)))
+    # Staged layout: this module is copied into a run folder,
+    # where its own directory cannot prove a repository
+    # checkout. The known repository files directory under
+    # the user home folder is the final candidate, judged by
+    # the same proof checks and stale live tree refusal.
+    candidates.append(os.path.expanduser(
+        "~/workspace/goat-engine/files"))
+    for candidate in candidates:
+        path = os.path.abspath(os.path.expanduser(
+            str(candidate)))
+        if "goals/daily-oracle-report-pipeline" in \
+                path.replace(os.sep, "/"):
+            continue
+        if os.path.isfile(os.path.join(
+                path, "tests", "run_tests.py")) \
+                and os.path.isfile(os.path.join(
+                    path, "gate_modules_manifest.json")) \
+                and os.path.exists(os.path.join(
+                    os.path.dirname(path), ".git")):
+            return path
+    return None
+
+
+def _run_fresh_suite(command, cwd, env, log_path):
+    """Run the suite once, writing its whole log to log_path."""
+    with open(log_path, "w", encoding="utf-8") as log:
+        proc = subprocess.run(
+            command, cwd=cwd, env=env,
+            stdout=log, stderr=subprocess.STDOUT, text=True)
+    return proc.returncode
+
+
+def record_fresh_suite(run_dir, suite_dir=None, runner=None):
+    """Run and record a fresh suite on the regenerated board.
+
+    This is the only suite step before regeneration booking.
+    It runs the repository suite with every rollout flag
+    unset, writes regen_suite.log in the run folder, and
+    records that fresh log through the suite gate recorder,
+    which stamps the regenerated generation and the final
+    board fingerprint. A missing repository checkout, a
+    duplicate log recording, a red suite or a failed record
+    raises RegenError before any code is minted. The runner
+    argument exists only so tests can prove this wiring
+    without running the heavy suite.
+    """
+    resolved = resolve_suite_dir(suite_dir)
+    if resolved is None:
+        raise RegenError(
+            "no repository checkout can be proven for the "
+            "fresh suite run; pass --suite-dir with the "
+            "repository files directory or set GOAT_SUITE_DIR, "
+            "because a suite recorded from the stale live "
+            "tree or a run folder copy can never govern "
+            "regeneration booking")
+    os.makedirs(run_dir, exist_ok=True)
+    log_path = os.path.join(run_dir, "regen_suite.log")
+    command = [sys.executable,
+               os.path.join(resolved, "tests", "run_tests.py")]
+    env = {key: value for key, value in os.environ.items()
+           if key not in ROLLOUT_FLAGS}
+    exit_code = (runner or _run_fresh_suite)(
+        command, resolved, env, log_path)
+    import suite_gate
+    try:
+        record = suite_gate.record_suite_result(
+            run_dir, log_path, exit_code, resolved)
+    except suite_gate.SuiteRecordRefused as exc:
+        raise RegenError(
+            "fresh suite log recording refused: %s" % exc)
+    if exit_code != 0 or record.get("status") != "PASS":
+        detail = (record.get("suite_log_freshness_error")
+                  or record.get("result_line")
+                  or "no result line")
+        raise RegenError(
+            "fresh suite run on the regenerated board did "
+            "not pass cleanly (exit code %r, %s); booking "
+            "stops until the repository suite runs green "
+            "and records on this generation"
+            % (exit_code, detail))
+    return record
 
 
 def wat_now():
@@ -295,6 +423,23 @@ def place_regen_codes(run_dir, regen_dir, date):
             regen_data = json.load(f)
     except Exception as e:
         raise RegenError(f"regen codes unreadable ({regen_codes}): {e}")
+    try:
+        generation_id = board_generation.resolve_generation(
+            regen_data,
+            board_generation.load_json_doc(
+                os.path.join(regen_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(regen_dir, "slips.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "slips.json")),
+            run_dir=run_dir)
+    except board_generation.GenerationConflict as e:
+        raise RegenError(
+            "regen codes generation identity conflict: %s" % e)
+    if generation_id and isinstance(regen_data, dict):
+        board_generation.stamp_document(regen_data, generation_id)
     root_codes = os.path.join(run_dir, "codes.json")
     archive = None
     if os.path.exists(root_codes):
@@ -732,7 +877,18 @@ def _main(argv=None):
     ap.add_argument("--force", action="store_true",
                     help="re-book slips that already have a journaled code")
     ap.add_argument("--skip-suite-check", action="store_true",
-                    help="skip the live-suite-green pre-flight check")
+                    help="skip the early repository checkout "
+                         "check; booking mode still runs and "
+                         "records a fresh suite on the "
+                         "regenerated generation before booking")
+    ap.add_argument("--suite-dir", default=None,
+                    help="repository files directory the fresh "
+                         "suite runs in before booking "
+                         "(default: GOAT_SUITE_DIR, else this "
+                         "script directory, else the repository "
+                         "files directory under the user home "
+                         "folder, each proving a repository "
+                         "checkout)")
     ap.add_argument("--verifier-cmd", default=None,
                     help="verifier command template; {run_dir} {verdicts} "
                     "{slips} {date} are substituted")
@@ -769,17 +925,29 @@ def _main(argv=None):
     print(f"[regen] mode: {'BOOKING' if args.book else 'DRY-RUN (no booking)'}")
 
     # ---- pre-flight ------------------------------------------------------
-    if not args.skip_suite_check:
-        print("[regen] pre-flight: live test suite must be green")
-        suite = subprocess.run(
-            [sys.executable, "tests/run_tests.py"], cwd=LIVE_FILES,
-            capture_output=True, text=True)
-        if suite.returncode != 0:
-            print(suite.stdout[-3000:], file=sys.stderr)
-            print(suite.stderr[-3000:], file=sys.stderr)
-            raise RegenError("pre-flight FAILED: live test suite is not "
-                             "green — refusing to regenerate")
-        print("[regen] pre-flight: suite green")
+    # The suite proof that governs booking is the fresh suite
+    # recorded on the regenerated generation in the
+    # suite-record step, immediately before booking. Running
+    # the heavy suite here as well, in the stale live tree,
+    # proved the wrong tree on the wrong generation. The
+    # early check therefore only proves a repository checkout
+    # exists for that later fresh run, so a booking
+    # regeneration fails by name before the pipeline starts
+    # instead of after the board is built. Skipping this
+    # early check never skips the fresh suite record itself.
+    if args.book and not args.skip_suite_check:
+        if resolve_suite_dir(args.suite_dir) is None:
+            raise RegenError(
+                "no repository checkout can be proven for "
+                "the fresh suite run before booking; pass "
+                "--suite-dir with the repository files "
+                "directory or set GOAT_SUITE_DIR, because a "
+                "suite recorded from the stale live tree or "
+                "a run folder copy can never govern "
+                "regeneration booking")
+        print("[regen] pre-flight: repository checkout "
+              "proven; the fresh suite runs and records on "
+              "the regenerated generation before booking")
     journal, journal_path = load_journal_strict(regen_journal)
     print(f"[regen] pre-flight: regen journal {journal_path} "
           f"({'present, ' + str(len(journal['slips'])) + ' slips' if journal else 'absent (fresh run)'})")
@@ -887,6 +1055,52 @@ def _main(argv=None):
             # (best-effort — skipped when the verdicts carry no
             # goal_verifier blocks), from the gated board.
             write_pool_lists(run_dir, cfg, regen_time)
+            continue
+        if name == "prebooking-checklist":
+            # Named pre-booking checklist pass (lane 112): final
+            # gate semantics before booking, only the six
+            # booking, post-booking and delivery items pending.
+            # It writes checklist.json on the current generation
+            # with raw and content fingerprints, which release
+            # gate composition judges at booking. The final
+            # checklist after book still judges booking items.
+            prebooking_cmd = [sys.executable,
+                              os.path.join(LIVE_FILES,
+                                           "run_checklist.py"),
+                              run_dir,
+                              "--verdicts", "verdicts.json",
+                              "--slips", "slips.json",
+                              "--booking",
+                              os.path.join(regen_dir,
+                                           f"booking_{date}.json"),
+                              "--codes",
+                              os.path.join(regen_dir, "codes.json"),
+                              "--verifier", verifier_report,
+                              "--pre-booking"]
+            run_step("checklist (pre-booking gate)",
+                     prebooking_cmd, run_dir, env_extra)
+            continue
+        if name == "suite-record":
+            # Regeneration mints a new board generation, so
+            # the old suite record belongs to another board
+            # and must never be rebound onto this one. In
+            # booking mode a fresh suite runs in the
+            # repository checkout and records on the
+            # regenerated generation and final board
+            # fingerprint, immediately before booking, even
+            # when the early checkout check was skipped. A
+            # dry-run mints no codes and runs no heavy suite.
+            if not args.book:
+                print("[regen] suite-record skipped in dry-run; "
+                      "no codes minted and no heavy suite run")
+                continue
+            _record = record_fresh_suite(
+                run_dir, suite_dir=args.suite_dir)
+            print("[regen] fresh suite recorded on final "
+                  "board generation %s, suite log completed "
+                  "%s"
+                  % (_record.get("generation_id"),
+                     _record.get("log_completed_at_utc")))
             continue
         if name == "checklist":
             # FINAL gate, after book (PIPELINE_WIRING.md §1g): the

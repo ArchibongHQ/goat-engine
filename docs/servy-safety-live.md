@@ -23,6 +23,17 @@ the rerun once claim.
 - `require-gate` is the booking guard. No receipt, a wrong
   date, a missing QC file or a changed QC file means booking
   is refused and the verdict is withheld. Zero codes mint.
+- `refresh-gate` is the correction and delivery caller. Suite,
+  checklist and release artefacts are rewritten during a
+  correction, so the caller runs it after the final QC artefact
+  is written and again at delivery. At delivery the caller passes
+  `--ledger-receipt-hash` and `--board-hash`, plus
+  `--withheld-delivered` only when the WITHHELD page was
+  delivered. The command computes delivered only when the two
+  hashes match and refuses a delivered heartbeat without that
+  proof. It rebinds `gate-receipt.json` to the current QC hash
+  and writes the heartbeat with that same hash. A failed current
+  QC file withholds and never writes a delivered heartbeat.
 - `verdict` records delivered only when the ledger receipt
   hash equals the board hash. A delivered WITHHELD page is
   withheld. Anything else is missing.
@@ -71,8 +82,9 @@ alarm with exit 2, never a silent pass.
 ## Cron wiring
 
 The daily pipeline cron acquires the lock, heartbeats each
-stage, gates before booking, records the verdict and releases
-the lock. The nightly scorecard cron writes the settlement
+stage, gates before booking, refreshes the gate receipt after
+any correction rewrites the QC artefact, records the delivery
+verdict through that refresh and releases the lock. The nightly scorecard cron writes the settlement
 slot. The morning scoring cron runs the undecided retry. The
 closing sweep cron persists sweep state each tick. The
 pipeline health cron reads the heartbeat verdict and claims

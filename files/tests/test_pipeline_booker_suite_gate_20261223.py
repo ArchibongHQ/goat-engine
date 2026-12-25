@@ -236,20 +236,26 @@ class TestBookingRefusals(PipelineSuiteGateCase):
 
 class TestBookingProceedsAndUngatedModes(PipelineSuiteGateCase):
     def test_fresh_green_record_proceeds_past_gate(self):
-        # The gate passes and booking moves to the next stage.
-        # The synthetic folder passes the release gate but holds
-        # no slips.json, so the board stage raises before any
-        # listing fetch, binding or minting. Exit 2 from the
-        # suite gate would mean the gate stopped it instead.
+        # The suite gate passes and booking moves to the next
+        # stage. Since 25 Dec 2026 that next stage is the
+        # release gate composition: a green suite record and a
+        # passing release_gate.json alone never authorise
+        # booking, so the synthetic folder, which holds no
+        # checklist, Arbiter or generation records, stops there
+        # with exit 2 before any listing fetch, binding or
+        # minting. The suite gate itself must read PASS, never
+        # STOP, proving the suite record opened its own gate.
         self.write_record(green_record())
         self.write_release_gate()
         sys.argv = ["book_slips_api.py", "--run-dir", self.run,
                     "--out-dir", self.out, "--book"]
         buf = io.StringIO()
         with redirect_stdout(buf):
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(SystemExit) as ctx:
                 booker.main()
+        self.assertEqual(ctx.exception.code, 2)
         self.assertIn("suite gate: PASS", buf.getvalue())
+        self.assertIn("release gate composition", buf.getvalue())
         self.assertFalse(os.path.exists(
             os.path.join(self.run, "codes.json")))
 
@@ -309,10 +315,14 @@ class TestCommandLine(PipelineSuiteGateCase):
         self.write_record(green_record())
         self.write_release_gate()
         proc = self.run_cli("--book")
-        # Past the gate, the board stage fails on the missing
-        # slips.json. Exit 2 would mean the gate stopped it.
+        # Past the suite gate, the release gate composition
+        # stops booking: green suite plus release pass alone
+        # never authorise minting (25 Dec 2026). Exit 2 here is
+        # the composition stop, named in the output, while the
+        # suite gate itself reads PASS.
         self.assertIn("suite gate: PASS", proc.stdout)
-        self.assertNotEqual(proc.returncode, 2,
+        self.assertIn("release gate composition", proc.stdout)
+        self.assertEqual(proc.returncode, 2,
                             proc.stdout + proc.stderr)
         self.assertFalse(os.path.exists(
             os.path.join(self.run, "codes.json")))

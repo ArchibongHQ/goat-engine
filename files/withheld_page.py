@@ -343,7 +343,8 @@ def cosmetic_disclosure(items):
 
 def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
                         summary=None, checklist_path=None,
-                        generated_at_utc=None, fix_note=None):
+                        generated_at_utc=None, fix_note=None,
+                        generation_id=None):
     """Render the WITHHELD page as a string.
 
     ``failing``: list of checklist items with status FAIL (or blocking
@@ -417,11 +418,15 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
         checklist_line = ("<p class=\"source\">Source checklist: %s</p>"
                           % esc(str(checklist_path)))
 
-    page = """<!DOCTYPE html>
+    generation_meta = (
+        '<meta name="board-generation-id" content="%s">\n'
+        % esc(str(generation_id), quote=True)
+        if generation_id else "")
+    page = ("""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+""" + generation_meta + """<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GOAT AI board withheld (%s)</title>
 <style>
   :root { color-scheme: light dark; }
@@ -472,7 +477,7 @@ sent regardless of the fix outcome, never silently missing.</p>
        fix_html,
        fails_html,
        checklist_line,
-       esc(generated_at_utc))
+       esc(generated_at_utc)))
     # Whole reader surface proof (lane 114): recorded failure
     # text is rewritten into full words and the finished page
     # is scanned whole before it can ship. A wording failure
@@ -485,7 +490,7 @@ sent regardless of the fix outcome, never silently missing.</p>
     except Exception:
         page = (
             "<!DOCTYPE html>\n<html lang=\"en\"><head>"
-            "<meta charset=\"utf-8\">"
+            "<meta charset=\"utf-8\">" + generation_meta +
             "<meta name=\"viewport\" content=\"width=device-width, "
             "initial-scale=1\">"
             "<title>Board withheld</title></head><body>"
@@ -500,6 +505,20 @@ sent regardless of the fix outcome, never silently missing.</p>
     # Correction C2 (1 Dec 2026): the page must be provably code-free.
     assert_code_free(page)
     return page
+
+
+def _records_generation_conflict(value):
+    """True when a truthy generation_conflict sits anywhere inside."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if current.get("generation_conflict"):
+                return True
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return False
 
 
 def build_withheld_page(run_dir, *, checklist_file=None,
@@ -529,6 +548,11 @@ def build_withheld_page(run_dir, *, checklist_file=None,
         summary=summary,
         checklist_path=os.path.basename(checklist_file),
         fix_note=fix_note,
+        generation_id=(
+            meta.get("generation_id")
+            if isinstance(meta, dict)
+            and not _records_generation_conflict(meta)
+            else None),
     )
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(page)

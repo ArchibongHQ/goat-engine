@@ -34,6 +34,7 @@ def green_record(**over):
            "suite_dir": REPO_SUITE, "log": "main_suite.log",
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
+           "log_completed_at_utc": NOW.isoformat(),
            "recorded_at_utc": NOW.isoformat()}
     rec.update(suite_gate.suite_provenance(REPO_SUITE))
     rec["suite_log_sha256"] = hashlib.sha256(GREEN.encode()).hexdigest()
@@ -282,7 +283,10 @@ class TestCanonicalLogCommandLine(RedLogCase):
         # through the command line the pipeline cron runs.
         log = os.path.join(self.run, "main_regression_suite.log")
         with open(log, "w", encoding="utf-8") as f:
-            f.write(GREEN)
+            # Distinct bytes from the set-up record: recording
+            # the same log bytes twice now refuses by design,
+            # because it would launder freshness and identity.
+            f.write(GREEN.replace("800s", "801s"))
         proc = subprocess.run(
             [sys.executable, os.path.join(FILES, "suite_gate.py"),
              "--run-dir", self.run,

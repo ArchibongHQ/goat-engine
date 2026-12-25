@@ -121,6 +121,7 @@ import run_date as _run_date  # one calendar date from any run label
 import postbooking_quality  # booked and rendered board quality gate
 import booking_links  # one proven market alias table
 import empty_majority_gate
+import board_generation
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "run_checklist.json")
@@ -307,6 +308,49 @@ def slip_canonical(name):
     if isinstance(name, str) and name in SLIP_DISPLAY_TO_NORMALIZED:
         return SLIP_DISPLAY_TO_NORMALIZED[name]
     return name
+
+
+def slip_product_category(name, entry=None):
+    """Product identity, preserving numbered Singles Basket rows.
+
+    singles_basket_01, the full display name with its number, a
+    string singles_index and slip_id all resolve through the one
+    shared derivation in slip_builder. The family name alone is
+    not a product identity for duplicate code detection.
+    """
+    entry = entry or {}
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import slip_builder
+        category = slip_builder.canonical_product_category(entry, name)
+    except Exception:
+        category = entry.get("category") or slip_canonical(name)
+        if category == "singles_basket":
+            match = re.search(r"(\d+)\s*$", str(
+                entry.get("slip_id") or name
+                or entry.get("display_name") or ""))
+            if match:
+                category = "singles_basket_%02d" % int(match.group(1))
+    return slip_canonical(category)
+
+
+def code_parts(value):
+    """Code strings from a stored value in any shape.
+
+    Plain and comma joined strings, list values and dictionary
+    values carrying a code field split to the same parts, matching
+    slip_builder.code_parts.
+    """
+    if isinstance(value, dict):
+        return code_parts(value.get("code"))
+    if isinstance(value, (list, tuple)):
+        found = []
+        for item in value:
+            found.extend(code_parts(item))
+        return found
+    return [part.strip() for part in str(value or "").split(",")
+            if part.strip()]
 
 
 def slip_legs_for(slip_legs, name):
@@ -687,8 +731,140 @@ def _xg_found_rate_evidence(cov):
     return ("; " + "; ".join(parts)) if parts else ""
 
 
+PREBOOKING_PENDING = frozenset({
+    "book-live", "book-buffer", "book-verify",
+    "postbook-quality", "rep-deliver", "wa-deliver"})
+
+
+def force_prebooking_pending(items):
+    """Force the six post-booking items pending before booking.
+
+    Stale booking, codes or delivery records from an earlier
+    board must never pass these items for the board now being
+    judged. The pre-booking pass therefore overwrites whatever
+    those side records made the items read, before summary
+    counts and the final gate are computed. The post-booking
+    final and closeout passes judge the same six items from
+    real booking and delivery evidence.
+    """
+    for item_id in PREBOOKING_PENDING:
+        item = items.get(item_id)
+        if isinstance(item, dict):
+            item["blocking"] = True
+            item["status"] = "PENDING"
+            item["evidence"] = (
+                "pre-booking pass: this item is judged after "
+                "booking or delivery, so stale booking, codes "
+                "or delivery evidence cannot pass it before "
+                "this board books")
+    return items
+
+
+def prebooking_slip_merge_status(verdicts, slips_doc,
+                                 slips_error=None):
+    """Judge slips against verdict selections before booking.
+
+    The post-booking slip-merge item reconciles slips with
+    the booking file. Before booking there is no booking
+    file for this board, and a stale one must never be read.
+    The pre-booking question is narrower and real: every leg
+    in every slip, singles included, must reconcile to a
+    selection verdict, with no duplicate fixture inside one
+    slip and at least one leg in total. Anything else fails
+    by name instead of reading pending forever.
+    """
+    if slips_error:
+        return ("FAIL",
+                "slips file is corrupt, so the pre-booking "
+                "slip merge cannot be verified: %s"
+                % slips_error)
+    selection_ids = {
+        row.get("eventId") for row in verdicts or []
+        if isinstance(row, dict)
+        and row.get("verdict") == "SELECTION"
+        and row.get("eventId")}
+    if isinstance(slips_doc, dict) \
+            and isinstance(slips_doc.get("slips"), list):
+        entries = slips_doc["slips"]
+    elif isinstance(slips_doc, list):
+        entries = slips_doc
+    elif isinstance(slips_doc, dict):
+        entries = []
+        for name, entry in slips_doc.items():
+            if isinstance(entry, dict) \
+                    and isinstance(entry.get("legs"), list):
+                entries.append(dict(entry, category=name))
+            elif isinstance(entry, list):
+                entries.append({"category": name,
+                                "legs": entry})
+    else:
+        entries = []
+    if not entries:
+        return ("FAIL",
+                "no slips exist to reconcile with the "
+                "selection verdicts before booking")
+    problems = []
+    total_legs = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            problems.append("a slip entry is not a record")
+            continue
+        name = entry.get("category") or entry.get("name") \
+            or "unnamed slip"
+        legs = entry.get("legs")
+        if not isinstance(legs, list):
+            problems.append(
+                "%s carries no leg list" % name)
+            continue
+        groups = [legs]
+        singles = entry.get("singles") or []
+        if not isinstance(singles, list):
+            problems.append(
+                "%s carries a malformed singles list" % name)
+            singles = []
+        for single in singles:
+            if isinstance(single, dict) \
+                    and isinstance(single.get("legs"), list):
+                groups.append(single["legs"])
+            else:
+                groups.append([single])
+        for group in groups:
+            seen = set()
+            for leg in group:
+                event_id = leg if isinstance(leg, str) else (
+                    leg.get("eventId")
+                    if isinstance(leg, dict) else None)
+                if not event_id:
+                    problems.append(
+                        "%s carries a leg with no fixture "
+                        "identity" % name)
+                    continue
+                total_legs += 1
+                if event_id in seen:
+                    problems.append(
+                        "%s repeats fixture %s inside one "
+                        "slip" % (name, event_id))
+                seen.add(event_id)
+                if event_id not in selection_ids:
+                    problems.append(
+                        "%s leg fixture %s is not a "
+                        "selection verdict on this board"
+                        % (name, event_id))
+    if total_legs < 1:
+        problems.append(
+            "every slip is empty, so there is no board to book")
+    if problems:
+        return "FAIL", "; ".join(problems)
+    return ("PASS",
+            "%d slip leg(s) across %d slip entries reconcile "
+            "to selection verdicts before booking; the "
+            "booking file is judged after booking, never "
+            "from stale side records"
+            % (total_legs, len(entries)))
+
+
 def final_gate(out_items, final, closeout=False,
-               ship_with_fail_reason=None):
+               ship_with_fail_reason=None, prebooking=False):
     """(blocked, nonblocking_fail_ids) for the checklist exit code.
 
     Peter rule (18 Dec 2026 audit): a checklist FAIL must not ship
@@ -702,11 +878,28 @@ def final_gate(out_items, final, closeout=False,
     """
     nonblocking_fails = [x["id"] for x in out_items
                          if x["status"] == "FAIL" and not x["blocking"]]
+    # Lane 112 named pre-booking pass: exactly the six booking,
+    # post-booking and delivery items may stay pending before
+    # codes exist. Every other blocking pending item blocks.
+    # The post-booking final gate keeps its own exemptions and
+    # the closeout pass exempts nothing.
+    pending_exempt = PREBOOKING_PENDING if prebooking else \
+        frozenset({"rep-deliver", "wa-deliver"})
+    if prebooking and final:
+        # Exactly the six named items may wait. A seventh
+        # pending item blocks even when the template marks it
+        # non-blocking, because the pre-booking record must
+        # judge every other item before codes exist.
+        extra_pending = [x["id"] for x in out_items
+                         if x["status"] == "PENDING"
+                         and x["id"] not in PREBOOKING_PENDING]
+        if extra_pending:
+            return True, nonblocking_fails
     blocking_bad = any(
         x["blocking"] and (x["status"] == "FAIL"
                            or (final and x["status"] == "PENDING"
                                and (closeout or x["id"] not in
-                                    ("rep-deliver", "wa-deliver"))))
+                                    pending_exempt)))
         for x in out_items)
     if blocking_bad:
         return True, nonblocking_fails
@@ -2306,12 +2499,22 @@ def main():
            "codes": "codes.json", "report": "report.html", "delivered": None,
            "verifier": None}
     final = False
+    prebooking = False
     closeout = False
     verifier_blocking = False
     ship_with_fail_reason = None
     i = 1
     while i < len(args):
         if args[i] == "--final":
+            final = True
+            i += 1
+        elif args[i] == "--pre-booking":
+            # Named pre-booking checklist pass (lane 112): final
+            # gate semantics before booking, with only the six
+            # booking, post-booking and delivery items allowed
+            # pending. The post-booking --final and --closeout
+            # passes still judge those items after booking.
+            prebooking = True
             final = True
             i += 1
         elif args[i] == "--closeout":
@@ -2422,17 +2625,29 @@ def main():
         excluded_doc, excluded_err = safe_load(
             os.path.join(run, "excluded_fixtures.json"), {})
         coverage, cov_err = safe_load(os.path.join(run, "coverage.json"), {})
-    if not opt["booking"]:
-        # No caller named the booking file. Discover the name the
-        # booker writes for this folder, plain calendar date
-        # first, legacy suffixed name second, instead of leaving
-        # every booking item pending on a file that exists.
-        opt["booking"] = os.path.basename(
-            _run_date.discover_booking_file(run))
-    booking, bk_err = safe_load(p(opt["booking"]))
-    codes, cd_err = safe_load(p(opt["codes"]), {})
-    if not isinstance(codes, dict):
-        codes, cd_err = {}, "codes.json is not an object"
+    if prebooking:
+        # The pre-booking pass judges this board before any
+        # code exists for it. Stale booking, codes or delivery
+        # evidence from an earlier board must not pass, fail
+        # or otherwise colour the six post-booking items, the
+        # report item or the generation identity, so those
+        # side records are not loaded at all in this pass.
+        booking, bk_err = None, None
+        codes, cd_err = {}, None
+        opt["delivered"] = None
+    else:
+        if not opt["booking"]:
+            # No caller named the booking file. Discover the
+            # name the booker writes for this folder, plain
+            # calendar date first, legacy suffixed name
+            # second, instead of leaving every booking item
+            # pending on a file that exists.
+            opt["booking"] = os.path.basename(
+                _run_date.discover_booking_file(run))
+        booking, bk_err = safe_load(p(opt["booking"]))
+        codes, cd_err = safe_load(p(opt["codes"]), {})
+        if not isinstance(codes, dict):
+            codes, cd_err = {}, "codes.json is not an object"
 
     # --- validator (rules 13/17/21/22/25/26) ---
     # Runs whenever verdicts exist, with or without a slips file, and with
@@ -3681,7 +3896,12 @@ def main():
     set_("paired-feed-recorded", _pf_status, _pf_evidence)
 
     booking_schema_ok = isinstance(booking, dict) and isinstance(booking.get("slips"), dict)
-    if bk_err:
+    if prebooking:
+        _merge_status, _merge_evidence = \
+            prebooking_slip_merge_status(
+                vs, sdata, slips_error=s_err)
+        set_("slip-merge", _merge_status, _merge_evidence)
+    elif bk_err:
         for iid in ("slip-merge", "book-live", "book-buffer", "book-verify"):
             set_(iid, "FAIL", f"booking file is corrupt, cannot verify: {bk_err}")
     elif booking and not booking_schema_ok:
@@ -3959,57 +4179,310 @@ def main():
                 # the internal name from this change on; pre-D-21
                 # entries carry the display name there, which
                 # slip_canonical still resolves.
-                code_by_cat.setdefault(slip_canonical(c.get("category")), c)
+                code_by_cat.setdefault(
+                    slip_product_category(
+                        c.get("display_name") or c.get("category"), c), c)
         codes_dict = codes.get("codes", {}) if isinstance(codes, dict) else {}
+        map_claims = []
         if isinstance(codes_dict, dict):
-            for disp, code in codes_dict.items():
-                canon = disp_to_cat.get(disp) or slip_canonical(disp)
-                if canon in SLIP_NORMALIZED_TO_DISPLAY and code:
-                    code_by_cat.setdefault(canon, {"category": canon, "code": code})
-        # D-21: one code, one product — a code naming two different
-        # products in codes.json is a FAIL, not a silent overwrite
-        # (the 5 Dec YZ36X0 shape: one code, two products).
+            for disp, value in codes_dict.items():
+                canon = slip_product_category(
+                    disp, {"category": disp_to_cat.get(disp)})
+                def _flatten(item):
+                    if isinstance(item, (list, tuple)):
+                        leaves = []
+                        for child in item:
+                            leaves.extend(_flatten(child))
+                        return leaves
+                    return [item]
+
+                for value in _flatten(value):
+                    if isinstance(value, dict):
+                        status = str(value.get("status") or "").strip().lower()
+                        if status in ("cancelled", "canceled", "superseded"):
+                            continue
+                        code_value = value.get("code")
+                        entry = dict(value, category=canon,
+                                     display_name=disp, code=code_value)
+                        if status == "alias" or value.get("code_claim") is False:
+                            code_by_cat.setdefault(canon, entry)
+                            for part in code_parts(code_value):
+                                map_claims.append((disp, canon, part, entry))
+                            continue
+                        value = code_value
+                    for part in code_parts(value):
+                        map_claims.append((disp, canon, part, None))
+                        if canon in SLIP_NORMALIZED_TO_DISPLAY or \
+                                canon.startswith("singles_basket"):
+                            code_by_cat.setdefault(
+                                canon, {"category": canon, "code": part})
+        # Reconcile every map and slips claim against the booking
+        # owner. A sole wrong category claim, a plain numbered
+        # alias claim and a stale joined aggregate are second
+        # category claims across surfaces, even when each surface
+        # looks clean alone. The joined aggregate is lawful only
+        # as the sole basket presentation of canonical numbered
+        # singles. Early pass codes with no booking owner stand.
+        booking_claims_by_code = {}
+        booking_aliases_by_code = {}
+        for _name, _entry in (booking.get("slips", {}) or {}).items():
+            if not isinstance(_entry, dict) or not _entry.get("code"):
+                continue
+            _category = slip_product_category(_name, _entry)
+            for _part in code_parts(_entry["code"]):
+                _code = _part.strip().upper()
+                if _entry.get("code_claim") is False or _entry.get("alias_of"):
+                    booking_aliases_by_code.setdefault(_code, {})[
+                        _category] = _entry
+                else:
+                    booking_claims_by_code.setdefault(_code, set()).add(
+                        _category)
+        booking_owner_by_code = {
+            code: next(iter(categories))
+            for code, categories in booking_claims_by_code.items()
+            if len(categories) == 1}
+        booked_codes_by_category = {}
+        for _code, _categories in booking_claims_by_code.items():
+            for _category in _categories:
+                booked_codes_by_category.setdefault(
+                    _category, set()).add(_code)
+        for _code, _aliases in booking_aliases_by_code.items():
+            for _category in _aliases:
+                booked_codes_by_category.setdefault(
+                    _category, set()).add(_code)
+        _numbered_booked_codes = set()
+        for _category, _codes in booked_codes_by_category.items():
+            if _category.startswith("singles_basket_"):
+                _numbered_booked_codes.update(_codes)
+        if _numbered_booked_codes:
+            booked_codes_by_category["singles_basket"] = (
+                _numbered_booked_codes)
+        numbered_map_codes = {
+            str(code).strip().upper()
+            for _disp, category, code, _value in map_claims
+            if category.startswith("singles_basket_") and code}
+        for disp, category, code, value in map_claims:
+            if not code:
+                continue
+            code_key = str(code).strip().upper()
+            booked_codes = booked_codes_by_category.get(category)
+            if booked_codes is not None and code_key not in booked_codes:
+                problems.append(
+                    f"codes map claim {category} carries code {code}, "
+                    f"not its booked code "
+                    f"{', '.join(sorted(booked_codes))}; a stale or "
+                    f"extra code for a booked category is a second "
+                    f"claim")
+                continue
+            owner = booking_owner_by_code.get(code_key)
+            if owner is None:
+                continue
+            aliases = booking_aliases_by_code.get(code_key, {})
+            if value is not None and (
+                    str(value.get("status") or "").strip().lower()
+                    == "alias" or value.get("code_claim") is False):
+                if value.get("code_claim") is True:
+                    problems.append(
+                        f"codes map alias {category} carries "
+                        f"code_claim true; an alias disclosure is "
+                        f"not a category claim")
+                disclosure = str(
+                    value.get("alias_disclosure") or "").lower()
+                alias_fields = [
+                    slip_product_category(value.get(field), {})
+                    for field in ("alias_of", "canonical_category")
+                    if value.get(field)]
+                if (category not in aliases
+                        or value.get("code_claim") is not False
+                        or not isinstance(
+                            value.get("alias_disclosure"), str)
+                        or not (
+                            value.get("status") in (None, "")
+                            or (isinstance(value.get("status"), str)
+                                and value.get("status").strip().lower()
+                                == "alias"))
+                        or not alias_fields
+                        or any(field != owner for field in alias_fields)
+                        or code_key.lower() not in disclosure
+                        or "not a separate category claim"
+                        not in disclosure):
+                    problems.append(
+                        f"codes map alias {category} for code {code} "
+                        f"does not match a proven booking alias "
+                        f"disclosure")
+                continue
+            lawful_aggregate = (
+                category == "singles_basket"
+                and owner.startswith("singles_basket_")
+                and code_key not in numbered_map_codes)
+            if category != owner and not lawful_aggregate:
+                problems.append(
+                    f"codes map claim {category} for code {code} is "
+                    f"not the canonical booking category {owner}; "
+                    f"never two category claims on one code")
+        for _entry in codes_list:
+            if not isinstance(_entry, dict) or not _entry.get("code"):
+                continue
+            _category = slip_product_category(
+                _entry.get("display_name") or _entry.get("category"),
+                _entry)
+            _parts = code_parts(_entry.get("code"))
+            for _part in _parts:
+                _code = _part.strip().upper()
+                _booked_codes = booked_codes_by_category.get(_category)
+                if _booked_codes is not None and \
+                        _code not in _booked_codes:
+                    problems.append(
+                        f"codes slips claim {_category} carries code "
+                        f"{_part}, not its booked code "
+                        f"{', '.join(sorted(_booked_codes))}; a stale "
+                        f"or extra code for a booked category is a "
+                        f"second claim")
+                    continue
+                _owner = booking_owner_by_code.get(_code)
+                if _owner is None:
+                    continue
+                _aliases = booking_aliases_by_code.get(_code, {})
+                if _entry.get("code_claim") is False or \
+                        str(_entry.get("status") or "").strip().lower() \
+                        == "alias":
+                    if _entry.get("code_claim") is True:
+                        problems.append(
+                            f"codes slips alias {_category} carries "
+                            f"code_claim true; an alias disclosure "
+                            f"is not a category claim")
+                    _disclosure = str(
+                        _entry.get("alias_disclosure") or "").lower()
+                    _alias_fields = [
+                        slip_product_category(_entry.get(field), {})
+                        for field in ("alias_of", "canonical_category")
+                        if _entry.get(field)]
+                    if (_category not in _aliases
+                            or _entry.get("code_claim") is not False
+                            or not isinstance(
+                                _entry.get("alias_disclosure"), str)
+                            or not (
+                                _entry.get("status") in (None, "")
+                                or (isinstance(
+                                        _entry.get("status"), str)
+                                    and _entry.get(
+                                        "status").strip().lower()
+                                    == "alias"))
+                            or not _alias_fields
+                            or any(field != _owner
+                                   for field in _alias_fields)
+                            or _part.lower() not in _disclosure
+                            or "not a separate category claim"
+                            not in _disclosure):
+                        problems.append(
+                            f"codes slips alias {_category} for code "
+                            f"{_part} does not match a proven "
+                            f"booking alias disclosure")
+                elif _category != _owner and not (
+                        _category == "singles_basket"
+                        and _owner.startswith("singles_basket_")):
+                    problems.append(
+                        f"codes slips claim {_category} for code "
+                        f"{_part} is not the canonical booking "
+                        f"category {_owner}; never two category "
+                        f"claims on one code")
         code_to_cats = {}
         for cat, c in code_by_cat.items():
-            code = c.get("code") if isinstance(c, dict) else None
-            if code:
-                code_to_cats.setdefault(code, set()).add(cat)
+            if isinstance(c, dict):
+                for part in code_parts(c.get("code")):
+                    code_to_cats.setdefault(
+                        part.strip().upper(), set()).add(cat)
         for code, cats in sorted(code_to_cats.items()):
-            if len(cats) > 1:
-                # F-351: identical booked leg sets share one share code
-                # deterministically -- one product, not a D-21 violation.
-                _sets = []
-                for _n, _b in (booking.get("slips", {}) or {}).items():
-                    if _b.get("code") == code:
-                        _sets.append(frozenset(
-                            (l.get("eventId"), str(l.get("bound_market_id")),
-                             str(l.get("bound_specifier") or ""),
-                             str(l.get("bound_outcome") or ""))
-                            for l in _b.get("booked_legs", [])))
-                if not _sets or len(set(_sets)) != 1:
-                    problems.append(
-                        f"code {code} serves two products in codes.json: "
-                        f"{sorted(cats)}")
+            if len(cats) <= 1:
+                continue
+            booking_rows = []
+            for _n, _b in (booking.get("slips", {}) or {}).items():
+                if not isinstance(_b, dict) or code not in {
+                        part.strip().upper()
+                        for part in code_parts(_b.get("code"))}:
+                    continue
+                _cat = slip_product_category(_n, _b)
+                _leg_set = frozenset(
+                    (l.get("eventId"),
+                     str(l.get("bound_market")
+                         or l.get("bound_market_id") or ""),
+                     str(l.get("bound_specifier") or ""),
+                     str(l.get("bound_outcome") or ""))
+                    for l in _b.get("booked_legs", [])
+                    if isinstance(l, dict))
+                booking_rows.append((_cat, _n, _b, _leg_set))
+            claims = [row for row in booking_rows
+                      if row[2].get("code_claim") is not False
+                      and not row[2].get("alias_of")]
+            aliases = [row for row in booking_rows
+                       if row[2].get("code_claim") is False
+                       or row[2].get("alias_of")]
+            claim_categories = {row[0] for row in claims}
+            valid_alias = bool(
+                booking_rows and len(claim_categories) == 1 and aliases
+                and len({row[3] for row in booking_rows}) == 1
+                and booking_rows[0][3])
+            if valid_alias:
+                canonical_cat, _canonical_name, canonical, _set = claims[0]
+                declared = {
+                    slip_product_category(value, {})
+                    for _cat, _name, _entry, _set in claims
+                    for value in _entry.get("alias_categories") or []}
+                for alias_cat, _alias_name, alias, _alias_set in aliases:
+                    codes_entry = code_by_cat.get(alias_cat) or {}
+                    disclosure = str(alias.get("alias_disclosure") or "")
+                    codes_disclosure = str(
+                        codes_entry.get("alias_disclosure") or "")
+                    if (slip_product_category(alias.get("alias_of"), {})
+                            != canonical_cat
+                            or slip_product_category(
+                                alias.get("canonical_category"), {})
+                            != canonical_cat
+                            or alias.get("code_claim") is not False
+                            or alias_cat not in declared
+                            or code.lower() not in disclosure.lower()
+                            or "not a separate category claim"
+                            not in disclosure.lower()
+                            or codes_entry.get("code_claim") is not False
+                            or slip_product_category(
+                                codes_entry.get("alias_of"), {})
+                            != canonical_cat
+                            or code.lower()
+                            not in codes_disclosure.lower()
+                            or "not a separate category claim"
+                            not in codes_disclosure.lower()):
+                        valid_alias = False
+            if not valid_alias:
+                problems.append(
+                    f"code {code} serves two products in codes.json: "
+                    f"{sorted(cats)}; never two category claims on "
+                    f"one code, keep one canonical category plus "
+                    f"alias disclosure or build a distinct lawful "
+                    f"leg set")
         booking_names = set(booking.get("slips", {}).keys())
         booking_names_canon = {slip_canonical(n) for n in booking_names}
         booking_names_canon |= {
             v.get("category") for v in booking.get("slips", {}).values()
             if isinstance(v, dict) and v.get("category")}
         for _bn, _bv in (booking.get("slips", {}) or {}).items():
-            if isinstance(_bv, dict) and _bv.get("category") == "singles_basket":
-                _tail = str(_bn).rsplit(" ", 1)[-1]
-                if _tail.isdigit():
-                    booking_names_canon.add("singles_basket_%s" % _tail)
+            if isinstance(_bv, dict):
+                booking_names_canon.add(
+                    slip_product_category(_bn, _bv))
         for c in codes_list:
-            if isinstance(c, dict) and slip_canonical(c.get("category")) not in booking_names_canon:
+            if isinstance(c, dict) and slip_product_category(
+                    c.get("display_name") or c.get("category"), c) \
+                    not in booking_names_canon:
                 problems.append(f"codes.json has {c.get('category')} with no matching booking slip (orphan code)")
         superseded = set()
         sup = booking.get("supersedes") or ""
         if isinstance(sup, str):
             superseded = set(re.findall(r"\b[A-Z0-9]{6}\b", sup))
-        delivered_codes = {c.get("code") for c in code_by_cat.values()
-                           if isinstance(c, dict) and c.get("code")}
-        bad_sup = delivered_codes & superseded
+        delivered_codes = {
+            part.strip().upper()
+            for c in code_by_cat.values() if isinstance(c, dict)
+            for part in code_parts(c.get("code"))}
+        bad_sup = delivered_codes & {
+            str(code).strip().upper() for code in superseded}
         if bad_sup:
             problems.append(f"superseded code(s) delivered: {sorted(bad_sup)}")
         for name, b in (booking.get("slips", {}) or {}).items():
@@ -4141,6 +4614,7 @@ def main():
                                           "band ceiling")):
                             problems.append(
                                 f"{name}: booked composition {_v}")
+                    _gate = b.get("post_backfill_gate")
                     if booked < requested and not (
                             b.get("shortfall")
                             or (isinstance(_gate, dict)
@@ -4179,13 +4653,12 @@ def main():
                 name, b, _original_n, _cand_n)
             if _acct:
                 problems.append(_acct)
-            _cat = b.get("category") or slip_canonical(name)
-            if _cat == "singles_basket":
-                _tail = str(name).rsplit(" ", 1)[-1]
-                if _tail.isdigit():
-                    _cat = "singles_basket_%s" % _tail
+            _cat = slip_product_category(name, b)
             c = code_by_cat.get(_cat)
-            if c and c.get("code") != b.get("code"):
+            if c and {part.strip().upper()
+                      for part in code_parts(b.get("code"))} - {
+                    part.strip().upper()
+                    for part in code_parts(c.get("code"))}:
                 problems.append(f"{name}: codes.json {c.get('code')} != booking {b.get('code')}")
             if _cat not in code_by_cat and not faithful_drop:
                 problems.append(f"{name}: booked slip has no codes.json entry")
@@ -4321,7 +4794,11 @@ def main():
                     "in report" % _code)
         _codes_path = p(opt.get("codes"))
         rep_warns = []
-        if _codes_path and os.path.exists(_codes_path):
+        # The pre-booking report carries no codes for this
+        # board yet, so stale codes from an earlier board
+        # must never fail or pass the report item here.
+        if not prebooking and _codes_path \
+                and os.path.exists(_codes_path):
             try:
                 _codes_doc = json.load(open(_codes_path,
                                             encoding="utf-8"))
@@ -4778,6 +5255,20 @@ def main():
             and not verifier_missing_final and not verifier_problems:
         items["an-verifier"]["blocking"] = False
 
+    if prebooking:
+        # The pre-booking record is judged by composition
+        # against the checklist template itself, so it must
+        # carry the template blocking flags exactly, with no
+        # runtime demotion, and exactly the six booking,
+        # post-booking and delivery items pending. Forcing
+        # both here, before summary counts and the final
+        # gate, keeps the record internally reconciled.
+        for _tpl_item in tpl["items"]:
+            if _tpl_item["id"] in items:
+                items[_tpl_item["id"]]["blocking"] = \
+                    _tpl_item["blocking"]
+        force_prebooking_pending(items)
+
     out_items = []
     for it in tpl["items"]:
         if it["id"] not in items:
@@ -4807,15 +5298,50 @@ def main():
                 pass
     blocked_bad, nonblocking_fails = final_gate(
         out_items, final, closeout=closeout,
-        ship_with_fail_reason=ship_with_fail_reason)
+        ship_with_fail_reason=ship_with_fail_reason,
+        prebooking=prebooking)
+    # The checklist carries the one generation its loaded final
+    # artefacts prove. A conflict is recorded and blocks the final
+    # gate. It is never resolved by silently choosing one side.
+    generation_id = None
+    generation_conflict = None
+    try:
+        if isinstance(verifier, dict) \
+                and verifier.get("generation_conflict"):
+            raise board_generation.GenerationConflict(
+                "verifier generation identity conflicts: %s"
+                % verifier["generation_conflict"])
+        # The pre-booking pass takes its generation from the
+        # board artefacts and the verifier only. Booking and
+        # codes records do not exist yet for this board, so a
+        # stale side record must never supply the identity.
+        _generation_sources = (vdata, sdata) if prebooking else \
+            (vdata, sdata, booking, codes)
+        generation_id = board_generation.resolve_generation(
+            *_generation_sources,
+            verifier if isinstance(verifier, dict) else None,
+            run_dir=run, early=_early_board)
+    except board_generation.GenerationConflict as exc:
+        generation_conflict = str(exc)
+        # Record the conflict on every run. Block only a final
+        # run, so an interim checklist beside stale codes does
+        # not stop the build pipeline. Servy and acceptance still
+        # refuse the conflicted checklist as final proof.
+        if final:
+            blocked_bad = True
     gate_record = {
         "final": final,
+        "pass": ("pre-booking" if prebooking else
+                 "closeout" if closeout else
+                 "final" if final else "interim"),
         "blocked": blocked_bad,
         "nonblocking_fails": nonblocking_fails,
         "ship_with_fail_reason": ship_with_fail_reason,
         "shipped_with_fail_disclosure": bool(
             final and nonblocking_fails and not blocked_bad),
     }
+    if generation_conflict:
+        gate_record["generation_conflict"] = generation_conflict
     fp["verdicts_count"] = len(vs)
     fp["slips_count"] = len(slip_legs)
     result = {"run_dir": run, "version": tpl.get("version"),
@@ -4829,7 +5355,27 @@ def main():
               "board_fingerprint": fp,
               "badge_colours": BADGE,
               "items": out_items}
-    atomic_write_json(os.path.join(run, "checklist.json"), result)
+    result["checklist_pass"] = gate_record["pass"]
+    # Lane 112: content fingerprint beside the raw byte
+    # fingerprint, so composition can bind every governing
+    # record to the same selections even after a producer
+    # rewrites board bytes without changing selections.
+    _content_fingerprint = \
+        board_generation.board_content_fingerprint(vdata, sdata)
+    result["board_content_fingerprint"] = _content_fingerprint
+    if generation_id:
+        result["generation_id"] = generation_id
+    if generation_conflict:
+        result["generation_conflict"] = generation_conflict
+    # The pre-booking pass writes its own record name, so the
+    # post-booking final checklist can never overwrite the
+    # proof that judged the board before booking, and the
+    # early and main passes never overwrite each other.
+    _checklist_name = (
+        ("early_checklist_prebooking.json" if _early_board
+         else "checklist_prebooking.json")
+        if prebooking else "checklist.json")
+    atomic_write_json(os.path.join(run, _checklist_name), result)
     # HTML fragment (every field escaped — evidence can contain team names,
     # market names and quotes that must never become markup).
     rows = "".join(
@@ -4860,14 +5406,16 @@ def main():
             f"unless a ship-with-fail reason is recorded here. "
             f"Generated {result['generated_at_utc'][:19]}Z.</p>\n"
             f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
-    atomic_write_text(os.path.join(run, "checklist.html"),
+    _checklist_html = _checklist_name.replace(".json", ".html")
+    atomic_write_text(os.path.join(run, _checklist_html),
                       board_presentation.clean_dashes(frag))
     print(f"checklist: {n_pass} PASS, {n_fail} FAIL, {n_warn} WARN, {n_na} N/A, {n_pend} PENDING "
           f"(validator exit {val_exit})")
     for x in out_items:
         if x["status"] in ("FAIL", "WARN"):
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
-    print("wrote checklist.json and checklist.html in " + run)
+    print("wrote %s and %s in %s"
+          % (_checklist_name, _checklist_html, run))
     if nonblocking_fails:
         if final and not blocked_bad and nonblocking_fails == ["rep-fixtures"]:
             note = " (shipped with disclosure: fixtures file withheld)"

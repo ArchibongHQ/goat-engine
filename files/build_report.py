@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import slip_builder  # NE11: slip categories come from slips_config.json
+import board_generation
 import run_date as _run_date  # one calendar date from any run label
 import booking_links  # SportyBet code + load link on delivered boards
 import tomorrow_close  # BG-02 slip trimmer fields (line 340)
@@ -2870,7 +2871,18 @@ def slip_table(slips, codes, display=None, booked_names=None,
             "cancelled", "canceled", "superseded")}
     for i, s in enumerate(slips, 1):
         code = ""
-        if codes:
+        _alias_entry = booked_by_category.get(s.get("category")) or {}
+        _is_alias = (_alias_entry.get("code_claim") is False
+                     or bool(_alias_entry.get("alias_of")))
+        _basket_alias_entries = [
+            entry for entry in booked_entries or []
+            if isinstance(entry, dict)
+            and s.get("category") == "singles_basket"
+            and str(entry.get("category") or "").startswith(
+                "singles_basket")
+            and (entry.get("code_claim") is False
+                 or entry.get("alias_of"))]
+        if codes and not _is_alias:
             # D-21: resolve across the three codes-map keyings
             # (achieved name, config display name, internal name);
             # the numeric index is the last resort, as before.
@@ -2902,7 +2914,16 @@ def slip_table(slips, codes, display=None, booked_names=None,
         # legged slip with no code yet says so in accurate wording — no
         # stale 06:00 reference, since this board may be delivered at
         # any hour (the regen board went out at ~14:00 WAT).
-        if s.get("standing_code") and code:
+        if _is_alias or (_basket_alias_entries and not code):
+            _disclosure = _alias_entry.get("alias_disclosure") or " ".join(
+                str(entry.get("alias_disclosure") or "")
+                for entry in _basket_alias_entries)
+            code_cell = "<i>%s</i>" % esc(
+                _disclosure
+                or "Alias disclosure only. This category has the "
+                   "identical leg set as the canonical category and "
+                   "is not a separate category claim.")
+        elif s.get("standing_code") and code:
             code_cell = (booking_links.codes_html(code, bold=True)
                          + " <i>Standing code. It was already booked, "
                            "and no legs from it are in this board "
@@ -2946,6 +2967,21 @@ def slip_table(slips, codes, display=None, booked_names=None,
                 and "trial slip" not in raw_note.lower()
                 and "slip score" not in raw_note.lower()):
             note_lines.append(raw_note)
+        for _basket_alias in _basket_alias_entries:
+            if code and _basket_alias.get("alias_disclosure"):
+                note_lines.append(_basket_alias["alias_disclosure"])
+        _canonical_entry = booked_by_category.get(
+            s.get("category")) or {}
+        for _alias_category in (
+                _canonical_entry.get("alias_categories") or []):
+            _alias = booked_by_category.get(_alias_category) or {}
+            _alias_name = (_alias.get("display_name")
+                           or (display or {}).get(_alias_category)
+                           or _alias_category)
+            note_lines.append(
+                "Alias disclosure: %s has the identical leg set and "
+                "same code %s. It is not a separate category claim."
+                % (_alias_name, code or _canonical_entry.get("code")))
         note = "".join(
             "<br><span class='meta'>%s</span>" % esc(line)
             for line in note_lines)
@@ -3056,6 +3092,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
             % (code_cell, copy_buttons)) if code else (
             "<div class='empty'>%s</div>" % code_cell)
         status = "Booked" if code else (
+            "Alias" if (_is_alias or _basket_alias_entries) else
             "Empty" if not s["legs"] else "Code pending")
         code_parts = booking_links.split_codes(code)
         metric_count = len(code_parts) if (
@@ -3111,6 +3148,7 @@ def slip_table(slips, codes, display=None, booked_names=None,
     groups = []
     for title, statuses in (
             ("Booked slips", ("Booked",)),
+            ("Alias disclosures", ("Alias",)),
             ("Code pending", ("Code pending",)),
             ("No code today", ("Empty",))):
         cards = [card for _key, status, card in rows if status in statuses]
@@ -5500,7 +5538,9 @@ def _release_gate_booking_time():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _slips_envelope_flags(verdicts_data, now=None):
+def _slips_envelope_flags(verdicts_data, now=None,
+                          generation_id=None,
+                          generation_conflict=None):
     """Top level slips stamps carried from the verdicts envelope.
 
     A slips rebuild from promoted finals must keep the Arbiter
@@ -5513,16 +5553,30 @@ def _slips_envelope_flags(verdicts_data, now=None):
     generated time and no promoted stamps invented.
     """
     data = verdicts_data if isinstance(verdicts_data, dict) else {}
+    conflict = generation_conflict or data.get("generation_conflict")
     if data.get("arbiter_promoted") is not True:
-        return {"generated_at": (
+        flags = {"generated_at": (
             data.get("generated_at_utc")
             or datetime.now(timezone.utc).isoformat())}
+        if conflict:
+            flags["generation_conflict"] = conflict
+            return flags
+        effective = generation_id or data.get("generation_id")
+        if effective:
+            flags["generation_id"] = effective
+        return flags
     moment = now or datetime.now(timezone.utc)
     flags = {
         "generated_at": moment.isoformat(),
         "arbiter_promoted": True,
         "pool": "arbiter_final_picks_only",
     }
+    if conflict:
+        flags["generation_conflict"] = conflict
+    else:
+        effective = generation_id or data.get("generation_id")
+        if effective:
+            flags["generation_id"] = effective
     if data.get("arbiter_promoted_at_wat"):
         flags["arbiter_promoted_at_wat"] = data[
             "arbiter_promoted_at_wat"]
@@ -5612,7 +5666,8 @@ def _aimode_gate_inputs(verdicts_sorted, slips):
 
 
 def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
-                      board_type="main", use_existing_slips=False):
+                      board_type="main", use_existing_slips=False,
+                      generation_id=None, generation_conflict=None):
     """Slice D release gate, fail closed (19 Dec 2026 wiring).
 
     Runs on the full render path only, before slips.json is
@@ -5682,6 +5737,14 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
         # withholds instead of shipping pre-Arbiter picks.
         _board["arbiter_promoted"] = bool(arbiter_promoted)
     _gate = release_gates.release_gate(_board, cfg=_gate_cfg)
+    if generation_conflict:
+        _gate["passed"] = False
+        _gate["withheld"] = True
+        _gate.setdefault("checks", {})["generation_identity"] = {
+            "passed": False, "failures": [generation_conflict]}
+        _gate["generation_conflict"] = generation_conflict
+    elif generation_id:
+        _gate["generation_id"] = generation_id
     with open(os.path.join(BASE, "release_gate.json"), "w",
               encoding="utf-8") as _fh:
         json.dump(_gate, _fh, indent=2)
@@ -5710,6 +5773,37 @@ def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
         LAST_FUNNEL_CENSUS = dict(LAST_FUNNEL_CENSUS)
         LAST_FUNNEL_CENSUS["macro_floors"] = _macro
     return _gate
+
+
+def _bind_governing_records_after_build(
+        base, slips_only, release_gate_result):
+    """Bind governing records only to a board they judged.
+
+    A slips only rebuild runs no release gate and renders no
+    report, so it must bind neither the release record nor
+    the Arbiter record to the rebuilt slips. Leaving their
+    older fingerprints in place is the safe result, because
+    composition then refuses the changed board by name. A
+    full build binds the Arbiter record to the final slips.
+    It binds the release record only when the release gate
+    ran and passed in this same process, so a failed or
+    skipped gate can never launder an older release pass
+    onto new slips.
+    """
+    bound = {"release_gate.json": False,
+             "arbiter_record.json": False}
+    if slips_only:
+        return bound
+    bound["arbiter_record.json"] = \
+        board_generation.bind_record_to_final_board(
+            base, "arbiter_record.json")
+    if isinstance(release_gate_result, dict) \
+            and release_gate_result.get("passed") is True \
+            and release_gate_result.get("withheld") is False:
+        bound["release_gate.json"] = \
+            board_generation.bind_record_to_final_board(
+                base, "release_gate.json")
+    return bound
 
 
 def main(argv=None):
@@ -5805,6 +5899,23 @@ def main(argv=None):
             sharp_closes = None
     verdicts_data = load("verdicts.json")
     verdicts = verdicts_data["verdicts"]
+    _generation_id = None
+    _generation_conflict = None
+    try:
+        _existing_slips_doc = (
+            load("slips.json", None) if args.use_existing_slips
+            else None)
+        _generation_id = board_generation.resolve_generation(
+            verdicts_data, _existing_slips_doc, run_dir=BASE)
+    except board_generation.GenerationConflict as _exc:
+        _generation_conflict = str(_exc)
+    if args.slips_only and _generation_conflict:
+        # Refuse before re-audit, slip building or any file write.
+        # A mixed generation slips rebuild must leave the existing
+        # slips file bytes exactly as they were.
+        raise SystemExit(
+            "generation identity conflict, slips withheld: %s"
+            % _generation_conflict)
     # B1: story verdicts are optional -- a v3-only board has none.
     story_data = load("story_verdicts.json", {}) or {}
     story_by_id = {s["eventId"]: s
@@ -6001,13 +6112,16 @@ def main(argv=None):
     # full render path only. --slips-only is a pre-checklist
     # rebuild and skips the gate by design; the cron step 7B
     # full build is the gating build before the booker runs.
+    _release_gate_result = None
     if not args.slips_only:
-        _run_release_gate(
+        _release_gate_result = _run_release_gate(
             verdicts_sorted, slips,
             arbiter_promoted=verdicts_data.get(
                 "arbiter_promoted", False),
             board_type=args.board_type,
-            use_existing_slips=args.use_existing_slips)
+            use_existing_slips=args.use_existing_slips,
+            generation_id=_generation_id,
+            generation_conflict=_generation_conflict)
     # --use-existing-slips: the gated file on disk IS the board of
     # record -- do not rewrite it (re-serialising would change its
     # bytes and make the checklist's recorded board fingerprint read
@@ -6030,7 +6144,10 @@ def main(argv=None):
             # Promoted finals keep their top level stamps and
             # a true rebuild time. See _slips_envelope_flags.
             json.dump({"date": _slips_date,
-                       **_slips_envelope_flags(verdicts_data),
+                       **_slips_envelope_flags(
+                           verdicts_data,
+                           generation_id=_generation_id,
+                           generation_conflict=_generation_conflict),
                        # Board flags travel with the board (16 Dec
                        # 2026): the checklist judges rank order and
                        # R22 under these, not the checker shell.
@@ -6053,6 +6170,16 @@ def main(argv=None):
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
+    # Lane 112: the release gate and the Arbiter producer
+    # judged the board before this build rewrote slips.json.
+    # Lane 123: only a full build may bind those records to
+    # the written slips, and the release record binds only
+    # when its gate passed in this same process. A slips only
+    # rebuild binds neither record, so an older pass keeps
+    # its older fingerprint and composition refuses the
+    # changed board instead of laundering the pass.
+    _bind_governing_records_after_build(
+        BASE, args.slips_only, _release_gate_result)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")
@@ -6337,6 +6464,10 @@ def main(argv=None):
         cutoff_time=_cutoff_time, scored_days=_scored_days,
         sample_size=_sample, enrichment=enrichment,
         events=ev_by_id)
+    if _generation_id:
+        _board_data["generation_id"] = _generation_id
+    if _generation_conflict:
+        _board_data["generation_conflict"] = _generation_conflict
     # Combined reports gate decisions: publish the measurement on
     # every board. The lawful share counts real expected goals
     # selections only. Proxy or mirrored values are named
@@ -6365,6 +6496,7 @@ def main(argv=None):
     doc = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{('<meta name="board-generation-id" content="' + esc(_generation_id) + '">') if _generation_id else ''}
 <title>{revised_title}GOAT AI, daily report, {report_date_long}</title>
 <style>{CSS}</style></head>
 <body>{hero_html}

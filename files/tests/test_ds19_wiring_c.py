@@ -102,8 +102,110 @@ class BookerRefuseIfWithheld(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
     def test_passed_board_allowed(self):
-        self._gate('{"passed": true}')
-        self.assertIsNone(self.bsa.refuse_if_withheld(self.tmp.name))
+        # 25 Dec 2026 composition rule: a release pass alone is
+        # diagnostic, never booking permission. The board is
+        # allowed only when validator, Arbiter verification,
+        # checklist, exact-head suite and release gate all pass
+        # on one generation identity.
+        import hashlib
+        gen = "board-wiring-c-gen"
+        run = self.tmp.name
+
+        def write(name, doc):
+            with open(os.path.join(run, name), "w",
+                      encoding="utf-8") as fh:
+                json.dump(doc, fh)
+
+        def sha(name):
+            with open(os.path.join(run, name), "rb") as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
+
+        leg = {"eventId": "sr:match:1", "home": "Home FC",
+               "away": "Away FC",
+               "kickoff_wat": "2026-12-25T18:00",
+               "market": "Over/Under", "specifier": "total=2.5",
+               "outcome": "Over 2.5", "market_id": "18",
+               "bookAs": {"market_name": "Over/Under",
+                          "specifier": "total=2.5",
+                          "selection_desc": "Over 2.5"},
+               "odds": 1.9}
+        write("verdicts.json",
+              {"generation_id": gen,
+               "verdicts": [dict(leg, verdict="SELECTION")]})
+        write("slips.json",
+              {"generation_id": gen,
+               "slips": [{"category": "three_odds",
+                          "name": "3.15 odds",
+                          "legs": [leg]}]})
+        import board_generation
+        fingerprint = \
+            board_generation.board_content_fingerprint_files(run)
+        self._gate(json.dumps(
+            {"passed": True, "withheld": False,
+             "generation_id": gen,
+             "board_content_fingerprint": fingerprint,
+             "checks": {"board_content": {"passed": True,
+                                           "failures": []}}}))
+        with open(os.path.join(FILES, "run_checklist.json"),
+                  encoding="utf-8") as fh:
+            _template = json.load(fh)
+        _pending = {"book-buffer", "book-live", "book-verify",
+                    "postbook-quality", "rep-deliver",
+                    "wa-deliver"}
+        _items = [{
+            "id": item["id"], "blocking": item["blocking"],
+            "status": ("PENDING" if item["id"] in _pending
+                       else "PASS"),
+            "evidence": "fixture evidence",
+        } for item in _template["items"]]
+        _summary = {"PASS": 0, "FAIL": 0, "WARN": 0,
+                    "N/A": 0, "PENDING": 0}
+        for _item in _items:
+            _summary[_item["status"]] += 1
+        write("checklist_prebooking.json", {
+            "generation_id": gen,
+            "board_content_fingerprint": fingerprint,
+            "validator_exit": 0,
+            "verifier_exit": 0, "verifier_result": "PASS",
+            "checklist_pass": "pre-booking",
+            "final_gate": {"final": True,
+                           "pass": "pre-booking",
+                           "blocked": False,
+                           "nonblocking_fails": [],
+                           "ship_with_fail_reason": None},
+            "board_fingerprint": {
+                "verdicts": {"file": "verdicts.json",
+                             "sha256": sha("verdicts.json")},
+                "slips": {"file": "slips.json",
+                          "sha256": sha("slips.json")}},
+            "summary": _summary,
+            "items": _items})
+        write("arbiter_record.json", {
+            "generation_id": gen, "withheld": False,
+            "board_content_fingerprint": fingerprint,
+            "booking_allowed": True,
+            "board_verification": {
+                "ok": True, "withheld": False,
+                "booking_allowed": True, "failures": []}})
+        write("suite_result.json", {
+            "generation_id": gen, "status": "PASS",
+            "board_content_fingerprint": fingerprint,
+            "exit_code": 0, "repo_head": "d" * 40,
+            "run_date": os.path.basename(run),
+            "result_line": "OK (skipped=33)",
+            "log_completed_at_utc":
+                datetime.now(timezone.utc).isoformat(),
+            "recorded_at_utc":
+                datetime.now(timezone.utc).isoformat()})
+        self.assertIsNone(self.bsa.refuse_if_withheld(run))
+
+    def test_release_pass_alone_refused(self):
+        # The 25 Dec 2026 incident shape in miniature: release
+        # passed, every governing record beside it absent.
+        self._gate('{"passed": true, "withheld": false}')
+        with self.assertRaises(SystemExit) as ctx:
+            self.bsa.refuse_if_withheld(self.tmp.name)
+        self.assertEqual(ctx.exception.code, 2)
 
 
 class ManifestUnion(unittest.TestCase):

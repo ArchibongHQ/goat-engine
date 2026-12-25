@@ -146,6 +146,7 @@ from zoneinfo import ZoneInfo
 # story_selector.py) still live one level up, in files/.
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+import board_generation  # noqa: E402
 
 # The merged verifier, re-exported: goal_verifier.py is the canonical
 # entry module; goat_verifier.py keeps its filename so every existing
@@ -1797,7 +1798,8 @@ def promote_swapped_board(run_dir, date, prefix=""):
     # ({date, generated_at, note, slips}), so it copies verbatim; a
     # bare-list swapped slips file is wrapped in the same envelope.
     with open(swapped_verdicts_path, encoding="utf-8") as fh:
-        swapped_verdicts = json.load(fh)
+        swapped_verdicts_doc = json.load(fh)
+    swapped_verdicts = swapped_verdicts_doc
     if isinstance(swapped_verdicts, dict):
         swapped_verdicts = swapped_verdicts.get("verdicts")
     if not isinstance(swapped_verdicts, list):
@@ -1848,10 +1850,30 @@ def promote_swapped_board(run_dir, date, prefix=""):
 
     verdicts_name = "%sverdicts.json" % prefix
     slips_name = "%sslips.json" % prefix
+    try:
+        generation_id = board_generation.resolve_generation(
+            board_generation.load_json_doc(
+                os.path.join(run_dir, verdicts_name)),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, slips_name)),
+            swapped_slips,
+            swapped_verdicts_doc
+            if isinstance(swapped_verdicts_doc, dict)
+            else {"verdicts": swapped_verdicts},
+            run_dir=run_dir, early=(prefix == "early_"))
+    except board_generation.GenerationConflict as exc:
+        raise RuntimeError(
+            "promotion refused: generation identity conflict: %s"
+            % exc)
+    if generation_id:
+        board_generation.strip_generation_keys(swapped_slips)
+        swapped_slips["generation_id"] = generation_id
 
     def _promoted_verdicts_envelope():
         target = os.path.join(run_dir, verdicts_name)
         envelope = {"date": date, "verdicts": swapped_verdicts}
+        if generation_id:
+            envelope["generation_id"] = generation_id
         try:
             with open(target, encoding="utf-8") as fh:
                 current = json.load(fh)
@@ -1859,11 +1881,14 @@ def promote_swapped_board(run_dir, date, prefix=""):
             return envelope
         if isinstance(current, dict):
             for key, value in current.items():
-                if key == "verdicts":
+                if key == "verdicts" or key in \
+                        board_generation.GENERATION_KEYS:
                     continue
                 if isinstance(value, (str, int, float, bool)) \
                         or value is None:
                     envelope[key] = value
+            if generation_id:
+                envelope["generation_id"] = generation_id
                 # Any other (list/dict) top-level key is board data from
                 # the pre-verifier merge — dropped, not carried forward.
         return envelope
@@ -2912,6 +2937,16 @@ def run_goal_verifier(args, params, timestamp):
     print("goal_verifier: priced-lines audit — %d lines checked, "
           "%d mismatches (%d DNB text defects)"
           % (pl_checked, pl_mismatch, pl_dnb))
+    generation_id = None
+    generation_conflict = None
+    try:
+        generation_id = board_generation.resolve_generation(
+            board_generation.load_json_doc(args["verdicts"]),
+            board_generation.load_json_doc(args["slips"]),
+            run_dir=args.get("run_dir") or out_dir,
+            early=(result_prefix == "early_"))
+    except board_generation.GenerationConflict as exc:
+        generation_conflict = str(exc)
     result = {
         "verdict": verdict_word,
         "exit_code": 0,
@@ -2922,6 +2957,8 @@ def run_goal_verifier(args, params, timestamp):
         "params_version": params.get("version", "?"),
         "params": params,
         "board_hash": digest,
+        "generation_id": generation_id,
+        "generation_conflict": generation_conflict,
         "scope": "all",
         "scope_slips": sorted(slips_by_name),
         "fair_price_source": fair_source,
@@ -3011,6 +3048,8 @@ def run_goal_verifier(args, params, timestamp):
                    "disagreement_share": disagree_share,
                    "integrity": integrity,
                    "engine_selfcheck": result.get("engine_selfcheck")})
+        withheld["generation_id"] = generation_id
+        withheld["generation_conflict"] = generation_conflict
         withheld["verdict"] = "WITHHELD"
         withheld["exit_code"] = 2
         withheld["would_block"] = True

@@ -365,6 +365,44 @@ class TestReviewBlockers(unittest.TestCase):
             self.assertEqual(
                 len(json.load(f).get("notices", [])), len(notices))
 
+    def test_unsafe_repeat_on_new_generation_reemits_and_rebinds(self):
+        d = self._run_dir()
+        for name in ("verdicts.json", "slips.json"):
+            with open(os.path.join(d, name), "w") as f:
+                json.dump({"generation_id": "generation-one"}, f)
+        items = [_item("new-check", "New check",
+                       "Fresh evidence.")]
+        with open(os.path.join(d, "checklist.json"), "w") as f:
+            json.dump(_checklist(items), f)
+        self.assertEqual(
+            self._emit(d, "--artifact", "ABC123.html"), 3)
+        with open(os.path.join(
+                d, "withheld_%s.json" % RUN_DATE)) as f:
+            first = json.load(f)
+        self.assertEqual(first.get("generation_id"),
+                         "generation-one")
+        for name in ("verdicts.json", "slips.json"):
+            with open(os.path.join(d, name), "w") as f:
+                json.dump({"generation_id": "generation-two"}, f)
+        self.assertEqual(
+            self._emit(d, "--artifact", "ABC123.html"), 3)
+        with open(os.path.join(
+                d, "withheld_%s.json" % RUN_DATE)) as f:
+            second = json.load(f)
+        self.assertEqual(second.get("generation_id"),
+                         "generation-two")
+        self.assertNotEqual(second.get("bound_sha256"),
+                            first.get("bound_sha256"))
+        with open(os.path.join(d, "ledger.json")) as f:
+            notices = json.load(f).get("notices", [])
+        unsafe = [n for n in notices
+                  if n.get("source_sha256") in (
+                      first.get("bound_sha256"),
+                      second.get("bound_sha256"))]
+        self.assertEqual(len(unsafe), 2)
+        self.assertEqual(
+            self._emit(d, "--artifact", "ABC123.html"), 4)
+
     def test_older_event_without_page_hash_migrates_once(self):
         d = self._run_dir()
         self.assertEqual(self._emit(d), 0)

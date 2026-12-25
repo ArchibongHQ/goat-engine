@@ -47,6 +47,15 @@ import sys
 import time
 from datetime import datetime, timezone
 
+# Release gate composition (25 Dec 2026): Feeling Lucky mints a
+# code from the main board generation, so it applies the same
+# one authoritative decision as the pipeline booker. A withheld
+# or disagreeing main board can never mint a Feeling Lucky code
+# from a stale slip file. The module syncs with the gate set;
+# if it is absent the import fails and nothing mints.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from release_gate_composition import assess_release_composition  # noqa: E402
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # book_main_slips.py lives in the run folder (the copy the board used);
 # it is NOT in the live files dir. Resolve candidate dirs from --run-dir
@@ -75,6 +84,8 @@ sys.path.insert(0, _HERE)
 import book_main_slips as bms  # noqa: E402
 import safety_gates  # noqa: E402 delivered board proof guard
 import run_date as _run_date  # noqa: E402 one calendar date from any run label
+import board_generation  # noqa: E402
+import delivery_receipts  # noqa: E402
 
 SLIP_NAME = "feeling_lucky"
 RATE_LIMIT_WAIT_S = 180
@@ -138,12 +149,61 @@ def main():
     run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
         os.path.expanduser(f"~/workspace/daily-runs/{today}")
     out_dir = args.out_dir or run_dir
+    if not args.dry_run:
+        composition = assess_release_composition(run_dir)
+        if not composition["booking_allowed"]:
+            for failure in composition["failures"]:
+                print(f"FATAL: release gate composition: "
+                      f"{failure}")
+            print("FATAL: governing gate records do not agree "
+                  "on one passing generation; Feeling Lucky "
+                  "refuses to mint exactly as the pipeline "
+                  "booker refuses")
+            return 2
     journal_path = os.path.join(out_dir, "feeling_lucky_journal.json")
     code_path = os.path.join(out_dir, "feeling_lucky_code.json")
 
     with open(os.path.join(run_dir, "feeling_lucky.json"),
               encoding="utf-8") as f:
         slip = json.load(f)
+    try:
+        # Acceptance judges the merged delivery declaration set,
+        # including legacy correction sibling files. Resolve
+        # against its top level latest generation only, so older
+        # correction rows do not create a false conflict.
+        delivery_doc = delivery_receipts.load_delivery_receipts_set(
+            run_dir)
+        delivery_source = None
+        if isinstance(delivery_doc, dict):
+            delivery_source = {
+                "generation_id": delivery_doc.get("generation_id"),
+                "generation_conflict": delivery_doc.get(
+                    "generation_conflict")}
+        generation_id = board_generation.resolve_generation(
+            slip,
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "slips.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "arbiter_record.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "release_gate.json")),
+            board_generation.load_json_doc(
+                os.path.join(run_dir, "suite_result.json")),
+            delivery_source,
+            run_dir=run_dir)
+        carried = board_generation.conflict_in_paths(
+            [journal_path, code_path])
+        if carried:
+            raise board_generation.GenerationConflict(
+                "carried Feeling Lucky record records a "
+                "generation conflict: %s" % carried)
+    except (board_generation.GenerationConflict,
+            delivery_receipts.ReceiptError) as exc:
+        print("FATAL: generation identity conflict, Feeling Lucky "
+              "booking refused: %s" % exc)
+        return 2
     legs = slip.get("legs") or []
     if not legs:
         print("NO SLIP: feeling_lucky.json has 0 legs — nothing to book")
@@ -235,6 +295,7 @@ def main():
         archive_superseded(journal, slip.get("board_fingerprint"))
     journal["slips"][SLIP_NAME] = {
         "code": code_info["code"],
+        "generation_id": generation_id,
         "board_fingerprint": slip.get("board_fingerprint"),
         "supersedes_board_fingerprint":
             slip.get("supersedes_board_fingerprint"),
@@ -246,6 +307,7 @@ def main():
     bms.atomic_write_json(journal_path, journal)
     record = {
         "date": slip.get("date"),
+        "generation_id": generation_id,
         "board_fingerprint": slip.get("board_fingerprint"),
         "supersedes_board_fingerprint":
             slip.get("supersedes_board_fingerprint"),

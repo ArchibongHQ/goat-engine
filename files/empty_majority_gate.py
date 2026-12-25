@@ -447,6 +447,8 @@ def _booking_coded(booking_doc):
             total = _num(entry.get("total_odds"))
         target = TARGET_ODDS.get(category)
         is_coded = (bool(entry.get("code")) and bool(legs)
+                    and entry.get("code_claim") is not False
+                    and not entry.get("alias_of")
                     and booking_entry_verified(entry))
         # Below half its target still counts as coded since
         # 24 Dec 2026, because it books under its achieved

@@ -35,6 +35,7 @@ def green_record(**over):
            "suite_dir": REPO_SUITE, "log": "early_suite.log",
            "ran_line": "Ran 7899 tests in 800s",
            "result_line": "OK (skipped=35)",
+           "log_completed_at_utc": NOW.isoformat(),
            "recorded_at_utc": NOW.isoformat()}
     rec.update(suite_gate.suite_provenance(REPO_SUITE))
     rec["suite_log_sha256"] = hashlib.sha256(
@@ -60,15 +61,21 @@ class SuiteGateCase(unittest.TestCase):
         if True:  # bound suite log: green re-run overwrites
             with open(log_path, "w", encoding="utf-8") as f:
                 f.write("Ran 10 tests in 1s\nOK (skipped=35)\n")
-            stamp = NOW.timestamp()
+            completed = rec.get("log_completed_at_utc")
+            try:
+                stamp = datetime.fromisoformat(
+                    str(completed).replace(
+                        "Z", "+00:00")).timestamp()
+            except (TypeError, ValueError):
+                stamp = NOW.timestamp()
             os.utime(log_path, (stamp, stamp))
 
     def write_log(self, text, mtime=None):
         path = os.path.join(self.run, "early_suite.log")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
-        if mtime is not None:
-            os.utime(path, (mtime, mtime))
+        stamp = NOW.timestamp() if mtime is None else mtime
+        os.utime(path, (stamp, stamp))
         return path
 
     def gate(self):
@@ -226,9 +233,100 @@ class TestBookingPath(SuiteGateCase):
         self.assertIn("never recorded", proc.stdout)
 
     def test_fresh_green_suite_lets_booking_proceed(self):
-        self.write_slips([])
+        # Lane 112: a green suite alone no longer books. The
+        # early governing set must agree on one generation and
+        # one board fingerprint before the booker proceeds.
+        # The slip carries no legs, so nothing binds or mints.
+        import board_generation
+        generation = "early-suite-gate-gen"
+        leg = {"eventId": "sr:match:1", "home": "Home FC",
+               "away": "Away FC",
+               "kickoff_wat": "2026-12-24T02:00",
+               "market": "Over/Under", "specifier": "total=2.5",
+               "outcome": "Over 2.5", "market_id": "18",
+               "bookAs": {"market_name": "Over/Under",
+                          "specifier": "total=2.5",
+                          "selection_desc": "Over 2.5"},
+               "odds": 1.9}
+        verdicts = {"generation_id": generation,
+                    "verdicts": [dict(leg, verdict="SELECTION")]}
+        # The fingerprint needs a real leg, carried as a
+        # single the early booker does not bind, so the gate
+        # proof runs with no live binding and nothing mints.
+        slips = {"generation_id": generation,
+                 "slips": [{"category": "overnight",
+                            "name": "Overnight", "legs": [],
+                            "singles": [{
+                                "category": "single",
+                                "legs": [leg]}]}]}
+        for name, doc in (("early_verdicts.json", verdicts),
+                          ("early_slips.json", slips)):
+            with open(os.path.join(self.run, name), "w",
+                      encoding="utf-8") as f:
+                json.dump(doc, f)
+        fingerprint = board_generation.board_content_fingerprint(
+            verdicts, slips)
+
+        def sha(name):
+            with open(os.path.join(self.run, name), "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+
+        pending = {"book-buffer", "book-live", "book-verify",
+                   "postbook-quality", "rep-deliver",
+                   "wa-deliver"}
+        with open(os.path.join(FILES, "run_checklist.json"),
+                  encoding="utf-8") as f:
+            template = json.load(f)
+        checklist_items = [{
+            "id": item["id"], "blocking": item["blocking"],
+            "status": ("PENDING" if item["id"] in pending
+                       else "PASS"),
+            "evidence": "fixture evidence",
+        } for item in template["items"]]
+        checklist_summary = {"PASS": 0, "FAIL": 0, "WARN": 0,
+                             "N/A": 0, "PENDING": 0}
+        for item in checklist_items:
+            checklist_summary[item["status"]] += 1
+        with open(os.path.join(
+                self.run, "early_checklist_prebooking.json"),
+                "w", encoding="utf-8") as f:
+            json.dump({
+                "generation_id": generation,
+                "board_content_fingerprint": fingerprint,
+                "checklist_pass": "pre-booking",
+                "validator_exit": 0, "verifier_exit": 0,
+                "verifier_result": "PASS",
+                "final_gate": {"final": True,
+                               "pass": "pre-booking",
+                               "blocked": False,
+                               "nonblocking_fails": [],
+                               "ship_with_fail_reason": None},
+                "summary": checklist_summary,
+                "board_fingerprint": {
+                    "verdicts": {
+                        "file": "early_verdicts.json",
+                        "sha256": sha("early_verdicts.json")},
+                    "slips": {
+                        "file": "early_slips.json",
+                        "sha256": sha("early_slips.json")}},
+                "items": checklist_items}, f)
+        with open(os.path.join(
+                self.run, "early_arbiter_record.json"),
+                "w", encoding="utf-8") as f:
+            json.dump({
+                "generation_id": generation, "withheld": False,
+                "booking_allowed": True,
+                "board_content_fingerprint": fingerprint,
+                "board_verification": {
+                    "ok": True, "withheld": False,
+                    "booking_allowed": True,
+                    "failures": []}}, f)
+        fresh = datetime.now(timezone.utc).isoformat()
         self.write_record(green_record(
-            recorded_at_utc=datetime.now(timezone.utc).isoformat()))
+            generation_id=generation,
+            board_content_fingerprint=fingerprint,
+            log_completed_at_utc=fresh,
+            recorded_at_utc=fresh))
         proc = self.run_booker("--book")
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("suite gate: PASS", proc.stdout)
@@ -236,15 +334,19 @@ class TestBookingPath(SuiteGateCase):
             os.path.join(self.run, "early_codes.json")))
 
     def test_suite_gate_cli_and_record_cli(self):
+        fresh = datetime.now(timezone.utc).timestamp()
         self.write_log("Ran 7899 tests\n"
-                       "FAILED (failures=27, errors=73)\n")
+                       "FAILED (failures=27, errors=73)\n",
+                       mtime=fresh)
         proc = self.run_booker(
             "--record-suite-log", "early_suite.log",
             "--suite-exit-code", "1", "--suite-dir", REPO_SUITE)
         self.assertEqual(proc.returncode, 2, proc.stdout)
         proc = self.run_booker("--suite-gate")
         self.assertEqual(proc.returncode, 2, proc.stdout)
-        self.write_log("Ran 7899 tests\nOK (skipped=35)\n")
+        self.write_log("Ran 7899 tests\nOK (skipped=35)\n",
+                       mtime=datetime.now(
+                           timezone.utc).timestamp())
         proc = self.run_booker(
             "--record-suite-log", "early_suite.log",
             "--suite-exit-code", "0", "--suite-dir", REPO_SUITE)

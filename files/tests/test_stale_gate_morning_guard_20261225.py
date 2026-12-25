@@ -120,11 +120,19 @@ class BookerRefusalTest(unittest.TestCase):
             book_slips_api.refuse_if_withheld(self.dir)
         self.assertEqual(caught.exception.code, 2)
 
-    def test_api_booker_allows_clean_pass(self):
+    def test_api_booker_allows_only_full_composition_clean_pass(self):
         import book_slips_api
+        from tests.test_release_gate_composition_20261225 import (
+            HEAD, NOW, _passing_records)
         write(self.dir, "release_gate.json",
               {"passed": True, "withheld": False})
-        self.assertIsNone(book_slips_api.refuse_if_withheld(self.dir))
+        with self.assertRaises(SystemExit) as caught:
+            book_slips_api.refuse_if_withheld(
+                self.dir, expected_head=HEAD, now=NOW)
+        self.assertEqual(caught.exception.code, 2)
+        _passing_records(self.dir)
+        self.assertIsNone(book_slips_api.refuse_if_withheld(
+            self.dir, expected_head=HEAD, now=NOW))
 
 
 class EmitExplicitBlockerTest(unittest.TestCase):
@@ -171,6 +179,71 @@ class EmitExplicitBlockerTest(unittest.TestCase):
             ids = [c["id"] for c in event["failing_checks"]]
             self.assertIn("peter-gate-rulings-pending", ids)
             self.assertNotIn("book-live", ids)
+
+    def _wrapper_folder(self, folder):
+        run_dir = os.path.join(folder, DATE)
+        os.makedirs(run_dir)
+        write(run_dir, "checklist.json", "{not json")
+        write(run_dir, "hard_blockers.json", {"blockers": [
+            {"id": "exact-head-suite",
+             "title": "Exact head suite green",
+             "evidence": "suite record missing"}]})
+        return run_dir
+
+    def test_wrapper_fixed_status_reemits_and_preserves_history(self):
+        import emit_withheld
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = self._wrapper_folder(folder)
+            page = b"<html>old withheld page</html>"
+            with open(os.path.join(run_dir, "withheld.html"),
+                      "wb") as fh:
+                fh.write(page)
+            write(run_dir, "withheld_%s.json" % DATE, {
+                "run_date": DATE, "status": "fixed",
+                "fixed": False, "artifact": "report.html",
+                "page_sha256": hashlib.sha256(page).hexdigest(),
+                "generation_id": None,
+                "generation_conflict": None,
+                "failing_checks": [{
+                    "id": "exact-head-suite",
+                    "title": "Exact head suite green",
+                    "rule": "blocking: this hard blocker withholds "
+                            "the board; no booking or delivery "
+                            "from it",
+                    "blocking": True, "status": "FAIL",
+                    "evidence": "suite record missing"}],
+                "fix_attempts": [{"note": "earlier fix"}]})
+            code = emit_withheld.cmd_emit(
+                run_dir, DATE, "report.html", "fix underway",
+                ledger_path=os.path.join(folder, "ledger.json"))
+            self.assertEqual(code, 0)
+            with open(os.path.join(
+                    run_dir, "withheld_%s.json" % DATE)) as fh:
+                event = json.load(fh)
+            self.assertEqual(event["status"], "withheld")
+            self.assertFalse(event["fixed"])
+            self.assertEqual(event["fix_attempts"][0],
+                             {"note": "earlier fix"})
+            self.assertIn("re-issued",
+                          event["fix_attempts"][-1]["note"])
+
+    def test_wrapper_render_error_returns_one_without_raising(self):
+        import emit_withheld
+        with tempfile.TemporaryDirectory() as folder:
+            run_dir = self._wrapper_folder(folder)
+            original = emit_withheld.build_withheld_html
+
+            def broken(**kwargs):
+                raise OSError("render storage unavailable")
+
+            emit_withheld.build_withheld_html = broken
+            try:
+                code = emit_withheld.cmd_emit(
+                    run_dir, DATE, "report.html", "fix underway",
+                    ledger_path=os.path.join(folder, "ledger.json"))
+            finally:
+                emit_withheld.build_withheld_html = original
+            self.assertEqual(code, 1)
 
 
 class ScoringRefusalTest(unittest.TestCase):

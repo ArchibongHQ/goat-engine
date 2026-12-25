@@ -11,6 +11,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
@@ -70,7 +71,7 @@ def read_json(path, default=None):
     try:
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RecursionError) as exc:
         raise CorruptState("corrupt state file %s: %s" % (path, exc))
 
 
@@ -392,23 +393,379 @@ def _file_sha256(path):
 
 
 def write_heartbeat(state_dir, run_date, verdict, stage=None,
-                    fault=None):
+                    fault=None, gate_receipt=None):
     if verdict not in ("delivered", "withheld", "missing"):
         raise ValueError("unknown heartbeat verdict %s" % verdict)
     heartbeat = {"run_date": run_date, "verdict": verdict,
                  "stage": stage, "fault": fault,
                  "timezone": "Africa/Lagos",
                  "written_wat": now_wat().isoformat()}
+    if gate_receipt:
+        heartbeat["gate_qc_path"] = gate_receipt.get("qc_path")
+        heartbeat["gate_qc_sha256"] = gate_receipt.get("qc_sha256")
+        heartbeat["gate_receipt_written_wat"] = gate_receipt.get(
+            "written_wat")
     atomic_write_json(os.path.join(state_dir, "heartbeat.json"),
                       heartbeat)
     return heartbeat
+
+
+_QC_PASS_WORDS = ("pass", "passed", "ok", "green")
+_QC_FAILURE_WORDS = ("fail", "failed", "failure", "withheld",
+                     "error", "blocked", "red")
+_VERIFIER_PASS_WORDS = ("PASS", "PASS_WITH_SWAPS", "PASS_LABELLED")
+
+
+def _qc_word_failures(record, label):
+    failures = []
+    status = ""
+    for field in ("status", "verdict", "result"):
+        value = record.get(field)
+        if value is None or value == "":
+            continue
+        word = str(value).strip().lower()
+        if word in _QC_FAILURE_WORDS:
+            failures.append("%s %s is %s" % (label, field, word))
+        elif word in _QC_PASS_WORDS:
+            status = word
+        else:
+            failures.append(
+                "%s %s is unproven %r" % (label, field, value))
+    return status, failures
+
+
+def _qc_scalar_failures(record, label):
+    """Structured contradiction fields shared by QC record shapes."""
+    failures = []
+    if "passed" in record and record.get("passed") is not True:
+        failures.append("%s passed is not proven true" % label)
+    if record.get("withheld"):
+        failures.append("%s withheld is true" % label)
+    if record.get("generation_conflict"):
+        failures.append(
+            "%s generation identity conflicts: %s"
+            % (label, record["generation_conflict"]))
+    for field in ("ok", "success"):
+        if field in record and record.get(field) is not True:
+            failures.append("%s %s is not proven true" % (label, field))
+    for field in ("exit_code", "validator_exit", "verifier_exit"):
+        if field in record and record.get(field) is not None:
+            value = record.get(field)
+            if not isinstance(value, int) \
+                    or isinstance(value, bool) or value != 0:
+                failures.append(
+                    "%s %s is not proven zero" % (label, field))
+    if record.get("failures"):
+        failures.append("%s failures list is not empty" % label)
+    if record.get("errors"):
+        failures.append("%s errors list is not empty" % label)
+    if record.get("error"):
+        failures.append("%s error is not empty" % label)
+    for field in ("dirty", "working_tree_dirty", "repo_dirty",
+                  "is_dirty"):
+        if field in record and record.get(field) is not False:
+            failures.append("%s %s is not proven clean" % (label, field))
+    return failures
+
+
+def _qc_release_failures(qc, _depth=0):
+    if _depth > 20:
+        return ["release diagnostics nested too deeply to prove"]
+    failures = []
+    checks = qc.get("checks")
+    if checks is not None:
+        if not isinstance(checks, dict) or not checks:
+            failures.append("release checks are not a named record")
+        else:
+            for name, check in sorted(checks.items()):
+                label = "release check %s" % name
+                if isinstance(check, bool):
+                    if check is not True:
+                        failures.append("%s is not proven true" % label)
+                    continue
+                if not isinstance(check, dict):
+                    failures.append("%s is not a record" % label)
+                    continue
+                _status, word_failures = _qc_word_failures(check, label)
+                failures.extend(word_failures)
+                failures.extend(_qc_scalar_failures(check, label))
+                if check.get("passed") is not True:
+                    failures.append("%s passed is not proven true" % label)
+    release_gates = qc.get("release_gates")
+    if release_gates is not None:
+        if not isinstance(release_gates, dict) or not release_gates:
+            failures.append("release gates are not a named record")
+        else:
+            for name, value in sorted(release_gates.items()):
+                if value is not True:
+                    failures.append(
+                        "release gate %s is not proven true" % name)
+    diagnostics = qc.get("diagnostics")
+    if isinstance(diagnostics, dict):
+        # Exclusions are the flattened release check failures, so
+        # a non-empty exclusions list beside a pass is a direct
+        # contradiction. Funnel and AI Mode census alarms are
+        # withholding defects in the release producer. Macro floor
+        # breaches ride in census warnings, never alarms, so
+        # warnings and quarantined rows alone do not withhold.
+        failures.extend(_qc_scalar_failures(
+            diagnostics, "release diagnostics"))
+        if diagnostics.get("exclusions"):
+            failures.append(
+                "release diagnostics exclusions list is not empty")
+        for census_name in ("funnel_census",
+                            "aimode_consumption_census"):
+            census = diagnostics.get(census_name)
+            if census is None:
+                continue
+            if not isinstance(census, dict):
+                failures.append(
+                    "release diagnostics %s is not a record"
+                    % census_name)
+                continue
+            if "passed" in census and census.get("passed") is not True:
+                failures.append(
+                    "release diagnostics %s passed is not proven true"
+                    % census_name)
+            if census.get("alarms"):
+                failures.append(
+                    "release diagnostics %s alarms list is not empty"
+                    % census_name)
+        for key in ("release_gate", "checklist", "validator"):
+            nested = diagnostics.get(key)
+            if isinstance(nested, dict):
+                _status, nested_failures = _qc_assess(
+                    nested, _depth + 1)
+                failures.extend(
+                    "release diagnostics %s: %s" % (key, failure)
+                    for failure in nested_failures)
+        if isinstance(diagnostics.get("checks"), dict) or \
+                isinstance(diagnostics.get("release_gates"), dict):
+            failures.extend(_qc_release_failures(
+                diagnostics, _depth + 1))
+        if isinstance(diagnostics.get("final_gate"), dict) or \
+                isinstance(diagnostics.get("items"), list):
+            failures.extend(_qc_checklist_failures(diagnostics))
+    elif diagnostics is not None and not isinstance(diagnostics, dict):
+        failures.append("release diagnostics are not a record")
+    return failures
+
+
+def _qc_checklist_failures(qc):
+    failures = []
+    final_gate = qc.get("final_gate")
+    if final_gate is not None and not isinstance(final_gate, dict):
+        failures.append("checklist final gate is not a record")
+        final_gate = {}
+    final_gate = final_gate or {}
+    if "blocked" in final_gate and final_gate.get("blocked") is not False:
+        failures.append("checklist final gate is blocked")
+    checklist_shape = bool(final_gate) or "items" in qc \
+        or "summary" in qc
+    if checklist_shape and final_gate.get("final") is not True:
+        failures.append(
+            "checklist final gate is not a final gate")
+    if final_gate.get("final") is True and "blocked" not in final_gate:
+        failures.append("checklist final gate blocked state is missing")
+    if final_gate.get("generation_conflict"):
+        failures.append(
+            "checklist final gate generation identity conflicts: %s"
+            % final_gate["generation_conflict"])
+    verifier_result = qc.get("verifier_result")
+    if verifier_result not in (None, ""):
+        word = str(verifier_result).strip().upper()
+        if word not in _VERIFIER_PASS_WORDS:
+            failures.append(
+                "checklist verifier result is %r" % verifier_result)
+    nonblocking = final_gate.get("nonblocking_fails")
+    if nonblocking is not None and not isinstance(nonblocking, list):
+        failures.append("checklist nonblocking fails are not a list")
+        nonblocking = []
+    nonblocking = [str(item) for item in (nonblocking or [])]
+    reason = str(final_gate.get("ship_with_fail_reason") or "").strip()
+    disclosed = bool(final_gate.get("shipped_with_fail_disclosure"))
+    items = qc.get("items")
+    item_failures = []
+    if checklist_shape:
+        if not isinstance(items, list) or not items:
+            failures.append(
+                "checklist items are missing or empty")
+        if not isinstance(qc.get("summary"), dict):
+            failures.append("checklist summary is missing")
+    if items is not None:
+        if not isinstance(items, list):
+            failures.append("checklist items are not a list")
+            items = []
+        counts = {"PASS": 0, "FAIL": 0, "WARN": 0,
+                  "N/A": 0, "PENDING": 0}
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                failures.append("checklist item %d is not a record" % index)
+                continue
+            item_id = str(item.get("id") or "item-%d" % index)
+            status = str(item.get("status") or "").strip().upper()
+            if status not in counts:
+                failures.append(
+                    "checklist item %s status is unproven %r"
+                    % (item_id, item.get("status")))
+                continue
+            counts[status] += 1
+            if status == "FAIL":
+                item_failures.append(item_id)
+                if item.get("blocking"):
+                    failures.append(
+                        "checklist blocking item %s failed" % item_id)
+                elif item_id.startswith("funnel"):
+                    failures.append(
+                        "checklist funnel item %s failed" % item_id)
+                elif item_id not in nonblocking:
+                    failures.append(
+                        "checklist nonblocking fail %s is not named "
+                        "in the final gate" % item_id)
+                elif item_id != "rep-fixtures" and not reason \
+                        and not disclosed:
+                    failures.append(
+                        "checklist nonblocking fail %s has no "
+                        "ship with fail reason or disclosure" % item_id)
+            if status == "PENDING" and item.get("blocking") \
+                    and final_gate.get("final") is True \
+                    and item_id not in ("rep-deliver", "wa-deliver"):
+                failures.append(
+                    "checklist blocking item %s is pending in the "
+                    "final gate" % item_id)
+        summary = qc.get("summary")
+        if summary is not None:
+            if not isinstance(summary, dict):
+                failures.append("checklist summary is not a record")
+            else:
+                for status, count in counts.items():
+                    if summary.get(status) != count:
+                        failures.append(
+                            "checklist summary %s count %r does not "
+                            "reconcile with %d items"
+                            % (status, summary.get(status), count))
+        unnamed = [item_id for item_id in nonblocking
+                   if item_id not in item_failures]
+        if unnamed:
+            failures.append(
+                "checklist final gate names nonblocking fails that "
+                "did not fail: %s" % ", ".join(sorted(unnamed)))
+    else:
+        summary = qc.get("summary")
+        if isinstance(summary, dict):
+            fail_count = summary.get("FAIL")
+            if isinstance(fail_count, int) and fail_count > 0:
+                if len(nonblocking) < fail_count:
+                    failures.append(
+                        "checklist summary has %d fails but the final "
+                        "gate names %d nonblocking fails"
+                        % (fail_count, len(nonblocking)))
+                elif set(nonblocking) != {"rep-fixtures"} \
+                        and not reason and not disclosed:
+                    failures.append(
+                        "checklist summary fails have no ship with "
+                        "fail reason or disclosure")
+    return failures
+
+
+def _qc_suite_failures(qc):
+    failures = []
+    result_line = qc.get("result_line")
+    if result_line not in (None, ""):
+        line = str(result_line).strip()
+        if not re.fullmatch(
+                r"OK(?: \(skipped=\d+\))?|PASS|PASSED",
+                line, flags=re.IGNORECASE):
+            failures.append(
+                "suite result line is not a proven pass: %r"
+                % result_line)
+    suite_shape = any(key in qc for key in (
+        "result_line", "manifest_digest", "suite_log_sha256",
+        "suite_dir", "ran_line"))
+    repo_head = qc.get("repo_head")
+    if repo_head is not None:
+        if not isinstance(repo_head, str) or not re.fullmatch(
+                r"[0-9a-fA-F]{40}", repo_head):
+            failures.append("suite repository head is not a full "
+                            "commit identity")
+    elif suite_shape:
+        failures.append("suite repository head is missing")
+    for field in ("manifest_digest", "suite_log_sha256"):
+        value = qc.get(field)
+        if value is not None:
+            if not isinstance(value, str) or not re.fullmatch(
+                    r"[0-9a-fA-F]{64}", value):
+                failures.append(
+                    "suite %s is not a full digest" % field)
+        elif suite_shape and field in qc:
+            failures.append("suite %s is missing" % field)
+    return failures
+
+
+def _qc_generation_conflicts(value, path="QC"):
+    """Every truthy generation_conflict path inside a QC record."""
+    found = []
+    stack = [(value, path)]
+    while stack:
+        current, current_path = stack.pop()
+        if isinstance(current, dict):
+            if current.get("generation_conflict"):
+                found.append(
+                    "%s generation identity conflicts: %s"
+                    % (current_path, current["generation_conflict"]))
+            for key in sorted(current, key=str, reverse=True):
+                if key == "generation_conflict":
+                    continue
+                stack.append((current[key],
+                              "%s.%s" % (current_path, key)))
+        elif isinstance(current, (list, tuple)):
+            for index in range(len(current) - 1, -1, -1):
+                stack.append((current[index],
+                              "%s[%d]" % (current_path, index)))
+    return found
+
+
+def _qc_assess(qc, _depth=0):
+    if _depth > 20:
+        return None, ["QC record is nested too deeply to prove"]
+    """Return (pass_status, failures) for one QC record.
+
+    A top level pass word never outranks nested release checks,
+    checklist items, validator exits or suite result lines. A real
+    checklist has no top level pass field, so its pass is derived
+    only when the final gate is unblocked and every nested truth
+    reconciles.
+    """
+    if not isinstance(qc, dict):
+        return "", ["QC artefact is not a record"]
+    status, failures = _qc_word_failures(qc, "QC")
+    failures.extend(_qc_generation_conflicts(qc))
+    failures.extend(_qc_scalar_failures(qc, "QC"))
+    failures.extend(_qc_release_failures(qc, _depth))
+    failures.extend(_qc_checklist_failures(qc))
+    failures.extend(_qc_suite_failures(qc))
+    if not status and qc.get("passed") is True:
+        status = "pass"
+    if not status:
+        final_gate = qc.get("final_gate")
+        checklist_shape = isinstance(final_gate, dict) \
+            and final_gate.get("final") is True \
+            and isinstance(qc.get("items"), list) \
+            and bool(qc.get("items")) \
+            and isinstance(qc.get("summary"), dict)
+        if checklist_shape and final_gate.get("blocked") is False \
+                and not failures:
+            status = "pass"
+    return status, failures
 
 
 def gate_before_booking(state_dir, run_date, qc_path):
     """Live gate. Pass writes a receipt bound to the QC file hash.
 
     Missing QC, unreadable QC, or a QC status that is not a pass
-    is WITHHELD. Booking must call require_gate_receipt first.
+    is WITHHELD. Nested release, checklist, validator and suite
+    failures withhold even beside a planted top level pass.
+    Booking must call require_gate_receipt first.
     """
     fault = None
     if not qc_path or not os.path.exists(qc_path):
@@ -420,14 +777,25 @@ def gate_before_booking(state_dir, run_date, qc_path):
             fault = "unreadable QC file: WITHHELD (%s)" % exc
             qc = None
         if fault is None:
-            status = ""
-            if isinstance(qc, dict):
-                status = str(qc.get("status") or qc.get("verdict")
-                             or qc.get("result") or "").lower()
-            if status not in ("pass", "passed", "ok", "green"):
+            try:
+                status, failures = _qc_assess(qc)
+            except RecursionError:
+                status, failures = None, [
+                    "QC record is nested too deeply to prove"]
+            if failures:
+                fault = ("contradictory or failed QC artefact (%s): "
+                         "WITHHELD" % ", ".join(failures))
+            elif status not in _QC_PASS_WORDS:
                 fault = ("QC status %r is not a pass: WITHHELD"
                          % (status or "missing"))
     if fault:
+        # A failed refresh must invalidate any older pass receipt.
+        # Otherwise require-gate could still pass on the old QC file
+        # after the current QC artefact has failed.
+        try:
+            os.remove(os.path.join(state_dir, "gate-receipt.json"))
+        except FileNotFoundError:
+            pass
         write_heartbeat(state_dir, run_date, "withheld",
                         stage="gate", fault=fault)
         return EXIT_WITHHELD, {"verdict": "withheld", "fault": fault}
@@ -461,10 +829,51 @@ def require_gate_receipt(state_dir, run_date):
     return 0, receipt
 
 
+def refresh_gate_and_heartbeat(state_dir, run_date, qc_path,
+                               verdict="missing", stage="gate-refresh",
+                               fault=None, ledger_receipt_hash=None,
+                               board_hash=None,
+                               withheld_delivered=False):
+    """Rebind Servy to the current QC artefact, then heartbeat.
+
+    Suite, checklist and release artefacts are rewritten during a
+    correction. The old gate receipt then points at an old hash and
+    the old heartbeat still says missing, even after delivery.
+    Callers run this after the final QC artefact is written and
+    again at delivery. A delivered heartbeat is computed here from
+    the ledger receipt hash and the board hash. Caller assertion
+    alone never writes delivered. A failed current QC file
+    withholds and never writes a delivered heartbeat.
+    """
+    if verdict not in ("delivered", "withheld", "missing"):
+        raise ValueError("unknown heartbeat verdict %s" % verdict)
+    code, receipt = gate_before_booking(state_dir, run_date, qc_path)
+    if code != 0:
+        return code, receipt
+    proven_verdict = heartbeat_verdict(
+        ledger_receipt_hash, board_hash, withheld_delivered)
+    if verdict == "delivered" and proven_verdict != "delivered":
+        proof_fault = fault or (
+            "delivered heartbeat refused: ledger receipt hash and "
+            "board hash do not prove delivery")
+        heartbeat = write_heartbeat(
+            state_dir, run_date, proven_verdict, stage=stage,
+            fault=proof_fault, gate_receipt=receipt)
+        return EXIT_WITHHELD, dict(
+            receipt, heartbeat=heartbeat, fault=proof_fault)
+    if ledger_receipt_hash or board_hash or withheld_delivered:
+        verdict = proven_verdict
+    heartbeat = write_heartbeat(
+        state_dir, run_date, verdict, stage=stage, fault=fault,
+        gate_receipt=receipt)
+    return 0, dict(receipt, heartbeat=heartbeat)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     commands = ("acquire", "renew", "release", "heartbeat", "gate",
-                "require-gate", "verdict", "rerun-claim")
+                "require-gate", "refresh-gate", "verdict",
+                "rerun-claim")
     if argv and argv[0] in commands:
         command = argv[0]
         parser = argparse.ArgumentParser(
@@ -510,6 +919,12 @@ def main(argv=None):
                 if not args.verdict:
                     print("--verdict is required", file=sys.stderr)
                     return 2
+                if args.verdict == "delivered":
+                    print("delivered heartbeat is computed from the "
+                          "ledger receipt hash and board hash; use "
+                          "the verdict or refresh-gate command",
+                          file=sys.stderr)
+                    return 2
                 print(json.dumps(write_heartbeat(
                     args.state_dir, args.run_date, args.verdict,
                     stage=args.stage, fault=args.fault),
@@ -523,6 +938,17 @@ def main(argv=None):
             if command == "require-gate":
                 code, record = require_gate_receipt(
                     args.state_dir, args.run_date)
+                print(json.dumps(record, sort_keys=True))
+                return code
+            if command == "refresh-gate":
+                code, record = refresh_gate_and_heartbeat(
+                    args.state_dir, args.run_date, args.qc_path,
+                    verdict=args.verdict or "missing",
+                    stage=args.stage or "gate-refresh",
+                    fault=args.fault,
+                    ledger_receipt_hash=args.ledger_receipt_hash,
+                    board_hash=args.board_hash,
+                    withheld_delivered=args.withheld_delivered)
                 print(json.dumps(record, sort_keys=True))
                 return code
             if command == "verdict":

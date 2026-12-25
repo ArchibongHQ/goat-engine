@@ -355,11 +355,15 @@ import booking_journal  # noqa: E402 journal schema, hashes, atomic writes
 import booking_links  # noqa: E402 validated share code and load URL
 import safety_gates  # noqa: E402 authoritative withheld and hard blockers
 import run_date as _run_date  # noqa: E402 one calendar date from any run label
+import board_generation  # noqa: E402
+from release_gate_composition import (  # noqa: E402
+    assess_release_composition)
 from suite_gate import (  # noqa: E402,F401
     SUITE_LOG_NAMES,
     SUITE_MAX_AGE,
     SUITE_RECORD_NAME,
     STALE_SUITE_MARKER,
+    SuiteRecordRefused,
     evaluate_suite_gate,
     record_suite_result,
     suite_gate_or_stop,
@@ -393,9 +397,13 @@ def main():
         log_path = args.record_suite_log
         if not os.path.isabs(log_path):
             log_path = os.path.join(RUN, log_path)
-        rec = record_suite_result(RUN, log_path,
-                                  args.suite_exit_code,
-                                  args.suite_dir)
+        try:
+            rec = record_suite_result(RUN, log_path,
+                                      args.suite_exit_code,
+                                      args.suite_dir)
+        except SuiteRecordRefused as exc:
+            print(f"suite record: STOP, {exc}")
+            return 2
         print(f"suite record: {rec['status']} "
               f"({rec.get('result_line') or 'no result line'}) "
               f"in {os.path.join(RUN, SUITE_RECORD_NAME)}")
@@ -403,6 +411,28 @@ def main():
     if args.suite_gate:
         return 0 if suite_gate_or_stop(RUN) else 2
     slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
+    try:
+        generation_id = board_generation.resolve_generation(
+            slips_doc,
+            board_generation.load_json_doc(
+                os.path.join(RUN, "early_verdicts.json")),
+            board_generation.load_json_doc(
+                os.path.join(RUN, "early_arbiter_record.json")),
+            board_generation.load_json_doc(
+                os.path.join(RUN, "suite_result.json")),
+            run_dir=RUN, early=True)
+        carried = board_generation.conflict_in_paths([
+            JOURNAL,
+            os.path.join(RUN, "early_codes.json"),
+            os.path.join(RUN, "early_booking.json")])
+        if carried:
+            raise board_generation.GenerationConflict(
+                "carried early booking record records a "
+                "generation conflict: %s" % carried)
+    except board_generation.GenerationConflict as exc:
+        print("FATAL: generation identity conflict, early booking "
+              "refused: %s" % exc)
+        return 2
     cats = [(s["name"], s) for s in slips_doc["slips"]]
     _journal_lock = (booking_journal.acquire_journal_lock(JOURNAL)
                      if args.book else None)
@@ -427,10 +457,25 @@ def main():
     if block:
         print("REFUSED: %s; refusing to book" % block)
         return 2
+    # Lane 112 early governing record set: the pre-booking
+    # checklist, the early Arbiter record and the exact-head
+    # suite record must agree on the early generation and board
+    # content fingerprint. No main record substitutes, and no
+    # exemption is invented for this path. Dry run above mints
+    # nothing and stays ungated.
+    _composition = assess_release_composition(RUN, early=True)
+    if not _composition["booking_allowed"]:
+        print("FATAL: early release gate composition refused "
+              "booking; no code will be minted:")
+        for _failure in _composition["failures"]:
+            print("  " + _failure)
+        return 2
 
     event_cache = {}
     results = {}
     booking = {"date": DATE, "run": "early_pass", "booked_at_utc": ts(), "slips": {}}
+    if generation_id:
+        booking["generation_id"] = generation_id
     # Bind every unique leg event once.
     all_legs = []
     for name, s in cats:
@@ -458,6 +503,8 @@ def main():
                 if _journaled.get("status") in (
                     "ambiguous", "intent", "pending")
                 else "skipped_journaled"),
+                             "generation_id":
+                                 _journaled.get("generation_id"),
                              "code": journal["slips"][name].get("code"),
                              "note": ("%s journal entry; not retried without Peter's decision"
                                       % _journaled.get("status")
@@ -491,6 +538,7 @@ def main():
                 sels.append(sel)
         if not sels:
             results[name] = {"status": "not_booked",
+                             "generation_id": generation_id,
                              "reason": (s.get("empty_reason")
                                         if not s["legs"]
                                         else "all legs dropped"),
@@ -529,6 +577,8 @@ def main():
                                   "bound_outcome_id": x["outcomeId"],
                                   "fallback": None} for x in sels]}
         entry["category"] = name
+        if generation_id:
+            entry["generation_id"] = generation_id
         entry["verified"] = False
         entry["error"] = "reload verification pending"
         entry["leg_identity_hash"] = \
@@ -542,15 +592,36 @@ def main():
         booking["slips"][name] = entry
         print(f"  {name}: BOOKED {code_info['code']} ({len(sels)}/{len(s['legs'])} legs, live odds {entry['combined_odds_live']})")
 
+    _stale = [n for n, r in results.items()
+              if r.get("status") in (
+                  "skipped_journaled", "ambiguous", "intent",
+                  "pending")
+              and r.get("code")
+              and r.get("generation_id") != generation_id]
+    if _stale:
+        booking.pop("generation_id", None)
+        booking["generation_conflict"] = (
+            "journaled early code generation is not proven for "
+            "current generation in: %s" % ", ".join(sorted(_stale)))
+    _codes_doc = {"date": DATE, "run": "early_pass",
+                  "generated_at_utc": ts(),
+                  "slips": [{"category": n, "code": r.get("code"),
+                             "status": r.get("status"),
+                             "loadUrl": r.get("loadUrl"),
+                             "legs": r.get("booked"),
+                             "generation_id": (
+                                 r["generation_id"]
+                                 if "generation_id" in r
+                                 else generation_id),
+                             "combined_odds": r.get("totalOdds")}
+                            for n, r in results.items()]}
+    if _stale:
+        _codes_doc["generation_conflict"] = \
+            booking["generation_conflict"]
+    elif generation_id:
+        _codes_doc["generation_id"] = generation_id
     booking_journal.atomic_write_json(
-        os.path.join(RUN, "early_codes.json"),
-        {"date": DATE, "run": "early_pass", "generated_at_utc": ts(),
-         "slips": [{"category": n, "code": r.get("code"),
-                    "status": r.get("status"),
-                    "loadUrl": r.get("loadUrl"),
-                    "legs": r.get("booked"),
-                    "combined_odds": r.get("totalOdds")}
-                   for n, r in results.items()]})
+        os.path.join(RUN, "early_codes.json"), _codes_doc)
     booking_journal.atomic_write_json(
         os.path.join(RUN, "early_booking.json"), booking)
     n_booked = sum(1 for r in results.values() if r.get("status") == "booked")
