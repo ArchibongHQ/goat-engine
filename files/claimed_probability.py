@@ -404,6 +404,12 @@ def card_pair(row):
             and isinstance(row.get("arbiter"), dict):
         engine = row["arbiter"].get("chosen_engine")
     status, reason = validate_claimed_probability(obj, identity, engine)
+    if obj is None and isinstance(row, dict) \
+            and row.get("claimed_probability_stale_reason"):
+        # A cleared claim prints its stale reason exact, never
+        # absent. The stamp copy cannot resurrect it either way.
+        status = "missing"
+        reason = row["claimed_probability_stale_reason"]
     pair = {
         "confidence_pct": None,
         "confidence_fraction": None,
