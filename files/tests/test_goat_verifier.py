@@ -147,7 +147,7 @@ def good_board():
              "outcomes": {"Home": 1.40, "Draw": 5.50, "Away": 10.00}},
             {"id": "18", "name": "Over/Under", "specifier": "total=2.5",
              "outcomes": {"Over": 1.70, "Under": 2.10}},
-            {"id": "16", "name": "Win Either Half", "specifier": "",
+            {"id": "16", "name": "Home Win Either Half", "specifier": "",
              "outcomes": {"Home": 1.25, "Away": 2.60}},
         ]),
         make_event("sr:match:1004", "Eta FC", "Theta FC", "Test League", [
@@ -216,7 +216,7 @@ def good_board():
     either = 1.0 - (1.0 - p1) * (1.0 - p2h)
     verdicts.append(make_verdict(
         "sr:match:1003", "Epsilon FC", "Zeta FC", "Test League",
-        "Win Either Half", "16", "", "Home", 1.25, either * 100,
+        "Home Win Either Half", "16", "", "Home", 1.25, either * 100,
         (either * 1.25 - 1.0) * 100,
         p_win_h1=round(p1, 3), p_win_h2=round(p2h, 3),
         p_win_match=round(p1 * p2h + p1 * 0.25 + 0.25 * p2h, 3)))
@@ -397,7 +397,7 @@ class TestBradford(GateTestCase):
         ev["markets"] = [
             {"id": "1", "name": "1X2", "specifier": "",
              "outcomes": {"Home": 3.30, "Draw": 3.40, "Away": 2.20}},
-            {"id": "16", "name": "Win Either Half", "specifier": "",
+            {"id": "16", "name": "Home Win Either Half", "specifier": "",
              "outcomes": {"Home": 1.55, "Away": 2.60}},
         ]
         v = board["verdicts"][2]
