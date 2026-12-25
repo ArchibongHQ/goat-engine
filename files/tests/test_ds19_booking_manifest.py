@@ -3,9 +3,12 @@
 No network, no live booking, no stakes. Booked legs come from
 the booking record shape (codes and booking), not slips.json.
 """
+import hashlib
 import importlib.util
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -109,6 +112,105 @@ class TestBookingManifest(unittest.TestCase):
         self.assertIsNotNone(one["joint_p"])
         manifest["slips"][0]["code"] = "TAMPERED"
         self.assertFalse(sc.verify_manifest(manifest))
+
+
+class TestSyncReleaseRecordExtra(unittest.TestCase):
+    """Lane702 c3: release_sha.json syncs as one named extra.
+
+    It never joins the manifest union, because it carries the
+    manifest digest and would otherwise depend on itself.
+    Missing live record fails before any write. Check-only
+    names a missing or drifted run folder copy and writes
+    nothing.
+    """
+
+    def setUp(self):
+        import sync_run_folder
+        self.sync_mod = sync_run_folder
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.live = os.path.join(self.tmp.name, "live")
+        self.run = os.path.join(self.tmp.name, "run")
+        os.makedirs(self.live)
+        os.makedirs(self.run)
+        self.manifest = os.path.join(self.tmp.name, "manifest.json")
+        with open(self.manifest, "w", encoding="utf-8") as f:
+            json.dump({"modules": ["a.py"], "import_closure": []}, f)
+        self.write(self.live, "a.py", "VALUE = 1\n")
+
+    def write(self, folder, name, text):
+        with open(os.path.join(folder, name), "w",
+                  encoding="utf-8") as f:
+            f.write(text)
+
+    def write_release(self, folder, sha="c" * 40):
+        self.write(folder, "release_sha.json", json.dumps(
+            {"sha": sha, "manifest_digest": "d" * 64}) + "\n")
+
+    def inventory(self, folder):
+        snap = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    snap[name] = hashlib.sha256(f.read()).hexdigest()
+        return snap
+
+    def test_sync_copies_release_record_extra(self):
+        self.write_release(self.live)
+        ok, failures, copied = self.sync_mod.sync(
+            self.live, self.run, self.manifest)
+        self.assertTrue(ok, failures)
+        self.assertIn("release_sha.json", copied)
+        self.assertEqual(
+            self.inventory(self.run)["release_sha.json"],
+            self.inventory(self.live)["release_sha.json"])
+        names = self.sync_mod.load_manifest(self.manifest)
+        self.assertEqual(names, ["a.py"])
+        self.assertNotIn("release_sha.json", names)
+        with open(os.path.join(
+                FILES, "gate_modules_manifest.json"),
+                encoding="utf-8") as f:
+            real = json.load(f)
+        union = set(real["modules"]) | set(real["import_closure"])
+        self.assertNotIn("release_sha.json", union)
+
+    def test_sync_check_only_names_record_fault(self):
+        self.write_release(self.live)
+        ok, failures, _ = self.sync_mod.sync(
+            self.live, self.run, self.manifest)
+        self.assertTrue(ok, failures)
+        os.remove(os.path.join(self.run, "release_sha.json"))
+        before = self.inventory(self.run)
+        ok, failures, copied = self.sync_mod.sync(
+            self.live, self.run, self.manifest, check_only=True)
+        self.assertFalse(ok)
+        self.assertEqual(copied, [])
+        self.assertTrue(any("release_sha.json" in f
+                            for f in failures), failures)
+        self.assertEqual(self.inventory(self.run), before)
+        self.write_release(self.run, sha="e" * 40)
+        before = self.inventory(self.run)
+        ok, failures, copied = self.sync_mod.sync(
+            self.live, self.run, self.manifest, check_only=True)
+        self.assertFalse(ok)
+        self.assertEqual(copied, [])
+        self.assertTrue(any("release_sha.json" in f
+                            for f in failures), failures)
+        self.assertEqual(self.inventory(self.run), before)
+
+    def test_sync_missing_live_record_fails_before_write(self):
+        self.write(self.run, "keep.txt", "pre-existing\n")
+        before = self.inventory(self.run)
+        ok, failures, copied = self.sync_mod.sync(
+            self.live, self.run, self.manifest)
+        self.assertFalse(ok)
+        self.assertEqual(copied, [])
+        self.assertTrue(any("release_sha.json" in f
+                            and "missing" in f
+                            for f in failures), failures)
+        self.assertEqual(self.inventory(self.run), before)
+
 
 
 if __name__ == "__main__":

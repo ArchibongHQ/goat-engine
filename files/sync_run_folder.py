@@ -24,7 +24,14 @@ manifest is that list, and this script is the step that uses it.
 full set at the live hashes, and fails naming every drifted or missing file.
 That is the mode the pre-flight gate uses after a sync.
 
-Only the manifest set is copied. Nothing is deleted from the run folder:
+The manifest set plus one named extra is copied: release_sha.json,
+the release record carrying the manifest digest and the executing
+head. It never joins the manifest union, because it carries that
+digest and would otherwise depend on itself. A missing live release
+record fails the sync by name before any write, because booking from
+a run folder without it would refuse anyway; check-only mode names a
+missing or drifted run folder copy and writes nothing. Nothing is
+deleted from the run folder:
 a stale extra file there is a separate problem, never fixed by deleting
 run outputs from a sync step.
 """
@@ -38,6 +45,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MANIFEST = os.path.join(HERE, "gate_modules_manifest.json")
+RELEASE_RECORD_NAME = "release_sha.json"
 
 
 def sha256_file(path):
@@ -71,6 +79,12 @@ def sync(live_dir, run_dir, manifest_path, check_only=False):
         names = load_manifest(manifest_path)
     except (OSError, ValueError, json.JSONDecodeError) as e:
         return False, [f"cannot load manifest {manifest_path}: {e}"], []
+    if RELEASE_RECORD_NAME in names:
+        failures.append(
+            "manifest lists %s; the release record carries the "
+            "manifest digest and must never join the manifest "
+            "union it would then depend on" % RELEASE_RECORD_NAME)
+        names = [n for n in names if n != RELEASE_RECORD_NAME]
     missing_sources = [n for n in names
                        if not os.path.isfile(os.path.join(live_dir, n))]
     if missing_sources:
@@ -79,8 +93,19 @@ def sync(live_dir, run_dir, manifest_path, check_only=False):
             % (live_dir, ", ".join(missing_sources)))
         # Still check/copy the rest so one report names every fault.
         names = [n for n in names if n not in missing_sources]
+    if not os.path.isfile(os.path.join(live_dir,
+                                       RELEASE_RECORD_NAME)):
+        # Before any write: a run folder synced without the
+        # release record would refuse at booking anyway, and a
+        # partial sync beside that refusal only muddies which
+        # files the run folder actually holds.
+        failures.append(
+            "missing live release record %s in live dir %s; "
+            "sync refuses before writing anything, record a "
+            "release first" % (RELEASE_RECORD_NAME, live_dir))
+        return False, failures, []
     copied = []
-    for name in names:
+    for name in names + [RELEASE_RECORD_NAME]:
         src = os.path.join(live_dir, name)
         dst = os.path.join(run_dir, name)
         try:
