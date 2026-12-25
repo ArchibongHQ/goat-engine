@@ -660,7 +660,11 @@ def clean_caption(caption):
     if not caption:
         return caption
     exact = re.findall(
-        r"shareCode=([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])", caption)
+        r"shareCode=([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])",
+        caption)
+    exact += re.findall(
+        r"code: ([A-Za-z0-9_-]{4,32})(?![A-Za-z0-9_-])",
+        caption, flags=re.IGNORECASE)
     return reader_wording.clean_and_scan_channel(
         caption, "telegram", exact_values=exact)
 

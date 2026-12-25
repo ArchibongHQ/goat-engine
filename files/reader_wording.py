@@ -149,9 +149,15 @@ def _exact_values(exact_values):
     letters, digits, underscores and hyphens. The producer
     that knows the codes names them here, and only those
     literal values are protected beyond the generic shapes.
+    Only a possible booking code shape counts: letters,
+    digits, underscores and hyphens, four to thirty-two
+    characters. Anything else a caller names is judged as
+    words, so an exact value list can never mask shorthand
+    that is not a possible booking code.
     """
     values = {str(value) for value in exact_values or ()
-              if value and str(value).strip()}
+              if value and re.fullmatch(
+                  r"[A-Za-z0-9_-]{4,32}", str(value))}
     return sorted(values, key=len, reverse=True)
 
 

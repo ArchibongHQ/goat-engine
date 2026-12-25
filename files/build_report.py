@@ -6268,19 +6268,28 @@ without scattering audit tables through the main reading path.</p>
     # The producer names its exact booked codes, because a
     # code shape alone cannot tell a lower case code from a
     # shorthand word on the reader surface either.
-    exact_codes = []
+    exact_parts = []
     if isinstance(codes, dict):
-        exact_codes += [part for code in codes.values()
+        exact_parts += [part for code in codes.values()
                         if isinstance(code, str) and code
                         for part in booking_links.split_codes(code)]
     if isinstance(codes_raw, dict):
-        exact_codes += [part for slip in
+        exact_parts += [part for slip in
                         codes_raw.get("slips") or []
                         if isinstance(slip, dict)
                         and isinstance(slip.get("code"), str)
                         and slip["code"]
                         for part in booking_links.split_codes(
                             slip["code"])]
+    # Only validated booking code shapes may be named exact,
+    # so a stray recorded string can never mask shorthand.
+    exact_codes = []
+    for part in exact_parts:
+        try:
+            exact_codes.append(
+                booking_links.validate_share_code(part))
+        except ValueError:
+            continue
     doc = reader_wording.clean_and_scan(
         _scrub_template_text(board_presentation.clean_dashes(doc)),
         "report", exact_values=exact_codes)

@@ -125,7 +125,12 @@ def build_message(slip, code_rec, revised=False):
     # is written. The producer names its exact code, because
     # a code shape alone cannot tell a lower case code from
     # a shorthand word, and the load link keeps exact bytes.
-    exact = booking_links.split_codes(code) if code else []
+    exact = []
+    for part in booking_links.split_codes(code) if code else []:
+        try:
+            exact.append(booking_links.validate_share_code(part))
+        except ValueError:
+            continue
     return reader_wording.clean_and_scan_channel(
         "\n".join(lines), "whatsapp", exact_values=exact)
 

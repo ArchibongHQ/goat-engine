@@ -346,6 +346,24 @@ class ReviewBlockerTests(unittest.TestCase):
             [], text)
         self.assertIn("Nigerian time", text)
 
+    def test_exact_list_cannot_mask_shorthand(self):
+        cleaned = reader_wording.clean_and_scan_channel(
+            "Board 07:00 WAT, +3 pts, xG rising, code wat123",
+            "telegram",
+            exact_values=["WAT", "pts", "xG", "wat123"])
+        self.assertIn("Nigerian time", cleaned)
+        self.assertIn("+3 points", cleaned)
+        self.assertIn("expected goals rising", cleaned)
+        self.assertIn("code wat123", cleaned)
+
+    def test_caption_code_label_without_link_keeps_code(self):
+        import send_telegram
+        caption = send_telegram.clean_caption(
+            "Board 07:00 WAT, SportyBet code: wat123, +3 pts")
+        self.assertIn("code: wat123", caption)
+        self.assertIn("Nigerian time", caption)
+        self.assertIn("+3 points", caption)
+
 
 if __name__ == "__main__":
     unittest.main()

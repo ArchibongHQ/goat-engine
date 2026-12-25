@@ -764,9 +764,15 @@ def build(run_dir, date, old_code_specs=None, now=None):
     # The producer names its exact codes, because a code shape
     # alone cannot tell a lower case code from a shorthand
     # word, and load links keep their exact bytes.
-    exact_codes = [part for code in codes.values()
-                   if isinstance(code, str) and code
-                   for part in booking_links.split_codes(code)]
+    exact_codes = []
+    for code in codes.values():
+        if isinstance(code, str) and code:
+            for part in booking_links.split_codes(code):
+                try:
+                    exact_codes.append(
+                        booking_links.validate_share_code(part))
+                except ValueError:
+                    continue
     text = reader_wording.clean_and_scan_channel(
         text, "telegram", exact_values=exact_codes)
     if utf16_len(text) > MAX_TEXT_UTF16:
