@@ -4,11 +4,11 @@
 // hashes, never print the value. No bookmaker, journal, or user.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createProduct } from '../product.mjs';
 import { createLocalDb } from '../local-services.mjs';
 
@@ -280,4 +280,125 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   assert.equal(after.data.audit
     .filter((a) => a.action === 'trial.free_trial_code_revealed').length, 1);
   assert.ok(!JSON.stringify(after.data).includes(code));
+});
+
+// Lane721: bound identity must agree with the slip and the registry
+// before reveal. Served slip shape: legs already stripped to a count.
+const b8Hash = (kind, value) => createHash('sha256')
+  .update(`free-trial-b8:${kind}:${value}`).digest('hex');
+const boundBoard = (date, code, mutate = () => {}) => {
+  const tuples = legs().map((l) => [l.eventId, l.market, l.specifier, l.outcome])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const board = { status: 'published', date, generationId: `gen-${date}`,
+    freeTrialSlip: { category: 'three_odds', name: '3 odds', code,
+      legs: 2, combinedOdds: 3.1 },
+    freeTrialClaim: { category: 'three_odds', boardDate: date,
+      generationId: `gen-${date}`,
+      legIdentityHash: b8Hash('legs', JSON.stringify(tuples)),
+      codeHash: b8Hash('code', code), legCount: 2, combinedOdds: 3.1 },
+    slips: [] };
+  mutate(board);
+  return board;
+};
+
+test('B8 bound identity mismatch refuses by name, state byte-identical', () => {
+  const cases = [
+    ['code hash', (b) => { b.freeTrialClaim.codeHash = b8Hash('code', synthetic()); }],
+    ['leg count', (b) => { b.freeTrialClaim.legCount = 99; }],
+    ['combined odds', (b) => { b.freeTrialClaim.combinedOdds = 9.9; }],
+    ['category', (b) => { b.freeTrialClaim.category = 'three_odds_enhanced'; }],
+    ['date', (b) => { b.freeTrialClaim.boardDate = '2026-12-25'; }],
+    ['generation', (b) => { b.freeTrialClaim.generationId = 'gen-other'; }],
+  ];
+  for (const [name, mutate] of cases) {
+    const code = synthetic();
+    const r = rig(withheld('2026-12-26'));
+    r.start();
+    const before = JSON.stringify(r.db.data);
+    const got = r.claim(boundBoard('2026-12-27', code, mutate));
+    assert.ok(got.slip === null, name);
+    assert.equal(got.reason, 'board_identity_mismatch', name);
+    assert.equal(JSON.stringify(r.db.data), before, name);
+  }
+  // Control: the unmutated bound board reveals, journal matches slip.
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  const got = r.claim(boundBoard('2026-12-27', code));
+  assert.equal(got.state, 'revealed');
+  const claim = r.db.data.freeTrialClaims[0];
+  assert.equal(claim.codeHash, b8Hash('code', code));
+  assert.equal(claim.legCount, 2);
+  assert.equal(claim.combinedOdds, 3.1);
+});
+
+test('B8 registry identity mismatch refuses, state byte-identical', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-12-26'));
+  r.start();
+  r.product.recordBoardDay(boundBoard('2026-12-27', code));
+  const before = JSON.stringify(r.db.data);
+  // Slip and bound identity agree with each other at new odds, but
+  // the registry row for this generation recorded different odds.
+  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
+    b.freeTrialSlip.combinedOdds = 4.2;
+    b.freeTrialClaim.combinedOdds = 4.2;
+  }));
+  assert.ok(got.slip === null);
+  assert.equal(got.reason, 'board_identity_mismatch');
+  assert.equal(JSON.stringify(r.db.data), before);
+});
+
+test('B8 lock replacement survives old release, ownership loss fails closed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  const db = createLocalDb({ path });
+  assert.throws(() => db.transact((data) => {
+    data.audit.push({ id: 1, action: 'probe', detail: {}, at: 'x' });
+    // A stealer replaced the lock during the transaction.
+    unlinkSync(`${path}.lock`);
+    writeFileSync(`${path}.lock`, JSON.stringify(
+      { pid: process.pid, token: 'replacement-owner', heartbeatAt: Date.now() }));
+    return { commit: true };
+  }), (e) => e.code === 'claim_outcome_unknown');
+  assert.equal(existsSync(`${path}.lock`), true);
+  assert.match(readFileSync(`${path}.lock`, 'utf8'), /replacement-owner/);
+  assert.equal(existsSync(path), false);
+});
+
+test('B8 live slow lock owner is never stolen', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)']);
+  try {
+    writeFileSync(`${path}.lock`, JSON.stringify(
+      { pid: sleeper.pid, token: 'live-owner', heartbeatAt: Date.now() - 60000 }));
+    const old = new Date(Date.now() - 60000);
+    utimesSync(`${path}.lock`, old, old);
+    const db = createLocalDb({ path, lockWaitMs: 300 });
+    let ran = false;
+    assert.throws(() => db.transact(() => { ran = true; return { commit: true }; }),
+      (e) => e.code === 'claim_persistence_failed');
+    assert.equal(ran, false);
+    assert.match(readFileSync(`${path}.lock`, 'utf8'), /live-owner/);
+  } finally { sleeper.kill(); }
+});
+
+test('B8 dead lock owner is recovered and the steal is recorded', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
+  const path = join(dir, 'db.json');
+  const dead = spawn(process.execPath, ['-e', '']);
+  const deadPid = dead.pid;
+  await new Promise((resolve) => dead.on('exit', resolve));
+  writeFileSync(`${path}.lock`, JSON.stringify(
+    { pid: deadPid, token: 'dead-owner', heartbeatAt: Date.now() }));
+  const db = createLocalDb({ path, lockWaitMs: 2000 });
+  const result = db.transact((data) => {
+    data.audit.push({ id: 1, action: 'probe', detail: {}, at: 'x' });
+    return { commit: true, ok: true };
+  });
+  assert.equal(result.ok, true);
+  assert.equal(existsSync(`${path}.lock`), false);
+  const steals = readFileSync(`${path}.lock-steals.log`, 'utf8');
+  assert.match(steals, new RegExp(`"stolenPid":${deadPid}`));
 });
