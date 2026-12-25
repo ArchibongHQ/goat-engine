@@ -166,8 +166,17 @@ def banned_direction(market, outcome, specifier=""):
     if outcome_tokens in (["no", "goal"], ["no", "goals"],
                           ["0", "goals"], ["zero", "goals"]):
         return True
-    if {"correct", "score"} <= market_tokens and outcome_tokens in (
-            ["0", "0"], ["nil", "nil"]):
+    # Correct Score exact zero, annotated spellings included:
+    # "0:0 draw", "Nil-Nil (no goals)" and "00:00" are exact
+    # zero only (lane 425). A "0:0 or 1:1" combo names another
+    # score beside zero and stays lawful.
+    if {"correct", "score"} <= market_tokens \
+            and len(outcome_tokens) >= 2 \
+            and (outcome_tokens[:2] == ["nil", "nil"] or all(
+                token.isdigit() and int(token) == 0
+                for token in outcome_tokens[:2])) \
+            and all(token in ("draw", "no", "goal", "goals")
+                    for token in outcome_tokens[2:]):
         return True
     if "either half" in market_n and "no" in outcome_set:
         return True

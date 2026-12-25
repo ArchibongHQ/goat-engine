@@ -49,6 +49,36 @@ def _name_tokens(value):
     return _re.findall(r"[a-z]+", str(value or "").lower())
 
 
+def _normalised_market(value):
+    """Market name in the native judge token form (lane 425).
+
+    Punctuation and whitespace runs become single spaces, so
+    "Win-Either-Half", a double-spaced "Win Either Half" and
+    "Both Halves - Under 1.5" judge as the plain spellings.
+    A decimal line such as 1.5 keeps its dot."""
+    text = _re.sub(r"[^a-z0-9.]+", " ",
+                   str(value or "").strip().lower())
+    return " ".join(token.strip(".") for token in text.split()
+                    if token.strip("."))
+
+
+def _exact_zero_score(tokens):
+    """True for a Correct Score outcome that is exact zero only.
+
+    "0:0", "00:00" and "Nil-Nil" judge exact zero, and so do
+    the annotated spellings "0:0 draw" and "Nil-Nil (no
+    goals)" (lane 425). A combo such as "0:0 or 1:1" names
+    another score beside zero, so it is not exact zero only
+    and stays lawful."""
+    if len(tokens) < 2:
+        return False
+    head, rest = tokens[:2], tokens[2:]
+    zero = head == ["nil", "nil"] or all(
+        token.isdigit() and int(token) == 0 for token in head)
+    return zero and all(
+        token in ("draw", "no", "goal", "goals") for token in rest)
+
+
 def _has_srl_marker(tokens):
     """SRL as a token, or dotted S.R.L. as consecutive letters.
 
@@ -212,7 +242,13 @@ def is_under_direction(market, outcome, family=None):
     branch meets this branch, this helper is the one place
     to point at that fence.
     """
-    m = (market or "").strip().lower()
+    # The market name normalises once, punctuation and
+    # whitespace runs to single spaces like the native judge,
+    # before every substring arm below (lane 425). A banned
+    # leg does not become lawful by hyphenating the market
+    # name or doubling its spaces, and the lawful Both Halves
+    # Under 1.5 No exception keeps its plain shape.
+    m = _normalised_market(market)
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
     if o.startswith("under") or o == "u":
@@ -254,12 +290,13 @@ def is_under_direction(market, outcome, family=None):
     if "which team to score" in m and o == "none":
         return True
     # Correct Score exact zero is Under direction in exact
-    # clothing, every separator spelling: "0:0", "0-0" and
-    # "Nil-Nil" judge as the native judge judges them
-    # (lane 414). One-sided zero scores stay lawful.
+    # clothing, every separator spelling: "0:0", "0-0",
+    # "Nil-Nil", "00:00" and the annotated "0:0 draw" judge
+    # as the native judge judges them (lanes 414 and 425).
+    # One-sided zero scores and a "0:0 or 1:1" combo, which
+    # is not exact zero only, stay lawful.
     if {"correct", "score"} <= market_tokens \
-            and re.findall(r"[a-z0-9]+", o) in (["0", "0"],
-                                                  ["nil", "nil"]):
+            and _exact_zero_score(re.findall(r"[a-z0-9]+", o)):
         return True
     # Both-halves arms judge by outcome token, never exact
     # equality, so "Yes." and "Yes - both halves" ban like
@@ -284,7 +321,7 @@ def is_under_direction(market, outcome, family=None):
     # result part fails and the total stays Under. The No complement
     # of an Or GG market wins only when the result part fails and
     # GG-No holds. Both are banned direction, not lawful No sides.
-    if o == "no" and (" or over " in m or m.endswith(" or gg/ng")):
+    if o == "no" and (" or over " in m or m.endswith(" or gg ng")):
         return True
     if "or under" in o:
         return True
@@ -293,8 +330,8 @@ def is_under_direction(market, outcome, family=None):
     if fam in ("totals", "asian_totals", "team_totals") \
             and o.startswith("under"):
         return True
-    if ("total" in m or "over/under" in m or "o/u" in m) \
-            and "under" in o:
+    if ("total" in m or "over under" in m
+            or re.search(r"\bo u\b", m)) and "under" in o:
         return True
     if "goal bounds" in m and o.replace(" ", "") \
             in LOW_GOAL_BOUNDS:
