@@ -364,6 +364,86 @@ class ReviewBlockerTests(unittest.TestCase):
         self.assertIn("Nigerian time", caption)
         self.assertIn("+3 points", caption)
 
+    def test_residual_panel_shorthand_is_banned_and_cleaned(self):
+        # Second review blocker: touched report panels still
+        # carried short forms the banned list omitted, so a
+        # scan zero proved less than it claimed.
+        text = ("Engine weight w-hat 0.2, 95% CI [0.1, 0.3], "
+                "Brier diff -0.01, log-loss diff 0.02, "
+                "R12 sample bars, top5 tier, blend vs market, "
+                "de-vigged close, gain 0.03 nats")
+        findings = reader_wording.scan_channel_text(
+            text, "report")
+        tokens = {f["token"] for f in findings}
+        self.assertTrue(
+            {"w-hat", "CI", "diff", "log-loss", "R12",
+             "top5", "vs", "de-vigged", "nats"} <= tokens,
+            findings)
+        cleaned = reader_wording.clean_and_scan_channel(
+            text, "report")
+        for plain in ("learned engine weight",
+                      "confidence interval",
+                      "Brier difference",
+                      "log loss difference",
+                      "sample size requirements",
+                      "top five tier",
+                      "against market",
+                      "with bookmaker margin removed close",
+                      "natural log units"):
+            self.assertIn(plain, cleaned)
+
+    def test_information_panel_prints_plain_words(self):
+        import build_report
+        with tempfile.TemporaryDirectory() as run:
+            record = {
+                "overall": {
+                    "w_hat": 0.2, "w_ci": [0.1, 0.3],
+                    "w_hat_prior": 0.1, "brier_diff": -0.01,
+                    "brier_diff_ci": [-0.02, 0.0],
+                    "logloss_diff": 0.02,
+                    "logloss_diff_ci": [0.0, 0.04]},
+                "by_tier": {"top5": {
+                    "n": 10, "w_hat": 0.2, "w_ci": [0.1, 0.3],
+                    "brier_diff": -0.01,
+                    "brier_diff_ci": [-0.02, 0.0],
+                    "logloss_diff": 0.02,
+                    "clv_coverage": 0.9,
+                    "clv_mean_log": 0.01}},
+                "claims_recommendation": {},
+                "r12_bars": {"days_met": False,
+                             "picks_met": False},
+                "n_primary": 10, "days_primary": 3}
+            with open(os.path.join(
+                    run, "information_test.json"), "w") as f:
+                json.dump(record, f)
+            panel = build_report._information_test_html(run)
+        cleaned = reader_wording.clean_and_scan(panel, "report")
+        for plain in ("Learned engine weight",
+                      "confidence interval",
+                      "top five leagues",
+                      "Sample size requirements"):
+            self.assertIn(plain, cleaned)
+        for short in ("w-hat", " CI ", " diff ", "diff,",
+                      "R12", "top5"):
+            self.assertNotIn(short, cleaned)
+
+    def test_negative_binomial_corners_model_name_restored(self):
+        import build_report
+        with tempfile.TemporaryDirectory() as run:
+            record = {"slices": {"calibration_ladder": {
+                "families": {}, "n_primary": 10,
+                "days_primary": 3,
+                "learned_blend_weight": {"w_hat": 0.0}}}}
+            with open(os.path.join(
+                    run, "p1_shadow_report.json"), "w") as f:
+                json.dump(record, f)
+            panel = build_report.p1_shadow_section(run_dir=run)
+        cleaned = reader_wording.clean_and_scan(panel, "report")
+        self.assertIn(
+            "negative binomial corners model and Dixon-Coles "
+            "probability spaces", cleaned)
+        self.assertNotIn("Note: corners", cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

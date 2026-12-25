@@ -622,22 +622,31 @@ def promotion_bars_met(days=None, paired_picks=None, w_ci=None,
 def claims_recommendation(block, tier):
     """Per-tier claims language the evidence can carry.  No live claim
     is changed by this tool; this is the recommendation for approval."""
+    tier_name = {"top5": "Top five leagues",
+                 "mid": "Middle leagues",
+                 "obscure": "Less covered leagues"}.get(tier, tier)
     if not block or block.get("n", 0) < 100:
-        return (f"{tier}: n too small to say anything; no "
-                "forecasting-edge claim for this tier.")
+        return (f"{tier_name}: the pick count is too small to "
+                "say anything, so no forecasting edge claim "
+                "is made for this tier.")
     w_lo = (block.get("w_ci") or (None, None))[0]
     b_hi = (block.get("brier_diff_ci") or (None, None))[1]
     l_hi = (block.get("logloss_diff_ci") or (None, None))[1]
     if w_lo is not None and w_lo > 0 and b_hi is not None and b_hi < 0 \
             and l_hi is not None and l_hi < 0:
-        return (f"{tier}: engine adds information beyond the close "
-                "(w CI excludes 0, paired scores beat market); an "
-                "edge claim scoped to this tier is supportable once "
-                "R12 sample bars are met.")
-    return (f"{tier}: no proven information beyond the closing price "
-            "(w CI includes 0 and/or paired score CI does not exclude "
-            "0 in the engine's favour); narrow claims -- do not claim "
-            "forecasting edge in this tier.")
+        return (f"{tier_name}: the engine adds information "
+                "beyond the closing price, because the learned "
+                "engine weight confidence interval excludes "
+                "zero and the paired scores beat the market. "
+                "An edge claim for this tier is supportable "
+                "once the sample size requirements are met.")
+    return (f"{tier_name}: no proven information beyond the "
+            "closing price, because the learned engine weight "
+            "confidence interval includes zero, or the paired "
+            "score confidence interval does not exclude zero "
+            "in the engine favour, or both. Narrow the "
+            "claims and do not claim a forecasting edge in "
+            "this tier.")
 
 
 def build_report(rows, audit, resamples=1000, seed=7):

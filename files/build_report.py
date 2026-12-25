@@ -552,23 +552,30 @@ def _information_test_html(run_dir):
         try:
             return "[%.3f, %.3f]" % (float(v[0]), float(v[1]))
         except (TypeError, ValueError, IndexError):
-            return "n/a"
+            return "not available"
 
     def num(v, nd=3):
-        return "n/a" if v is None else "%.*f" % (nd, float(v))
+        return ("not available" if v is None
+                else "%.*f" % (nd, float(v)))
 
+    tier_names = {"top5": "top five leagues",
+                  "mid": "middle leagues",
+                  "obscure": "less covered leagues"}
     rows = []
     for tier in ("top5", "mid", "obscure"):
         b = (rep.get("by_tier") or {}).get(tier) or {}
         if not b.get("n"):
-            rows.append("<tr><td>%s</td><td>0</td><td colspan=\"5\">"
-                        "no resolved picks with a de-vigged close</td></tr>"
-                        % tier)
+            rows.append(
+                "<tr><td>%s</td><td>0</td><td colspan=\"5\">"
+                "no resolved picks with a closing price after "
+                "the bookmaker margin was removed</td></tr>"
+                % tier_names[tier])
             continue
         rows.append(
             "<tr><td>%s</td><td>%s</td><td>%s %s</td><td>%s %s</td>"
             "<td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                tier, b["n"], num(b.get("w_hat")), ci(b.get("w_ci")),
+                tier_names[tier], b["n"], num(b.get("w_hat")),
+                ci(b.get("w_ci")),
                 num(b.get("brier_diff"), 4), ci(b.get("brier_diff_ci")),
                 num(b.get("logloss_diff"), 4),
                 num((rep.get("clv_coverage_decisive_by_tier") or {})
@@ -581,15 +588,22 @@ def _information_test_html(run_dir):
     return (
         "<div class=\"postmortem\"><h3>Information test: do we "
         "know anything the closing price does not?</h3>"
-        "<p>Resolved picks with a de-vigged close: %s over %s days. "
-        "Engine weight w-hat %s, 95%% CI %s (prior fit %s). Paired "
-        "Brier diff engine\u2212market %s CI %s; log-loss diff %s CI %s "
-        "(negative favours the engine). R12 sample bars "
-        "(\u22657 scored days, \u22653,000 paired picks): days %s, picks %s "
-        "\u2014 until both are met this panel is a measurement, and "
-        "claims are narrowed to what it proves.</p>"
-        "<table><tr><th>League tier</th><th>n</th><th>w-hat [CI]</th>"
-        "<th>Brier diff [CI]</th><th>Log-loss diff</th>"
+        "<p>Resolved picks with a closing price after the "
+        "bookmaker margin was removed: %s over %s days. "
+        "Learned engine weight %s, 95 percent confidence "
+        "interval %s, earlier fit %s. Paired Brier difference, "
+        "engine minus market, %s, confidence interval %s. "
+        "Log loss difference %s, confidence interval %s. "
+        "A negative difference favours the engine. Sample size "
+        "requirements, at least 7 scored days and at least "
+        "3,000 paired picks: days requirement %s, picks "
+        "requirement %s. Until both are met this panel is a "
+        "measurement, and claims are narrowed to what it "
+        "proves.</p>"
+        "<table><tr><th>League tier</th><th>Resolved picks</th>"
+        "<th>Learned engine weight and confidence interval</th>"
+        "<th>Brier difference and confidence interval</th>"
+        "<th>Log loss difference</th>"
         "<th>Closing line value coverage, decisive picks</th><th>Closing line value mean, log scale</th></tr>%s</table>"
         "<ul>%s</ul></div>" % (
             rep.get("n_primary"), rep.get("days_primary"),
@@ -597,8 +611,8 @@ def _information_test_html(run_dir):
             num(o.get("w_hat_prior")), num(o.get("brier_diff"), 4),
             ci(o.get("brier_diff_ci")), num(o.get("logloss_diff"), 4),
             ci(o.get("logloss_diff_ci")),
-            "met" if bars.get("days_met") else "NOT met",
-            "met" if bars.get("picks_met") else "NOT met",
+            "met" if bars.get("days_met") else "not met",
+            "met" if bars.get("picks_met") else "not met",
             "".join(rows), claims))
 
 
@@ -4367,7 +4381,8 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
                 f"{comp.get('previews_ge10')} reached 10 sources, "
                 f"preview_status unknown on "
                 f"{comp.get('preview_status_unknown')}), "
-                f"xG basis {esc(str(comp.get('xg_basis_counts')))}, "
+                f"expected goals basis "
+                f"{esc(str(comp.get('xg_basis_counts')))}, "
                 f"thin-data {comp.get('thin_data')}.</p>")
             _dl = report.get("data_lines") or []
             if _dl:
@@ -4616,8 +4631,9 @@ def _p0_claims_html(run_dir, date):
          "&ge;%.0f%% closing-price coverage; labelled soft "
          "(same-feed reference); tiers never pooled" % (100 * min_cov),
          _status("clv", "Not claimed on this board")),
-        ("ROI", "Reported only with a confidence interval; never a "
-                "promotion or claims gate",
+        ("Return on stakes",
+         "Reported only with a confidence interval; never a "
+         "promotion or claims gate",
          _status("roi", "Not claimed on this board")),
         ("Forecasting edge",
          "Incremental-information test passed for the claimed league "
@@ -4700,12 +4716,20 @@ def _p0_info_html(run_dir, date):
     passed = data.get("passed", data.get("information_test_passed"))
     if status is None and passed is not None:
         status = "passed" if passed else "not passed"
+    scalar_names = (
+        ("n", "pick count"), ("n_primary", "primary pick count"),
+        ("n_picks", "pick count"),
+        ("paired_picks", "paired pick count"),
+        ("days", "day count"),
+        ("days_primary", "primary day count"),
+        ("scored_days", "scored day count"),
+        ("weight", "learned engine weight"),
+        ("w_hat", "learned engine weight"),
+        ("generated_at", "generated at"), ("date", "date"))
     scalars = []
-    for key in ("n", "n_primary", "n_picks", "paired_picks", "days",
-                "days_primary", "scored_days", "weight", "w_hat",
-                "generated_at", "date"):
+    for key, label in scalar_names:
         if data.get(key) is not None:
-            scalars.append("%s=%s" % (key, data[key]))
+            scalars.append("%s %s" % (label, data[key]))
     rows_in = []
     for key in ("by_tier", "by_family", "tiers", "families", "groups",
                 "results", "rows"):
@@ -4734,21 +4758,30 @@ def _p0_info_html(run_dir, date):
         if excl is None and isinstance(ci, (list, tuple)) \
                 and len(ci) == 2 and _p0_num(ci[0]) is not None:
             excl = float(ci[0]) > 0
+        scope = {"top5": "top five leagues",
+                 "mid": "middle leagues",
+                 "obscure": "less covered leagues"}.get(
+                     scope, scope)
         rows.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
                     "<td>%s</td></tr>" % (
                         esc(scope), _p0_fmt(weight, 3), esc(ci_txt),
                         esc("yes" if excl else "no" if excl is not None
                             else "not recorded"),
                         esc(r.get("n", r.get("n_picks", "not recorded")))))
-    table = ("<table><tr><th>Tier / family</th><th>Weight</th>"
-             "<th>CI</th><th>CI excludes 0</th><th>n</th></tr>%s</table>"
+    table = ("<table><tr><th>League tier or family</th>"
+             "<th>Learned engine weight</th>"
+             "<th>Confidence interval</th>"
+             "<th>Confidence interval excludes zero</th>"
+             "<th>Resolved picks</th></tr>%s</table>"
              % "".join(rows)) if rows else ""
     overall = data.get("overall") if isinstance(
         data.get("overall"), dict) else {}
     if overall:
-        table += ("<p>Overall: n=%s over %s days, w-hat %s (CI %s), "
-                  "Brier difference %s, log loss difference %s, closing line value coverage %s "
-                  "(soft, same-feed).</p>" % (
+        table += ("<p>Overall: %s resolved picks over %s days, "
+                  "learned engine weight %s, confidence interval "
+                  "%s, Brier difference %s, log loss difference "
+                  "%s, closing line value coverage %s, from the "
+                  "same feed and labelled soft.</p>" % (
                       esc(overall.get("n", "not recorded")),
                       esc(overall.get("days", "not recorded")),
                       _p0_fmt(overall.get("w_hat"), 3),
@@ -4758,7 +4791,8 @@ def _p0_info_html(run_dir, date):
                       _p0_fmt(overall.get("clv_coverage"), 3)))
     bars = data.get("r12_bars")
     if isinstance(bars, dict) and bars:
-        table += ("<p>R12 bars: days %s/%s, paired picks %s/%s.</p>" % (
+        table += ("<p>Sample size requirements: %s of %s days "
+                  "and %s of %s paired picks.</p>" % (
             esc(data.get("days_primary", "?")),
             esc(bars.get("min_days", "?")),
             esc(data.get("n_primary", "?")),
@@ -4767,13 +4801,18 @@ def _p0_info_html(run_dir, date):
     if isinstance(recs, dict) and recs:
         table += "<ul>" + "".join(
             "<li>%s</li>" % esc(recs[k]) for k in sorted(recs)) + "</ul>"
-    extras = [k for k in ("brier_decomposition", "null_baselines",
-                          "murphy_decomposition", "murphy_engine")
+    extra_names = {
+        "brier_decomposition": "Brier score breakdown",
+        "null_baselines": "no information comparison lines",
+        "murphy_decomposition": "Murphy score breakdown",
+        "murphy_engine": "Murphy score for the engine"}
+    extras = [extra_names[k] for k in extra_names
               if data.get(k) or overall.get(k)]
     extra = (" Also recorded: %s." % ", ".join(extras)) if extras else ""
     return ("<h3>Incremental-information test</h3>"
             "<p>Result from %s: <b>%s</b>%s.%s Edge claims are "
-            "narrowed to scopes whose CI excludes 0.</p>%s"
+            "narrowed to scopes whose confidence interval "
+            "excludes zero.</p>%s"
             % (esc(fname), esc(status or "status not recorded"),
                (" (" + esc("; ".join(scalars)) + ")") if scalars else "",
                esc(extra), table))
@@ -4789,8 +4828,8 @@ def _p0_edge_html(verdicts):
             edges.append(e)
     if not edges:
         return ("<h3>Edge distribution</h3><p class='note'>Edge "
-                "distribution unavailable: no selection on this board "
-                "carries a numeric value_edge.</p>")
+                "distribution unavailable: no selection on this "
+                "board carries a numeric claimed value edge.</p>")
     edges.sort()
     n = len(edges)
 
@@ -4847,9 +4886,10 @@ def _p0_devig_html(run_dir, date, verdicts):
         methods = data.get("methods")
         bits = []
         if data.get("status") or data.get("verdict"):
-            bits.append(str(data.get("verdict") or data.get("status")))
+            bits.append(str(data.get("verdict") or data.get(
+                "status")).replace("_", " "))
         if data.get("n_books") is not None:
-            bits.append("n_books=%s" % data["n_books"])
+            bits.append("bookmaker count %s" % data["n_books"])
         if isinstance(methods, dict):
             for name in sorted(methods):
                 m = methods[name]
@@ -4857,7 +4897,7 @@ def _p0_devig_html(run_dir, date, verdicts):
                     bits.append("%s slope %s, Brier %s" % (
                         name, _p0_fmt(m.get("slope"), 3),
                         _p0_fmt(m.get("brier"), 4)))
-        detail = (" Shadow result (%s): %s."
+        detail = (" Recorded comparison result, from %s: %s."
                   % (esc(fname), esc("; ".join(bits) or "recorded")))
     elif isinstance(data, list) and data:
         counts = Counter(str(r.get("method") or "unknown")
@@ -4871,7 +4911,8 @@ def _p0_devig_html(run_dir, date, verdicts):
         detail = " " + _p0_unavailable("Devig shadow result",
                                        corrupt=corrupt)
     else:
-        detail = (" No devig result file in the run folder yet.")
+        detail = (" No margin removal result file is in the "
+                  "run folder yet.")
     live_methods = Counter(
         str(v.get("devig_method_live")) for v in verdicts or []
         if isinstance(v, dict) and v.get("devig_method_live"))
@@ -4882,11 +4923,14 @@ def _p0_devig_html(run_dir, date, verdicts):
         live_name = ("Shin for three outcome books, power otherwise"
                      if "shin" in str(live or "").lower()
                      else (live or "power"))
-        live_txt = "%s (earlier live method, no de-vigging repricing " \
-                   "recorded on this board)" % live_name
-    return ("<h3>De-vig method</h3><p>Live de-vig: <b>%s</b> "
-            "(edge basis on this board: %s). Shadow/comparators: %s, "
-            "against power and proportional (legacy).%s</p>"
+        live_txt = ("%s, the earlier live method, with no "
+                    "bookmaker margin removal repricing recorded "
+                    "on this board" % live_name)
+    return ("<h3>Bookmaker margin removal method</h3>"
+            "<p>Live method: <b>%s</b>. Edge basis on this "
+            "board: %s. Comparison methods recorded only: %s, "
+            "against power and proportional, the earlier "
+            "method.%s</p>"
             % (esc(live_txt), esc(dict(basis) or "none"),
                esc(shadow_method or "Shin for three outcome books, "
                                      "power as fallback, power "
@@ -4904,29 +4948,40 @@ def _p0_harm_html(run_dir, date):
     if not isinstance(data, dict) or not data:
         mod = _p0_import("goals_rich_harm_monitor")
         prereg = getattr(mod, "PREREG", {}) if mod else {}
-        cats = ", ".join(prereg.get("categories") or
-                         ["three_odds", "goal_rush"]) \
-            if isinstance(prereg, dict) else "three_odds, goal_rush"
-        return ("<h3>Goals-rich harm status</h3>" + _p0_unavailable(
-            "Harm-monitor result", "goals_rich_harm", corrupt,
-            "Status is therefore INSUFFICIENT / not yet run — never "
-            "read as OK. Monitor covers %s (pooled paired with/without, "
-            "always-valid confidence sequence); it flags HARM same-day "
-            "and never flips the kill switch itself." % cats))
+        cats = ", ".join(
+            str(c).replace("_", " ")
+            for c in (prereg.get("categories") or
+                      ["three_odds", "goal_rush"])) \
+            if isinstance(prereg, dict) else "three odds, goal rush"
+        return ("<h3>Goal rich harm status</h3>" + _p0_unavailable(
+            "Harm monitor result", "goals_rich_harm", corrupt,
+            "The status is therefore not enough evidence, or "
+            "not yet run, and must never be read as safe. The "
+            "monitor covers %s, pooled in pairs with and "
+            "without the change, using a confidence sequence "
+            "that stays valid at every look. It flags harm "
+            "on the same day and never flips the kill switch "
+            "itself." % cats))
     primary = data.get("primary_pooled") or {}
     status = str(data.get("status") or primary.get("status")
                  or "not recorded")
     cls = "warn" if status == "HARM" else "note"
     by_cat = data.get("by_category") or {}
     cat_txt = "; ".join(
-        "%s: %s (n=%s)" % (c, (by_cat[c] or {}).get("status", "?"),
-                           (by_cat[c] or {}).get("n", "?"))
+        "%s: %s, count %s" % (
+            c.replace("_", " "),
+            str((by_cat[c] or {}).get(
+                "status", "not recorded")).lower(),
+            (by_cat[c] or {}).get("n", "not recorded"))
         for c in sorted(by_cat) if isinstance(by_cat[c], dict))
-    return ("<h3>Goals-rich harm status</h3>"
-            "<p class='%s'><b>%s</b> (%s): pooled n=%s, mean paired "
-            "diff %s/unit, confidence sequence [%s, %s], scored days "
-            "%s, kill switch currently %s.%s %s</p>"
-            % (cls, esc(status), esc(fname),
+    status_text = {"HARM": "harm found"}.get(
+        status, status.lower())
+    return ("<h3>Goal rich harm status</h3>"
+            "<p class='%s'><b>%s</b>, from %s: pooled count %s, "
+            "mean paired difference %s per unit, confidence "
+            "sequence [%s, %s], scored days %s, kill switch "
+            "currently %s.%s %s</p>"
+            % (cls, esc(status_text), esc(fname),
                esc(primary.get("n", "not recorded")),
                _p0_fmt(primary.get("mean_diff_per_unit"), 4),
                _p0_fmt(primary.get("cs_lo"), 4),
@@ -4967,7 +5022,7 @@ def _p0_ledger_html(run_dir, date):
                 chain = (" Chain check: %s."
                          % ("intact (%d entries)" % len(entries)
                             if not problems
-                            else "BROKEN — " + "; ".join(problems[:3])))
+                            else "broken: " + "; ".join(problems[:3])))
             except Exception:
                 chain = " Chain check could not run."
         return ("<h3>Daily bundle ledger hash</h3><p>Ledger (%s): "
@@ -5009,22 +5064,33 @@ def _p0_candidate_html(run_dir, date, verdicts, events):
     if isinstance(data, (dict, list)) and data:
         if isinstance(data, list):
             data = {"rows": len(data)}
+        labels = {
+            "fixtures": "fixtures", "offered": "offered",
+            "offered_rows": "offered rows",
+            "priced_rows": "priced rows",
+            "priced_share_of_offered": "priced share of offered",
+            "selected_rows": "selected rows",
+            "offered_count": "offered count",
+            "logged": "logged", "logged_count": "logged count",
+            "rows": "rows", "row_count": "row count",
+            "candidates": "candidates", "coverage": "coverage",
+            "coverage_share": "coverage share", "share": "share",
+            "contradictions": "contradictions",
+            "status": "status", "verdict": "verdict"}
         bits = []
-        for key in ("fixtures", "offered", "offered_rows",
-                    "priced_rows", "priced_share_of_offered",
-                    "selected_rows", "offered_count", "logged",
-                    "logged_count", "rows", "row_count", "candidates",
-                    "coverage", "coverage_share", "share",
-                    "contradictions", "status", "verdict"):
+        for key, label in labels.items():
             if data.get(key) is not None:
                 val = data[key]
                 if isinstance(val, list):
                     val = "%d (%s)" % (len(val), "; ".join(
                         str(x) for x in val[:3]))
-                bits.append("%s=%s" % (key, val))
-        return ("<h3>Candidate coverage</h3><p>Candidate log (%s): %s. "
-                "Denominator is every offered fixture/market/line; "
-                "anything not logged is a gap, not a zero.</p>"
+                elif isinstance(val, str):
+                    val = val.replace("_", " ")
+                bits.append("%s %s" % (label, val))
+        return ("<h3>Candidate coverage</h3><p>Candidate log, "
+                "from %s: %s. The denominator is every offered "
+                "fixture, market and line. Anything not logged "
+                "is a gap, not a zero.</p>"
                 % (esc(fname), esc("; ".join(bits) or "recorded")))
     log_dir = os.path.join(run_dir or "", "candidate_log")
     if os.path.isdir(log_dir):
@@ -5146,16 +5212,21 @@ def p1_shadow_section(run_dir=None, date=None):
         "<p class='sub'>Confidence on this board is agent judgement "
         "discounted by the interim band map, not a fitted model. Settled "
         "sample behind calibration: <b>%s picks over %s days</b> "
-        "(information test). Learned blend weight vs the market price: "
-        "<b>%s</b> (recorded, not applied — no edge claim while it is "
-        "0). Lower-bound ranking, calibration ladder, joint honesty, "
-        "xG-fallback buckets and ledger verification run live (next "
-        "section). Note: corners and Dixon-Coles probability spaces are recorded "
-        "beside this board: %s. Corners flag stays OFF.</p>\n"
+        "(information test). Learned blend weight compared with "
+        "the market price: <b>%s</b>, recorded and not applied, "
+        "so no edge is claimed while it is 0. Lower bound "
+        "ranking, calibration ladder, joint honesty, expected "
+        "goals fallback buckets and ledger verification run "
+        "live in the next section. The negative binomial "
+        "corners model and Dixon-Coles probability spaces are "
+        "recorded beside this board: %s. The corners flag "
+        "stays off.</p>\n"
         % (cal.get("n_primary"), cal.get("days_primary"),
            blend.get("w_hat"), esc(counts))
-        + ("<table><tr><th>Family</th><th>Settled n</th>"
-           "<th>Calibration rung</th><th>To 300</th></tr>%s</table>\n"
+        + ("<table><tr><th>Family</th><th>Settled picks</th>"
+           "<th>Calibration rung</th>"
+           "<th>Picks still needed to reach 300</th></tr>"
+           "%s</table>\n"
            % rows if rows else ""))
 
 
@@ -5199,31 +5270,44 @@ def audit_live_section(run_dir=None, date=None):
         except Exception:
             continue
         if keys:
-            extra.append("%s: %s (decision gated on incremental CI "
-                         "excluding 0)" % (label, ", ".join(
-                             "%s=%s" % (k, doc.get(k)) for k in keys)))
+            key_names = {
+                "selections_scored": "selections scored",
+                "rank_changed": "rank changed count",
+                "pick_changed": "pick changed count"}
+            extra.append(
+                "%s: %s. The decision waits for the added "
+                "information confidence interval to exclude "
+                "zero." % (label, ", ".join(
+                    "%s %s" % (key_names.get(k, k), doc.get(k))
+                    for k in keys)))
         else:
             draw = doc.get("draw_prior_diagnostic") or {}
             clv = doc.get("clv_hierarchy") or {}
             ident = doc.get("identity_precision_recall") or {}
             extra.append(
-                "%s: draw n=%s log-loss gain=%s nats (held-out bar "
-                "unmet), closing line value hierarchy, coverage is %s, identity is %s "
-                "(doctrine gated)" % (
+                "%s: draw count %s, log loss gain %s natural "
+                "log units, and the held out requirement is "
+                "not met. Closing line value order coverage is "
+                "%s and identity is %s, with the decision held "
+                "by the standing rule." % (
                     label, draw.get("n"), draw.get("logloss_gain_nats"),
                     clv.get("hierarchy_coverage"), ident.get("status")))
     direction = rep.get("direction_caps") or {}
     shrink = rep.get("calibration_shrink") or {}
     if direction or shrink:
         extra.append(
-            "direction caps: opposite-favourite %s/%s classifiable, "
-            "plus-line %s selections, caps opposite 50%% / plus-line "
-            "35%% / family 35%% printed and enforced per slip; "
-            "calibration shrink: %s selections stamped, w-hat %s "
-            "(n=%s over %s days), printed claim shrunk toward the "
-            "de-vigged market, no confidence above market claimed "
-            "while the w-hat CI includes 0, rung and family n "
-            "printed per selection"
+            "direction limits: opposite favourite %s of %s "
+            "classifiable, plus line %s selections, with limits "
+            "of 50 percent opposite, 35 percent plus line and "
+            "35 percent per family, printed and enforced on "
+            "each slip. Calibration shrinking: %s selections "
+            "stamped, learned engine weight %s from %s picks "
+            "over %s days. The printed claim is shrunk toward "
+            "the market price after the bookmaker margin was "
+            "removed, no confidence above the market is "
+            "claimed while the learned engine weight "
+            "confidence interval includes zero, and the rung "
+            "and family count print on each selection"
             % (direction.get("opposite"),
                direction.get("classifiable"),
                direction.get("plus_line"), shrink.get("stamped"),
@@ -5239,10 +5323,11 @@ def audit_live_section(run_dir=None, date=None):
         if claims.get("edge_claim_allowed") is True
         else "<b>no forecasting-edge claim</b>")
     corners_text = (
-        "ON, promoted" if claims.get("corners_flag_on") is True
+        "on and promoted" if claims.get("corners_flag_on") is True
         and claims.get("corners_promoted") is True
-        else "ON, not promoted (proof bar unmet)"
-        if claims.get("corners_flag_on") is True else "OFF")
+        else "on and not promoted, because the proof "
+             "requirement is not met"
+        if claims.get("corners_flag_on") is True else "off")
     apwin_text = ("promoted" if claims.get("apwin_promoted") is True
                   else "unpromoted until its bars clear")
     return (

@@ -9,7 +9,10 @@ short forms the report itself used for expected goals, value
 margin, language model, return on stakes, not publicly
 available, points per game, wins draws and losses, average,
 closing line value, Coordinated Universal Time, the simulated
-reality league, the negative binomial proof and harm. Lower
+reality league, the negative binomial proof, harm, the learned
+engine weight, confidence interval, difference, log loss, the
+sample size requirements, the top five leagues, against, the
+bookmaker margin removed and natural log units. Lower
 case spellings of the same short forms count too. A token
 inside a compound field name in leg evidence text counts,
 because the reader still sees the short form.
@@ -44,7 +47,8 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "EV", "ev", "LLM", "llm", "ROI", "roi", "NPA",
              "npa", "PPG", "ppg", "WDL", "wdl", "Avg", "avg",
              "n/a", "CLV", "clv", "UTC", "utc", "SRL", "srl",
-             "NB", "HARM")
+             "NB", "HARM", "w-hat", "CI", "diff", "log-loss",
+             "R12", "top5", "vs", "de-vigged", "de-vig", "nats")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -54,6 +58,17 @@ _COMPOUND_REPLACEMENTS = (
      "cautious value margin best agrees with the shipped pick"),
     ("mu_total", "expected total goals"),
     ("w_hat", "learned blend weight"),
+    ("w_ci", "learned engine weight confidence interval"),
+    ("brier_diff_ci", "Brier difference confidence interval"),
+    ("logloss_diff_ci", "log loss difference confidence interval"),
+    ("logloss_diff", "log loss difference"),
+    ("brier_diff", "Brier difference"),
+    ("clv_coverage", "closing line value coverage"),
+    ("clv_mean_log", "closing line value mean, log scale"),
+    ("n_primary", "primary pick count"),
+    ("days_primary", "primary day count"),
+    ("w_hat_prior", "earlier learned engine weight"),
+    ("r12_bars", "sample size requirements"),
     ("ev_plus_six", "value margin plus six"),
     ("xg_10", "expected goals 10"),
     ("no_xg", "no expected goals"),
@@ -97,6 +112,16 @@ _TOKEN_REPLACEMENTS = (
     ("srl", "simulated reality league"),
     ("NB", "negative binomial"),
     ("HARM", "harm"),
+    ("w-hat", "learned engine weight"),
+    ("CI", "confidence interval"),
+    ("log-loss", "log loss"),
+    ("diff", "difference"),
+    ("R12", "sample size requirements"),
+    ("top5", "top five"),
+    ("vs", "against"),
+    ("de-vigged", "with bookmaker margin removed"),
+    ("de-vig", "bookmaker margin removal"),
+    ("nats", "natural log units"),
 )
 
 # Exact values keep their exact bytes. Approved category names

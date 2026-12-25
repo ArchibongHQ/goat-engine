@@ -61,15 +61,18 @@ class TestAbsentResults(P0LiveCase):
         for marker in ("Claims table", "Incremental-information test",
                        # Test-change-reason (lane 114): the
                        # heading drops the internal check code.
-                       "Edge distribution", "De-vig method",
-                       "Goals-rich harm status",
+                       # Lane 119: margin removal and harm
+                       # headings print in full words.
+                       "Edge distribution",
+                       "Bookmaker margin removal method",
+                       "Goal rich harm status",
                        "Daily bundle ledger hash", "Candidate coverage"):
             self.assertIn(marker, html)
         self.assertIn("not yet available", html)
         self.assertIn("placeholder, not a pass", html)
-        # Absent harm result is INSUFFICIENT, never OK.
-        self.assertIn("INSUFFICIENT / not yet run", html)
-        self.assertNotIn("<b>OK</b>", html)
+        # Absent harm result is not enough evidence, never safe.
+        self.assertIn("not enough evidence, or not yet run", html)
+        self.assertNotIn("<b>safe</b>", html)
         # No edge claim without the information test.
         self.assertIn("Not claimed", html)
         # No ledger hash claimed without an entry.
@@ -101,10 +104,11 @@ class TestAbsentResults(P0LiveCase):
         html = self.section()
         # Test-change-reason (lane 114): full words, and the
         # internal phase code no longer prints for the reader.
+        # Lane 119: the margin removal method prints plainly.
         self.assertIn(
-            "Live de-vig: <b>Shin for three outcome books, power "
-            "otherwise (earlier live method", html)
-        self.assertIn("No devig result file", html)
+            "Live method: <b>Shin for three outcome books, power "
+            "otherwise, the earlier live method", html)
+        self.assertIn("No margin removal result file", html)
 
     def test_board_fingerprint_labelled_not_ledger(self):
         self.write("verdicts.json", {"verdicts": []})
@@ -141,7 +145,9 @@ class TestSuppliedJson(P0LiveCase):
         self.assertIn("[0.100, 0.700]", html)
         self.assertNotIn("<script>x</script>", html)
         self.assertIn("&lt;script&gt;", html)
-        self.assertIn("brier_decomposition", html)
+        # Test-change-reason (lane 119): recorded extras
+        # print under plain names, never field names.
+        self.assertIn("Brier score breakdown", html)
 
     def test_information_test_p02_shape(self):
         # Shape emitted by information_test.build_report (P0-2).
@@ -158,9 +164,12 @@ class TestSuppliedJson(P0LiveCase):
             "claims_recommendation": {
                 "top5": "top5: engine adds information"}})
         html = self.section()
-        self.assertIn("w-hat 0.310", html)
-        self.assertIn("R12 bars: days 35/28, paired picks 4000/3000",
-                      html)
+        # Test-change-reason (lane 119): the panel prints the
+        # learned engine weight and sample size requirements
+        # in full words at the same values.
+        self.assertIn("learned engine weight 0.310", html)
+        self.assertIn("Sample size requirements: 35 of 28 days "
+                      "and 4000 of 3000 paired picks", html)
         self.assertIn("engine adds information", html)
         self.assertIn("<td>yes</td>", html)   # top5 CI excludes 0
         self.assertIn("<td>no</td>", html)    # obscure CI includes 0
@@ -175,7 +184,9 @@ class TestSuppliedJson(P0LiveCase):
             "kill_switch_current": False,
             "recommendation": "Flag to the owner SAME DAY."})
         html = self.section()
-        self.assertIn("<b>HARM</b>", html)
+        # Test-change-reason (lane 119): the harm status
+        # prints in plain words at the same strength.
+        self.assertIn("<b>harm found</b>", html)
         self.assertIn("class='warn'", html)
         self.assertIn("SAME DAY", html)
         self.assertIn("kill switch currently False", html)
@@ -200,8 +211,10 @@ class TestSuppliedJson(P0LiveCase):
                    {"fixtures": 180, "offered": 9000, "logged": 8990,
                     "coverage_share": 0.999, "contradictions": []})
         html = self.section()
-        self.assertIn("offered=9000", html)
-        self.assertIn("logged=8990", html)
+        # Test-change-reason (lane 119): candidate counts
+        # print as labelled values, never field assignments.
+        self.assertIn("offered 9000", html)
+        self.assertIn("logged 8990", html)
 
     def test_devig_shadow_report_file(self):
         self.write("devig_shadow_%s.json" % DATE, {
@@ -209,7 +222,9 @@ class TestSuppliedJson(P0LiveCase):
             "methods": {"shadow": {"slope": 0.98, "brier": 0.21},
                         "proportional": {"slope": 0.9, "brier": 0.22}}})
         html = self.section()
-        self.assertIn("n_books=42", html)
+        # Test-change-reason (lane 119): the bookmaker
+        # count prints under its plain name.
+        self.assertIn("bookmaker count 42", html)
         self.assertIn("shadow slope 0.980", html)
 
     def test_p0_live_integration_report_consumed(self):
@@ -238,7 +253,9 @@ class TestSuppliedJson(P0LiveCase):
         vs[0]["devig_method_live"] = "shin"
         html = self.section(vs=vs)
         self.assertIn("Not publishable yet", html)
-        self.assertIn("<b>INSUFFICIENT</b>", html)
+        # Test-change-reason (lane 119): recorded statuses
+        # print in lower case plain words.
+        self.assertIn("<b>insufficient</b>", html)
         self.assertIn("b" * 64, html)
         self.assertIn(
             "Shin for three outcome books, power otherwise, live",
@@ -257,7 +274,9 @@ class TestSuppliedJson(P0LiveCase):
         self.write("candidate_coverage_%s.json" % DATE,
                    {"offered": 9000})
         html = self.section()
-        self.assertIn("offered=9000", html)
+        # Test-change-reason (lane 119): candidate counts
+        # print as labelled values, never field assignments.
+        self.assertIn("offered 9000", html)
 
 
 if __name__ == "__main__":

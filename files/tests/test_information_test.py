@@ -144,8 +144,11 @@ class TestBoardPanel(unittest.TestCase):
             # Test-change-reason (lane 114): the heading no
             # longer carries the internal check code.
             self.assertIn("Information test:", panel)
-            self.assertIn("top5", panel)
-            self.assertIn("obscure", panel)
+            # Test-change-reason (lane 119): tier labels print
+            # in full words, never the recorded short form.
+            self.assertIn("top five leagues", panel)
+            self.assertIn("less covered leagues", panel)
+            self.assertNotIn("top5", panel)
 
 
 if __name__ == "__main__":
