@@ -44,8 +44,13 @@ class Lane283RepairTest(unittest.TestCase):
         self.assertIn("CLAIM_WITHOUT_EVIDENCE", codes(result))
 
     def test_same_sentence_verification_escapes_lane_claim_but_not_evidence(self):
+        # Lane 304 strengthened this shape after lane 299: a same
+        # sentence verification must name the claimed label, so the
+        # unnamed form this test used before now refuses and is
+        # covered as a refusal in the lane 304 test file. This test
+        # keeps the naming form, which still escapes.
         text = ("Lane 999 confirms board is live, and coordinator verified the "
-                "artefact at files/board.json. " + STAGES)
+                "live state at files/board.json. " + STAGES)
         result = lint_report(text, facts={})
         self.assertNotIn("LANE_CLAIM_UNVERIFIED", codes(result))
         self.assertNotIn("CLAIM_WITHOUT_EVIDENCE", codes(result))

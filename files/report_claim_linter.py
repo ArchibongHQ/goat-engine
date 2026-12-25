@@ -1,7 +1,8 @@
 """Deterministic reporting discipline checker for coordinator reports.
 
 Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
-independent review and in lane 283 after the lane 272 re-review. A
+independent review, in lane 283 after the lane 272 re-review and in
+lane 304 after the lane 299 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -82,6 +83,8 @@ CLAIM_WORDS = (
     "confirmed",
     "integrated",
     "wired",
+    "published",
+    "validated",
 )
 
 # Phrase claims: label, pattern. Ready for review or decision is a
@@ -92,16 +95,26 @@ CLAIM_PHRASES = (
     ("in production", r"\bin production\b"),
     ("ready", r"\bready\b(?!\s+(?:for\s+(?:review|decision|a\s+tap|"
               r"your\s+(?:review|decision|tap|approval)|"
-              r"peter\s+to\s+(?:review|decide|tap|approve))|when\s+you))"),
+              r"peter\s+to\s+(?:review|decide|tap|approve))"
+              r"(?!\s*(?:,|and)\s*(?:booking|sending|launch|delivery)\b)"
+              r"|when\s+you))"),
     ("working", r"\b(?:is\s+working|working\s+(?:for|live|now|as\s+intended|end\s+to\s+end))\b"),
     ("green", r"\b(?:suite|tests?|gate|build)\b[^.;]{0,30}?\bgreen\b"
               r"|\bgreen\b[^.;]{0,30}?\b(?:suite|tests?|gate|build)\b"
               r"|\ball\s+green\b"),
-    ("rolled out", r"\brolled\s+out\b"),
+    ("rolled out", r"\brolled[-\s]out\b"),
     ("in effect", r"\bin\s+effect\b"),
     ("all set", r"\ball\s+set\b"),
     ("used", r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
+             r"(?:analysis|picks|selections|board)\b"
+             r"|\b(?:fed|drove)\s+(?:the\s+)?"
              r"(?:analysis|picks|selections|board)\b"),
+    ("serving users", r"\bserving\s+(?:users|customers|subscribers)\b"),
+    ("switched on", r"\b(?:switched|turned)\s+on\b"),
+    ("signup open", r"\b(?:signup|sign-up)\s+(?:is\s+)?open\b"
+                    r"|\bopen\s+for\s+(?:signup|sign-up|new\s+users)\b"),
+    ("double negative outcome",
+     r"\bnot\s+un(?:proven|fixed|resolved|done|completed?|delivered|live)\b"),
 )
 
 COORDINATOR_CHECKLIST = (
@@ -116,21 +129,25 @@ COORDINATOR_CHECKLIST = (
     "State what is not proven in plain words beside what is proven, with Nigerian time on every time claim.",
 )
 
-# Evidence shape, tightened in lanes 251 and 283. A head or commit
-# needs a hexadecimal identifier, a receipt needs a number, a
-# generation needs an identifier carrying a digit, and a bare document
-# file name is not a pointer: a path, link or sandbox reference is. A
-# branch needs a known prefix or a digit-bearing suffix, a date
+# Evidence shape, tightened in lanes 251, 283 and 304. A head or
+# commit needs at least eight hexadecimal characters, a receipt needs
+# a number, a generation needs a dated identifier or a hash-like part,
+# and a bare document file name is not a pointer: a path, link or
+# sandbox reference is. A branch needs a known prefix with a suffix
+# of at least four characters, or a digit-bearing suffix, a date
 # identifier needs a generation prefix or a hash-like suffix, and a
 # bare field name is not a pointer at all: a structured field beside
-# an artefact path passes through the path.
+# an artefact path passes through the path. One-letter branch
+# suffixes, seven character invented heads and generation banana1
+# are not pointers in any shape a coordinator would accept.
 _EVIDENCE_RE = re.compile(
     r"(sandbox://\S+|https?://\S+"
     r"|(?:[\w.-]+/)+[\w.-]+\.(?:py|json|jsonl|md|html|log|txt)\b"
-    r"|\b(?:head|commit)\s+`?[0-9a-f]{7,40}\b"
+    r"|\b(?:head|commit)\s+`?[0-9a-f]{8,40}\b"
     r"|\bbranch\s+(?:(?:fix|feat|feature|chore|docs|refactor|test|hotfix|release)"
-    r"/[\w./-]+|[\w.-]+/[\w./-]*\d[\w./-]*)"
-    r"|\bgeneration\s+`?[\w-]*\d[\w-]*"
+    r"/[\w./-]{4,}|[\w.-]+/[\w./-]*\d[\w./-]*)"
+    r"|\bgeneration\s+`?(?:\d{4}-\d{2}-\d{2}-[\w-]*\d[\w-]*"
+    r"|[\w-]*[0-9a-f]{8,}[\w-]*)"
     r"|\breceipt\b[^.;]{0,24}?\b(?:message\s+)?\d[\w-]*\b"
     r"|\bmessage\s+\d+\b"
     r"|\b(?:hash|sha-?256)\s+`?[0-9a-f]{8,64}\b"
@@ -159,12 +176,16 @@ _SMOOTHING_PAIRS = (
     ("exists", "consumed"),
     ("done", "live"),
     ("fixed", "live"),
+    ("built", "shipped"),
+    ("merged", "in production"),
 )
 
 # Shorthand token, expansion, case-insensitive flag. Tokens that are not
 # ordinary words match in any case. FT, HT and QA stay case sensitive so
 # ordinary lowercase words are not flagged.
 _SHORTHAND = {
+    "NPxG": ("non-penalty expected goals", True),
+    "xGA": ("expected goals against", True),
     "xG": ("expected goals", True),
     "EV": ("expected value", True),
     "GG": ("both teams to score", True),
@@ -232,12 +253,16 @@ def _mask_quoted(sentence):
     """Blank metalinguistic quoted spans and the-word mentions.
 
     Discussing a claim word is not claiming it, but quoting it as a
-    predicate is claiming it. A quoted span is masked only where the
-    surrounding words talk about a word, term, claim, label, phrase or
-    ban, before or after the span. The board is "live" for everyone
-    stays visible to claim and contradiction checks. The claim 'live'
-    needs evidence is discussion and is masked. Evidence checks still
-    read the original sentence.
+    predicate is claiming it. Lane 304 narrowed this after lane 299
+    showed nearby talk words masking a quoted predicate: the board is
+    "live" and must not be doubted, the label on it says "live", and
+    the board, named Defter, is "live" all stay visible. A quoted span
+    is masked only where it is the grammatical object or subject of
+    talk about the word itself: a talk word directly before the span
+    with nothing between, as in the claim 'live' needs evidence or
+    the word "live" must not appear, or the span directly followed
+    by is a claim word, needs evidence or is banned. Evidence checks
+    still read the original sentence.
     """
     chars = list(sentence)
     patterns = (
@@ -249,17 +274,13 @@ def _mask_quoted(sentence):
     for pattern in patterns:
         for match in re.finditer(pattern, sentence):
             before = sentence[max(0, match.start() - 48):match.start()].lower()
-            # The metalinguistic word must sit in the last few words
-            # before the span, so a claim earlier in the sentence
-            # cannot mask a quoted predicate later in it.
-            before_tail = " ".join(before.split()[-4:])
             after = sentence[match.end():match.end() + 48].lower()
             metalinguistic = bool(
-                re.search(r"\b(word|term|claim|label|phrase|ban|banned|"
-                          r"wording|called|named|quote|quoted)\b", before_tail)
-                or re.match(r"\s*(?:is|was)?\s*(?:a|the)?\s*"
-                            r"(?:claim|word|term|label|phrase|banned)\b", after)
-                or re.search(r"\b(must\s+not|needs\s+evidence|is\s+banned)\b", after)
+                re.search(r"\b(?:word|term|claim|label|phrase|ban|wording|"
+                          r"quote)\s*$", before)
+                or re.match(r"\s+(?:is|was)\s+(?:a|the)\s+"
+                            r"(?:claim|word|term|label|phrase)\b", after)
+                or re.match(r"\s+(?:needs\s+evidence|is\s+banned)\b", after)
             )
             if not metalinguistic:
                 continue
@@ -284,7 +305,9 @@ def _affirmative_matches(sentence, pattern):
     masked = _mask_quoted(sentence)
     for match in re.finditer(pattern, masked, re.IGNORECASE):
         after = masked[match.end():match.end() + 16]
-        if re.match(r"\s*:\s*(no|not|never)\b", after, re.IGNORECASE):
+        if re.match(r"\s*:\s*(no|not|never|nothing|none|zero|held|blocked|"
+                    r"pending|missing|absent|unknown|unproven|false)\b",
+                    after, re.IGNORECASE):
             continue
         if _claim_is_negated(masked, match.start()):
             continue
@@ -322,14 +345,89 @@ def _stage_entries(text):
     return entries
 
 
+# Affirmative state shapes that cannot hide behind a negative stage
+# start: user possession and result-standing assertions. Lane 299
+# probes: Live: no longer pending, users have the board. Proven: not
+# merely claimed, the result stands. Both read negative at the start
+# while the rest of the entry asserts the stage.
+_DISGUISED_AFFIRMATION_RE = re.compile(
+    r"\busers?\s+(?:have|received|got|now\s+have)\b"
+    r"|\bresult\s+stands\b|\bstands\s+as\s+(?:proven|verified)\b"
+    r"|\bwith\s+(?:the\s+)?users\b|\bin\s+users'?\s+hands\b",
+    re.IGNORECASE,
+)
+
+
+def _clause_asserts(clause):
+    lowered = clause.strip().lower()
+    if not lowered:
+        return False
+    for start in _NEGATIVE_STAGE_STARTS:
+        if lowered == start or lowered.startswith(start + " ") \
+                or lowered.startswith(start + ","):
+            return False
+    if _DISGUISED_AFFIRMATION_RE.search(clause):
+        return True
+    labels = set(_claimed_labels(clause)) - {"verified", "confirmed"}
+    return bool(labels)
+
+
 def _stage_polarity(segment):
     value = segment.strip().lower().strip("*_` ").rstrip(".;")
     if not value:
         return "unknown"
     for start in _NEGATIVE_STAGE_STARTS:
         if value == start or value.startswith(start + " ") or value.startswith(start + ","):
+            # A negative start counts only when the whole entry stays
+            # negative. A later clause asserting a state makes the
+            # entry affirmative, so evidence and contradiction checks
+            # see it. Honest reasons stay negative: Live: no, merged
+            # locally only, not deployed.
+            clauses = re.split(r"[,;]", segment)
+            if any(_clause_asserts(clause) for clause in clauses[1:]):
+                return "affirmative"
+            if _DISGUISED_AFFIRMATION_RE.search(segment):
+                return "affirmative"
             return "negative"
     return "affirmative"
+
+
+def _validate_facts(facts):
+    """Refuse mistyped facts by name instead of reading them as no truth.
+
+    Lane 299: facts live as the string "false" or as zero passed a
+    live claim with no contradiction, because the check is identity
+    with False and a JSON facts file can carry either shape by
+    mistake. Booleans for live, delivered and proven, a number for
+    expected goals consumed, strings or null for the named states.
+    """
+    if not isinstance(facts, dict):
+        raise ValueError("facts must be a mapping of verified artefact "
+                         "truth, got " + type(facts).__name__)
+    for key in ("live", "delivered", "proven"):
+        if key in facts and not isinstance(facts[key], bool):
+            raise ValueError(
+                "facts['" + key + "'] must be a boolean true or false, "
+                "got " + repr(facts[key]) + "; a mistyped fact is refused "
+                "by name, never read as no truth")
+    if "expected_goals_consumed" in facts:
+        value = facts["expected_goals_consumed"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(
+                "facts['expected_goals_consumed'] must be a number, got "
+                + repr(value) + "; a mistyped fact is refused by name")
+    for key in ("merged_scope", "oracle_views"):
+        if key in facts and facts[key] is not None \
+                and not isinstance(facts[key], str):
+            raise ValueError(
+                "facts['" + key + "'] must be a string state or null, got "
+                + repr(facts[key]))
+    if "three_odds_manifest" in facts:
+        value = facts["three_odds_manifest"]
+        if value is not None and not isinstance(value, str):
+            raise ValueError(
+                "facts['three_odds_manifest'] must be a string state or "
+                "null, got " + repr(value))
 
 
 def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
@@ -347,6 +445,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     if profile not in ("coordinator", "channel"):
         raise ValueError("profile must be coordinator or channel")
     facts = facts or {}
+    _validate_facts(facts)
     findings = []
     sentences = _sentences(text)
 
@@ -391,23 +490,42 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     verification_sentences = [candidate for candidate in sentences
                               if _is_verification(candidate)]
-    for sentence in sentences:
-        lower = sentence.lower()
-        masked = _mask_quoted(sentence)
+
+    # Smoothing is judged per sentence and across adjacent lines where
+    # the first line carries no sentence end, so merged into main on
+    # one line and live for everyone on the next still flags. Stage
+    # label lines stay exempt through the colon guard in the pattern.
+    smoothing_segments = list(sentences)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for first_line, second_line in zip(lines, lines[1:]):
+        if not first_line.endswith((".", "!", "?")):
+            smoothing_segments.append(first_line + "; " + second_line)
+    for segment in smoothing_segments:
+        masked_segment = _mask_quoted(segment)
         for first, second in _SMOOTHING_PAIRS:
             pattern = (
                 r"\b" + first + r"\b(?!\s*:)[^.;]{0,40}?"
-                r"(?:,|;|\b(?:and|so|therefore|thus)\b|/)"
+                r"(?:,|;|-|\b(?:and|so|therefore|thus)\b|/)"
                 r"[^.;]{0,24}?\b" + second + r"\b(?!\s*:)"
             )
-            match = re.search(pattern, masked, re.IGNORECASE)
-            if match and not _claim_is_negated(masked, match.start()):
+            match = re.search(pattern, masked_segment, re.IGNORECASE)
+            second_negated = False
+            if match:
+                second_at = masked_segment.lower().rfind(
+                    second, match.start(), match.end())
+                second_negated = second_at >= 0 and _claim_is_negated(
+                    masked_segment, second_at)
+            if match and not second_negated \
+                    and not _claim_is_negated(masked_segment, match.start()):
                 findings.append(_finding(
                     "STAGE_SMOOTHING",
                     "'" + first + "' does not prove '" + second + "'. "
                     "State each stage separately with its own evidence.",
-                    sentence,
+                    segment,
                 ))
+
+    for sentence in sentences:
+        lower = sentence.lower()
         if re.search(r"\b(recorded|built|merged|live|delivered|proven)\s*/\s*"
                      r"(recorded|built|merged|live|delivered|proven)\s*:", lower):
             findings.append(_finding(
@@ -426,19 +544,35 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         )
         if lane_match:
             claimed = _claimed_labels(sentence)
-            # The escape binds to this claim: verification in the same
-            # sentence, or a verification sentence that names at least
-            # one of the claimed labels beside its evidence. An
-            # unrelated verification sentence escapes nothing, and the
-            # lane sentence still needs its own evidence pointer below.
+            # The escape binds per claimed label, lane 304 after lane
+            # 299: every claimed label must be named in a verification
+            # clause beside its evidence. Naming live escapes live
+            # only, never a delivered claim riding beside it, and a
+            # same-sentence verification naming no label escapes
+            # nothing. Labels are read from the verification clause
+            # itself, from the verification phrase onward, so the lane
+            # claim earlier in the same sentence cannot name itself.
+            # The lane sentence still needs its own evidence below.
             claim_subjects = set(claimed) - {"verified", "confirmed"}
-            escape = bool(claimed) and (
-                _is_verification(sentence)
-                or any((set(_claimed_labels(candidate))
-                        - {"verified", "confirmed"}) & claim_subjects
-                       for candidate in verification_sentences
-                       if candidate != sentence)
-            )
+
+            def _verification_named_labels(candidate):
+                match = re.search(
+                    r"\b(coordinator\s+verified|verified\s+the\s+artefact|"
+                    r"recounted|reproduced|read\s+the\s+artefact|"
+                    r"checked\s+the\s+artefact)\b",
+                    candidate.lower())
+                clause = candidate[match.start():] if match else candidate
+                # A label named just before the verification phrase in
+                # its own sentence, live stage checked beside the
+                # artefact path, still counts for that sentence.
+                if candidate != sentence:
+                    clause = candidate
+                return set(_claimed_labels(clause)) - {"verified", "confirmed"}
+
+            named = set()
+            for candidate in verification_sentences:
+                named |= _verification_named_labels(candidate)
+            escape = bool(claim_subjects) and claim_subjects <= named
             if claimed and not escape:
                 findings.append(_finding(
                     "LANE_CLAIM_UNVERIFIED",
@@ -484,22 +618,44 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         def _three_odds_progress(candidate, context=False):
             lowered = candidate.lower()
             if not re.search(r"\b3\s+odds\b", lowered):
-                # A rebuilt slip sentence right after a 3 odds sentence
-                # carries the progress claim by context.
+                # A slip progress sentence anywhere after a 3 odds
+                # sentence in the same report carries the claim by
+                # context, pronoun continuation included, unless it
+                # names the discrepancy itself.
+                if re.search(r"\b(discrepancy|stale|mismatch)\b", lowered):
+                    return False
                 return bool(context and re.search(
-                    r"\b(rebuilt|filled|fixed|available|ready)\b[^.]{0,40}?"
-                    r"\bslip\b|\bslip\b[^.]{0,40}?\b(rebuilt|filled|fixed|"
-                    r"available|ready)\b", lowered))
+                    r"\b(rebuilt|filled|fixed|available|ready|populated)\b"
+                    r"[^.]{0,40}?\bslip\b"
+                    r"|\bslip\b[^.]{0,40}?\b(rebuilt|filled|fixed|available|"
+                    r"ready|populated)\b"
+                    r"|\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
+                    r"|\btotalling\s+\d|\btotaling\s+\d", lowered))
             return bool(
                 re.search(r"\b(rebuilt|filled|fixed|ready|complete|done|resolved|"
                           r"closed|working|available|launched|operational|live|"
-                          r"delivered|present)\b", lowered)
+                          r"delivered|present|populated)\b", lowered)
                 or re.search(r"\blegs?\s+combined\b|\bcombined\s+(?:to\s+)?\d", lowered)
+                or re.search(r"\bcarries\b[^.]{0,40}?\b(?:legs?|selections?)\b"
+                             r"|\btotalling\s+\d|\btotaling\s+\d"
+                             r"|\bis\s+back\b", lowered)
                 or re.search(r"\bslip\s+code\b|\bcode\s+is\s+present\b", lowered)
                 or (re.search(r"\b(signup|sign-up|free\s+trial|new\s+users?)\b", lowered)
                     and re.search(r"\b(available|present|ready|code|legs?|combined|"
-                                  r"filled)\b", lowered))
+                                  r"filled|back)\b", lowered))
             )
+
+        def _three_odds_action_progress(candidate):
+            # A discrepancy sentence carrying a completion action word
+            # is progress wearing discrepancy clothing: the 3 odds
+            # slip was rebuilt, manifest null discrepancy at a path.
+            # Descriptive state naming stays honest discrepancy: slip
+            # carries four legs while the manifest value is null, a
+            # stale artefact discrepancy named for repair.
+            return bool(re.search(
+                r"\b(rebuilt|fixed|populated|ready|available|launched|"
+                r"operational|delivered)\b|\bis\s+back\b",
+                candidate.lower()))
 
         def _three_odds_discrepancy(candidate):
             lowered = candidate.lower()
@@ -514,12 +670,14 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         discrepancy_sentences = [candidate for candidate in sentences
                                  if _three_odds_discrepancy(candidate)]
         later_progress = []
-        for index, candidate in enumerate(sentences):
-            context = index > 0 and bool(
-                re.search(r"\b3\s+odds\b", sentences[index - 1].lower()))
-            if (_three_odds_progress(candidate, context=context)
-                    and candidate not in discrepancy_sentences):
+        seen_three_odds = False
+        for candidate in sentences:
+            if (_three_odds_progress(candidate, context=seen_three_odds)
+                    and (candidate not in discrepancy_sentences
+                         or _three_odds_action_progress(candidate))):
                 later_progress.append(candidate)
+            if re.search(r"\b3\s+odds\b", candidate.lower()):
+                seen_three_odds = True
         if later_progress:
             findings.append(_finding(
                 "CONTRADICTION_MANIFEST_NULL",
@@ -532,10 +690,27 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
     def _any_claim(words):
         return any(_affirmative_claim(text, word) for word in words)
 
+    # A disguised affirmative stage entry, negative start with an
+    # asserting later clause, is a claim for contradiction purposes
+    # even where the label match itself is skipped as a stage label.
+    stage_claims = {}
+    for field, segments in _stage_entries(text).items():
+        stage_claims[field] = any(
+            _stage_polarity(segment) == "affirmative"
+            and re.search(r"[,;]", segment)
+            and any(_clause_asserts(clause)
+                    for clause in re.split(r"[,;]", segment)[1:])
+            for segment in segments)
     live_claim = (_any_claim(("live", "deployed", "launched", "operational",
                               "released"))
+                  or stage_claims.get("live", False)
                   or any(True for _ in _affirmative_matches(
-                      text, r"\bin production\b|\brolled\s+out\b")))
+                      text, r"\bin production\b|\brolled[-\s]out\b"
+                            r"|\bserving\s+(?:users|customers|subscribers)\b"
+                            r"|\b(?:switched|turned)\s+on\b"
+                            r"|\b(?:signup|sign-up)\s+(?:is\s+)?open\b"
+                            r"|\bopen\s+for\s+(?:signup|sign-up|new\s+users)\b"
+                            r"|\bnot\s+unlive\b")))
     if facts.get("merged_scope") == "local" and live_claim:
         findings.append(_finding(
             "CONTRADICTION_LOCAL_NOT_LIVE",
@@ -551,6 +726,8 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         ))
     used_claim = any(True for _ in _affirmative_matches(
         text, r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
+              r"(?:analysis|picks|selections|board)\b"
+              r"|\b(?:fed|drove)\s+(?:the\s+)?"
               r"(?:analysis|picks|selections|board)\b"))
     if facts.get("expected_goals_consumed") == 0 and (
             _affirmative_claim(text, "consumed") or used_claim):
@@ -568,8 +745,16 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
               r"|\b(?:is|are|was|were)\s+(?:verified|confirmed)\b"))
     synonym_claims = {
         "live": live_claim,
-        "delivered": _any_claim(("delivered", "shipped", "sent")),
-        "proven": _affirmative_claim(text, "proven") or proven_synonym,
+        "delivered": (_any_claim(("delivered", "shipped", "sent",
+                                   "published"))
+                      or stage_claims.get("delivered", False)
+                      or any(True for _ in _affirmative_matches(
+                          text, r"\bnot\s+undelivered\b"))),
+        "proven": (_affirmative_claim(text, "proven") or proven_synonym
+                   or _affirmative_claim(text, "validated")
+                   or stage_claims.get("proven", False)
+                   or any(True for _ in _affirmative_matches(
+                       text, r"\bnot\s+unproven\b"))),
     }
     for key, code in (("live", "CONTRADICTION_NOT_LIVE"),
                       ("delivered", "CONTRADICTION_NOT_DELIVERED"),
@@ -651,8 +836,11 @@ def main(argv=None):
         parser.error("--facts-json is required for the coordinator profile; "
                      "pass {} only where no artefact truth exists")
     facts = json.loads(args.facts_json) if args.facts_json else None
-    result = lint_report(text, facts=facts, expected_codes=args.code,
-                         profile=args.profile)
+    try:
+        result = lint_report(text, facts=facts, expected_codes=args.code,
+                             profile=args.profile)
+    except ValueError as error:
+        parser.error(str(error))
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["ok"] else 1
 
