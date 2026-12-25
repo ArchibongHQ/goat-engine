@@ -1741,6 +1741,116 @@ def _scope_league(team_scopes, team):
     return None
 
 
+XG_NAME_MAP_VERSION = "xg-name-map-1"
+
+_XG_NAME_SPELLINGS = {
+    "matches": ("matches_sample", "matches", "n"),
+    "xg_for": ("xg_for_per_match", "xgf_per_match", "xg_for", "xgf"),
+    "xg_against": ("xg_against_per_match", "xga_per_match",
+                   "xg_against", "xga"),
+}
+_XG_MEASURED_KINDS = {"expected_goals", "expected_goal", "xg",
+                      "measured_xg", "measured_expected_goals"}
+_XG_GOALS_KINDS = {"goals_estimate", "goal_estimate", "goals",
+                   "goals_scored", "goals_conceded"}
+_XG_UNAVAILABLE_KINDS = {"unavailable", "not_available", "no_data"}
+
+
+def _xg_kind_token(value):
+    """Fold one basis spelling to its canonical kind, or a marker.
+
+    Returns measured_xg, goals_estimate, unavailable, the folded
+    unknown token, or None when no basis is stated. Only a
+    recognised expected-goals spelling becomes measured_xg.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    token = re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
+    if token in _XG_MEASURED_KINDS:
+        return "measured_xg"
+    if token in _XG_GOALS_KINDS:
+        return "goals_estimate"
+    if token in _XG_UNAVAILABLE_KINDS:
+        return "unavailable"
+    return token
+
+
+def _xg_spellings_equal(first, second):
+    """True only when two duplicate spellings state the same value.
+
+    A boolean is never a number, so True beside 1.0 conflicts.
+    NaN and infinity never collapse, even beside themselves. An
+    unparseable value beside a parseable number conflicts; a lone
+    unparseable value passes through for the validator to refuse.
+    """
+    if isinstance(first, bool) or isinstance(second, bool):
+        return isinstance(first, bool) and isinstance(second, bool) \
+            and first == second
+    numbers = [isinstance(v, (int, float)) for v in (first, second)]
+    if any(numbers):
+        if not all(numbers):
+            return False
+        return all(v == v and v not in (float("inf"), float("-inf"))
+                   for v in (first, second)) \
+            and float(first) == float(second)
+    return type(first) is type(second) and first == second
+
+
+def canonical_xg_names(rec):
+    """xg-name-map-1: one canonical name map for every caller.
+
+    Pure. Returns (mapped, reasons, unavailable). Template, parser,
+    cache, fallback and manifest rows all enter validated_xg_record,
+    so mapping here binds the whole caller chain. Equal duplicate
+    spellings collapse; different duplicates quarantine by name as
+    xg_name_conflict, never first-wins. Totals carry unchanged so
+    the validator still judges them. Missing basis quarantines
+    metric_kind_missing and unknown basis metric_kind_mismatch;
+    legacy rows without metric proof flip on replay, named.
+    Unavailable short-circuits and never becomes zero.
+    """
+    rec = rec if isinstance(rec, dict) else {}
+    mapped = {}
+    reasons = []
+    for canonical, spellings in _XG_NAME_SPELLINGS.items():
+        present = [rec[name] for name in spellings
+                   if rec.get(name) is not None]
+        if not present:
+            mapped[canonical] = None
+        elif all(_xg_spellings_equal(present[0], value)
+                 for value in present[1:]):
+            mapped[canonical] = present[0]
+        else:
+            mapped[canonical] = None
+            reasons.append("xg_name_conflict")
+    for total in ("xg_for_total", "xg_against_total"):
+        mapped[total] = rec.get(total)
+    kinds = []
+    for name in ("xg_basis", "metric_kind", "basis"):
+        token = _xg_kind_token(rec.get(name))
+        # Free-text basis, such as a goals-scored sentence, is not
+        # a kind spelling; the validator still reads it as basis.
+        if token is not None and (name != "basis" or token in (
+                "measured_xg", "goals_estimate", "unavailable")):
+            kinds.append(token)
+    unavailable = False
+    if not kinds:
+        mapped["metric_kind"] = None
+        reasons.append("metric_kind_missing")
+    elif len(set(kinds)) > 1:
+        mapped["metric_kind"] = None
+        reasons.append("xg_name_conflict")
+    elif kinds[0] == "unavailable":
+        mapped["metric_kind"] = None
+        unavailable = True
+    elif kinds[0] in ("measured_xg", "goals_estimate"):
+        mapped["metric_kind"] = kinds[0]
+    else:
+        mapped["metric_kind"] = kinds[0]
+        reasons.append("metric_kind_mismatch")
+    return mapped, reasons, unavailable
+
+
 def validated_xg_record(record, expected_team, kickoff=None,
                         competition=None, season=None,
                         existing=None, reference=None,
@@ -1810,14 +1920,24 @@ def validated_xg_record(record, expected_team, kickoff=None,
     elif any(not isinstance(u, str) for u in urls):
         reasons.append("source_url_not_string")
         urls = [u for u in urls if isinstance(u, str)]
+    # xg-name-map-1 binds every caller shape to canonical names
+    # before validation. Unavailable short-circuits here: honest
+    # missing data, never a zero rate and never consumed.
+    mapped, map_reasons, unavailable = canonical_xg_names(rec)
+    reasons.extend(map_reasons)
+    if unavailable:
+        return None, sorted(set(
+            str(r) for r in reasons + ["basis_unavailable_named"]))
     candidate = {
         "team": rec.get("team"),
         "competition": rec.get("competition") or rec.get("div"),
         "season": rec.get("season") or _season_from_text(
             rec.get("competition") or rec.get("div")),
-        "matches": rec.get("matches", rec.get("n")),
-        "xgf": rec.get("xgf", rec.get("xgf_per_match")),
-        "xga": rec.get("xga", rec.get("xga_per_match")),
+        "matches": mapped["matches"],
+        "xg_for": mapped["xg_for"],
+        "xg_against": mapped["xg_against"],
+        "xg_for_total": mapped["xg_for_total"],
+        "xg_against_total": mapped["xg_against_total"],
         "source_urls": urls,
         # Data as-of stays separate from fetched-at. Answered or
         # fetched date never substitutes for the data date.
@@ -1828,7 +1948,7 @@ def validated_xg_record(record, expected_team, kickoff=None,
         "source_team_match": bool(
             rec.get("source_team_match") or
             envelope.get("source_team_match")),
-        "metric_kind": rec.get("metric_kind") or rec.get("xg_basis"),
+        "metric_kind": mapped["metric_kind"],
         "basis": rec.get("basis"),
     }
     expected_competition = expected_competition or competition
@@ -1861,18 +1981,24 @@ def validated_xg_record(record, expected_team, kickoff=None,
         return None, sorted(set(str(r) for r in reasons)) or \
             [str(verdict.get("status"))]
     payload = verdict["payload"]
-    return {"team": expected_team, "xgf": payload["xg_for"],
-            "xga": payload["xg_against"], "n": payload["matches"],
-            "competition": payload["competition"],
-            "season": payload["season"],
-            "as_of": payload["as_of"],
-            # Audit-side only: cache keeps the source page so apply
-            # can revalidate; the event shape never carries it.
-            "source_urls": [c["url"] for c in
-                            verdict["audit"]["source_checks"]
-                            if c["ok"]],
-            "fetched_at": rec.get("fetched_at") or
-            envelope.get("fetched_at")}, []
+    accepted = {"team": expected_team, "xgf": payload["xg_for"],
+                "xga": payload["xg_against"], "n": payload["matches"],
+                "competition": payload["competition"],
+                "season": payload["season"],
+                "as_of": payload["as_of"],
+                # Audit-side only: cache keeps the source page and
+                # the metric proof so apply can revalidate under
+                # xg-name-map-1; the event shape never carries it.
+                "metric_kind": "measured_xg",
+                "source_urls": [c["url"] for c in
+                                verdict["audit"]["source_checks"]
+                                if c["ok"]],
+                "fetched_at": rec.get("fetched_at") or
+                envelope.get("fetched_at")}
+    for total in ("xg_for_total", "xg_against_total"):
+        if mapped[total] is not None:
+            accepted[total] = mapped[total]
+    return accepted, []
 
 
 def merge_xg_tables(structured_table, ai_table) -> dict:

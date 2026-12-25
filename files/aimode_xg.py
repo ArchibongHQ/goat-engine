@@ -267,14 +267,25 @@ def parse_answer(text, expected_team):
     # substitutes for data as-of at that gate.
     if reasons:
         return None, reasons
-    return {
+    record = {
         "team": expected_team,
         "xgf": round(xgf, 3), "xga": round(xga, 3),
         "n": int(n), "competition": obj.get("competition"),
         "season": obj.get("season"),
         "as_of": obj.get("as_of") or obj.get("data_as_of"),
         "source_urls": urls,
-    }, []
+    }
+    # Carry the proof basis and stated totals, so cache rows keep
+    # what they were accepted under and the validator totals check
+    # is not skipped on the live route. An unstated basis stays
+    # unstated; the plumbing boundary quarantines it by name.
+    if basis in ("expected_goals", "xg", "expected goals"):
+        record["metric_kind"] = "measured_xg"
+    if total_f is not None:
+        record["xg_for_total"] = total_f
+    if total_a is not None:
+        record["xg_against_total"] = total_a
+    return record, []
 
 
 def cache_key(team, league):
