@@ -339,6 +339,32 @@ def copy_claimed_for_identity(obj, identity, chosen_engine):
     return (copy.deepcopy(obj), None)
 
 
+# The only stale reasons that may ever print. The producer below
+# writes exactly this pair; every reader seam restricts to it, so a
+# corrupt row cannot print an invented reason label.
+STALE_REASON_IDENTITY = "identity_changed_after_signing"
+STALE_REASON_ENGINE = "chosen_engine_changed_after_signing"
+STALE_REASONS = frozenset({STALE_REASON_IDENTITY, STALE_REASON_ENGINE})
+
+
+def stale_reason_label(value):
+    """Printable stale reason from a stored stale value.
+
+    The closed pair passes exact. Absent, null, or empty means no
+    stale claim was made and returns None, so callers keep the
+    absent fallback. Any other truthy value, an arbitrary string, a
+    number, or a record, is corrupt: it refuses by the named
+    invalid label and the raw value never travels. Mapping it to
+    identity changed would invent which of identity or engine
+    moved, so it is never mapped.
+    """
+    if isinstance(value, str) and value in STALE_REASONS:
+        return value
+    if not value:
+        return None
+    return "claimed_probability_stale_reason_invalid"
+
+
 def clear_claimed_if_changed(row, new_identity, new_chosen_engine):
     """Clear the signed claim where identity or engine changed.
 
@@ -357,9 +383,9 @@ def clear_claimed_if_changed(row, new_identity, new_chosen_engine):
     same_engine = obj.get("chosen_engine") == new_chosen_engine
     if same_identity and same_engine:
         return row
-    stale_reason = ("identity_changed_after_signing"
+    stale_reason = (STALE_REASON_IDENTITY
                     if not same_identity
-                    else "chosen_engine_changed_after_signing")
+                    else STALE_REASON_ENGINE)
     row.pop("claimed_probability", None)
     row["claimed_probability_status"] = "missing"
     row["claimed_probability_reason"] = stale_reason
@@ -404,12 +430,16 @@ def card_pair(row):
             and isinstance(row.get("arbiter"), dict):
         engine = row["arbiter"].get("chosen_engine")
     status, reason = validate_claimed_probability(obj, identity, engine)
-    if obj is None and isinstance(row, dict) \
-            and row.get("claimed_probability_stale_reason"):
+    if obj is None and isinstance(row, dict):
         # A cleared claim prints its stale reason exact, never
-        # absent. The stamp copy cannot resurrect it either way.
-        status = "missing"
-        reason = row["claimed_probability_stale_reason"]
+        # absent. A corrupt stale value refuses by name and the
+        # raw value never prints. The stamp copy cannot resurrect
+        # the claim either way.
+        label = stale_reason_label(
+            row.get("claimed_probability_stale_reason"))
+        if label is not None:
+            status = "missing"
+            reason = label
     pair = {
         "confidence_pct": None,
         "confidence_fraction": None,
