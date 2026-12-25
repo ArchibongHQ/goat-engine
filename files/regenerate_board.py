@@ -20,7 +20,11 @@ story (one_engine.py --live) -> consensus
 (build_consensus.py, disabled-safe: a build failure never blocks) ->
 slip-build (rebuild slips.json from the new builder on the regen
 verdicts, M4 — the self-check must not consume the morning's 22-category
-slips.json) -> engine self-check (engine_selfcheck.py --promote, B1) -> build
+slips.json) -> selection odds refresh in ordinary non-Arbiter mode,
+then slips rebuilt again on the refreshed snapshot (lane 195: the
+self-check must never judge preliminary prices against a fresher
+comparator snapshot left by a previous generation) -> engine
+self-check (engine_selfcheck.py --promote, B1) -> build
 report -> book -> place codes + re-render report + verify codes (NE27:
 the booker writes codes.json to the regen folder, but build_report.py
 reads the run root — the driver archives the morning board's codes.json,
@@ -31,7 +35,8 @@ engine_selfcheck_result_<date>.json, the FINAL gate after book; a checklist
 failure aborts the regen as undelivered).
 
 Pipeline (same order as the daily run): acquire -> enrich -> analyse ->
-story -> consensus -> slip-build -> engine self-check (--promote) -> build
+story -> consensus -> slip-build -> selection odds refresh and slip
+rebuild -> engine self-check (--promote) -> build
 report -> book -> place codes + re-render report + verify codes (NE27) ->
 checklist.
 Only fixtures kicking off more than thirty minutes after the
@@ -147,6 +152,11 @@ STEPS = [
     ("analyse", [sys.executable, "merge_main.py"]),  # merge analysed batches
     ("story", None),      # story engine run_board --live
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
+    # Lane 195: refresh selection odds before verify, then
+    # rebuild slips, so the self-check judges one coherent
+    # snapshot instead of preliminary prices against a
+    # previous generation comparator.
+    ("preverify-odds-refresh", None),
     ("verify", None),     # engine self-check — command from --verifier-cmd
     ("report", [sys.executable, "build_report.py"]),
     # Lane 112 producer order: release record written by the
@@ -929,6 +939,69 @@ def build_slips_file(run_dir, env_extra=None, board_type="main"):
              run_dir, env_extra)
 
 
+def apply_preverify_odds_refresh(run_dir, env_extra=None,
+                                 board_type="main", date=None):
+    """Refresh selection odds before the engine self-check.
+
+    Lane 195, 25 December 2026: two regeneration attempts
+    withheld systemically at the self-check because the
+    verdict selections still carried preliminary odds from
+    the previous evening with no snapshot identity, while
+    the comparator was the fresher events_fresh snapshot
+    the previous generation Arbiter final refresh had
+    written. Price integrity failed on most selections at
+    once. The driver had an Arbiter final refresh after
+    promotion but no refresh before verify, so stale prices
+    met a fresher comparator by construction.
+
+    This step runs the existing lawful refresh in ordinary
+    non-Arbiter mode after analysis, the post-merge gate
+    retention, story and consensus, and before verify. It
+    reprices the exact market, specifier and outcome, pivots
+    a gone market to a story aligned replacement, converts
+    kicked off and inside buffer selections to named No bet
+    rows, regates the repriced board, and writes the fresh
+    snapshot atomically before the verdicts, so the snapshot
+    the self-check reads is the exact payload the selections
+    were priced from. Priced artefacts from the earlier slip
+    rebuild are renamed aside by the refresh; slips are then
+    rebuilt here, and the report and checklist steps rebuild
+    theirs later, so verify, report, checklist and booking
+    read one coherent snapshot. A refresh that cannot price
+    every selection exits non-zero and run_step aborts the
+    regeneration before verify. Nothing reaches the
+    self-check half refreshed.
+
+    The thirty minute buffer matches the bookable buffer the
+    post-merge gate already applied. No pinned clock is
+    passed: the refresh clock option exists for tests and
+    replays, and pinning it here would stamp retrieval times
+    the refresh did not observe. The stated regeneration
+    time already travels in env_extra, where the refresh
+    reads it as the exclusion cutoff beside the wall clock,
+    which keeps the kicked off label truthful.
+    """
+    refresh_date = date or str(
+        (env_extra or {}).get("GOAT_REGEN_TIME_WAT") or "")[:10]
+    if not refresh_date:
+        refresh_date = os.path.basename(
+            os.path.abspath(run_dir))
+    _refresh = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "refresh_selection_odds.py")
+    if not os.path.isfile(_refresh):
+        _refresh = os.path.join(
+            LIVE_FILES, "refresh_selection_odds.py")
+    run_step("odds refresh (pre-verify selections)",
+             [sys.executable, _refresh,
+              "--run-dir", run_dir,
+              "--date", refresh_date,
+              "--invalidate-priced-board",
+              "--buffer-minutes", "30"],
+             run_dir, env_extra)
+    build_slips_file(run_dir, env_extra, board_type)
+
+
 def apply_post_verify_gate(run_dir, env_extra=None,
                            board_type="main", date=None):
     """Board-gate the promoted board before report/book (F-322).
@@ -1031,10 +1104,71 @@ def default_verifier_cmd(run_dir, verdicts, slips, date):
     --promote itself if the caller wants promotion."""
     # Snapshot coherence: a revised run's self-check reads the
     # exact fresh payload snapshot the refresh priced from, never
-    # the stale morning events.json comparator.
+    # the stale morning events.json comparator. Lane 195: the
+    # pre-verify refresh rewrites that snapshot before verify,
+    # and this guard proves the pairing instead of trusting
+    # file presence. A fresh snapshot whose identity does not
+    # match the selections would judge one generation prices
+    # against another generation payload, which withheld the
+    # 25 December 2026 board systemically. That pairing is
+    # refused by name here, before verify, rather than falling
+    # back to the stale morning comparator and hiding the
+    # price movement the self-check exists to catch. With no
+    # fresh snapshot at all, the morning events file remains
+    # the comparator, as before.
     fresh = os.path.join(run_dir, "events_fresh_%s.json" % date)
-    events = fresh if os.path.isfile(fresh) else os.path.join(
-        run_dir, "events.json")
+    events = os.path.join(run_dir, "events.json")
+    if os.path.isfile(fresh):
+        try:
+            with open(verdicts, encoding="utf-8") as fh:
+                verdict_doc = json.load(fh)
+            with open(fresh, encoding="utf-8") as fh:
+                fresh_doc = json.load(fh)
+        except (OSError, ValueError) as exc:
+            raise RegenError(
+                "refusing to verify against %s because the "
+                "verdicts or the fresh snapshot could not be "
+                "read to prove they belong to one snapshot: %s"
+                % (os.path.basename(fresh), exc))
+        rows = (verdict_doc.get("verdicts")
+                if isinstance(verdict_doc, dict) else verdict_doc)
+        selections = [row for row in rows or []
+                      if isinstance(row, dict)
+                      and row.get("verdict") == "SELECTION"]
+        if selections:
+            selection_ids = {row.get("odds_snapshot_id")
+                             for row in selections}
+            fresh_rows = (fresh_doc.get("events")
+                          if isinstance(fresh_doc, dict)
+                          else fresh_doc)
+            fresh_ids = set()
+            for row in fresh_rows or []:
+                if not isinstance(row, dict):
+                    continue
+                if row.get("snapshot_id"):
+                    fresh_ids.add(row["snapshot_id"])
+                odds = row.get("odds")
+                if isinstance(odds, dict) \
+                        and odds.get("snapshot_id"):
+                    fresh_ids.add(odds["snapshot_id"])
+            if len(selection_ids) != 1 \
+                    or None in selection_ids \
+                    or not selection_ids <= fresh_ids:
+                raise RegenError(
+                    "refusing to verify against %s because its "
+                    "snapshot identity does not match the "
+                    "selections: the selections carry snapshot "
+                    "identities %s and the fresh snapshot "
+                    "carries %s, so one generation prices would "
+                    "be judged against another generation "
+                    "payload; run the pre-verify odds refresh "
+                    "so both come from one snapshot"
+                    % (os.path.basename(fresh),
+                       sorted(str(item)
+                              for item in selection_ids),
+                       sorted(str(item)
+                              for item in fresh_ids)[:5]))
+        events = fresh
     return [sys.executable, os.path.join(LIVE_FILES, "engine_selfcheck.py"),
             "--date", date, "--run-dir", run_dir,
             "--verdicts", verdicts, "--slips", slips,
@@ -1231,6 +1365,17 @@ def _main(argv=None):
             except RegenError as e:
                 print(f"[regen] consensus could not build ({e}) — S6 "
                       f"stays disabled-safe; continuing without it")
+            continue
+        if name == "preverify-odds-refresh":
+            # Lane 195: refresh selection odds in ordinary
+            # non-Arbiter mode and rebuild slips before the
+            # self-check, so preliminary prices never meet a
+            # fresher comparator snapshot from a previous
+            # generation. See apply_preverify_odds_refresh.
+            # This runs whatever verifier command follows, so
+            # a verifier override cannot skip the refresh.
+            apply_preverify_odds_refresh(
+                run_dir, env_extra, args.board_type, date=date)
             continue
         if name == "verify":
             if args.verifier_cmd:

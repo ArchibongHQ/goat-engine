@@ -68,9 +68,15 @@ class TestRegenDriverWiring(unittest.TestCase):
         # report build and booking, so booking can only run
         # after every governing record exists on one generation.
         # The exact full order is pinned, nothing dropped.
+        # Test-change-reason: lane 195 put the pre-verify odds
+        # refresh between consensus and verify, because the
+        # 25 December 2026 regeneration withheld systemically
+        # when preliminary selection prices met a fresher
+        # comparator snapshot from a previous generation.
         self.assertEqual([n for n, _ in rb.STEPS],
                          ["acquire", "enrich", "analyse", "story",
-                          "consensus", "verify", "report",
+                          "consensus", "preverify-odds-refresh",
+                          "verify", "report",
                           "prebooking-checklist", "suite-record",
                           "book", "checklist"])
 
@@ -323,12 +329,21 @@ class TestRegenDriverWiring(unittest.TestCase):
         # final slip rebuild, because the 25 December 2026
         # regeneration promoted finals at thirteen hour old
         # odds and every non-Lottery slip then emptied as stale.
+        # Test-change-reason: lane 195 adds the ordinary
+        # pre-verify selection odds refresh and a slip rebuild
+        # after consensus and before verify, because the same
+        # day regeneration withheld systemically when
+        # preliminary prices met a previous generation fresh
+        # comparator snapshot at the self-check.
         self.assertEqual(names, ["acquire", "enrich", "analyse",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
                                  "slim (events_story.json)",
                                  "preflight-story (400 MB gate)",
                                  "story (story engine --live)", "consensus",
+                                 "odds refresh (pre-verify selections)",
+                                 "slips (rebuild slips.json from the new "
+                                 "builder)",
                                  "verify (engine self-check)",
                                  "board gate (post-self-check swaps)",
                                  "arbiter (promote finals)",
@@ -341,7 +356,12 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "checklist (final gate)"])
         slips_calls = [cmd for name, cmd in calls
                        if name.startswith("slips")]
-        self.assertEqual(len(slips_calls), 2)
+        # Test-change-reason: lane 195 rebuilds slips after
+        # the pre-verify odds refresh as well, so three slip
+        # rebuilds run in one regeneration: after the
+        # post-merge gate, after the pre-verify refresh, and
+        # after the Arbiter final refresh.
+        self.assertEqual(len(slips_calls), 3)
         self.assertIn("build_report.py", " ".join(slips_calls[0]))
         self.assertIn("--slips-only", slips_calls[0])
         story_cmd = [cmd for name, cmd in calls
