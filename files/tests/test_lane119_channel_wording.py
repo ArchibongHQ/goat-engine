@@ -529,6 +529,17 @@ class ReviewBlockerTests(unittest.TestCase):
             reader_wording.scan_channel_text(cleaned, "telegram"),
             [])
 
+    def test_harm_full_word_is_not_shorthand(self):
+        cleaned = reader_wording.clean_and_scan_channel(
+            "HARM was checked. Harm and harm are full words.",
+            "telegram")
+        self.assertEqual(
+            cleaned,
+            "harm was checked. Harm and harm are full words.")
+        self.assertEqual(
+            reader_wording.scan_channel_text(cleaned, "telegram"),
+            [])
+
     def test_capitalised_residual_forms_are_banned(self):
         cleaned = reader_wording.clean_and_scan_channel(
             "Min -6, Max +12, Devig result, Nb corners, "
