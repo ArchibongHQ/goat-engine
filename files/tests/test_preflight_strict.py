@@ -657,6 +657,106 @@ class Lane745TokeniserContextTest(unittest.TestCase):
             self.hits(self.STRICT
                       + 'echo "--check-only is the flag"\n'), [])
 
+    def test_line_continuation_joins_before_tokenising(self):
+        # Lane743 shape 3: a trailing backslash joins the next
+        # physical line, and hits report the first physical line.
+        self.assertIn(
+            ("F9", 2),
+            self.hits(self.STRICT + "cp evil.py \\\n live/\n"))
+        self.assertIn(
+            ("F2", 2),
+            self.hits(self.STRICT + "python3 sync_run_folder.py "
+                      "\\\n --apply\n"))
+        # Lawful controls: check-only on the continuation cures
+        # its sync, a strict invocation split by continuation
+        # counts once, and continuation inside quotes keeps the
+        # quoted prose one token.
+        self.assertEqual(
+            self.hits(self.STRICT + "python3 sync_run_folder.py "
+                      "\\\n --check-only\n"), [])
+        self.assertEqual(
+            self.hits("python3 files/preflight.py \\\n"
+                      " --strict --expect-head x\n"), [])
+        self.assertEqual(
+            self.hits(self.STRICT + 'echo "cp evil.py \\\n'
+                      'live/"\n'), [])
+        self.assertEqual(
+            self.hits(self.STRICT + "echo 'cp evil.py \\\n"
+                      "live/'\n"), [])
+        # A trailing backslash inside a comment does not join:
+        # the next line is its own command and still scans, and
+        # a check-only after a comment backslash cures nothing.
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + "# note \\\n"
+                      "cp evil.py live/\n"))
+        self.assertIn(
+            ("F2", 2),
+            self.hits(self.STRICT + "python3 sync_run_folder.py "
+                      "--apply # note \\\n --check-only\n"))
+        # An escaped backslash at end of line is not a
+        # continuation, so the destination on the next line is
+        # not part of the copy command.
+        self.assertNotIn(
+            "F9", [r for r, _ in self.hits(
+                self.STRICT + "cp evil.py \\\\\n live/\n")])
+
+    def test_heredoc_content_never_counts_or_scans_as_commands(self):
+        # Lane743 shape 4: heredoc content is file content, not
+        # commands. A strict line only inside content leaves the
+        # lawful occurrence count at zero and hits F6 at line 1.
+        strict = "python3 files/preflight.py --strict\n"
+        for opener, closer in (("cat > note.txt <<EOF\n", "EOF\n"),
+                               ("cat > note.txt <<'EOF'\n", "EOF\n"),
+                               ('cat > note.txt <<"EOF"\n', "EOF\n"),
+                               ("cat > note.txt <<-EOF\n",
+                                "\tEOF\n")):
+            self.assertIn(
+                ("F6", 1),
+                self.hits(opener + strict + closer),
+                opener)
+        # A copy inside the content does not hit; a copy feeding
+        # the heredoc does. A sync inside content does not hit.
+        self.assertEqual(
+            self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                      "cp evil.py live/\n"
+                      "sync_run_folder.py --apply\nEOF\n"), [])
+        self.assertIn(
+            ("F9", 2),
+            self.hits(self.STRICT + "cp evil.py live/ <<EOF\n"
+                      "text\nEOF\n"))
+        # Beside a real invocation the content strict line is a
+        # mention under lane554 F6b, never a second invocation
+        # and never silently dropped.
+        hits = self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                         + strict + "EOF\n")
+        self.assertIn(("F6", 3), hits)
+        # Heredoc inside a function or conditional: content is
+        # still content, and commands after the delimiter scan.
+        self.assertEqual(
+            self.hits(self.STRICT + "write_note() {\n"
+                      "cat > note.txt <<EOF\n"
+                      "cp evil.py live/\nEOF\n}\n"), [])
+        self.assertIn(
+            ("F9", 7),
+            self.hits(self.STRICT + "if ready; then\n"
+                      "cat > note.txt <<EOF\ntext\nEOF\nfi\n"
+                      "cp evil.py live/\n"))
+        # Two heredocs on one line consume their bodies in order.
+        self.assertEqual(
+            self.hits(self.STRICT + "cat <<A; cat <<B\n"
+                      "cp evil.py live/\nA\n"
+                      "cp evil.py live/\nB\n"), [])
+        # An unterminated heredoc fails closed by name.
+        hits = self.hits(self.STRICT + "cat > note.txt <<EOF\n"
+                         "text with no delimiter\n")
+        self.assertIn(("F10", 2), hits)
+        # A herestring is not a heredoc: the next line scans.
+        self.assertIn(
+            ("F9", 3),
+            self.hits(self.STRICT + 'cat <<< "note"\n'
+                      "cp evil.py live/\n"))
+
 
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
