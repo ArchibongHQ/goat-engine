@@ -207,6 +207,109 @@ class CensusChainTest(unittest.TestCase):
         lines = acc.format_aimode_consumption_census(census)
         self.assertIn("no consumption count is claimed", lines[0])
 
+    def test_xg_48_answered_40_quarantined_8_unparsed(self):
+        # Lane 185 replay of 25 December 2026. Forty parsed
+        # answers were quarantined by the validator with named
+        # reasons in the joined records. Eight answers produced
+        # no parseable record and carry parser reasons from the
+        # producer. None was accepted and Google consumed zero,
+        # stated plainly. That is lawful accounting, not a
+        # defect count of forty-eight.
+        quarantined = ["Team %02d FC" % i for i in range(40)]
+        unparsed = ["Unparsed %02d FC" % i for i in range(8)]
+        reasons = [
+            "competition_missing",
+            "prose_xg_no_sample_source_as_of",
+            "sample_size_missing",
+            "source_url_missing",
+            "team_missing",
+            "wrong_team",
+            "xg_against_missing",
+        ]
+        summary = {
+            "xg": {
+                "teams": 48, "gap": 48, "queried": 48,
+                "answered": 48, "parsed": 40, "accepted": 0,
+                "matched": 0, "joined": 0, "consumed": 0,
+                "quarantined": quarantined,
+                "quarantine_reasons": {
+                    team: [reasons[i % len(reasons)]]
+                    for i, team in enumerate(quarantined)},
+                "lawful_quarantined_count": 40,
+                "lawful_quarantined_reasons": {
+                    team: [reasons[i % len(reasons)]]
+                    for i, team in enumerate(quarantined)},
+                "unparsed": unparsed,
+                "unparsed_reasons": {
+                    team: ["no_json_object_in_answer"]
+                    for team in unparsed},
+                "unparsed_count": 8,
+                "explicit_unavailable": [],
+                "explicit_unavailable_reasons": {},
+                "explicit_unavailable_count": 0,
+            },
+            "xg_quarantined": [
+                {"eventId": "sr:match:%d" % i,
+                 "side": "home" if i % 2 == 0 else "away",
+                 "team": team,
+                 "reasons": [reasons[i % len(reasons)]]}
+                for i, team in enumerate(quarantined)],
+            "joined": {"xg_teams": 0},
+            "consumed": {"xg_teams": 0},
+        }
+        census = acc.build_aimode_consumption_census(
+            summary=summary)
+        xg = [f for f in census["fields"]
+              if f["field"] == "expected_goals"][0]
+        self.assertEqual(
+            (xg["answered"], xg["parsed"], xg["accepted"],
+             xg["joined_bucket"], xg["consumed"]),
+            (48, 40, 0, 0, 0))
+        self.assertEqual(xg["lawful_quarantined"], 40)
+        self.assertEqual(xg["unparsed_quarantined"], 8)
+        self.assertEqual(xg["explicit_unavailable"], 0)
+        self.assertEqual(xg["defect_missing"], 0)
+        self.assertTrue(census["passed"], census["alarms"])
+        self.assertIn("competition_missing",
+                      xg["still_missing_reasons"])
+        self.assertIn("no_json_object_in_answer",
+                      xg["still_missing_reasons"])
+
+    def test_quarantine_count_without_reason_evidence_is_defect(self):
+        summary = {"xg": {
+            "teams": 2, "gap": 2, "queried": 2,
+            "answered": 2, "parsed": 2, "accepted": 0,
+            "matched": 0, "joined": 0, "consumed": 0,
+            "quarantined": ["Alpha FC", "Beta FC"],
+            "lawful_quarantined_count": 2,
+        }}
+        census = acc.build_aimode_consumption_census(
+            summary=summary)
+        xg = census["fields"][0]
+        self.assertEqual(xg["lawful_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 2)
+        self.assertFalse(census["passed"])
+
+    def test_explicit_unavailable_is_not_quarantine_or_defect(self):
+        summary = {"xg": {
+            "teams": 1, "gap": 1, "queried": 1,
+            "answered": 1, "parsed": 0, "accepted": 0,
+            "matched": 0, "joined": 0, "consumed": 0,
+            "explicit_unavailable": ["Alpha FC"],
+            "explicit_unavailable_reasons": {
+                "Alpha FC": [
+                    "unavailable: answer states no expected "
+                    "goals data exists for this team"]},
+            "explicit_unavailable_count": 1,
+        }}
+        census = acc.build_aimode_consumption_census(
+            summary=summary)
+        xg = census["fields"][0]
+        self.assertEqual(xg["lawful_quarantined"], 0)
+        self.assertEqual(xg["explicit_unavailable"], 1)
+        self.assertEqual(xg["defect_missing"], 0)
+        self.assertTrue(census["passed"], census["alarms"])
+
 
 if __name__ == "__main__":
     unittest.main()

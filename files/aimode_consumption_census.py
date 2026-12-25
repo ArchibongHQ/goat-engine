@@ -120,7 +120,26 @@ _LAWFUL_REASON_WORDS = (
     "generic_source", "source_flag", "identity_flag",
     "not_publicly_announced", "truth_gate",
     "not_matched_to_acquired", "fixture_not_matched",
-    "team_not_matched",
+    "team_not_matched", "competition_missing",
+    "prose_xg_no_sample_source_as_of", "sample_size_missing",
+    "sample_missing", "source_url_missing", "source_missing",
+    "team_missing", "wrong_team", "xg_against_missing",
+    "xg_for_missing", "season_missing", "as_of_missing",
+    "no_json", "unparsed", "parser",
+    "no_expected_goals_record", "explicit_unavailable",
+    "unavailable", "malformed",
+)
+
+_CLASSIFICATION_KEYS = (
+    "lawful_quarantined_count", "quarantined_count",
+    "quarantined", "quarantine_reasons",
+    "lawful_quarantined_reasons", "lawful_quarantined_reason",
+    "xg_quarantined", "joined_quarantine_records",
+    "unparsed_count", "unparsed", "unparsed_reasons",
+    "unparsed_reason", "explicit_unavailable_count",
+    "unavailable_count", "explicit_unavailable", "unavailable",
+    "explicit_unavailable_reasons", "unavailable_reasons",
+    "explicit_unavailable_reason",
 )
 
 _ABSENT = (None, "", "none", "unknown", "not publicly available")
@@ -280,6 +299,29 @@ def _aggregate_row(field, denominator_type, rec):
             "lawful_not_consumed_reason"),
         "lawful_quarantined_count": rec.get(
             "lawful_quarantined_count"),
+        "quarantined": rec.get("quarantined"),
+        "quarantine_reasons": rec.get("quarantine_reasons"),
+        "lawful_quarantined_reasons": rec.get(
+            "lawful_quarantined_reasons"),
+        "lawful_quarantined_reason": rec.get(
+            "lawful_quarantined_reason"),
+        "xg_quarantined": rec.get("xg_quarantined"),
+        "joined_quarantine_records": rec.get(
+            "joined_quarantine_records"),
+        "unparsed_count": rec.get("unparsed_count"),
+        "unparsed": rec.get("unparsed"),
+        "unparsed_reasons": rec.get("unparsed_reasons"),
+        "unparsed_reason": rec.get("unparsed_reason"),
+        "explicit_unavailable_count": rec.get(
+            "explicit_unavailable_count"),
+        "unavailable_count": rec.get("unavailable_count"),
+        "explicit_unavailable": rec.get("explicit_unavailable"),
+        "unavailable": rec.get("unavailable"),
+        "explicit_unavailable_reasons": rec.get(
+            "explicit_unavailable_reasons"),
+        "unavailable_reasons": rec.get("unavailable_reasons"),
+        "explicit_unavailable_reason": rec.get(
+            "explicit_unavailable_reason"),
         "provenance": rec.get("provenance"),
         "_summary_count": True,
     }
@@ -320,6 +362,9 @@ def _summary_parts(summary):
                 if stats.get("blocked") else None),
         })
         if row:
+            for key in _CLASSIFICATION_KEYS:
+                if stats.get(key) is not None:
+                    row[key] = stats.get(key)
             detailed["recent_results"] = row
     xg = summary.get("xg") or {}
     if isinstance(xg, dict) and xg:
@@ -340,6 +385,16 @@ def _summary_parts(summary):
                 if xg.get("blocked") else None),
         })
         if row:
+            for key in _CLASSIFICATION_KEYS:
+                if xg.get(key) is not None:
+                    row[key] = xg.get(key)
+            if summary.get("xg_quarantined") is not None:
+                row["xg_quarantined"] = summary.get(
+                    "xg_quarantined")
+            if summary.get("joined_quarantine_records") \
+                    is not None:
+                row["joined_quarantine_records"] = summary.get(
+                    "joined_quarantine_records")
             detailed["expected_goals"] = row
     census = summary.get("census") or {}
     if isinstance(census, dict):
@@ -576,6 +631,8 @@ def _new_field(field, denominator):
         "lawful_not_joined": 0,
         "lawful_not_consumed": 0,
         "lawful_quarantined": 0,
+        "unparsed_quarantined": 0,
+        "explicit_unavailable": 0,
         "identity_present": 0,
         "card_rate_consumed": 0,
         "availability_consumed": 0,
@@ -601,6 +658,146 @@ def _reason_count(record, *keys):
         if record.get(key) is not None:
             return _count(record[key])
     return None
+
+
+_CLASSIFICATION_SHAPES = {
+    "quarantine": {
+        "count_keys": ("lawful_quarantined_count",
+                       "quarantined_count"),
+        "unit_keys": ("quarantined", "lawful_quarantined",
+                      "xg_quarantined",
+                      "joined_quarantine_records"),
+        "reason_keys": ("lawful_quarantined_reasons",
+                        "quarantine_reasons",
+                        "lawful_quarantined_reason"),
+    },
+    "unparsed": {
+        "count_keys": ("unparsed_count",),
+        "unit_keys": ("unparsed", "unparsed_teams"),
+        "reason_keys": ("unparsed_reasons", "unparsed_reason"),
+    },
+    "unavailable": {
+        "count_keys": ("explicit_unavailable_count",
+                       "unavailable_count"),
+        "unit_keys": ("explicit_unavailable", "unavailable"),
+        "reason_keys": ("explicit_unavailable_reasons",
+                        "unavailable_reasons",
+                        "explicit_unavailable_reason"),
+    },
+}
+
+
+def _reason_values(value):
+    """Reason strings from a string, list or nested record."""
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, (list, tuple, set)):
+        out = []
+        for item in value:
+            out.extend(_reason_values(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for key in ("reasons", "reason", "quarantine_reasons",
+                    "validation_reasons", "still_missing_reason"):
+            out.extend(_reason_values(value.get(key)))
+        return out
+    return []
+
+
+def _classified_evidence(record, kind):
+    """Count classified answered units with reason evidence.
+
+    A bare count never counts. A unit counts when its own record
+    or unit to reasons map carries a named lawful validator,
+    parser or unavailable reason. An aggregate count counts only
+    beside named lawful reasons. The same team in the producer
+    quarantined list and in joined quarantine records counts
+    once, because both name the same answered unit.
+    """
+    if not isinstance(record, dict):
+        return 0, {}
+    shape = _CLASSIFICATION_SHAPES[kind]
+    units = {}
+    aggregate_reason_counts = {}
+    aggregate_reasons = []
+
+    def add_unit(unit, reasons):
+        lawful = [str(reason).strip() for reason in reasons
+                  if _lawful_reason(reason)]
+        if unit is None or not lawful:
+            return
+        key = str(unit).strip().lower()
+        if not key:
+            return
+        units.setdefault(key, set()).update(lawful)
+
+    for key in shape["unit_keys"]:
+        value = record.get(key)
+        if isinstance(value, dict):
+            for unit, reasons in value.items():
+                add_unit(unit, _reason_values(reasons))
+        elif isinstance(value, (list, tuple, set)):
+            for entry in value:
+                if isinstance(entry, dict):
+                    unit = (
+                        entry.get("team") or entry.get("unit")
+                        or entry.get("unit_id")
+                        or entry.get("name"))
+                    if not unit and entry.get("eventId"):
+                        unit = "%s:%s" % (
+                            entry.get("eventId"),
+                            entry.get("side") or "")
+                    add_unit(unit, _reason_values(entry))
+                elif isinstance(entry, str):
+                    # A named unit with no reason yet. The unit
+                    # to reasons map below may complete it. It
+                    # is not counted from the name alone.
+                    units.setdefault(entry.strip().lower(), set())
+    for key in shape["reason_keys"]:
+        value = record.get(key)
+        if isinstance(value, dict):
+            for name, item in value.items():
+                if isinstance(item, (int, float)) \
+                        and not isinstance(item, bool):
+                    if _lawful_reason(name):
+                        aggregate_reason_counts[str(name)] = (
+                            aggregate_reason_counts.get(
+                                str(name), 0) + _count(item))
+                        aggregate_reasons.append(str(name))
+                else:
+                    reasons = _reason_values(item)
+                    if reasons:
+                        add_unit(name, reasons)
+                    elif _lawful_reason(name):
+                        aggregate_reasons.append(str(name))
+        else:
+            for reason in _reason_values(value):
+                if _lawful_reason(reason):
+                    aggregate_reasons.append(reason)
+    reason_counts = {}
+    unit_count = 0
+    for reasons in units.values():
+        if not reasons:
+            continue
+        unit_count += 1
+        for reason in reasons:
+            reason_counts[reason] = (
+                reason_counts.get(reason, 0) + 1)
+    stamped = _reason_count(record, *shape["count_keys"])
+    aggregate_count = sum(aggregate_reason_counts.values())
+    count = unit_count
+    if aggregate_count:
+        count = max(count, aggregate_count)
+    if stamped is not None and aggregate_reasons:
+        count = max(count, stamped)
+    for reason, amount in aggregate_reason_counts.items():
+        reason_counts[reason] = max(
+            reason_counts.get(reason, 0), amount)
+    if count and not reason_counts:
+        for reason in sorted(set(aggregate_reasons)):
+            reason_counts[reason] = count
+    return count, reason_counts
 
 
 def build_aimode_consumption_census(records=None, verdicts=None,
@@ -739,21 +936,53 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             rec["still_missing_reasons"][str(not_consumed_reason)] = \
                 rec["still_missing_reasons"].get(
                     str(not_consumed_reason), 0) + count
-        quarantine_count = _reason_count(
-            record, "lawful_quarantined_count",
-            "quarantined_count")
         reason = record.get("still_missing_reason") \
             or record.get("missing_reason")
-        if quarantine_count is not None:
-            rec["lawful_quarantined"] += quarantine_count
-        elif reason and _lawful_reason(reason) and \
+        classified_reasons = set()
+        classified_total = 0
+        for kind, output_key in (
+                ("quarantine", "lawful_quarantined"),
+                ("unparsed", "unparsed_quarantined"),
+                ("unavailable", "explicit_unavailable")):
+            count, reason_counts = _classified_evidence(
+                record, kind)
+            if count:
+                rec[output_key] += count
+                classified_total += count
+                for name, amount in reason_counts.items():
+                    classified_reasons.add(name)
+                    rec["still_missing_reasons"][name] = \
+                        rec["still_missing_reasons"].get(
+                            name, 0) + amount
+        if not classified_total and reason \
+                and _lawful_reason(reason) and \
                 _count(record.get("answered")) > \
                 _count(record.get("accepted")):
-            rec["lawful_quarantined"] += max(
+            # One stopped unit record with one named reason.
+            # Explicit unavailable and parser reasons keep
+            # their own class instead of inflating quarantine.
+            stopped = max(
                 0, _count(record.get("answered"))
                 - _count(record.get("accepted")))
+            text = str(reason).lower()
+            if "unavailable" in text \
+                    or "not publicly available" in text \
+                    or "not_publicly_available" in text:
+                rec["explicit_unavailable"] += stopped
+            elif "unparsed" in text or "no_json" in text \
+                    or "parser" in text:
+                rec["unparsed_quarantined"] += stopped
+            else:
+                rec["lawful_quarantined"] += stopped
+            classified_reasons.add(str(reason).strip())
+            rec["still_missing_reasons"][str(reason).strip()] = \
+                rec["still_missing_reasons"].get(
+                    str(reason).strip(), 0) + stopped
         if reason and reason not in (
-                not_joined_reason, not_consumed_reason):
+                not_joined_reason, not_consumed_reason) \
+                and str(reason).strip() not in classified_reasons \
+                and not any(name in str(reason)
+                            for name in classified_reasons):
             reason = str(reason).strip()
             count = _reason_count(record, "still_missing_reason_count")
             if count is None:
@@ -842,10 +1071,41 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             rec["constant"] = len(values) > 1 and len(unique) == 1
         rec["provenance"] = provenance
         label = rec["label"]
+        if claim is not None:
+            # Collector records may name each stopped side while
+            # the producer summary names each answered team.
+            # Reason-backed summary classification can top the
+            # record stream up to the answered unit count. It
+            # never adds a second stream on top, and a bare
+            # count with no reason evidence tops up nothing.
+            for kind, output_key in (
+                    ("quarantine", "lawful_quarantined"),
+                    ("unparsed", "unparsed_quarantined"),
+                    ("unavailable", "explicit_unavailable")):
+                count, reason_counts = _classified_evidence(
+                    claim, kind)
+                if count > rec[output_key]:
+                    rec[output_key] = count
+                    for name, amount in reason_counts.items():
+                        rec["still_missing_reasons"][name] = max(
+                            rec["still_missing_reasons"].get(
+                                name, 0), amount)
+        # Classified answered units cannot exceed the answered
+        # units that were not accepted. Duplicate evidence for
+        # one unit is capped here rather than hiding a defect
+        # in another class.
+        classifiable = max(0, rec["answered"] - rec["accepted"])
+        for output_key in ("lawful_quarantined",
+                           "unparsed_quarantined",
+                           "explicit_unavailable"):
+            rec[output_key] = min(rec[output_key], classifiable)
+            classifiable -= rec[output_key]
 
         answered_not_accepted = max(
             0, rec["answered"] - rec["accepted"]
-            - rec["lawful_quarantined"])
+            - rec["lawful_quarantined"]
+            - rec["unparsed_quarantined"]
+            - rec["explicit_unavailable"])
         accepted_not_joined = max(
             0, rec["accepted"] - rec["joined_bucket"]
             - rec["lawful_not_joined"])
@@ -853,7 +1113,10 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             0, rec["joined_bucket"] - rec["consumed"]
             - rec["lawful_not_consumed"])
         rec["lawful_missing"] = (
-            rec["lawful_quarantined"] + rec["lawful_not_joined"]
+            rec["lawful_quarantined"]
+            + rec["unparsed_quarantined"]
+            + rec["explicit_unavailable"]
+            + rec["lawful_not_joined"]
             + rec["lawful_not_consumed"])
         rec["defect_missing"] = (
             answered_not_accepted + accepted_not_joined
@@ -951,12 +1214,16 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 "field": field,
                 "message": (
                     "%s: %d answered value(s) were not accepted "
-                    "with no named lawful quarantine reason. "
+                    "and carry no named lawful quarantine, "
+                    "unparsed or explicit unavailable reason. "
                     "Answered %d, accepted %d, lawful quarantined "
-                    "%d, defect missing %d." % (
+                    "%d, unparsed quarantined %d, explicit "
+                    "unavailable %d, defect missing %d." % (
                         label, answered_not_accepted,
                         rec["answered"], rec["accepted"],
                         rec["lawful_quarantined"],
+                        rec["unparsed_quarantined"],
+                        rec["explicit_unavailable"],
                         answered_not_accepted)),
             })
         if rec["constant"]:
@@ -1004,14 +1271,18 @@ def _field_line(rec):
         "%s: gap before %d of %d %s, queried %d, answered %d, "
         "parsed %d, accepted %d, joined bucket %d, consumed by "
         "analysis %d (verdict %d, Arbiter %d), affected "
-        "selections %d, still missing %d, lawful missing %d, "
-        "defect missing %d.%s"
+        "selections %d, still missing %d, lawful quarantined %d, "
+        "unparsed quarantined %d, explicit unavailable %d, "
+        "lawful missing %d, defect missing %d.%s"
         % (rec["label"], rec["gap_before"], rec["denominator"],
            rec["denominator_type"], rec["queried"],
            rec["answered"], rec["parsed"], rec["accepted"],
            rec["joined_bucket"], rec["consumed"],
            rec["consumed_verdict"], rec["consumed_arbiter"],
            rec["affected_selections"], rec["still_missing"],
+           rec.get("lawful_quarantined", 0),
+           rec.get("unparsed_quarantined", 0),
+           rec.get("explicit_unavailable", 0),
            rec.get("lawful_missing", 0),
            rec.get("defect_missing", 0), reason_text))
 
