@@ -313,10 +313,23 @@ STRUCTURAL_CODES = {
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 BARE_LANE_RE = re.compile(r"(?i)^lane[\s_-]?\d+$")
-WIDE_SCOPE_MARKERS = (
-    "all boards", "every board", "all future", "forever",
-    "until further", "launch", "any board", "later", "every",
-    "future",
+# Closed ruling scope surface vocabulary, lane 756 settlement.
+# Lane 543 fixes scope as the named board only, or narrower words
+# Peter recorded. A free-text suffix after "for" with a wide
+# marker list leaked another board, tomorrow, next, and all, so
+# the suffix is now one exact surface from this list and nothing
+# else. The surfaces are the named board and its narrower named
+# parts: generation, category, slip, and the free trial code.
+# Schema text must adopt this list or narrow it further before
+# S3 wiring; widening it in code without that settlement is
+# forbidden. The full scope string must also appear inside the
+# ruling exact text, tying it to the recorded words.
+SCOPE_SURFACES = (
+    "the named board",
+    "the named generation",
+    "the named category",
+    "the named slip",
+    "the free trial code",
 )
 # Ruling expiry bound, lane 525 design pair: common expiry 23:59
 # Nigerian time on 29 December 2026, event the first board after
@@ -332,10 +345,12 @@ def _scope_ok(scope, board_date):
     """Closed scope grammar: the named board only, or narrower.
 
     Exact shapes: "<board date> board only", the recorded words
-    "26 December 2026 board only" for that board date, either with
-    one narrower surface suffix " for <surface>" carrying no wide
-    marker. Any extra clause, later-board, or open-ended wording
-    refuses.
+    "26 December 2026 board only" for that board date, either
+    with one narrower surface suffix " for <surface>" where the
+    surface is exactly one entry of SCOPE_SURFACES. Any other
+    suffix, another board or date, a later-board or open-ended
+    wording, refuses. The caller also requires the full scope
+    string inside the ruling exact text.
     """
     if not _nonempty(scope):
         return False
@@ -348,10 +363,7 @@ def _scope_ok(scope, board_date):
         if scope == head:
             return True
         if scope.startswith(head + " for "):
-            suffix = scope[len(head) + 5:]
-            if re.fullmatch(r"[a-z0-9][a-z0-9 _-]{0,60}", suffix) \
-                    and not any(marker in suffix
-                                for marker in WIDE_SCOPE_MARKERS):
+            if scope[len(head) + 5:] in SCOPE_SURFACES:
                 return True
     return False
 
@@ -1081,6 +1093,12 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
         ok = False
     elif not _scope_ok(scope, board_date):
         failures.add("ruling_scope_too_wide", row_id, path + "/scope")
+        ok = False
+    elif scope not in exact_text:
+        # A closed scope the recorded words never carried is not
+        # narrower words Peter recorded; it is producer text.
+        failures.add("ruling_scope_too_wide", row_id, path + "/scope",
+                     observed="scope not in exact_text")
         ok = False
     gap_named = ruling.get("gap_named")
     if not _nonempty(gap_named):

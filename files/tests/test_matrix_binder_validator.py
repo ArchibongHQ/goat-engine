@@ -75,7 +75,8 @@ def sha_bytes(data):
 def ruling_text(row_id):
     return (
         "Synthetic shape only. I, Peter Archibong, rule row %s for the "
-        "2026-12-26 board, expiry first_generation_with_audit_due_row "
+        "2026-12-26 board, scope 2026-12-26 board only, expiry "
+        "first_generation_with_audit_due_row "
         "or 2026-12-29T23:59:00+01:00, gap named in the binder."
         % row_id
     )
@@ -771,6 +772,35 @@ def set_d06_ruling(binder, builder, gap_class, uncovered, standard,
     builder.rehash(binder)
     return binder
 
+def retarget_scope(binder, builder, scope, row_id="D09",
+                   include_in_text=True):
+    """Set ruling scope, and by default the same words in exact
+    text and the decision record, hashes recomputed."""
+    ruling = next(r for r in binder["rows"]
+                  if r["row_id"] == row_id)["ruling"]
+    old_text = ruling["exact_text"]
+    ruling["scope"] = scope
+    if include_in_text:
+        ruling["exact_text"] = (
+            "Synthetic shape only. I, Peter Archibong, rule row %s "
+            "for the 2026-12-26 board, scope %s, expiry "
+            "first_generation_with_audit_due_row or "
+            "2026-12-29T23:59:00+01:00, gap named in the binder."
+            % (row_id, scope))
+        ruling["exact_text_sha256"] = sha_bytes(
+            ruling["exact_text"].encode())
+        builder.record_lines = [
+            ruling["exact_text"]
+            if "rule row %s " % row_id in line else line
+            for line in builder.record_lines]
+        record = ("\n".join(builder.record_lines) + "\n").encode()
+        (builder.run / "decision-record.txt").write_bytes(record)
+        builder.record = record
+        for row in binder["rows"]:
+            if row["ruling"] is not None:
+                row["ruling"]["record_file_sha256"] = sha_bytes(record)
+    return binder
+
 
 class Lane734D06GapTests(unittest.TestCase):
     def setUp(self):
@@ -987,7 +1017,8 @@ class Lane734ScopeExpiryTests(unittest.TestCase):
         ruling["expiry_event"] = expiry_event
         ruling["exact_text"] = (
             "Synthetic shape only. I, Peter Archibong, rule row %s "
-            "for the 2026-12-26 board, expiry %s or %s, gap named "
+            "for the 2026-12-26 board, scope 2026-12-26 board only, "
+            "expiry %s or %s, gap named "
             "in the binder." % (row_id, expiry_event, expiry_wat))
         ruling["exact_text_sha256"] = sha_bytes(
             ruling["exact_text"].encode())
@@ -1013,14 +1044,15 @@ class Lane734ScopeExpiryTests(unittest.TestCase):
         self.assertIn("ruling_scope_too_wide", codes(verdict))
 
     def test_scope_narrower_surface_passes(self):
-        verdict = self.mutated(lambda b: self.ruling(b).update(
-            scope="2026-12-26 board only for the free trial code"))
+        verdict = self.mutated(lambda b: retarget_scope(
+            b, self.builder,
+            "2026-12-26 board only for the free trial code"))
         self.assertEqual(verdict["failures"], [], verdict["failures"])
         self.assertTrue(verdict["decision_ready"])
 
     def test_scope_recorded_words_pass(self):
-        verdict = self.mutated(lambda b: self.ruling(b).update(
-            scope="26 December 2026 board only"))
+        verdict = self.mutated(lambda b: retarget_scope(
+            b, self.builder, "26 December 2026 board only"))
         self.assertEqual(verdict["failures"], [], verdict["failures"])
 
     def test_expiry_2030_vague_event_refused(self):
@@ -1276,6 +1308,58 @@ class Lane734SettlementTests(unittest.TestCase):
         verdict = self.builder.validate(binder)
         self.assertEqual(codes(verdict), ["missing_field"])
         self.assertFalse(verdict["present_rulings"])
+
+class Lane756ScopeAndCountsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def scoped(self, scope, include_in_text=True):
+        binder = copy.deepcopy(self.binder)
+        retarget_scope(binder, self.builder, scope,
+                       include_in_text=include_in_text)
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def test_scope_suffix_naming_another_board_refused(self):
+        # Lane 750 probes: free-text suffix after "for" widened
+        # the ruling to another board, tomorrow, next, or all.
+        for scope in (
+                "2026-12-26 board only for 2026-12-27 board",
+                "2026-12-26 board only for tomorrow board",
+                "2026-12-26 board only for the next board",
+                "2026-12-26 board only for all",
+                "2026-12-26 board only for launch",
+                "2026-12-26 board only for every later board",
+                "2026-12-26 board only for the named board tomorrow",
+                "2026-12-27 board only"):
+            verdict = self.scoped(scope)
+            self.assertIn("ruling_scope_too_wide", codes(verdict),
+                          scope)
+            self.assertFalse(verdict["decision_ready"], scope)
+
+    def test_scope_closed_surfaces_pass(self):
+        for surface in ("the named board", "the named generation",
+                        "the named category", "the named slip",
+                        "the free trial code"):
+            verdict = self.scoped(
+                "2026-12-26 board only for " + surface)
+            self.assertEqual(verdict["failures"], [],
+                             (surface, verdict["failures"]))
+            self.assertTrue(verdict["decision_ready"], surface)
+
+    def test_scope_not_in_exact_text_refused(self):
+        # A lawful closed scope that the recorded words never
+        # carried is not tied to Peter recorded words.
+        verdict = self.scoped(
+            "2026-12-26 board only for the free trial code",
+            include_in_text=False)
+        self.assertIn("ruling_scope_too_wide", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
 
 
 if __name__ == "__main__":
