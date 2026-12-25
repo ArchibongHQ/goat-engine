@@ -418,6 +418,54 @@ def _cancelled_codes_line(codes_doc, extra_docs=None):
     return " ".join(parts)
 
 
+def _report_exact_codes(codes, codes_raw, early_codes,
+                        revised_pairs):
+    """Every code the report prints, named exact and validated.
+
+    Current codes, cancelled codes, reissued codes and
+    their sources, early pass codes current and cancelled,
+    and revised board morning codes all print on the reader
+    surface. A code shape alone cannot tell a lower case
+    code from a shorthand word, so the producer names each
+    one. Only validated booking code shapes count, so a
+    stray recorded string can never mask shorthand. A
+    cancelled code the reader cannot identify exactly is
+    a code the reader might still place.
+    """
+    parts = []
+
+    def add(value):
+        if isinstance(value, str) and value:
+            parts.extend(booking_links.split_codes(value))
+
+    if isinstance(codes, dict):
+        for code in codes.values():
+            add(code)
+    for doc in (codes_raw, early_codes):
+        if isinstance(doc, dict):
+            doc_codes = doc.get("codes")
+            if isinstance(doc_codes, dict):
+                for code in doc_codes.values():
+                    add(code)
+            for slip in doc.get("slips") or []:
+                if isinstance(slip, dict):
+                    add(slip.get("code"))
+        for _name, code in _cancelled_codes(doc):
+            add(code)
+    for _name, code, source in _reissued_codes(codes_raw):
+        add(code)
+        add(source)
+    for _name, code in revised_pairs or []:
+        add(code)
+    exact = []
+    for part in parts:
+        try:
+            exact.append(booking_links.validate_share_code(part))
+        except ValueError:
+            continue
+    return exact
+
+
 def _cancelled_codes_html(codes_doc, extra_docs=None):
     """Short reader note plus the full do-not-use list in a
     closed details element, so fifty-five cancelled codes do
@@ -6404,42 +6452,8 @@ without scattering audit tables through the main reading path.</p>
     # wording failure never leaves new board data beside a
     # stale report from an earlier generation.
     import reader_wording
-    # The producer names its exact booked codes, because a
-    # code shape alone cannot tell a lower case code from a
-    # shorthand word on the reader surface either.
-    exact_parts = []
-    if isinstance(codes, dict):
-        exact_parts += [part for code in codes.values()
-                        if isinstance(code, str) and code
-                        for part in booking_links.split_codes(code)]
-    if isinstance(codes_raw, dict):
-        exact_parts += [part for slip in
-                        codes_raw.get("slips") or []
-                        if isinstance(slip, dict)
-                        and isinstance(slip.get("code"), str)
-                        and slip["code"]
-                        for part in booking_links.split_codes(
-                            slip["code"])]
-    # Cancelled, reissued source and early pass codes print
-    # in the do not use list, so they are named exact too.
-    # A cancelled code the reader cannot identify exactly
-    # is a code the reader might still place.
-    for _name, code in _cancelled_codes(codes_raw):
-        exact_parts += booking_links.split_codes(code)
-    for _name, code in _cancelled_codes(early_codes):
-        exact_parts += booking_links.split_codes(code)
-    for _name, code, source in _reissued_codes(codes_raw):
-        exact_parts += booking_links.split_codes(code)
-        exact_parts += booking_links.split_codes(source)
-    # Only validated booking code shapes may be named exact,
-    # so a stray recorded string can never mask shorthand.
-    exact_codes = []
-    for part in exact_parts:
-        try:
-            exact_codes.append(
-                booking_links.validate_share_code(part))
-        except ValueError:
-            continue
+    exact_codes = _report_exact_codes(
+        codes, codes_raw, early_codes, _revised_pairs)
     doc = reader_wording.clean_and_scan(
         _scrub_template_text(board_presentation.clean_dashes(doc)),
         "report", exact_values=exact_codes)

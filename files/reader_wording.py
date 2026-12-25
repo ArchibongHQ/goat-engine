@@ -51,7 +51,8 @@ SHORTHAND = ("c_hat", "lb_ev", "LB EV", "pts", "WAT", "wat",
              "log-loss", "R12", "top5", "vs", "de-vigged",
              "de-vig", "devigged", "devig", "Devig", "nats",
              "min", "max", "Min", "Max", "Nb", "Diff",
-             "Nats", "Top5", "DEVIG")
+             "Nats", "Top5", "DEVIG", "DIFF", "NATS",
+             "TOP5", "MIN", "MAX")
 
 _COMPOUND_REPLACEMENTS = (
     ("mean_lb_ev", "mean cautious value margin"),
@@ -139,6 +140,11 @@ _TOKEN_REPLACEMENTS = (
     ("Nats", "Natural log units"),
     ("Top5", "Top five"),
     ("DEVIG", "Bookmaker margin removal"),
+    ("DIFF", "Difference"),
+    ("NATS", "Natural log units"),
+    ("TOP5", "Top five"),
+    ("MIN", "Minimum"),
+    ("MAX", "Maximum"),
 )
 
 # Exact values keep their exact bytes. Approved category names

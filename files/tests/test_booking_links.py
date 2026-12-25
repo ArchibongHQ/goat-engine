@@ -171,15 +171,18 @@ class BookingLinksTest(unittest.TestCase):
 
     def test_revised_old_codes_labelled_but_not_linked(self):
 
+        # Test-change-reason (lane 119): the revised note
+        # label carries a colon, so hand written copies are
+        # recognised as code occurrences too.
         note = revised_board.revised_note(
             "Tuesday 15 Dec 2026", [("3 odds", "OLD123")])
-        self.assertIn("SportyBet code OLD123", note)
+        self.assertIn("SportyBet code: OLD123", note)
         self.assertIn(
             "Use only the codes below. This morning's codes are "
             "cancelled. Do not place them.", note)
         self.assertIn(
             "Cancelled morning codes (1), do not place:\n"
-            "3 odds SportyBet code OLD123", note)
+            "3 odds SportyBet code: OLD123", note)
         self.assertNotIn("shareCode=OLD123", note)
 
 

@@ -486,6 +486,28 @@ class ReviewBlockerTests(unittest.TestCase):
             self.assertEqual(
                 [f["token"] for f in findings], ["diff"], prose)
 
+    def test_report_exact_codes_cover_every_printed_code(self):
+        import build_report
+        exact = build_report._report_exact_codes(
+            {"3 odds": "NEW111"},
+            {"slips": [{"code": "NEW222"}],
+             "cancelled_codes": [
+                 {"category": "Bold 10", "code": "Diff"}]},
+            {"slips": [{"category": "NONSENIOR",
+                        "code": "Top5"}],
+             "codes": {"Overnight": "Nats"}},
+            [("3 odds", "Devig")])
+        for code in ("NEW111", "NEW222", "Diff", "Top5",
+                     "Nats", "Devig"):
+            self.assertIn(code, exact)
+        banner = (
+            "<li>3 odds SportyBet code: <b>Devig</b></li>"
+            "<p>Non senior code: Top5 beside its link.</p>")
+        cleaned = reader_wording.clean_and_scan(
+            banner, "report", exact_values=exact)
+        self.assertIn("<b>Devig</b>", cleaned)
+        self.assertIn("code: Top5", cleaned)
+
     def test_capitalised_residual_forms_are_banned(self):
         cleaned = reader_wording.clean_and_scan_channel(
             "Min -6, Max +12, Devig result, Nb corners, "

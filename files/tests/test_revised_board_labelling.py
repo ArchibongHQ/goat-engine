@@ -95,7 +95,9 @@ class HelperCase(unittest.TestCase):
                                         "Monday 14 Dec 2026"))
         self.assertIn("Use only the codes below", note)
         self.assertIn("Cancelled morning codes (2), do not place:", note)
-        self.assertIn("3 odds SportyBet code OLD111; Goal Rush SportyBet code OLD222",
+        # Test-change-reason (lane 119): the revised note
+        # label carries a colon at the same strength.
+        self.assertIn("3 odds SportyBet code: OLD111; Goal Rush SportyBet code: OLD222",
                       note)
         self.assertNotIn("WITHHELD", note)
 
@@ -120,7 +122,7 @@ class HelperCase(unittest.TestCase):
         html = rb.revised_banner_html(
             "Monday 14 Dec 2026",
             rb.parse_old_codes(["A<B=OLD111"]))
-        self.assertIn("A&lt;B SportyBet code <b>OLD111</b>", html)
+        self.assertIn("A&lt;B SportyBet code: <b>OLD111</b>", html)
         self.assertIn("REVISED / FRESH BOARD", html)
 
 
@@ -137,9 +139,19 @@ class TelegramCase(unittest.TestCase):
         self.assertTrue(text.startswith("REVISED / FRESH BOARD - "
                                         "Monday 14 Dec 2026"))
         self.assertIn("Cancelled morning codes (2), do not place:", text)
-        self.assertIn("3 odds SportyBet code OLD111", text)
+        self.assertIn("3 odds SportyBet code: OLD111", text)
         self.assertIn("NEW111", text)
         self.assertNotIn("kicked off before 06:00", text)
+
+    def test_revised_banned_shaped_old_code_stays_exact(self):
+        # Lane 119: a cancelled morning code spelled like a
+        # shorthand word must print exactly as cancelled, so
+        # the producer names it as an exact value.
+        text = bcm.build(
+            self.run, DATE,
+            old_code_specs=["3 odds=Diff", "Goal Rush=OLD222"])
+        self.assertIn("3 odds SportyBet code: Diff", text)
+        self.assertNotIn("code: Difference", text)
 
     def test_normal_unchanged(self):
         text = bcm.build(self.run, DATE)
@@ -183,7 +195,7 @@ class WhatsAppCase(unittest.TestCase):
             self.run, "whatsapp_job_specs.json")))
         job = specs0["jobs"][0]["delivery_text"]
         self.assertIn("REVISED / FRESH BOARD - Monday 14 Dec 2026", job)
-        self.assertIn("3 odds SportyBet code OLD111; Goal Rush SportyBet code OLD222",
+        self.assertIn("3 odds SportyBet code: OLD111; Goal Rush SportyBet code: OLD222",
                       job)
         self.assertNotIn("supersedes the WITHHELD page", job)
         pkg = open(os.path.join(self.run,
@@ -192,8 +204,28 @@ class WhatsAppCase(unittest.TestCase):
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json")))
         self.assertIn("REVISED / FRESH", specs["jobs"][0]["delivery_text"])
-        self.assertIn("REVISED / FRESH BOARD — this all-fixtures file",
+        # Test-change-reason (lane 119): channel text
+        # carries a plain hyphen, never the banned dash.
+        self.assertIn("REVISED / FRESH BOARD - this all-fixtures file",
                       specs["jobs"][1]["delivery_text"])
+
+    def test_revised_banned_shaped_old_code_stays_exact(self):
+        # Lane 119: WhatsApp board text and the main chat
+        # package name cancelled morning codes exact, so a
+        # code spelled like a shorthand word stays exact.
+        rc = cw.main(self.args("--revised",
+                               "--old-code", "3 odds=Diff",
+                               "--old-code", OLD[1]))
+        self.assertEqual(rc, 0)
+        specs = json.load(open(os.path.join(
+            self.run, "whatsapp_job_specs.json")))
+        job = specs["jobs"][0]["delivery_text"]
+        self.assertIn("3 odds SportyBet code: Diff", job)
+        self.assertNotIn("code: Difference", job)
+        pkg = open(os.path.join(self.run,
+                                "main_chat_board_delivery.txt")).read()
+        self.assertIn("3 odds SportyBet code: Diff", pkg)
+        self.assertNotIn("code: Difference", pkg)
 
     def test_corrected_still_withheld_wording(self):
         self.assertEqual(cw.main(self.args("--corrected")), 0)
