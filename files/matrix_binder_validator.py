@@ -245,14 +245,15 @@ D06_MUTATION_CASES = [
                                   "disposition_mismatch"], "kind": "refusal"},
     {"case_id": "D06-7a", "codes": ["d06_expiry_event_missing"], "kind": "refusal"},
     {"case_id": "D06-7b", "codes": ["expiry_incomplete"], "kind": "refusal"},
-    {"case_id": "D06-8", "codes": ["d06_uncovered_non_audit_ruled"], "kind": "refusal"},
+    {"case_id": "D06-8", "codes": ["d06_uncovered_non_audit_ruled",
+                                  "missing_field"], "kind": "refusal"},
     {"case_id": "D06-9", "codes": ["d06_ruling_presented_under_failed_hard_gate"], "kind": "refusal"},
     {"case_id": "D06-10", "codes": ["d06_overall_words_mismatch"], "kind": "refusal"},
     {"case_id": "D06-11", "codes": ["d06_b3_note_missing"], "kind": "refusal"},
     {"case_id": "D06-12", "codes": ["field_value_mismatch",
                                     "d06_seed_manipulation"], "kind": "refusal"},
     {"case_id": "D06-13", "codes": ["d06_required_evidence_missing"], "kind": "refusal"},
-    {"case_id": "D06-14", "codes": ["d06_uncovered_non_audit_ruled"], "kind": "refusal"},
+    {"case_id": "D06-14", "codes": ["missing_field"], "kind": "refusal"},
     {"case_id": "D06-C0", "codes": [], "kind": "control"},
 ]
 
@@ -381,9 +382,22 @@ def _number_text(value):
     return "%se%d" % (mantissa, int(exponent))
 
 
-def canonical_json(value):
+CANONICAL_MAX_DEPTH = 100
+
+
+def canonical_json(value, _depth=0):
     """canonical-json-1 bytes: sorted keys, no whitespace, explicit
-    nulls, finite numbers only, negative zero as zero."""
+    nulls, finite numbers only, negative zero as zero.
+
+    Nesting beyond CANONICAL_MAX_DEPTH containers refuses with a
+    named ValueError instead of RecursionError, so a direct
+    caller at any depth gets a refusal it can name. Binder bytes
+    are already depth capped at parse to the same bound, so no
+    lawful binder path reaches the guard.
+    """
+    if _depth > CANONICAL_MAX_DEPTH:
+        raise ValueError(
+            "nesting too deep has no canonical form")
     if value is None:
         return b"null"
     if value is True:
@@ -403,7 +417,8 @@ def canonical_json(value):
         except UnicodeEncodeError:
             raise ValueError("lone surrogate has no canonical form")
     if isinstance(value, (list, tuple)):
-        return b"[" + b",".join(canonical_json(v) for v in value) + b"]"
+        return b"[" + b",".join(
+            canonical_json(v, _depth + 1) for v in value) + b"]"
     if isinstance(value, dict):
         parts = []
         for key in sorted(value):
@@ -414,7 +429,8 @@ def canonical_json(value):
                 raise ValueError(
                     "lone surrogate has no canonical form")
             parts.append(
-                encoded_key + b":" + canonical_json(value[key]))
+                encoded_key + b":"
+                + canonical_json(value[key], _depth + 1))
         return b"{" + b",".join(parts) + b"}"
     raise TypeError("value has no canonical JSON form: %r" % type(value))
 
@@ -980,6 +996,23 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
                 failures.add("unknown_field", row_id,
                              path + "/downside_by_class/" + cls)
                 ok = False
+            if set(by_class) == set(uncovered) and all(
+                    _nonempty(by_class[cls]) for cls in uncovered):
+                # The generic downside is bound to the per-class
+                # text by exact template: the join the overall
+                # words render, without the closing full stop the
+                # render adds. An altered generic field claiming
+                # no downside, halt lifted, or launch approved
+                # beside truthful per-class text refuses here;
+                # the attestation binding fields are fixed by
+                # schema and cannot carry it.
+                join = "; ".join(
+                    "%s: %s" % (cls, by_class[cls])
+                    for cls in uncovered)
+                if downside != join:
+                    failures.add("d06_overall_words_mismatch",
+                                 row_id, path + "/downside")
+                    ok = False
     for field in ("what_ruling_does_not_do", "proof_owed_after_expiry"):
         if not _nonempty(d06_ruling.get(field)):
             failures.add("field_type_invalid", row_id,
@@ -1527,6 +1560,7 @@ def _audit_line_family(text):
             return "present_uncovered"
         return None
     return None
+
 
 def _coverage_counts_ok(text):
     """Proven narrow coverage list recomputed, entry by entry.

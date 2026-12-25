@@ -772,6 +772,7 @@ def set_d06_ruling(binder, builder, gap_class, uncovered, standard,
     builder.rehash(binder)
     return binder
 
+
 def retarget_scope(binder, builder, scope, row_id="D09",
                    include_in_text=True):
     """Set ruling scope, and by default the same words in exact
@@ -850,7 +851,9 @@ class Lane734D06GapTests(unittest.TestCase):
             ["disagreement", "agreement_audit_sample"],
             "peter_ruling_sets_standard_aside",
             "Option C present-class coverage",
-            "Wider gap downside named per class.", by_class)
+            "disagreement: Disagreement rows degrade unchecked.; "
+            "agreement_audit_sample: " + validator.AUDIT_DOWNSIDE,
+            by_class)
         verdict = self.builder.validate(binder)
         self.assertEqual(verdict["failures"], [], verdict["failures"])
         self.assertTrue(verdict["decision_ready"])
@@ -1309,6 +1312,7 @@ class Lane734SettlementTests(unittest.TestCase):
         self.assertEqual(codes(verdict), ["missing_field"])
         self.assertFalse(verdict["present_rulings"])
 
+
 class Lane756ScopeAndCountsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1418,6 +1422,56 @@ class Lane756ScopeAndCountsTests(unittest.TestCase):
             "agreement_audit_sample 1 event-2")
         self.assertNotIn("d06_overall_words_mismatch",
                          codes(verdict), verdict["failures"])
+
+    def test_wider_generic_downside_altered_refused(self):
+        by_class = {
+            "disagreement": "Disagreement rows degrade unchecked.",
+            "agreement_audit_sample": validator.AUDIT_DOWNSIDE,
+        }
+        join = ("disagreement: Disagreement rows degrade "
+                "unchecked.; agreement_audit_sample: "
+                + validator.AUDIT_DOWNSIDE)
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "wider_than_audit_absence",
+            ["disagreement", "agreement_audit_sample"],
+            "peter_ruling_sets_standard_aside",
+            "Option C present-class coverage", join, by_class)
+        row = next(r for r in binder["rows"] if r["row_id"] == "D06")
+        row["ruling"]["d06_ruling"]["downside"] = (
+            "No downside. Halt lifted, launch approved.")
+        self.builder.rehash(binder)
+        verdict = self.builder.validate(binder)
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_canonical_deep_direct_call_refuses_by_name(self):
+        deep = current = []
+        for _ in range(5000):
+            child = []
+            current.append(child)
+            current = child
+        with self.assertRaises(ValueError) as caught:
+            validator.canonical_json(deep)
+        self.assertIn("nesting", str(caught.exception))
+        deep_dict = current = {}
+        for _ in range(5000):
+            child = {}
+            current["a"] = child
+            current = child
+        with self.assertRaises(ValueError):
+            validator.canonical_json(deep_dict)
+
+    def test_registry_d06_8_and_14_executed_exact_sets(self):
+        entries = {c["case_id"]: c["codes"]
+                   for c in validator.D06_MUTATION_CASES}
+        self.assertEqual(
+            entries["D06-8"],
+            ["d06_uncovered_non_audit_ruled", "missing_field"])
+        self.assertEqual(entries["D06-14"], ["missing_field"])
+        self.assertEqual(
+            len(validator.GENERIC_MUTATION_CASES)
+            + len(validator.D06_MUTATION_CASES), 70)
 
 
 if __name__ == "__main__":
