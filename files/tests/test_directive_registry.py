@@ -756,5 +756,98 @@ class RegistryValidatorStrictTest(unittest.TestCase):
             path.unlink()
 
 
+class Lane823S1LowTest(unittest.TestCase):
+    """Lane 823: unknown null exact, attestation wording, named caps."""
+
+    def mutated(self, fn):
+        registry = json.loads(json.dumps(REGISTRY))
+        fn(registry)
+        return brief_lint.check_registry(registry)
+
+    def test_unknown_words_must_be_null_not_empty(self):
+        for words in ("", " ", "  \n\t ", "reconstructed wording"):
+            for digest in (None, "a" * 64):
+                def mutate(r, words=words, digest=digest):
+                    r["rows"][0]["exact_peter_words"] = words
+                    r["rows"][0]["verbatim_sha256"] = digest
+                failures = self.mutated(mutate)
+                self.assertTrue(
+                    any("exact_peter_words must be null" in f
+                        for f in failures), (words, digest, failures))
+        # Shipped unknown rows are null words and null hash, and pass.
+        self.assertEqual(brief_lint.check_registry(REGISTRY), [])
+        for row in REGISTRY["rows"]:
+            if row["verbatim_status"] == "unknown":
+                self.assertIsNone(row["exact_peter_words"], row["id"])
+                self.assertIsNone(row["verbatim_sha256"], row["id"])
+
+    def test_exact_partial_words_nonempty_and_hash_recomputes(self):
+        for rid in ("D21", "D04"):
+            for words in ("", "   "):
+                def mutate(r, rid=rid, words=words):
+                    row = [x for x in r["rows"] if x["id"] == rid][0]
+                    row["exact_peter_words"] = words
+                    row["verbatim_sha256"] = hashlib.sha256(
+                        words.encode("utf-8")).hexdigest()
+                self.assertTrue(self.mutated(mutate), (rid, words))
+            def reword(r, rid=rid):
+                row = [x for x in r["rows"] if x["id"] == rid][0]
+                row["exact_peter_words"] += " Added."
+                row["verbatim_sha256"] = hashlib.sha256(
+                    row["exact_peter_words"].encode("utf-8")).hexdigest()
+            # Internal consistency only: reworded plus recomputed hash
+            # passes this checker. Source attestation is the reviewed
+            # registry hash in the merge record, never this validator.
+            self.assertEqual(self.mutated(reword), [], rid)
+
+    def test_pass_lines_claim_internal_consistency_only(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = brief_lint.main(["--check-registry"])
+        self.assertEqual(code, 0)
+        self.assertIn("internal consistency only", out.getvalue())
+        self.assertIn("source attestation not claimed", out.getvalue())
+        self.assertIn("dispatch proof not claimed", out.getvalue())
+
+    def test_generated_stamp_must_start_with_real_date(self):
+        for stamp in ("not a date", "2026-02-30 Nigerian time",
+                      "2027-02-29 Nigerian time", "25 Dec 2026"):
+            failures = self.mutated(
+                lambda r, stamp=stamp: r.update(generated_at_wat=stamp))
+            self.assertTrue(
+                any("generated_at_wat" in f for f in failures),
+                (stamp, failures))
+        self.assertEqual(self.mutated(
+            lambda r: r.update(
+                generated_at_wat="2028-02-29 Nigerian time, lane 823")),
+            [])
+
+    def test_recovery_caps_named_and_duplicate_places_refuse(self):
+        dup = lambda r: r["rows"][0].update(
+            recovery_places_checked=["place a", "place a"])
+        self.assertTrue(any("distinct" in f for f in self.mutated(dup)))
+        many = lambda r: r["rows"][0].update(
+            recovery_places_checked=[f"place {n}" for n in range(129)])
+        self.assertTrue(any("recovery_places_checked" in f
+                            for f in self.mutated(many)))
+        long_place = lambda r: r["rows"][0].update(
+            recovery_places_checked=["x" * 2049])
+        self.assertTrue(any("recovery_places_checked" in f
+                            for f in self.mutated(long_place)))
+        huge_priority = lambda r: r["rows"][0].update(
+            recovery_priority=1000001)
+        self.assertTrue(any("recovery_priority" in f
+                            for f in self.mutated(huge_priority)))
+        huge_text = lambda r: r["rows"][0].update(
+            directive_summary="x" * 100001)
+        self.assertTrue(any("directive_summary" in f
+                            for f in self.mutated(huge_text)))
+        # Duplicate priorities are lawful ties, named, not refused.
+        def tie(r):
+            r["rows"][1]["recovery_priority"] = \
+                r["rows"][0]["recovery_priority"]
+        self.assertEqual(self.mutated(tie), [])
+
+
 if __name__ == "__main__":
     unittest.main()
