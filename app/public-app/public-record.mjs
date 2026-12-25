@@ -28,6 +28,30 @@ const headlinePicks = (picks) => {
     : rows.filter((p) => !isLabelled(p));
 };
 
+// Lane800: a directory name with date shape is not a calendar
+// day. Shape-only loading counted 2026-02-30 as a scored day and
+// latest date. Round-trip every name: the parsed instant
+// formatted back must equal the name exactly. Impossible names
+// are excluded and counted, never scored or latest.
+export function isCalendarDay(name) {
+  if (typeof name !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(name)) {
+    return false;
+  }
+  const ms = Date.parse(`${name}T00:00:00Z`);
+  return Number.isFinite(ms)
+    && new Date(ms).toISOString().slice(0, 10) === name;
+}
+
+export function runDateNames(runsDir) {
+  let shaped = [];
+  try {
+    shaped = readdirSync(runsDir)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  } catch { shaped = []; }
+  const names = shaped.filter(isCalendarDay);
+  return { names, invalidDateDirectories: shaped.length - names.length };
+}
+
 export function findRunsDir(env = process.env) {
   if (env.GOAT_RUNS_DIR) return env.GOAT_RUNS_DIR;
   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
@@ -38,9 +62,7 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
   const bands = new Map();
   let wins = 0, losses = 0, graded = 0, profit = 0, latestDay = null;
   let confSum = 0, confN = 0;
-  let names = [];
-  try { names = readdirSync(runsDir).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort(); }
-  catch { names = []; }
+  const { names, invalidDateDirectories } = runDateNames(runsDir);
   for (const date of names) {
     let doc;
     try { doc = JSON.parse(readFileSync(join(runsDir, date, 'scores.json'), 'utf8')); }
@@ -93,6 +115,7 @@ export function loadPublicRecord({ runsDir = findRunsDir() } = {}) {
     status: days.length === 0 ? 'empty' : (days.length < TARGET_DAYS ? 'interim' : 'fitted'),
     claim: CLAIM,
     scoredDays: days.length, targetDays: TARGET_DAYS,
+    invalidDateDirectories,
     latestScoredDate: days.length ? days[days.length - 1].date : null,
     decisivePicks: decisive, wins, losses, gradedPicks: graded,
     hitRatePct: pct(wins, decisive),
