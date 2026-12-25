@@ -31,6 +31,13 @@ class SyncCase(unittest.TestCase):
         self.run = os.path.join(self.tmp, "run")
         os.makedirs(self.live)
         os.makedirs(self.run)
+        # Lane702 c3: sync copies release_sha.json as one named
+        # extra and a missing live record fails before any
+        # write, so a lawful live fixture carries one.
+        with open(os.path.join(self.live, "release_sha.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"sha": "c" * 40,
+                       "manifest_digest": "d" * 64}, f)
 
     def write_live(self, name, content="x = 1\n"):
         with open(os.path.join(self.live, name), "w", encoding="utf-8") as f:
@@ -43,7 +50,8 @@ class SyncCase(unittest.TestCase):
         ok, failures, copied = sync_mod.sync(self.live, self.run, m)
         self.assertTrue(ok, failures)
         self.assertEqual(sorted(copied),
-                         ["goat_verifier.py", "verifier_params.json"])
+                         ["goat_verifier.py", "release_sha.json",
+                          "verifier_params.json"])
         for name in copied:
             with open(os.path.join(self.live, name), "rb") as a, \
                     open(os.path.join(self.run, name), "rb") as b:
