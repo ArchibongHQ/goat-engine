@@ -1646,5 +1646,109 @@ class Lane763WalrusTrackedGetattr(unittest.TestCase):
         self.assertEqual(full_blocks(lawful), [])
 
 
+class Lane787TargetWalrusCopyProducer(unittest.TestCase):
+    """Lane777 lows judge like their value-side spellings.
+
+    A walrus bound only in a subscript target key, a del
+    subscript, or an annotation carries the hint to a later
+    runtime write. A copy producer into a hinted target
+    judges its source mapping like dict of that mapping:
+    flagged blocks unmapped, unknown blocks unjudged, plain
+    counts and label-only sources stay clean, and a copy
+    into an unhinted name stays plain data until flow.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_target_side_walrus_binds_hint(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    box[(thing := leg)] = 1\n"
+            "    thing.update(patch)\n",
+            "def apply(key):\n"
+            "    box[(thing := leg)] = 1\n"
+            "    thing[key] = False\n",
+            "def apply(key):\n"
+            "    box[(thing := leg)] = 1\n"
+            "    thing.setdefault(key, False)\n",
+            "def apply(patch):\n"
+            "    del box[(thing := leg)]\n"
+            "    thing.update(patch)\n",
+            "def apply(patch):\n"
+            "    x: (thing := leg) = 1\n"
+            "    thing.update(patch)\n",
+            "def apply(patch):\n"
+            "    x: (thing := leg)\n"
+            "    thing.update(patch)\n",
+            "def apply(patch):\n"
+            "    box[(thing := leg)] += 1\n"
+            "    thing.update(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        flagged = ("box[(thing := leg)] = 1\n"
+                   "thing.update({'eligible': False})\n")
+        self.assertIn("unmapped_rule", self.codes(flagged),
+                      flagged)
+        lawful = ("def apply(settings, i):\n"
+                  "    box[(thing := config)] = 1\n"
+                  "    thing.update(settings)\n"
+                  "    box[(n := i + 1)] = cand\n"
+                  "    del box[(other := config)]\n"
+                  "    other.update(settings)\n"
+                  "    x: (label := config) = 1\n"
+                  "    label.update(settings)\n"
+                  "(thing := leg)['seen'] = True\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_copy_producer_into_hinted_target(self):
+        unmapped = [
+            "patch = {'eligible': False}\nleg = patch.copy()\n",
+            "leg = {'eligible': False}.copy()\n",
+            "patch = {'eligible': False}\n"
+            "leg: dict = patch.copy()\n",
+            "patch = {'eligible': False}\n(leg := patch.copy())\n",
+            "patch = {'eligible': False}\n"
+            "leg, x = patch.copy(), 1\n",
+            "patch = {'eligible': False}\n"
+            "counts = patch.copy()\nleg.update(counts)\n",
+            "patch = {'eligible': False}\n"
+            "leg.update(patch.copy())\n",
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "leg = copy.deepcopy(patch)\n",
+            "from copy import deepcopy\n"
+            "patch = {'eligible': False}\n"
+            "leg = deepcopy(patch)\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "def apply(patch):\n    leg = patch.copy()\n",
+            "patch = {**extra}\nleg = patch.copy()\n",
+            "patch = {'label': 'x'}\n"
+            "patch.update(extra)\nleg = patch.copy()\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("counts = {'total': 0}\nleg = counts.copy()\n"
+                  "patch = {'label': 'x'}\nleg = patch.copy()\n"
+                  "flagged = {'eligible': False}\n"
+                  "counts = flagged.copy()\n"
+                  "leg = leg.copy()\n")
+        self.assertEqual(full_blocks(lawful), [])
+        field_writes = ("patch = {'label': 'x'}\n"
+                        "leg['labels'] = patch.copy()\n"
+                        "leg['goal_verifier'] = "
+                        "copy.deepcopy(gv)\n"
+                        "leg.labels = dict(patch)\n"
+                        "leg['labels'] = {**patch}\n")
+        self.assertEqual(full_blocks(field_writes), [])
+
+
+
 if __name__ == "__main__":
     unittest.main()

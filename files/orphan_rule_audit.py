@@ -569,7 +569,11 @@ def _structural_flag_write(text):
 # rename binds the hint like a plain assignment, a tracked
 # flag mapping assigned into a hinted target judges its
 # tracked state, and a runtime write through getattr dict
-# unwraps exactly as vars unwraps.
+# unwraps exactly as vars unwraps. Lane787 closes the two
+# lane777 lows: a walrus bound in a subscript target key, a
+# del subscript, or an annotation binds like a value-side
+# walrus, and a copy or deepcopy producer into a hinted
+# target judges its source mapping like dict of that source.
 # Cross-file helpers, reflection beyond a folded getattr
 # name, branch-sensitive dataflow and loop-carried shapes
 # stay human review: statements walk in source order, both
@@ -1044,6 +1048,30 @@ class _ComputedJudge:
                 unknown_keys = True
         return _map_state(entries, unknown_keys)
 
+    @staticmethod
+    def _copy_source(node):
+        """Source mapping of a copy producer call, or None.
+
+        patch.copy() with no arguments and deepcopy(patch)
+        in either spelling produce the source mapping itself,
+        so they judge exactly as dict(patch) judges. A copy
+        call carrying arguments is not the dict copy spelling
+        and stays an unknown producer.
+        """
+        if not isinstance(node, ast.Call) or node.keywords:
+            return None
+        func = node.func
+        if isinstance(func, ast.Attribute) \
+                and func.attr == "copy" and not node.args:
+            return func.value
+        if len(node.args) == 1 and (
+                (isinstance(func, ast.Name)
+                 and func.id == "deepcopy")
+                or (isinstance(func, ast.Attribute)
+                    and func.attr == "deepcopy")):
+            return node.args[0]
+        return None
+
     def eval_mapping(self, node, env, depth=0):
         if isinstance(node, ast.NamedExpr):
             return self.eval_mapping(node.value, env, depth)
@@ -1114,6 +1142,9 @@ class _ComputedJudge:
             if isinstance(func, ast.Name) \
                     and func.id in self.helpers:
                 return self.helper_state(node, env, depth)
+            source = self._copy_source(node)
+            if source is not None:
+                return self.eval_mapping(source, env, depth)
             return _map_state(unknown_parts=[""])
         return _map_state(unknown_parts=[""])
 
@@ -1198,10 +1229,12 @@ class _ComputedJudge:
                              ast.Set)) or (
                 isinstance(node, ast.BinOp)
                 and isinstance(node.op, ast.BitOr)) or (
-                isinstance(node, ast.Call) and isinstance(
-                    node.func, ast.Name) and (
-                    node.func.id in ("dict", "zip", "list", "tuple")
-                    or node.func.id in self.helpers)):
+                isinstance(node, ast.Call) and (
+                    (isinstance(node.func, ast.Name) and (
+                        node.func.id in ("dict", "zip", "list",
+                                         "tuple")
+                        or node.func.id in self.helpers))
+                    or self._copy_source(node) is not None)):
             return ("mapping", self.eval_mapping(node, env, depth))
         if known and isinstance(value, dict):
             return ("mapping", _map_state(
@@ -1566,7 +1599,8 @@ class _ComputedJudge:
             and any(key is None for key in value.keys)) or (
             isinstance(value, ast.Call)
             and isinstance(value.func, ast.Name)
-            and value.func.id == "dict" and bool(value.args))
+            and value.func.id == "dict" and bool(value.args)) or (
+            self._copy_source(value) is not None)
         helper_call = isinstance(value, ast.Call) and isinstance(
             value.func, ast.Name) and value.func.id in self.helpers
         if not (merge_shaped or helper_call):
@@ -1594,6 +1628,18 @@ class _ComputedJudge:
                 # ordinary data, whatever value it carries.
                 if not isinstance(target, ast.Name):
                     continue
+                if self._copy_source(paired) is not None:
+                    # A copy producer paired into a hinted
+                    # tuple slot judges its source mapping,
+                    # as the plain assignment spelling does.
+                    if _container_hint(target, env):
+                        base = _dotted(target).split(".")[0]
+                        verdict = _state_verdict(
+                            self.eval_mapping(paired, env, depth),
+                            base_names={base}, allow_unjudged=True)
+                        if verdict is not None:
+                            self.note(paired, verdict)
+                    continue
                 source = _unwrap_receiver(paired)
                 if not isinstance(source, ast.Name):
                     continue
@@ -1617,10 +1663,14 @@ class _ComputedJudge:
                             for key in state["entries"]):
             return
         for target in targets:
-            hint = _container_hint(target, env) or (
-                isinstance(target, ast.Name)
-                and _container_hint(
-                    ast.Name(id=target.id), env))
+            # Only a name target replaces the hinted container
+            # itself. A subscript or attribute field write is
+            # ordinary data whatever producer built the value;
+            # judge_target already judged a flag key, a runtime
+            # key, and the dict attribute spelling above.
+            if not isinstance(target, ast.Name):
+                continue
+            hint = _container_hint(target, env)
             base = _dotted(target).split(".")[0]
             pure_merge = helper_call and _pure_merge_name(
                 value.func.id)
@@ -1669,6 +1719,19 @@ class _ComputedJudge:
             env[item.target.id] = self.classify(
                 item.value, env, depth)
 
+    def bind_target_walrus(self, targets, env, depth=0):
+        """Bind walrus targets inside assignment targets.
+
+        A walrus in a subscript target key, a del subscript,
+        or an annotation binds in the enclosing scope exactly
+        as a value-side walrus does, so box[(thing := leg)]
+        carries the hint to a later thing write. Plain name
+        targets carry no walrus and bind nothing here.
+        """
+        for target in targets:
+            if target is not None:
+                self.bind_walrus(target, env, depth)
+
     def bind_targets(self, targets, value, env, depth=0):
         for target in targets:
             if isinstance(target, ast.Name):
@@ -1695,9 +1758,26 @@ class _ComputedJudge:
     def stmt(self, node, env, depth=0):
         if isinstance(node, (ast.FunctionDef,
                              ast.AsyncFunctionDef)):
-            for default in node.args.defaults:
-                self.bind_walrus(default, env, depth)
-                self.walk_calls(default, env, depth)
+            # Decorators, defaults, annotations, and the
+            # return annotation evaluate in the enclosing
+            # scope, so a walrus there binds there.
+            header = list(node.decorator_list)
+            header += node.args.defaults
+            header += [d for d in node.args.kw_defaults
+                       if d is not None]
+            all_args = (node.args.posonlyargs + node.args.args
+                        + node.args.kwonlyargs)
+            if node.args.vararg:
+                all_args.append(node.args.vararg)
+            if node.args.kwarg:
+                all_args.append(node.args.kwarg)
+            header += [a.annotation for a in all_args
+                       if a.annotation is not None]
+            if node.returns is not None:
+                header.append(node.returns)
+            for expr in header:
+                self.bind_walrus(expr, env, depth)
+                self.walk_calls(expr, env, depth)
             bound = _copy_env(env)
             params = [arg.arg for arg in node.args.posonlyargs]
             params += [arg.arg for arg in node.args.args]
@@ -1712,12 +1792,18 @@ class _ComputedJudge:
             env[node.name] = ("unknown", None)
             return
         if isinstance(node, ast.ClassDef):
+            for expr in (list(node.decorator_list)
+                         + list(node.bases)
+                         + [kw.value for kw in node.keywords]):
+                self.bind_walrus(expr, env, depth)
+                self.walk_calls(expr, env, depth)
             self.walk_body(node.body, _copy_env(env), depth)
             env[node.name] = ("unknown", None)
             return
         if isinstance(node, ast.Assign):
             self.judge_assign(node.targets, node.value, env, depth)
             self.bind_walrus(node.value, env, depth)
+            self.bind_target_walrus(node.targets, env, depth)
             self.walk_calls(node.value, env, depth)
             self.bind_targets(node.targets, node.value, env, depth)
             return
@@ -1726,6 +1812,11 @@ class _ComputedJudge:
                 self.judge_assign([node.target], node.value, env,
                                   depth)
                 self.bind_walrus(node.value, env, depth)
+            # The annotation and a subscript target key bind
+            # walrus targets even with no value assigned.
+            self.bind_walrus(node.annotation, env, depth)
+            self.bind_target_walrus([node.target], env, depth)
+            if node.value is not None:
                 self.walk_calls(node.value, env, depth)
                 self.bind_targets([node.target], node.value, env,
                                   depth)
@@ -1741,6 +1832,7 @@ class _ComputedJudge:
                 if hint and verdict is not None:
                     self.note(node, verdict)
             self.bind_walrus(node.value, env, depth)
+            self.bind_target_walrus([node.target], env, depth)
             self.walk_calls(node.value, env, depth)
             if isinstance(node.target, ast.Name):
                 entry = env.get(node.target.id)
@@ -1773,6 +1865,7 @@ class _ComputedJudge:
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.bind_walrus(node.iter, env, depth)
             self.walk_calls(node.iter, env, depth)
+            self.bind_target_walrus([node.target], env, depth)
             self.bind_targets([node.target], None, env, depth)
             self.walk_body(node.body, env, depth)
             self.walk_body(node.orelse, env, depth)
@@ -1782,6 +1875,8 @@ class _ComputedJudge:
                 self.bind_walrus(item.context_expr, env, depth)
                 self.walk_calls(item.context_expr, env, depth)
                 if item.optional_vars is not None:
+                    self.bind_target_walrus(
+                        [item.optional_vars], env, depth)
                     self.bind_targets([item.optional_vars], None,
                                       env, depth)
             self.walk_body(node.body, env, depth)
@@ -1803,6 +1898,9 @@ class _ComputedJudge:
                     "unknown", None)
             return
         if isinstance(node, ast.Delete):
+            # A walrus in a del subscript key binds before
+            # the deletion; a plain name target then unbinds.
+            self.bind_target_walrus(node.targets, env, depth)
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     env.pop(target.id, None)
