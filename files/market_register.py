@@ -209,10 +209,21 @@ def is_gg_no(market, outcome, family=None):
     tokens = _re.findall(r"[a-z0-9]+", o)
     # Separator spellings judge as the code: "N/G" is NG. An
     # annotated No side judges by its first token, so
-    # "No (GG No)" bans. Mixed "No/Yes" stays unflagged by
-    # the docstring decision above.
+    # "No (GG No)" bans. A code-first annotated No side judges
+    # by its token prefix, so "GG No (annotation)",
+    # "GG-No (annotation)" and "BTTS No (annotation)" ban
+    # (lane 436). Mixed "No/Yes", "GG No/Yes" and
+    # "GG No or GG Yes" stay unflagged by the docstring
+    # decision above.
+    code_no_prefix = (
+        tokens[:2] in (["gg", "no"], ["btts", "no"])
+        and tokens[2:3] != ["yes"]
+        and tokens[2:4] != ["or", "yes"]
+        and tokens[2:5] not in (["or", "gg", "yes"],
+                                ["or", "btts", "yes"]))
     no_side = (oc in ("no", "n", "ng", "ggno", "bttsno")
                or (tokens[:1] == ["no"] and tokens[1:2] != ["yes"])
+               or code_no_prefix
                or ("&" in o
                    and oc.endswith(("no", "ggno", "bttsno"))))
     if fam in ("btts", "gg_ng", "both_teams_to_score") and no_side:
@@ -223,6 +234,17 @@ def is_gg_no(market, outcome, family=None):
 
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
+
+# Exact zero goal outcomes judge by token list on any market
+# spelling (lane 436), as the native judge judges the plural
+# forms. The register also judges the singular zero forms.
+# Bare "0" is not in this list: it stays scoped to exact and
+# multigoals markets below. "No goal or 1 goal" names another
+# count beside zero and stays lawful.
+_EXACT_ZERO_GOAL_OUTCOMES = (
+    ["no", "goal"], ["no", "goals"],
+    ["0", "goal"], ["0", "goals"],
+    ["zero", "goal"], ["zero", "goals"])
 
 
 def is_under_direction(market, outcome, family=None):
@@ -296,11 +318,14 @@ def is_under_direction(market, outcome, family=None):
     # judges by token form (lane 433), so "No-goal",
     # "No goals" and a double-spaced "No  goal" ban like
     # "No goal", while "No goal or 1 goal" names another
-    # count beside zero and stays lawful.
-    if ("exact goals" in m or "multigoals" in m) \
-            and outcome_token_list in (
-                ["0"], ["no", "goal"], ["no", "goals"],
-                ["0", "goals"], ["zero", "goals"]):
+    # count beside zero and stays lawful. The token list
+    # judges without depending on the market spelling
+    # (lane 436), so Multi-Goals and Total Goals ban like
+    # Exact Goals. Bare "0" stays scoped to exact and
+    # multigoals markets.
+    if outcome_token_list in _EXACT_ZERO_GOAL_OUTCOMES \
+            or (("exact goals" in m or "multigoals" in m)
+                and outcome_token_list == ["0"]):
         return True
     if "which team to score" in m and o == "none":
         return True
@@ -351,18 +376,17 @@ def is_under_direction(market, outcome, family=None):
     if "goal bounds" in m and o.replace(" ", "") \
             in LOW_GOAL_BOUNDS:
         return True
-    # Exact-count low shapes are Under by another name: exactly
-    # zero, No goal, and the same low ranges banned on Goal Bounds.
-    # Wide 0-anchored ranges such as 0-3 stay lawful, as they do on
-    # Goal Bounds. Excluding the open tail ("5+", "3+") settles as
-    # below the tail, also Under-direction. Excluding one exact
-    # count, including zero, is lawful.
+    # Exact-count low ranges are Under by another name: the
+    # same low ranges banned on Goal Bounds. Exact zero goal
+    # token lists already judged above on any market
+    # spelling. Wide 0-anchored ranges such as 0-3 stay
+    # lawful, as they do on Goal Bounds. Excluding the open
+    # tail ("5+", "3+") settles as below the tail, also
+    # Under-direction. Excluding one exact count, including
+    # zero, is lawful.
     if ("exact goals" in m or "multigoals" in m
-            or "goal range" in m) and (
-            outcome_token_list in (
-                ["no", "goal"], ["no", "goals"],
-                ["0", "goals"], ["zero", "goals"])
-            or o.replace(" ", "") in LOW_GOAL_BOUNDS):
+            or "goal range" in m) \
+            and o.replace(" ", "") in LOW_GOAL_BOUNDS:
         return True
     if "excluded" in m and o.replace(" ", "").endswith("+"):
         return True
