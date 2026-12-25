@@ -56,3 +56,58 @@ test('publishable only at 30 days, 300 per band, 80 percent closing cover', () =
   assert.equal(noClv.publishable, false);
   assert.ok(noClv.publishBlockers.some((b) => /closing/.test(b)));
 });
+
+// Lane789: shape plus Date.parse is not a calendar check. An
+// overflow latest date rolled forward and read fresh, and freshness
+// feeds publishable. Today sits after each rollover target, so only
+// the calendar check can refuse. The bad date echoes nowhere.
+const publishGrade = {
+  ...base, scoredDays: 30,
+  bands: [{ band: '60-70', n: 300, wins: 210, losses: 90 }],
+  wins: 210, losses: 90, decisivePicks: 300, hitRatePct: 70,
+  claimedConfidenceN: 300, clvCoveragePct: 85,
+};
+
+test('overflow latest date is unreadable, never fresh or publishable', () => {
+  const shapes = [
+    ['2026-02-30', '2026-03-03'],
+    ['2027-02-29', '2027-03-02'],
+    ['2026-04-31', '2026-05-02'],
+    ['2026-13-01', '2027-01-02'],
+    ['2026-01-32', '2026-02-02'],
+    ['1900-02-29', '1900-03-02'],
+    ['2100-02-29', '2100-03-02'],
+  ];
+  for (const [latest, today] of shapes) {
+    const r = assessPublicRecordFeed(
+      { ...publishGrade, latestScoredDate: latest }, { today });
+    assert.equal(r.ageDays, null, latest);
+    assert.equal(r.freshness, 'unavailable', latest);
+    assert.equal(r.publishable, false, latest);
+    assert.ok(r.errors.some((e) => /missing or unreadable/.test(e)), latest);
+    assert.equal(JSON.stringify(r).includes(latest), false, latest);
+  }
+});
+
+test('overflow today is unreadable, never fresh or publishable', () => {
+  const r = assessPublicRecordFeed(
+    { ...publishGrade, latestScoredDate: '2026-03-02' },
+    { today: '2026-02-30' });
+  assert.equal(r.ageDays, null);
+  assert.equal(r.freshness, 'unavailable');
+  assert.equal(r.publishable, false);
+  assert.ok(r.errors.some((e) => /today date is missing or unreadable/.test(e)));
+  assert.equal(JSON.stringify(r).includes('2026-02-30'), false);
+});
+
+test('leap and century leap latest dates keep exact age and freshness', () => {
+  for (const [latest, today] of [['2028-02-29', '2028-03-01'],
+    ['2000-02-29', '2000-03-01']]) {
+    const r = assessPublicRecordFeed(
+      { ...publishGrade, latestScoredDate: latest }, { today });
+    assert.equal(r.ageDays, 1, latest);
+    assert.equal(r.freshness, 'fresh', latest);
+    assert.equal(r.publishable, true, latest);
+    assert.deepEqual(r.errors, [], latest);
+  }
+});
