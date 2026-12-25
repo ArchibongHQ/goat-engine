@@ -320,3 +320,227 @@ class TestBookingPath(SuiteGateCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EarlyGateOrderCase(unittest.TestCase):
+    """Lane684 c1 probes: early gate before slips, lock, journal.
+
+    Disposable run folder only. The bookmaker post and live bind
+    are counting fakes. Composition and withheld checks are
+    faked to pass so the suite gate order is the thing measured.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.run = os.path.join(self.tmp.name, self.today)
+        os.makedirs(self.run)
+        self.fake_posts = []
+        self.fake_binds = []
+        self._saved = {}
+        for name in ("RUN", "JOURNAL", "DATE", "post_share",
+                     "bind_live", "assess_release_composition"):
+            self._saved[name] = getattr(book_early_slips, name)
+        self._saved_block = (
+            book_early_slips.safety_gates.authoritative_withheld_block)
+        book_early_slips.RUN = self.run
+        book_early_slips.JOURNAL = os.path.join(
+            self.run, "early_booking_journal.json")
+        book_early_slips.DATE = self.today
+        book_early_slips.post_share = self._fake_post
+        book_early_slips.bind_live = self._fake_bind
+        book_early_slips.assess_release_composition = (
+            lambda run, early=False: {"booking_allowed": True,
+                                      "failures": []})
+        book_early_slips.safety_gates.authoritative_withheld_block = (
+            lambda run, date: None)
+        self.write_json("early_slips.json", {"slips": [
+            {"name": "steady_5", "legs": [], "combined_odds": 5.0}]})
+        self.write_journal({})
+
+    def tearDown(self):
+        for name, value in self._saved.items():
+            setattr(book_early_slips, name, value)
+        book_early_slips.safety_gates.authoritative_withheld_block = (
+            self._saved_block)
+        self.tmp.cleanup()
+
+    def _fake_post(self, payload):
+        self.fake_posts.append(payload)
+        return {"code": "FAKECODE1", "loadUrl": "https://x.invalid",
+                "ticket_legs": 0}, None
+
+    def _fake_bind(self, leg, cache):
+        self.fake_binds.append(leg)
+        return None, "fake"
+
+    def write_json(self, name, doc):
+        with open(os.path.join(self.run, name), "w",
+                  encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    def write_journal(self, slips):
+        self.write_json("early_booking_journal.json",
+                        {"date": self.today, "run": "early_pass",
+                         "slips": slips})
+
+    def write_record(self, **over):
+        now = datetime.now(timezone.utc)
+        rec = {"status": "PASS", "exit_code": 0,
+               "run_date": self.today, "suite_dir": REPO_SUITE,
+               "log": "main_suite.log",
+               "ran_line": "Ran 10 tests in 1s",
+               "result_line": "OK (skipped=35)",
+               "log_completed_at_utc": now.isoformat(),
+               "recorded_at_utc": now.isoformat()}
+        rec.update(suite_gate.suite_provenance(REPO_SUITE))
+        log_text = "Ran 10 tests in 1s\nOK (skipped=35)\n"
+        rec["suite_log_sha256"] = hashlib.sha256(
+            log_text.encode()).hexdigest()
+        rec.update(over)
+        self.write_json("suite_result.json", rec)
+        log_path = os.path.join(self.run, "main_suite.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(log_text)
+        stamp = datetime.fromisoformat(
+            rec["log_completed_at_utc"]).timestamp()
+        os.utime(log_path, (stamp, stamp))
+        return rec
+
+    def inventory(self):
+        snap = {}
+        for name in sorted(os.listdir(self.run)):
+            path = os.path.join(self.run, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    snap[name] = hashlib.sha256(f.read()).hexdigest()
+        return snap
+
+    def run_early(self, *argv):
+        import contextlib
+        import io
+        out = io.StringIO()
+        old_argv = sys.argv
+        sys.argv = ["book_early_slips.py", *argv]
+        try:
+            with contextlib.redirect_stdout(out):
+                try:
+                    code = book_early_slips.main()
+                except SystemExit as exc:
+                    code = exc.code
+        finally:
+            sys.argv = old_argv
+        return code, out.getvalue()
+
+    def assert_refused_clean(self, before, code, output, needle):
+        self.assertEqual(code, 2, output)
+        self.assertIn(needle, output)
+        self.assertEqual(self.fake_posts, [])
+        self.assertEqual(self.fake_binds, [])
+        self.assertEqual(self.inventory(), before)
+
+
+class TestEarlyGateOrder(EarlyGateOrderCase):
+    def test_early_red_record_refuses_before_lock(self):
+        self.write_record(status="FAIL", exit_code=1,
+                          result_line="FAILED (failures=1)")
+        before = self.inventory()
+        code, output = self.run_early("--book")
+        self.assert_refused_clean(before, code, output,
+                                  "red suite stops booking")
+        self.assertNotIn("journal:", output)
+
+    def test_early_missing_stale_wrong_date_refuse_before_lock(self):
+        cases = []
+        cases.append(("missing", None, "never recorded"))
+        old = (datetime.now(timezone.utc)
+               - timedelta(hours=13)).isoformat()
+        cases.append(("stale",
+                      {"recorded_at_utc": old,
+                       "log_completed_at_utc": old}, "stale"))
+        yesterday = (datetime.now(timezone.utc)
+                     - timedelta(days=1)).strftime("%Y-%m-%d")
+        cases.append(("wrong-date", {"run_date": yesterday},
+                      "leftover"))
+        for label, over, needle in cases:
+            with self.subTest(label=label):
+                for name in ("suite_result.json", "main_suite.log",
+                             "early_booking_journal.json.lock"):
+                    path = os.path.join(self.run, name)
+                    if os.path.exists(path):
+                        os.remove(path)
+                if over is not None:
+                    self.write_record(**over)
+                before = self.inventory()
+                code, output = self.run_early("--book")
+                self.assert_refused_clean(before, code, output, needle)
+                self.assertNotIn("journal:", output)
+
+    def test_early_red_log_after_green_record_refuses(self):
+        self.write_record()
+        log_path = os.path.join(self.run, "early_suite.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write("Ran 10 tests\nFAILED (failures=1)\n")
+        stamp = datetime.now(timezone.utc).timestamp() + 600
+        os.utime(log_path, (stamp, stamp))
+        before = self.inventory()
+        code, output = self.run_early("--book")
+        self.assert_refused_clean(before, code, output,
+                                  "later red result")
+        self.assertNotIn("journal:", output)
+
+    def test_early_corrupt_journal_order(self):
+        with open(os.path.join(self.run,
+                               "early_booking_journal.json"),
+                  "w", encoding="utf-8") as f:
+            f.write("{corrupt")
+        self.write_record(status="FAIL", exit_code=1,
+                          result_line="FAILED (failures=1)")
+        before = self.inventory()
+        code, output = self.run_early("--book")
+        self.assert_refused_clean(before, code, output,
+                                  "red suite stops booking")
+        self.assertNotIn("corrupt", output)
+        self.write_record()
+        before = self.inventory()
+        code, output = self.run_early("--book")
+        self.assertEqual(code, 2, output)
+        # Green case names the journal fault itself. The
+        # generation resolver reads the carried journal first
+        # and names it unreadable before journal load.
+        self.assertIn("early_booking_journal.json is unreadable",
+                      output)
+        self.assertEqual(self.fake_posts, [])
+        after = self.inventory()
+        for name, digest in before.items():
+            self.assertEqual(after.get(name), digest, name)
+        extra = set(after) - set(before)
+        self.assertLessEqual(
+            extra, {"early_booking_journal.json.lock"})
+
+    def test_early_journaled_rerun_skips(self):
+        self.write_record()
+        self.write_journal({"steady_5": {"code": "FAKECODE1", "booked": 1, "totalOdds": 5.0}})
+        before = self.inventory()
+        code, output = self.run_early("--book")
+        self.assertEqual(code, 0, output)
+        self.assertIn("skip (journaled): steady_5", output)
+        self.assertEqual(self.fake_posts, [])
+        after = self.inventory()
+        for name, digest in before.items():
+            self.assertEqual(after.get(name), digest, name)
+        extra = set(after) - set(before)
+        self.assertLessEqual(
+            extra, {"early_booking_journal.json.lock",
+                    "early_codes.json", "early_booking.json"})
+
+    def test_early_dry_run_ungated(self):
+        self.write_record(status="FAIL", exit_code=1,
+                          result_line="FAILED (failures=1)")
+        before = self.inventory()
+        code, output = self.run_early("--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn("steady_5: 0 legs", output)
+        self.assertNotIn("suite gate: STOP", output)
+        self.assertEqual(self.fake_posts, [])
+        self.assertEqual(self.inventory(), before)

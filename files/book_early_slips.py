@@ -410,6 +410,13 @@ def main():
         return 0 if suite_gate_or_stop(RUN) else 2
     if args.suite_gate:
         return 0 if suite_gate_or_stop(RUN) else 2
+    # Suite stop rule first in booking mode (lane684 c1): refuse
+    # before slips load, generation resolution, the journal lock
+    # and journal load, so a refused run touches nothing. Dry
+    # run mints nothing and stays ungated.
+    if args.book and not args.dry_run:
+        if not suite_gate_or_stop(RUN):
+            return 2
     slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
     try:
         generation_id = board_generation.resolve_generation(
@@ -434,21 +441,16 @@ def main():
               "refused: %s" % exc)
         return 2
     cats = [(s["name"], s) for s in slips_doc["slips"]]
-    _journal_lock = (booking_journal.acquire_journal_lock(JOURNAL)
-                     if args.book else None)
-    journal = load_journal()
-    print(f"journal: {len(journal['slips'])} slip(s) already recorded")
-    for name, _ in cats:
-        if name in journal["slips"] and not args.force:
-            print(f"  skip (journaled): {name} -> {journal['slips'][name].get('code') or journal['slips'][name].get('status')}")
     if args.dry_run or not args.book:
+        journal = load_journal()
+        print(f"journal: {len(journal['slips'])} slip(s) already recorded")
+        for name, _ in cats:
+            if name in journal["slips"] and not args.force:
+                print(f"  skip (journaled): {name} -> {journal['slips'][name].get('code') or journal['slips'][name].get('status')}")
         for name, s in cats:
             print(f"  {name}: {len(s['legs'])} legs, combined odds {s['combined_odds']}")
         return 0
 
-    # Suite stop rule: refuse before any live binding or E3 call.
-    if not suite_gate_or_stop(RUN):
-        return 2
     # Authoritative withheld stop, same rule as the main bookers:
     # an open withheld event or explicit hard blockers record
     # refuses minting beside any stale gate pass.
@@ -470,6 +472,16 @@ def main():
         for _failure in _composition["failures"]:
             print("  " + _failure)
         return 2
+
+    # Lock only once every gate has passed, just before journal
+    # load, so the read modify write sequence stays inside one
+    # lock and no refused run takes it (lane684 c1).
+    _journal_lock = booking_journal.acquire_journal_lock(JOURNAL)
+    journal = load_journal()
+    print(f"journal: {len(journal['slips'])} slip(s) already recorded")
+    for name, _ in cats:
+        if name in journal["slips"] and not args.force:
+            print(f"  skip (journaled): {name} -> {journal['slips'][name].get('code') or journal['slips'][name].get('status')}")
 
     event_cache = {}
     results = {}
