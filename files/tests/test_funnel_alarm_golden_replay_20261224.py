@@ -265,6 +265,41 @@ class FunnelAlarmTests(unittest.TestCase):
             and entry["code"] == "defect_empty_category"
             for entry in census["alarms"]))
 
+    def test_malformed_exclusion_counts_never_false_alarm(self):
+        # Lane 187, lane 186 finding 6: zero, negative,
+        # boolean and non-integer exclusion counts are not
+        # evidence that a leg was excluded. They are named as
+        # malformed on the category record and never render
+        # into the empty reason as a defect.
+        board = healthy_board()
+        board["slips"].append({
+            "category": "nonsenior", "legs": [],
+            "qualified": 0,
+            "empty_reason": "no nonsenior selection qualified "
+                            "on the main board",
+            "exclusions": {
+                "odds_stale_no_reprice": 0,
+                "negative_exclusion": -2,
+                "boolean_exclusion": True,
+                "fraction_exclusion": 1.5,
+                "string_exclusion": "2"},
+            "exclusion_counts": {"odds_stale_no_reprice": 0}})
+        census = fc.build_funnel_census(board)
+        category = [row for row in census["categories"]
+                    if row["category"] == "nonsenior"][0]
+        self.assertEqual(category["exclusion_counts"], {})
+        self.assertNotIn("odds_stale_no_reprice",
+                         category["empty_reason"])
+        self.assertEqual(
+            category["malformed_exclusion_counts"],
+            ["boolean_exclusion", "fraction_exclusion",
+             "negative_exclusion", "odds_stale_no_reprice",
+             "string_exclusion"])
+        self.assertFalse(any(
+            entry.get("category") == "nonsenior"
+            and entry["code"] == "defect_empty_category"
+            for entry in census["alarms"]), census["alarms"])
+
     def test_small_board_measured_not_alarmed(self):
         board = {"cards": cards(4, 2, 2), "clean_qualified": 0,
                  "slips": [{"category": "three_odds", "legs": []}]}

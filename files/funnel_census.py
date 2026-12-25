@@ -573,13 +573,35 @@ def build_funnel_census(board):
         # ride into the reason and the defect alarm below
         # still fires.
         exclusion_counts = {}
+        malformed_exclusions = set()
+
+        def positive_count(amount):
+            # Only a positive whole count is evidence that a
+            # leg was excluded. Zero, negative, boolean,
+            # fractional and string amounts are malformed:
+            # named on the category record, never rendered
+            # into the empty reason as defect evidence for an
+            # exclusion that did not happen (lane 186
+            # finding 6).
+            if isinstance(amount, bool):
+                return None
+            if isinstance(amount, int):
+                return amount if amount > 0 else None
+            if isinstance(amount, float) \
+                    and amount.is_integer() and amount > 0:
+                return int(amount)
+            return None
+
         raw_exclusions = slip.get("exclusions")
         if isinstance(raw_exclusions, dict):
             for name, amount in raw_exclusions.items():
-                if isinstance(amount, (int, float)):
-                    exclusion_counts[str(name)] = int(amount)
-                elif isinstance(amount, (list, tuple)):
-                    exclusion_counts[str(name)] = len(amount)
+                if isinstance(amount, (list, tuple)):
+                    amount = len(amount)
+                count = positive_count(amount)
+                if count is None:
+                    malformed_exclusions.add(str(name))
+                else:
+                    exclusion_counts[str(name)] = count
         elif isinstance(raw_exclusions, (list, tuple)):
             for entry in raw_exclusions:
                 if isinstance(entry, dict):
@@ -595,10 +617,14 @@ def build_funnel_census(board):
         raw_counts = slip.get("exclusion_counts")
         if isinstance(raw_counts, dict):
             for name, amount in raw_counts.items():
-                if isinstance(amount, (int, float)):
+                count = positive_count(amount)
+                if count is None:
+                    malformed_exclusions.add(str(name))
+                else:
                     exclusion_counts[str(name)] = max(
                         exclusion_counts.get(str(name), 0),
-                        int(amount))
+                        count)
+        malformed_exclusions -= set(exclusion_counts)
         if exclusion_counts:
             rendered = ", ".join(
                 "%s=%d" % (name, exclusion_counts[name])
@@ -631,6 +657,8 @@ def build_funnel_census(board):
             "oracle_family_fill": oracle_fill,
             "empty_reason": reason or None,
             "exclusion_counts": exclusion_counts,
+            "malformed_exclusion_counts": sorted(
+                malformed_exclusions),
             "suspended": category in suspended,
         })
         if legs:
