@@ -75,3 +75,27 @@ class FullWordsFloorLabel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SinglesBasketRankOrder(unittest.TestCase):
+    def test_restamp_sorts_singles_by_rank_order(self):
+        import slip_builder
+        legs = [
+            {"eventId": "sr:match:1", "confidence": 55.7,
+             "odds": 1.71, "kickoff_wat": "2026-12-25 15:00"},
+            {"eventId": "sr:match:2", "confidence": 90.5,
+             "odds": 1.10, "kickoff_wat": "2026-12-25 16:00"},
+            {"eventId": "sr:match:3", "confidence": 82.7,
+             "odds": 1.70, "kickoff_wat": "2026-12-25 17:00"},
+        ]
+        built = {"singles_basket": {"legs": list(legs)}}
+        slip_builder.restamp_final_honesty(built)
+        # The category rank key puts the ranking penalty
+        # before confidence, so confidence alone need not be
+        # monotonic. The checklist verifies this same key.
+        cfg = slip_builder.load_config()
+        cat = next(c for c in cfg["categories"]
+                   if c["name"] == "singles_basket")
+        keys = [slip_builder.category_rank_key(cat, leg)
+                for leg in built["singles_basket"]["legs"]]
+        self.assertEqual(keys, sorted(keys))
