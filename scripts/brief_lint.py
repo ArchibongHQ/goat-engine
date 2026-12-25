@@ -69,6 +69,18 @@ Brief contract, one block per cited row:
     S4 invented-rule detector: cleared, rule traces to D21, cap: "<exact cap text>", record: <path>, sha256: <64 hex>
     (one clearance line per distinct cap stated outside a quote)
 
+Registry validation is strict, lane 803. Exact top level and row
+field sets, the row set D01 to D23 in order, duplicate json keys
+refused at load, duplicate identifiers and duplicate quotes named,
+and verbatim_sha256 recomputed from the exact words on exact and
+partial rows. Unknown rows carry null words and a null hash, so a
+reconstructed wording cannot hide under a source hash. Counts and
+the named unknown rows are pinned in tests, not in the validator,
+so a future verbatim recovery with proof can move a row without a
+validator edit. Any registry byte change moves the registry file
+hash; the merge record names the new hash and the S4 pin re-pins
+in its own slot after S1, serial order preserved.
+
 Dispatch wiring: the coordinator writes each brief to a file in the
 lane plan folder before spawn, runs this lint, records the pass line
 plus brief and registry hashes with Nigerian time in the plan
@@ -92,6 +104,8 @@ Exit 0 pass, 1 lint failures named, 2 usage or read error.
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import json
 import pathlib
 import re
@@ -99,16 +113,27 @@ import sys
 
 DEFAULT_REGISTRY = pathlib.Path(__file__).resolve().parent.parent / "docs" / "directive-registry.json"
 UNKNOWN_DECLARATION = "Unknown verbatim. Recorded substance only, not Peter words."
+REGISTRY_SCHEMA = "directive-registry-v1"
+TOP_LEVEL_FIELDS = ("schema", "generated_at_wat", "authority_rule", "rows")
+EXPECTED_ROW_IDS = tuple(f"D{n:02d}" for n in range(1, 24))
+# Exact field set, lane 803. A row carrying an invented field, or
+# missing a named one, refuses. verbatim_sha256 binds exact and
+# partial wording to its recomputed hash; unknown rows carry null
+# words and a null hash, so no source is claimed where none was
+# recovered and no wording can be reconstructed under a hash.
 REQUIRED_ROW_FIELDS = (
     "id", "directive_summary", "summary_authoritative", "exact_peter_words",
-    "verbatim_status", "verbatim_note", "verbatim_source", "quote_covers",
-    "date", "date_iso", "source", "scope", "artefact_field",
-    "status", "owner", "superseded_by", "supersedes",
-    "recovery_priority", "recovery_places_checked",
+    "verbatim_sha256", "verbatim_status", "verbatim_note",
+    "verbatim_source", "quote_covers", "date", "date_iso", "source",
+    "scope", "scope_source", "artefact_field", "board_reflection_evidence",
+    "acceptance_test_replay", "status", "owner", "superseded_by",
+    "supersedes", "recovery_priority", "recovery_places_checked",
 )
 NON_EMPTY_TEXT_FIELDS = (
     "directive_summary", "verbatim_note", "verbatim_source", "date",
-    "source", "scope", "artefact_field", "status", "owner",
+    "source", "scope", "scope_source", "artefact_field",
+    "board_reflection_evidence", "acceptance_test_replay", "status",
+    "owner",
 )
 GSTACK_FIELDS = (
     "Gstack router start",
@@ -267,18 +292,52 @@ S4_CLEARANCE = re.compile(
     r'cap: "([^"]+)", record: (\S+), sha256: ([0-9a-f]{64})\s*$')
 
 
+def _strict_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry json")
+        obj[key] = value
+    return obj
+
+
 def load_registry(path: pathlib.Path) -> dict:
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(), object_pairs_hook=_strict_object)
 
 
 def check_registry(registry: dict) -> list[str]:
     failures = []
+    if not isinstance(registry, dict):
+        return ["registry top level must be an object"]
+    for field in TOP_LEVEL_FIELDS:
+        if field not in registry:
+            failures.append(f"registry: missing top level field {field}")
+    for field in registry:
+        if field not in TOP_LEVEL_FIELDS:
+            failures.append(f"registry: extra top level field {field}")
+    if registry.get("schema") != REGISTRY_SCHEMA:
+        failures.append(
+            f"registry: schema must read {REGISTRY_SCHEMA!r}")
+    for field in ("generated_at_wat", "authority_rule"):
+        value = registry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            failures.append(f"registry: field {field} must be non-empty text")
     rows = registry.get("rows")
     if not isinstance(rows, list) or not rows:
-        return ["registry has no rows"]
+        return failures + ["registry has no rows"]
+    if not all(isinstance(row, dict) for row in rows):
+        return failures + ["registry rows must all be objects"]
     ids = [row.get("id") for row in rows]
-    if len(ids) != len(set(ids)):
-        failures.append("registry row identifiers are not unique")
+    for rid in ids:
+        if ids.count(rid) > 1:
+            failures.append(f"registry: duplicate row identifier {rid}")
+            break
+    if tuple(ids) != EXPECTED_ROW_IDS:
+        missing = [rid for rid in EXPECTED_ROW_IDS if rid not in ids]
+        extra = [rid for rid in ids if rid not in EXPECTED_ROW_IDS]
+        failures.append(
+            "registry: row set must read D01 to D23 in order; "
+            f"missing {missing}, extra {extra}")
     known = set(ids)
     by_id = {row.get("id"): row for row in rows}
     seen_quotes = {}
@@ -287,6 +346,9 @@ def check_registry(registry: dict) -> list[str]:
         for field in REQUIRED_ROW_FIELDS:
             if field not in row:
                 failures.append(f"{rid}: missing field {field}")
+        for field in row:
+            if field not in REQUIRED_ROW_FIELDS:
+                failures.append(f"{rid}: extra field {field}")
         for field in NON_EMPTY_TEXT_FIELDS:
             value = row.get(field)
             if not isinstance(value, str) or not value.strip():
@@ -295,21 +357,35 @@ def check_registry(registry: dict) -> list[str]:
             failures.append(f"{rid}: summary_authoritative must be false, a summary never governs")
         status = row.get("verbatim_status")
         words = row.get("exact_peter_words")
-        if status == "exact":
-            if not words:
-                failures.append(f"{rid}: verbatim exact but exact_peter_words is empty")
-            if row.get("quote_covers") != "whole recorded directive":
+        digest = row.get("verbatim_sha256")
+        if words is not None and not isinstance(words, str):
+            failures.append(f"{rid}: exact_peter_words must be text or null")
+            words = None
+        if status in ("exact", "partial"):
+            if not words or not words.strip():
+                failures.append(
+                    f"{rid}: verbatim {status} but exact_peter_words is empty")
+            elif digest != hashlib.sha256(words.encode("utf-8")).hexdigest():
+                failures.append(
+                    f"{rid}: verbatim_sha256 does not recompute from "
+                    "exact_peter_words; the wording or its source hash "
+                    "changed without the other")
+            if status == "exact" and \
+                    row.get("quote_covers") != "whole recorded directive":
                 failures.append(f"{rid}: exact row quote_covers must read 'whole recorded directive'")
-        elif status == "partial":
-            if not words:
-                failures.append(f"{rid}: verbatim partial but exact_peter_words is empty")
-            covers = row.get("quote_covers")
-            if not isinstance(covers, str) or not covers.strip() \
-                    or covers == "whole recorded directive":
-                failures.append(f"{rid}: partial row must name in quote_covers what the fragment does not cover")
+            if status == "partial":
+                covers = row.get("quote_covers")
+                if not isinstance(covers, str) or not covers.strip() \
+                        or covers == "whole recorded directive":
+                    failures.append(f"{rid}: partial row must name in quote_covers what the fragment does not cover")
         elif status == "unknown":
             if words:
                 failures.append(f"{rid}: verbatim unknown but exact_peter_words carries wording, that wording would be presented as Peter words without proof")
+            if digest is not None:
+                failures.append(
+                    f"{rid}: verbatim unknown but verbatim_sha256 is set; "
+                    "a hash beside no recovered wording claims a source "
+                    "the row says was not recovered")
             if row.get("quote_covers") is not None:
                 failures.append(f"{rid}: unknown row quote_covers must be null")
         else:
@@ -322,22 +398,48 @@ def check_registry(registry: dict) -> list[str]:
             else:
                 seen_quotes[words] = rid
         date_iso = row.get("date_iso")
-        if date_iso is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date_iso)):
-            failures.append(f"{rid}: date_iso must be null or YYYY-MM-DD")
+        if date_iso is not None:
+            try:
+                parsed = datetime.date.fromisoformat(date_iso)
+                valid_date = parsed.isoformat() == date_iso
+            except (TypeError, ValueError):
+                valid_date = False
+            if not valid_date:
+                failures.append(
+                    f"{rid}: date_iso must be null or a real YYYY-MM-DD date")
         priority = row.get("recovery_priority")
-        if priority is not None and not isinstance(priority, int):
-            failures.append(f"{rid}: recovery_priority must be null or an integer")
-        if not isinstance(row.get("recovery_places_checked"), list):
-            failures.append(f"{rid}: recovery_places_checked must be a list")
+        if priority is not None and (
+                isinstance(priority, bool)
+                or not isinstance(priority, int) or priority < 1):
+            failures.append(
+                f"{rid}: recovery_priority must be null or a positive integer")
+        places = row.get("recovery_places_checked")
+        if not isinstance(places, list) or not all(
+                isinstance(place, str) and place.strip() for place in places):
+            failures.append(
+                f"{rid}: recovery_places_checked must be a list of "
+                "non-empty text")
+        supersedes = row.get("supersedes")
+        if not isinstance(supersedes, list) or not all(
+                isinstance(old, str) for old in supersedes) \
+                or len(supersedes) != len(set(supersedes)):
+            failures.append(
+                f"{rid}: supersedes must be a list of distinct row "
+                "identifiers")
+            supersedes = []
         target = row.get("superseded_by")
+        if target is not None and not isinstance(target, str):
+            failures.append(f"{rid}: superseded_by must be a row identifier or null")
+            target = None
         if target is not None:
             if target == rid:
                 failures.append(f"{rid}: row supersedes itself")
             elif target not in known:
                 failures.append(f"{rid}: superseded_by {target} is not a registry row")
-            elif rid not in (by_id[target].get("supersedes") or []):
+            elif not isinstance(by_id[target].get("supersedes"), list) \
+                    or rid not in by_id[target]["supersedes"]:
                 failures.append(f"{rid}: superseded_by {target} is not reciprocal, {target} does not list {rid} in supersedes")
-        for old in row.get("supersedes") or []:
+        for old in supersedes:
             if old == rid:
                 failures.append(f"{rid}: row lists itself in supersedes")
             elif old not in known:
@@ -400,6 +502,10 @@ def render_md(registry: dict) -> str:
         lines.append(f"Source: {row.get('source', '')}")
         lines.append("")
         lines.append(f"Verbatim source: {row.get('verbatim_source', '')}")
+        lines.append("")
+        lines.append(
+            "Verbatim sha256: "
+            f"{row.get('verbatim_sha256') or 'none, verbatim unknown'}")
         lines.append("")
         lines.append(f"Scope (non-authoritative summary): {row.get('scope', '')}")
         lines.append("")
@@ -728,7 +834,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         registry = load_registry(args.registry)
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         print(f"FAIL cannot read registry {args.registry}: {error}")
         return 2
     failures = check_registry(registry)
@@ -743,7 +849,8 @@ def main(argv: list[str] | None = None) -> int:
         counts = {s: sum(1 for r in registry["rows"] if r["verbatim_status"] == s)
                   for s in ("exact", "partial", "unknown")}
         print(f"PASS registry rows {len(registry['rows'])} exact {counts['exact']} "
-              f"partial {counts['partial']} unknown {counts['unknown']}")
+              f"partial {counts['partial']} unknown {counts['unknown']}; "
+              "isolated checker, dispatch proof not claimed")
         return 0
     if not args.brief:
         parser.print_usage(sys.stderr)
@@ -761,7 +868,8 @@ def main(argv: list[str] | None = None) -> int:
     cited = re.findall(r"^Registry rows:\s*(.+)$", text, re.MULTILINE)
     ids = re.findall(r"D\d+", " ".join(cited))
     print(f"PASS brief cites {', '.join(ids)} with exact quotes, substance lines, "
-          "artefact fields, plan path and Gstack proof fields")
+          "artefact fields, plan path and Gstack proof fields; "
+          "isolated checker, dispatch proof not claimed")
     return 0
 
 

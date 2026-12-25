@@ -5,9 +5,13 @@ Each one summarised a directive instead of quoting it. The lint must
 refuse every one. A compliant brief quoting the registry must pass.
 That pair is the failing-before and passing-after proof for S1.
 """
+import contextlib
+import hashlib
 import importlib.util
+import io
 import json
 import pathlib
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -628,6 +632,128 @@ class Lane358RepairTest(unittest.TestCase):
             "Two per fixture.",
             "Maximum two per league.",
         ])
+
+
+class RegistryValidatorStrictTest(unittest.TestCase):
+    """Lane 803: exact fields, row set, verbatim hash, strict load."""
+
+    def mutated(self, fn):
+        registry = json.loads(json.dumps(REGISTRY))
+        fn(registry)
+        return brief_lint.check_registry(registry)
+
+    def test_exact_top_level_and_row_fields(self):
+        self.assertTrue(self.mutated(lambda r: r.update(extra_top=1)))
+        self.assertTrue(self.mutated(lambda r: r.pop("authority_rule")))
+        self.assertTrue(self.mutated(lambda r: r.update(schema="other-v9")))
+        self.assertTrue(self.mutated(lambda r: r.update(authority_rule="  ")))
+        self.assertTrue(self.mutated(lambda r: r.update(generated_at_wat="")))
+        self.assertTrue(self.mutated(
+            lambda r: r["rows"][0].update(invented_field="x")))
+        self.assertTrue(self.mutated(
+            lambda r: r["rows"][0].pop("scope_source")))
+
+    def test_row_set_is_d01_to_d23_in_order(self):
+        self.assertEqual([row["id"] for row in REGISTRY["rows"]],
+                         [f"D{n:02d}" for n in range(1, 24)])
+        self.assertTrue(self.mutated(lambda r: r["rows"].pop(6)))
+        extra = lambda r: r["rows"].append(dict(r["rows"][-1], id="D24"))
+        self.assertTrue(self.mutated(extra))
+        swapped = lambda r: r["rows"].__setitem__(
+            slice(0, 2), [r["rows"][1], r["rows"][0]])
+        self.assertTrue(self.mutated(swapped))
+        duplicate = lambda r: r["rows"][1].update(id="D01")
+        failures = self.mutated(duplicate)
+        self.assertTrue(any("D01" in f and "duplicate" in f
+                            for f in failures), failures)
+
+    def test_verbatim_hash_binds_exact_and_partial_words(self):
+        for row in REGISTRY["rows"]:
+            if row["verbatim_status"] in ("exact", "partial"):
+                digest = hashlib.sha256(
+                    row["exact_peter_words"].encode("utf-8")).hexdigest()
+                self.assertEqual(row["verbatim_sha256"], digest, row["id"])
+            else:
+                self.assertIsNone(row["verbatim_sha256"], row["id"])
+        for rid in ("D01", "D02", "D05", "D09", "D10"):
+            self.assertEqual(ROWS[rid]["verbatim_status"], "unknown")
+            self.assertIsNone(ROWS[rid]["exact_peter_words"])
+            self.assertIsNone(ROWS[rid]["verbatim_sha256"])
+
+    def test_hash_mismatch_and_unknown_hash_refused(self):
+        def tamper_words(r):
+            row = [x for x in r["rows"] if x["id"] == "D23"][0]
+            row["exact_peter_words"] = row["exact_peter_words"] + " Now."
+        failures = self.mutated(tamper_words)
+        self.assertTrue(any("verbatim_sha256" in f for f in failures),
+                        failures)
+        def tamper_hash(r):
+            row = [x for x in r["rows"] if x["id"] == "D21"][0]
+            row["verbatim_sha256"] = "0" * 64
+        self.assertTrue(self.mutated(tamper_hash))
+        def drop_hash(r):
+            row = [x for x in r["rows"] if x["id"] == "D04"][0]
+            row["verbatim_sha256"] = None
+        self.assertTrue(self.mutated(drop_hash))
+        def unknown_hash(r):
+            r["rows"][0]["verbatim_sha256"] = "a" * 64
+        self.assertTrue(self.mutated(unknown_hash))
+        def unknown_words(r):
+            r["rows"][0]["exact_peter_words"] = "reconstructed wording"
+            r["rows"][0]["verbatim_sha256"] = hashlib.sha256(
+                b"reconstructed wording").hexdigest()
+        failures = self.mutated(unknown_words)
+        self.assertTrue(any("unknown" in f for f in failures), failures)
+
+    def test_strict_load_refuses_duplicate_keys(self):
+        text = REGISTRY_PATH.read_text()
+        dup_top = text.replace('"schema":', '"schema": "x", "schema":', 1)
+        dup_row = text.replace('"id": "D01",',
+                               '"id": "D01", "id": "D01",', 1)
+        for payload in (dup_top, dup_row):
+            with tempfile.NamedTemporaryFile(
+                    "w", suffix=".json", delete=False) as handle:
+                handle.write(payload)
+                path = pathlib.Path(handle.name)
+            try:
+                with self.assertRaises(ValueError):
+                    brief_lint.load_registry(path)
+            finally:
+                path.unlink()
+
+    def test_type_holes_refused(self):
+        cases = [
+            lambda r: r["rows"][0].update(recovery_priority=True),
+            lambda r: r["rows"][0].update(supersedes="D02"),
+            lambda r: r["rows"][0].update(recovery_places_checked=[7]),
+            lambda r: r["rows"][0].update(date_iso="2026-02-30"),
+            lambda r: r["rows"][0].update(date_iso="2027-02-29"),
+            lambda r: [x for x in r["rows"] if x["id"] == "D21"][0].update(
+                exact_peter_words=["not", "text"]),
+            lambda r: r["rows"][0].update(superseded_by=7),
+            lambda r: r.update(rows={"D01": {}}),
+        ]
+        for fn in cases:
+            self.assertTrue(self.mutated(fn), fn)
+
+    def test_pass_lines_never_claim_dispatch_gate(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = brief_lint.main(["--check-registry"])
+        self.assertEqual(code, 0)
+        self.assertIn("dispatch proof not claimed", out.getvalue())
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".md", delete=False) as handle:
+            handle.write(compliant_brief("D21"))
+            path = pathlib.Path(handle.name)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = brief_lint.main([str(path)])
+            self.assertEqual(code, 0)
+            self.assertIn("dispatch proof not claimed", out.getvalue())
+        finally:
+            path.unlink()
 
 
 if __name__ == "__main__":
