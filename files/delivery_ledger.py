@@ -867,6 +867,7 @@ def _existing_notice_business_id(notice):
 def record_notice(path, run_date, *, artifact=None,
                   chat_id="chat", event=None, note=None,
                   content_hash=None, dedupe_content=None, source_file=None,
+                  source_sha256=None, source_byte_length=None,
                   init=False):
     """Record a WITHHELD page (or a WITHHELD_PAGE_UNSAFE escalation) in
     the ledger as kind ``notice`` (plan \u00a7A1, C1 \u00a78.1), deduplicated
@@ -891,6 +892,25 @@ def record_notice(path, run_date, *, artifact=None,
         artifact = NOTICE_ARTIFACT
     digest = _notice_content_hash(content_hash, dedupe_content,
                                   source_file, event, note, artifact)
+    # Lane 131: the dedupe digest names stable fields, so it can
+    # never prove which page bytes stood when the notice was
+    # recorded. The source hash binds the exact current bytes of
+    # the file actually emitted, beside the dedupe digest, so an
+    # edited page is visible as a changed source hash instead of
+    # drifting silently away from its notice.
+    source_proof = None
+    if source_sha256 is not None:
+        # Explicit bound record: the caller hashed a canonical
+        # record that must not change when the ledger result is
+        # written back beside it, so file bytes cannot be the
+        # bound surface. The explicit hash wins over file proof.
+        source_proof = {"content_sha256": source_sha256,
+                        "byte_length": source_byte_length}
+    elif source_file is not None:
+        try:
+            source_proof = proof_for_file(source_file)
+        except OSError:
+            source_proof = None
     business_id = notice_business_id(run_date, chat_id, artifact, digest)
     ledger = load_ledger(path, init=init)
     for existing in ledger.get("notices", []):
@@ -912,6 +932,8 @@ def record_notice(path, run_date, *, artifact=None,
         "business_id": business_id,
         "source_file": (os.path.basename(source_file)
                         if source_file else None),
+        "source_sha256": (source_proof or {}).get("content_sha256"),
+        "source_byte_length": (source_proof or {}).get("byte_length"),
     }
     ledger.setdefault("notices", []).append(notice)
     _save_ledger(path, ledger)
