@@ -1749,6 +1749,115 @@ class Lane787TargetWalrusCopyProducer(unittest.TestCase):
         self.assertEqual(full_blocks(field_writes), [])
 
 
+class Lane802CopyFunctionLambdaDefault(unittest.TestCase):
+    """Lane793 lows judge like their sibling spellings.
+
+    The standard library copy function in its copy.copy,
+    from-import copy, and dict.copy spellings judges its one
+    argument exactly as patch.copy() and deepcopy judge
+    theirs: flagged blocks unmapped, unknown blocks
+    unjudged, plain counts and label-only stay clean, and a
+    copy call carrying extra arguments or keywords stays an
+    unknown producer. Lambda defaults and keyword defaults
+    evaluate in the enclosing scope, so a walrus there binds
+    the hint for a later write; the lambda body is never
+    descended into, so a walrus bound only in the body stays
+    the named limit.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_copy_function_into_hinted_target(self):
+        unmapped = [
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "leg = copy.copy(patch)\n",
+            "from copy import copy\n"
+            "patch = {'eligible': False}\n"
+            "leg = copy(patch)\n",
+            "patch = {'eligible': False}\n"
+            "leg = dict.copy(patch)\n",
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "leg, x = copy.copy(patch), 1\n",
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "(leg := copy.copy(patch))\n",
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "counts = copy.copy(patch)\nleg.update(counts)\n",
+            "import copy\n"
+            "patch = {'eligible': False}\n"
+            "leg.update(copy.copy(patch))\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "import copy\n"
+            "def apply(patch):\n    leg = copy.copy(patch)\n",
+            "from copy import copy\n"
+            "def apply(patch):\n    leg = copy(patch)\n",
+            "def apply(patch):\n    leg = dict.copy(patch)\n",
+            "import copy\n"
+            "patch = {**extra}\nleg = copy.copy(patch)\n",
+            "import copy\n"
+            "patch = {'label': 'x'}\n"
+            "patch.update(extra)\nleg = copy.copy(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("import copy\n"
+                  "counts = {'total': 0}\n"
+                  "leg = copy.copy(counts)\n"
+                  "patch = {'label': 'x'}\n"
+                  "leg = dict.copy(patch)\n"
+                  "flagged = {'eligible': False}\n"
+                  "counts = copy.copy(flagged)\n"
+                  "leg = copy.copy(leg)\n"
+                  "leg = copy.copy(flagged, 1)\n"
+                  "leg = copy.copy(x=flagged)\n"
+                  "leg = flagged.copy(1)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_lambda_default_walrus_binds_hint(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    g = lambda x=(thing := leg): x\n"
+            "    thing.update(patch)\n",
+            "g = lambda x=(thing := leg): x\n"
+            "def apply(patch):\n"
+            "    thing.update(patch)\n",
+            "def apply(patch):\n"
+            "    g = lambda *, x=(thing := leg): x\n"
+            "    thing.update(patch)\n",
+            "def apply(key):\n"
+            "    g = lambda x=(thing := leg): x\n"
+            "    thing[key] = False\n",
+            "def apply(key):\n"
+            "    g = lambda x=(thing := leg): x\n"
+            "    thing.setdefault(key, False)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        flagged = ("g = lambda x=(thing := leg): x\n"
+                   "thing.update({'eligible': False})\n")
+        self.assertIn("unmapped_rule", self.codes(flagged),
+                      flagged)
+        lawful = ("def apply(settings, i):\n"
+                  "    g = lambda x=(thing := config): x\n"
+                  "    thing.update(settings)\n"
+                  "    h = lambda x=(n := i + 1): x\n"
+                  "    box[n] = cand\n"
+                  "def later(patch):\n"
+                  "    g = lambda: (thing := leg)\n"
+                  "    thing.update(patch)\n"
+                  "g = lambda x=(thing := leg): x\n"
+                  "thing['seen'] = True\n")
+        self.assertEqual(full_blocks(lawful), [])
+
 
 if __name__ == "__main__":
     unittest.main()
