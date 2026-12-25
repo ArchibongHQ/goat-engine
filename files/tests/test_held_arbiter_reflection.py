@@ -271,5 +271,191 @@ class TestHeldBinding(HeldFixture):
                          self.canonical_before)
 
 
+def lawful_census():
+    return {
+        "universe": ["e1", "e2", "e3", "e4", "e5", "e6"],
+        "considered": ["e1", "e2", "e3", "e4", "e5"],
+        "choices": ["e1", "e2", "e3", "e4"],
+        "applied_verdicts": ["e1", "e2", "e3", "e4"],
+        "signed_coverage": ["e1", "e2", "e3", "e4"],
+        "exact_coverage": ["e1", "e2", "e3"],
+        "category_legs": {
+            "3 odds": ["e1", "e2"],
+            "Lottery": ["e1", "e2", "e3", "e4"],
+        },
+        "category_leg_totals": {"3 odds": 2, "Lottery": 4},
+    }
+
+
+class TestHeldAssertions(HeldFixture):
+    def test_held_canonical_change_after_writes_faults(self):
+        before = held._hash_tree(self.canonical)
+        held._assert_canonical_unchanged(
+            before, held._hash_tree(self.canonical), "after held writes")
+        (self.canonical / "keep.json").write_bytes(b'{"keep": false}\n')
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_canonical_unchanged(
+                before, held._hash_tree(self.canonical), "after held writes")
+        self.assertEqual(caught.exception.code, "canonical_changed")
+        self.assertIn("keep.json", caught.exception.field)
+        binding_path = self.held_output / "binding.json"
+        with self.assertRaises(held.HeldRefusal):
+            held._write_binding_two_stage(
+                binding_path, {"generation": GENERATION},
+                self.canonical, before, self.held_output)
+        self.assertFalse(binding_path.exists())
+
+    def test_held_arithmetic_partition_break_names_event(self):
+        summary = held._assert_arithmetic_partitions(lawful_census())
+        self.assertEqual(summary["fixture_coverage"], "4 of 4")
+        self.assertEqual(summary["exact_coverage"], "3 of 4")
+        self.assertEqual(summary["exact_uncovered"], ["e4"])
+        broken = lawful_census()
+        broken["exact_coverage"] = ["e1", "e2", "e3", "e9"]
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_arithmetic_partitions(broken)
+        self.assertEqual(caught.exception.code,
+                         "arithmetic_partition_break")
+        self.assertIn("e9", caught.exception.field)
+        duplicate = lawful_census()
+        duplicate["choices"] = ["e1", "e1", "e2", "e3", "e4"]
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_arithmetic_partitions(duplicate)
+        self.assertIn("e1", caught.exception.field)
+        totals = lawful_census()
+        totals["category_leg_totals"] = {"3 odds": 2, "Lottery": 3}
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_arithmetic_partitions(totals)
+        self.assertIn("Lottery", caught.exception.field)
+
+    def test_held_named_identity_label_break_faults(self):
+        rows = [
+            {"name": "Manama Club", "event_id": "e1",
+             "role": "signed_final", "labels": ["NOT_SUPPORTED"]},
+            {"name": "USM Blida", "event_id": "e2",
+             "role": "signed_final", "labels": ["NOT_SUPPORTED"]},
+            {"name": "Baish", "event_id": "e3",
+             "role": "signed_final", "labels": ["exact_final"]},
+            {"name": "Buffer Row", "event_id": "e5",
+             "role": "buffer", "labels": ["inside_30_minute_buffer"]},
+            {"name": "Producer Skip", "event_id": "e6",
+             "role": "producer_skip", "labels": ["no_markets"]},
+        ]
+        expected = [dict(row, label=row["labels"][0]) for row in rows]
+        for row in expected:
+            del row["labels"]
+        held._assert_named_identities(rows, expected)
+        broken = [dict(row) for row in rows]
+        broken[2]["labels"] = ["synthetic_only"]
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_named_identities(broken, expected)
+        self.assertEqual(caught.exception.code,
+                         "named_identity_label_break")
+        self.assertIn("Baish", caught.exception.field)
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_named_identities(rows[:-1], expected)
+        self.assertIn("Producer Skip", caught.exception.field)
+        unlabelled = rows + [{"name": "Extra Final", "event_id": "e4",
+                              "role": "signed_final", "labels": []}]
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._assert_named_identities(unlabelled, expected)
+        self.assertIn("Extra Final", caught.exception.field)
+
+    def test_held_slips_document_leg_mismatch_faults(self):
+        document = {"categories": {
+            "3 odds": {
+                "legs": [
+                    {"event_id": "e1", "market": "Over 1.5",
+                     "specifier": "1.5", "outcome": "Over", "odds": 1.5},
+                    {"event_id": "e2", "market": "Over 1.5",
+                     "specifier": "1.5", "outcome": "Over", "odds": 2.0},
+                ],
+                "combined_odds": 3.0,
+            },
+            "Lottery": {"legs": [], "combined_odds": None},
+        }}
+        summary = held._cross_check_slips_document(
+            document, ["3 odds", "Lottery"])
+        self.assertEqual(summary["3 odds"]["legs"], 2)
+        self.assertEqual(summary["3 odds"]["combined_odds"], 3.0)
+        wrong = json.loads(json.dumps(document))
+        wrong["categories"]["3 odds"]["combined_odds"] = 3.5
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._cross_check_slips_document(wrong, ["3 odds", "Lottery"])
+        self.assertEqual(caught.exception.code, "slips_document_mismatch")
+        self.assertIn("3 odds", caught.exception.field)
+        extra = json.loads(json.dumps(document))
+        extra["categories"]["Invented"] = {"legs": [],
+                                           "combined_odds": None}
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._cross_check_slips_document(extra, ["3 odds", "Lottery"])
+        self.assertIn("Invented", caught.exception.field)
+        duplicate = json.loads(json.dumps(document))
+        duplicate["categories"]["3 odds"]["legs"].append(
+            dict(duplicate["categories"]["3 odds"]["legs"][0]))
+        duplicate["categories"]["3 odds"]["combined_odds"] = 4.5
+        with self.assertRaises(held.HeldRefusal) as caught:
+            held._cross_check_slips_document(
+                duplicate, ["3 odds", "Lottery"])
+        self.assertIn("e1", caught.exception.field)
+
+    def test_held_nested_code_value_faults(self):
+        held._scan_nested_codes(
+            {"held": True, "codes": [], "code_count": 0,
+             "booking_allowed": False, "generation": GENERATION})
+        cases = [
+            ({"outer": [{"note": "ABC12345"}]}, "outer[0].note"),
+            ({"codes": ["anything"]}, "codes"),
+            ({"deep": {"share_code": "anything"}}, "deep.share_code"),
+            ({"booking_allowed": True}, "booking_allowed"),
+            ({"link": "https://example.invalid/?code=anything"}, "link"),
+        ]
+        for payload, path in cases:
+            with self.assertRaises(held.HeldRefusal) as caught:
+                held._scan_nested_codes(payload)
+            self.assertEqual(caught.exception.code, "nested_code")
+            self.assertEqual(caught.exception.field, path)
+            self.assertNotIn("ABC12345", caught.exception.field)
+            self.assertNotIn("anything", caught.exception.field)
+
+    def test_held_binding_hash_recomputes_outside_itself(self):
+        before = held._hash_tree(self.canonical)
+        binding = {
+            "generation": {"generation": GENERATION,
+                           "board_time": "13:49:57"},
+            "binding": {"head": "a" * 40, "tree": "b" * 40,
+                        "wrapper_sha256": "c" * 64,
+                        "modules": {"held_arbiter_reflection": "d" * 64}},
+            "inputs": self.expected,
+            "arithmetic": held._assert_arithmetic_partitions(
+                lawful_census()),
+            "exact_uncovered_reasons": {"e4": "no lawful home recorded"},
+            "verifier_failures": [],
+            "verifier_warnings": ["one named warning"],
+            "faults": [],
+            "limits": ["held proof only, Issue 2 open"],
+        }
+        path = self.held_output / "binding.json"
+        written = held._write_binding_two_stage(
+            path, binding, self.canonical, before, self.held_output)
+        self.assertEqual(written["codes"], [])
+        self.assertEqual(written["code_count"], 0)
+        self.assertFalse(written["booking_allowed"])
+        self.assertTrue(written["withheld"])
+        self.assertEqual(written["held_output_inventory"], {})
+        stored = json.loads(path.read_bytes())
+        digest = stored.pop("binding_sha256")
+        recomputed = _sha(json.dumps(
+            stored, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(digest, recomputed)
+        self.assertEqual(held._hash_tree(self.canonical), before)
+        rendered = held._render_binding(written)
+        for line in (GENERATION, "13:49:57", "exact coverage: 3 of 4",
+                     "fixture coverage: 4 of 4", "e4: no lawful home",
+                     "codes: zero", "booking allowed: false",
+                     "withheld: true", "Issue 2 open"):
+            self.assertIn(line, rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
