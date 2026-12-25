@@ -1017,5 +1017,115 @@ class Lane856Tests(unittest.TestCase):
                 refuse(spec), "frozen_status_source_mismatch", path)
 
 
+class Lane873Tests(unittest.TestCase):
+    """Lane 866 residual lows: Cn floor, provenance segments."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = Fixture(self.tmp.name)
+        self.binder, self.raw, self.prov = producer.produce_candidate(
+            self.fx.spec())
+        self.roots = {"run_folder": self.fx.run,
+                      "repository": self.fx.repo}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ruling_binder(self):
+        spec = self.fx.spec()
+        row = spec["rows"][8]
+        ruling = self.fx.ruling(
+            "D09", related_narrowing_sha256=["1" * 64])
+        record = (ruling["exact_text"] + "\n").encode()
+        ruling["record_file_sha256"] = sha(record)
+        row.update(status_after="violated", remainder="Synthetic gap.",
+                   ship_disposition="ruled_for_board", ruling=ruling)
+        binder, raw, _prov = producer.produce_candidate(spec)
+        return binder, raw, record
+
+    def test_unassigned_codepoints_carry_no_visible_content(self):
+        binder, _raw, record = self.ruling_binder()
+        for text in ("\u2065", "\u0378"):
+            bad = copy.deepcopy(binder)
+            ruling = bad["rows"][8]["ruling"]
+            ruling["exact_text"] = text
+            ruling["exact_text_sha256"] = sha(text.encode())
+            inv_record = text.encode()
+            ruling["record_file_sha256"] = sha(inv_record)
+            verdict = producer.evaluate_attestations(
+                json.dumps(bad).encode(),
+                decision_record_bytes=inv_record)
+            self.assertFalse(verdict["attestation_ok"], repr(text))
+            self.assertIn("field_type_invalid",
+                          verdict["failure_codes"], repr(text))
+            verdict = validator.validate_binder(
+                json.dumps(bad).encode(), self.roots,
+                matrix_source_bytes=MATRIX,
+                decision_record_bytes=inv_record)
+            self.assertIn(
+                ("field_type_invalid",
+                 "rows/D09/ruling/exact_text"),
+                [(f["code"], f["field_path"])
+                 for f in verdict["failures"]], repr(text))
+        # Creator role of one unassigned codepoint, both modules.
+        bad = copy.deepcopy(binder)
+        bad["created_by_role"] = "\u2065"
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode(), decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        verdict = validator.validate_binder(
+            json.dumps(bad).encode(), self.roots,
+            matrix_source_bytes=MATRIX,
+            decision_record_bytes=record)
+        self.assertIn(
+            ("field_type_invalid", "created_by_role"),
+            [(f["code"], f["field_path"])
+             for f in verdict["failures"]])
+        # Visible words carrying an unassigned codepoint inside
+        # visible text still pass: the floor needs one visible
+        # character, not a clean string.
+        good = copy.deepcopy(binder)
+        ruling = good["rows"][8]["ruling"]
+        ruling["exact_text"] = ruling["exact_text"].replace(
+            "Synthetic", "Syn\u2065thetic", 1)
+        ruling["exact_text_sha256"] = sha(
+            ruling["exact_text"].encode())
+        good_record = (ruling["exact_text"] + "\n").encode()
+        ruling["record_file_sha256"] = sha(good_record)
+        verdict = producer.evaluate_attestations(
+            json.dumps(good).encode(),
+            decision_record_bytes=good_record)
+        self.assertTrue(verdict["attestation_ok"], verdict)
+        # Private-use stays the named font-dependent limit: it can
+        # carry a real glyph by private agreement, not folded.
+        self.assertTrue(validator._visible_content("\ue000"))
+
+    def test_provenance_every_segment_visible_name(self):
+        def refuse(spec):
+            with self.assertRaises(
+                    producer.ProducerRefusal) as caught:
+                producer.produce_candidate(spec)
+            return caught.exception.code
+
+        for segment in ("\u0301", "\u2800", "\u3164", "\ufe0f",
+                        "\u2065", " ", "\u00a0"):
+            path = "a/%s/frozen-status.json" % segment
+            spec = self.fx.spec()
+            spec["frozen_status_source"]["path"] = path
+            self.assertEqual(
+                refuse(spec), "frozen_status_source_mismatch",
+                repr(path))
+        # Nested canonical control still passes and records the
+        # path verbatim; segment space spelling is a real filename.
+        for path in ("a/b/frozen-status.json",
+                     "a/ b /frozen-status.json"):
+            spec = self.fx.spec()
+            spec["frozen_status_source"]["path"] = path
+            _binder, _raw, prov = producer.produce_candidate(spec)
+            self.assertEqual(
+                prov["frozen_status_source"]["path"], path)
+
+
 if __name__ == "__main__":
     unittest.main()

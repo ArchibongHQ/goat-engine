@@ -168,9 +168,10 @@ def _bytes_or_none(value):
 def _canonical_source_path(path):
     """Canonical relative provenance path, or False.
 
-    Segments are nonempty visible names: no doubled or trailing
-    slash, no dot segment or dotfile segment, no backslash, no
-    surrounding whitespace, no control or format character. The
+    Segments are nonempty visible names, each judged through the
+    visible-content helper: no doubled or trailing slash, no dot
+    segment or dotfile segment, no backslash, no surrounding
+    whitespace, no control or format character. The
     recorded path is then the canonical relative path itself,
     not a wider spelling the S3 freeze check must reinterpret.
     """
@@ -180,7 +181,8 @@ def _canonical_source_path(path):
     if any(unicodedata.category(char) in ("Cc", "Cf")
            for char in path):
         return False
-    return all(segment and not segment.startswith(".")
+    return all(_nonempty(segment)
+               and not segment.startswith(".")
                for segment in path.split("/"))
 
 

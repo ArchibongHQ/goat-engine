@@ -793,9 +793,12 @@ def _timestamp(value):
 
 
 # Invisible-only text proves no words: whitespace, format and
-# combining characters, control characters, and named blank
-# glyphs carry no visible content. Real wording carrying such
-# characters inside visible text still passes byte exact.
+# combining characters, control characters, unassigned
+# codepoints (category Cn, not characters at all), and named
+# blank glyphs carry no visible content. Real wording carrying
+# such characters inside visible text still passes byte exact.
+# Private-use codepoints stay visible here: font-dependent, they
+# can carry a real glyph by private agreement, a named limit.
 _INVISIBLE_GLYPHS = {"\u115f", "\u1160", "\u2800", "\u3164",
                      "\uffa0", "\ufffc"}
 
@@ -807,7 +810,7 @@ def _visible_content(value):
         if char.isspace() or char in _INVISIBLE_GLYPHS:
             continue
         if unicodedata.category(char) in (
-                "Cf", "Cc", "Mn", "Mc", "Me"):
+                "Cf", "Cc", "Cn", "Mn", "Mc", "Me"):
             continue
         return True
     return False
