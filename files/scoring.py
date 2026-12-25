@@ -58,6 +58,9 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safety_gates  # noqa: E402 delivered board proof guard
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import closing_odds as co_mod
 import clv as clv_mod
 import grading
@@ -1086,6 +1089,19 @@ def main(argv=None):
     out_path = args.out or os.path.join(args.run_dir, "scores.json")
     out_dir = os.path.dirname(os.path.abspath(out_path))
     date_iso = os.path.basename(os.path.normpath(args.run_dir))
+    # Delivered board stop on the writing path: running this
+    # program directly with the write flag must not score a
+    # withheld, superseded or codeless board. The dry run print
+    # path writes nothing and stays ungated. The board date is
+    # the calendar date prefix of the run folder name, so a
+    # suffixed correction folder reads the right withheld event.
+    if args.write:
+        block = safety_gates.delivered_board_block(
+            args.run_dir, date_iso[:10], require_reports=False)
+        if block:
+            print("Refusing to score %s: %s" % (date_iso[:10], block),
+                  file=sys.stderr)
+            return 2
 
     verdicts = load_verdicts(verdicts_path)
     _, results_by_id = load_results(results_path)

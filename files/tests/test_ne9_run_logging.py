@@ -347,6 +347,10 @@ class TestReviewWiring(unittest.TestCase):
             json.dump(verdicts, f)
         with open(os.path.join(run_dir, "results.json"), "w") as f:
             json.dump(results, f)
+        # Delivered board proof: the writing scoring path refuses
+        # a codeless board since 25 Dec 2026.
+        with open(os.path.join(run_dir, "codes.json"), "w") as f:
+            json.dump({"codes": {"3 odds": "ABC123"}}, f)
         if with_run_log:
             legs = [
                 nrl.build_leg_record(

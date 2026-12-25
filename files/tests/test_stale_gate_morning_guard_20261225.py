@@ -215,3 +215,77 @@ class ScoringRefusalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewBlockerTest(unittest.TestCase):
+    """Second review blockers, 25 December 2026."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = os.path.join(self.tmp.name, DATE)
+        os.makedirs(self.dir)
+        write(self.dir, "report.html", "<html>board</html>")
+        write(self.dir, "all_fixtures_%s.html" % DATE, "<html>x</html>")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cancelled_and_unbooked_codes_do_not_prove_delivery(self):
+        write(self.dir, "codes.json", {"date": DATE, "codes": {
+            "3 odds": {"code": "ABC123", "status": "cancelled"},
+            "Steady 5": {"status": "unbooked"}},
+            "slips": [{"category": "Bold 10", "code": "XYZ789",
+                       "status": "superseded"}]})
+        self.assertIsNotNone(gates.delivered_board_block(self.dir, DATE))
+
+    def test_stale_dated_codes_do_not_prove_delivery(self):
+        write(self.dir, "codes.json",
+              {"date": "2026-12-24", "codes": {"3 odds": "ABC123"}})
+        self.assertIsNotNone(gates.delivered_board_block(self.dir, DATE))
+
+    def test_bare_list_codes_prove_delivery(self):
+        write(self.dir, "codes.json",
+              [{"category": "3 odds", "code": "ABC123",
+                "status": "booked"}])
+        self.assertIsNone(gates.delivered_board_block(self.dir, DATE))
+
+    def test_corrupt_main_codes_fall_through_to_early(self):
+        write(self.dir, "codes.json", "{not json")
+        write(self.dir, "early_codes.json",
+              {"date": DATE, "slips": [
+                  {"category": "Overnight", "code": "EARLY1",
+                   "status": "booked"}]})
+        self.assertIsNone(gates.delivered_board_block(self.dir, DATE))
+
+    def test_morning_scoring_direct_refuses_withheld_board(self):
+        import morning_scoring
+        write(self.dir, "verdicts.json", {"verdicts": []})
+        write(self.dir, "codes.json",
+              {"date": DATE, "codes": {"3 odds": "ABC123"}})
+        write(self.dir, "withheld_%s.json" % DATE,
+              {"run_date": DATE, "status": "withheld", "fixed": False})
+        code = morning_scoring.main(
+            ["--date", DATE, "--run-dir", self.dir, "--no-fetch"])
+        self.assertEqual(code, 2)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.dir, "scores.json")))
+
+    def test_emit_explicit_blockers_on_corrupt_checklist(self):
+        import emit_withheld
+        write(self.dir, "checklist.json", "{not json")
+        write(self.dir, "hard_blockers.json", {"blockers": [
+            {"id": "peter-gate-rulings-pending",
+             "title": "Peter gate rulings pending",
+             "evidence": "stale release gate superseded"}]})
+        ledger = os.path.join(self.tmp.name, "ledger.json")
+        code = emit_withheld.cmd_emit(
+            self.dir, DATE, "report.html", "fix underway",
+            ledger_path=ledger)
+        self.assertEqual(code, 0)
+        with open(os.path.join(
+                self.dir, "withheld_%s.json" % DATE)) as fh:
+            event = json.load(fh)
+        ids = [c["id"] for c in event["failing_checks"]]
+        self.assertEqual(ids, ["peter-gate-rulings-pending"])
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.dir, "withheld.html")))

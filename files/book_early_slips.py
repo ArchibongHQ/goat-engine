@@ -354,6 +354,7 @@ def bind_live(leg, event_cache):
 import booking_journal  # noqa: E402 journal schema, hashes, atomic writes
 import booking_links  # noqa: E402 validated share code and load URL
 import safety_gates  # noqa: E402 authoritative withheld and hard blockers
+import run_date as _run_date  # noqa: E402 one calendar date from any run label
 from suite_gate import (  # noqa: E402,F401
     SUITE_LOG_NAMES,
     SUITE_MAX_AGE,
@@ -421,7 +422,8 @@ def main():
     # Authoritative withheld stop, same rule as the main bookers:
     # an open withheld event or explicit hard blockers record
     # refuses minting beside any stale gate pass.
-    block = safety_gates.authoritative_withheld_block(RUN, DATE)
+    block = safety_gates.authoritative_withheld_block(
+        RUN, _run_date.run_date(RUN))
     if block:
         print("REFUSED: %s; refusing to book" % block)
         return 2

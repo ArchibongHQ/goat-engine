@@ -440,8 +440,39 @@ def authoritative_withheld_block(run_dir, date):
     return None
 
 
-def _codes_present(run_dir):
-    """True when codes.json or early_codes.json carries a code."""
+_DEAD_CODE_STATUSES = {"cancelled", "canceled", "superseded",
+                       "unbooked", "failed", "error", "void"}
+
+
+def _live_code(value):
+    """True when one codes entry proves a live booked code.
+
+    A plain string code counts. A record counts only when it
+    carries a code and its status is not a dead status, so a
+    cancelled, superseded or unbooked entry never proves a
+    delivered board.
+    """
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        if value.get("cancelled"):
+            return False
+        status = str(value.get("status") or "").strip().lower()
+        if status in _DEAD_CODE_STATUSES:
+            return False
+        return bool(str(value.get("code") or "").strip())
+    return False
+
+
+def _codes_present(run_dir, date):
+    """True when a codes file for this board date carries a live code.
+
+    The codes map, the slips list and the bare list shape all
+    count, dead statuses never count, a codes file dated for
+    another day never counts, and a corrupt main codes file
+    falls through to a valid early codes file instead of
+    refusing a lawful early only board.
+    """
     for name in ("codes.json", "early_codes.json"):
         path = os.path.join(run_dir, name)
         if not os.path.isfile(path):
@@ -450,16 +481,23 @@ def _codes_present(run_dir):
             with open(path, "r", encoding="utf-8") as fh:
                 doc = json.load(fh)
         except (OSError, ValueError):
-            return False
-        codes = doc.get("codes") if isinstance(doc, dict) else None
+            continue
+        if isinstance(doc, list):
+            if any(_live_code(entry) for entry in doc):
+                return True
+            continue
+        if not isinstance(doc, dict):
+            continue
+        doc_date = str(doc.get("date") or "")[:10]
+        if doc_date and doc_date != date:
+            continue
+        codes = doc.get("codes")
         if isinstance(codes, dict) and any(
-                str(value or "").strip() for value in codes.values()):
+                _live_code(value) for value in codes.values()):
             return True
-        slips = doc.get("slips") if isinstance(doc, dict) else None
+        slips = doc.get("slips")
         if isinstance(slips, list) and any(
-                isinstance(entry, dict)
-                and str(entry.get("code") or "").strip()
-                for entry in slips):
+                _live_code(entry) for entry in slips):
             return True
     return False
 
@@ -478,7 +516,7 @@ def delivered_board_block(run_dir, date, require_reports=True):
     detail = authoritative_withheld_block(run_dir, date)
     if detail:
         return detail
-    if not _codes_present(run_dir):
+    if not _codes_present(run_dir, date):
         return ("codes.json carries no booked code in %s, so no "
                 "delivered board is proven; refusing" % run_dir)
     if require_reports:
