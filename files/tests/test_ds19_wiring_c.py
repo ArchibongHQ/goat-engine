@@ -20,6 +20,9 @@ sys.path.insert(0, HERE)
 from manifest_fixture import write_fresh_manifest  # noqa: E402
 
 BOOKING = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+# Lane702 c4 fixture head: a named constant passed by keyword,
+# never read back from the suite record it is compared with.
+EXPECTED_HEAD = "d" * 40
 
 
 def leg(i, conf=80.0, odds=1.50, **kw):
@@ -83,24 +86,28 @@ class BookerRefuseIfWithheld(unittest.TestCase):
                   encoding="utf-8") as fh:
             fh.write("WITHHELD")
         with self.assertRaises(SystemExit) as ctx:
-            self.bsa.refuse_if_withheld(self.tmp.name)
+            self.bsa.refuse_if_withheld(
+                self.tmp.name, expected_head=EXPECTED_HEAD)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_refuses_failed_gate_record(self):
         self._gate('{"passed": false}')
         with self.assertRaises(SystemExit) as ctx:
-            self.bsa.refuse_if_withheld(self.tmp.name)
+            self.bsa.refuse_if_withheld(
+                self.tmp.name, expected_head=EXPECTED_HEAD)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_refuses_missing_gate_record(self):
         with self.assertRaises(SystemExit) as ctx:
-            self.bsa.refuse_if_withheld(self.tmp.name)
+            self.bsa.refuse_if_withheld(
+                self.tmp.name, expected_head=EXPECTED_HEAD)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_refuses_corrupt_gate_record(self):
         self._gate("{broken")
         with self.assertRaises(SystemExit) as ctx:
-            self.bsa.refuse_if_withheld(self.tmp.name)
+            self.bsa.refuse_if_withheld(
+                self.tmp.name, expected_head=EXPECTED_HEAD)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_passed_board_allowed(self):
@@ -192,7 +199,7 @@ class BookerRefuseIfWithheld(unittest.TestCase):
         write("suite_result.json", {
             "generation_id": gen, "status": "PASS",
             "board_content_fingerprint": fingerprint,
-            "exit_code": 0, "repo_head": "d" * 40,
+            "exit_code": 0, "repo_head": EXPECTED_HEAD,
             "run_date": os.path.basename(run),
             "result_line": "OK (skipped=33)",
             "log_completed_at_utc":
@@ -202,14 +209,16 @@ class BookerRefuseIfWithheld(unittest.TestCase):
         # Lane 269: manifest.json is a governing record, fresh
         # beside the slips it describes.
         write_fresh_manifest(run)
-        self.assertIsNone(self.bsa.refuse_if_withheld(run))
+        self.assertIsNone(self.bsa.refuse_if_withheld(
+            run, expected_head=EXPECTED_HEAD))
 
     def test_release_pass_alone_refused(self):
         # The 25 Dec 2026 incident shape in miniature: release
         # passed, every governing record beside it absent.
         self._gate('{"passed": true, "withheld": false}')
         with self.assertRaises(SystemExit) as ctx:
-            self.bsa.refuse_if_withheld(self.tmp.name)
+            self.bsa.refuse_if_withheld(
+                self.tmp.name, expected_head=EXPECTED_HEAD)
         self.assertEqual(ctx.exception.code, 2)
 
 
