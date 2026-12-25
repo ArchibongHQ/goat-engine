@@ -1041,6 +1041,20 @@ class DepthGuardTests(unittest.TestCase):
         with self.assertRaises(reliance.NestingTooDeep):
             evaluator.canonical_json_bytes(root)
 
+    def test_control_finding_length_class_not_exact(self):
+        bundle = build_bundle()
+        control_id = "C-XYZ-1234567"
+        self.assertEqual(len(control_id), 13)
+        bundle["evidence"]["control_results"][control_id] = {
+            "register": "banned", "native": "banned"}
+        result = judged(bundle)
+        finding = [item for item in result["findings"]
+                   if item["code"] == "control_id_unclassified"]
+        self.assertEqual(len(finding), 1)
+        self.assertIn("length class 9 to 16", finding[0]["detail"])
+        self.assertNotIn("length 13", finding[0]["detail"])
+        self.assertNotIn(control_id, json.dumps(result))
+
 
 if __name__ == "__main__":
     unittest.main()

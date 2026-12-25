@@ -1829,16 +1829,19 @@ def _check_controls_actual(add, evidence, executed):
     for control_id, result in sorted(results.items()):
         kind = reliance.classify_control_id(control_id)
         if kind is None:
-            # Lane729: the raw identifier is withheld, placeholder
-            # and bounded length only, so a secret used as a
-            # control identifier never echoes in the finding.
+            # Lane729 and lane741: the raw identifier is withheld
+            # and only a coarse length class prints, never the
+            # exact length, so a secret used as a control
+            # identifier never echoes and no length oracle remains
+            # beyond the class.
             add("control_id_unclassified", "SS11", "controls",
                 "control_results",
                 "control identifier <unclassified-control-id> of "
-                "length %d matches neither exact C-LAW-<digits> "
-                "nor C-BAN-<digits>; it is named unclassified and "
-                "never guessed lawful or banned from a loose prefix"
-                % len(control_id),
+                "length class %s matches neither exact "
+                "C-LAW-<digits> nor C-BAN-<digits>; it is named "
+                "unclassified and never guessed lawful or banned "
+                "from a loose prefix"
+                % reliance.control_id_length_bucket(control_id),
                 "void" if executed else "stopped")
             continue
         if kind == "lawful":

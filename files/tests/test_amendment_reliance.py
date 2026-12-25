@@ -187,5 +187,28 @@ class DepthGuardTests(unittest.TestCase):
             reliance.duplicate_key_paths(text)
 
 
+class ControlLengthBucketTests(unittest.TestCase):
+    # Lane741: the unclassified finding carries a coarse length
+    # class, never the exact length, so no length oracle remains
+    # beyond the class.
+    def test_bucket_boundaries(self):
+        cases = [
+            (0, "empty"), (1, "1 to 8"), (8, "1 to 8"),
+            (9, "9 to 16"), (16, "9 to 16"),
+            (17, "17 to 32"), (32, "17 to 32"),
+            (33, "33 to 64"), (64, "33 to 64"),
+            (65, "65 to 128"), (128, "65 to 128"),
+            (129, "over 128"), (5000, "over 128"),
+        ]
+        for length, label in cases:
+            self.assertEqual(
+                reliance.control_id_length_bucket("x" * length),
+                label, length)
+        self.assertEqual(
+            reliance.control_id_length_bucket(None), "non-string")
+        self.assertEqual(
+            reliance.control_id_length_bucket(7), "non-string")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,25 @@ def classify_control_id(control_id):
     return "lawful" if match.group(1) == "LAW" else "banned"
 
 
+def control_id_length_bucket(control_id):
+    """Coarse length class for an unclassified control identifier.
+
+    Lane741: the finding withholds the raw identifier and must not
+    print its exact length either, or a length oracle remains.
+    Only the class below is ever printed.
+    """
+    if not isinstance(control_id, str):
+        return "non-string"
+    length = len(control_id)
+    if length == 0:
+        return "empty"
+    for low, high in ((1, 8), (9, 16), (17, 32), (33, 64),
+                      (65, 128)):
+        if low <= length <= high:
+            return "%d to %d" % (low, high)
+    return "over 128"
+
+
 class ProbeOutputNotUtf8(ValueError):
     """Probe output bytes are not valid UTF-8, lane729.
 
