@@ -31,7 +31,7 @@ def verdict(**kw):
     v = {"eventId": "sr:match:100", "home": "Home FC", "away": "Away FC",
          "league": "Premier League", "level": "Senior",
          "verdict": "SELECTION", "market": "Over/Under",
-         "market_family": "totals", "market_id": "5", "specifier": "",
+         "market_family": "totals", "market_id": "18", "specifier": "total=1.5",
          "outcome": "Over 1.5", "odds": 1.30, "raw_prob": 80,
          "raw_edge": 5.0, "confidence": 85, "implied_prob": 0.77,
          # Slice A proof fields, derived from confidence/odds.
