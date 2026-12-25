@@ -78,6 +78,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -135,6 +136,29 @@ HELPER_CAP = re.compile(
     r"|first_n|take_first|trim|truncate|limit_to|cap_at|keep|take"
     r"|first|limit|cap)\w*\s*\(.*\,\s*\d+\s*\)",
     re.IGNORECASE)
+# Camel case count helpers judge like the snake forms:
+# trimEleven and grabLegs2 block, while trimElevenReports and
+# grabLegs2Report, where the count names a report, do not. The
+# count word or digit must end the name or carry a selection
+# noun before the call, exactly as in the snake pattern.
+_COUNT_WORD_CAP = (
+    r"(?:One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten"
+    r"|Eleven|Twelve|Thirteen|Fourteen|Fifteen|Sixteen"
+    r"|Seventeen|Eighteen|Nineteen"
+    r"|(?:Twenty|Thirty|Forty|Fifty|Sixty|Seventy|Eighty"
+    r"|Ninety)(?:One|Two|Three|Four|Five|Six|Seven|Eight"
+    r"|Nine)?|Hundred|Dozen)")
+_COUNT_NOUN_CAP = (
+    r"(?:Legs|Leg|Picks|Pick|Bets|Bet|Selections|Selection"
+    r"|Fixtures|Fixture|Matches|Match|Teams|Team|Entries"
+    r"|Entry|Rows|Row|Items|Item|Candidates|Candidate)")
+CAMEL_HELPER_CAP = re.compile(
+    r"\b(?:trim|truncate|cap|limit|keep|first|take|choose|best"
+    r"|pick|select|top|head|grab|shortlist)"
+    r"(?:Top|Best)?"
+    r"(?:" + _COUNT_WORD_CAP + r"(?:" + _COUNT_NOUN_CAP + r")?"
+    r"|" + _COUNT_NOUN_CAP + r"\d+"
+    r"|\d+(?:" + _COUNT_NOUN_CAP + r")?)\s*\(")
 REMOVAL_ASSIGN = re.compile(
     r"^\s*\w+\s*=\s*(?:without|exclude|drop|remove|reject"
     r"|filter_out|prune|strip_out)\w*\s*\(", re.IGNORECASE)
@@ -263,6 +287,204 @@ _CONFIG_UNITS = {
 }
 
 
+_FLAG_NAME_SET = {
+    "bookable", "eligible", "allowed", "admitted", "qualified",
+    "excluded", "dropped", "watchlist", "demoted", "banned",
+    "blocked", "ineligible",
+}
+
+
+def _flag_literal(node):
+    """Boolean or falsy literal value in a flag write.
+
+    True judges beside False: writing the eligibility flag at
+    all inside a rule condition is the fence shape, and the
+    earlier line patterns judged both. A computed or variable
+    value does not judge here; that is a named detector limit.
+    """
+    if isinstance(node, ast.Constant):
+        value = node.value
+        return (isinstance(value, bool) or value is None
+                or value == 0 or value == "" or value == b"")
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return not node.elts
+    if isinstance(node, ast.Dict):
+        return not node.keys
+    if isinstance(node, ast.UnaryOp) and isinstance(
+            node.op, (ast.USub, ast.UAdd, ast.Not)):
+        return _flag_literal(node.operand)
+    if isinstance(node, ast.Call) and isinstance(
+            node.func, ast.Name) and node.func.id in (
+            "set", "list", "dict", "tuple"):
+        return not node.args and not node.keywords
+    return False
+
+
+def _mapping_flag(node):
+    """Literal flag entry in a mapping or pair sequence node."""
+    if isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                if _mapping_flag(value):
+                    return True
+            elif (isinstance(key, ast.Constant)
+                    and key.value in _FLAG_NAME_SET
+                    and _flag_literal(value)):
+                return True
+        return False
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for elt in node.elts:
+            if (isinstance(elt, (ast.List, ast.Tuple))
+                    and len(elt.elts) == 2
+                    and isinstance(elt.elts[0], ast.Constant)
+                    and elt.elts[0].value in _FLAG_NAME_SET
+                    and _flag_literal(elt.elts[1])):
+                return True
+        return False
+    if isinstance(node, ast.Call) and isinstance(
+            node.func, ast.Name) and node.func.id == "dict":
+        for keyword in node.keywords:
+            if keyword.arg is None:
+                if _mapping_flag(keyword.value):
+                    return True
+            elif (keyword.arg in _FLAG_NAME_SET
+                    and _flag_literal(keyword.value)):
+                return True
+        return any(_mapping_flag(arg) for arg in node.args)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _mapping_flag(node.left) or _mapping_flag(node.right)
+    return False
+
+
+def _call_flag(node):
+    """Flag write by update, setdefault or setattr call."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Name) and func.id == "setattr":
+        return (len(node.args) >= 3
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _FLAG_NAME_SET
+                and _flag_literal(node.args[2]))
+    if not isinstance(func, ast.Attribute):
+        return False
+    if func.attr == "update":
+        for keyword in node.keywords:
+            if keyword.arg is None:
+                if _mapping_flag(keyword.value):
+                    return True
+            elif (keyword.arg in _FLAG_NAME_SET
+                    and _flag_literal(keyword.value)):
+                return True
+        return any(_mapping_flag(arg) for arg in node.args)
+    if func.attr == "setdefault":
+        return (bool(node.args)
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value in _FLAG_NAME_SET
+                and (len(node.args) == 1
+                     or _flag_literal(node.args[1])))
+    return False
+
+
+def _assign_flag(node):
+    """Flag write by assignment, merge assignment or union."""
+    if isinstance(node, ast.AugAssign):
+        return (isinstance(node.op, ast.BitOr)
+                and _mapping_flag(node.value))
+    if isinstance(node, ast.AnnAssign):
+        targets, value = [node.target], node.value
+    elif isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    else:
+        return False
+    if value is None:
+        return False
+    for target in targets:
+        if (isinstance(target, ast.Attribute)
+                and target.attr in _FLAG_NAME_SET
+                and _flag_literal(value)):
+            return True
+        if (isinstance(target, ast.Subscript)
+                and isinstance(target.slice, ast.Constant)
+                and target.slice.value in _FLAG_NAME_SET
+                and _flag_literal(value)):
+            return True
+    if isinstance(value, ast.BinOp) and isinstance(
+            value.op, ast.BitOr):
+        return _mapping_flag(value)
+    if isinstance(value, ast.Dict) and any(
+            key is None for key in value.keys):
+        return _mapping_flag(value)
+    if (isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "dict" and value.args):
+        # dict(leg, eligible=False) builds the merged dict.
+        return any(keyword.arg in _FLAG_NAME_SET
+                   and _flag_literal(keyword.value)
+                   for keyword in value.keywords)
+    return False
+
+
+def _structural_flag_write(text):
+    """Flag write judged on the logical statement, by syntax tree.
+
+    The line patterns judge one physical line and one simple
+    argument shape, so a multiline body, a comma inside an
+    earlier label value, a label built by a call, a dict or
+    pair sequence beside an eligible keyword, an unpacked dict
+    beside the flag key, list pairs and empty falsy values all
+    passed. Parsing the statement judges the arguments as
+    written, in every ordinary spelling, while a label or seen
+    write stays lawful. A fragment that does not parse falls
+    back to the line patterns in the caller.
+    """
+    if not any(name in text for name in _FLAG_NAME_SET):
+        return False
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except (SyntaxError, ValueError):
+        return False
+    for node in ast.walk(tree):
+        if _call_flag(node) or _assign_flag(node):
+            return True
+    return False
+
+
+def _statement_spans(lines, skip=()):
+    """Logical statement spans by bracket balance.
+
+    Returns a map from each line index to its statement start
+    and end indexes. A statement split across lines inside
+    brackets, or with a trailing backslash, is one span, so the
+    scanner judges it once as written instead of line by line.
+    Prose lines in skip never open or close a span.
+    """
+    spans = {}
+    start = None
+    depth = 0
+    for index, line in enumerate(lines):
+        if index in skip:
+            spans[index] = (index, index)
+            continue
+        if start is None:
+            start = index
+            depth = 0
+        text = re.sub(r"""(['"])(?:(?!\1).)*\1""", "", line)
+        text = text.split("#", 1)[0]
+        depth += (text.count("(") + text.count("[")
+                  + text.count("{") - text.count(")")
+                  - text.count("]") - text.count("}"))
+        if depth <= 0 and not line.rstrip().endswith("\\"):
+            for pos in range(start, index + 1):
+                spans[pos] = (start, index)
+            start = None
+            depth = 0
+    if start is not None:
+        for pos in range(start, len(lines)):
+            spans[pos] = (start, len(lines) - 1)
+    return spans
+
+
 def _config_limit(line):
     """Numeric config limit, key segments found anywhere in the key.
 
@@ -320,6 +542,7 @@ def _body_shape(line):
                 or REMOVAL_ASSIGN.search(line)
                 or DELETE_STMT.search(line)
                 or FLAG_ASSIGN.search(line)
+                or _structural_flag_write(line)
                 or SET_DIFF_ASSIGN.search(line))
 
 
@@ -622,9 +845,10 @@ def _is_rule_line(line):
         return False
     if SLICE_CAP.search(line) or _config_limit(line):
         return True
-    if HELPER_CAP.search(line):
+    if HELPER_CAP.search(line) or CAMEL_HELPER_CAP.search(line):
         return True
-    if FLAG_ASSIGN.search(line) or REMOVAL_ASSIGN.search(line):
+    if (FLAG_ASSIGN.search(line) or REMOVAL_ASSIGN.search(line)
+            or _structural_flag_write(line)):
         return True
     if EXCLUSION_CALL.search(line):
         return True
@@ -707,6 +931,8 @@ def _condition_is_rule(condition):
 
 def _body_enforces(text):
     if BLOCK_ACTION.search(text):
+        return True
+    if _structural_flag_write(text):
         return True
     return any(EMPTYING_ASSIGN.match(line) or _body_shape(line)
                for line in text.splitlines())
@@ -934,6 +1160,7 @@ def _prose_indexes(path, lines):
 def scan_lines(path, lines, registry, numbers=None, judge_indexes=None):
     findings = []
     skip = _prose_indexes(path, lines)
+    spans = _statement_spans(lines, skip)
     covered = set()
     for index, line in enumerate(lines):
         if index in skip or index in covered:
@@ -946,6 +1173,22 @@ def scan_lines(path, lines, registry, numbers=None, judge_indexes=None):
                                    registry))
             covered.update(pos for pos in block if pos != index)
             continue
+        start, end = spans.get(index, (index, index))
+        if start == index and end > index:
+            # A logical statement split across lines judges once,
+            # as written. In a diff, an added continuation line
+            # makes the whole statement eligible, because the
+            # added lines introduce the fence.
+            joined = "\n".join(lines[start:end + 1])
+            span_eligible = judge_indexes is None or any(
+                pos in judge_indexes
+                for pos in range(start, end + 1))
+            if span_eligible and _structural_flag_write(joined):
+                number = numbers[index] if numbers else index + 1
+                findings.append(_judge(path, number, line, lines,
+                                       index, registry))
+                covered.update(range(start + 1, end + 1))
+                continue
         if eligible and _is_rule_line(line):
             number = numbers[index] if numbers else index + 1
             findings.append(_judge(path, number, line, lines, index,
@@ -1059,10 +1302,16 @@ def scan_diff(diff_text, registry, include_tests=False):
                 # through enclosing blocks, past a nested non-rule
                 # condition, and judge the rule condition found.
                 line = item["lines"][pos]
-                if not (_body_enforces(line) or _is_rule_line(line)):
+                stmt_start, stmt_end = _statement_spans(
+                    item["lines"]).get(pos, (pos, pos))
+                joined = "\n".join(
+                    item["lines"][stmt_start:stmt_end + 1])
+                if not (_body_enforces(joined)
+                        or _is_rule_line(line)):
                     continue
-                indent = len(line) - len(line.lstrip())
-                for back in range(pos - 1, -1, -1):
+                first = item["lines"][stmt_start]
+                indent = len(first) - len(first.lstrip())
+                for back in range(stmt_start - 1, -1, -1):
                     text = item["lines"][back]
                     if not text.strip() or text.strip().startswith("#"):
                         continue
