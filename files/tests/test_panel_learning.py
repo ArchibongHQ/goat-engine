@@ -352,6 +352,29 @@ class TestPanelMarketDenominatorLane816(unittest.TestCase):
         self.assertEqual(block["market_reason"],
                          "market_odds_invalid")
 
+    def test_huge_integer_odds_invalid_never_raised(self):
+        # Lane845: a corrupt huge integer price must read invalid
+        # by name through the ledger row and the block, never
+        # raise OverflowError out of the finite check.
+        for odds in (10 ** 309, 10 ** 400, -(10 ** 400)):
+            with self.subTest(sign=odds > 0, digits=len(str(abs(odds)))):
+                pick = _picks()[0]
+                pick["odds"] = odds
+                row = panel.ledger_row_for_pick(pick)
+                self.assertIsNone(row["fair"])
+                self.assertEqual(row["market_odds_state"], "invalid")
+                picks = _picks()
+                picks[3]["odds"] = odds
+                block = panel.headline_metrics(picks)
+                self._assert_headline_null(block)
+                self.assertEqual(block["market_status"], "partial")
+                self.assertEqual(block["market_valid"], 3)
+                self.assertEqual(block["market_missing"], 0)
+                self.assertEqual(block["market_invalid"], 1)
+                self.assertEqual(block["market_reason"],
+                                 "market_odds_invalid")
+                self.assertEqual(block["present_subset_n"], 3)
+
     def test_complete_block_names_complete_denominator(self):
         block = panel.headline_metrics(_picks())
         self.assertEqual(block["headline"]["logloss_ours"], 0.573654)
