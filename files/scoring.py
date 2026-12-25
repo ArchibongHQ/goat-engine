@@ -66,6 +66,8 @@ import clv as clv_mod
 import grading
 import oracle_clv as oclv_mod
 import panel as panel_mod
+import claimed_probability as _claimed_probability
+import copy as _copy
 import sharp_closing as sharp_mod
 from call_counter import CallCounter
 
@@ -575,6 +577,7 @@ def score_board(verdicts, results_by_id, closing_prices, closing_rows=None, fd=N
             "clv": clv_row,
             "consensus_clv": consensus_row,
             "sharp_clv": sharp_row,
+            **_claimed_fields_for_pick(v),
         }
         rows.append(row)
     # F-349: headline = clean (slip-eligible / unlabelled) selections
@@ -876,14 +879,88 @@ def build_outcome_rows(verdicts, results_by_id, shipped_ids=None):
     return rows
 
 
+def _pick_claimed_state(pick):
+    obj = pick.get("claimed_probability")
+    if not isinstance(obj, dict):
+        stamp = pick.get("arbiter")
+        if isinstance(stamp, dict):
+            obj = stamp.get("claimed_probability")
+    identity = {
+        "event_id": pick.get("eventId") or pick.get("event_id"),
+        "market": pick.get("market"),
+        "specifier": pick.get("specifier")
+        if pick.get("specifier") is not None else "",
+        "outcome": pick.get("outcome"),
+    }
+    engine = pick.get("chosen_engine")
+    if engine is None and isinstance(pick.get("arbiter"), dict):
+        engine = pick["arbiter"].get("chosen_engine")
+    if engine is None and isinstance(obj, dict):
+        engine = obj.get("chosen_engine")
+    status, reason = _claimed_probability.validate_claimed_probability(
+        obj if isinstance(obj, dict) else None, identity, engine)
+    return obj, identity, engine, status, reason
+
+
+def _claimed_fields_for_pick(pick):
+    """Scored-row claimed provenance, exact identity copy only."""
+    obj, identity, engine, status, reason = _pick_claimed_state(pick)
+    copied = None
+    if isinstance(obj, dict):
+        copied, copy_reason = (
+            _claimed_probability.copy_claimed_for_identity(
+                obj, identity, engine))
+        if copied is None:
+            status, reason = "missing", copy_reason
+    return {
+        "claimed_probability": copied,
+        "claimed_probability_status": status,
+        "claimed_probability_reason": reason,
+        "claimed_probability_scale": obj.get("scale")
+        if isinstance(obj, dict) else None,
+        "claimed_probability_basis": obj.get("basis")
+        if isinstance(obj, dict) else None,
+        "claimed_probability_source": obj.get("probability_source")
+        if isinstance(obj, dict) else None,
+        "chosen_engine": engine,
+        "verdict_confidence_pct": pick.get(
+            "goat_coherence_confidence_pct",
+            pick.get("verdict_confidence_pct")),
+    }
+
+
 def to_ledger_rows(date, picks, slips_out):
     """Ledger rows (ORACLE C1 contract, adapted to GOAT AI fields).
 
     Upsert key: (date, eventId, marketType). marketType is the canonical
     family + outcome (e.g. totals_over25, dc_1x).
+
+    p_ship is the signed claimed fraction where present and valid
+    on exact identity, otherwise null with status and reason.
+    Raw probability never fills it. q is raw implied probability
+    of the price taken, labelled not de-vigged. Denominator
+    counts are pre-counted over won and lost picks and stamped
+    on every row, so a partial set cannot read as complete.
     """
+    picks = list(picks or [])
+    states = [_pick_claimed_state(p) for p in picks]
+    denominator = present = missing = invalid = excluded = 0
+    for pick, (_obj, _id, _engine, status, _reason) in zip(
+            picks, states):
+        letter = (pick.get("grade") or {}).get("outcome")
+        if letter not in ("W", "L"):
+            excluded += 1
+            continue
+        denominator += 1
+        if status == "present":
+            present += 1
+        elif status == "missing":
+            missing += 1
+        else:
+            invalid += 1
     rows = []
-    for p in picks:
+    for p, (obj, identity, engine, status, reason) in zip(
+            picks, states):
         g = p["grade"]
         rows.append({
             "date": date,
@@ -892,6 +969,8 @@ def to_ledger_rows(date, picks, slips_out):
             "league": p.get("league"),
             "kickoffUtc": p.get("kickoff_wat"),
             "market": p.get("market"),
+            "specifier": p.get("specifier"),
+            "outcome": p.get("outcome"),
             "marketType": f"{p.get('market_family')}_{str(p.get('outcome') or '').lower().replace(' ', '_')}",
             "family": p.get("market_family"),
             "odds": p.get("odds"),
@@ -901,8 +980,33 @@ def to_ledger_rows(date, picks, slips_out):
             "clv_reference": p["clv"].get("reference"),
             "result": g["outcome"],
             "pnl": g["profit_units"],
-            "p_ship": p.get("raw_prob") / 100.0 if p.get("raw_prob") is not None else None,
+            "p_ship": float(obj["probability_fraction"])
+            if status == "present" else None,
+            "claimed_probability_fraction": float(
+                obj["probability_fraction"])
+            if status == "present" else None,
+            "claimed_probability_status": status,
+            "claimed_probability_reason": reason,
+            "claimed_probability_scale": obj.get("scale")
+            if isinstance(obj, dict) else None,
+            "claimed_probability_basis": obj.get("basis")
+            if isinstance(obj, dict) else None,
+            "claimed_probability_source": obj.get(
+                "probability_source")
+            if isinstance(obj, dict) else None,
+            "claimed_probability_sha256": obj.get(
+                "claimed_probability_sha256")
+            if isinstance(obj, dict) else None,
+            "chosen_engine": engine,
+            "claimed_row_version": 1,
+            "claimed_denominator": denominator,
+            "claimed_present": present,
+            "claimed_missing": missing,
+            "claimed_invalid": invalid,
+            "claimed_excluded": excluded,
+            "claimed_denominator_included": g["outcome"] in ("W", "L"),
             "q": (100.0 / p["odds"] / 100.0) if p.get("odds") else None,
+            "q_definition": "raw_implied_not_devigged",
             "pivoted": p.get("pivoted"),
             "thin_data": p.get("thin_data"),
             "labelled": is_labelled(p),
@@ -913,6 +1017,67 @@ def to_ledger_rows(date, picks, slips_out):
             "unsettleable_reason": g.get("reason"),
         })
     return rows
+
+
+def claimed_ledger_summary(rows):
+    """Claimed summary over versioned ledger rows only.
+
+    Legacy rows without claimed_row_version are excluded by
+    count, scale null with the named reason, never pooled and
+    never converted by magnitude. Versioned rows count present
+    only where p_ship is a signed fraction with present status.
+    No substitute field is read.
+    """
+    denominator = present = missing = invalid = excluded = 0
+    legacy_excluded = 0
+    fractions = []
+    outcomes = []
+    for row in rows or []:
+        if row.get("claimed_row_version") != 1:
+            legacy_excluded += 1
+            continue
+        if row.get("result") not in ("W", "L"):
+            excluded += 1
+            continue
+        denominator += 1
+        status = row.get("claimed_probability_status")
+        p_ship = row.get("p_ship")
+        if status == "present" and isinstance(
+                p_ship, (int, float)) and not isinstance(
+                p_ship, bool) and 0.0 <= float(p_ship) <= 1.0 \
+                and row.get("claimed_probability_scale") == \
+                "fraction_0_to_1" and row.get(
+                "claimed_probability_basis") == \
+                "unconditional_win_probability":
+            present += 1
+            fractions.append(float(p_ship))
+            outcomes.append(1.0 if row["result"] == "W" else 0.0)
+        elif status == "missing":
+            missing += 1
+        else:
+            invalid += 1
+    complete = denominator > 0 and present == denominator
+    return {
+        "denominator": denominator,
+        "present": present,
+        "missing": missing,
+        "invalid": invalid,
+        "excluded": excluded,
+        "legacy_excluded": legacy_excluded,
+        "legacy_claimed_scale": None,
+        "legacy_claimed_source": None,
+        "legacy_claimed_scale_reason":
+            "legacy_tracker_no_scale_or_source_field",
+        "scale": "fraction_0_to_1" if present else None,
+        "basis": "unconditional_win_probability" if present else None,
+        "mean_claimed_fraction": (
+            sum(fractions) / len(fractions)) if fractions else None,
+        "brier": (sum((f - o) ** 2 for f, o in zip(
+            fractions, outcomes)) / denominator) if complete else None,
+        "brier_status": ("complete" if complete else
+                         "not_applicable" if denominator == 0
+                         else "partial"),
+    }
 
 
 def upsert_ledger(path, new_rows):
