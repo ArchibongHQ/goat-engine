@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -16,6 +17,7 @@ from halt_gate_test_support import evaluate
 
 NOW = datetime(2026, 12, 25, 13, 50, tzinfo=timezone.utc)
 LIFT_NOW = datetime(2026, 12, 26, 10, 30, tzinfo=timezone.utc)
+os.environ.setdefault("GOAT_SHA_GATE", "refuse")
 RECORD = os.path.join(os.path.dirname(__file__), "..", "halt_record.json")
 HEAD = "2337c32b" + "0" * 32
 GENERATION = "2026-12-26-main-held-proof"
@@ -921,6 +923,87 @@ class Lane319RepairTest(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertTrue(any("meaningful exact Peter words" in r
                             for r in reasons), reasons)
+
+
+class Lane685JobAndEnvTest(unittest.TestCase):
+    """Five shipping bodies call one exact job check; env refuses."""
+
+    CLEAN = {"GOAT_SHA_GATE": "refuse"}
+
+    def clean_env(self, extra=None):
+        env = dict(os.environ)
+        for name in h.FORBIDDEN_ENV:
+            env.pop(name, None)
+        env.update(self.CLEAN)
+        env.update(extra or {})
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_five_shipping_jobs_each_refuse_named_while_halt_active(self):
+        self.assertEqual(
+            [job for job, _ in h.DISABLED_JOBS],
+            list(h.SHIPPING_JOB_ACTIONS))
+        with self.clean_env():
+            for job_id in h.SHIPPING_JOB_ACTIONS:
+                with self.assertRaises(h.HaltRefusal) as caught:
+                    h.require_job_allowed(job_id)
+                self.assertIn(job_id, caught.exception.reasons[0])
+                self.assertIn("shipping halt active",
+                              " ".join(caught.exception.reasons))
+
+    def test_unknown_job_refuses_named(self):
+        with self.clean_env():
+            with self.assertRaises(h.HaltRefusal) as caught:
+                h.require_job_allowed("daily-oracle-midday-refresh")
+        self.assertIn("unknown shipping job",
+                      caught.exception.reasons[0])
+
+    def test_early_pass_body_shape_replay_refuses_before_book_deliver(self):
+        calls = []
+
+        def book_overnight():
+            calls.append("book")
+
+        def deliver_codes():
+            calls.append("deliver")
+
+        with self.clean_env():
+            with self.assertRaises(h.HaltRefusal):
+                h.require_job_allowed("daily-oracle-early-pass")
+                book_overnight()
+                deliver_codes()
+        self.assertEqual(calls, [])
+
+    def test_override_env_refuses_named_never_echoes_value(self):
+        for name in h.FORBIDDEN_ENV:
+            with self.clean_env({name: "secret-shaped-value"}):
+                with self.assertRaises(h.HaltRefusal) as caught:
+                    h.require_job_allowed("daily-oracle-pipeline")
+            text = " ".join(caught.exception.reasons)
+            self.assertIn(name, text)
+            self.assertNotIn("secret-shaped-value", text)
+
+    def test_gate_env_must_be_refuse_exactly(self):
+        for value in (None, "", "warn", "off", "REFUSE", " refuse"):
+            env = dict(os.environ)
+            env.pop("GOAT_SHA_GATE", None)
+            if value is not None:
+                env["GOAT_SHA_GATE"] = value
+            with mock.patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(h.HaltRefusal) as caught:
+                    h.require_job_allowed("daily-oracle-prep")
+            self.assertIn("GOAT_SHA_GATE=refuse",
+                          " ".join(caught.exception.reasons))
+
+    def test_cli_job_check_refuses_exit_two(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with self.clean_env():
+            with contextlib.redirect_stdout(out):
+                code = h.main(["--job", "daily-oracle-early-pass"])
+        self.assertEqual(code, 2)
+        self.assertIn("HALT GATE REFUSED", out.getvalue())
+        self.assertIn("daily-oracle-early-pass", out.getvalue())
 
 
 if __name__ == "__main__":

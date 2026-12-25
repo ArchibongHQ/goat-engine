@@ -180,11 +180,41 @@ DISABLED_JOBS = (
 )
 
 SHIPPING_ACTIONS = frozenset({
+    "acquisition",
     "generation", "early_generation", "booking", "early_booking",
     "delivery", "telegram_delivery", "whatsapp_delivery",
     "main_chat_delivery", "feeling_lucky", "withheld_notice",
     "report_publication",
 })
+# The five shipping job bodies each call require_job_allowed with
+# their own literal job id before any other instruction. The action
+# list is the whole shipping surface that job may touch under a
+# lift; a lift naming narrower actions refuses the wider job check
+# through the per-action lift scope check. Watchers may only ever
+# send the withheld notice. Prep may only acquire.
+SHIPPING_JOB_ACTIONS = {
+    "daily-oracle-prep": ("acquisition",),
+    "daily-oracle-early-pass": (
+        "early_generation", "early_booking", "delivery"),
+    "goat-withheld-watcher-evening": ("withheld_notice",),
+    "goat-withheld-watcher-morning": ("withheld_notice",),
+    "daily-oracle-pipeline": ("generation", "booking", "delivery"),
+}
+
+# Environment semantics, code side: bodies unset these four override
+# and release names and set GOAT_SHA_GATE=refuse out loud. The
+# checker refuses by name when any override is present non-empty or
+# the gate value is anything other than refuse exactly, unset
+# included. Values are never echoed. Unsetting in the body plus
+# refusal here is the belt and braces; either half alone is not
+# proof, and strict preflight remains its own later slot.
+FORBIDDEN_ENV = (
+    "GOAT_SHA_GATE_OVERRIDE",
+    "GOAT_SHA_GATE_OVERRIDE_LOG",
+    "GOAT_RELEASE_SHA",
+    "GOAT_RELEASE_DIGEST",
+)
+
 # Boundary actions are hard-coded names with narrow definitions.
 # Allowed by this checker only, scheduled job state unchanged, and
 # the named jobs stay disabled regardless of checker allowance.
@@ -1392,6 +1422,9 @@ def require_allowed(action):
             "boundary action %s refused at the shipping entry; "
             "boundary wrappers are separate and scheduled job "
             "state stays unchanged" % action])
+    env_reasons = _env_refusals()
+    if env_reasons:
+        raise HaltRefusal(env_reasons)
     now = datetime.now(timezone.utc)
     record = load_canonical_record()
     # Active halt refuses without reading lift evidence or the
@@ -1405,8 +1438,55 @@ def require_allowed(action):
     return reasons
 
 
+def _env_refusals(environ=None):
+    """Named refusals for override env or a weakened SHA gate."""
+    env = os.environ if environ is None else environ
+    reasons = []
+    for name in FORBIDDEN_ENV:
+        if env.get(name):
+            reasons.append(
+                "%s is set; override and release environment values "
+                "never substitute for the recorded release, unset "
+                "it and shipping stays refused" % name)
+    if env.get("GOAT_SHA_GATE") != "refuse":
+        reasons.append(
+            "GOAT_SHA_GATE=refuse is required exactly; warn, off, "
+            "unset, or any other value refuses shipping")
+    return reasons
+
+
+def require_job_allowed(job_id):
+    """Exact check one shipping job body calls first, by literal id.
+
+    Unknown job refuses by name. Every action the job may touch
+    must pass require_allowed, so an active halt, a missing,
+    malformed, or moved record, a lift for another scope, or a
+    weakened environment refuses the whole job before acquisition,
+    analysis, booking, or delivery. Re-enabling a job is not a
+    lift and passes nothing here.
+    """
+    if not isinstance(job_id, str) \
+            or job_id not in SHIPPING_JOB_ACTIONS:
+        raise HaltRefusal([
+            "unknown shipping job %r, shipping refused; only the "
+            "five named shipping jobs carry a halt check" % (job_id,)])
+    reasons = []
+    for action in SHIPPING_JOB_ACTIONS[job_id]:
+        try:
+            reasons += require_allowed(action)
+        except HaltRefusal as refusal:
+            raise HaltRefusal(
+                ["job %s refused at action %s"
+                 % (job_id, action)] + refusal.reasons)
+    return reasons
+
+
 # Literal shipping wrappers: one hard-coded action each. Wiring
 # calls the wrapper named for its entry, never a computed string.
+def require_acquisition_allowed():
+    return require_allowed("acquisition")
+
+
 def require_generation_allowed():
     return require_allowed("generation")
 
@@ -1488,25 +1568,33 @@ def boundary_health_check_allowed():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--action", required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--action")
+    group.add_argument("--job")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    label = args.job or args.action
     try:
-        reasons = require_allowed(args.action)
+        if args.job:
+            reasons = require_job_allowed(args.job)
+        else:
+            reasons = require_allowed(args.action)
     except HaltRefusal as refusal:
         if args.json:
-            print(json.dumps({"action": args.action, "allowed": False,
+            print(json.dumps({"job": args.job, "action": args.action,
+                              "allowed": False,
                               "reasons": refusal.reasons}, indent=2))
         else:
             for reason in refusal.reasons:
                 print("HALT GATE REFUSED: %s" % reason)
         return 3 if refusal.unreadable else 2
     if args.json:
-        print(json.dumps({"action": args.action, "allowed": True,
+        print(json.dumps({"job": args.job, "action": args.action,
+                          "allowed": True,
                           "reasons": reasons}, indent=2))
     else:
         for reason in reasons:
-            print("HALT GATE ALLOWED: %s" % reason)
+            print("HALT GATE ALLOWED (%s): %s" % (label, reason))
     return 0
 
 
