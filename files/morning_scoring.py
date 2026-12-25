@@ -304,6 +304,18 @@ def brier_block(calibration):
             claimed.get("brier_status")
         log_status = calibration.get("log_loss_status") or \
             claimed.get("log_loss_status")
+        if calibration.get("market_status") == "partial":
+            # A partial market denominator can never print a
+            # complete headline, whatever the claimed or outer
+            # status says. The production block already carries
+            # partial outer statuses here; this forces the same
+            # truth on an inconsistent or legacy-shaped block.
+            # A stopped claimed state is stronger and stays
+            # stopped, with values re-nulled below either way.
+            if status in (None, "complete"):
+                status = "partial"
+            if log_status in (None, "complete"):
+                log_status = "partial"
         note = ("claimed calibration %s (present %s of "
                 "denominator %s, missing %s, invalid %s, "
                 "excluded %s, conflicts %s)"
