@@ -203,8 +203,9 @@ SHIPPING_JOB_ACTIONS = {
 
 # Environment semantics, code side: bodies unset these four override
 # and release names and set GOAT_SHA_GATE=refuse out loud. The
-# checker refuses by name when any override is present non-empty or
-# the gate value is anything other than refuse exactly, unset
+# checker refuses by name when any override is present, even blank,
+# or when the gate value is anything other than refuse exactly,
+# unset
 # included. Values are never echoed. Unsetting in the body plus
 # refusal here is the belt and braces; either half alone is not
 # proof, and strict preflight remains its own later slot.
@@ -214,6 +215,16 @@ FORBIDDEN_ENV = (
     "GOAT_RELEASE_SHA",
     "GOAT_RELEASE_DIGEST",
 )
+
+# Jobs that may exist in a restored set for rollback rehearsal. The
+# five shipping jobs use SHIPPING_JOB_ACTIONS. Feeling Lucky and
+# midday remain outside that map and need their own Peter scope
+# before any restore, but rollback must still disable them first if
+# a lawful restore ever included them.
+ROLLBACK_REHEARSAL_JOBS = frozenset(SHIPPING_JOB_ACTIONS) | {
+    "goat-feeling-lucky",
+    "daily-oracle-midday-refresh",
+}
 
 # Boundary actions are hard-coded names with narrow definitions.
 # Allowed by this checker only, scheduled job state unchanged, and
@@ -1443,7 +1454,7 @@ def _env_refusals(environ=None):
     env = os.environ if environ is None else environ
     reasons = []
     for name in FORBIDDEN_ENV:
-        if env.get(name):
+        if name in env:
             reasons.append(
                 "%s is set; override and release environment values "
                 "never substitute for the recorded release, unset "
@@ -1479,6 +1490,33 @@ def require_job_allowed(job_id):
                 ["job %s refused at action %s"
                  % (job_id, action)] + refusal.reasons)
     return reasons
+
+
+def rollback_rehearsal_steps(restored_jobs):
+    """Return the synthetic rollback order for restored jobs.
+
+    This is a rehearsal plan only. It changes no scheduler state.
+    Every restored job is disabled first, then each disabled state
+    is read back, then sends stop, evidence is preserved, and the
+    halt refusal is proved again. Empty, duplicate, malformed, or
+    unknown job lists refuse instead of producing a partial plan.
+    """
+    if isinstance(restored_jobs, (str, bytes)) \
+            or not isinstance(restored_jobs, (list, tuple)) \
+            or not restored_jobs \
+            or not all(isinstance(job, str) for job in restored_jobs) \
+            or len(restored_jobs) != len(set(restored_jobs)) \
+            or not set(restored_jobs) <= ROLLBACK_REHEARSAL_JOBS:
+        raise HaltRefusal([
+            "rollback rehearsal requires a non-empty duplicate-free "
+            "list of known restored jobs, shipping refused"])
+    return tuple(
+        [("disable", job) for job in restored_jobs]
+        + [("readback_disabled", job) for job in restored_jobs]
+        + [("stop_sends", None),
+           ("preserve_evidence", None),
+           ("prove_refusal", None)]
+    )
 
 
 # Literal shipping wrappers: one hard-coded action each. Wiring
