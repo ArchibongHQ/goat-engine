@@ -142,6 +142,13 @@ def main(argv=None):
     ap.add_argument("--fixtures-total", required=True, type=int)
     ap.add_argument("--out", default=None)
     args = ap.parse_args(argv)
+    if args.out:
+        try:
+            import generation_producers as _gp_quarantine
+            _gp_quarantine.quarantine_stale_record(args.out)
+        except Exception:
+            pass
+    _stamp_failed = False
     try:
         with open(args.sources, encoding="utf-8") as fh:
             sources = json.load(fh)
@@ -158,8 +165,29 @@ def main(argv=None):
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text + "\n")
         os.replace(tmp, args.out)
+        # Producer stamping phase one (lane 133).
+        try:
+            import generation_producers as _generation_producers
+            _stamp = _generation_producers.record_gate_file(
+                "coverage", args.out,
+                os.path.dirname(os.path.abspath(args.out)))
+            if _stamp.get("status") == "refused":
+                print("coverage_manifest: producer stamp "
+                      "refused: %s" % _stamp.get("reason"),
+                      file=sys.stderr)
+                _stamp_failed = os.path.exists(os.path.join(
+                    os.path.dirname(os.path.abspath(args.out)),
+                    "verdicts.json"))
+        except Exception as _stamp_exc:
+            print("coverage_manifest: producer stamp failed: %s"
+                  % _stamp_exc, file=sys.stderr)
+            _stamp_failed = os.path.exists(os.path.join(
+                os.path.dirname(os.path.abspath(args.out)),
+                "verdicts.json"))
     print(manifest["header"])
-    return 2 if manifest["dead_sources"] else 0
+    if manifest["dead_sources"]:
+        return 2
+    return 1 if _stamp_failed else 0
 
 
 if __name__ == "__main__":

@@ -38,7 +38,9 @@ import worker_sequencer
 
 GENERATION = "2026-12-25-generation-rehearsal-1"
 RUN_DATE = "2026-12-25"
-CODE_HEAD = "lane120-rehearsal-head"
+# Full exact head shape: the merged acceptance gate refuses
+# a short rehearsal label as suite proof.
+CODE_HEAD = "0123456789abcdef0123456789abcdef01234567"
 SNAPSHOT = "snapshot-rehearsal-1"
 MISSING_SPLIT_NOTE = (
     "The win and draw split is missing for this Double Chance "
@@ -239,7 +241,9 @@ def booking_document(slips):
             "totalOdds": round(product, 6),
             "booked_legs": booked_legs,
         }
-    return booking, {"codes": codes, "drops": []}
+    booking["generation_id"] = GENERATION
+    return booking, {"codes": codes, "drops": [],
+                     "generation_id": GENERATION}
 
 
 def build_rehearsal(folder):
@@ -259,6 +263,7 @@ def build_rehearsal(folder):
         "<meta name='viewport' content='width=device-width, "
         "initial-scale=1'>"
         "<meta name='board-generation' content='" + GENERATION + "'>"
+        "<meta name='board-generation-id' content='" + GENERATION + "'>"
         "<title>Daily report, Nigerian time</title>"
         "</head><body><main><h1>Daily report</h1>"
         "<p>Support composition: supported legs are counted. "
@@ -349,6 +354,7 @@ def build_rehearsal(folder):
     }
     release = release_gates.release_gate(release_board)
     release["counts"] = counts
+    release["generation_id"] = GENERATION
 
     coverage = coverage_manifest.build_manifest([
         {"name": "SportyBet Nigeria fixtures and odds",
@@ -418,14 +424,18 @@ def build_rehearsal(folder):
             "verdicts_count": counts["fixture_count"],
             "slips_count": counts["leg_entries"]},
         "items": checklist_items, "counts": counts,
+        "generation_id": GENERATION,
     }
 
     acceptance = board_acceptance_gate.assess_final_board(
         verdicts=verdicts, slips=slips, booking=booking, codes=codes,
         report_html=report_html, checklist=checklist,
         release_gate=release, arbiter=arbiter,
-        suite={"status": "PASS", "exit_code": 0, "head": CODE_HEAD},
-        enrichment={"coverage": {"xg": [4, 4], "weather": [4, 4],
+        suite={"status": "PASS", "exit_code": 0, "head": CODE_HEAD,
+               "repo_head": CODE_HEAD,
+               "generation_id": GENERATION},
+        enrichment={"generation_id": GENERATION,
+                    "coverage": {"xg": [4, 4], "weather": [4, 4],
                                  "football_data": [4, 4]}},
         file_times={"booking": 100, "report": 101},
         expected_head=CODE_HEAD)

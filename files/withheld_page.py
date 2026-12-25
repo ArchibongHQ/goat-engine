@@ -388,8 +388,10 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
                           % esc(str(checklist_path)))
 
     generation_meta = (
+        '<meta name="board-generation" content="%s">\n'
         '<meta name="board-generation-id" content="%s">\n'
-        % esc(str(generation_id), quote=True)
+        % (esc(str(generation_id), quote=True),
+           esc(str(generation_id), quote=True))
         if generation_id else "")
     page = ("""<!DOCTYPE html>
 <html lang="en">
@@ -492,6 +494,12 @@ sent regardless of the fix outcome, never silently missing.</p>
                 "be printed safely, so only this plain notice is "
                 "shown.</p>"
                 "</body></html>\n" % esc(run_date))
+    if generation_id and 'name="board-generation"' not in page:
+        # The minimal fallback page still names its generation,
+        # so a withheld notice can never be mistaken for a
+        # notice from another board.
+        page = page.replace(
+            "<head>", "<head>" + generation_meta, 1)
     # Correction C2 (1 Dec 2026): the page must be provably code-free.
     assert_code_free(page)
     return page

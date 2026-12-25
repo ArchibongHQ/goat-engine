@@ -1773,13 +1773,45 @@ def main(argv=None):
     parser.add_argument("--expected-head")
     parser.add_argument("--delivery")
     parser.add_argument("--scoring")
+    parser.add_argument("--out")
     args = parser.parse_args(argv)
     result = assess_run_dir(args.run_dir, stage=args.stage,
                             expected_head=args.expected_head,
                             delivery_path=args.delivery,
                             scoring_path=args.scoring)
+    _stamp_failed = False
+    if args.out:
+        try:
+            import generation_producers as _gp_quarantine
+            _gp_quarantine.quarantine_stale_record(args.out)
+        except Exception:
+            pass
+        # Producer stamping (lane 133): record the acceptance
+        # record at source, then bind it when the artefact set
+        # in the run folder is already frozen. A refused stamp
+        # leaves agreement to fail closed by name.
+        try:
+            import generation_producers as _generation_producers
+            _record = _generation_producers.\
+                normalise_acceptance_record(result)
+            _generation_producers.atomic_write_json(
+                args.out, _record)
+            _stamp = _generation_producers.record_gate_file(
+                "acceptance", args.out, args.run_dir)
+            if _stamp.get("status") == "refused":
+                print("board_acceptance_gate: producer stamp "
+                      "refused: %s" % _stamp.get("reason"),
+                      file=sys.stderr)
+                _stamp_failed = True
+            _generation_producers.stamp_record_file(
+                "acceptance", args.out, args.run_dir,
+                code_head=args.expected_head)
+        except Exception as _stamp_exc:
+            print("board_acceptance_gate: producer stamp "
+                  "failed: %s" % _stamp_exc, file=sys.stderr)
+            _stamp_failed = True
     print(json.dumps(result, indent=2, sort_keys=True))
-    return 0 if result["passed"] else 1
+    return 0 if result["passed"] and not _stamp_failed else 1
 
 
 if __name__ == "__main__":

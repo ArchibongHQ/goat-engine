@@ -2086,6 +2086,13 @@ def main(argv=None):
         args.run_dir, names["verdicts_sidecar"])
     _write_json(record_path, result)
     applied = apply_to_verdicts(result, rows, now=now)
+    # Lane 133: the promoted rows carry the envelope generation
+    # identity, so agreement judges the board bytes the producer
+    # actually wrote instead of a fixture-only shape.
+    if generation_id:
+        for applied_row in applied:
+            if isinstance(applied_row, dict):
+                applied_row["generation_id"] = generation_id
     for applied_row in applied:
         applied_row["exclusion_reason"] = (
             result.get("exclusion_reasons") or {}).get(
@@ -2110,6 +2117,9 @@ def main(argv=None):
         canonical = dict(source_envelope) if isinstance(
             source_envelope, dict) else {}
         canonical["verdicts"] = applied
+        canonical["fixture_universe"] = [
+            str(row.get("eventId") or row.get("event_id"))
+            for row in applied if isinstance(row, dict)]
         canonical["arbiter_promoted"] = True
         canonical["arbiter_promoted_at_wat"] = (
             result.get("generated_at_wat"))
@@ -2140,6 +2150,42 @@ def main(argv=None):
         result["board_content_fingerprint"] = \
             board_generation.board_content_fingerprint(
                 canonical, slips_document)
+        # Producer stamping phase one (lane 133), after
+        # promotion: the generation identity lives on the
+        # envelope, and the judged board is the canonical
+        # verdicts and slips documents just written. A stamp
+        # failure withholds by name and the summary must not
+        # claim a promoted bookable board.
+        try:
+            import generation_producers as _generation_producers
+            result["board_verification"] = \
+                _generation_producers.record_gate_at_source(
+                    "arbiter_verifier",
+                    result.get("board_verification") or {},
+                    generation_id=generation_id,
+                    ledger_path=os.path.join(
+                        args.run_dir,
+                        _generation_producers.LEDGER_NAME),
+                    producer=_generation_producers.PRODUCERS[
+                        "arbiter_verifier"],
+                    judged_board_fingerprint_sha256=
+                    _generation_producers.
+                    judged_board_fingerprint(
+                        canonical, slips_document))
+        except Exception as _stamp_exc:  # noqa: BLE001
+            _verdict = dict(result.get("board_verification")
+                            or {})
+            _verdict["ok"] = False
+            _verdict["withheld"] = True
+            _verdict["booking_allowed"] = False
+            _verdict.setdefault("failures", []).append({
+                "code": "producer_stamp_failed",
+                "detail": "%s: %s" % (
+                    type(_stamp_exc).__name__, _stamp_exc)})
+            result["board_verification"] = _verdict
+            result["booking_allowed"] = False
+            result["withheld"] = True
+            promoted = False
         _write_json(record_path, result)
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],
                       "chosen": result["summary"]["chosen"],

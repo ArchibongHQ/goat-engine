@@ -5204,6 +5204,24 @@ def main():
          else "checklist_prebooking.json")
         if prebooking else "checklist.json")
     atomic_write_json(os.path.join(run, _checklist_name), result)
+    # Producer stamping phase one (lane 133): record the exact
+    # checklist record this producer wrote. Binding later
+    # refuses a checklist with no gate entry.
+    _stamp_failed = False
+    try:
+        import generation_producers as _generation_producers
+        _stamp = _generation_producers.record_gate_file(
+            "checklist", os.path.join(run, _checklist_name), run,
+            generation_id=generation_id,
+            variant=("prebooking" if prebooking else "final"))
+        if _stamp.get("status") == "refused":
+            print("run_checklist: producer stamp refused: %s"
+                  % _stamp.get("reason"))
+            _stamp_failed = bool(generation_id)
+    except Exception as _stamp_exc:
+        print("run_checklist: producer stamp failed: %s"
+              % _stamp_exc)
+        _stamp_failed = bool(generation_id)
     # HTML fragment (every field escaped — evidence can contain team names,
     # market names and quotes that must never become markup).
     rows = "".join(
@@ -5256,7 +5274,7 @@ def main():
             note = ""
         print("  NON-BLOCKING FAIL(S): " + ", ".join(nonblocking_fails)
               + note)
-    return 1 if blocked_bad else 0
+    return 1 if blocked_bad or _stamp_failed else 0
 
 
 if __name__ == "__main__":
