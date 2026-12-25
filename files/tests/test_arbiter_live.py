@@ -87,6 +87,14 @@ class LiveWiring(unittest.TestCase):
         self.assertTrue(out["booking_allowed"])
         self.assertEqual(out["summary"]["chosen"], 1)
         self.assertEqual(out["summary"]["agreements"], 1)
+        present = out["summary"]["judge_present_class_census"]
+        self.assertEqual(
+            present["schema"],
+            "arbiter-judge-present-class-census-v2")
+        self.assertEqual(present["records"], 1)
+        self.assertEqual(present["unknown"], 0)
+        self.assertEqual(present["caller_record_scope_required"],
+                         "every_board_record")
         rec = out["fixtures"][0]
         self.assertEqual(rec["record"]["path"], "agreement")
         self.assertEqual(rec["presentation"]["chosen"], "goat")
