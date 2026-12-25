@@ -535,6 +535,63 @@ class ExactFinalHardGate(unittest.TestCase):
         self.assertEqual(
             result["counts"]["exact_exception_finals"], 0)
 
+    def test_verifier_peter_ruling_exception_needs_recorded_standard(self):
+        # Lane695 fix for lane679 high finding. A ruling record
+        # is lawful only to the producer _ruling_covers standard:
+        # decider Peter Archibong, scope naming the stale audit
+        # or the event, future expiry, recorded before board
+        # time, exact identity bound. Synthetic record in tests
+        # only; it creates no Peter ruling.
+        slips = {"categories": {
+            "steady_5": {"legs": [],
+                         "empty_reason": "ruling exception"}}}
+        now = "2026-12-25T20:57:00+01:00"
+        lawful = {
+            "code": "peter_ruling", "decider": "Peter Archibong",
+            "scope": "stale audit exception sr:match:0",
+            "expiry_wat": "2026-12-26T23:59:00+01:00",
+            "recorded_at_wat": "2026-12-25T20:00:00+01:00",
+            "eventId": "sr:match:0", "market": "Double Chance",
+            "specifier": "", "outcome": "Home or Away"}
+        rows = [self.row(0)]
+        rows[0]["arbiter_exception"] = dict(lawful)
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips,
+            now=now)
+        self.assertEqual(self.exact_failures(result), [],
+                         result["failures"])
+        self.assertEqual(
+            result["counts"]["exact_exception_finals"], 1)
+        forged = {"code": "peter_ruling", "scope": "anything",
+                  "expiry": "2020-01-01T00:00:00+01:00"}
+        variants = [forged]
+        for change in (
+                {"decider": None},
+                {"decider": "coordinator"},
+                {"scope": "anything"},
+                {"scope": "board exception"},
+                {"expiry_wat": "2026-12-25T20:00:00+01:00"},
+                {"expiry_wat": "not a time"},
+                {"recorded_at_wat": None},
+                {"recorded_at_wat": "2026-12-25T21:30:00+01:00"},
+                {"outcome": "Away"},
+                {"eventId": "sr:match:99"}):
+            record = dict(lawful)
+            record.update(change)
+            variants.append(record)
+        for record in variants:
+            rows = [self.row(0)]
+            rows[0]["arbiter_exception"] = record
+            result = verifier.verify_board(
+                rows, arbiter_record=self.record(rows),
+                slips=slips, now=now)
+            self.assertEqual(len(self.exact_failures(result)), 1,
+                             record)
+            self.assertEqual(
+                result["counts"]["exact_exception_finals"], 0,
+                record)
+            self.assertTrue(result["withheld"], record)
+
     def test_singles_basket_expands_to_one_leg_claims(self):
         rows = [self.row(0), self.row(1)]
         slips = {"categories": {

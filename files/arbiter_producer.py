@@ -1803,7 +1803,8 @@ def _audit_number(value):
 
 
 def bound_audit_stamp(event_id, market, specifier, outcome,
-                      current_odds, audit, now=None):
+                      current_odds, audit, now=None,
+                      chosen_card=False):
     """Stamp one evidence audit bound to an exact signed final.
 
     The stamp names audited event, market, specifier, outcome,
@@ -1814,25 +1815,42 @@ def bound_audit_stamp(event_id, market, specifier, outcome,
     slip builder already use for audited odds. A fresh price
     alone is never a fresh evidence audit, and a no-bound-audit
     stub is never a real audit verdict.
+
+    Refresh of an existing audit requires its stamp fields:
+    audited event, market, specifier, outcome and audited
+    odds, carried directly or in the evidence key. Verdict
+    and method only is unbound, stays stale by name, and
+    audited odds are never synthesised from current odds.
+    Chosen-card synthesis is the one exception and only
+    behind the explicit chosen_card caller flag, because that
+    card judged the chosen leg itself and may carry no audited
+    identity fields yet.
     """
     now = now or datetime.now(WAT)
     audit = audit if isinstance(audit, dict) else {}
     verdict = audit.get("verdict") or audit.get("status")
     method = audit.get("method")
+    key = audit.get("evidence_key") \
+        if isinstance(audit.get("evidence_key"), dict) else {}
     audited = {
         "eventId": audit.get("audited_eventId")
-        or (audit.get("evidence_key") or {}).get("eventId"),
-        "market": audit.get("audited_market"),
-        "specifier": audit.get("audited_specifier"),
-        "outcome": audit.get("audited_outcome"),
-        "odds": _audit_number(audit.get("audited_odds")),
+        or key.get("eventId"),
+        "market": audit.get("audited_market")
+        or key.get("market"),
+        "specifier": audit.get("audited_specifier")
+        if audit.get("audited_specifier") is not None
+        else key.get("specifier"),
+        "outcome": audit.get("audited_outcome")
+        or key.get("outcome"),
+        "odds": _audit_number(
+            audit.get("audited_odds")
+            if audit.get("audited_odds") is not None
+            else key.get("odds")),
     }
-    # A chosen-card audit judged the chosen leg itself and may
-    # carry no audited identity fields yet. Identity fields it
-    # does carry must match exactly; absent fields bind to the
-    # final the card was chosen for. An existing evidence
-    # audit stamp always carries its fields, so a mismatch
-    # there is a real stale audit, never restamped away.
+    # Identity fields carried must match exactly, chosen card
+    # or existing audit alike. Absent fields bind to the final
+    # only for a chosen card; on an existing audit they leave
+    # the audit unbound, never restamped into a bound one.
     identity_mismatch = (
         (audited["eventId"] not in (None, "")
          and str(audited["eventId"]) != str(event_id))
@@ -1842,13 +1860,20 @@ def bound_audit_stamp(event_id, market, specifier, outcome,
             and str(audited["specifier"]) != str(specifier or ""))
         or (audited["outcome"] not in (None, "")
             and str(audited["outcome"]) != str(outcome)))
+    stamp_fields_present = (
+        audited["eventId"] not in (None, "")
+        and audited["market"] not in (None, "")
+        and audited["specifier"] is not None
+        and audited["outcome"] not in (None, "")
+        and audited["odds"] is not None)
     audited_odds = audited["odds"]
-    if audited_odds is None:
+    if chosen_card and audited_odds is None:
         audited_odds = _audit_number(
             audit.get("odds") if audit.get("status") else None)
-    if audited_odds is None and not identity_mismatch \
-            and verdict and method != "no_bound_audit_for_exact_leg":
-        # The audit judged this exact leg at signing odds.
+    if chosen_card and audited_odds is None \
+            and not identity_mismatch and verdict \
+            and method != "no_bound_audit_for_exact_leg":
+        # The chosen card judged this exact leg at signing odds.
         audited_odds = _audit_number(current_odds)
     current = _audit_number(current_odds)
     if not verdict:
@@ -1857,6 +1882,9 @@ def bound_audit_stamp(event_id, market, specifier, outcome,
         stale_reason = "no_bound_audit_for_exact_leg"
     elif identity_mismatch:
         stale_reason = "audit_identity_mismatch"
+    elif not chosen_card and not stamp_fields_present:
+        stale_reason = "unbound_audit_missing_stamp_fields"
+        audited_odds = None
     elif audited_odds is None or current is None \
             or audited_odds != current:
         stale_reason = "audited_odds_mismatch_current"
@@ -1872,14 +1900,28 @@ def bound_audit_stamp(event_id, market, specifier, outcome,
         source_hash = hashlib.sha256(json.dumps(
             source, sort_keys=True, default=str).encode(
                 "utf-8")).hexdigest()
+    # The stamp prints the final identity only where the audit
+    # is bound to it or a chosen card judged that leg. An
+    # unbound or mismatched existing audit keeps the audited
+    # identity it actually carried, absent fields absent, so
+    # no reader mistakes a synthesised stamp for a bound one.
+    bound_identity = stale_reason is None or (
+        chosen_card and not identity_mismatch)
+    stamp_event = str(event_id) if bound_identity \
+        else audited["eventId"]
+    stamp_market = market if bound_identity else audited["market"]
+    stamp_specifier = (specifier or "") if bound_identity \
+        else audited["specifier"]
+    stamp_outcome = outcome if bound_identity \
+        else audited["outcome"]
     stamp = dict(audit)
     stamp.pop("status", None)
     stamp.update({
         "verdict": verdict,
-        "audited_eventId": str(event_id),
-        "audited_market": market,
-        "audited_specifier": specifier or "",
-        "audited_outcome": outcome,
+        "audited_eventId": stamp_event,
+        "audited_market": stamp_market,
+        "audited_specifier": stamp_specifier,
+        "audited_outcome": stamp_outcome,
         "audited_odds": audited_odds,
         "method": method,
         "source_hash": source_hash,
@@ -1888,9 +1930,9 @@ def bound_audit_stamp(event_id, market, specifier, outcome,
         "stale_reason": stale_reason,
         "bound_audit": stale_reason is None,
         "evidence_key": {
-            "eventId": str(event_id), "market": market,
-            "specifier": specifier or "", "outcome": outcome,
-            "odds": audited_odds},
+            "eventId": stamp_event, "market": stamp_market,
+            "specifier": stamp_specifier,
+            "outcome": stamp_outcome, "odds": audited_odds},
     })
     return stamp
 
@@ -2557,7 +2599,9 @@ def apply_to_verdicts(result, rows, now=None):
                         row.get("eventId"), final["market"],
                         final["specifier"] or "",
                         final["outcome"], final["odds"],
-                        merged_audit, now=now)
+                        merged_audit, now=now,
+                        chosen_card=bool(
+                            audit_card.get("status")))
                     verifier = dict(
                         new.get("goal_verifier") or {})
                     verifier["evidence_audit"] = stamp

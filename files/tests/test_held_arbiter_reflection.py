@@ -247,22 +247,31 @@ class TestHeldBinding(HeldFixture):
             text=True).strip()
         inventory_path = Path(self.tmp.name) / "expected.json"
         inventory_path.write_text(json.dumps(self.expected))
-        with mock.patch.dict(os.environ, {held.PINNED_MARKER: "1"}):
-            with mock.patch("sys.stdout") as stdout:
-                code = held.main([
-                    "--repo", str(REPO),
-                    "--held-input", str(self.held_input),
-                    "--held-output", str(self.held_output),
-                    "--canonical", str(self.canonical),
-                    "--expected-head", head,
-                    "--expected-tree", tree,
-                    "--expected-generation", GENERATION,
-                    "--generation-record", GEN_RECORD,
-                    "--expected-inventory", str(inventory_path),
-                ])
-        self.assertEqual(code, 0)
-        printed = "".join(call.args[0] for call in stdout.write.call_args_list)
-        result = json.loads(printed)
+        # Lane695 fix for lane679 medium finding: run the lawful
+        # binding in a fresh subprocess through the real pinned
+        # re-exec, never in this host process. Other test files
+        # preload forbidden roots such as arbiter_booking into
+        # sys.modules, and judging host modules made this test
+        # order dependent. The real held boundary is unchanged:
+        # the subprocess starts clean, re-execs pinned, and its
+        # own import boundary is what gets recorded.
+        env = {name: value for name, value in os.environ.items()
+               if name != held.PINNED_MARKER}
+        done = subprocess.run(
+            [sys.executable,
+             str(REPO / "files" / "held_arbiter_reflection.py"),
+             "--repo", str(REPO),
+             "--held-input", str(self.held_input),
+             "--held-output", str(self.held_output),
+             "--canonical", str(self.canonical),
+             "--expected-head", head,
+             "--expected-tree", tree,
+             "--expected-generation", GENERATION,
+             "--generation-record", GEN_RECORD,
+             "--expected-inventory", str(inventory_path)],
+            capture_output=True, text=True, timeout=180, env=env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        result = json.loads(done.stdout)
         self.assertEqual(result["codes"], [])
         self.assertEqual(result["code_count"], 0)
         self.assertFalse(result["booking_allowed"])

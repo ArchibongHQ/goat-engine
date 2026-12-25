@@ -69,6 +69,9 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timedelta, timezone
+
+WAT = timezone(timedelta(hours=1))
 
 import leg_parity
 from empty_majority_gate import (
@@ -355,7 +358,67 @@ _LAWFUL_EXACT_EXCEPTION_CODES = frozenset({
     "kickoff_buffer", "peter_ruling"})
 
 
-def _lawful_exact_exception(final, row):
+def _exception_time(value):
+    """Parse one exception timestamp to Nigerian time, or None."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(
+                str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=WAT)
+    return parsed.astimezone(WAT)
+
+
+def _peter_ruling_covers(record, final_key, board_time):
+    """True only for a recorded Peter ruling to producer standard.
+
+    Same standard as arbiter_producer._ruling_covers, plus the
+    exact identity binding this gate exists for: decider reads
+    Peter Archibong, scope names the stale audit or this event,
+    expiry parses and sits after board time, the record was
+    recorded at or before board time, and event, market,
+    specifier and outcome are carried explicitly and match the
+    signed final exactly. A self-authored record with scope
+    anything, an expired or unparseable expiry, or no decider
+    covers nothing, so no downstream record erases a signed
+    final by naming itself a ruling.
+    """
+    if str(record.get("decider") or "").strip() \
+            != "Peter Archibong":
+        return False
+    scope = str(record.get("scope") or "").strip()
+    if not scope or ("stale audit" not in scope.lower()
+                     and final_key[0] not in scope):
+        return False
+    identity = (
+        str(record.get("event_id")
+            or record.get("eventId") or ""),
+        str(record.get("market") or ""),
+        record.get("specifier"),
+        str(record.get("outcome") or ""))
+    if identity[0] != final_key[0] \
+            or identity[1] != final_key[1] \
+            or identity[2] is None \
+            or str(identity[2]) != final_key[2] \
+            or identity[3] != final_key[3]:
+        return False
+    expiry = _exception_time(
+        record.get("expiry_wat") or record.get("expiry")
+        or record.get("expires_at"))
+    recorded = _exception_time(
+        record.get("recorded_at_wat")
+        or record.get("recorded_at"))
+    if expiry is None or recorded is None \
+            or board_time is None:
+        return False
+    return recorded <= board_time < expiry
+
+
+def _lawful_exact_exception(final, row, now=None):
     """One recorded lawful exception for a signed final, or None.
 
     The exception record must name a lawful code and bind to
@@ -363,10 +426,13 @@ def _lawful_exact_exception(final, row):
     fields. A market gone record must carry its proof stamp,
     checked time, snapshot identity or reason code, because a
     gone market is proven from bound market evidence, never
-    assumed. A Peter ruling record must carry scope and
-    expiry. A No bet row with a named reason never enters the
-    slip pool, so it stands as its own recorded exception.
+    assumed. A Peter ruling record must meet the recorded
+    ruling standard in _peter_ruling_covers. A No bet row with
+    a named reason never enters the slip pool, so it stands as
+    its own recorded exception.
     """
+    board_time = _exception_time(now) if now is not None \
+        else datetime.now(WAT)
     candidates = []
     for source in (final, row):
         if not isinstance(source, dict):
@@ -394,10 +460,8 @@ def _lawful_exact_exception(final, row):
                 or record.get("snapshot_id")
                 or record.get("reason_code")):
             continue
-        if code == "peter_ruling" and not (
-                record.get("scope")
-                and (record.get("expiry")
-                     or record.get("expires_at"))):
+        if code == "peter_ruling" and not _peter_ruling_covers(
+                record, final_key, board_time):
             continue
         if code in ("no_bet", "kickoff_passed",
                     "kickoff_buffer") and not (
@@ -751,7 +815,7 @@ def verify_board(rows, arbiter_record=None, slips=None,
             exact_covered_ids.append(final_id)
             continue
         exception = _lawful_exact_exception(
-            final, row_by_event.get(final_id))
+            final, row_by_event.get(final_id), now=now)
         if exception is not None:
             exact_exception_ids.append(final_id)
             continue

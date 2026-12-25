@@ -299,6 +299,55 @@ class BoundAuditRefreshCommit5(unittest.TestCase):
             self.assertEqual(report["stale"][0]["event_id"],
                              "sr:match:73774694")
 
+    def test_unbound_existing_audit_never_synthesised_bound(self):
+        # Lane695 fix for lane679 medium finding. Refresh reads
+        # an existing evidence audit: verdict and method only,
+        # with no stamp fields and no audited odds, is unbound.
+        # It stays stale by name, audited odds are never
+        # synthesised from current odds, and the report
+        # withholds. A bare odds field is not a stamp either.
+        for audit in (
+                {"verdict": "SUPPORTED",
+                 "method": "evidence_audit_v1"},
+                {"verdict": "SUPPORTED",
+                 "method": "evidence_audit_v1", "odds": 1.09},
+                {"verdict": "SUPPORTED",
+                 "method": "evidence_audit_v1",
+                 "audited_market": "Away Team Win To Nil",
+                 "audited_outcome": "No", "audited_odds": 1.09}):
+            row = baish_row()
+            row["goal_verifier"]["evidence_audit"] = audit
+            rows, report = producer.refresh_bound_audits(
+                [row], now=NOW)
+            stamp = rows[0]["goal_verifier"]["evidence_audit"]
+            self.assertFalse(stamp["bound_audit"], audit)
+            self.assertEqual(
+                stamp["stale_reason"],
+                "unbound_audit_missing_stamp_fields", audit)
+            self.assertIsNone(stamp["audited_odds"], audit)
+            self.assertTrue(rows[0]["evidence_audit_stale"])
+            self.assertTrue(report["withheld"])
+            self.assertEqual(
+                report["stale"][0]["stale_reason"],
+                "unbound_audit_missing_stamp_fields")
+        # Chosen-card synthesis exists only behind the explicit
+        # caller flag: the card judged the chosen leg itself.
+        card = {"status": "SUPPORTED", "method": "chosen_card"}
+        stamp = producer.bound_audit_stamp(
+            "sr:match:73774694", "Away Team Win To Nil", "",
+            "No", 1.09, card, now=NOW, chosen_card=True)
+        self.assertTrue(stamp["bound_audit"])
+        self.assertIsNone(stamp["stale_reason"])
+        self.assertEqual(stamp["audited_odds"], 1.09)
+        stamp = producer.bound_audit_stamp(
+            "sr:match:73774694", "Away Team Win To Nil", "",
+            "No", 1.09, card, now=NOW)
+        self.assertFalse(stamp["bound_audit"])
+        self.assertEqual(
+            stamp["stale_reason"],
+            "unbound_audit_missing_stamp_fields")
+        self.assertIsNone(stamp["audited_odds"])
+
     def test_baish_bound_audit_then_non_lottery_exact_home(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location(
