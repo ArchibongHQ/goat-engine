@@ -213,6 +213,12 @@ def _judge_cli_args_from_env(environ=None):
         ("GOAT_JUDGE_GEMINI_MODEL", "--judge-gemini-model"),
         ("GOAT_JUDGE_GEMINI_THINKING_LEVEL",
          "--judge-gemini-thinking-level"),
+        ("GOAT_JUDGE_CLAUDE_CONNECTOR",
+         "--judge-claude-connector"),
+        ("GOAT_JUDGE_CLAUDE_MODEL", "--judge-claude-model"),
+        ("GOAT_JUDGE_GATEWAY_CONNECTOR",
+         "--judge-gateway-connector"),
+        ("GOAT_JUDGE_GATEWAY_MODEL", "--judge-gateway-model"),
         ("GOAT_JUDGE_TIMEOUT_S", "--judge-timeout-seconds"),
     )
     for env_name, flag in pairs:

@@ -3268,6 +3268,16 @@ def _build_parser():
              "configuration, never a credential value")
     parser.add_argument("--judge-gemini-model", default=None)
     parser.add_argument(
+        "--judge-claude-connector", default=None,
+        help="registered connector name for the Claude route; "
+             "configuration, never a credential value")
+    parser.add_argument("--judge-claude-model", default=None)
+    parser.add_argument(
+        "--judge-gateway-connector", default=None,
+        help="registered connector name for the Vercel gateway "
+             "route; configuration, never a credential value")
+    parser.add_argument("--judge-gateway-model", default=None)
+    parser.add_argument(
         "--judge-gemini-thinking-level", default=None)
     parser.add_argument("--judge-timeout-seconds", default=None)
     parser.add_argument(
@@ -3342,6 +3352,18 @@ def main(argv=None):
     if args.judge_gemini_model:
         judge_environ["GOAT_JUDGE_GEMINI_MODEL"] = (
             args.judge_gemini_model)
+    if args.judge_claude_connector:
+        judge_environ["GOAT_JUDGE_CLAUDE_CONNECTOR"] = (
+            args.judge_claude_connector)
+    if args.judge_claude_model:
+        judge_environ["GOAT_JUDGE_CLAUDE_MODEL"] = (
+            args.judge_claude_model)
+    if args.judge_gateway_connector:
+        judge_environ["GOAT_JUDGE_GATEWAY_CONNECTOR"] = (
+            args.judge_gateway_connector)
+    if args.judge_gateway_model:
+        judge_environ["GOAT_JUDGE_GATEWAY_MODEL"] = (
+            args.judge_gateway_model)
     if args.judge_gemini_thinking_level:
         judge_environ["GOAT_JUDGE_GEMINI_THINKING_LEVEL"] = (
             args.judge_gemini_thinking_level)
