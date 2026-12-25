@@ -408,16 +408,21 @@ class CliRepair(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(audit.main(["--diff", diff]), 2)
+            import hashlib
+            digest = hashlib.sha256(
+                open(registry, "rb").read()).hexdigest()
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = audit.main(
-                    ["--registry", registry, "--diff", diff])
+                    ["--registry", registry,
+                     "--registry-sha256", digest, "--diff", diff])
             self.assertEqual(code, 2)
             self.assertIn("no change judged", out.getvalue())
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = audit.main(
-                    ["--registry", registry, "--diff", diff,
+                    ["--registry", registry,
+                     "--registry-sha256", digest, "--diff", diff,
                      "--allow-empty-diff"])
             self.assertEqual(code, 0)
             self.assertIn("no change judged", out.getvalue())
@@ -461,10 +466,14 @@ class CliRepair(unittest.TestCase):
                     "+++ b/files/x.py\n@@ -0,0 +2 @@\n"
                     "+# rule-map: LC1 effect=rank\n"
                     "+penalty = league_floor_penalty(leg)\n")
+            import hashlib
+            digest = hashlib.sha256(
+                open(registry, "rb").read()).hexdigest()
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(audit.main(
-                    ["--registry", registry, "--diff", diff]), 1)
+                    ["--registry", registry,
+                     "--registry-sha256", digest, "--diff", diff]), 1)
 
 class CallerShapes(unittest.TestCase):
     def test_prose_files_not_judged_config_limits_judged(self):
@@ -647,6 +656,144 @@ class Lane286Probes(unittest.TestCase):
                      "--registry-sha256", "0" * 64, "--diff", diff])
             self.assertEqual(code, 2)
 
+
+
+class Lane317Probes(unittest.TestCase):
+    """Fresh bypass probes from lane 317 re-review must block."""
+
+    def test_diff_nested_added_body_under_context_condition(self):
+        diff = ("+++ b/files/x.py\n@@ -1,3 +1,4 @@\n"
+                " if leg.odds > 2.10:\n"
+                "     if ready:\n"
+                "+        continue\n"
+                " keep(leg)\n")
+        found = [f for f in audit.scan_diff(diff, FULL_REGISTRY)
+                 if f["verdict"] == "block"]
+        self.assertTrue(found)
+
+    def test_rule_condition_body_shapes_block(self):
+        bodies = [
+            "    legs = [x for x in legs if x is not leg]\n",
+            "    legs = without(legs, leg)\n",
+            "    del legs[0]\n",
+            "    leg.bookable = False\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    legs = sorted(legs, key=rank)\n"
+                  "    total = sum(leg.odds for leg in legs)\n"
+                  "    leg.seen = True\n"
+                  "    label = 'long odds'\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_structural_rewordings_block(self):
+        shapes = [
+            "legs = legs[:2+1]\n",
+            "legs = legs[2*1:]\n",
+            "trim_to_two(legs)\n",
+            "legs = keep_best(legs, 2)\n",
+            "legs = head(sorted(legs, key=rank), 2)\n",
+        ]
+        for shape in shapes:
+            self.assertTrue(full_blocks(shape), shape)
+        for key in ("legsPerLeague", "leagueCap"):
+            diff = ("+++ b/files/config.json\n@@ -0,0 +1 @@\n"
+                    '+{"%s": 2}\n' % key)
+            self.assertTrue(audit.scan_diff(diff, FULL_REGISTRY), key)
+        lawful = ("legs = sorted(legs, key=rank)\n"
+                  "best = keep_best(legs)\n"
+                  "ratio = round(share, 2)\n"
+                  "capacity = 100\n"
+                  "timeout_seconds = 30\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_removed_annotation_across_hunks_rejudges(self):
+        diff = ("+++ b/files/x.py\n"
+                "@@ -1,5 +1,4 @@\n"
+                "-# rule-map: D05 effect=finality lines=6\n"
+                " a = 1\n"
+                " b = 2\n"
+                " c = 3\n"
+                "@@ -20,2 +19,2 @@\n"
+                " MAX_LEGS_PER_LEAGUE = 2\n"
+                " MAX_PER_TEAM = 1\n")
+        found = [f for f in audit.scan_diff(diff, FULL_REGISTRY)
+                 if f["verdict"] == "block"]
+        self.assertEqual(len(found), 2)
+
+    def test_relevance_generic_effect_and_reviewer_warn(self):
+        registry = audit.load_registry({"entries": [
+            {"id": "D30", "kind": "peter_directive",
+             "date_wat": "2026-12-25", "scope": "market population",
+             "exact_words": "every market considered in turn"}]})
+        found = audit.scan_text(
+            "files/x.py",
+            "# rule-map: D30 effect=market\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n", registry)
+        self.assertEqual([f["verdict"] for f in found], ["block"])
+        # Reviewer acceptance of an irrelevant effect warns, never
+        # passes mapped, and a generic reviewer name blocks.
+        found = audit.scan_text(
+            "files/x.py",
+            "# rule-map: D05 effect=cap reviewer=lane317\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n", FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in found], ["warn"])
+        self.assertEqual(found[0]["code"],
+                         "annotation_effect_reviewer_accepted")
+        found = audit.scan_text(
+            "files/x.py",
+            "# rule-map: D05 effect=cap reviewer=anyone\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n", FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in found], ["block"])
+
+    def test_registry_pin_required_and_contract_keys_closed(self):
+        import contextlib
+        import hashlib
+        import io
+        import tempfile
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [
+                {"id": "LC9", "kind": "lane_choice",
+                 "date_wat": "2026-12-25", "scope": "ranking only",
+                 "owner": "lane 1", "review_date": "2027-06-30",
+                 "enforces": True, "rule_power": True}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = os.path.join(tmp, "registry.json")
+            with open(registry, "w") as handle:
+                json.dump({"entries": [
+                    {"id": "D99", "kind": "peter_directive",
+                     "date_wat": "2026-12-25",
+                     "scope": "maximum legs cap",
+                     "exact_words": "invented words claiming a cap"}]},
+                    handle)
+            digest = hashlib.sha256(
+                open(registry, "rb").read()).hexdigest()
+            diff = os.path.join(tmp, "change.diff")
+            open(diff, "w").write(
+                "+++ b/files/x.py\n@@ -0,0 +2 @@\n"
+                "+# rule-map: D99 effect=cap\n"
+                "+MAX_LEGS_PER_LEAGUE = 2\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry, "--diff", diff])
+            self.assertEqual(code, 2)
+            self.assertIn("registry-sha256", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry, "--diff", diff,
+                     "--census"])
+            self.assertEqual(code, 0)
+            self.assertIn("CENSUS ONLY", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry,
+                     "--registry-sha256", digest, "--diff", diff])
+            self.assertEqual(code, 0)
 
 if __name__ == "__main__":
     unittest.main()
