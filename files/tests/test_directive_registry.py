@@ -568,5 +568,67 @@ class Lane337RepairTest(unittest.TestCase):
         self.assertEqual(brief_lint.lint_brief(lawful, REGISTRY), [])
 
 
+class Lane358RepairTest(unittest.TestCase):
+    """Lane 348 re-review5 probes. Set, fixed and placed verbs,
+    keyword noun colon shapes and minimum odds passed clean, and
+    lawful quantity per panel or shift wording refused."""
+
+    def _assert_routes_s4(self, shapes):
+        for shape in shapes:
+            brief = compliant_brief("D21") + shape + "\n"
+            failures = brief_lint.lint_brief(brief, REGISTRY)
+            self.assertTrue(any("S4" in f for f in failures),
+                            (shape, failures))
+
+    def test_set_fixed_placed_verbs_route_s4(self):
+        self._assert_routes_s4([
+            "Cap set at two legs.",
+            "Ceiling set at odds 2.10.",
+            "Ceiling fixed at 2.10 odds.",
+            "Ceiling placed at odds 2.10.",
+            "Limit set to two slips.",
+            "Quota set at two slips.",
+            "Odds floor set at 1.19.",
+        ])
+        lawful = compliant_brief("D21") + (
+            "Cap set at two reviewers. Ceiling set at 500 words. "
+            "Limit set to two pages. Floor set at two reviewers "
+            "for the panel.\n")
+        self.assertEqual(brief_lint.lint_brief(lawful, REGISTRY), [])
+
+    def test_keyword_rule_noun_colon_or_equals_routes_s4(self):
+        self._assert_routes_s4([
+            "Maximum legs: two.",
+            "Maximum legs equals two.",
+            "Cap on legs: two.",
+            "Maximum legs = two.",
+        ])
+
+    def test_minimum_odds_routes_s4_like_floor(self):
+        self._assert_routes_s4([
+            "Minimum odds 1.19.",
+            "Odds minimum 1.19.",
+            "Floor odds 1.19.",
+            "Minimum of 1.19 odds.",
+        ])
+        lawful = compliant_brief("D21") + (
+            "Minimum two workers on the suite. Floor of two "
+            "reviewers for the panel. Minimum two reviewers "
+            "per panel.\n")
+        self.assertEqual(brief_lint.lint_brief(lawful, REGISTRY), [])
+
+    def test_quantity_per_lawful_unit_passes_rule_unit_refuses(self):
+        lawful = compliant_brief("D21") + (
+            "Cap reviewers at two per panel. Limit workers to "
+            "two per shift. Maximum two reviewers per panel. "
+            "Two reviewers per panel, three tests per suite.\n")
+        self.assertEqual(brief_lint.lint_brief(lawful, REGISTRY), [])
+        self._assert_routes_s4([
+            "Two per league.",
+            "Two per fixture.",
+            "Maximum two per league.",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
