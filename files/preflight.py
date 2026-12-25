@@ -1249,7 +1249,10 @@ def _heredoc_delimiters(line):
     delimiter shape inside quotes or a comment opens nothing.
     The quoted flag matters because shell expands substitution
     inside an unquoted heredoc while writing the file, and
-    expands nothing inside a quoted one (lane753)."""
+    expands nothing inside a quoted one (lane753). A backslash
+    before or inside the delimiter word quotes it the same way,
+    and the closing word drops the backslash, so the delimiter
+    recorded here is the unescaped word (lane764)."""
     found = []
     quote = None
     started = False
@@ -1313,11 +1316,34 @@ def _heredoc_delimiters(line):
                     started = True
                     continue
             else:
-                match = re.match(r"[A-Za-z_][A-Za-z0-9_.-]*",
-                                 line[j:])
-                if match:
-                    found.append((match.group(0), strip_tabs, False))
-                    i = j + match.end()
+                # Bare or backslash-quoted delimiter word. An
+                # escaped character joins the word literally and
+                # quotes the whole delimiter, leading, mid-word,
+                # or doubled backslash alike; the closing word
+                # is the unescaped text, matched exactly. A
+                # quote mark still ends the word, so the
+                # partially quoted form keeps failing closed as
+                # unterminated (lane764).
+                chars = []
+                quoted = False
+                k = j
+                while k < len(line):
+                    ch = line[k]
+                    if ch == "\\" and k + 1 < len(line):
+                        chars.append(line[k + 1])
+                        quoted = True
+                        k += 2
+                    elif ch.isalnum() or ch in "_.-":
+                        if not chars and ch.isdigit():
+                            break
+                        chars.append(ch)
+                        k += 1
+                    else:
+                        break
+                if chars:
+                    found.append(
+                        ("".join(chars), strip_tabs, quoted))
+                    i = k
                     started = True
                     continue
             i += 2
@@ -1483,13 +1509,34 @@ def scan_body_bytes(data):
                     # in relative, home, and absolute spellings,
                     # destination file under it included. The
                     # word live alone is a spelling, not the
-                    # root (lane753). A destination named
-                    # preflight.py settles here as F9 only,
-                    # because the mention branch above stands
-                    # down for that argument token.
+                    # root (lane753). Segments normalise first,
+                    # empty and dot dropped and dot-dot resolved
+                    # lexically, so a double slash, a dot, or a
+                    # child and dot-dot between the goal
+                    # directory and files still names the same
+                    # live directory, and a path resolving away
+                    # from it settles clean (lane764). Lexical
+                    # only: a symlink alias carries no goal
+                    # segment and traversal past the root keeps
+                    # its dot-dot segments, both reviewer
+                    # reading under the digest fence. A
+                    # destination named preflight.py settles
+                    # here as F9 only, because the mention
+                    # branch above stands down for that
+                    # argument token.
+                    normalised = []
+                    for part in parts:
+                        if part in ("", "."):
+                            continue
+                        if part == ".." and normalised \
+                                and normalised[-1] != "..":
+                            normalised.pop()
+                        else:
+                            normalised.append(part)
                     if any(pair == ("daily-oracle-report-pipeline",
                                     "files")
-                           for pair in zip(parts, parts[1:])):
+                           for pair in zip(normalised,
+                                           normalised[1:])):
                         trigger = True
                 if any(_identity(a).lower() == "run"
                        and _identity(b).lower() == "folder"
