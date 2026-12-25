@@ -255,7 +255,9 @@ class TestMainNoBetNone(unittest.TestCase):
         br.main([])  # explicit argv: None would parse the test runner's sys.argv
         report = open(os.path.join(self.dir, "report.html")).read()
         self.assertIn(
-            "No bet (no_odds): no odds were available to price "
+            # Test-change-reason (lane 114): the reason code
+            # prints as separate full words, never underscores.
+            "No bet (no odds): no odds were available to price "
             "a market.", report)
         self.assertNotIn("None%", report)
         # Test-change-reason: the gate-clean selection carries

@@ -544,7 +544,7 @@ def _information_test_html(run_dir):
             rep = json.load(f)
         o = rep["overall"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ("<p class=\"sub\">Information test (P0-2): not yet "
+        return ("<p class=\"sub\">Information test: not yet "
                 "published for this board \u2014 no "
                 "information_test.json in the run folder.</p>")
 
@@ -579,7 +579,7 @@ def _information_test_html(run_dir):
         for t in (rep.get("claims_recommendation") or {}).values())
     bars = rep.get("r12_bars") or {}
     return (
-        "<div class=\"postmortem\"><h3>Information test (P0-2): do we "
+        "<div class=\"postmortem\"><h3>Information test: do we "
         "know anything the closing price does not?</h3>"
         "<p>Resolved picks with a de-vigged close: %s over %s days. "
         "Engine weight w-hat %s, 95%% CI %s (prior fit %s). Paired "
@@ -590,7 +590,7 @@ def _information_test_html(run_dir):
         "claims are narrowed to what it proves.</p>"
         "<table><tr><th>League tier</th><th>n</th><th>w-hat [CI]</th>"
         "<th>Brier diff [CI]</th><th>Log-loss diff</th>"
-        "<th>CLV coverage (of decisive)</th><th>CLV mean (log)</th></tr>%s</table>"
+        "<th>Closing line value coverage, decisive picks</th><th>Closing line value mean, log scale</th></tr>%s</table>"
         "<ul>%s</ul></div>" % (
             rep.get("n_primary"), rep.get("days_primary"),
             num(o.get("w_hat")), ci(o.get("w_ci")),
@@ -791,7 +791,7 @@ def render_two_picks(v):
         if not pick:
             return "%s: none" % label
         return ("%s: <b>%s %s</b> @ <b>%s</b> · confidence <b>%s%%</b>"
-                " · EV <b>%s pts</b>"
+                " · value margin <b>%s points</b>"
                 % (label, esc(_display_market_name(pick.get("market"), pick.get("specifier")) or "?"),
                    esc(pick.get("outcome") or ""),
                    fmt_odds(pick.get("odds")),
@@ -854,9 +854,9 @@ def _gv_prob(p):
 
 
 def _gv_pts(d):
-    """A points distance/delta as '+x.x pts'; None/invalid -> 'not available'."""
+    """A points distance as plus x.x points, or not available."""
     try:
-        return f"{float(d):+.1f} pts"
+        return f"{float(d):+.1f} points"
     except (TypeError, ValueError):
         return GV_NOT_AVAILABLE
 
@@ -1049,12 +1049,12 @@ def render_llm_check_line(v):
 
 def time_block(hour):
     if hour < 6:
-        return ("early", "Early — 00:00–06:00 WAT")
+        return ("early", "Early, 00:00 to 06:00 Nigerian time")
     if hour < 12:
-        return ("morning", "Morning — 06:00–12:00 WAT")
+        return ("morning", "Morning, 06:00 to 12:00 Nigerian time")
     if hour < 18:
-        return ("afternoon", "Afternoon — 12:00–18:00 WAT")
-    return ("evening", "Evening — 18:00–23:59 WAT")
+        return ("afternoon", "Afternoon, 12:00 to 18:00 Nigerian time")
+    return ("evening", "Evening, 18:00 to 23:59 Nigerian time")
 
 
 # ---------------------------------------------------------------- slips
@@ -1560,7 +1560,7 @@ def _fmt_table_row(row):
         if row.get("pos") is not None:
             parts.append(f"Pos {row['pos']}")
         if row.get("pointsTotal") is not None:
-            parts.append(f"{row['pointsTotal']} pts")
+            parts.append(f"{row['pointsTotal']} points")
         w = row.get("winTotal")
         d = row.get("drawTotal")
         l = row.get("lossTotal")
@@ -2469,7 +2469,7 @@ def raw_rows(event, verdict, msport, enrich=None):
         extra = []
     for metric, value, source, ts, present in extra:
         add(metric, value,
-            source if enrich is not None else "enrichment_v2.json (not loaded for this build)",
+            source if enrich is not None else "Enrichment record not loaded for this build",
             ts, present and enrich is not None)
     return rows
 
@@ -3374,7 +3374,7 @@ def future_selections_index_html(verdicts, now, anchor_by_id=None):
     if not rows:
         parts.append("<p>No future selections on this board.</p>")
         return "\n".join(parts)
-    parts.append("<table><tr><th>Kickoff WAT</th><th>Fixture</th>"
+    parts.append("<table><tr><th>Kickoff, Nigerian time</th><th>Fixture</th>"
                  "<th>Selection</th><th>Odds</th>"
                  "<th>Confidence</th></tr>")
     for row in rows:
@@ -3790,7 +3790,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         f"<span class='teams'>{n}. {esc(v['home'])} v {esc(v['away'])}</span>"
         f"<span class='badge {badge}'>{esc({'Slip-eligible': 'Can be used in slips', 'Analysis pick (watchlist)': 'Analysis only'}.get(pick_label, pick_label))}</span></div>"
         f"<div class='meta'>{esc(v['league'])} · Kickoff "
-        f"{esc(kickoff_short(v))} WAT</div>"
+        f"{esc(kickoff_short(v))} Nigerian time</div>"
         f"{flag_html}"
         f"<div class='final'><small>Final pick</small>"
         f"<strong>{esc(final_text)}</strong></div>"
@@ -3801,7 +3801,7 @@ def fixture_card(n, verdict, event, msport, story=None, enrich=None,
         f"<span>Odds</span></div>"
         f"<div class='fact'><b>{esc(ev_text)}</b>"
         f"<span>Price value</span></div>"
-        f"<div class='fact'><b>{esc(kickoff_short(v))} WAT</b>"
+        f"<div class='fact'><b>{esc(kickoff_short(v))} Nigerian time</b>"
         f"<span>Kickoff</span></div></div>"
         f"<details><summary>Why this pick</summary>{body}</details>"
         f"{raw_html}{inv_html}</article>")
@@ -4437,7 +4437,7 @@ def ad_wiring_section(verdicts, slips, events, coverage=None,
                 text += "\nCandidate log validation FAIL: " + \
                     "; ".join(problems)
             parts.append(
-                "<h3>Edge distribution (H3)</h3>"
+                "<h3>Edge distribution</h3>"
                 "<details><summary>Full edge distribution"
                 "</summary><pre>" + esc(text) + "</pre></details>")
         except Exception as exc:
@@ -4612,7 +4612,7 @@ def _p0_claims_html(run_dir, date):
          "&ge;%s resolved per bin, &ge;%s days, with a confidence "
          "interval; sample size printed" % (min_bin, min_days),
          _status("hit_rate", "Not claimed on this board")),
-        ("CLV (closing-line value)",
+        ("Closing line value",
          "&ge;%.0f%% closing-price coverage; labelled soft "
          "(same-feed reference); tiers never pooled" % (100 * min_cov),
          _status("clv", "Not claimed on this board")),
@@ -4747,7 +4747,7 @@ def _p0_info_html(run_dir, date):
         data.get("overall"), dict) else {}
     if overall:
         table += ("<p>Overall: n=%s over %s days, w-hat %s (CI %s), "
-                  "Brier diff %s, log-loss diff %s, CLV coverage %s "
+                  "Brier difference %s, log loss difference %s, closing line value coverage %s "
                   "(soft, same-feed).</p>" % (
                       esc(overall.get("n", "not recorded")),
                       esc(overall.get("days", "not recorded")),
@@ -4788,7 +4788,7 @@ def _p0_edge_html(verdicts):
         if e is not None:
             edges.append(e)
     if not edges:
-        return ("<h3>Edge distribution (H3)</h3><p class='note'>Edge "
+        return ("<h3>Edge distribution</h3><p class='note'>Edge "
                 "distribution unavailable: no selection on this board "
                 "carries a numeric value_edge.</p>")
     edges.sort()
@@ -4803,21 +4803,22 @@ def _p0_edge_html(verdicts):
             ("0 to 2", lambda e: 0 <= e < 2), ("2 to 5", lambda e: 2 <= e < 5),
             ("5 to 10", lambda e: 5 <= e < 10), (">= 10", lambda e: e >= 10)]
     rows = "".join(
-        "<tr><td>%s pts</td><td>%d</td><td>%.1f%%</td></tr>"
+        "<tr><td>%s points</td><td>%d</td><td>%.1f%%</td></tr>"
         % (esc(label), c, 100.0 * c / n)
         for label, test in bins
         for c in [sum(1 for e in edges if test(e))])
     pos = sum(1 for e in edges if e > 0)
     big = sum(1 for e in edges if e >= 10)
-    return ("<h3>Edge distribution (H3) — claimed value edge, "
+    return ("<h3>Edge distribution, claimed value edge, "
             "selections only</h3>"
-            "<p>n=%d selections with a recorded edge; median %+.1f pts, "
-            "mean %+.1f, p10 %+.1f, p25 %+.1f, p75 %+.1f, p90 %+.1f, "
+            "<p>%d selections with a recorded edge; median %+.1f points, "
+            "mean %+.1f, tenth percentile %+.1f, twenty fifth percentile %+.1f, "
+            "seventy fifth percentile %+.1f, ninetieth percentile %+.1f, "
             "min %+.1f, max %+.1f (nearest-rank percentiles). "
-            "%d/%d (%.1f%%) claim a positive edge; %d claim &ge;10 pts "
+            "%d of %d (%.1f%%) claim a positive edge; %d claim at least 10 points "
             "and carry the board's large-edge flag. Claimed edge is "
             "the model's own number, not proven edge — see the "
-            "information test. The candidate-row H3 distribution "
+            "information test. The candidate row distribution "
             "(every priced candidate, edge component floored/capped "
             "shares) is in Board honesty above; this table is the "
             "shipped selections only.</p>"
@@ -4875,17 +4876,21 @@ def _p0_devig_html(run_dir, date, verdicts):
         str(v.get("devig_method_live")) for v in verdicts or []
         if isinstance(v, dict) and v.get("devig_method_live"))
     if live_methods:
-        live_txt = ("Shin (3-way) / power (otherwise), P0 live; "
+        live_txt = ("Shin for three outcome books, power otherwise, live; "
                     "methods on shipped picks %s" % dict(live_methods))
     else:
-        live_txt = "%s (pre-P0 live method; no P0 devig repricing " \
-                   "recorded on this board)" % (live or "power")
+        live_name = ("Shin for three outcome books, power otherwise"
+                     if "shin" in str(live or "").lower()
+                     else (live or "power"))
+        live_txt = "%s (earlier live method, no de-vigging repricing " \
+                   "recorded on this board)" % live_name
     return ("<h3>De-vig method</h3><p>Live de-vig: <b>%s</b> "
             "(edge basis on this board: %s). Shadow/comparators: %s, "
             "against power and proportional (legacy).%s</p>"
             % (esc(live_txt), esc(dict(basis) or "none"),
-               esc(shadow_method or "Shin for 3-way books, power "
-                                     "fallback; power otherwise"),
+               esc(shadow_method or "Shin for three outcome books, "
+                                     "power as fallback, power "
+                                     "otherwise"),
                detail))
 
 
@@ -5032,7 +5037,7 @@ def _p0_candidate_html(run_dir, date, verdicts, events):
             return ("<h3>Candidate coverage</h3><p>Candidate log "
                     "written: %s (full offered log, rolling; priced "
                     "rows in the permanent candidate table). Offered "
-                    "/ priced / selected counts are in the H3 Edge "
+                    "/ priced / selected counts are in the edge "
                     "distribution block in Board honesty above.</p>"
                     % esc(", ".join(logs)))
     # Fall back to the coverage ledger already computed from the
@@ -5100,7 +5105,7 @@ def p0_live_section(verdicts, events=None, run_dir=None, date=None):
             blocks.append("<p class='note'>%s unavailable: %s</p>"
                           % (esc(fn.__name__), esc(str(exc))))
     return ("<h2 id='p0-live'>Claims, information test and edge "
-            "honesty (P0 live)</h2>\n"
+            "honesty, live</h2>\n"
             "<p class='sub'>What this board may and may not claim, "
             "with the evidence bar for each claim. Shadow/record-only "
             "items decide nothing and are labelled as such.</p>\n"
@@ -5145,7 +5150,7 @@ def p1_shadow_section(run_dir=None, date=None):
         "<b>%s</b> (recorded, not applied — no edge claim while it is "
         "0). Lower-bound ranking, calibration ladder, joint honesty, "
         "xG-fallback buckets and ledger verification run live (next "
-        "section); NB corners / Dixon-Coles probability spaces recorded "
+        "section). Note: corners and Dixon-Coles probability spaces are recorded "
         "beside this board: %s. Corners flag stays OFF.</p>\n"
         % (cal.get("n_primary"), cal.get("days_primary"),
            blend.get("w_hat"), esc(counts))
@@ -5203,7 +5208,7 @@ def audit_live_section(run_dir=None, date=None):
             ident = doc.get("identity_precision_recall") or {}
             extra.append(
                 "%s: draw n=%s log-loss gain=%s nats (held-out bar "
-                "unmet), CLV hierarchy coverage=%s, identity=%s "
+                "unmet), closing line value hierarchy, coverage is %s, identity is %s "
                 "(doctrine gated)" % (
                     label, draw.get("n"), draw.get("logloss_gain_nats"),
                     clv.get("hierarchy_coverage"), ident.get("status")))
@@ -5242,13 +5247,14 @@ def audit_live_section(run_dir=None, date=None):
                   else "unpromoted until its bars clear")
     return (
         "<h2 id='audit-live'>Audit slices — live wiring, gated claims</h2>\n"
-        "<p class='sub'>Lower-bound EV is a live ranking input "
-        "(stamped %s selections, mean cautious value margin %s, "
-        "negative share %s, "
-        "LB-best agrees with shipped pick %s). Calibration ladder "
+        "<p class='sub'>The cautious value margin is a live ranking input "
+        "(stamped on %s selections, mean cautious value margin %s, "
+        "negative share %s, cautious value margin best agrees with "
+        "the shipped pick %s). Calibration ladder "
         "rungs applied as identity until the fitted-map bar clears: "
-        "%s. xG buckets: %s. Bundle ledger: %s (%s entries, head %s). "
-        "Learned blend weight w_hat=%s, not applied: %s; corners "
+        "%s. Expected goals buckets: %s. Bundle ledger: %s (%s entries, "
+        "record identity %s). "
+        "Learned blend weight %s, not applied: %s; corners "
         "flag %s, APWin %s.%s</p>\n"
         % (lb.get("stamped"), lb.get("mean_lb_ev"),
            lb.get("negative_lb_ev_share"),
@@ -6107,9 +6113,9 @@ def main(argv=None):
         _cutoff_time = build_time + _buffer_td(
             minutes=board_presentation.BOOKABLE_BUFFER_MINUTES)
     header_times = (
-        f"Built {build_time.strftime('%Y-%m-%d %H:%M UTC')}; "
+        f"Built {build_time.strftime('%Y-%m-%d %H:%M Coordinated Universal Time')}; "
         f"delivery {_delivery}; booking cutoff: kickoff after "
-        f"{_cutoff_time.strftime('%H:%M UTC')} at build (more than "
+        f"{_cutoff_time.strftime('%H:%M Coordinated Universal Time')} at build (more than "
         f"30 minutes after booking; booking re-checks).")
     _scored_days = verdicts_data.get("scored_days")
     _sample = (verdicts_data.get("graded_sample_size")
@@ -6250,13 +6256,23 @@ without scattering audit tables through the main reading path.</p>
 <footer>{notes_section}</footer></section>
 </main><script>{REPORT_JS}</script></body></html>"""
 
+    out = os.path.join(BASE, "report.html")
+    # Whole reader surface proof (lane 114): recorded rationale
+    # and evidence text the generator does not own is rewritten
+    # into full words at the output boundary, and the finished
+    # document is scanned whole. Anything banned remaining
+    # fails the build closed before any file is written, so a
+    # wording failure never leaves new board data beside a
+    # stale report from an earlier generation.
+    import reader_wording
+    doc = reader_wording.clean_and_scan(
+        _scrub_template_text(board_presentation.clean_dashes(doc)),
+        "report")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(doc)
     with open(os.path.join(BASE, "board_data.json"), "w",
               encoding="utf-8") as f:
         json.dump(_board_data, f, indent=2)
-    out = os.path.join(BASE, "report.html")
-    with open(out, "w", encoding="utf-8") as f:
-        f.write(_scrub_template_text(
-            board_presentation.clean_dashes(doc)))
     print(f"Wrote {out}: {os.path.getsize(out) / 1024 / 1024:.2f} MB")
     if getattr(args, "checklist_closeout", None):
         rc = run_checklist_closeout(

@@ -498,7 +498,7 @@ def stats_rows(br, event, enrich, team_news_entry):
                            l.get("verdict", "?"))
             for l in legs if isinstance(l, dict)) or "none recorded"
         add("Team news (midday check %s)"
-            % (team_news_entry.get("checked_at") or "12:00–12:25 WAT"),
+            % (team_news_entry.get("checked_at") or "12:00 to 12:25 Nigerian time"),
             "%s — Leg verdicts: %s" % (findings, leg_txt)
             if findings else "Leg verdicts: %s" % leg_txt)
     else:
@@ -835,7 +835,7 @@ def fixture_block(br, n, fx, event, verdict, enrich, msport_entry,
     else:
         head.append("<span class='badge nobet'>No selection</span>")
     head.append("</div>")
-    head.append("<div class='meta'>%s · %s, %s · Kickoff %s WAT%s · %s · "
+    head.append("<div class='meta'>%s · %s, %s · Kickoff %s Nigerian time%s · %s · "
                 "%s</div>"
                 % (esc(league), esc(day), esc(date), esc(kickoff),
                    (" · " + esc(tlabel)) if tlabel else "",
@@ -935,8 +935,11 @@ def _generated_now(generated_at):
     order. Determinism holds: the stamp is an input, so a fixed
     stamp renders byte-identical output."""
     text = str(generated_at or "").strip()
-    if text.endswith(" WAT"):
-        text = text[:-4].strip().replace(" ", "T") + "+01:00"
+    for suffix in (" Nigerian time", " WAT"):
+        if text.endswith(suffix):
+            text = text[:-len(suffix)].strip().replace(
+                " ", "T") + "+01:00"
+            break
     return _bp.parse_time(text)
 
 
@@ -955,7 +958,7 @@ def future_selections_index_html(br, verdicts, now):
     if not rows:
         parts.append("<p>No future selections on this board.</p>")
     else:
-        parts.append("<table><tr><th>Kickoff WAT</th>"
+        parts.append("<table><tr><th>Kickoff, Nigerian time</th>"
                      "<th>Fixture</th><th>Selection</th>"
                      "<th>Odds</th><th>Confidence</th></tr>")
         for row in rows:
@@ -1155,7 +1158,13 @@ def render(br, fixtures, ctx, date, generated_at, title_suffix=""):
            % (esc(date), esc(title_suffix), br.CSS + FULL_DATA_CSS,
               hero_html, dash, index_html, excluded_html, esc(date),
               "".join(blocks), br.REPORT_JS))
-    return br.board_presentation.clean_dashes(doc), stats
+    # Whole reader surface proof (lane 114): recorded evidence
+    # text is rewritten into full words and the finished
+    # document is scanned whole before any caller writes it.
+    import reader_wording
+    return reader_wording.clean_and_scan(
+        br.board_presentation.clean_dashes(doc),
+        "all fixtures"), stats
 
 def _sha256_file(path):
     h = hashlib.sha256()
@@ -1239,7 +1248,7 @@ def main(argv=None):
                     help="Deprecated and ignored: the file is never "
                          "split. Accepted so old callers do not break.")
     ap.add_argument("--generated-at", default=None,
-                    help="Dashboard generation timestamp (WAT). Default: "
+                    help="Dashboard generation timestamp, Nigerian time. Default: "
                          "now. Pass a fixed value for byte-identical "
                          "re-runs.")
     args = ap.parse_args(argv)
@@ -1386,7 +1395,7 @@ def main(argv=None):
            "listed": fixtures_raw, "excluded": excluded_records}
 
     generated_at = args.generated_at or datetime.now(WAT).strftime(
-        "%Y-%m-%d %H:%M WAT")
+        "%Y-%m-%d %H:%M Nigerian time")
 
     out = args.out
     if out is None:
@@ -1398,6 +1407,11 @@ def main(argv=None):
     import board_presentation  # dash guard for generated text
     from market_register import scrub_template_text
     doc = scrub_template_text(board_presentation.clean_dashes(doc))
+    # Final byte proof (lane 114): the template scrub and dash
+    # cleaner run after the render scan, so the exact bytes
+    # written are cleaned and scanned once more here.
+    import reader_wording
+    doc = reader_wording.clean_and_scan(doc, "all fixtures report")
     size_mb = len(doc.encode("utf-8")) / 1024 / 1024
     if args.split_mb is not None:
         print("Note: --split-mb is ignored; one full-data file, "
