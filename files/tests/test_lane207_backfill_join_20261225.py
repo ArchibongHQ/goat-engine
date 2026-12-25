@@ -129,3 +129,7 @@ class StoryVerdictMergeTest(unittest.TestCase):
             rows = json.load(open(os.path.join(tmp, "verdicts.json")))
             self.assertEqual(len(rows), 2)
             self.assertTrue(rows[1]["universe_refresh_addition"])
+            self.assertEqual(rows[1]["verdict"], "SELECTION")
+            self.assertIsNone(rows[1]["selection"])
+            self.assertAlmostEqual(
+                rows[1]["implied_prob"], round(1 / 1.8, 6))

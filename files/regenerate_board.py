@@ -458,6 +458,24 @@ def merge_missing_story_verdicts(run_dir):
         if row.get("eventId") and row["eventId"] not in known:
             addition = dict(row)
             addition["universe_refresh_addition"] = True
+            # Board rows carry verdict SELECTION or NO_BET, a
+            # plain selection field, specifier and implied
+            # probability. Story rows carry the selection as a
+            # dictionary and no verdict field, which crashed
+            # the report tally. Normalise to board shape
+            # without changing the pick: the story selection
+            # dictionary is preserved whole beside it.
+            if isinstance(addition.get("selection"), dict):
+                addition["story_selection"] = addition["selection"]
+                addition["selection"] = None
+            addition.setdefault(
+                "verdict",
+                "NO_BET" if addition.get("no_bet") else "SELECTION")
+            addition.setdefault("specifier", "")
+            if addition.get("implied_prob") is None and addition.get(
+                    "odds"):
+                addition["implied_prob"] = round(
+                    1.0 / float(addition["odds"]), 6)
             appended.append(addition)
             known.add(row["eventId"])
     if appended:
