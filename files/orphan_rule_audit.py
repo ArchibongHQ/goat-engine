@@ -112,20 +112,25 @@ SLICE_CAP = re.compile(
 # the digit names a report, a width or a wait, do not.
 _COUNT_WORD = (r"(?:one|two|three|four|five|six|seven|eight|nine"
                r"|ten|eleven|twelve|thirteen|fourteen|fifteen"
-               r"|sixteen|seventeen|eighteen|nineteen|twenty"
-               r"|dozen|\d+)")
-_COUNT_SUFFIX = (r"(?:_?(?:legs|picks|bets|selections|fixtures"
-                 r"|matches|teams|entries|rows|items|candidates))?"
-                 r"\s*\(")
+               r"|sixteen|seventeen|eighteen|nineteen"
+               r"|(?:twenty|thirty|forty|fifty|sixty|seventy"
+               r"|eighty|ninety)(?:one|two|three|four|five|six"
+               r"|seven|eight|nine)?|hundred|dozen|\d+)")
+_COUNT_NOUN = (r"(?:legs|leg|picks|pick|bets|bet|selections"
+               r"|selection|fixtures|fixture|matches|match|teams"
+               r"|team|entries|entry|rows|row|items|item"
+               r"|candidates|candidate)")
+_COUNT_SUFFIX = r"(?:_?" + _COUNT_NOUN + r")?\s*\("
 _SELECT_VERB = (r"(?:first|take|choose|best|pick|select|keep|top"
                 r"|head|grab|shortlist)")
 HELPER_CAP = re.compile(
-    r"\b\w*(?:trim|truncate|cap|limit)_(?:to|at)_"
+    r"\b\w*(?:trim|truncate|cap|limit)_(?:(?:to|at)_)?"
     + _COUNT_WORD + _COUNT_SUFFIX
     + r"|\bkeep_" + _COUNT_WORD + _COUNT_SUFFIX
     + r"|\b" + _SELECT_VERB + r"(?:_(?:top|best))?_"
     + _COUNT_WORD + _COUNT_SUFFIX
     + r"|\b" + _SELECT_VERB + r"\d+" + _COUNT_SUFFIX
+    + r"|\b" + _SELECT_VERB + r"_" + _COUNT_NOUN + r"_?\d+\s*\("
     + r"|\b(?:keep_best|keep_top|select_best|best_of|top_n|head"
     r"|first_n|take_first|trim|truncate|limit_to|cap_at|keep|take"
     r"|first|limit|cap)\w*\s*\(.*\,\s*\d+\s*\)",
@@ -148,23 +153,40 @@ DELETE_STMT = re.compile(
 _FLAG_NAMES = (r"(?:bookable|eligible|allowed|admitted|qualified"
                r"|excluded|dropped|watchlist|demoted|banned|blocked"
                r"|ineligible)")
+# A flag write judges at any boolean or falsy value: eligible
+# set to 0 or None fences exactly as eligible set to False.
+_FLAG_VALUE = r"(?:True|False|None|0(?:\.0*)?|''|\"\"|\[\]|\{\})"
+_UPDATE_KWARGS = (r"(?:\w+\s*=\s*[^,()]+,\s*)*" + _FLAG_NAMES
+                  + r"\s*=\s*" + _FLAG_VALUE + r"\b")
+_UPDATE_DICT = (r"\{"
+                r"(?:\s*['\"][\w-]+['\"]\s*:\s*"
+                r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,{}]+),\s*)*"
+                r"\s*['\"]" + _FLAG_NAMES
+                + r"['\"]\s*:\s*" + _FLAG_VALUE + r"\b")
+_UPDATE_PAIRS = (r"[\[(]\s*"
+                 r"(?:\(\s*['\"][\w-]+['\"]\s*,\s*"
+                 r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,()]+)"
+                 r"\)\s*,\s*)*"
+                 r"\(\s*['\"]" + _FLAG_NAMES
+                 + r"['\"]\s*,\s*" + _FLAG_VALUE + r"\b")
 FLAG_ASSIGN = re.compile(
-    r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*(?:True|False)\b"
+    r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*" + _FLAG_VALUE + r"\b"
     r"|^\s*\w+\[\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*\]\s*=\s*(?:True|False)\b"
+    + r"['\"]\s*\]\s*=\s*" + _FLAG_VALUE + r"\b"
     r"|^\s*setattr\s*\(\s*[\w.]+\s*,\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*,\s*(?:True|False)\b"
-    r"|^\s*[\w.]+\.update\s*\(\s*"
-    r"(?:\w+\s*=\s*[^,()]+,\s*)*" + _FLAG_NAMES
-    + r"\s*=\s*(?:True|False)\b"
-    # A flag key anywhere in the update dict judges, not only
-    # first: key order is ordinary code, so label first and
-    # eligible second is the same fence as eligible first.
-    r"|^\s*[\w.]+\.update\s*\(\s*\{"
-    r"(?:\s*['\"][\w-]+['\"]\s*:\s*"
-    r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,{}]+),\s*)*"
-    r"\s*['\"]" + _FLAG_NAMES
-    + r"['\"]\s*:\s*(?:True|False)\b")
+    + r"['\"]\s*,\s*" + _FLAG_VALUE + r"\b"
+    r"|^\s*[\w.]+\.update\s*\(\s*" + _UPDATE_KWARGS
+    # A flag key anywhere in the update judges, not only first,
+    # and in every ordinary spelling: a dict literal, a star
+    # dict, a dict() call with keywords, a dict literal or a
+    # pair sequence, or a bare pair sequence. Key order and
+    # spelling are ordinary code, so label first and eligible
+    # second is the same fence as eligible first.
+    + r"|^\s*[\w.]+\.update\s*\(\s*(?:\*\*\s*)?" + _UPDATE_DICT
+    + r"|^\s*[\w.]+\.update\s*\(\s*(?:\*\*\s*)?dict\s*\(\s*(?:"
+    + _UPDATE_KWARGS + r"|" + _UPDATE_DICT + r"|" + _UPDATE_PAIRS
+    + r")"
+    + r"|^\s*[\w.]+\.update\s*\(\s*" + _UPDATE_PAIRS)
 SET_DIFF_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*\1\s*-\s*[\{\[]")
 CONFIG_LIMIT = re.compile(
     r"(?:['\"](?:per[-_]?\w+|max[-_]?\w*|min[-_]?\w*|cap|limit|quota"

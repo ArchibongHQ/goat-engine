@@ -960,5 +960,48 @@ class Lane364Probes(unittest.TestCase):
         self.assertEqual(full_blocks(lawful), [])
 
 
+class Lane383Probes(unittest.TestCase):
+    """Ordinary update spellings from lane 383 must block."""
+
+    def test_update_spellings_flag_anywhere_block(self):
+        bodies = [
+            "    leg.update(**{'label': 'x', 'eligible': False})\n",
+            "    leg.update(dict(label='x', eligible=False))\n",
+            "    leg.update([('label', 'x'), ('eligible', False)])\n",
+            "    leg.update((('label', 'x'), ('bookable', False)))\n",
+            "    leg.update(dict([('label', 'x'),"
+            " ('eligible', False)]))\n",
+            "    leg.update({'label': 'x', 'eligible': 0})\n",
+            "    leg.update(label='x', eligible=0)\n",
+            "    leg.update(**{'label': 'x', 'eligible': None})\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.update(**{'label': 'eligible'})\n"
+                  "    leg.update(dict(label='x', seen=True))\n"
+                  "    leg.update([('label', 'x'), ('seen', 0)])\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_helper_low_shapes_block(self):
+        shapes = [
+            "legs = trim_eleven(legs)\n",
+            "legs = grab_legs2(legs)\n",
+            "legs = shortlist_legs2(legs)\n",
+            "legs = top2_leg(legs)\n",
+            "legs = take2_leg(legs)\n",
+            "legs = grab_twentyone(legs)\n",
+            "legs = first_twentyone(legs)\n",
+            "legs = grab_twentyone_legs(legs)\n",
+        ]
+        for shape in shapes:
+            self.assertTrue(full_blocks(shape), shape)
+        lawful = ("report = trim_eleven_reports(legs)\n"
+                  "report = grab_legs2_report(legs)\n"
+                  "report = first_twentyone_reports(legs)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+
 if __name__ == "__main__":
     unittest.main()
