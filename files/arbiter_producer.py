@@ -2652,22 +2652,18 @@ def apply_to_verdicts(result, rows, now=None):
                              "outcome": _candidate_final.get(
                                  "outcome")},
                             _candidate_final.get("chosen_engine")))
-                    # An invalid claim for a named calibration reason
-                    # (market source, unknown basis) still stamps for
-                    # audit. Identity, engine, schema, or hash faults
-                    # fail closed: the copy cannot be trusted.
-                    if _reason in (
-                            "claimed_probability_identity_mismatch",
-                            "claimed_probability_engine_mismatch",
-                            "claimed_probability_hash_mismatch",
-                            "claimed_probability_hash_uncomputable",
-                            "claimed_probability_unknown_field",
-                            "claimed_probability_missing_field",
-                            "claimed_probability_schema_invalid",
-                            "claimed_probability_fraction_invalid",
-                            "claimed_probability_percent_mismatch",
-                            "claimed_probability_scale_invalid",
-                            "claimed_probability_not_a_record"):
+                    fixture["_claimed_status_recomputed"] = _status
+                    fixture["_claimed_reason_recomputed"] = _reason
+                    # Audit-only invalid reasons are exactly the
+                    # named calibration reasons: market source and
+                    # unknown basis. Every other invalid reason
+                    # fails closed, including basis evidence, board
+                    # date, generation, signed time, source field,
+                    # push, snapshot, artefact, engine, specifier,
+                    # identity, schema, and hash faults.
+                    if _status == "invalid" and _reason not in (
+                            "probability_source_not_engine_claim",
+                            "claimed_probability_basis_unknown"):
                         _malformed = (
                             "the Arbiter final claimed probability "
                             "is invalid: " + str(_reason))
@@ -2769,10 +2765,15 @@ def apply_to_verdicts(result, rows, now=None):
                 "final_pick": final,
                 "claimed_probability": copy.deepcopy(
                     final.get("claimed_probability")),
-                "claimed_probability_status": final.get(
-                    "claimed_probability_status"),
-                "claimed_probability_reason": final.get(
-                    "claimed_probability_reason"),
+                "claimed_probability_status": fixture.get(
+                    "_claimed_status_recomputed",
+                    "missing" if final.get("claimed_probability")
+                    is None else "invalid"),
+                "claimed_probability_reason": fixture.get(
+                    "_claimed_reason_recomputed",
+                    final.get("claimed_probability_reason")
+                    if final.get("claimed_probability") is None
+                    else "claimed_probability_not_recomputed"),
             }
             for _attempt_field in (
                     "judge_latency_ms", "judge_attempts",

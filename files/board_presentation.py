@@ -1862,15 +1862,17 @@ def board_data(verdicts, build_time, delivery_time=None,
                        or _claimed_obj is not None)
         _pair = None
         if _signed:
-            _pair = claimed_probability.card_pair({
+            _card_row = {
                 "event_id": v.get("eventId") or v.get("event_id"),
                 "market": v.get("market"),
-                "specifier": v.get("specifier") or "",
                 "outcome": v.get("outcome"),
                 "chosen_engine": _stamp.get("chosen_engine")
                 or v.get("chosen_engine"),
                 "claimed_probability": _claimed_obj,
-            })
+            }
+            if "specifier" in v:
+                _card_row["specifier"] = v.get("specifier")
+            _pair = claimed_probability.card_pair(_card_row)
         reason = (no_bet_reason(v, build_time)
                   if v.get("verdict") != "SELECTION" else None)
         cards.append({
