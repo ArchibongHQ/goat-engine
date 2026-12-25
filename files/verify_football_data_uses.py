@@ -550,16 +550,45 @@ def check_use7(run_dir, run_date, events):
                         if e["pi_ratings"].get("covered")]
     detail["events_with_pi_block"] = len(attached)
     detail["events_pi_covered"] = len(attached_covered)
-    if len(attached) != len(events):
-        return ("FAIL", "only %d/%d events carry a pi_ratings block in "
-                "events.json" % (len(attached), len(events)), detail)
-    if len(attached_covered) != (fixtures.get("covered") or 0):
-        return ("FAIL", "events.json carries %d pi-covered blocks but the "
-                "coverage report says %d"
-                % (len(attached_covered), fixtures.get("covered")), detail)
     missing_files = ((doc.get("load_stats") or {})
                      .get("files_missing") or [])
     detail["missing_corpus_files"] = len(missing_files)
+    covered = fixtures.get("covered") or 0
+    uncovered = fixtures.get("uncovered")
+    if not isinstance(uncovered, int):
+        uncovered = fixtures["total"] - covered
+    detail["fixtures_uncovered"] = uncovered
+    corpus_incomplete = bool(missing_files) or replayed < 10000
+    if len(attached) != len(events):
+        # No covered fixture exists and the historical
+        # corpus is incomplete: every fixture is named
+        # ineligible for pi-ratings on this board and no
+        # value was invented or consumed. That is the same
+        # named unavailable contract uses one to five already
+        # carry, not a producer failure. A covered fixture
+        # with no attached block, or a complete corpus with
+        # no attachment, still fails below, because the
+        # producer should have attached what it had.
+        if covered == 0 and uncovered >= fixtures["total"] \
+                and corpus_incomplete \
+                and len(attached_covered) == 0:
+            return ("UNAVAILABLE",
+                    "pi-ratings covered 0 of %d fixtures; every "
+                    "fixture is named ineligible or uncovered "
+                    "for pi-ratings, the historical corpus is "
+                    "incomplete with %d requested files missing "
+                    "and %d matches replayed (proof bar "
+                    "10,000), and no pi value was invented or "
+                    "consumed. Ratings stay unavailable and are "
+                    "not proved live on this board"
+                    % (fixtures["total"], len(missing_files),
+                       replayed), detail)
+        return ("FAIL", "only %d/%d events carry a pi_ratings block in "
+                "events.json" % (len(attached), len(events)), detail)
+    if len(attached_covered) != covered:
+        return ("FAIL", "events.json carries %d pi-covered blocks but the "
+                "coverage report says %d"
+                % (len(attached_covered), fixtures.get("covered")), detail)
     if missing_files or replayed < 10000:
         return ("UNAVAILABLE",
                 "pi-ratings attached into %d/%d events and covered "

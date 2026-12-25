@@ -921,6 +921,230 @@ def final_gate(out_items, final, closeout=False,
     return False, nonblocking_fails
 
 
+def _pick_carries_missing_data(verdicts):
+    """True when a selection consumed expected goals or pi data.
+
+    The degraded disclosure below may only ship a board whose
+    picks never touched the missing inputs. A real, proxy or
+    mirrored expected goals stamp, a numeric expected goals
+    value, a positive expected goals weight, or a covered
+    pi-ratings value on a selection means the missing data
+    was consumed after all, and the disclosure must fail
+    closed instead of describing a goals-only board.
+    """
+    numeric_fields = (
+        "xg_home", "xg_away", "xg_total", "combined_xg",
+        "expected_goals_home", "expected_goals_away",
+        "home_xg", "away_xg", "pi_home", "pi_away",
+        "pi_rating_home", "pi_rating_away")
+    for row in verdicts or []:
+        if not isinstance(row, dict) \
+                or row.get("verdict") != "SELECTION":
+            continue
+        kind = str(row.get("xg_kind") or "none").strip().lower()
+        source = str(
+            row.get("xg_source") or "none").strip().lower()
+        if kind in ("real", "measured", "proxy", "proxy_shots",
+                    "shots-proxy", "mirrored", "copied"):
+            return True
+        if source not in ("", "none", "apwin"):
+            return True
+        for field in numeric_fields + ("xg_w_home", "xg_w_away"):
+            value = row.get(field)
+            if isinstance(value, (int, float)) \
+                    and not isinstance(value, bool) and value:
+                return True
+        pi = row.get("pi_ratings")
+        if isinstance(pi, dict) and pi.get("covered"):
+            return True
+        football = row.get("football_data")
+        if isinstance(football, dict) and football.get("covered") \
+                and isinstance(football.get("xg"), dict) \
+                and football["xg"]:
+            return True
+    return False
+
+
+def degraded_data_disclosure(items, verdicts, fd_proof=None,
+                             aimode_census=None):
+    """Lawful ship-with-fail disclosure from the degraded census.
+
+    Peter ruling, 25 Dec 2026: Google AI Mode expected goals
+    consumed zero is stated plainly, expected goals missing
+    for every team is printed as a data gap and never as
+    coverage, and structured analysis may proceed when the
+    hard gates are lawful. Producer health detection does
+    not move: a dead producer stays a FAIL on the checklist
+    face. This contract only supplies the recorded
+    ship-with-fail reason automatically, and only when the
+    governing census proves every part of the disclosure:
+    the dead or named unavailable producer is expected goals
+    alone, every fixture gap is named, the expected goals
+    step failed loudly with no stale reuse, Google consumed
+    zero with no defect missing, football-data and pi-ratings
+    fixtures are named ineligible with no eligible failure,
+    and no pick carries an expected goals or pi input. An
+    undisclosed gap, stale or proxy reuse, a consumed
+    missing input, or any other non-blocking failure returns
+    None and the final gate blocks exactly as before.
+    """
+    if isinstance(items, dict):
+        by_id = items
+    else:
+        by_id = {item.get("id"): item for item in items or []
+                 if isinstance(item, dict)}
+    nonblocking_fails = [
+        item_id for item_id, item in by_id.items()
+        if isinstance(item, dict)
+        and item.get("status") == "FAIL"
+        and not item.get("blocking")]
+    covered = [item_id for item_id in
+               ("acq-enrich", "acq-fd-proof")
+               if item_id in nonblocking_fails]
+    if not covered or any(
+            item_id not in ("acq-enrich", "acq-fd-proof",
+                            "rep-fixtures")
+            for item_id in nonblocking_fails):
+        return None
+    enrich = by_id.get("acq-enrich") or {}
+    report = enrich.get("producer_health")
+    if not isinstance(report, dict):
+        return None
+    sources = {source.get("name"): source
+               for source in report.get("sources") or []
+               if isinstance(source, dict)}
+    xg = sources.get("Real expected goals") or {}
+    football = sources.get("Football data") or {}
+    total = report.get("fixtures_total")
+    if not isinstance(total, int) or total <= 0:
+        return None
+    if set(report.get("dead_sources") or []) - {
+            "Real expected goals"}:
+        return None
+    if xg.get("fixtures_covered") != 0 \
+            or xg.get("fixtures_total") != total \
+            or (xg.get("unavailable_named") or 0) < total \
+            or not str(xg.get("unavailable_reason") or "").strip():
+        return None
+    if football.get("status") == "dead":
+        return None
+    proof = report.get("consumption_proof") or {}
+    if proof.get("missing_verdict_rows") \
+            or proof.get("missing_event_rows") \
+            or proof.get("verdicts_proxy_or_mirrored_xg") \
+            or proof.get("football_data_eligible_failed"):
+        return None
+    xg_sources = proof.get("verdicts_xg_source") or {}
+    if any(str(name).strip().lower() not in ("", "none")
+           and count for name, count in xg_sources.items()):
+        return None
+    consumption = report.get("data_consumption") or {}
+    expected = consumption.get("expected_goals") or {}
+    pi = consumption.get("pi_ratings") or {}
+    if expected.get("measured") != 0 \
+            or expected.get("unavailable") != total \
+            or pi.get("covered") != 0 \
+            or pi.get("total") != total:
+        return None
+    fresh = by_id.get("acq-xg-fresh") or {}
+    fresh_evidence = str(fresh.get("evidence") or "")
+    if fresh.get("status") != "WARN" \
+            or "no stale reuse" not in fresh_evidence \
+            or "goals-only" not in fresh_evidence:
+        return None
+    funnel = by_id.get("funnel-aimode-consumption") or {}
+    if funnel.get("status") == "FAIL" \
+            or not isinstance(aimode_census, dict) \
+            or aimode_census.get("alarms"):
+        return None
+    google = None
+    for field in aimode_census.get("fields") or []:
+        if isinstance(field, dict) and field.get(
+                "field") == "expected_goals":
+            google = field
+            break
+    if google is None or google.get("consumed") != 0 \
+            or google.get("defect_missing") \
+            or not google.get("denominator") \
+            or google.get("still_missing") != google.get(
+                "denominator"):
+        return None
+    missing_teams = google["still_missing"]
+    if _pick_carries_missing_data(verdicts):
+        return None
+    fd_item = by_id.get("acq-fd-proof") or {}
+    if fd_item.get("status") == "FAIL" or fd_proof is not None:
+        uses = (fd_proof or {}).get("uses")
+        if not isinstance(uses, dict):
+            return None
+        for number in range(1, 6):
+            use = uses.get("use%d" % number) or {}
+            counts = use.get("counts") or {}
+            if use.get("status") == "UNAVAILABLE":
+                if counts.get("eligible") \
+                        or counts.get("eligible_failed") \
+                        or counts.get("unnamed") \
+                        or not counts.get("named_ineligible"):
+                    return None
+            elif use.get("status") not in ("PASS", "TIME_GATED"):
+                return None
+        use6 = uses.get("use6") or {}
+        if use6.get("status") not in (
+                "PASS", "TIME_GATED", "UNAVAILABLE"):
+            return None
+        use7 = uses.get("use7") or {}
+        counts7 = use7.get("counts") or {}
+        if use7.get("status") not in ("FAIL", "UNAVAILABLE") \
+                or counts7.get("fixtures_covered") != 0 \
+                or counts7.get("events_pi_covered") != 0 \
+                or counts7.get("fixtures_total") != total:
+            return None
+        if use7.get("status") == "FAIL":
+            # An existing proof file written before the
+            # named ineligible contract reconciles only on
+            # the same evidence: no covered fixture, an
+            # incomplete historical corpus, and every
+            # football-data fixture named ineligible above.
+            load_stats = counts7.get("load_stats") or {}
+            replayed = counts7.get("matches_replayed")
+            if not load_stats.get("files_missing") and not (
+                    isinstance(replayed, (int, float))
+                    and replayed < 10000):
+                return None
+    ineligible = proof.get("football_data_ineligible_named")
+    if not isinstance(ineligible, int) or ineligible <= 0:
+        return None
+    reason = (
+        "Degraded data disclosed from the governing census. "
+        "Real expected goals covered 0 of %d fixtures and "
+        "the producer health failure stays recorded as a "
+        "failure. Google AI Mode expected goals consumed 0. "
+        "Expected goals are missing for %d teams; that is a "
+        "printed data gap, never coverage. Football-data "
+        "covered 0 of %d fixtures with %d named ineligible "
+        "and no eligible failure. Pi-ratings covered 0 of "
+        "%d fixtures, named ineligible or uncovered, and "
+        "are not proved live. The expected goals step "
+        "failed loudly, the board shipped goals-only with "
+        "no stale reuse, and no pick carries an expected "
+        "goals or pi-ratings input. Structured analysis "
+        "proceeds only because the hard gates are lawful."
+        % (total, missing_teams, total, ineligible, total))
+    return {
+        "kind": "degraded_data_disclosure",
+        "covered_nonblocking_fails": covered,
+        "fixtures_total": total,
+        "real_expected_goals_covered": 0,
+        "google_expected_goals_consumed": 0,
+        "expected_goals_missing_teams": missing_teams,
+        "football_data_named_ineligible": ineligible,
+        "pi_ratings_covered": 0,
+        "no_stale_reuse": True,
+        "no_pick_carries_missing_input": True,
+        "ship_with_fail_reason": reason,
+    }
+
+
 def proven_empty_inventory(run, vs):
     """{eventId: proof} for board fixtures whose empty market
     inventory was fetched and proven empty, not merely missing.
@@ -5296,6 +5520,23 @@ def main():
                 fp[key] = {"file": os.path.basename(path), "sha256": file_sha256(path)}
             except OSError:
                 pass
+    # Lawful degraded disclosure, wired automatically from
+    # the governing census. An explicit operator reason
+    # stands as written. With no explicit reason, the
+    # disclosure contract supplies the recorded reason only
+    # when every gap is named, Google consumed zero, no
+    # stale data was reused and no pick consumed the
+    # missing input. Anything else leaves the reason empty
+    # and the final gate blocks.
+    _degraded_disclosure = None
+    if final and not ship_with_fail_reason:
+        _degraded_disclosure = degraded_data_disclosure(
+            items, vs,
+            fd_proof=locals().get("_proof"),
+            aimode_census=locals().get("_aimode_census"))
+        if _degraded_disclosure:
+            ship_with_fail_reason = _degraded_disclosure[
+                "ship_with_fail_reason"]
     blocked_bad, nonblocking_fails = final_gate(
         out_items, final, closeout=closeout,
         ship_with_fail_reason=ship_with_fail_reason,
@@ -5340,6 +5581,9 @@ def main():
         "shipped_with_fail_disclosure": bool(
             final and nonblocking_fails and not blocked_bad),
     }
+    if _degraded_disclosure:
+        gate_record["degraded_data_disclosure"] = (
+            _degraded_disclosure)
     if generation_conflict:
         gate_record["generation_conflict"] = generation_conflict
     fp["verdicts_count"] = len(vs)
