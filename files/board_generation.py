@@ -14,6 +14,7 @@ has its own manifest. A planted manifest cannot override a stamped
 artefact: resolution refuses when they disagree.
 """
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -607,3 +608,287 @@ def resolve_from_files(run_dir, names, early=False):
     docs = [load_json_doc(os.path.join(run_dir, name))
             for name in names]
     return resolve_generation(*docs, run_dir=run_dir, early=early)
+
+
+BOARD_FILES = {False: ("verdicts.json", "slips.json"),
+               True: ("early_verdicts.json", "early_slips.json")}
+
+
+def _first_text(doc, keys):
+    if not isinstance(doc, dict):
+        return ""
+    for key in keys:
+        value = doc.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _book_as_identity(leg):
+    """Exact booking triple the booker binds, canonicalised."""
+    book_as = leg.get("bookAs") or leg.get("booking_as") or {}
+    if isinstance(book_as, (list, tuple)):
+        values = [str(v).strip() for v in book_as]
+        return tuple((values + ["", "", ""])[:3])
+    if not isinstance(book_as, dict):
+        return ("", "", "")
+    return (
+        _first_text(book_as, ("market_name", "market",
+                              "market_id", "marketId")),
+        _first_text(book_as, ("specifier", "line")),
+        _first_text(book_as, ("selection_desc", "outcome",
+                              "selection_name", "selection")),
+    )
+
+
+def _leg_content_identity(leg):
+    """Booking identity of one leg, never its price.
+
+    Odds drift never changes the selected fixture, market,
+    specifier or outcome, so price and confidence stay out of
+    the fingerprint. The exact booking triple, the market
+    identifier, the teams and the kickoff stay in, because the
+    booker binds that identity and a change to any of them is
+    a different leg. Returns None for a malformed leg so the
+    fingerprint refuses instead of hashing a partial identity.
+    """
+    if not isinstance(leg, dict):
+        return None
+    identity = (
+        _first_text(leg, ("eventId", "event_id", "fixture_id",
+                          "fixtureId", "id")),
+        _first_text(leg, ("home", "home_team")),
+        _first_text(leg, ("away", "away_team")),
+        _first_text(leg, ("kickoff_wat", "kickoff", "kickoff_utc",
+                          "start_time")),
+        _first_text(leg, ("market", "market_name", "marketName")),
+        _first_text(leg, ("specifier", "line", "specifier_line")),
+        _first_text(leg, ("outcome", "outcome_name",
+                          "selection_name", "selection")),
+        _first_text(leg, ("market_id", "marketId")),
+        _book_as_identity(leg),
+    )
+    if not identity[0] or not (identity[4] or identity[8][0]) \
+            or not (identity[6] or identity[8][2]):
+        return None
+    return identity
+
+
+def _verdict_content_identity(row):
+    """Selection identity of one verdict row, or None.
+
+    Top-level verdict fields are the selection the board
+    carries, so they win over any nested leg. The booking
+    triple on the row is part of the identity. A selection
+    without a fixture, market or outcome is malformed and
+    refuses the fingerprint; a No bet row needs its fixture
+    and its reason.
+    """
+    if not isinstance(row, dict):
+        return None
+    event_id = _first_text(
+        row, ("eventId", "event_id", "fixture_id", "fixtureId",
+              "id"))
+    if not event_id:
+        return None
+    verdict = _first_text(row, ("verdict", "status", "decision"))
+    leg = None
+    if _first_text(row, ("market", "market_name", "outcome",
+                         "selection_name")) or row.get("bookAs"):
+        leg = row
+    else:
+        for key in ("leg", "selection_leg", "pick_leg"):
+            if isinstance(row.get(key), dict):
+                leg = row[key]
+                break
+    identity = None
+    if leg is not None:
+        merged = dict(leg)
+        for key in ("eventId", "home", "away", "kickoff_wat",
+                    "kickoff"):
+            if not merged.get(key) and row.get(key):
+                merged[key] = row[key]
+        identity = _leg_content_identity(merged)
+    if verdict.upper() in ("SELECTION", "SELECT", "PICK") \
+            and identity is None:
+        return None
+    return (
+        event_id,
+        verdict,
+        identity or (),
+        _first_text(row, ("no_bet_reason", "reason_code",
+                          "exclusion_reason", "reason")),
+        _first_text(row, ("arbiter_chosen_engine",
+                          "chosen_engine", "source_engine")),
+        _first_text(row, ("slip_eligible", "eligible")),
+    )
+
+
+def _slip_content_identity(slip):
+    """One slip identity in written leg order, or None.
+
+    The stable category wins over the display name, so an
+    achieved-odds rename keeps the identity and a category
+    change under one display name changes it. Singles
+    sub-slips keep their written order. Standing-code slips
+    stay in, because the booker does not skip a standing-code
+    slip that is present in the slips file.
+    """
+    if not isinstance(slip, dict):
+        return None
+    legs = slip.get("legs") or []
+    if not isinstance(legs, list):
+        return None
+    identities = []
+    for leg in legs:
+        identity = _leg_content_identity(leg)
+        if identity is None:
+            return None
+        identities.append(identity)
+    singles = []
+    for sub in slip.get("singles") or []:
+        if isinstance(sub, dict) and isinstance(
+                sub.get("legs"), list):
+            sub_identity = _slip_content_identity(sub)
+            if sub_identity is None:
+                return None
+            singles.append(sub_identity)
+        else:
+            identity = _leg_content_identity(sub)
+            if identity is None:
+                return None
+            singles.append(identity)
+    category = _first_text(slip, ("category", "key", "name"))
+    if not category:
+        return None
+    return (category, tuple(identities), tuple(singles))
+
+
+def board_content_fingerprint(verdicts_doc, slips_doc):
+    """Canonical content fingerprint of one board, or None.
+
+    Raw byte hashes cannot bind every governing record, because
+    the report build rewrites slips.json after the Arbiter
+    producer wrote it and volatile stamps change bytes without
+    changing the board. This fingerprint hashes the sorted
+    selection identities and the slip identities in written
+    order, so every producer that judged the same board stamps
+    the same value and a copied record that judged other
+    selections refuses. An empty board, a mapping-shaped
+    collection, or any malformed row returns None, so callers
+    fail closed instead of stamping a partial identity.
+    """
+    if isinstance(verdicts_doc, dict):
+        rows = verdicts_doc.get("verdicts")
+    else:
+        rows = verdicts_doc
+    if isinstance(slips_doc, dict):
+        slip_rows = slips_doc.get("slips")
+    else:
+        slip_rows = slips_doc
+    if not isinstance(rows, list) or not rows \
+            or not isinstance(slip_rows, list) or not slip_rows:
+        return None
+    verdict_identities = []
+    for row in rows:
+        identity = _verdict_content_identity(row)
+        if identity is None:
+            return None
+        verdict_identities.append(identity)
+    verdict_identities.sort(key=repr)
+    slip_identities = []
+    leg_count = 0
+    for slip in slip_rows:
+        identity = _slip_content_identity(slip)
+        if identity is None:
+            return None
+        slip_identities.append(identity)
+        leg_count += len(identity[1]) + len(identity[2])
+    slip_identities.sort(key=repr)
+    canonical = json.dumps(
+        {"schema": "board-content-v2",
+         "verdicts": verdict_identities,
+         "slips": slip_identities},
+        sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False)
+    return {
+        "schema": "board-content-v2",
+        "sha256": hashlib.sha256(
+            canonical.encode("utf-8")).hexdigest(),
+        "verdicts": len(verdict_identities),
+        "slips": len(slip_identities),
+        "legs": leg_count,
+    }
+
+
+def board_content_fingerprint_files(run_dir, early=False):
+    """Content fingerprint from the board files on disk.
+
+    Returns None when either board file is missing or
+    unreadable, so callers fail closed instead of stamping a
+    fingerprint for a board that does not exist.
+    """
+    names = BOARD_FILES[bool(early)]
+    docs = []
+    for name in names:
+        path = os.path.join(run_dir, name)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                docs.append(json.load(fh))
+        except (OSError, ValueError):
+            return None
+    return board_content_fingerprint(docs[0], docs[1])
+
+
+def bind_record_to_final_board(run_dir, record_name, early=False):
+    """Bind one governing record to the final board on disk.
+
+    The Arbiter producer stamps a provisional fingerprint from
+    its own slips, then the report build or the early merge
+    rebuild writes the final slips. The final producer calls
+    this after that write. The record, the verdicts and the
+    slips must all already carry the same generation identity;
+    only then is the fingerprint restamped from the final
+    board. A missing record, a missing generation, or a
+    generation mismatch leaves the record untouched and
+    returns False, so composition refuses it by name. This
+    never invents a generation and never moves a record onto
+    another board generation.
+    """
+    names = BOARD_FILES[bool(early)]
+    docs = {}
+    for name in (record_name, names[0], names[1]):
+        try:
+            with open(os.path.join(run_dir, name),
+                      encoding="utf-8") as fh:
+                docs[name] = json.load(fh)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(docs[name], dict):
+            return False
+    generations = set()
+    for name in (record_name, names[0], names[1]):
+        value = None
+        for key in GENERATION_KEYS:
+            raw = docs[name].get(key)
+            if isinstance(raw, str) and raw.strip():
+                value = raw.strip()
+                break
+        if not value:
+            return False
+        generations.add(value)
+    if len(generations) != 1:
+        return False
+    fingerprint = board_content_fingerprint(
+        docs[names[0]], docs[names[1]])
+    if fingerprint is None:
+        return False
+    record = docs[record_name]
+    record["board_content_fingerprint"] = fingerprint
+    path = os.path.join(run_dir, record_name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+    return True

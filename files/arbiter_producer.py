@@ -1840,6 +1840,16 @@ def main(argv=None):
         _write_json(os.path.join(args.run_dir, names["slips"]),
                     slips_document)
         promoted = True
+        # Lane 112: bind the Arbiter record to the promoted
+        # board content. The record was first written before the
+        # canonical files, so stamp the content fingerprint of
+        # the promoted verdicts and slips and rewrite the record.
+        # A later selection change makes this record superseded
+        # under release gate composition.
+        result["board_content_fingerprint"] = \
+            board_generation.board_content_fingerprint(
+                canonical, slips_document)
+        _write_json(record_path, result)
     print(json.dumps({"mode": "live", "future_fixtures": result["future_fixtures"],
                       "chosen": result["summary"]["chosen"],
                       "chosen_goat": result["summary"]["chosen_goat"],

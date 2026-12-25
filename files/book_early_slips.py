@@ -354,6 +354,8 @@ def bind_live(leg, event_cache):
 import booking_journal  # noqa: E402 journal schema, hashes, atomic writes
 import booking_links  # noqa: E402 validated share code and load URL
 import board_generation  # noqa: E402
+from release_gate_composition import (  # noqa: E402
+    assess_release_composition)
 from suite_gate import (  # noqa: E402,F401
     SUITE_LOG_NAMES,
     SUITE_MAX_AGE,
@@ -439,6 +441,19 @@ def main():
 
     # Suite stop rule: refuse before any live binding or E3 call.
     if not suite_gate_or_stop(RUN):
+        return 2
+    # Lane 112 early governing record set: the pre-booking
+    # checklist, the early Arbiter record and the exact-head
+    # suite record must agree on the early generation and board
+    # content fingerprint. No main record substitutes, and no
+    # exemption is invented for this path. Dry run above mints
+    # nothing and stays ungated.
+    _composition = assess_release_composition(RUN, early=True)
+    if not _composition["booking_allowed"]:
+        print("FATAL: early release gate composition refused "
+              "booking; no code will be minted:")
+        for _failure in _composition["failures"]:
+            print("  " + _failure)
         return 2
 
     event_cache = {}

@@ -226,8 +226,85 @@ class TestBookingPath(SuiteGateCase):
         self.assertIn("never recorded", proc.stdout)
 
     def test_fresh_green_suite_lets_booking_proceed(self):
-        self.write_slips([])
+        # Lane 112: a green suite alone no longer books. The
+        # early governing set must agree on one generation and
+        # one board fingerprint before the booker proceeds.
+        # The slip carries no legs, so nothing binds or mints.
+        import board_generation
+        generation = "early-suite-gate-gen"
+        leg = {"eventId": "sr:match:1", "home": "Home FC",
+               "away": "Away FC",
+               "kickoff_wat": "2026-12-24T02:00",
+               "market": "Over/Under", "specifier": "total=2.5",
+               "outcome": "Over 2.5", "market_id": "18",
+               "bookAs": {"market_name": "Over/Under",
+                          "specifier": "total=2.5",
+                          "selection_desc": "Over 2.5"},
+               "odds": 1.9}
+        verdicts = {"generation_id": generation,
+                    "verdicts": [dict(leg, verdict="SELECTION")]}
+        slips = {"generation_id": generation,
+                 "slips": [{"category": "overnight",
+                            "name": "Overnight", "legs": []}]}
+        for name, doc in (("early_verdicts.json", verdicts),
+                          ("early_slips.json", slips)):
+            with open(os.path.join(self.run, name), "w",
+                      encoding="utf-8") as f:
+                json.dump(doc, f)
+        fingerprint = board_generation.board_content_fingerprint(
+            verdicts, slips)
+
+        def sha(name):
+            with open(os.path.join(self.run, name), "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+
+        pending = ("book-buffer", "book-live", "book-verify",
+                   "postbook-quality", "rep-deliver",
+                   "wa-deliver")
+        with open(os.path.join(
+                self.run, "early_checklist_prebooking.json"),
+                "w", encoding="utf-8") as f:
+            json.dump({
+                "generation_id": generation,
+                "board_content_fingerprint": fingerprint,
+                "checklist_pass": "pre-booking",
+                "validator_exit": 0, "verifier_exit": 0,
+                "verifier_result": "PASS",
+                "final_gate": {"final": True,
+                               "pass": "pre-booking",
+                               "blocked": False,
+                               "nonblocking_fails": [],
+                               "ship_with_fail_reason": None},
+                "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
+                            "N/A": 0, "PENDING": len(pending)},
+                "board_fingerprint": {
+                    "verdicts": {
+                        "file": "early_verdicts.json",
+                        "sha256": sha("early_verdicts.json")},
+                    "slips": {
+                        "file": "early_slips.json",
+                        "sha256": sha("early_slips.json")}},
+                "items": [{"id": "an-validator",
+                           "blocking": True, "status": "PASS",
+                           "evidence": "exit 0"}] + [
+                    {"id": item_id, "blocking": True,
+                     "status": "PENDING",
+                     "evidence": "codes do not exist yet"}
+                    for item_id in pending]}, f)
+        with open(os.path.join(
+                self.run, "early_arbiter_record.json"),
+                "w", encoding="utf-8") as f:
+            json.dump({
+                "generation_id": generation, "withheld": False,
+                "booking_allowed": True,
+                "board_content_fingerprint": fingerprint,
+                "board_verification": {
+                    "ok": True, "withheld": False,
+                    "booking_allowed": True,
+                    "failures": []}}, f)
         self.write_record(green_record(
+            generation_id=generation,
+            board_content_fingerprint=fingerprint,
             recorded_at_utc=datetime.now(timezone.utc).isoformat()))
         proc = self.run_booker("--book")
         self.assertEqual(proc.returncode, 0, proc.stdout)

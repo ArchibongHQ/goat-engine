@@ -30,11 +30,27 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
+import board_generation
+
 GENERATION_KEYS = ("generation_id", "board_generation_id",
                    "artefact_generation_id",
                    "artifact_generation_id")
-REQUIRED_RECORDS = ("release_gate.json", "checklist.json",
+# The pre-booking checklist has its own record name, so the
+# post-booking final checklist in checklist.json can never
+# overwrite the proof that judged the board before booking,
+# and the early and main passes never overwrite each other.
+REQUIRED_RECORDS = ("release_gate.json",
+                    "checklist_prebooking.json",
                     "arbiter_record.json", "suite_result.json")
+# The early pass has no release record producer. Its named
+# governing set is the pre-booking checklist, the early Arbiter
+# record and the exact-head suite record, all on the early
+# generation with the early board fingerprint. That set is
+# stricter than the suite record alone the early booker read
+# before, and no main record can substitute for an early one.
+EARLY_REQUIRED_RECORDS = ("early_checklist_prebooking.json",
+                          "early_arbiter_record.json",
+                          "suite_result.json")
 SUITE_MAX_AGE = timedelta(hours=12)
 _HEAD_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -117,12 +133,39 @@ def _check_release(doc, failures):
                 "booking" % name)
 
 
-def _check_checklist(run_dir, doc, failures):
+def _check_checklist(run_dir, doc, failures, early=False):
+    # The record must be the named pre-booking pass. An
+    # interim, post-booking or closeout checklist can never
+    # satisfy the booking composition, even when its items
+    # happen to fit the pending rule.
+    final_gate = doc.get("final_gate") \
+        if isinstance(doc.get("final_gate"), dict) else {}
+    if doc.get("checklist_pass") != "pre-booking" \
+            or final_gate.get("pass") != "pre-booking" \
+            or final_gate.get("final") is not True:
+        failures.append(
+            "checklist record is not the named pre-booking "
+            "pass (checklist_pass=%r, final_gate pass=%r); "
+            "only the pre-booking pass that judged the board "
+            "before booking can govern booking, and this "
+            "record is superseded until that pass runs"
+            % (doc.get("checklist_pass"),
+               final_gate.get("pass")))
+    item_ids = {item.get("id") for item in doc.get("items") or []
+                if isinstance(item, dict)}
+    missing_pending = sorted(PREBOOKING_PENDING - item_ids)
+    if missing_pending:
+        failures.append(
+            "pre-booking checklist record is missing the "
+            "named booking, post-booking and delivery items "
+            "%s; a checklist that never judged those items "
+            "is a hollow record and is superseded until the "
+            "full pre-booking pass runs" % (missing_pending,))
     if doc.get("validator_exit") != 0 or isinstance(
             doc.get("validator_exit"), bool):
         failures.append(
             "final validator did not pass (validator_exit=%r in "
-            "checklist.json); a release pass never overrides a "
+            "the pre-booking checklist record); a release pass never overrides a "
             "failed validator, and the checklist record is "
             "superseded until the validator passes on the "
             "current generation" % (doc.get("validator_exit"),))
@@ -130,19 +173,19 @@ def _check_checklist(run_dir, doc, failures):
             doc.get("verifier_exit"), bool):
         failures.append(
             "verifier did not pass (verifier_exit=%r in "
-            "checklist.json); a missing verifier exit is a "
+            "the pre-booking checklist record); a missing verifier exit is a "
             "wiring failure, never a pass"
             % (doc.get("verifier_exit"),))
     verifier_result = doc.get("verifier_result")
     if str(verifier_result or "").strip().upper() not in (
             "PASS", "PASS_LABELLED"):
         failures.append(
-            "verifier result %r in checklist.json is not the "
+            "verifier result %r in the pre-booking checklist record is not the "
             "exact labelled pass verdict" % (verifier_result,))
     final_gate = doc.get("final_gate")
     if not isinstance(final_gate, dict):
         failures.append(
-            "checklist.json carries no final_gate record; the "
+            "the pre-booking checklist record carries no final_gate record; the "
             "checklist verdict is unproven and superseded until "
             "a final checklist run records it")
         final_gate = {}
@@ -157,7 +200,7 @@ def _check_checklist(run_dir, doc, failures):
     items = doc.get("items")
     if not isinstance(items, list) or not items:
         failures.append(
-            "checklist.json carries no checklist items; an empty "
+            "the pre-booking checklist record carries no checklist items; an empty "
             "checklist is a hollow record and is superseded "
             "until a real checklist run records every item")
         items = []
@@ -169,7 +212,7 @@ def _check_checklist(run_dir, doc, failures):
     summary = doc.get("summary")
     if not isinstance(summary, dict) or not summary:
         failures.append(
-            "checklist.json carries no summary counts; the "
+            "the pre-booking checklist record carries no summary counts; the "
             "checklist verdict cannot be reconciled with its "
             "items and is superseded")
     else:
@@ -231,13 +274,14 @@ def _check_checklist(run_dir, doc, failures):
     fingerprint = doc.get("board_fingerprint")
     if not isinstance(fingerprint, dict) or not fingerprint:
         failures.append(
-            "checklist.json carries no board fingerprint; which "
+            "the pre-booking checklist record carries no board fingerprint; which "
             "verdicts and slips bytes it judged is unproven and "
             "the record is superseded until a checklist run "
             "fingerprints the current generation")
         return
-    for key, name in (("verdicts", "verdicts.json"),
-                      ("slips", "slips.json")):
+    board_names = board_generation.BOARD_FILES[bool(early)]
+    for key, name in (("verdicts", board_names[0]),
+                      ("slips", board_names[1])):
         entry = fingerprint.get(key)
         recorded = entry.get("sha256") if isinstance(entry, dict) \
             else None
@@ -360,7 +404,8 @@ def _check_suite(run_dir, doc, failures, expected_head, now):
 
 
 def assess_release_composition(run_dir, expected_head=None,
-                               now=None, diagnostic=False):
+                               now=None, diagnostic=False,
+                               early=False):
     """One authoritative gate decision for a run folder.
 
     Returns passed, withheld, booking_allowed, mode,
@@ -376,31 +421,70 @@ def assess_release_composition(run_dir, expected_head=None,
     # sentence that merely mentions another record, for example
     # that a release pass never overrides a failed validator,
     # must never mark the mentioned record superseded.
-    buckets = {name: [] for name in REQUIRED_RECORDS}
+    required = EARLY_REQUIRED_RECORDS if early \
+        else REQUIRED_RECORDS
+    buckets = {name: [] for name in required}
     docs = {}
-    for name in REQUIRED_RECORDS:
+    for name in required:
         docs[name] = _load(run_dir, name, buckets[name])
-    if docs["release_gate.json"] is not None:
+    if docs.get("release_gate.json") is not None:
         _check_release(docs["release_gate.json"],
                        buckets["release_gate.json"])
-    if docs["checklist.json"] is not None:
-        _check_checklist(run_dir, docs["checklist.json"],
-                         buckets["checklist.json"])
-    if docs["arbiter_record.json"] is not None:
-        _check_arbiter(docs["arbiter_record.json"],
-                       buckets["arbiter_record.json"])
+    checklist_name = ("early_checklist_prebooking.json" if early
+                      else "checklist_prebooking.json")
+    if docs[checklist_name] is not None:
+        _check_checklist(run_dir, docs[checklist_name],
+                         buckets[checklist_name], early=early)
+    arbiter_name = "early_arbiter_record.json" if early \
+        else "arbiter_record.json"
+    if docs[arbiter_name] is not None:
+        _check_arbiter(docs[arbiter_name],
+                       buckets[arbiter_name])
     if docs["suite_result.json"] is not None:
         _check_suite(run_dir, docs["suite_result.json"],
                      buckets["suite_result.json"],
                      expected_head, now)
-    for name in REQUIRED_RECORDS:
+    # One board content fingerprint across every governing
+    # record. A copied record that judged other selections
+    # refuses even when its generation string matches, and a
+    # record with no fingerprint cannot prove which board it
+    # judged.
+    current_fingerprint = \
+        board_generation.board_content_fingerprint_files(
+            run_dir, early=early)
+    for name in required:
+        doc = docs[name]
+        if doc is None:
+            continue
+        stamped = doc.get("board_content_fingerprint")
+        stamped_sha = stamped.get("sha256") \
+            if isinstance(stamped, dict) else None
+        if not stamped_sha:
+            buckets[name].append(
+                "%s carries no board content fingerprint; "
+                "which selections it judged is unproven and "
+                "the record is superseded until a producer "
+                "stamps the current board fingerprint" % name)
+        elif current_fingerprint is None:
+            buckets[name].append(
+                "%s board content fingerprint cannot be "
+                "verified because the board files are missing "
+                "or unreadable; the record is superseded "
+                "until the current board exists" % name)
+        elif stamped_sha != current_fingerprint["sha256"]:
+            buckets[name].append(
+                "%s board content fingerprint does not match "
+                "the current board selections; it judged an "
+                "earlier board and is superseded until it "
+                "reruns on the current generation" % name)
+    for name in required:
         failures.extend(buckets[name])
     # One generation identity across every governing record.
     # A record with no stamp cannot prove it judged this board,
     # and two different stamps prove two different boards; both
     # fail closed and name the stale side superseded.
     identities = {}
-    for name in REQUIRED_RECORDS:
+    for name in required:
         doc = docs[name]
         if doc is None:
             continue
@@ -430,7 +514,7 @@ def assess_release_composition(run_dir, expected_head=None,
             "booking stops until every record is restamped on "
             "one generation" % (identities,))
     elif generation_id:
-        for name in ("verdicts.json", "slips.json"):
+        for name in board_generation.BOARD_FILES[bool(early)]:
             path = os.path.join(run_dir, name)
             try:
                 with open(path, encoding="utf-8") as fh:
@@ -439,8 +523,7 @@ def assess_release_composition(run_dir, expected_head=None,
                 continue  # fingerprint check already named it
             if isinstance(doc, dict):
                 identity, conflict = _generation_id(doc)
-                if conflict or (identity and
-                                identity != generation_id):
+                if conflict or identity != generation_id:
                     failures.append(
                         "%s generation identity %r does not match "
                         "the governing generation %r; the board "
@@ -451,7 +534,7 @@ def assess_release_composition(run_dir, expected_head=None,
                            generation_id))
     composition_passed = not failures
     superseded = sorted(
-        name for name in REQUIRED_RECORDS
+        name for name in required
         if docs[name] is None or buckets[name]
         or (len(present) > 1 and identities.get(name)))
     if diagnostic:
@@ -464,12 +547,14 @@ def assess_release_composition(run_dir, expected_head=None,
         "composition_passed": composition_passed,
         "withheld": not booking_allowed,
         "booking_allowed": booking_allowed,
-        "mode": "diagnostic" if diagnostic else "authoritative",
+        "mode": ("diagnostic" if diagnostic else
+                 "authoritative-early" if early
+                 else "authoritative"),
         "generation_id": generation_id,
         "failures": failures,
         "superseded": superseded if not composition_passed else [],
         "records": {
             name: {"present": docs[name] is not None,
                    "generation_id": identities.get(name)}
-            for name in REQUIRED_RECORDS},
+            for name in required},
     }

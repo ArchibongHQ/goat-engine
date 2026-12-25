@@ -132,6 +132,12 @@ STEPS = [
     ("consensus", None),  # build_consensus.py (disabled-safe, never a block)
     ("verify", None),     # engine self-check — command from --verifier-cmd
     ("report", [sys.executable, "build_report.py"]),
+    # Lane 112 producer order: release record written by the
+    # report build, then the named pre-booking checklist pass,
+    # then the suite result recorded on the final board, then
+    # booking. The post-booking final checklist stays after book.
+    ("prebooking-checklist", None),
+    ("suite-record", None),
     ("book", None),       # book_slips_api.py --book / --dry-run (D-77)
     ("checklist", None),  # run_checklist.py --verifier (final gate)
 ]
@@ -905,6 +911,56 @@ def _main(argv=None):
             # (best-effort — skipped when the verdicts carry no
             # goal_verifier blocks), from the gated board.
             write_pool_lists(run_dir, cfg, regen_time)
+            continue
+        if name == "prebooking-checklist":
+            # Named pre-booking checklist pass (lane 112): final
+            # gate semantics before booking, only the six
+            # booking, post-booking and delivery items pending.
+            # It writes checklist.json on the current generation
+            # with raw and content fingerprints, which release
+            # gate composition judges at booking. The final
+            # checklist after book still judges booking items.
+            prebooking_cmd = [sys.executable,
+                              os.path.join(LIVE_FILES,
+                                           "run_checklist.py"),
+                              run_dir,
+                              "--verdicts", "verdicts.json",
+                              "--slips", "slips.json",
+                              "--booking",
+                              os.path.join(regen_dir,
+                                           f"booking_{date}.json"),
+                              "--codes",
+                              os.path.join(regen_dir, "codes.json"),
+                              "--verifier", verifier_report,
+                              "--pre-booking"]
+            run_step("checklist (pre-booking gate)",
+                     prebooking_cmd, run_dir, env_extra)
+            continue
+        if name == "suite-record":
+            # Bind the existing suite record to the final
+            # regenerated board (lane 112), immediately before
+            # booking. The guarded rebind preserves the
+            # original recorded time and refuses on changed
+            # log bytes, a moved code head, a changed gate
+            # manifest digest, a wrong run date, a red record,
+            # or a board generation mismatch, so regeneration
+            # can never launder suite freshness or identity.
+            if not args.book:
+                print("[regen] suite-record skipped in dry-run; "
+                      "no codes minted")
+                continue
+            import suite_gate as _suite_gate
+            _record, _reasons = _suite_gate.rebind_suite_record(
+                run_dir)
+            if _reasons:
+                raise RegenError(
+                    "suite record cannot bind to the "
+                    "regenerated board: " + "; ".join(_reasons))
+            print("[regen] suite record bound to final board "
+                  "generation %s, original recorded time %s "
+                  "preserved"
+                  % (_record.get("generation_id"),
+                     _record.get("recorded_at_utc")))
             continue
         if name == "checklist":
             # FINAL gate, after book (PIPELINE_WIRING.md §1g): the

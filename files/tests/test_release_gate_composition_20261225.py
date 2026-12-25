@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)
 
+import board_generation  # noqa: E402
 import release_gate_composition as comp  # noqa: E402
 
 GEN = "board-2026-12-25-gen107"
@@ -36,13 +37,23 @@ def _write(run, name, doc):
 
 
 def _passing_records(run):
+    leg = {"eventId": "sr:match:1", "home": "Home FC",
+           "away": "Away FC", "kickoff_wat": "2026-12-25T18:00",
+           "market": "Over/Under", "specifier": "total=2.5",
+           "outcome": "Over 2.5", "market_id": "18",
+           "bookAs": {"market_name": "Over/Under",
+                      "specifier": "total=2.5",
+                      "selection_desc": "Over 2.5"},
+           "odds": 1.9}
     verdicts = {"date": "2026-12-25", "generation_id": GEN,
-                "verdicts": [{"eventId": "sr:match:1",
-                              "verdict": "SELECTION"}]}
+                "verdicts": [dict(leg, verdict="SELECTION")]}
     slips = {"date": "2026-12-25", "generation_id": GEN,
-             "slips": [{"name": "three_odds", "legs": []}]}
+             "slips": [{"category": "three_odds",
+                        "name": "3.15 odds", "legs": [leg]}]}
     _write(run, "verdicts.json", verdicts)
     _write(run, "slips.json", slips)
+    fingerprint = board_generation.board_content_fingerprint(
+        verdicts, slips)
 
     def sha(name):
         with open(os.path.join(run, name), "rb") as fh:
@@ -51,18 +62,23 @@ def _passing_records(run):
     _write(run, "release_gate.json",
            {"passed": True, "withheld": False,
             "generation_id": GEN,
+            "board_content_fingerprint": fingerprint,
             "checks": {"board_content": {"passed": True,
                                           "failures": []}}})
-    _write(run, "checklist.json", {
+    _write(run, "checklist_prebooking.json", {
         "generation_id": GEN,
+        "board_content_fingerprint": fingerprint,
         "validator_exit": 0,
         "verifier_exit": 0,
         "verifier_result": "PASS",
-        "final_gate": {"final": True, "blocked": False,
+        "checklist_pass": "pre-booking",
+        "final_gate": {"final": True, "pass": "pre-booking",
+                       "blocked": False,
                        "nonblocking_fails": [],
                        "ship_with_fail_reason": None},
         "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
-                    "N/A": 0, "PENDING": 0},
+                    "N/A": 0,
+                    "PENDING": len(comp.PREBOOKING_PENDING)},
         "board_fingerprint": {
             "verdicts": {"file": "verdicts.json",
                          "sha256": sha("verdicts.json")},
@@ -70,9 +86,14 @@ def _passing_records(run):
                       "sha256": sha("slips.json")},
             "verdicts_count": 1, "slips_count": 0},
         "items": [{"id": "an-validator", "blocking": True,
-                   "status": "PASS", "evidence": "exit 0"}]})
+                   "status": "PASS", "evidence": "exit 0"}] + [
+            {"id": item_id, "blocking": True,
+             "status": "PENDING",
+             "evidence": "codes do not exist yet"}
+            for item_id in sorted(comp.PREBOOKING_PENDING)]})
     _write(run, "arbiter_record.json", {
         "generation_id": GEN, "withheld": False,
+        "board_content_fingerprint": fingerprint,
         "booking_allowed": True,
         "board_verification": {"ok": True, "withheld": False,
                                "booking_allowed": True,
@@ -81,6 +102,7 @@ def _passing_records(run):
         "final_picks": [{"event_id": "sr:match:1"}]})
     _write(run, "suite_result.json", {
         "generation_id": GEN, "status": "PASS", "exit_code": 0,
+        "board_content_fingerprint": fingerprint,
         "repo_head": HEAD, "run_date": "2026-12-25",
         "result_line": "OK (skipped=33)",
         "ran_line": "Ran 8909 tests in 4240.273s",
@@ -121,7 +143,7 @@ class ReleaseGateComposition(unittest.TestCase):
                 "ok": False, "withheld": True,
                 "booking_allowed": False,
                 "failures": ["repetition collapse"]}})
-        os.remove(os.path.join(self.run, "checklist.json"))
+        os.remove(os.path.join(self.run, "checklist_prebooking.json"))
         _write(self.run, "suite_result.json", {
             "generation_id": GEN, "status": "FAIL",
             "exit_code": 1, "repo_head": HEAD,
@@ -139,7 +161,7 @@ class ReleaseGateComposition(unittest.TestCase):
         self.assertIn("superseded", text)
 
     def test_missing_each_required_record_fails_closed(self):
-        for name in ("release_gate.json", "checklist.json",
+        for name in ("release_gate.json", "checklist_prebooking.json",
                      "arbiter_record.json", "suite_result.json"):
             with self.subTest(record=name):
                 path = os.path.join(self.run, name)
@@ -155,24 +177,24 @@ class ReleaseGateComposition(unittest.TestCase):
                 self.assertIn(name, "\n".join(result["failures"]))
 
     def test_validator_failure_blocks_despite_release_pass(self):
-        with open(os.path.join(self.run, "checklist.json"),
+        with open(os.path.join(self.run, "checklist_prebooking.json"),
                   encoding="utf-8") as fh:
             checklist = json.load(fh)
         checklist["validator_exit"] = 1
-        _write(self.run, "checklist.json", checklist)
+        _write(self.run, "checklist_prebooking.json", checklist)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
         self.assertIn("validator", "\n".join(result["failures"]))
 
     def test_checklist_blocked_and_blocking_fail_block(self):
-        with open(os.path.join(self.run, "checklist.json"),
+        with open(os.path.join(self.run, "checklist_prebooking.json"),
                   encoding="utf-8") as fh:
             checklist = json.load(fh)
         checklist["final_gate"]["blocked"] = True
         checklist["items"].append(
             {"id": "slip-validate", "blocking": True,
              "status": "FAIL", "evidence": "do not book"})
-        _write(self.run, "checklist.json", checklist)
+        _write(self.run, "checklist_prebooking.json", checklist)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
         self.assertIn("checklist", "\n".join(result["failures"]))
@@ -222,12 +244,12 @@ class ReleaseGateComposition(unittest.TestCase):
         self.assertIn("suite", "\n".join(result["failures"]))
 
     def test_corrupt_record_fails_closed(self):
-        with open(os.path.join(self.run, "checklist.json"), "w",
+        with open(os.path.join(self.run, "checklist_prebooking.json"), "w",
                   encoding="utf-8") as fh:
             fh.write("{broken")
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
-        self.assertIn("checklist.json", "\n".join(result["failures"]))
+        self.assertIn("checklist_prebooking.json", "\n".join(result["failures"]))
 
     def _rewrite(self, name, mutate):
         path = os.path.join(self.run, name)
@@ -241,10 +263,10 @@ class ReleaseGateComposition(unittest.TestCase):
             doc["items"] = []
             doc["summary"] = {"PASS": 0, "FAIL": 0, "WARN": 0,
                               "N/A": 0, "PENDING": 0}
-        self._rewrite("checklist.json", hollow)
+        self._rewrite("checklist_prebooking.json", hollow)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
-        self.assertIn("checklist.json", result["superseded"])
+        self.assertIn("checklist_prebooking.json", result["superseded"])
 
     def test_blocking_pending_before_booking_refused(self):
         def pending(doc):
@@ -255,7 +277,7 @@ class ReleaseGateComposition(unittest.TestCase):
                  "status": "PENDING", "evidence": "not run"}]
             doc["summary"] = {"PASS": 1, "FAIL": 0, "WARN": 0,
                               "N/A": 0, "PENDING": 1}
-        self._rewrite("checklist.json", pending)
+        self._rewrite("checklist_prebooking.json", pending)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
         self.assertIn("slip-validate",
@@ -265,16 +287,15 @@ class ReleaseGateComposition(unittest.TestCase):
         def pending(doc):
             doc["items"] = [
                 {"id": "an-validator", "blocking": True,
-                 "status": "PASS", "evidence": "exit 0"},
-                {"id": "book-verify", "blocking": True,
+                 "status": "PASS", "evidence": "exit 0"}] + [
+                {"id": item_id, "blocking": True,
                  "status": "PENDING",
-                 "evidence": "codes do not exist yet"},
-                {"id": "wa-deliver", "blocking": True,
-                 "status": "PENDING",
-                 "evidence": "board not delivered yet"}]
-            doc["summary"] = {"PASS": 1, "FAIL": 0, "WARN": 0,
-                              "N/A": 0, "PENDING": 2}
-        self._rewrite("checklist.json", pending)
+                 "evidence": "codes do not exist yet"}
+                for item_id in sorted(comp.PREBOOKING_PENDING)]
+            doc["summary"] = {
+                "PASS": 1, "FAIL": 0, "WARN": 0, "N/A": 0,
+                "PENDING": len(comp.PREBOOKING_PENDING)}
+        self._rewrite("checklist_prebooking.json", pending)
         result = self.assess()
         self.assertTrue(result["booking_allowed"],
                         result["failures"])
@@ -291,7 +312,7 @@ class ReleaseGateComposition(unittest.TestCase):
     def test_verifier_refusal_text_containing_pass_refused(self):
         def refused(doc):
             doc["verifier_result"] = "NOT PASS_LABELLED"
-        self._rewrite("checklist.json", refused)
+        self._rewrite("checklist_prebooking.json", refused)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
 
@@ -307,7 +328,7 @@ class ReleaseGateComposition(unittest.TestCase):
     def test_summary_disagreeing_with_items_refused(self):
         def lying(doc):
             doc["summary"]["PASS"] = 20
-        self._rewrite("checklist.json", lying)
+        self._rewrite("checklist_prebooking.json", lying)
         result = self.assess()
         self.assertFalse(result["booking_allowed"])
 
@@ -319,7 +340,7 @@ class ReleaseGateComposition(unittest.TestCase):
 
     def test_booker_refuses_release_pass_without_composition(self):
         import book_slips_api
-        os.remove(os.path.join(self.run, "checklist.json"))
+        os.remove(os.path.join(self.run, "checklist_prebooking.json"))
         with self.assertRaises(SystemExit) as ctx:
             book_slips_api.refuse_if_withheld(self.run)
         self.assertEqual(ctx.exception.code, 2)

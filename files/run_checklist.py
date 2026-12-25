@@ -731,8 +731,13 @@ def _xg_found_rate_evidence(cov):
     return ("; " + "; ".join(parts)) if parts else ""
 
 
+PREBOOKING_PENDING = frozenset({
+    "book-live", "book-buffer", "book-verify",
+    "postbook-quality", "rep-deliver", "wa-deliver"})
+
+
 def final_gate(out_items, final, closeout=False,
-               ship_with_fail_reason=None):
+               ship_with_fail_reason=None, prebooking=False):
     """(blocked, nonblocking_fail_ids) for the checklist exit code.
 
     Peter rule (18 Dec 2026 audit): a checklist FAIL must not ship
@@ -746,11 +751,18 @@ def final_gate(out_items, final, closeout=False,
     """
     nonblocking_fails = [x["id"] for x in out_items
                          if x["status"] == "FAIL" and not x["blocking"]]
+    # Lane 112 named pre-booking pass: exactly the six booking,
+    # post-booking and delivery items may stay pending before
+    # codes exist. Every other blocking pending item blocks.
+    # The post-booking final gate keeps its own exemptions and
+    # the closeout pass exempts nothing.
+    pending_exempt = PREBOOKING_PENDING if prebooking else \
+        frozenset({"rep-deliver", "wa-deliver"})
     blocking_bad = any(
         x["blocking"] and (x["status"] == "FAIL"
                            or (final and x["status"] == "PENDING"
                                and (closeout or x["id"] not in
-                                    ("rep-deliver", "wa-deliver"))))
+                                    pending_exempt)))
         for x in out_items)
     if blocking_bad:
         return True, nonblocking_fails
@@ -2350,12 +2362,22 @@ def main():
            "codes": "codes.json", "report": "report.html", "delivered": None,
            "verifier": None}
     final = False
+    prebooking = False
     closeout = False
     verifier_blocking = False
     ship_with_fail_reason = None
     i = 1
     while i < len(args):
         if args[i] == "--final":
+            final = True
+            i += 1
+        elif args[i] == "--pre-booking":
+            # Named pre-booking checklist pass (lane 112): final
+            # gate semantics before booking, with only the six
+            # booking, post-booking and delivery items allowed
+            # pending. The post-booking --final and --closeout
+            # passes still judge those items after booking.
+            prebooking = True
             final = True
             i += 1
         elif args[i] == "--closeout":
@@ -5104,7 +5126,8 @@ def main():
                 pass
     blocked_bad, nonblocking_fails = final_gate(
         out_items, final, closeout=closeout,
-        ship_with_fail_reason=ship_with_fail_reason)
+        ship_with_fail_reason=ship_with_fail_reason,
+        prebooking=prebooking)
     # The checklist carries the one generation its loaded final
     # artefacts prove. A conflict is recorded and blocks the final
     # gate. It is never resolved by silently choosing one side.
@@ -5116,8 +5139,14 @@ def main():
             raise board_generation.GenerationConflict(
                 "verifier generation identity conflicts: %s"
                 % verifier["generation_conflict"])
+        # The pre-booking pass takes its generation from the
+        # board artefacts and the verifier only. Booking and
+        # codes records do not exist yet for this board, so a
+        # stale side record must never supply the identity.
+        _generation_sources = (vdata, sdata) if prebooking else \
+            (vdata, sdata, booking, codes)
         generation_id = board_generation.resolve_generation(
-            vdata, sdata, booking, codes,
+            *_generation_sources,
             verifier if isinstance(verifier, dict) else None,
             run_dir=run, early=_early_board)
     except board_generation.GenerationConflict as exc:
@@ -5130,6 +5159,9 @@ def main():
             blocked_bad = True
     gate_record = {
         "final": final,
+        "pass": ("pre-booking" if prebooking else
+                 "closeout" if closeout else
+                 "final" if final else "interim"),
         "blocked": blocked_bad,
         "nonblocking_fails": nonblocking_fails,
         "ship_with_fail_reason": ship_with_fail_reason,
@@ -5151,11 +5183,27 @@ def main():
               "board_fingerprint": fp,
               "badge_colours": BADGE,
               "items": out_items}
+    result["checklist_pass"] = gate_record["pass"]
+    # Lane 112: content fingerprint beside the raw byte
+    # fingerprint, so composition can bind every governing
+    # record to the same selections even after a producer
+    # rewrites board bytes without changing selections.
+    _content_fingerprint = \
+        board_generation.board_content_fingerprint(vdata, sdata)
+    result["board_content_fingerprint"] = _content_fingerprint
     if generation_id:
         result["generation_id"] = generation_id
     if generation_conflict:
         result["generation_conflict"] = generation_conflict
-    atomic_write_json(os.path.join(run, "checklist.json"), result)
+    # The pre-booking pass writes its own record name, so the
+    # post-booking final checklist can never overwrite the
+    # proof that judged the board before booking, and the
+    # early and main passes never overwrite each other.
+    _checklist_name = (
+        ("early_checklist_prebooking.json" if _early_board
+         else "checklist_prebooking.json")
+        if prebooking else "checklist.json")
+    atomic_write_json(os.path.join(run, _checklist_name), result)
     # HTML fragment (every field escaped — evidence can contain team names,
     # market names and quotes that must never become markup).
     rows = "".join(
@@ -5186,14 +5234,16 @@ def main():
             f"unless a ship-with-fail reason is recorded here. "
             f"Generated {result['generated_at_utc'][:19]}Z.</p>\n"
             f"<table><tr><th>#</th><th>Check</th><th>Status</th><th>Evidence</th></tr>{rows}</table>\n")
-    atomic_write_text(os.path.join(run, "checklist.html"),
+    _checklist_html = _checklist_name.replace(".json", ".html")
+    atomic_write_text(os.path.join(run, _checklist_html),
                       board_presentation.clean_dashes(frag))
     print(f"checklist: {n_pass} PASS, {n_fail} FAIL, {n_warn} WARN, {n_na} N/A, {n_pend} PENDING "
           f"(validator exit {val_exit})")
     for x in out_items:
         if x["status"] in ("FAIL", "WARN"):
             print(f"  {x['status']} {x['id']}: {x['evidence'][:160]}")
-    print("wrote checklist.json and checklist.html in " + run)
+    print("wrote %s and %s in %s"
+          % (_checklist_name, _checklist_html, run))
     if nonblocking_fails:
         if final and not blocked_bad and nonblocking_fails == ["rep-fixtures"]:
             note = " (shipped with disclosure: fixtures file withheld)"

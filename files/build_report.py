@@ -5944,6 +5944,20 @@ def main(argv=None):
                                + overnight_note,
                        "slips": [{k: s.get(k) for k in ("name", "category", "note", "metrics_line", "legs", "combined_odds", "hit_rate", "empty_reason", "pool_counts", "joint_honesty", "overlap", "honesty", "joint_rates", "full_slip_win_chance_pct", "trim_warning", "trim_suggested_leg", "trim_raised_chance_pct", "bg02_status", "bg02_reason", "qualified", "shortfall", "fixture_coverage", "singles")}
                                  for s in slips if not s.get("standing_code")]}, f, indent=2)
+    # Lane 112: the release gate and the Arbiter producer
+    # judged the board before this build rewrote slips.json.
+    # Now that the final slips file exists, bind both records
+    # to the written board content fingerprint. Binding
+    # requires the record, the verdicts and the slips to
+    # already carry the same generation identity, so a record
+    # from another generation is left untouched and
+    # composition refuses it by name. The release record alone
+    # stays diagnostic; it gains booking meaning only through
+    # release gate composition at booking time.
+    for _record_name in ("release_gate.json",
+                         "arbiter_record.json"):
+        board_generation.bind_record_to_final_board(
+            BASE, _record_name)
     if args.slips_only:
         print(f"[build_report] slips.json rebuilt "
               f"({len(slips)} slips) — report render skipped (--slips-only)")

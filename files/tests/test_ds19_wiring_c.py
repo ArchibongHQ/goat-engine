@@ -120,18 +120,41 @@ class BookerRefuseIfWithheld(unittest.TestCase):
             with open(os.path.join(run, name), "rb") as fh:
                 return hashlib.sha256(fh.read()).hexdigest()
 
-        write("verdicts.json", {"generation_id": gen,
-                                "verdicts": []})
-        write("slips.json", {"generation_id": gen, "slips": []})
+        leg = {"eventId": "sr:match:1", "home": "Home FC",
+               "away": "Away FC",
+               "kickoff_wat": "2026-12-25T18:00",
+               "market": "Over/Under", "specifier": "total=2.5",
+               "outcome": "Over 2.5", "market_id": "18",
+               "bookAs": {"market_name": "Over/Under",
+                          "specifier": "total=2.5",
+                          "selection_desc": "Over 2.5"},
+               "odds": 1.9}
+        write("verdicts.json",
+              {"generation_id": gen,
+               "verdicts": [dict(leg, verdict="SELECTION")]})
+        write("slips.json",
+              {"generation_id": gen,
+               "slips": [{"category": "three_odds",
+                          "name": "3.15 odds",
+                          "legs": [leg]}]})
+        import board_generation
+        fingerprint = \
+            board_generation.board_content_fingerprint_files(run)
         self._gate(json.dumps(
             {"passed": True, "withheld": False,
              "generation_id": gen,
+             "board_content_fingerprint": fingerprint,
              "checks": {"board_content": {"passed": True,
                                            "failures": []}}}))
-        write("checklist.json", {
-            "generation_id": gen, "validator_exit": 0,
+        write("checklist_prebooking.json", {
+            "generation_id": gen,
+            "board_content_fingerprint": fingerprint,
+            "validator_exit": 0,
             "verifier_exit": 0, "verifier_result": "PASS",
-            "final_gate": {"final": True, "blocked": False,
+            "checklist_pass": "pre-booking",
+            "final_gate": {"final": True,
+                           "pass": "pre-booking",
+                           "blocked": False,
                            "nonblocking_fails": [],
                            "ship_with_fail_reason": None},
             "board_fingerprint": {
@@ -140,18 +163,28 @@ class BookerRefuseIfWithheld(unittest.TestCase):
                 "slips": {"file": "slips.json",
                           "sha256": sha("slips.json")}},
             "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
-                        "N/A": 0, "PENDING": 0},
+                        "N/A": 0, "PENDING": 6},
             "items": [{"id": "an-validator", "blocking": True,
                        "status": "PASS",
-                       "evidence": "exit 0"}]})
+                       "evidence": "exit 0"}] + [
+                {"id": item_id, "blocking": True,
+                 "status": "PENDING",
+                 "evidence": "codes do not exist yet"}
+                for item_id in ("book-buffer", "book-live",
+                                "book-verify",
+                                "postbook-quality",
+                                "rep-deliver",
+                                "wa-deliver")]})
         write("arbiter_record.json", {
             "generation_id": gen, "withheld": False,
+            "board_content_fingerprint": fingerprint,
             "booking_allowed": True,
             "board_verification": {
                 "ok": True, "withheld": False,
                 "booking_allowed": True, "failures": []}})
         write("suite_result.json", {
             "generation_id": gen, "status": "PASS",
+            "board_content_fingerprint": fingerprint,
             "exit_code": 0, "repo_head": "d" * 40,
             "run_date": os.path.basename(run),
             "result_line": "OK (skipped=33)",

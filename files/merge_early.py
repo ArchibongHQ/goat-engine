@@ -782,6 +782,14 @@ def main():
                           len(selections)),
                       "hit_rate_method": "product of leg win probabilities (raw_prob/100; p_win for DNB legs, whose raw_prob is the not-lose probability)",
                       "slips": [s, ns]})
+        # Lane 112: this write is the final early slips for
+        # this pass, so bind the early Arbiter record to the
+        # board on disk. Binding requires one shared
+        # generation across the record, verdicts and slips;
+        # anything else stays untouched and composition
+        # refuses it by name.
+        board_generation.bind_record_to_final_board(
+            RUN, "early_arbiter_record.json", early=True)
         _run_early_artifacts_or_report(RUN, DATE)
         _run_early_integrity_or_report(RUN)
         _run_early_story_measurement_or_report(RUN)
@@ -883,6 +891,11 @@ def main():
                                   "outcome": (v.get("bookAs") or {}).get("selection_desc") or v.get("outcome"),
                                   "odds": v["odds"], "combined_score": v["combined_score"],
                                   "reason": r} for v, r in inelig]}
+        # Lane 112: the post-verifier rebuild is the final
+        # early slips the booker reads, so bind the early
+        # Arbiter record to this board, generation checked.
+        board_generation.bind_record_to_final_board(
+            RUN, "early_arbiter_record.json", early=True)
         atomic_write(os.path.join(RUN, "early_slip_rebuild.json"), report)
         _run_early_artifacts_or_report(RUN, DATE)
         _run_early_integrity_or_report(RUN)
