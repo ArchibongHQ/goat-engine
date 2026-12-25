@@ -78,8 +78,12 @@ BRIER_SKILL_SUSPICIOUS = 0.5
 def brier_and_logloss(picks):
     """Brier score + log-loss over graded, non-push picks, via oracle_panel.
 
-    Forecast probability = raw_prob / 100 (the board's stated chance the
-    selection wins). Pushes and half results (P/V/U) are excluded from
+    Forecast probability is the signed claimed fraction only,
+    present and valid on exact identity; raw probability, verdict
+    confidence, and fair price never substitute, so partial or
+    stopped claimed state prints the headline values null beside
+    denominator counts in the block. Pushes and half results
+    (P/V/U) are excluded from
     the probability scores (p is the NO-PUSH conditional win
     probability); the reference forecast is the market-implied
     probability of the price taken (1/odds -- the price we actually
