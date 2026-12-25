@@ -109,8 +109,11 @@ class ConsumptionMutationTest(unittest.TestCase):
                            "matches_sample": 12,
                            "for_per_match": 4.5,
                            "against_per_match": 3.1,
+                           "basis": "measured",
                            "as_of": "2026-12-24",
-                           "source_urls": ["https://example.com/x"]}}
+                           "source_urls": [
+                               "https://www.soccerway.com/teams/"
+                               "algeria/usm-alger/1234/"]}}
         trace = gapfill.apply_gapfill(event, [entry])
         self.assertTrue(trace[0]["written_to"])
         filled = gapfill.consumption_trace(event)

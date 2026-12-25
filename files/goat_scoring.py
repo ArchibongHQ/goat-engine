@@ -573,12 +573,22 @@ def _ng_side_rates(d, family, side=None):
                 if va is not None and a is not None and vna:
                     a = w * va + (1.0 - w) * a
         return f, a, n, "per_match_last5"
-    if family == "corners":
-        lx = d.get("corners_lastxextended") or {}
+    if family in ("corners", "shots_on_target"):
+        # Lane 230: shots on target reads its written
+        # lastxextended block with the same sample and
+        # plausibility guards as corners. Both counts must
+        # clear the floor and rates must sit inside the
+        # per-match bound, or the block never moves a lambda.
+        lx = d.get(family + "_lastxextended") or {}
         lf, la = lx.get("for_avg"), lx.get("against_avg")
         ln = min(lx.get("for_n") or 0, lx.get("against_n") or 0)
-        if isinstance(lf, (int, float)) and ln >= 3:
-            return float(lf), (float(la) if isinstance(la, (int, float)) else None), ln, "corners_lastxextended"
+        bound = 15.0
+        if isinstance(lf, (int, float)) and not isinstance(lf, bool) \
+                and 0 <= lf <= bound and ln >= 3:
+            against = float(la) if isinstance(la, (int, float)) \
+                and not isinstance(la, bool) and 0 <= la <= bound \
+                else None
+            return float(lf), against, ln, family + "_lastxextended"
     sf = d.get("season_average_fallback") or {}
     rec = sf.get(_SEASON_FALLBACK_KEYS.get(family, "")) or {}
     avg, matches = rec.get("avg"), rec.get("matches")
