@@ -108,3 +108,24 @@ class UniverseRefreshManifestTest(unittest.TestCase):
             self.assertEqual(
                 rows[1]["kickoff_wat"],
                 "2026-12-25T16:00:00+01:00")
+
+
+class StoryVerdictMergeTest(unittest.TestCase):
+    def test_missing_story_fixture_appended_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdicts = [{"eventId": "sr:match:1", "home": "A"}]
+            story = [{"eventId": "sr:match:1", "home": "A"},
+                     {"eventId": "sr:match:2", "home": "C",
+                      "selection": "Home", "odds": 1.8}]
+            with open(os.path.join(tmp, "verdicts.json"), "w") as fh:
+                json.dump(verdicts, fh)
+            with open(os.path.join(
+                    tmp, "story_verdicts.json"), "w") as fh:
+                json.dump(story, fh)
+            self.assertEqual(
+                rb.merge_missing_story_verdicts(tmp), 1)
+            self.assertEqual(
+                rb.merge_missing_story_verdicts(tmp), 0)
+            rows = json.load(open(os.path.join(tmp, "verdicts.json")))
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(rows[1]["universe_refresh_addition"])
