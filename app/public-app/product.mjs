@@ -361,6 +361,12 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // slip still carries its legs. Any disagreement is a mismatch,
   // never identity-unbound: the claim refuses by name, reveals and
   // journals nothing, consumes nothing, and leaves state unchanged.
+  // The journal leg hash is never copied from the bound identity
+  // alone. It is recomputed from slip legs when present, carried
+  // from a corroborating registry row when the served slip strips
+  // legs to a count, and null with a named limit when neither
+  // source proves it. recordObservation resolves that proof
+  // against the registry before any intent or journal row exists.
   const ODDS_TOLERANCE = 1e-9;
   const oddsAgree = (a, b) => (a == null && b == null)
     || (Number.isFinite(a) && Number.isFinite(b)
@@ -373,6 +379,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const statedGenerations = [board?.generationId, board?.generation_id,
         slip?.generationId, slip?.generation_id]
         .filter((g) => g != null && g !== '');
+      const recomputedLegHash = Array.isArray(slip?.legs)
+        ? legIdentityHash(slip) : null;
       const ok = bound.category === 'three_odds'
         && slip?.category === 'three_odds'
         && bound.boardDate === board.date
@@ -385,10 +393,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         && oddsAgree(bound.combinedOdds ?? null,
           slip?.combinedOdds ?? slip?.combined_odds ?? null)
         && (!Array.isArray(slip?.legs)
-          || legIdentityHash(slip) === bound.legIdentityHash);
+          || recomputedLegHash === bound.legIdentityHash);
       return ok ? { category: 'three_odds', boardDate: bound.boardDate,
         generationId: bound.generationId,
-        legIdentityHash: bound.legIdentityHash, codeHash: bound.codeHash,
+        legIdentityHash: recomputedLegHash,
+        boundLegIdentityHash: bound.legIdentityHash,
+        legIdentityHashLimit: recomputedLegHash
+          ? null : 'leg_hash_unproven_stripped_slip',
+        codeHash: bound.codeHash,
         legCount: bound.legCount,
         combinedOdds: bound.combinedOdds ?? null } : 'mismatch';
     }
@@ -398,6 +410,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     if (!generationId || !slip?.code || !legsHash) return null;
     return { category: 'three_odds', boardDate: board.date,
       generationId: String(generationId), legIdentityHash: legsHash,
+      boundLegIdentityHash: legsHash, legIdentityHashLimit: null,
       codeHash: b8Hash('code', String(slip.code)),
       legCount: slip.legs.length,
       combinedOdds: slip.combinedOdds ?? slip.combined_odds ?? null };
@@ -451,13 +464,41 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       const same = data.codedDayRegistry.find((r) => r.status === 'coded'
         && r.boardDate === obs.boardDate
         && r.generationId === obs.identity.generationId);
+      // Resolve the proven leg hash before any registry, intent,
+      // or journal row is written. Recomputed from slip legs wins
+      // as proof; a corroborating registry row proves a stripped
+      // slip; the bound value alone proves nothing and is dropped
+      // here so it can never be stored. Any pair that disagrees,
+      // bound against registry or recomputed against registry, is
+      // a mismatch. A registry row without a leg hash journals
+      // null with the named limit, never the bound value.
+      const boundLegHash = obs.identity.boundLegIdentityHash ?? null;
+      const recomputedLegHash = obs.identity.legIdentityHash ?? null;
+      const registryLegHash = same?.legIdentityHash ?? null;
+      if (same && (same.category !== obs.identity.category
+        || same.codeHash !== obs.identity.codeHash
+        || same.legCount !== obs.identity.legCount
+        || !oddsAgree(same.combinedOdds ?? null,
+          obs.identity.combinedOdds ?? null)
+        || (boundLegHash && registryLegHash
+          && boundLegHash !== registryLegHash)
+        || (recomputedLegHash && registryLegHash
+          && recomputedLegHash !== registryLegHash))) {
+        return true;
+      }
+      const provenLegHash = recomputedLegHash ?? registryLegHash ?? null;
+      obs.identity = { ...obs.identity,
+        legIdentityHash: provenLegHash,
+        legIdentityHashLimit: provenLegHash ? null
+          : same ? 'registry_leg_hash_absent'
+            : 'leg_hash_unproven_stripped_slip' };
+      delete obs.identity.boundLegIdentityHash;
       if (same) {
-        return same.category !== obs.identity.category
-          || same.legIdentityHash !== obs.identity.legIdentityHash
-          || same.codeHash !== obs.identity.codeHash
-          || same.legCount !== obs.identity.legCount
-          || !oddsAgree(same.combinedOdds ?? null,
-            obs.identity.combinedOdds ?? null);
+        // Backfill only from recomputed proof, never bound alone.
+        if (!same.legIdentityHash && provenLegHash) {
+          same.legIdentityHash = provenLegHash;
+        }
+        return false;
       }
       data.codedDayRegistry.push({ ...obs.identity, status: 'coded',
         publishedAt: now() });
@@ -740,7 +781,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           const claim = { claimId: held.claimId, userId,
             category: 'three_odds', boardDate: held.boardDate,
             generationId: held.generationId,
-            legIdentityHash: held.legIdentityHash, codeHash: held.codeHash,
+            legIdentityHash: held.legIdentityHash ?? null,
+            legIdentityHashLimit: held.legIdentityHashLimit
+              ?? (held.legIdentityHash
+                ? null : 'leg_hash_unproven_stripped_slip'),
+            codeHash: held.codeHash,
             legCount: held.legCount, combinedOdds: held.combinedOdds,
             revealedAt: now(), carryoverUsed: held.carryoverUsed };
           data.freeTrialClaims.push(claim);
