@@ -206,8 +206,22 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
   // expired read sees no code at all.
   const boardViewFor = (tier, userId = null) => {
     const board = loadCurrentBoard();
+    // Lane752 publication wiring in the serving entry that exists:
+    // record the board day, in date order, before serving, so no
+    // trial reveal is ever served for an unrecorded day. Exact
+    // republication is idempotent, so repeat views write no new
+    // row. Record failure, mismatch, or out-of-order publication
+    // blocks the trial reveal fail closed by name while the board
+    // stays readable without the trial code; paid tiers are
+    // unaffected. The producer publication step after generation
+    // remains the owed entry for days nobody views.
+    const published = product.publishBoardDay(board);
     if (tier !== 'free-trial') return boardForTier(board, tier);
     if (!userId) return boardForTier(board, 'free-trial');
+    if (!published.ok) {
+      return boardForTier(board, 'free-trial',
+        { freeTrialSlip: null, freeTrialRevealState: published.reason });
+    }
     const reveal = product.revealFreeTrialCode(userId, board);
     return boardForTier(board, 'free-trial',
       { freeTrialSlip: reveal.slip, freeTrialRevealState: reveal.state });
