@@ -1052,11 +1052,14 @@ class _ComputedJudge:
     def _copy_source(node):
         """Source mapping of a copy producer call, or None.
 
-        patch.copy() with no arguments and deepcopy(patch)
-        in either spelling produce the source mapping itself,
+        patch.copy() with no arguments, deepcopy(patch) in
+        either spelling, and the standard library copy
+        function as copy(patch), copy.copy(patch), or
+        dict.copy(patch) produce the source mapping itself,
         so they judge exactly as dict(patch) judges. A copy
-        call carrying arguments is not the dict copy spelling
-        and stays an unknown producer.
+        call carrying extra arguments or keywords, and a
+        one-argument copy call on any other receiver, is not
+        a copy spelling and stays an unknown producer.
         """
         if not isinstance(node, ast.Call) or node.keywords:
             return None
@@ -1064,11 +1067,16 @@ class _ComputedJudge:
         if isinstance(func, ast.Attribute) \
                 and func.attr == "copy" and not node.args:
             return func.value
-        if len(node.args) == 1 and (
-                (isinstance(func, ast.Name)
-                 and func.id == "deepcopy")
-                or (isinstance(func, ast.Attribute)
-                    and func.attr == "deepcopy")):
+        if len(node.args) != 1:
+            return None
+        if isinstance(func, ast.Name) \
+                and func.id in ("copy", "deepcopy"):
+            return node.args[0]
+        if isinstance(func, ast.Attribute) and (
+                func.attr == "deepcopy"
+                or (func.attr == "copy"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id in ("copy", "dict"))):
             return node.args[0]
         return None
 
@@ -1693,7 +1701,10 @@ class _ComputedJudge:
         a plain assignment, and a walrus into a hinted target
         judges like that assignment. Nested function, class,
         and lambda scopes bind their own names, so their
-        bodies are not walked here. Source order decides
+        bodies are not walked here; lambda defaults and
+        keyword defaults evaluate in the enclosing scope, so
+        a walrus there binds here exactly as a function
+        header default does. Source order decides
         reassignment, matching statement order elsewhere.
         """
         if node is None:
@@ -1702,7 +1713,12 @@ class _ComputedJudge:
         stack = [node]
         while stack:
             current = stack.pop()
-            if isinstance(current, (ast.Lambda, ast.FunctionDef,
+            if isinstance(current, ast.Lambda):
+                stack.extend(current.args.defaults)
+                stack.extend(d for d in current.args.kw_defaults
+                             if d is not None)
+                continue
+            if isinstance(current, (ast.FunctionDef,
                                     ast.AsyncFunctionDef,
                                     ast.ClassDef)):
                 continue
