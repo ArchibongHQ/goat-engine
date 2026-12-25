@@ -272,7 +272,11 @@ def field_state(field, event, enrich, side=None):
         block = _d(ngr.get(stem + "_lastxextended"))
         if (_num(block.get("for_avg")) is not None
                 and _num(block.get("against_avg")) is not None):
+            # Both sample counts must clear the floor. A side with
+            # nine for matches and one against match is partial,
+            # and gap detection must still query it (lane 224).
             return ("present" if (_num(block.get("for_n")) or 0) >= 5
+                    and (_num(block.get("against_n")) or 0) >= 5
                     else "partial")
         st = _block_state(event, enrich, side,
                           "recent" + stem.replace("_", " ").title().replace(" ", ""),
@@ -378,6 +382,7 @@ def _query(field, event, side):
         # is demanded in the query itself. A prose answer with no
         # team, competition, season, sample, source page or as-of
         # quarantines for requery and never consumes.
+        league = league or "their league"
         return ("%s (%s) football: give %s %s per match and %s per "
                 "match this season in %s. Reply with only a JSON "
                 "object: {\"team\": \"%s\", \"competition\": "
@@ -389,8 +394,13 @@ def _query(field, event, side):
                 "\"as_of\": date the source data is current to, "
                 "YYYY-MM-DD, \"source_urls\": [urls the figures "
                 "come from]}. Use measured figures only, never "
-                "estimate. If no such data exists for this team, "
-                "set basis to \"unavailable\" and the rates to null."
+                "estimate. Cite team pages on preferred source "
+                "domains soccerway.com, playmakerstats.com, "
+                "zerozero.pt, besoccer.com, futbol24.com, "
+                "sofascore.com, flashscore.com or fotmob.com in "
+                "source_urls, and no other addresses. If no such "
+                "data exists for this team, set basis to "
+                "\"unavailable\" and the rates to null."
                 % (team, league, team, label, conceded, league, team))
     if field == "halves":
         return ("%s (%s) football: give %s first half and second half "
@@ -761,18 +771,26 @@ def _write_reader_shapes(event, stats, field, side, value):
         enrich = event["enrichment"] = {}
     v = value if isinstance(value, dict) else {}
     if field == "corners_for_against" and side:
-        n = int(_num(v.get("matches") or v.get("n")) or 0)
-        block = {"for_avg": _num(v.get("for", v.get("for_avg"))),
-                 "against_avg": _num(v.get("against", v.get("against_avg"))),
+        n = int(_num(v.get("matches_sample") or v.get("matches")
+                     or v.get("n")) or 0)
+        block = {"for_avg": _num(v.get("for_per_match",
+                                       v.get("for", v.get("for_avg")))),
+                 "against_avg": _num(v.get("against_per_match",
+                                           v.get("against",
+                                                 v.get("against_avg")))),
                  "for_n": n, "against_n": n, "source": SOURCE}
         if block["for_avg"] is not None and block["against_avg"] is not None:
             ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
             if "corners_lastxextended" not in ngr:
                 ngr["corners_lastxextended"] = block
                 written.append("enrichment.non_goal_rates.%s.corners_lastxextended" % side)
-            stats.setdefault("recentCorners", {}).setdefault(side, {
-                "for": block["for_avg"], "against": block["against_avg"],
-                "matches": n, "source": SOURCE})
+            recent = stats.setdefault("recentCorners", {})
+            if side not in recent:
+                recent[side] = {
+                    "for": block["for_avg"],
+                    "against": block["against_avg"],
+                    "matches": n, "source": SOURCE}
+                written.append("oracle_stats.recentCorners." + side)
     elif field in ("shots_for_against",
                    "shots_on_target_for_against",
                    "big_chances_for_against") and side:
@@ -794,11 +812,13 @@ def _write_reader_shapes(event, stats, field, side, value):
                     "enrichment.non_goal_rates.%s.%s" % (side, key))
             stats_key = ("recent" + stem.replace("_", " ").title()
                          .replace(" ", ""))
-            stats.setdefault(stats_key, {}).setdefault(side, {
-                "for": block["for_avg"],
-                "against": block["against_avg"],
-                "matches": n, "source": SOURCE})
-            written.append("oracle_stats.%s.%s" % (stats_key, side))
+            recent = stats.setdefault(stats_key, {})
+            if side not in recent:
+                recent[side] = {
+                    "for": block["for_avg"],
+                    "against": block["against_avg"],
+                    "matches": n, "source": SOURCE}
+                written.append("oracle_stats.%s.%s" % (stats_key, side))
     elif field == "halves" and side:
         block = dict(v, source=SOURCE)
         block.setdefault("matches", int(_num(v.get("n")) or 0))
@@ -839,6 +859,71 @@ def _write_reader_shapes(event, stats, field, side, value):
     return written
 
 
+
+RATE_FIELDS = ("corners_for_against", "shots_for_against",
+               "shots_on_target_for_against",
+               "big_chances_for_against")
+
+
+def _clean_rate_value(event, field, side, value):
+    """Writer defence for rate fields, lane 224 Medium 3.
+
+    Status accepted alone never writes. A proof-shaped value, one
+    carrying competition, season, as-of or source addresses, must
+    pass the full rate validator against this fixture side. A
+    legacy derived value from truth-gated profile rows carries no
+    proof fields and must still clear bounds and the sample floor.
+    Basis unavailable never writes. Source addresses are audit
+    side only and are stripped from every stored shape. Returns
+    the clean value, or None to refuse the write.
+    """
+    if not isinstance(value, dict) or not side:
+        return None
+    if str(value.get("basis") or "").strip().lower() == "unavailable":
+        return None
+    team = event.get(side)
+    proof_shaped = any(value.get(k) is not None for k in
+                       ("competition", "season", "as_of",
+                        "source_urls", "sources", "source"))
+    if proof_shaped:
+        import aimode_validation as _val
+        kickoff = str(event.get("kickoff_wat")
+                      or event.get("kickoff") or "")[:10] or None
+        verdict = _val.validate_rate_record(
+            value, field=field, expected_team=team,
+            competition=event.get("league") or None,
+            season=event.get("season") or None, kickoff=kickoff)
+        return verdict["payload"] if verdict["status"] == "accepted" \
+            else None
+    if value.get("team") is not None and not _same_team(
+            team, value.get("team")):
+        return None
+    if value.get("basis") is not None and str(
+            value["basis"]).strip().lower() != "measured":
+        return None
+    import aimode_validation as _val
+    low, high = _val.RATE_FIELD_BOUNDS[field]
+    rates = {}
+    for label, keys in (("for", ("for_per_match", "for", "for_avg")),
+                        ("against", ("against_per_match", "against",
+                                     "against_avg"))):
+        rates[label] = None
+        for key in keys:
+            if value.get(key) is not None:
+                rates[label] = _num(value.get(key))
+                break
+        if rates[label] is None or not low <= rates[label] <= high:
+            return None
+    n = _num(value.get("matches_sample", value.get(
+        "matches", value.get("n"))))
+    if n is None or n < _val.RATE_MIN_SAMPLE or int(n) != n:
+        return None
+    return {"team": team, "matches_sample": int(n),
+            "for_per_match": rates["for"],
+            "against_per_match": rates["against"],
+            "basis": "measured"}
+
+
 def apply_gapfill(event, entries):
     """Write accepted gap-fill values where analysis already reads.
 
@@ -872,6 +957,13 @@ def apply_gapfill(event, entries):
             trace.append({"field": field, "side": side, "status": status,
                           "written_to": [], "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE})
             continue
+        if field in RATE_FIELDS:
+            value = _clean_rate_value(event, field, side, value)
+            if value is None:
+                trace.append({"field": field, "side": side,
+                              "status": "quarantined",
+                              "written_to": [], "source": SOURCE})
+                continue
         if side:
             gapfill.setdefault(field, {})[side] = value
         else:
@@ -927,11 +1019,11 @@ def apply_gapfill(event, entries):
             existing = block.get(side) or []
             block[side] = merge_stats_rows(existing, rows or [])
             written.append("oracle_stats.recentMatchDetails." + side)
-        elif field == "corners_for_against" and side:
-            block = stats.setdefault("recentCorners", {})
-            if side not in block:
-                block[side] = value
-                written.append("oracle_stats.recentCorners." + side)
+        elif field in RATE_FIELDS and side:
+            # Reader shapes below write the clean recent block.
+            # The raw value, source addresses included, never
+            # mirrors into oracle_stats under the field name.
+            pass
         elif field == "halves" and side:
             block = stats.setdefault("seasonHalves", {})
             if side not in block:

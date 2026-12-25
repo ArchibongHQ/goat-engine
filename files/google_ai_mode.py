@@ -3895,7 +3895,8 @@ def ingest_cloud_stats_answers(events, date: str, run_dir,
 
 
 def _pack_entry(rank, tier, fixture, query, cache_path, validation,
-                side=None, team=None, severity=0, gap_reasons=None):
+                side=None, team=None, severity=0, gap_reasons=None,
+                field=None):
     entry = {"rank": rank, "tier": tier,
              "eventId": fixture.get("eventId"),
              "home": fixture.get("home"), "away": fixture.get("away"),
@@ -3912,6 +3913,8 @@ def _pack_entry(rank, tier, fixture, query, cache_path, validation,
         entry["side"] = side
     if team:
         entry["team"] = team
+    if field:
+        entry["field"] = field
     return entry
 
 
@@ -4024,6 +4027,42 @@ def build_cloud_query_pack(events, date: str, run_dir,
             side=side, team=team, severity=2,
             gap_reasons=["structured_xg_missing"]))
 
+    # Rate fields tier, lane 230: corners, shots, shots on target
+    # and big chances gaps execute through the same pack as every
+    # other tier. One atomic exact query per field and team side,
+    # deduplicated across fixtures, structured supply closes the
+    # gap and is never queried. Answers land through
+    # collect_rate_fields and the one apply path.
+    import aimode_gapfill as _rate_gapfill
+    _enrich_by_id = {str(e.get("eventId") or e.get("event_id") or ""):
+                     e.get("enrichment") or {}
+                     for e in events or [] if isinstance(e, dict)}
+    _rate_gaps = [g for g in _rate_gapfill.detect_gaps(
+        list(originals.values()), _enrich_by_id, {})
+        if g["field"] in _rate_gapfill.RATE_FIELDS]
+    _eligible_ids = {f["eventId"] for f in eligible_shaped}
+    rate_entries = []
+    _rate_seen = set()
+    for gap in _rate_gaps:
+        if str(gap["eventId"]) not in _eligible_ids:
+            continue
+        key = (gap["field"], str(gap["team"] or "").lower())
+        if key in _rate_seen:
+            continue
+        _rate_seen.add(key)
+        fixture = by_id.get(str(gap["eventId"])) or {}
+        rate_entries.append(_pack_entry(
+            len(rate_entries) + 1, "rate_fields", fixture,
+            gap["query"], root / "gapfill_answers.json",
+            "Rate validator: exact team, competition, season, "
+            "sample at least five, per-field bounds, measured "
+            "basis, allowlisted source page with identity in "
+            "path, fresh as-of; unavailable stays unavailable, "
+            "prose quarantines and never consumes",
+            side=gap["side"], team=gap["team"],
+            severity=gap.get("priority", 0),
+            gap_reasons=[gap["reason"]], field=gap["field"]))
+
     tiers = [
         {"tier": "stats_gap_thin", "fixtures": len(gap_fixtures),
          "queries": len(stats_entries), "deferred": 0,
@@ -4044,6 +4083,13 @@ def build_cloud_query_pack(events, date: str, run_dir,
          "note": "both teams on every daily fixture where the "
                  "team has no structured expected-goals record",
          "entries": xg_entries},
+        {"tier": "rate_fields",
+         "fixtures": len({e["eventId"] for e in rate_entries}),
+         "queries": len(rate_entries), "deferred": 0,
+         "note": "corners, shots, shots on target and big "
+                 "chances gaps only, one atomic exact query per "
+                 "field and team side, structured supply wins",
+         "entries": rate_entries},
     ]
     if max_queries is not None:
         # Explicit caller window only. Default policy never truncates.
@@ -4074,6 +4120,104 @@ def build_cloud_query_pack(events, date: str, run_dir,
             excluded_stats + excluded_shared + excluded_xg}.values()),
     }
 
+
+
+
+def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
+                        deadline_epoch=None, now=None) -> dict:
+    """Execute rate-field gap queries and land validated answers.
+
+    Corners, shots, shots on target and big chances. Gap detection
+    is the gap engine, so structured supply closes a field and it
+    is never queried. Each answer parses and validates through
+    aimode_validation.parse_rate_answer. Accepted entries land in
+    gapfill_answers.json with the clean payload as value and the
+    source addresses audit side only, for the one apply path to
+    revalidate and write. Unavailable and quarantined answers are
+    counted by name and write nothing. No answer is estimated and
+    no field is capped.
+    """
+    import aimode_gapfill as _gapfill
+    import aimode_validation as _val
+    rows = [e for e in events or [] if isinstance(e, dict)]
+    enrich_by_id = {str(e.get("eventId") or e.get("event_id") or ""):
+                    e.get("enrichment") or {} for e in rows}
+    gaps = [g for g in _gapfill.detect_gaps(rows, enrich_by_id, {})
+            if g["field"] in _gapfill.RATE_FIELDS]
+    queue = _gapfill.build_queue(gaps)
+    by_id = {str(e.get("eventId") or e.get("event_id") or ""): e
+             for e in rows}
+    routes = list(ask_routes or [])
+    counts = {"gap": len(gaps), "queued": len(queue), "queried": 0,
+              "answered": 0, "parsed": 0, "accepted": 0,
+              "unavailable": 0, "quarantined": 0, "remaining": []}
+    root = cache_root(run_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    doc = load_json(root / "gapfill_answers.json", {"entries": []})
+    entries = [e for e in (doc.get("entries") or [])
+               if isinstance(e, dict)]
+    index = {(str(e.get("eventId")), e.get("field"), e.get("side")): i
+             for i, e in enumerate(entries)}
+    for item in queue:
+        if deadline_epoch is not None and \
+                _clock_for(now)() > deadline_epoch:
+            counts["remaining"].append(item["dedupe_key"])
+            continue
+        answer = None
+        for _name, route in routes:
+            try:
+                answer = route(item["query"])
+            except Exception:
+                answer = None
+            if answer is not None:
+                break
+        counts["queried"] += 1
+        if answer is None:
+            counts["remaining"].append(item["dedupe_key"])
+            continue
+        counts["answered"] += 1
+        for event_id in item["event_ids"]:
+            event = by_id.get(str(event_id)) or {}
+            side = item["side"]
+            verdict = _val.parse_rate_answer(
+                answer, field=item["field"],
+                expected_team=item["team"],
+                competition=event.get("league") or None,
+                season=event.get("season") or None,
+                kickoff=str(event.get("kickoff_wat")
+                            or event.get("kickoff") or "")[:10]
+                or date)
+            if verdict["status"] == "accepted":
+                counts["parsed"] += 1
+                counts["accepted"] += 1
+                entry = {
+                    "eventId": str(event_id), "field": item["field"],
+                    "side": side, "status": "accepted",
+                    "value": verdict["payload"],
+                    "audit": {
+                        "validator": "accepted",
+                        "source_urls": verdict["audit"].get(
+                            "source_urls") or [],
+                        "answer_hash": verdict["audit"].get(
+                            "answer_hash")}}
+                key = (str(event_id), item["field"], side)
+                if key in index:
+                    entries[index[key]] = entry
+                else:
+                    index[key] = len(entries)
+                    entries.append(entry)
+            elif verdict["status"] == "unavailable":
+                counts["parsed"] += 1
+                counts["unavailable"] += 1
+            else:
+                counts["quarantined"] += 1
+                counts.setdefault("quarantine_reasons", []).append({
+                    "field": item["field"], "team": item["team"],
+                    "reasons": verdict["reasons"]})
+    write_json_atomic(root / "gapfill_answers.json",
+                      {"entries": entries})
+    counts["route_blocked"] = bool(counts["remaining"]) and not routes
+    return counts
 
 
 # ---------------------------------------------------------------- census
@@ -4115,7 +4259,10 @@ def apply_backfill_to_events(events, date: str, run_dir,
     injuries_by_id = _by_id_unique(injuries_detail)
     consumed = {"stats": stats_result["filled"], "xg": 0,
                 "xg_teams": 0, "referee": 0, "injuries": 0,
-                "corners": 0, "halves": 0, "clean_sheets": 0,
+                "corners": 0, "shots_for_against": 0,
+                "shots_on_target_for_against": 0,
+                "big_chances_for_against": 0,
+                "halves": 0, "clean_sheets": 0,
                 "btts_rate": 0, "home_away_splits": 0,
                 "rest_congestion": 0, "lineups_availability": 0}
     for row in rows:
@@ -4288,10 +4435,20 @@ def apply_backfill_to_events(events, date: str, run_dir,
     import aimode_gapfill as _gapfill
     gap_answers = load_json(root / "gapfill_answers.json", {})
     entries_by_id = {}
-    _gap_fields = {"corners_for_against", "halves", "clean_sheets",
-                   "btts_rate", "home_away_splits", "rest_congestion",
-                   "lineups_availability"}
+    _gap_fields = {"corners_for_against", "shots_for_against",
+                   "shots_on_target_for_against",
+                   "big_chances_for_against", "halves",
+                   "clean_sheets", "btts_rate", "home_away_splits",
+                   "rest_congestion", "lineups_availability"}
+    _rows_by_id = {str(r.get("eventId") or r.get("event_id") or ""): r
+                   for r in rows if isinstance(r, dict)}
     def _gap_entry_ok(entry):
+        # Lane 230: rate fields enter only through the rate
+        # validator verdict, revalidated here against the fixture
+        # side. The truth block shape belongs to profile-derived
+        # fields and is never demanded of a rate answer, and a
+        # rate answer never borrows it. Legacy truth-derived
+        # corners keep their truth gate.
         if not isinstance(entry, dict) or not entry.get("eventId"):
             return False
         if entry.get("field") not in _gap_fields:
@@ -4299,6 +4456,36 @@ def apply_backfill_to_events(events, date: str, run_dir,
         if entry.get("side") not in ("home", "away"):
             return False
         if entry.get("status") not in ("accepted", "found"):
+            return False
+        if entry.get("field") in _gapfill.RATE_FIELDS and \
+                isinstance(entry.get("audit"), dict):
+            import aimode_validation as _val
+            audit = entry["audit"]
+            if audit.get("validator") != "accepted":
+                return False
+            event = _rows_by_id.get(str(entry["eventId"])) or {}
+            value = entry.get("value")
+            if not isinstance(value, dict):
+                return False
+            record = dict(value,
+                          source_urls=audit.get("source_urls") or [])
+            verdict = _val.validate_rate_record(
+                record, field=entry["field"],
+                expected_team=event.get(entry["side"]),
+                competition=event.get("league") or None,
+                season=event.get("season") or None,
+                kickoff=str(event.get("kickoff_wat")
+                            or event.get("kickoff") or "")[:10]
+                or date)
+            if verdict["status"] != "accepted":
+                return False
+            entry["value"] = dict(
+                verdict["payload"],
+                source_urls=audit.get("source_urls") or [])
+            return True
+        if entry.get("field") in ("shots_for_against",
+                                  "shots_on_target_for_against",
+                                  "big_chances_for_against"):
             return False
         truth = entry.get("truth") or {}
         if not (isinstance(truth, dict)
@@ -5874,6 +6061,11 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
     # consumed dressed as a data gap.
     gap_fields = {}
     for field, label in (("corners_for_against", "corners"),
+                         ("shots_for_against", "shots_for_against"),
+                         ("shots_on_target_for_against",
+                          "shots_on_target_for_against"),
+                         ("big_chances_for_against",
+                          "big_chances_for_against"),
                          ("halves", "halves"),
                          ("clean_sheets", "clean_sheets"),
                          ("btts_rate", "btts_rate"),
@@ -5881,10 +6073,19 @@ def census_fields(events, xg_teams_present=0, xg_teams_total=0,
                          ("rest_congestion", "rest_congestion"),
                          ("lineups_availability",
                           "lineups_availability")):
-        gap_fields[field] = {
-            "status": "wired", "of": total,
-            "consumed": sum(1 for e in rows
-                            if label in (e.get("backfill_fields") or []))}
+        landed = sum(1 for e in rows
+                     if label in (e.get("backfill_fields") or []))
+        if field in ("shots_for_against", "big_chances_for_against"):
+            # Joined is not consumed. No lambda caller reads
+            # shots or big chances today, so the census names
+            # that state instead of dressing landed as consumed.
+            gap_fields[field] = {
+                "status": "joined_not_consumed_no_lambda_caller",
+                "of": total, "joined": landed, "consumed": 0}
+        else:
+            gap_fields[field] = {
+                "status": "wired", "of": total,
+                "joined": landed, "consumed": landed}
     census["gap_fields"] = gap_fields
     if funnel:
         census["backfill_funnel"] = normalise_downstream(funnel)
@@ -6010,6 +6211,14 @@ def run_backfill_stage(events, date: str, run_dir,
         ask_routes=xg_routes, live=False,
         deadline_epoch=deadline, team_priorities=team_priorities,
         team_scopes=_team_xg_scopes(events, date), date=date)
+    rate_routes = []
+    if cloud_answers:
+        rate_routes.append(("cloud", cloud_route))
+    if live:
+        rate_routes.append(("vm-child", live_route))
+    rate_fields = collect_rate_fields(
+        events, date, run_dir, ask_routes=rate_routes,
+        deadline_epoch=deadline, now=now)
     applied = apply_backfill_to_events(
         events, date, run_dir, structured_xg=structured_xg)
     consumption_records = stamp_consumption_records(
@@ -6041,6 +6250,22 @@ def run_backfill_stage(events, date: str, run_dir,
                "consumed": applied["consumed"]["xg_teams"],
                "remaining": xg["remaining_teams"],
                "route_blocked": xg["route_blocked"]},
+        "rate_fields": {
+            "gap": rate_fields["gap"],
+            "queried": rate_fields["queried"],
+            "answered": rate_fields["answered"],
+            "parsed": rate_fields["parsed"],
+            "accepted": rate_fields["accepted"],
+            "unavailable": rate_fields["unavailable"],
+            "quarantined": rate_fields["quarantined"],
+            "consumed": sum(applied["consumed"].get(k, 0) for k in (
+                "corners", "shots_on_target_for_against")),
+            "joined_not_consumed": sum(
+                applied["consumed"].get(k, 0) for k in (
+                    "shots_for_against",
+                    "big_chances_for_against")),
+            "remaining": rate_fields["remaining"],
+            "route_blocked": rate_fields["route_blocked"]},
         "cloud_queue": {"queried": cloud_queue.get("queried", 0),
                         "answered": cloud_queue.get("answered", 0),
                         "blocked_routes": cloud_queue.get(
@@ -6127,7 +6352,7 @@ def main(argv=None) -> int:
                     help="Structured expected-goals table JSON. "
                          "Covered teams are not queried.")
     ap.add_argument("--mode", default="backfill",
-                    choices=("backfill", "all", "stats", "xg",
+                    choices=("backfill", "all", "stats", "xg", "rate-fields",
                              "referee-injuries"))
     ap.add_argument("--max-queries", type=int, default=None,
                     help="Explicit caller window only. Default "
@@ -6281,9 +6506,11 @@ def main(argv=None) -> int:
         write_json_atomic(run_dir / "google_ai_mode.json", summary)
         funnel = result["funnel"]
         queried = sum(funnel[t]["queried"] for t in
-                      ("referee_injuries", "stats", "xg"))
+                      ("referee_injuries", "stats", "xg",
+                       "rate_fields"))
         remaining = sum(len(funnel[t]["remaining"]) for t in
-                        ("referee_injuries", "stats", "xg"))
+                        ("referee_injuries", "stats", "xg",
+                         "rate_fields"))
         print("[google-ai-mode] %s backfill queried=%d remaining=%d "
               "consumed=%s -> %s"
               % (args.date, queried, remaining,
@@ -6309,6 +6536,7 @@ def main(argv=None) -> int:
                 events, args.date, run_dir, structured_xg=structured)
             tier_name = {"stats": "stats_gap_thin",
                          "referee-injuries": "referee_injuries_shared",
+                         "rate-fields": "rate_fields",
                          "xg": "xg_all_fixtures"}[args.mode]
             entries = [entry for tier in pack["tiers"]
                        if tier["tier"] == tier_name
@@ -6334,6 +6562,10 @@ def main(argv=None) -> int:
             summary["referee_injuries"] = {
                 k: v for k, v in result.items()
                 if k not in ("injuries", "referee")}
+        elif args.mode == "rate-fields":
+            summary["rate_fields"] = collect_rate_fields(
+                events, args.date, run_dir, ask_routes=routes,
+                deadline_epoch=deadline)
         elif args.mode == "stats":
             result = collect_stats(
                 events, args.date, run_dir, ask_routes=routes,
