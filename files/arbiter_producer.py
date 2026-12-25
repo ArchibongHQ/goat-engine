@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
@@ -1739,6 +1740,227 @@ def _stamp_eligibility(row, now, preserve_board_stamp=False):
     return bool(eligible)
 
 
+def _audit_number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") \
+        else None
+
+
+def bound_audit_stamp(event_id, market, specifier, outcome,
+                      current_odds, audit, now=None):
+    """Stamp one evidence audit bound to an exact signed final.
+
+    The stamp names audited event, market, specifier, outcome,
+    audited odds, method, source hash and Nigerian time, plus
+    the stale reason where stale remains. Stale clears only
+    when the audit identity is exact and audited odds equal
+    current odds exactly, the tolerance the release gate and
+    slip builder already use for audited odds. A fresh price
+    alone is never a fresh evidence audit, and a no-bound-audit
+    stub is never a real audit verdict.
+    """
+    now = now or datetime.now(WAT)
+    audit = audit if isinstance(audit, dict) else {}
+    verdict = audit.get("verdict") or audit.get("status")
+    method = audit.get("method")
+    audited = {
+        "eventId": audit.get("audited_eventId")
+        or (audit.get("evidence_key") or {}).get("eventId"),
+        "market": audit.get("audited_market"),
+        "specifier": audit.get("audited_specifier"),
+        "outcome": audit.get("audited_outcome"),
+        "odds": _audit_number(audit.get("audited_odds")),
+    }
+    # A chosen-card audit judged the chosen leg itself and may
+    # carry no audited identity fields yet. Identity fields it
+    # does carry must match exactly; absent fields bind to the
+    # final the card was chosen for. An existing evidence
+    # audit stamp always carries its fields, so a mismatch
+    # there is a real stale audit, never restamped away.
+    identity_mismatch = (
+        (audited["eventId"] not in (None, "")
+         and str(audited["eventId"]) != str(event_id))
+        or (audited["market"] not in (None, "")
+            and str(audited["market"]) != str(market))
+        or (audited["specifier"] is not None
+            and str(audited["specifier"]) != str(specifier or ""))
+        or (audited["outcome"] not in (None, "")
+            and str(audited["outcome"]) != str(outcome)))
+    audited_odds = audited["odds"]
+    if audited_odds is None:
+        audited_odds = _audit_number(
+            audit.get("odds") if audit.get("status") else None)
+    if audited_odds is None and not identity_mismatch \
+            and verdict and method != "no_bound_audit_for_exact_leg":
+        # The audit judged this exact leg at signing odds.
+        audited_odds = _audit_number(current_odds)
+    current = _audit_number(current_odds)
+    if not verdict:
+        stale_reason = "audit_missing"
+    elif method == "no_bound_audit_for_exact_leg":
+        stale_reason = "no_bound_audit_for_exact_leg"
+    elif identity_mismatch:
+        stale_reason = "audit_identity_mismatch"
+    elif audited_odds is None or current is None \
+            or audited_odds != current:
+        stale_reason = "audited_odds_mismatch_current"
+    else:
+        stale_reason = None
+    source_hash = (audit.get("source_hash")
+                   or audit.get("evidence_hash")
+                   or audit.get("source_sha256"))
+    if not source_hash:
+        source = {key: audit.get(key) for key in (
+            "verdict", "status", "method", "evidence", "flags",
+            "recomputed_prob", "ts") if audit.get(key) is not None}
+        source_hash = hashlib.sha256(json.dumps(
+            source, sort_keys=True, default=str).encode(
+                "utf-8")).hexdigest()
+    stamp = dict(audit)
+    stamp.pop("status", None)
+    stamp.update({
+        "verdict": verdict,
+        "audited_eventId": str(event_id),
+        "audited_market": market,
+        "audited_specifier": specifier or "",
+        "audited_outcome": outcome,
+        "audited_odds": audited_odds,
+        "method": method,
+        "source_hash": source_hash,
+        "audited_at_wat": audit.get("audited_at_wat")
+        or audit.get("ts") or now.astimezone(WAT).isoformat(),
+        "stale_reason": stale_reason,
+        "bound_audit": stale_reason is None,
+        "evidence_key": {
+            "eventId": str(event_id), "market": market,
+            "specifier": specifier or "", "outcome": outcome,
+            "odds": audited_odds},
+    })
+    return stamp
+
+
+def _ruling_covers(ruling, event_id, now):
+    """True only for a recorded Peter ruling in scope, unexpired.
+
+    A coordinator note, a synthetic stamp outside tests, an
+    expired record, or a scope naming neither the stale audit
+    nor this event covers nothing. Nobody invents a ruling.
+    """
+    if not isinstance(ruling, dict):
+        return False
+    if str(ruling.get("decider") or "").strip() != "Peter Archibong":
+        return False
+    scope = str(ruling.get("scope") or "").strip()
+    if not scope or ("stale" not in scope.lower()
+                     and str(event_id) not in scope):
+        return False
+    expiry_raw = ruling.get("expiry_wat") or ruling.get("expiry")
+    try:
+        expiry = datetime.fromisoformat(
+            str(expiry_raw).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return False
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=WAT)
+    return expiry.astimezone(WAT) > now.astimezone(WAT)
+
+
+def refresh_bound_audits(rows, now=None, ruling=None):
+    """Restamp bound audits on signed finals before slip rebuild.
+
+    Runs after exact odds refresh and before final slip
+    rebuild, so category search reads audit truth at current
+    odds. Returns (rows, report). A stale signed final with
+    no covering recorded Peter ruling records its fault by
+    name and the report withholds; the slip build re-audit
+    may still cure it from evidence, and the verifier hard
+    fails any exact final still uncovered after that. A
+    covering ruling prints its scope and expiry and keeps
+    the stale reason on the stamp. Baish-like rows are never
+    forced into a category band to hide stale audit.
+    """
+    now = now or datetime.now(WAT)
+    out = []
+    bound, stale, ruled = [], [], []
+    for row in rows or []:
+        new = copy.deepcopy(row) if isinstance(row, dict) else row
+        out.append(new)
+        if not isinstance(new, dict) \
+                or new.get("verdict") != "SELECTION":
+            continue
+        arbiter = new.get("arbiter") or {}
+        final = arbiter.get("final_pick") \
+            if isinstance(arbiter, dict) else None
+        if not (new.get("arbiter_final") is True
+                or isinstance(final, dict)):
+            continue
+        identity = final if isinstance(final, dict) else new
+        verifier = dict(new.get("goal_verifier") or {})
+        audit = verifier.get("evidence_audit") or {}
+        stamp = bound_audit_stamp(
+            new.get("eventId"), identity.get("market"),
+            identity.get("specifier") or "",
+            identity.get("outcome"),
+            identity.get("odds") if isinstance(final, dict)
+            else new.get("odds"),
+            audit, now=now)
+        verifier["evidence_audit"] = stamp
+        new["goal_verifier"] = verifier
+        labels = [label for label in (new.get("gate_labels") or [])
+                  if label != "evidence_audit_stale"]
+        if stamp["stale_reason"] is None:
+            new["evidence_audit_stale"] = False
+            bound.append(str(new.get("eventId")))
+        elif _ruling_covers(ruling, new.get("eventId"), now):
+            exception = {
+                "decider": "Peter Archibong",
+                "scope": str(ruling.get("scope")).strip(),
+                "expiry_wat": str(
+                    ruling.get("expiry_wat")
+                    or ruling.get("expiry")),
+                "recorded_at_wat": ruling.get("recorded_at_wat"),
+                "stale_reason": stamp["stale_reason"],
+            }
+            new["audit_ruling_exception"] = exception
+            stamp["audit_ruling_exception"] = exception
+            new["evidence_audit_stale"] = False
+            ruled.append(str(new.get("eventId")))
+        else:
+            new["evidence_audit_stale"] = True
+            labels.append("evidence_audit_stale")
+            stale.append({
+                "event_id": str(new.get("eventId")),
+                "stale_reason": stamp["stale_reason"],
+                "audited_odds": stamp["audited_odds"],
+                "current_odds": identity.get("odds")
+                if isinstance(final, dict) else new.get("odds"),
+            })
+        new["gate_labels"] = list(dict.fromkeys(labels))
+    plain_lines = []
+    for item in stale:
+        plain_lines.append(
+            "Stale audit withholds %s: %s."
+            % (item["event_id"], item["stale_reason"]))
+    if ruled:
+        plain_lines.append(
+            "Recorded ruling exception scope: %s. Expiry: %s. "
+            "Events: %s." % (
+                str(ruling.get("scope")).strip(),
+                ruling.get("expiry_wat") or ruling.get("expiry"),
+                ", ".join(ruled)))
+    report = {
+        "bound": bound, "stale": stale, "ruled": ruled,
+        "withheld": bool(stale),
+        "plain": " ".join(plain_lines),
+    }
+    return out, report
+
+
 def apply_to_verdicts(result, rows, now=None):
     """Apply Arbiter finals to verdict rows as one final record.
 
@@ -2238,33 +2460,59 @@ def apply_to_verdicts(result, rows, now=None):
                     else final.get("booking_identity_fault"))
                 audit_card = ((chosen_card.get("core") or {})
                               .get("audit") or {})
-                audit_status = audit_card.get("status")
-                if audit_status:
-                    existing = ((new.get("goal_verifier") or {})
-                                .get("evidence_audit") or {})
-                    if not same_leg or (
-                            str(existing.get("audited_market") or "")
-                            != str(final["market"])
-                            or str(existing.get(
-                                "audited_outcome") or "")
-                            != str(final["outcome"])):
-                        verifier = dict(
-                            new.get("goal_verifier") or {})
-                        verifier["evidence_audit"] = {
-                            "verdict": audit_status,
-                            "audited_market": final["market"],
-                            "audited_specifier": final["specifier"],
-                            "audited_outcome": final["outcome"],
-                            "audited_odds": final["odds"],
-                            # Keep the method on the stamp. A
-                            # no-bound-audit UNVERIFIABLE is a stub
-                            # awaiting a fresh audit, never a real
-                            # audit verdict, and the repair stage
-                            # must be able to tell the two apart.
-                            "method": audit_card.get("method"),
-                        }
-                        new["goal_verifier"] = verifier
-                    new["evidence_audit_stale"] = False
+                existing_audit = ((new.get("goal_verifier") or {})
+                                  .get("evidence_audit") or {})
+                # Bound audit stamp, commit 5 finality: audit
+                # provenance names exact event, market,
+                # specifier, outcome, audited odds, method,
+                # source hash and Nigerian time. Stale clears
+                # only on exact identity at current odds. A
+                # no-bound-audit UNVERIFIABLE stub stays stale
+                # by name awaiting fresh audit, never a real
+                # audit verdict. No audit at all leaves the
+                # row stale truth as written for the repair
+                # stage, with the reason stamped where stale
+                # already stands.
+                if audit_card.get("status") or existing_audit:
+                    merged_audit = dict(existing_audit)
+                    if audit_card.get("status"):
+                        # The chosen card audit judged the final
+                        # leg. An existing stamp naming the old
+                        # board leg must not poison it; identity
+                        # fields the card itself carries still
+                        # bind exactly in the stamp helper.
+                        for key in ("audited_eventId",
+                                    "audited_market",
+                                    "audited_specifier",
+                                    "audited_outcome",
+                                    "audited_odds",
+                                    "evidence_key"):
+                            if audit_card.get(key) is None:
+                                merged_audit.pop(key, None)
+                            else:
+                                merged_audit[key] = \
+                                    audit_card[key]
+                        merged_audit["status"] = \
+                            audit_card.get("status")
+                        merged_audit["method"] = \
+                            audit_card.get("method")
+                        for key in ("source_hash", "evidence",
+                                    "flags", "recomputed_prob",
+                                    "ts", "audited_odds"):
+                            if audit_card.get(key) is not None:
+                                merged_audit[key] = \
+                                    audit_card[key]
+                    stamp = bound_audit_stamp(
+                        row.get("eventId"), final["market"],
+                        final["specifier"] or "",
+                        final["outcome"], final["odds"],
+                        merged_audit, now=now)
+                    verifier = dict(
+                        new.get("goal_verifier") or {})
+                    verifier["evidence_audit"] = stamp
+                    new["goal_verifier"] = verifier
+                    new["evidence_audit_stale"] = \
+                        stamp["stale_reason"] is not None
                 new["headline_market"] = final["market"]
                 new["headline_specifier"] = final["specifier"]
                 new["headline_outcome"] = final["outcome"]

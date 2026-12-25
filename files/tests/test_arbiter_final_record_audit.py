@@ -216,5 +216,188 @@ class ArbiterFinalRecord(unittest.TestCase):
                          "Started, not bookable")
 
 
+def baish_row(audited_odds=1.09, verdict="SUPPORTED", **over):
+    row = {
+        "eventId": "sr:match:73774694", "home": "Baish",
+        "away": "Al Safa SC (SA)", "league": "Saudi Division 2",
+        "level": "Senior",
+        "kickoff_wat": "2026-12-26T16:00:00+01:00",
+        "verdict": "SELECTION",
+        "market": "Away Team Win To Nil", "specifier": "",
+        "outcome": "No", "odds": 1.09, "confidence": 92.0,
+        "implied_prob": 91.7, "combined_score": 60.0,
+        "thin_data": True, "data_tier": "thin",
+        "arbiter_final": True, "evidence_audit_stale": True,
+        "gate_labels": ["evidence_audit_stale"],
+        "arbiter": {"mode": "live", "chosen_engine": "oracle",
+                    "final_pick": {
+                        "chosen_engine": "oracle",
+                        "market": "Away Team Win To Nil",
+                        "specifier": "", "outcome": "No",
+                        "odds": 1.09, "probability": 0.92}},
+        "goal_verifier": {"action": "KEEP", "evidence_audit": {
+            "verdict": verdict,
+            "audited_eventId": "sr:match:73774694",
+            "audited_market": "Away Team Win To Nil",
+            "audited_specifier": "", "audited_outcome": "No",
+            "audited_odds": audited_odds,
+            "method": "evidence_audit_v1",
+            "source_hash": "a" * 64}},
+    }
+    row.update(over)
+    return row
+
+
+class BoundAuditRefreshCommit5(unittest.TestCase):
+    def test_bound_audit_stamp_names_exact_identity_and_odds(self):
+        rows, report = producer.refresh_bound_audits(
+            [baish_row()], now=NOW)
+        audit = rows[0]["goal_verifier"]["evidence_audit"]
+        self.assertEqual(audit["audited_eventId"],
+                         "sr:match:73774694")
+        self.assertEqual(audit["audited_market"],
+                         "Away Team Win To Nil")
+        self.assertEqual(audit["audited_specifier"], "")
+        self.assertEqual(audit["audited_outcome"], "No")
+        self.assertEqual(audit["audited_odds"], 1.09)
+        self.assertEqual(audit["method"], "evidence_audit_v1")
+        self.assertEqual(audit["source_hash"], "a" * 64)
+        self.assertEqual(audit["audited_at_wat"],
+                         NOW.isoformat())
+        self.assertIsNone(audit["stale_reason"])
+        self.assertTrue(audit["bound_audit"])
+        self.assertEqual(audit["evidence_key"]["eventId"],
+                         "sr:match:73774694")
+        self.assertFalse(rows[0]["evidence_audit_stale"])
+        self.assertNotIn("evidence_audit_stale",
+                         rows[0]["gate_labels"])
+        self.assertEqual(report["bound"],
+                         ["sr:match:73774694"])
+        self.assertFalse(report["withheld"])
+
+    def test_stale_audit_clears_only_on_exact_bound_audit(self):
+        cases = [
+            baish_row(audited_odds=1.10),
+            baish_row(verdict=None),
+        ]
+        wrong_market = baish_row()
+        wrong_market["goal_verifier"]["evidence_audit"][
+            "audited_market"] = "Double Chance"
+        cases.append(wrong_market)
+        stub = baish_row(verdict="UNVERIFIABLE")
+        stub["goal_verifier"]["evidence_audit"]["method"] = \
+            "no_bound_audit_for_exact_leg"
+        cases.append(stub)
+        for row in cases:
+            rows, report = producer.refresh_bound_audits(
+                [row], now=NOW)
+            self.assertTrue(rows[0]["evidence_audit_stale"], row)
+            audit = rows[0]["goal_verifier"]["evidence_audit"]
+            self.assertTrue(audit["stale_reason"], audit)
+            self.assertFalse(audit["bound_audit"])
+            self.assertTrue(report["withheld"])
+            self.assertEqual(report["stale"][0]["event_id"],
+                             "sr:match:73774694")
+
+    def test_baish_bound_audit_then_non_lottery_exact_home(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "lane213_helpers",
+            os.path.join(os.path.dirname(__file__),
+                         "test_lane213_arbiter_reconciliation.py"))
+        helpers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helpers)
+        baish = helpers.exact_row(
+            "sr:match:73774694", home="Baish",
+            away="Al Safa SC (SA)",
+            market="Away Team Win To Nil", outcome="No",
+            odds=1.09, confidence=92.0, implied_prob=91.7,
+            evidence_audit_stale=True)
+        baish["goal_verifier"]["evidence_audit"].update({
+            "audited_eventId": "sr:match:73774694",
+            "method": "evidence_audit_v1",
+            "source_hash": "b" * 64})
+        baish["arbiter"] = {"mode": "live",
+                            "chosen_engine": "oracle",
+                            "final_pick": {
+                                "chosen_engine": "oracle",
+                                "market": baish["market"],
+                                "specifier": "",
+                                "outcome": "No", "odds": 1.09,
+                                "probability": 0.92}}
+        rows, report = producer.refresh_bound_audits(
+            [baish], now=NOW)
+        self.assertFalse(report["withheld"])
+        self.assertFalse(rows[0]["evidence_audit_stale"])
+        other = helpers.exact_row("sr:match:other")
+        built = {
+            "lottery_ticket": helpers.built_info([dict(other)]),
+            "steady_5": helpers.built_info([dict(other)]),
+        }
+        cfg = slip_builder.load_config(os.path.join(
+            os.path.dirname(__file__), "..", "slips_config.json"))
+        record = slip_builder._complete_exact_final_coverage(
+            built, [rows[0], other], cfg,
+            regen_time=datetime(2026, 12, 25, 20, 38, tzinfo=WAT))
+        self.assertNotIn(
+            "sr:match:73774694",
+            [leg["eventId"]
+             for leg in built["lottery_ticket"]["legs"]])
+        self.assertIn(
+            slip_builder._leg_identity(rows[0]),
+            [slip_builder._leg_identity(leg)
+             for leg in built["steady_5"]["legs"]])
+        self.assertEqual(record["exact_uncovered"], [])
+
+    def test_baish_unrefreshable_audit_withholds_without_ruling(self):
+        rows, report = producer.refresh_bound_audits(
+            [baish_row(audited_odds=1.25)], now=NOW)
+        self.assertTrue(report["withheld"])
+        self.assertEqual(
+            report["stale"][0]["stale_reason"],
+            "audited_odds_mismatch_current")
+        self.assertTrue(rows[0]["evidence_audit_stale"])
+        self.assertIn("evidence_audit_stale",
+                      rows[0]["gate_labels"])
+        self.assertNotIn("audit_ruling_exception", rows[0])
+        # A coordinator or synthetic ruling never counts.
+        rows2, report2 = producer.refresh_bound_audits(
+            [baish_row(audited_odds=1.25)], now=NOW,
+            ruling={"decider": "coordinator",
+                    "scope": "stale audit sr:match:73774694",
+                    "expiry_wat": "2026-12-26T23:59:00+01:00"})
+        self.assertTrue(report2["withheld"])
+        self.assertTrue(rows2[0]["evidence_audit_stale"])
+
+    def test_baish_recorded_ruling_scope_and_expiry_are_printed(self):
+        # Synthetic ruling record in tests only. It does not
+        # create a Peter ruling.
+        ruling = {
+            "decider": "Peter Archibong",
+            "scope": "stale audit exception sr:match:73774694",
+            "expiry_wat": "2026-12-26T23:59:00+01:00",
+            "recorded_at_wat": NOW.isoformat(),
+        }
+        rows, report = producer.refresh_bound_audits(
+            [baish_row(audited_odds=1.25)], now=NOW,
+            ruling=ruling)
+        self.assertFalse(report["withheld"])
+        stamp = rows[0]["audit_ruling_exception"]
+        self.assertEqual(stamp["scope"], ruling["scope"])
+        self.assertEqual(stamp["expiry_wat"],
+                         ruling["expiry_wat"])
+        self.assertIn(ruling["scope"], report["plain"])
+        self.assertIn(ruling["expiry_wat"], report["plain"])
+        audit = rows[0]["goal_verifier"]["evidence_audit"]
+        self.assertEqual(audit["stale_reason"],
+                         "audited_odds_mismatch_current")
+        expired = dict(ruling,
+                       expiry_wat="2026-12-20T23:59:00+01:00")
+        _rows, report2 = producer.refresh_bound_audits(
+            [baish_row(audited_odds=1.25)], now=NOW,
+            ruling=expired)
+        self.assertTrue(report2["withheld"])
+
+
 if __name__ == "__main__":
     unittest.main()

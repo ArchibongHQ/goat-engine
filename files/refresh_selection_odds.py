@@ -671,6 +671,44 @@ def _stamp_arbiter_refresh(verdict, built_odds, source):
         "outcome": identity["outcome"],
         "bookAs": identity["bookAs"],
     }
+    # Audit separation, commit 5 finality: a fresh price is
+    # not a fresh evidence audit. Odds refresh alone never
+    # clears stale audit, even when refreshed odds land
+    # exactly on audited odds; only the bound audit refresh
+    # after this step may clear it. Refreshed odds leaving
+    # audited odds, or an audit naming another identity,
+    # stamps stale with its reason here so no later stage
+    # reads the moved price as audited.
+    record["audit_stale_cleared"] = False
+    audit = ((verdict.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    if isinstance(audit, dict) and audit:
+        audited_odds = _numeric_odds(audit.get("audited_odds"))
+        identity_mismatch = (
+            (audit.get("audited_eventId") not in (None, "")
+             and str(audit.get("audited_eventId"))
+             != str(verdict.get("eventId")))
+            or (audit.get("audited_market") not in (None, "")
+                and str(audit.get("audited_market"))
+                != str(identity["market"]))
+            or (audit.get("audited_specifier") is not None
+                and str(audit.get("audited_specifier"))
+                != str(identity["specifier"] or ""))
+            or (audit.get("audited_outcome") not in (None, "")
+                and str(audit.get("audited_outcome"))
+                != str(identity["outcome"])))
+        if identity_mismatch:
+            verdict["evidence_audit_stale"] = True
+            audit["stale_reason"] = "audit_identity_mismatch"
+            audit["bound_audit"] = False
+        elif audited_odds is not None and refreshed is not None \
+                and audited_odds != refreshed:
+            verdict["evidence_audit_stale"] = True
+            audit["stale_reason"] = \
+                "audited_odds_mismatch_current"
+            audit["bound_audit"] = False
+        record["audit_stale_after_refresh"] = bool(
+            verdict.get("evidence_audit_stale"))
     verdict["arbiter_odds_refresh"] = record
     arbiter = verdict.get("arbiter")
     if isinstance(arbiter, dict):
