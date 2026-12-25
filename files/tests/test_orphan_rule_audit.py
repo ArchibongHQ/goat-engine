@@ -921,5 +921,44 @@ class Lane339Probes(unittest.TestCase):
                              reviewer)
 
 
+class Lane364Probes(unittest.TestCase):
+    """Fresh bypass probes from lane 364 re-review must block."""
+
+    def test_dict_update_flag_anywhere_blocks(self):
+        bodies = [
+            "    leg.update({'label': 'x', 'eligible': False})\n",
+            "    leg.update({'eligible': False, 'label': 'x'})\n",
+            "    leg.update(label='x', eligible=False)\n",
+            "    leg.update({'label': 'x', 'note': 'y',"
+            " 'bookable': False})\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.update({'label': 'x', 'note': 'y'})\n"
+                  "    leg.update(label='x', seen=True)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_widened_helper_verbs_and_numbers_block(self):
+        shapes = [
+            "legs = grab_two(legs)\n",
+            "legs = shortlist_two(legs)\n",
+            "legs = first_eleven(legs)\n",
+            "legs = grab2(legs)\n",
+            "legs = top2_legs(legs)\n",
+            "legs = take_3_legs(legs)\n",
+        ]
+        for shape in shapes:
+            self.assertTrue(full_blocks(shape), shape)
+
+    def test_lawful_digit_suffix_names_pass(self):
+        lawful = ("report = top2_report(legs)\n"
+                  "head = first2chars(name)\n"
+                  "wait = take2_minutes(legs)\n"
+                  "rows = first_two_reports(legs)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+
 if __name__ == "__main__":
     unittest.main()

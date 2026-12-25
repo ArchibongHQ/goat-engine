@@ -45,15 +45,21 @@ numeric or arithmetic bound expression, nested islice, selection
 helper calls carrying a numeric count such as keep_best(legs, 2)
 or head(sorted(legs, key=rank), 2), selection helpers naming a
 count in the function name such as trim_to_two, first_two,
-take_two, choose_two, best_two, pick_top_two or top2, while the
-same helpers with no count in name or argument do not judge,
+take_two, choose_two, best_two, pick_top_two, grab_two,
+shortlist_two, first_eleven or top2, where the count ends the
+name or carries a selection noun such as top2_legs or
+take_3_legs, while the same helpers with no count in name or
+argument do not judge and a digit naming something else, such
+as top2_report, first2chars or take2_minutes, does not judge,
 numeric
 comparison fences whose block continues, breaks, returns, raises,
 drops, collects, empties a collection, filters by assignment or
 by slice assign filter comprehension, assigns from a removal
 helper, deletes an item, or writes an eligibility flag by
 assignment, setattr or dict update, such as leg.bookable = False,
-setattr(leg, 'bookable', False) or leg.update(bookable=False),
+setattr(leg, 'bookable', False), leg.update(bookable=False) or
+leg.update({'label': 'x', 'eligible': False}), where a flag key
+anywhere in the update dict judges and key order cannot hide it,
 while a label or seen flag write does not judge, boolean assignment
 and conditional expressions carrying a numeric comparison,
 eligibility names in conditions, discard and remove calls, ban
@@ -67,7 +73,13 @@ value, per_page included, quota, ban, reject, cutoff and the
 other rule words all judge. A slice with a bare variable bound
 and no cap word, a page size key and a capacity key do not judge;
 those are named detector limits, and a rule written that way
-answers through the annotation programme, not silence. A condition
+answers through the annotation programme, not silence.
+Deliberate obfuscation is also a named detector limit: a dynamic
+setattr name built by concatenation, a flag write through
+leg.__dict__ or vars(leg), and object.__setattr__ do not judge
+here. A pattern detector cannot close those shapes; the wired
+caller plus human review carry them, and finding one in a diff
+is a review stop, never a pass. A condition
 with a rule word or numeric comparison is judged with its following
 block, including a condition spanning lines, and an added enforcing
 body under existing context conditions judges the enclosing rule
