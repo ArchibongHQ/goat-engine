@@ -3,7 +3,8 @@
 Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
 independent review, in lane 283 after the lane 272 re-review, in
 lane 304 after the lane 299 re-review, in lane 328 after the
-lane 321 re-review and in lane 372 after the lane 346 re-review. A
+lane 321 re-review, in lane 372 after the lane 346 re-review and
+in lane 390 after the lane 382 re-review. A
 report claim is not evidence. Words that claim an outcome need an
 evidence pointer in the same sentence or stage entry: a link, a file
 path, a named head or generation with an identifier, a receipt with a
@@ -93,7 +94,11 @@ CLAIM_WORDS = (
 # start and standalone against false facts. Lane 372 added the
 # ordinary synonyms lane 346 probed: landed or sitting on main,
 # every test and checks all passed, board access for subscribers,
-# codes with Peter and subscribers holding the board. One list
+# codes with Peter and subscribers holding the board. Lane 390
+# added the lane 382 synonyms: all or every checks green, test
+# suite, suite all and gate passed, board accessible, subscribers
+# access, board in use, codes in Peter hand, Peter holds codes,
+# main contains the fix and part of main. One list
 # feeds the standalone claim check, the stage clause check and the
 # contradiction mapping, so the paths cannot drift. Shapes stay
 # bound to board, codes, checks, tests, audience and main nouns:
@@ -110,15 +115,21 @@ _STATE_CLAIM_PHRASES = (
      r"|\bboard\s+(?:is\s+)?available\s+(?:to|for)\s+(?:the\s+)?"
      r"(?:public|subscribers?|users?|customers?|everyone)\b"
      r"|\b(?:users?|customers?|subscribers?|everyone|everybody|anyone)\s+"
-     r"can\s+(?:use|open)\s+(?:the\s+|this\s+)?board\b"
+     r"can\s+(?:use|open|access)\s+(?:the\s+|this\s+)?board\b"
+     r"|\bboard\s+(?:is\s+)?accessible\s+(?:to|for)\s+(?:the\s+)?"
+     r"(?:public|subscribers?|users?|customers?|everyone)\b"
+     r"|\bboard\s+is\s+in\s+use\s+by\s+(?:the\s+)?"
+     r"(?:subscribers?|users?|customers?|everyone|peter)\b"
      r"|\bboard\s+reached\s+(?:the\s+)?"
      r"(?:subscribers?|users?|customers?|peter)\b"),
     ("code possession",
      r"\b(?:users?|customers?|subscribers?|peter)\s+"
-     r"(?:have|has|received|got|now\s+have|now\s+has)\s+"
+     r"(?:have|has|received|got|hold|holds|now\s+have|now\s+has)\s+"
      r"(?:the\s+|their\s+)?codes?\b"
      r"|\bcodes?\s+(?:is|are)\s+with\s+"
-     r"(?:peter|users?|customers?|subscribers?)\b"),
+     r"(?:peter|users?|customers?|subscribers?)\b"
+     r"|\bcodes?\s+(?:is|are)\s+in\s+peter['\u2019]s\s+hands?\b"
+     r"|\bpeter\s+(?:is\s+)?holding\s+(?:the\s+)?codes?\b"),
     ("using the board",
      r"\b(?:users?|customers?|subscribers?)\s+(?:are\s+|is\s+)?"
      r"using\s+(?:it|the\s+board|this\s+board)\b"),
@@ -130,14 +141,26 @@ _STATE_CLAIM_PHRASES = (
      r"|\btests?\s+all\s+(?:passed|pass)\b"
      r"(?!\s+on\s+(?:the\s+)?branch\b)"
      r"|\bthe\s+tests?\s+(?:passed|pass)\b"
-     r"(?!\s+on\s+(?:the\s+)?branch\b)"),
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:all|every)\s+checks?\s+(?:(?:are|is)\s+)?green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\bchecks?\s+(?:are|is)\s+all\s+green\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:the\s+)?(?:test\s+)?suite\s+(?:all\s+)?(?:passed|pass)\b"
+     r"(?!\s+on\s+(?:the\s+)?branch\b)"
+     r"|\b(?:the\s+|all\s+|every\s+)?gates?\s+(?:all\s+)?"
+     r"(?:passed|pass)\b(?!\s+on\s+(?:the\s+)?branch\b)"),
     ("result stands",
      r"\bresult\s+stands\b|\bstands\s+as\s+(?:proven|verified)\b"),
     ("in main",
      r"\b(?:sits|is|are|was|were|landed|now)\s+in\s+main\b"
      r"(?!\s+(?:chat|channel|thread)\b)|\bin\s+main\s+now\b"
      r"|\b(?:landed|sits|is|are|was|were|now)\s+on\s+(?:the\s+)?main"
-     r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"),
+     r"(?:\s+branch)?\b(?!\s+(?:chat|channel|thread)\b)"
+     r"|\bmain\s+(?:now\s+)?contains\s+(?:the\s+|this\s+)?"
+     r"(?:fix|repair|change|patch|commit)\b"
+     r"|\bpart\s+of\s+(?:the\s+)?main(?:\s+branch)?\b"
+     r"(?!\s+(?:chat|channel|thread)\b)"),
     ("open to the public",
      r"\bboard\s+is\s+open\s+to\s+(?:the\s+)?"
      r"(?:public|subscribers|users|customers)\b"
@@ -333,13 +356,21 @@ def _mask_quoted(sentence):
     showed the talk predicate shielding what followed it: the term
     "live" is a word that applies to the board, and the label
     "delivered" is a claim word for Peter receiving codes, both
-    stay visible. A span is masked only where the text after the
-    span is a talk predicate, needs evidence, is banned, is a claim
-    word, must not appear and their kin, and that predicate
-    completes the mention clause with no applied predicate or
-    board, codes or audience possession wording after it in the
-    sentence. Genuine discussion ending in needs evidence, must
-    not appear, is a claim word or is banned still masks. The
+    stay visible. Lane 390 judged the whole remainder after lane
+    382 showed attached to the board, in today's board, on Peter
+    phone, board serves subscribers, beside codes in Peter hand
+    and governing today's board slipping through a verb list. A
+    span is masked only where the text after the span is a talk
+    predicate, needs evidence, is banned, is a claim word, must
+    not appear and their kin, and the whole remainder after that
+    predicate carries no applied board, codes, audience, Peter,
+    phone, hand or release wording and no applied location,
+    service, possession or governing verb. Board reports as a
+    discussion place is stripped first, so banned in board
+    reports still masks, while banned in reports while the board
+    serves subscribers stays visible. Genuine discussion ending
+    in needs evidence, must not appear, is a claim word or is
+    banned still masks. The
     unquoted the-word mention follows the same rule. Evidence
     checks still read the original sentence.
     """
@@ -354,12 +385,12 @@ def _mask_quoted(sentence):
     applied_remainder = re.compile(
         r"\b(?:applies|applying|describes|describing|fits|fitting|"
         r"refers|referring|receiving|received|holds?|has|have|using|"
-        r"use|uses|open|opens|reach|reaches|reached|get|gets|getting)\b"
-        r"|\bfor\s+(?:the\s+)?"
-        r"(?:peter|users?|customers?|subscribers?|board|codes?)\b"
-        r"|\b(?:board|codes?)\s+(?:is|are|was|were)\b"
-        r"|\b(?:users?|customers?|subscribers?|peter)\s+"
-        r"(?:can|have|has|received|got|hold|holds|are|is)\b",
+        r"use|uses|open|opens|reach|reaches|reached|get|gets|getting|"
+        r"attached|governing|governs|serves|serving|printed|shown|"
+        r"displayed|stamped|carried|sits|sitting|placed|written)\b"
+        r"|\b(?:board|codes?|subscribers?|users?|customers?|peter|"
+        r"phone|hands?|public|everyone|everybody|anyone|production|"
+        r"signup|sign-up|release)\b",
         re.IGNORECASE,
     )
 
@@ -368,6 +399,11 @@ def _mask_quoted(sentence):
         if not match:
             return False
         remainder = re.split(r"[.!?\n]", after[match.end():], maxsplit=1)[0]
+        # Board reports names the discussion place, not the board
+        # itself. Strip that phrase, then judge what remains whole.
+        remainder = re.sub(
+            r"\bboard\s+reports?\b|\breports?\b", " ", remainder,
+            flags=re.IGNORECASE)
         return not applied_remainder.search(remainder)
 
     chars = list(sentence)
