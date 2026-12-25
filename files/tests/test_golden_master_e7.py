@@ -173,7 +173,9 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # unchanged by the promote.
         # v6: promoted 5 Dec 2026 after the F-212 C1 weight change
         # (validator R22 0.30/0.30 -> 0.40/0.20; 5 FAIL -> 120 FAIL).
-        self.assertEqual(manifest["master_version"], "v16")  # v16: 24 Dec clean floor is penalty plus label, not a fence, see promotion_log
+        # v17: 25 Dec full words floor label wording only,
+        # counts unchanged, see promotion_log.json.
+        self.assertEqual(manifest["master_version"], "v17")
         self.assertEqual(manifest["frozen_gate_status"]["board_hash"],
                          FROZEN_BOARD_HASH)
         for rel, entry in manifest["files"].items():
@@ -218,10 +220,13 @@ class TestGoldenMasterCorpus(unittest.TestCase):
         # Test-change-reason: v16 promotion, 24 Dec 2026. Peter
         # discarded the clean floor as a fence, so the 50
         # per-leg R31 clean-gate FAILs on this frozen board
-        # are replaced by 2 summary FAILs naming negative
-        # lb_ev legs shipped without the below clean floor
-        # label. Net 657 to 609 FAIL, WARN unchanged at 33,
-        # verify output and board hash unchanged.
+        # are replaced by 2 summary FAILs naming legs below
+        # the former clean floor shipped without the below
+        # clean floor label, in the full words pull request
+        # 1121 gave that label and the v17 promotion on
+        # 25 Dec 2026 recorded. Net 657 to 609 FAIL, WARN
+        # unchanged at 33, verify output and board hash
+        # unchanged by either promotion.
         self.assertIn("124 verdicts checked, 609 FAIL, 33 WARN", validate_txt)
         fails = [ln for ln in validate_txt.splitlines()
                  if ln.strip().startswith("FAIL ")]
