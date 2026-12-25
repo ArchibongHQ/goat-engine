@@ -31,6 +31,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import board_generation
+import run_manifest
 
 GENERATION_KEYS = ("generation_id", "board_generation_id",
                    "artefact_generation_id",
@@ -41,7 +42,8 @@ GENERATION_KEYS = ("generation_id", "board_generation_id",
 # and the early and main passes never overwrite each other.
 REQUIRED_RECORDS = ("release_gate.json",
                     "checklist_prebooking.json",
-                    "arbiter_record.json", "suite_result.json")
+                    "arbiter_record.json", "suite_result.json",
+                    "manifest.json")
 # The early pass has no release record producer. Its named
 # governing set is the pre-booking checklist, the early Arbiter
 # record and the exact-head suite record, all on the early
@@ -529,6 +531,25 @@ def _check_suite(run_dir, doc, failures, expected_head, now):
             "this board" % doc.get("log_completed_at_utc"))
 
 
+
+def _check_manifest(run_dir, doc, failures):
+    """Stale manifest refuses booking by name (lane 269).
+
+    The manifest is the board record Free Trial and readers
+    trust for slip totals. A slips rebuild beside a stale
+    manifest shipped 3 odds empty on paper while four legs sat
+    in slips.json. Composition is the booking gate every
+    booker calls, so the stale check lives here, not only in
+    a command line mode nobody runs before booking.
+    """
+    for problem in run_manifest.check_manifest_against_run(
+            doc, run_dir):
+        failures.append(
+            "manifest.json stale beside slips.json: %s; the "
+            "manifest is superseded until manifest, gate and "
+            "checklist rerun on the current slips" % problem)
+
+
 def assess_release_composition(run_dir, expected_head=None,
                                now=None, diagnostic=False,
                                early=False):
@@ -570,6 +591,9 @@ def assess_release_composition(run_dir, expected_head=None,
         _check_suite(run_dir, docs["suite_result.json"],
                      buckets["suite_result.json"],
                      expected_head, now)
+    if not early and docs.get("manifest.json") is not None:
+        _check_manifest(run_dir, docs["manifest.json"],
+                        buckets["manifest.json"])
     # One board content fingerprint across every governing
     # record. A copied record that judged other selections
     # refuses even when its generation string matches, and a
@@ -580,7 +604,7 @@ def assess_release_composition(run_dir, expected_head=None,
             run_dir, early=early)
     for name in required:
         doc = docs[name]
-        if doc is None:
+        if doc is None or name == "manifest.json":
             continue
         stamped = doc.get("board_content_fingerprint")
         stamped_sha = stamped.get("sha256") \
@@ -615,6 +639,9 @@ def assess_release_composition(run_dir, expected_head=None,
         if doc is None:
             continue
         identity, conflict = _generation_id(doc)
+        if name == "manifest.json" and not identity:
+            binding = doc.get("artefact_binding") or {}
+            identity = binding.get("generation_id")
         identities[name] = identity
         if conflict:
             buckets[name].append(

@@ -5689,6 +5689,28 @@ def _aimode_gate_inputs(verdicts_sorted, slips):
     return inputs
 
 
+def _write_oracle_native_held_artefact(verdicts_sorted,
+                                       generation_id=None):
+    """Generation caller for native Oracle categories (lane 269).
+
+    Writes oracle_native_categories.json beside slips.json on
+    every board build. Entries are held and unbooked until
+    recorded Peter rulings supply live stories and nonsenior
+    booking; the artefact names every Arbiter final covered or
+    uncovered so adoption is reflected in the board record
+    without pre-empting those rulings or booking anything.
+    """
+    import oracle_native_slips
+    held = oracle_native_slips.build_held_artefact(
+        verdicts_sorted, generation_id=generation_id)
+    path = os.path.join(BASE, "oracle_native_categories.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(held, fh, indent=2)
+    os.replace(tmp, path)
+    return path
+
+
 def _run_release_gate(verdicts_sorted, slips, arbiter_promoted=None,
                       board_type="main", use_existing_slips=False,
                       generation_id=None, generation_conflict=None):
@@ -6228,6 +6250,8 @@ def main(argv=None):
     # rebuild binds neither record, so an older pass keeps
     # its older fingerprint and composition refuses the
     # changed board instead of laundering the pass.
+    _write_oracle_native_held_artefact(
+        verdicts_sorted, generation_id=_generation_id)
     _bind_governing_records_after_build(
         BASE, args.slips_only, _release_gate_result)
     if args.slips_only:
