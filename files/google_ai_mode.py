@@ -5246,6 +5246,74 @@ def _manifest_binding(meta, *, event_id, team, side, field, raw, query=None):
     return binding, "manifest_binding_mismatch_quarantined"
 
 
+_XG_RATE_SPELLINGS = (_XG_NAME_SPELLINGS["xg_for"] +
+                      _XG_NAME_SPELLINGS["xg_against"])
+_XG_GENERIC_SCOPES = {"side", "fixture", "all", "team", "match"}
+
+
+def _xg_row_stated(rec):
+    """True when any rate spelling states a non-null value.
+
+    Presence judges every spelling, so a row stating only
+    xg_for or xg_against_per_match is a candidate and a null
+    first spelling never hides a numeric alternate.
+    """
+    return isinstance(rec, dict) and any(
+        rec.get(name) is not None for name in _XG_RATE_SPELLINGS)
+
+
+def _xg_producer_row(team, value, answered, flag_value=None):
+    """Carry one whole stated producer row to the boundary.
+
+    Every spelling of sample, rates, totals, basis, metric,
+    season, as-of, source, and proof fields travels exactly
+    as stated, so validated_xg_record judges disagreement by
+    name instead of a construction pick deciding first-wins
+    or dropping proof. The route key names the team; a
+    stated inner team or a stated scope naming a different
+    competition quarantines by identity_flag, never silently
+    overwritten. Competition fills from scope only when
+    absent, with scope preserved beside it. A stated flag
+    carries to source_flag only when source_flag is absent.
+    Stated fetched_at is preserved; otherwise the answered
+    day stamps the row. The raw row stays for manifest
+    binding.
+    """
+    row = dict(value)
+    if isinstance(row.get("record"), dict):
+        # The validator unwraps a record envelope and would
+        # judge the inner row alone, ignoring outer stated
+        # spellings. A wrapped producer row fails closed.
+        row.setdefault("identity_flag",
+                       "producer_record_wrapper_unjudged")
+    stated_team = row.get("team")
+    row["team"] = team
+    if stated_team and _fold_team(str(stated_team)) != \
+            _fold_team(str(team)):
+        row.setdefault("identity_flag",
+                       "producer_row_team_mismatch")
+    scope = row.get("scope")
+    competition = row.get("competition")
+    if not competition and scope:
+        row["competition"] = scope
+    elif competition and isinstance(scope, str) and scope.strip():
+        folded_scope = _fold_team(scope)
+        folded_comp = _fold_team(str(competition))
+        if folded_scope not in _XG_GENERIC_SCOPES and \
+                folded_scope != folded_comp and \
+                folded_scope not in folded_comp and \
+                folded_comp not in folded_scope:
+            row.setdefault(
+                "identity_flag",
+                "producer_scope_competition_mismatch")
+    flag = flag_value if flag_value is not None else row.get("flag")
+    if flag and not row.get("source_flag"):
+        row["source_flag"] = flag
+    row.setdefault("fetched_at", answered)
+    row["_raw"] = value
+    return row
+
+
 def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     """Ingest cached cloud evidence through validator/truth gates.
 
@@ -5380,6 +5448,12 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if isinstance(envelope, dict) and isinstance(
                     envelope.get("record"), dict):
                 rec = dict(envelope["record"])
+                if _xg_row_stated(envelope):
+                    # Spellings stated beside the envelope record
+                    # would be ignored by the unwrap; fail closed.
+                    rec.setdefault(
+                        "identity_flag",
+                        "producer_record_wrapper_unjudged")
                 rec["_raw"] = envelope["record"]
                 if envelope.get("query"):
                     rec.setdefault("query", envelope["query"])
@@ -5390,13 +5464,18 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if not isinstance(fixture, dict):
                 continue
             event = _event_for_fixture(events, fixture.get("fixture"))
-            for rec in (fixture.get("xg") or fixture.get("teams")
-                        or []):
-                if isinstance(rec, dict) and (
-                        rec.get("xgf") is not None or
-                        rec.get("xgf_per_match") is not None or
-                        rec.get("xga") is not None):
+            fixture_rows = []
+            for list_key in ("xg", "teams"):
+                stated_list = fixture.get(list_key)
+                if isinstance(stated_list, list):
+                    fixture_rows.extend(stated_list)
+            for rec in fixture_rows:
+                if _xg_row_stated(rec):
                     row = dict(rec)
+                    if isinstance(row.get("record"), dict):
+                        row.setdefault(
+                            "identity_flag",
+                            "producer_record_wrapper_unjudged")
                     row["_raw"] = rec
                     if fixture.get("query"):
                         row.setdefault("query", fixture["query"])
@@ -5428,19 +5507,10 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                         "team": team, "xgf": value[0], "xga": value[1],
                         "n": value[2], "fetched_at": answered})
                 elif isinstance(value, dict):
-                    xg_candidates.append({
-                        "team": team,
-                        "xgf": value.get("xgf", value.get("xg_for")),
-                        "xga": value.get("xga",
-                                         value.get("xg_against")),
-                        "n": value.get("n", value.get("sample")),
-                        "competition": value.get("competition") or
-                        value.get("scope"),
-                        "source": value.get("source"),
-                        "source_urls": value.get("source_urls") or
-                        value.get("sources"),
-                        "source_flag": value.get("flag"),
-                        "fetched_at": answered})
+                    # Whole stated row: every spelling and proof
+                    # field reaches the boundary judgement.
+                    xg_candidates.append(_xg_producer_row(
+                        team, value, answered))
         if isinstance(data.get("profiles"), list):
             for profile in data["profiles"]:
                 if isinstance(profile, dict):
@@ -5459,25 +5529,18 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             if not isinstance(value, dict):
                 continue
             lowered = key.lower()
-            if "_xg_" in lowered and ("xg_for" in value or
-                                      "xgf" in value):
+            if "_xg_" in lowered and _xg_row_stated(value):
                 team = _team_named_in_key(events, key)
                 if team:
-                    xg_candidates.append({
-                        "team": team,
-                        "xgf": value.get("xg_for", value.get("xgf")),
-                        "xga": value.get("xg_against",
-                                         value.get("xga")),
-                        "n": value.get("sample", value.get("n")),
-                        "competition": value.get("scope") or
-                        value.get("competition"),
-                        "source": value.get("source"),
-                        "source_urls": value.get("sources") or
-                        value.get("source_urls"),
-                        "source_flag": value.get("flag") or
-                        value.get("note") if value.get("xg_for")
-                        is None else value.get("flag"),
-                        "fetched_at": answered})
+                    # Whole stated row, as the xg dict route.
+                    # A note still flags the row when no xg_for
+                    # is stated, the prior producer meaning.
+                    xg_candidates.append(_xg_producer_row(
+                        team, value, answered,
+                        flag_value=value.get("flag") or (
+                            value.get("note")
+                            if value.get("xg_for") is None
+                            else None)))
             elif "_profile_" in lowered:
                 team = _team_named_in_key(events, key)
                 profile_rows.append(_profile_record(
@@ -5542,10 +5605,15 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         for team_row in (data.get("teams") if isinstance(data.get("teams"), list) else []):
             if isinstance(team_row, dict) and team_row.get("rows"):
                 stats_rows.append(team_row)
-            elif isinstance(team_row, dict) and (
-                    team_row.get("xgf") is not None or
-                    team_row.get("xgf_per_match") is not None):
-                xg_candidates.append(dict(team_row, fetched_at=answered))
+            elif _xg_row_stated(team_row):
+                row = dict(team_row)
+                if isinstance(row.get("record"), dict):
+                    row.setdefault(
+                        "identity_flag",
+                        "producer_record_wrapper_unjudged")
+                row.setdefault("fetched_at", answered)
+                row["_raw"] = team_row
+                xg_candidates.append(row)
         if data.get("rows") and data.get("team"):
             stats_rows.append({"team": data["team"],
                                "rows": data["rows"]})
@@ -5572,11 +5640,29 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
     table = load_json(cache_path, {})
     accepted_xg = {}
     for folded, group in sorted(by_team.items()):
-        numeric = [r for r in group if r.get(
-            "xgf", r.get("xgf_per_match")) is not None]
-        values = {(repr(r.get("xgf", r.get("xgf_per_match"))),
-                   repr(r.get("xga", r.get("xga_per_match"))))
-                  for r in numeric}
+        # Presence and duplicate judgement read every rate
+        # spelling through the canonical map, so a null first
+        # spelling hides no numeric alternate and an alternate
+        # spelling candidate is never read as a null answer.
+        # A candidate whose own spellings conflict maps to no
+        # pair; alone it reaches validation, which names the
+        # conflict, and beside a stated pair it quarantines
+        # here with the map reason names carried, no values.
+        numeric = [r for r in group if _xg_row_stated(r)]
+        values = set()
+        map_reason_names = []
+        for rec in numeric:
+            mapped, map_reasons, _unavailable = \
+                canonical_xg_names(rec)
+            for name in map_reasons:
+                if name not in map_reason_names:
+                    map_reason_names.append(name)
+            if mapped["xg_for"] is not None or \
+                    mapped["xg_against"] is not None:
+                values.add((repr(mapped["xg_for"]),
+                            repr(mapped["xg_against"])))
+            elif map_reasons:
+                values.add(("unjudged",))
         team = (numeric or group)[0].get("team")
         matches = []
         for candidate_event in events or []:
@@ -5598,8 +5684,12 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "gap_before": 1, "queried": 1, "answered": 1,
                 "parsed": 1}
         if len(values) > 1:
-            reason = ("conflicting_duplicate_answers_quarantined %s"
-                      % sorted(str(v) for v in values))
+            # Names and count only; conflicting values are
+            # never echoed into the record or the cache.
+            reason = ("conflicting_duplicate_answers_quarantined"
+                      " candidates=%d" % len(numeric))
+            if map_reason_names:
+                reason += " " + "; ".join(map_reason_names)
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=reason))
             if event is not None:
@@ -5607,7 +5697,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                     "status": "quarantined",
                     "quarantine_reasons": [reason],
                     "team": event.get(side),
-                    "conflict_values": sorted(str(v) for v in values)}
+                    "conflict_candidates": len(numeric)}
             continue
         if not numeric:
             records.append(dict(base, accepted=0, still_missing=1,
@@ -5618,8 +5708,9 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         # Prefer the candidate carrying source and sample metadata.
         numeric.sort(key=lambda r: (
             bool(r.get("source_urls") or r.get("source")),
-            bool(r.get("competition")), bool(r.get("n") or
-                                             r.get("matches"))),
+            bool(r.get("competition")), bool(
+                r.get("n") or r.get("matches") or
+                r.get("matches_sample"))),
             reverse=True)
         if event is None:
             records.append(dict(base, accepted=0, still_missing=1,
