@@ -1,5 +1,5 @@
 {
-  "schema": "goat-shipping-halt-v1",
+  "schema": "goat-shipping-halt-v2",
   "issued_at_wat": "2026-12-25T14:29:00+01:00",
   "review_by_wat": "2026-12-26T22:00:00+01:00",
   "timezone": "Africa/Lagos",
@@ -44,83 +44,103 @@
   "matrix_rows": {
     "D01": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D02": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D03": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D04": {
       "status": "unproven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D05": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D06": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D07": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D08": {
       "status": "unproven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D09": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D10": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D11": {
       "status": "unproven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D12": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D13": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D14": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D15": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D16": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D17": {
       "status": "proven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D18": {
       "status": "unproven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D19": {
       "status": "proven",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     },
     "D20": {
       "status": "violated",
-      "peter_ruling": null
+      "peter_ruling": null,
+      "evidence": null
     }
   },
   "matrix_source": "lane227-directive-compliance-matrix.json, 20 rows, 14 violated, 4 unproven, 2 proven narrowly at issue",
@@ -166,16 +186,47 @@
       "next_runs_suppressed": true
     }
   ],
-  "restore_rule": "Restore exact enabled state only on recorded Peter lift after all-eight closeout with proof, plus lane fifteen cron audit groups decision, plus halt flag proof recorded before any re-enable. Re-enabling a job alone never ships: halt_gate refuses generation, booking and delivery until lift conditions pass.",
-  "boundary": "Preparation cache warming, withheld watcher reporting, fix work, scoring, settlement, closing capture and health checks never ship a board and are allowed by the checker only. That allowance changes no scheduled job state. All five jobs above stay disabled under coordinator decision of 25 December 2026 afternoon, Peter decide-best-proceed direction 14:46 Nigerian time.",
-  "feeling_lucky": "goat-feeling-lucky disabled before this halt and stays disabled. Feeling Lucky action refuses under halt, containment unchanged, WhatsApp only last after coded receipts if ever lifted.",
+  "restore_rule": {
+    "rule": "Restore exact enabled state only on recorded Peter lift after all-eight closeout with proof, plus lane fifteen cron audit groups decision, plus halt flag proof recorded before any re-enable.",
+    "restore_only_on": [
+      "recorded_peter_lift",
+      "all_eight_closed_proven",
+      "matrix_proven_or_peter_ruled",
+      "cron_audit_decision_recorded",
+      "halt_flag_proof_recorded"
+    ],
+    "reenable_alone_never_ships": true,
+    "rollback_first_step": "re-disable every re-enabled shipping-adjacent job first, then revert, then prove refusal rests on scheduler state and the canonical halt record again"
+  },
+  "boundary": "Boundary actions are hard-coded in halt_gate.py and narrow. Preparation cache warming means cache warming only, never fixture sweep, odds sweep, gap filling or generation, and daily-oracle-prep stays disabled. Withheld watcher reporting means a report to the coordinator in this chat only, never a channel send, and both watcher jobs stay disabled. Fix work, scoring, settlement, closing capture and health check never ship a board. Checker allowance changes no scheduled job state.",
+  "feeling_lucky": {
+    "job_id": "goat-feeling-lucky",
+    "disabled": true,
+    "containment": "Feeling Lucky action refuses under halt. If ever lifted, WhatsApp only, last, once daily, after coded board receipts, code never in main chat, Telegram, report or receipts."
+  },
   "cron_audit_decision": {
     "recorded": false,
     "decision": null,
-    "decided_at_wat": null
+    "decided_at_wat": null,
+    "evidence": null
   },
   "halt_flag_proof": null,
   "lift": null,
   "codes_booked_under_halt": 0,
-  "delivery_under_halt": "none after morning withheld receipts"
+  "delivery_under_halt": "none after morning withheld receipts",
+  "matrix_binding": null,
+  "lift_binding": null,
+  "trust_boundary": {
+    "canonical_record": "halt_record.json beside halt_gate.py in the synced files folder, hash pinned in halt_gate.py code",
+    "canonical_writer": "coordinator only, through a reviewed repository change that updates the record and the pinned hash in halt_gate.py in the same commit",
+    "run_folder_copy": "hash-checked against the pinned hash in checker code before any lift field is trusted, mismatch refuses",
+    "sync_revert_protection": "sync copying an older record alone refuses on hash mismatch; reverting record and checker together is a visible repository revert and rollback must re-disable jobs first",
+    "environment_or_caller_path_override": "none in production; alternate records reach only the explicit test evaluator, never require_allowed or the command line"
+  },
+  "lift_procedure": {
+    "active_false_same_recorded_change": true,
+    "same_change_sets": "the recorded change that adds lift evidence also sets active false; active true with a complete lift still refuses",
+    "rollback_first_step": "re-disable every re-enabled shipping-adjacent job first, then revert, then prove refusal rests on scheduler state and the canonical halt record again",
+    "reenable_waits_for": "wired entry replay proof on merged live code, not checker merge alone"
+  }
 }
