@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 import board_generation
 
 SUITE_RECORD_NAME = "suite_result.json"
+RELEASE_RECORD_NAME = "release_sha.json"
 # Both passes write their suite log into the same dated run folder,
 # and the main regression run writes main_regression_suite.log
 # beside them. The gate must not depend on that list staying
@@ -145,6 +146,80 @@ def suite_provenance(suite_dir):
     return {"repo_head": _repo_head(suite_dir),
             "manifest_digest": _manifest_digest(suite_dir)}
 
+
+def executing_head(executing_dir=None):
+    """(head, detail): the head of the code actually executing.
+
+    Reads release_sha.json beside the executing suite_gate.py
+    and accepts its sha only when the manifest digest
+    recomputed over that exact directory equals the record
+    digest, so a stale release record beside drifted executing
+    files names no head at all. The suite record head, any
+    environment variable and any command line argument are
+    forbidden sources: each would let the thing being judged
+    name its own judge. Every doubt returns None with the
+    plain reason, and a refused sha is never returned or
+    echoed in the detail. Lane702 c3: no caller uses this yet;
+    commit c4 wires the four composition callers, and the
+    branch never merges at c3 alone, so nothing ships built
+    but not consumed.
+    """
+    directory = os.path.abspath(os.path.expanduser(
+        executing_dir or os.path.dirname(os.path.abspath(__file__))))
+    path = os.path.join(directory, RELEASE_RECORD_NAME)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except FileNotFoundError:
+        return None, (
+            "executing head unknown: release record missing at "
+            "%s; no release_sha.json beside the executing "
+            "suite_gate.py, so which head is executing cannot "
+            "be proven and booking must refuse" % path)
+    except (OSError, ValueError) as exc:
+        return None, (
+            "executing head unknown: release record %s is "
+            "corrupt or unreadable (%s); a corrupt release "
+            "record names no head" % (path, exc))
+    if not isinstance(record, dict):
+        return None, (
+            "executing head unknown: release record %s is "
+            "malformed, not a JSON object; it names no head"
+            % path)
+    sha = record.get("sha")
+    if not isinstance(sha, str) or not re.fullmatch(
+            r"[0-9a-f]{40}", sha):
+        return None, (
+            "executing head unknown: release record %s carries "
+            "a malformed sha; only a full forty character head "
+            "may name the executing code" % path)
+    recorded_digest = record.get("manifest_digest")
+    if not isinstance(recorded_digest, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", recorded_digest):
+        return None, (
+            "executing head unknown: release record %s carries "
+            "a malformed manifest_digest; without the digest "
+            "the record cannot bind the executing files" % path)
+    try:
+        current_digest = _manifest_digest(directory)
+    except (OSError, ValueError) as exc:
+        return None, (
+            "executing head unknown: manifest digest cannot be "
+            "recomputed over the executing directory %s (%s); "
+            "the release record cannot be bound to these files"
+            % (directory, exc))
+    if current_digest != recorded_digest:
+        return None, (
+            "executing head refused: release record manifest "
+            "digest mismatch, recorded %s != recomputed "
+            "executing manifest digest %s; the executing files "
+            "drifted from the recorded release, so its sha is "
+            "not accepted"
+            % (recorded_digest[:12], current_digest[:12]))
+    return sha, (
+        "executing head %s from release record %s; manifest "
+        "digest %s matches the recomputed executing files"
+        % (sha[:12], path, current_digest[:12]))
 
 def _parse_recorded_at(value):
     try:
