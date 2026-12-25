@@ -185,6 +185,47 @@ class ShareCodeValidationTest(unittest.TestCase):
             BSA.create_code([{"eventId": "1"}], attempts=3)
         self.assertIn("AMBIGUITY", str(ctx.exception))
 
+    def test_invalid_share_code_error_never_echoes_value(self):
+        # Lane755 low: the validator message repriced the raw
+        # rejected value into ambiguous errors that print and
+        # journal. Shape only now: length class, pattern class.
+        cases = (
+            ("padded", " PADDED1 ", "whitespace-padded"),
+            ("slash", "AB/CD12", "slash"),
+            ("query", "ABC123?x=1", "query"),
+            ("short", "AB", "1 to 3"),
+            ("long", "A" * 40, "over 32"),
+            ("number", 123456, "non-string"),
+            ("null", None, "non-string"),
+        )
+        for label, bad, shape in cases:
+            with self.subTest(shape=label):
+                with self.assertRaises(ValueError) as ctx:
+                    booking_links.validate_share_code(bad)
+                message = str(ctx.exception)
+                self.assertTrue(shape in message)
+                self.assertTrue("length class" in message)
+                self.assertTrue("pattern class" in message)
+                raw = str(bad).strip()
+                self.assertFalse(bool(raw) and raw in message)
+        # Valid handling unchanged.
+        self.assertEqual(
+            booking_links.validate_share_code("ABC123"), "ABC123")
+
+    def test_ambiguous_create_error_never_echoes_code(self):
+        orig = BSA.post_json
+        BSA.post_json = lambda *a, **k: (200, {
+            "bizCode": 10000,
+            "data": {"shareCode": " PADDED1 ",
+                     "shareURL": "https://evil.example/x"}})
+        self.addCleanup(setattr, BSA, "post_json", orig)
+        with self.assertRaises(RuntimeError) as ctx:
+            BSA.create_code([{"eventId": "1"}], attempts=3)
+        message = str(ctx.exception)
+        self.assertTrue("AMBIGUITY" in message)
+        self.assertTrue("whitespace-padded" in message)
+        self.assertFalse("PADDED1" in message)
+
 
 class AtomicWriteTest(unittest.TestCase):
     def test_unique_staging_fsync_permissions(self):

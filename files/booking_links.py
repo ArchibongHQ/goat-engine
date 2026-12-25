@@ -94,14 +94,62 @@ def split_codes(code):
     return [part.strip() for part in code.split(",") if part.strip()]
 
 
+def _code_shape(code):
+    """Length class and pattern class of a rejected code.
+
+    Shape only, never the value: an invalid code can be a
+    whitespace-padded valid code, and codes belong on the
+    delivery surface only, never in an error that prints or
+    journals (lane751 low)."""
+    if not isinstance(code, str):
+        if code is None:
+            kind = "null"
+        elif isinstance(code, bool):
+            kind = "boolean"
+        elif isinstance(code, (int, float)):
+            kind = "number"
+        elif isinstance(code, dict):
+            kind = "object"
+        elif isinstance(code, list):
+            kind = "list"
+        else:
+            kind = "other"
+        return "non-string", "non-string " + kind
+    if not code:
+        return "empty", "empty"
+    if len(code) < 4:
+        length = "1 to 3"
+    elif len(code) <= 32:
+        length = "4 to 32"
+    else:
+        length = "over 32"
+    if code != code.strip():
+        pattern = "whitespace-padded"
+    elif any(ch.isspace() for ch in code):
+        pattern = "contains whitespace"
+    elif "/" in code or "\\" in code:
+        pattern = "contains slash"
+    elif "?" in code or "#" in code:
+        pattern = "contains query or fragment"
+    elif not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+        pattern = "illegal characters"
+    else:
+        pattern = "token characters, length out of range"
+    return length, pattern
+
+
 def validate_share_code(code):
     """One share code from a server response or a stored file.
 
     Known codes are short alphanumeric tokens. Anything with a
     slash, whitespace, query or path shape is not a code and
-    must never be stored, reloaded or delivered."""
+    must never be stored, reloaded or delivered. The refusal
+    names the shape only, never the rejected value."""
     if not isinstance(code, str) or not _CODE_RE.match(code):
-        raise ValueError(f"not a booking code: {code!r}")
+        length, pattern = _code_shape(code)
+        raise ValueError(
+            "not a booking code (length class: %s; "
+            "pattern class: %s)" % (length, pattern))
     return code
 
 
