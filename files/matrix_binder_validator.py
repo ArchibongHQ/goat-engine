@@ -178,6 +178,9 @@ CODE_REGISTRY = {
     "readback_not_verified": "Readback verified is true only after character exact comparison and hash recomputation.",
     "expiry_incomplete": "Both expiry parts are present, outside the one D06 audit exception.",
     "ruling_scope_too_wide": "Ruling scope names the named board only or narrower recorded words.",
+    "ruling_assent_missing": "Recorded words carry one exact affirmative assent sentence naming decider, verb, row, board date, scope, expiry, and any surface identifier; quoted or discussion scope is not assent.",
+    "ruling_assent_negated": "No sentence naming the scope, row, or board date negates or refuses the ruling beside or instead of assent.",
+    "ruling_assent_conflicting": "Assent sentences agree on verb, row, board date, scope, expiry, and identifier; assent for another row, date, scope, expiry, or generation refuses.",
     "d04_adoption_missing": "D04 ruling carries the adopted narrowing record beside the adoption sentence.",
     "d04_adopted_narrowing_unlinked": "Adopted narrowing hash is a member of related narrowing hashes and its text is in the record.",
     "d04_print_proof_missing": "D04 adoption beside passing print reflection required evidence in the same binder.",
@@ -367,6 +370,154 @@ def _scope_ok(scope, board_date):
             if scope[len(head) + 5:] in SCOPE_SURFACES:
                 return True
     return False
+
+
+# Assent binding, lane 770 settlement. Substring presence of a
+# closed scope inside exact text proved presence, not assent: the
+# same words inside a negated sentence, or with a wider tail
+# appended after the scope, counted as approval. Assent is now
+# one exact affirmative template sentence in the recorded words:
+# decider, closed verb, row, board date, scope exactly equal to
+# the scope field, closed expiry tokens, closing gap clause.
+# Category, slip, and generation surfaces also name their
+# identifier in that sentence, generation equal to the envelope
+# generation; the named board and free trial code take no
+# identifier clause. Free form approval wording outside the
+# template refuses failing closed. Schema text must adopt or
+# narrow this grammar before S3 wiring; widening it in code
+# without that settlement is forbidden.
+ASSENT_VERBS = ("rule", "approve", "adopt")
+ASSENT_RE = re.compile(
+    r"^I, Peter Archibong, (rule|approve|adopt) row (D[0-9]{2}) "
+    r"for the ([0-9]{4}-[0-9]{2}-[0-9]{2}|26 December 2026) "
+    r"board, scope (.+), expiry (.+), gap named in the binder$")
+NEGATION_RE = re.compile(
+    r"\b(not|never|no|refuse|refuses|refused|refusing|reject|"
+    r"rejects|rejected|decline|declines|declined|deny|denies|"
+    r"denied|veto|vetoes|vetoed|withdraw|withdraws|withdrew|"
+    r"revoke|revokes|revoked|against|cannot|without)\b"
+    r"|don'?t|won'?t|can'?t", re.IGNORECASE)
+WIDER_TAIL_RE = re.compile(
+    r"\b(and|plus|also|every|all|later|tomorrow|next|future|"
+    r"launch|boards)\b", re.IGNORECASE)
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 +_-]{0,47}$")
+IDENTIFIER_WIDER = {
+    "every", "all", "later", "tomorrow", "next", "future",
+    "launch", "board", "boards",
+}
+SURFACE_IDENTIFIERS = (
+    ("for the named generation", "generation"),
+    ("for the named category", "category"),
+    ("for the named slip", "slip"),
+)
+
+
+def _assent_code(exact_text, row_id, board_date, scope,
+                 expiry_wat, expiry_event, generation_id):
+    """None where recorded words assent, else (code, observed).
+
+    Sentences split on full stops. A relevant negated sentence
+    refuses first, valid assent beside it included. Template
+    sentences are then judged field by field; differing template
+    sentences conflict, byte identical repeats do not. With no
+    valid assent, an assent shaped sentence carrying a wider
+    tail refuses too wide and any other scope mention, quoted,
+    discussion, or free form, refuses assent missing.
+    """
+    sentences = [part.strip() for part in
+                 re.split(r"(?<=\.)\s+", exact_text.strip())
+                 if part.strip()]
+    bodies = [part[:-1] if part.endswith(".") else part
+              for part in sentences]
+    for body in bodies:
+        relevant = scope in body or (
+            row_id in body and (board_date in body
+                                or "Peter Archibong" in body))
+        if relevant and NEGATION_RE.search(body):
+            return ("ruling_assent_negated", "negated sentence")
+    template = [sentence for sentence, body
+                in zip(sentences, bodies)
+                if sentence.endswith(".") and ASSENT_RE.match(body)]
+    if len(set(template)) > 1:
+        return ("ruling_assent_conflicting",
+                "multiple assent sentences")
+    valid = []
+    shaped = []
+    for sentence, body in zip(sentences, bodies):
+        match = ASSENT_RE.match(body) if sentence.endswith(".") \
+            else None
+        if match is None:
+            if scope in body and row_id in body:
+                shaped.append(body)
+            continue
+        verb, assent_row, assent_date, scope_part, expiry_part = \
+            match.groups()
+        if assent_row != row_id or assent_date not in (
+                board_date,
+                "26 December 2026" if board_date == "2026-12-26"
+                else None):
+            return ("ruling_assent_conflicting",
+                    "assent row or board date")
+        ident_kind = ident = None
+        ident_match = re.match(
+            r"^(.+), (category|slip|generation) (.+)$", scope_part)
+        if scope_part == scope:
+            pass
+        elif ident_match and ident_match.group(1) == scope:
+            ident_kind, ident = ident_match.group(2), \
+                ident_match.group(3)
+        elif scope_part.startswith(scope):
+            return ("ruling_scope_too_wide",
+                    "wider tail after scope")
+        else:
+            return ("ruling_assent_conflicting", "assent scope")
+        needed = None
+        for suffix, kind in SURFACE_IDENTIFIERS:
+            if scope.endswith(suffix):
+                needed = kind
+        if needed is None and ident_kind is not None:
+            return ("ruling_scope_too_wide",
+                    "identifier clause on closed surface")
+        if needed is not None and ident_kind != needed:
+            return ("ruling_assent_missing",
+                    needed + " identifier")
+        if needed == "generation" and ident != generation_id:
+            return ("ruling_assent_conflicting",
+                    "generation identifier")
+        if needed in ("category", "slip") and (
+                not IDENTIFIER_RE.match(ident)
+                or "  " in ident or ident.endswith(" ")
+                or IDENTIFIER_WIDER & set(
+                    ident.lower().split())):
+            return ("ruling_assent_missing",
+                    needed + " identifier")
+        tokens = expiry_part.split(" or ")
+        # Closed expiry tokens: the ruling fields, the bound, and
+        # the D06 audit event name the fixture shape carries.
+        allowed = {value for value in
+                   (expiry_event, expiry_wat, EXPIRY_BOUND_WAT,
+                    D06_AUDIT_EXPIRY_EVENT)
+                   if value}
+        present = {value for value in (expiry_event, expiry_wat)
+                   if value}
+        if (not 1 <= len(tokens) <= 2
+                or len(set(tokens)) != len(tokens)
+                or any(token not in allowed for token in tokens)
+                or not present & set(tokens)):
+            return ("ruling_assent_conflicting", "assent expiry")
+        valid.append(sentence)
+    if valid:
+        for body in shaped:
+            if "Peter Archibong" in body:
+                return ("ruling_assent_conflicting",
+                        "assent shaped sentence beside assent")
+        return None
+    for body in shaped:
+        tail = body.split(scope, 1)[1]
+        if WIDER_TAIL_RE.search(tail):
+            return ("ruling_scope_too_wide",
+                    "wider tail after scope")
+    return ("ruling_assent_missing", "no assent sentence")
 
 
 def _number_text(value):
@@ -1133,6 +1284,19 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
         failures.add("ruling_scope_too_wide", row_id, path + "/scope",
                      observed="scope not in exact_text")
         ok = False
+    else:
+        # Presence is not assent, lane 770. The recorded words
+        # must carry the exact affirmative assent sentence; a
+        # negated, wider tailed, quoted, discussion, free form,
+        # or conflicting mention refuses by name.
+        assent = _assent_code(
+            exact_text, row_id, board_date, scope,
+            ruling.get("expiry_wat"), ruling.get("expiry_event"),
+            envelope.get("generation_id"))
+        if assent is not None:
+            failures.add(assent[0], row_id,
+                         path + "/exact_text", observed=assent[1])
+            ok = False
     gap_named = ruling.get("gap_named")
     if not _nonempty(gap_named):
         failures.add("field_type_invalid", row_id, path + "/gap_named")

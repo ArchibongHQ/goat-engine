@@ -782,12 +782,19 @@ def retarget_scope(binder, builder, scope, row_id="D09",
     old_text = ruling["exact_text"]
     ruling["scope"] = scope
     if include_in_text:
+        ident = ""
+        if scope.endswith("for the named generation"):
+            ident = ", generation " + GEN
+        elif scope.endswith("for the named category"):
+            ident = ", category 3 odds"
+        elif scope.endswith("for the named slip"):
+            ident = ", slip Steady 5"
         ruling["exact_text"] = (
             "Synthetic shape only. I, Peter Archibong, rule row %s "
-            "for the 2026-12-26 board, scope %s, expiry "
+            "for the 2026-12-26 board, scope %s%s, expiry "
             "first_generation_with_audit_due_row or "
             "2026-12-29T23:59:00+01:00, gap named in the binder."
-            % (row_id, scope))
+            % (row_id, scope, ident))
         ruling["exact_text_sha256"] = sha_bytes(
             ruling["exact_text"].encode())
         builder.record_lines = [
@@ -1472,6 +1479,183 @@ class Lane756ScopeAndCountsTests(unittest.TestCase):
         self.assertEqual(
             len(validator.GENERIC_MUTATION_CASES)
             + len(validator.D06_MUTATION_CASES), 70)
+
+
+class Lane770AssentTests(unittest.TestCase):
+    """Exact text substring presence is not assent, lane 765 worst
+    case. A closed scope inside a negated sentence, or with a wider
+    tail appended, returned decision ready. Assent is now one exact
+    affirmative template sentence; everything else fails closed."""
+
+    EXPIRY = ("first_generation_with_audit_due_row or "
+              "2026-12-29T23:59:00+01:00")
+    SCOPE = "2026-12-26 board only"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def assent(self, verb="rule", row="D09", scope=None, expiry=None,
+               ident="", tail=""):
+        return ("I, Peter Archibong, %s row %s for the 2026-12-26 "
+                "board, scope %s%s, expiry %s, gap named in the "
+                "binder%s." % (verb, row, scope or self.SCOPE, ident,
+                               expiry or self.EXPIRY, tail))
+
+    def judged(self, text, scope=None):
+        binder = copy.deepcopy(self.binder)
+        ruling = next(r for r in binder["rows"]
+                      if r["row_id"] == "D09")["ruling"]
+        old_text = ruling["exact_text"]
+        if scope is not None:
+            ruling["scope"] = scope
+        ruling["exact_text"] = text
+        ruling["exact_text_sha256"] = sha_bytes(text.encode())
+        self.builder.record_lines = [
+            text if line == old_text or "row D09" in line else line
+            for line in self.builder.record_lines]
+        record = ("\n".join(self.builder.record_lines) + "\n").encode()
+        (self.builder.run / "decision-record.txt").write_bytes(record)
+        self.builder.record = record
+        for row in binder["rows"]:
+            if row["ruling"] is not None:
+                row["ruling"]["record_file_sha256"] = sha_bytes(record)
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def refused(self, text, code, scope=None):
+        verdict = self.judged(text, scope=scope)
+        self.assertIn(code, codes(verdict), (text, verdict["failures"]))
+        self.assertFalse(verdict["decision_ready"], text)
+        return verdict
+
+    def test_negated_assent_sentence_refused(self):
+        self.refused(
+            "Synthetic shape only. I, Peter Archibong, do not rule "
+            "row D09 for the 2026-12-26 board, scope %s, expiry %s, "
+            "gap named in the binder." % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_negated")
+
+    def test_refusal_sentence_carrying_scope_refused(self):
+        self.refused(
+            "Peter Archibong refused row D09. Scope %s, expiry %s, "
+            "board 2026-12-26." % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_negated")
+
+    def test_negation_beside_valid_assent_refused(self):
+        self.refused(
+            self.assent() + " I, Peter Archibong, do not rule row "
+            "D09 for the 2026-12-26 board, scope %s, expiry %s, gap "
+            "named in the binder." % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_negated")
+
+    def test_wider_tail_after_scope_refused(self):
+        self.refused(
+            self.assent(scope=self.SCOPE + " and every later board"),
+            "ruling_scope_too_wide")
+
+    def test_wider_tail_after_template_close_refused(self):
+        self.refused(
+            self.assent(tail=" and launch is approved"),
+            "ruling_scope_too_wide")
+
+    def test_quoted_discussion_scope_is_not_assent(self):
+        self.refused(
+            'Discussion quoted "%s" for row D09 on 2026-12-26, '
+            "expiry %s. Peter Archibong was mentioned."
+            % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_missing")
+
+    def test_scope_in_discussion_sentence_is_not_assent(self):
+        self.refused(
+            "The scope %s was discussed for row D09, board "
+            "2026-12-26, expiry %s, Peter Archibong present."
+            % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_missing")
+
+    def test_free_form_approval_refused(self):
+        self.refused(
+            "Approved by Peter Archibong for row D09, scope %s, "
+            "board 2026-12-26, expiry %s."
+            % (self.SCOPE, self.EXPIRY),
+            "ruling_assent_missing")
+
+    def test_multiple_conflicting_assent_refused(self):
+        self.refused(
+            self.assent() + " " + self.assent(
+                scope=self.SCOPE + " for the free trial code"),
+            "ruling_assent_conflicting")
+
+    def test_assent_for_other_row_refused(self):
+        self.refused(self.assent(row="D10"),
+                     "ruling_assent_conflicting")
+
+    def test_identical_assent_repeat_passes(self):
+        verdict = self.judged(self.assent() + " " + self.assent())
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertTrue(verdict["decision_ready"])
+
+    def test_closed_verbs_pass(self):
+        for verb in ("rule", "approve", "adopt"):
+            verdict = self.judged(self.assent(verb=verb))
+            self.assertEqual(verdict["failures"], [],
+                             (verb, verdict["failures"]))
+
+    def test_unrelated_negation_beside_assent_passes(self):
+        verdict = self.judged(
+            "This ruling does not lift the halt. " + self.assent())
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertTrue(verdict["decision_ready"])
+
+    def test_case_spacing_unicode_refused(self):
+        for text in (
+                self.assent().replace("Peter Archibong",
+                                      "peter Archibong"),
+                self.assent().replace(", scope", ",  scope"),
+                self.assent().replace(", scope", ",\u00a0scope"),
+                self.assent().replace("I, Peter", "I Peter")):
+            self.refused(text, "ruling_assent_missing")
+
+    def test_category_surface_needs_identifier(self):
+        scope = self.SCOPE + " for the named category"
+        self.refused(self.assent(scope=scope),
+                     "ruling_assent_missing", scope=scope)
+        verdict = self.judged(
+            self.assent(scope=scope, ident=", category 3 odds"),
+            scope=scope)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+
+    def test_slip_surface_needs_identifier(self):
+        scope = self.SCOPE + " for the named slip"
+        self.refused(self.assent(scope=scope),
+                     "ruling_assent_missing", scope=scope)
+        verdict = self.judged(
+            self.assent(scope=scope, ident=", slip Steady 5"),
+            scope=scope)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+
+    def test_generation_surface_binds_envelope_generation(self):
+        scope = self.SCOPE + " for the named generation"
+        self.refused(
+            self.assent(scope=scope, ident=", generation other-gen"),
+            "ruling_assent_conflicting", scope=scope)
+        verdict = self.judged(
+            self.assent(scope=scope, ident=", generation " + GEN),
+            scope=scope)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+
+    def test_identifier_clause_on_board_surface_refused(self):
+        self.refused(self.assent(ident=", category 3 odds"),
+                     "ruling_scope_too_wide")
+
+    def test_expiry_outside_closed_tokens_refused(self):
+        self.refused(
+            self.assent(expiry="2026-12-28T00:00:00+01:00"),
+            "ruling_assent_conflicting")
 
 
 if __name__ == "__main__":
