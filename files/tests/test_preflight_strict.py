@@ -438,6 +438,123 @@ class BodyScanTest(unittest.TestCase):
                             (text, hits))
 
 
+class Lane731ScanTest(unittest.TestCase):
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def assert_hit(self, rule, text, line=1):
+        self.assertIn((rule, line), self.hits(text), text)
+
+    def assert_no_rule(self, rule, text):
+        self.assertNotIn(rule, [r for r, _ in self.hits(text)], text)
+
+    def test_f2_cure_binds_to_same_simple_command(self):
+        for text in (
+                "python3 sync_run_folder.py --apply; "
+                "echo --check-only\n",
+                "echo --check-only; python3 sync_run_folder.py "
+                "--apply\n",
+                "python3 sync_run_folder.py --apply && "
+                "printf --check-only\n",
+                "python3 sync_run_folder.py --apply | "
+                "cat --check-only\n",
+                "python3 sync_run_folder.py --apply "
+                "# --check-only\n",
+                'echo "--check-only"; python3 '
+                "sync_run_folder.py --apply\n",
+                "python3 sync_run_folder.py --dry-run\n",
+                "python3 sync_run_folder.py --check-only-foo\n"):
+            self.assert_hit("F2", text)
+        for text in (
+                "python3 sync_run_folder.py --check-only\n",
+                'python3 sync_run_folder.py "--check-only"\n',
+                "python3 'sync_run_folder.py' --check-only\n",
+                'python3 "sync_run_folder.py" --check-only\n'):
+            self.assert_no_rule("F2", text)
+        self.assert_hit(
+            "F2", 'python3 "sync_run_folder.py" --apply\n')
+        self.assert_hit(
+            "F2", "python3 'sync_run_folder.py' --apply\n")
+
+    def test_quoted_verb_and_destination_hit_f9(self):
+        for text in ('cp evil.py "live/"\n',
+                     "cp evil.py 'live/'\n",
+                     '"cp" evil.py live/\n',
+                     "'cp' evil.py live/\n",
+                     'rsync -a src/ "live/"\n',
+                     "mv evil.py 'daily-runs/2026-12-26/'\n"):
+            self.assert_hit("F9", text)
+        # Quoted prose is one token, never a command: an echo whose
+        # whole argument is quoted text naming a copy stays lawful.
+        self.assert_no_rule("F9", 'echo "cp evil.py live/"\n')
+        self.assert_no_rule(
+            "F2", 'echo "sync_run_folder.py --apply"\n')
+        # Check-only cures the sync tool only; a copy verb carrying
+        # it into live still hits F9.
+        self.assert_hit("F9", "rsync --check-only src/ live/\n")
+
+    def test_f10_placeholder_words_case_insensitive(self):
+        for text in ("todo bind later\n", "fixme bind\n", "xxx\n",
+                     "tbd bind\n", "Todo bind\n", "FixMe bind\n",
+                     "xXx bind\n"):
+            self.assert_hit("F10", text)
+        for text in ("the todoist list is long\n",
+                     "my_todo_list is long\n",
+                     "prefixfixme is one identifier\n"):
+            self.assert_no_rule("F10", text)
+
+    def test_prep_exemption_exact_destination_and_source(self):
+        for text in (
+                "cp msport.py /tmp/daily-runs-evil/\n",
+                "cp msport.py ~/workspace/daily-runs-evil/"
+                "2026-12-26/\n",
+                "cp msport.py ~/workspace/daily-runs/../live/\n",
+                "cp msport.py ~/workspace/daily-runs/2026-12-26"
+                "/sub/\n",
+                "cp /etc/msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "cp evil/msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "cp files/renamed_msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "echo cp msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n"):
+            self.assert_hit("F9", text)
+        for text in (
+                "cp msport.py ~/workspace/daily-runs/2026-12-26/\n",
+                "cp files/msport.py files/early_msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                "rsync -a ~/workspace/goat-engine/files/msport.py "
+                "~/workspace/daily-runs/2026-12-26/\n",
+                'cp "files/footymetrics_prep.py" '
+                '"~/workspace/daily-runs/2026-12-26/"\n'):
+            self.assert_no_rule("F9", text)
+
+    def test_f6_mention_never_counts_as_lawful_occurrence(self):
+        strict = ("python3 files/preflight.py --strict "
+                  "--expect-head x\n")
+        for text in ("# " + strict,
+                     "run files/preflight.py --strict later\n",
+                     "echo files/preflight.py --strict\n",
+                     "the preflight.py gate is strict\n"):
+            self.assert_hit("F6", text, line=1)
+        self.assert_no_rule("F6", strict)
+        self.assert_no_rule(
+            "F6",
+            "run it now: `env GOAT_SHA_GATE=refuse python3 "
+            "~/workspace/files/preflight.py --strict "
+            "--expect-head x` and stop on failure\n")
+        self.assert_hit("F6", strict + strict, line=2)
+        self.assert_hit(
+            "F6",
+            strict + "python3 files/preflight.py --run-dir x\n",
+            line=2)
+        # A mention beside the one real strict invocation still hits
+        # under lane554 F6b; it never counts as the lawful line.
+        self.assert_hit(
+            "F6", strict + "# files/preflight.py --strict\n", line=2)
+
+
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
         fd, path = tempfile.mkstemp(suffix=".md")
