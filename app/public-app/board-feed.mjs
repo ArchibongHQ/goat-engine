@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, verify } from 'node:crypto';
 import { CATEGORY_DEFS, fingerprint } from '../board-product/src/index.js';
 import { canonicalJson } from '../bundle-bridge/src/schema.js';
+import { runDateNames } from './public-record.mjs';
 
 // Signed bundle contract for deployed mode (W0-05). The publisher
 // signs one envelope holding the board date, this category version,
@@ -160,11 +161,14 @@ export function boardCoverage(fixtures = [], expectedEventIds = null) {
   };
 }
 
-export function findBoardDir(env = process.env) {
+export function findBoardDir(env = process.env, runsDir = null) {
   if (env.GOAT_BOARD_DIR) return env.GOAT_BOARD_DIR;
-  const runs = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
+  const runs = runsDir
+    ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'daily-runs');
   if (!existsSync(runs)) return null;
-  const dates = readdirSync(runs).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse();
+  // Lane800: an impossible date directory is never the board day,
+  // however late it sorts.
+  const dates = runDateNames(runs).names.reverse();
   for (const date of dates) {
     const day = join(runs, date);
     const finals = readdirSync(day).filter((d) => d.startsWith('final-'))

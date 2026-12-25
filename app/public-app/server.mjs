@@ -40,6 +40,7 @@ import { bestPriceTable } from './best-price.mjs';
 import { tiltCheck, bankrollGuardrail } from './guardrail-tools.mjs';
 import { trustIndex, trustPage, responsiblePlayPage, termsPage, privacyPage, refundsPage } from './trust-pages.mjs';
 import { loadPublicRecord, recordPage, findRunsDir } from './public-record.mjs';
+import { assessPublicRecordFeed } from './public-record-feed.mjs';
 import { loadScoredRecords } from './challenge-settlement.mjs';
 import { createRateLimiter, policyFor } from './rate-limit.mjs';
 import { createApiKeyStore, createIdempotencyStore, fingerprintBody,
@@ -1118,7 +1119,15 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // from scored records only, misses included, interim claim
       // until 30 scored days. No account, nothing stored.
       if (path === '/api/record' && req.method === 'GET') {
-        return json(res, 200, loadPublicRecord({ runsDir: runsDir ?? findRunsDir(env) }));
+        // Lane800: the feed assessment gets its production caller
+        // here, beside the load gate, so freshness and publishable
+        // are judged on the same record the route serves. Lagos
+        // today, never the host day.
+        const record = loadPublicRecord({ runsDir: runsDir ?? findRunsDir(env) });
+        const today = new Intl.DateTimeFormat('en-CA',
+          { timeZone: 'Africa/Lagos' }).format(new Date());
+        return json(res, 200,
+          { ...record, feedAssessment: assessPublicRecordFeed(record, { today }) });
       }
       if (path === '/record' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
