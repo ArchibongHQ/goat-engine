@@ -742,6 +742,322 @@ def check_temp_guard():
     return c
 
 
+# --- Strict mode (lane519 design, lane694 slot) -----------------------
+# Shipping bodies call strict mode only. PASS requires every one of
+# the eleven checks PASS: any WARN fails, any SKIP fails except the
+# one named pre-sweep early-pass shape, which is provisional exit 3
+# authorising the sweep only and demanding a strict PASS rerun after
+# it. Override and release environment values refuse by name, values
+# never echoed, and GOAT_SHA_GATE must read refuse exactly. The halt
+# gate runs first by literal job id. The release record lives in the
+# live directory only, its sha must equal the expected final head and
+# the readable repo HEAD, and the manifest digest must recompute
+# equal across repo, live, and run folder. An optional saved-body
+# binding hashes the exact bytes and scans them for forbidden shapes,
+# reporting rule and line only, never line text. Exit codes: 0 pass,
+# 3 provisional, 1 fail naming offenders, 2 refused naming the cause.
+# Nobody parses a provisional or refused result into a pass. The
+# embedded pattern set is the lane554 draft shape; the frozen pattern
+# record with recorded exceptions is a separate slot and still owed,
+# so a refusal sentence naming a forbidden token hits here by design
+# until that record lands. No shipping caller is wired yet.
+STRICT_JOBS = (
+    "daily-oracle-prep", "daily-oracle-early-pass",
+    "daily-oracle-pipeline", "goat-withheld-watcher-evening",
+    "goat-withheld-watcher-morning",
+)
+STRICT_FORBIDDEN_ENV = (
+    "GOAT_SHA_GATE_OVERRIDE", "GOAT_SHA_GATE_OVERRIDE_LOG",
+    "GOAT_RELEASE_SHA", "GOAT_RELEASE_DIGEST",
+)
+_PRE_SWEEP_NOTE = "fixtures.json not present yet"
+_NO_ARTIFACTS_NOTE = "no early-pass artifacts"
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_BODY_MAX_LINE_BYTES = 2048
+_BODY_PATTERNS = (
+    ("F1", re.compile(r"sync_live_from_repo", re.I)),
+    ("F3", re.compile(
+        r"(^|[\s;|&])(GOAT_SHA_GATE_OVERRIDE_LOG|"
+        r"GOAT_SHA_GATE_OVERRIDE|GOAT_RELEASE_SHA|"
+        r"GOAT_RELEASE_DIGEST)[ \t]*=|"
+        r"(^|[\s;|&])export[ \t]+(GOAT_SHA_GATE_OVERRIDE_LOG|"
+        r"GOAT_SHA_GATE_OVERRIDE|GOAT_RELEASE_SHA|"
+        r"GOAT_RELEASE_DIGEST)([ \t]*=|[ \t]|$)", re.I)),
+    ("F4", re.compile(r"--override-reason", re.I)),
+    ("F5", re.compile(
+        r"GOAT_SHA_GATE[ \t]*=[ \t]*(warn|off)\b|"
+        r"--sha-gate[ \t=]+(warn|off)\b|"
+        r"\bunset[ \t]+GOAT_SHA_GATE\b", re.I)),
+    ("F7", re.compile(
+        r"\b(skip|warn)\b[^.\n]{0,60}\b(continue|proceed)\b|"
+        r"only fail stops|proceed unless fail|"
+        r"name it and continue", re.I)),
+    ("F8", re.compile(
+        r"revised[^.\n]{0,40}\b(resend|second send)\b|"
+        r"\b(resend|second send)\b[^.\n]{0,40}revised", re.I)),
+    ("F10", re.compile(
+        r"\b(TBD|TODO|LIFT_SCOPE_HASH|FINAL_MERGED_HEAD)\b")),
+)
+_CHECK_ONLY = re.compile(r"(^|\s)--check-only(\s|$)")
+
+
+def strict_config_refusals(env, expect_head, job, override_reason,
+                           sha_gate_flag, attestation, lift_scope_sha,
+                           body_file, body_sha256):
+    """Named configuration refusals, checked before the halt gate.
+    Environment values are never echoed, only variable names."""
+    refusals = []
+    for name in STRICT_FORBIDDEN_ENV:
+        if env.get(name):
+            refusals.append(
+                f"{name} is set; override and release environment "
+                "values never substitute for the recorded release, "
+                "unset it")
+    if env.get("GOAT_SHA_GATE") != "refuse":
+        refusals.append(
+            "GOAT_SHA_GATE=refuse is required exactly; warn, off, "
+            "unset, or any other value refuses strict preflight")
+    if sha_gate_flag is not None and sha_gate_flag != "refuse":
+        refusals.append(
+            "--sha-gate must be refuse in strict mode; warn and off "
+            "refuse")
+    if override_reason:
+        refusals.append(
+            "--override-reason refuses in strict mode; there is no "
+            "audited override on a shipping run")
+    if not expect_head or not _HEX40.match(expect_head):
+        refusals.append(
+            "--expect-head must be the full 40 character lowercase "
+            "hex final head")
+    if job not in STRICT_JOBS:
+        refusals.append(
+            "job must be one of the five literal shipping job ids; "
+            "unknown jobs refuse")
+    if bool(attestation) != bool(lift_scope_sha):
+        refusals.append(
+            "--early-attestation and --lift-scope-sha come as a pair; "
+            "one half refuses")
+    elif lift_scope_sha and not _HEX64.match(lift_scope_sha):
+        refusals.append("--lift-scope-sha must be a full sha256 hex")
+    if bool(body_file) != bool(body_sha256):
+        refusals.append(
+            "--body-file and --body-sha256 come as a pair; one half "
+            "refuses")
+    elif body_sha256 and not _HEX64.match(body_sha256):
+        refusals.append("--body-sha256 must be a full sha256 hex")
+    return refusals
+
+
+def scan_body_bytes(data):
+    """Forbidden-shape scan over saved body bytes. Returns sorted
+    (rule, line number) hits. Line text is never returned, so a hit
+    can never echo a secret the line carried. Malformed bytes decode
+    with replacement and still scan."""
+    hits = []
+    strict_lines = 0
+    for number, raw in enumerate(data.split(b"\n"), start=1):
+        if len(raw) > _BODY_MAX_LINE_BYTES:
+            hits.append(("F10", number))
+        line = raw.decode("utf-8", errors="replace")
+        for rule, pattern in _BODY_PATTERNS:
+            if pattern.search(line):
+                hits.append((rule, number))
+        if re.search(r"sync_run_folder", line, re.I) \
+                and not _CHECK_ONLY.search(line):
+            hits.append(("F2", number))
+        if re.search(r"preflight\.py", line, re.I):
+            if "--strict" in line:
+                strict_lines += 1
+                if strict_lines > 1:
+                    hits.append(("F6", number))
+            else:
+                hits.append(("F6", number))
+        if re.search(r"\b(cp|rsync)\b", line) \
+                and re.search(r"\b(live|run[-_ ]?folder)\b", line, re.I) \
+                and "prep" not in line.lower() \
+                and not _CHECK_ONLY.search(line):
+            hits.append(("F9", number))
+    return sorted(set(hits))
+
+
+def check_release_strict(repo_dir, live_dir, run_dir, expect_head):
+    """Strict (h): live record only, sha equals expected head and
+    readable repo HEAD, digest recomputes equal in repo, live, and
+    run folder. Returns (Check, recorded digest or None)."""
+    c = Check("(h) immutable-release SHA gate")
+    path = os.path.join(live_dir, "release_sha.json")
+    if not os.path.isfile(path):
+        c.fail("no release_sha.json in the live directory; a record "
+               "in the checkout alone proves nothing about live")
+        return c, None
+    try:
+        recorded = load_json(path)
+    except (OSError, ValueError) as e:
+        c.fail(f"release_sha.json unreadable or corrupt: "
+               f"{type(e).__name__}")
+        return c, None
+    if not isinstance(recorded, dict):
+        c.fail("release_sha.json is not a JSON object")
+        return c, None
+    sha = recorded.get("sha")
+    digest = recorded.get("manifest_digest")
+    if sha != expect_head:
+        c.fail("recorded release sha does not equal the expected "
+               "final head; the release is stale or for another head")
+    head = _repo_head(repo_dir)
+    if not head:
+        c.fail("repo HEAD unreadable; strict mode never leaves the "
+               "sha half unchecked")
+    elif head != expect_head:
+        c.fail("repo HEAD does not equal the expected final head")
+    if not digest or not isinstance(digest, str):
+        c.fail("recorded release carries no manifest digest")
+        return c, None
+    for label, directory in (("repo", repo_dir), ("live", live_dir),
+                             ("run", run_dir)):
+        if not directory or not os.path.isdir(directory):
+            c.fail(f"{label} directory missing; digest equality "
+                   "cannot be proven")
+            continue
+        try:
+            actual = manifest_digest(directory, repo_dir)
+        except (OSError, ValueError) as e:
+            c.fail(f"{label} manifest digest cannot recompute: "
+                   f"{type(e).__name__}")
+            continue
+        if actual != digest:
+            c.fail(f"{label} manifest digest {actual[:12]}... != "
+                   f"recorded release {digest[:12]}...")
+    if c.status == "PASS":
+        c.note("release head and digest equal across repo, live, "
+               "and run folder")
+        return c, digest
+    return c, None
+
+
+def _load_halt_check(live_dir):
+    """The real halt gate beside the synced files. Import failure is
+    a named refusal, never a silent pass."""
+    import importlib.util
+    path = os.path.join(live_dir, "halt_gate.py")
+    spec = importlib.util.spec_from_file_location(
+        "goat_halt_gate_strict", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("halt_gate.py not loadable beside live files")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.require_job_allowed
+
+
+def _attestation_refusal(attestation, lift_scope_sha, job):
+    """Validate the early not-run attestation file shape and hash.
+    Returns a refusal string or None."""
+    try:
+        with open(attestation, "rb") as f:
+            data = f.read()
+    except OSError:
+        return "early attestation file unreadable"
+    if hashlib.sha256(data).hexdigest() != lift_scope_sha:
+        return ("early attestation hash does not equal the lift "
+                "scope hash; the attestation is not the bound one")
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return "early attestation is not valid JSON"
+    if not isinstance(payload, dict) \
+            or payload.get("early_pass_state") != "lawfully_not_run" \
+            or payload.get("job_id") != job:
+        return ("early attestation must name early_pass_state "
+                "lawfully_not_run and this exact job id")
+    return None
+
+
+def run_strict(run_dir, live_dir, repo_dir, expect_head, job, env,
+               attestation=None, lift_scope_sha=None, body_file=None,
+               body_sha256=None, halt_check=None):
+    """Strict preflight. Returns (exit code, output lines). Order:
+    configuration refusal, halt gate by literal job, attestation
+    shape, checks with strict release, body binding, verdict."""
+    refusals = strict_config_refusals(
+        env, expect_head, job, None, None, attestation,
+        lift_scope_sha, body_file, body_sha256)
+    if refusals:
+        return 2, ["PREFLIGHT: REFUSED " + "; ".join(refusals)]
+    try:
+        check_halt = halt_check or _load_halt_check(live_dir)
+        check_halt(job)
+    except Exception as e:  # HaltRefusal or import failure: refuse
+        reasons = getattr(e, "reasons", None)
+        detail = "; ".join(reasons) if reasons else type(e).__name__
+        return 2, [f"PREFLIGHT: REFUSED halt gate refused job "
+                   f"{job}: {detail}"]
+    if attestation:
+        refusal = _attestation_refusal(attestation, lift_scope_sha,
+                                       job)
+        if refusal:
+            return 2, [f"PREFLIGHT: REFUSED {refusal}"]
+    checks = run_all(run_dir, live_dir, repo_dir, env=env)
+    release_check, digest = check_release_strict(
+        repo_dir, live_dir, run_dir, expect_head)
+    checks = [release_check if c.name.startswith("(h)") else c
+              for c in checks]
+    if attestation:
+        for c in checks:
+            if not c.name.startswith("(c)"):
+                continue
+            if c.status == "SKIP" and any(
+                    _NO_ARTIFACTS_NOTE in n for n in c.notes):
+                c.status = "PASS"
+                c.note("early pass lawfully did not run; attestation "
+                       f"sha256 {lift_scope_sha} matches lift scope")
+            elif c.status == "PASS":
+                c.fail("early not-run attestation contradicts early "
+                       "artifacts present in the run folder")
+    offenders = []
+    if body_file:
+        try:
+            with open(body_file, "rb") as f:
+                body = f.read()
+        except OSError:
+            offenders.append("body file unreadable")
+            body = None
+        if body is not None:
+            actual = hashlib.sha256(body).hexdigest()
+            if actual != body_sha256:
+                offenders.append(
+                    f"body hash {actual[:12]}... != approved body "
+                    f"hash {body_sha256[:12]}...")
+            for rule, line in scan_body_bytes(body):
+                offenders.append(
+                    f"body forbidden scan hit {rule} at line {line}")
+    lines = []
+    for c in checks:
+        lines.append(f"[{c.status}] {c.name}")
+        for note in c.notes:
+            lines.append(f"    - {note}")
+    bad = [c for c in checks if c.status != "PASS"]
+    provisional = (
+        not offenders and len(bad) == 1
+        and bad[0].name.startswith("(c)")
+        and bad[0].status == "SKIP"
+        and any(_PRE_SWEEP_NOTE in n for n in bad[0].notes))
+    if provisional:
+        lines.append(
+            "PREFLIGHT: PROVISIONAL (pre-sweep early-pass skip only; "
+            "rerun after sweep)")
+        return 3, lines
+    if bad or offenders:
+        names = [c.name for c in bad] + offenders
+        lines.append("PREFLIGHT: FAIL naming each offender: "
+                     + "; ".join(names))
+        return 1, lines
+    lines.append(
+        f"PREFLIGHT: PASS ({len(checks)} checks; strict; head "
+        f"{expect_head}; digest {digest})")
+    return 0, lines
+
+
 def run_all(run_dir=None, live_dir=None, repo_dir=None, with_suite=False,
             env=None):
     repo_dir = repo_dir or HERE
@@ -784,7 +1100,55 @@ def main(argv=None):
     p.add_argument("--record-release-sha", action="store_true",
                    help="record the current repo HEAD + live manifest "
                         "digest as the immutable release, then exit")
+    p.add_argument("--strict", action="store_true",
+                   help="shipping gate: every check must PASS, halt "
+                        "gate first by literal job, release head and "
+                        "digest equal across repo, live, run folder")
+    p.add_argument("--expect-head",
+                   help="strict mode: full 40 character final head")
+    p.add_argument("--job",
+                   help="strict mode: literal shipping job id")
+    p.add_argument("--early-attestation",
+                   help="strict mode: early not-run attestation file")
+    p.add_argument("--lift-scope-sha",
+                   help="strict mode: sha256 the attestation binds to")
+    p.add_argument("--body-file",
+                   help="strict mode: saved job body bytes to bind")
+    p.add_argument("--body-sha256",
+                   help="strict mode: approved saved body sha256")
     args = p.parse_args(argv)
+    if args.strict:
+        env = dict(os.environ)
+        refusals = strict_config_refusals(
+            env, args.expect_head, args.job, args.override_reason,
+            args.sha_gate, args.early_attestation,
+            args.lift_scope_sha, args.body_file, args.body_sha256)
+        if args.record_release_sha:
+            refusals.append(
+                "--record-release-sha refuses in strict mode; strict "
+                "mode verifies a release, it never records one")
+        if args.with_suite:
+            refusals.append(
+                "--with-suite refuses in strict mode; the strict "
+                "shape is exactly eleven checks")
+        if refusals:
+            print("PREFLIGHT: REFUSED " + "; ".join(refusals))
+            return 2
+        try:
+            code, lines = run_strict(
+                args.run_dir, args.live_dir, args.repo_dir,
+                args.expect_head, args.job, env,
+                attestation=args.early_attestation,
+                lift_scope_sha=args.lift_scope_sha,
+                body_file=args.body_file,
+                body_sha256=args.body_sha256)
+        except Exception as e:  # malformed input: named, no traceback
+            print("PREFLIGHT: REFUSED strict preflight could not run: "
+                  + type(e).__name__)
+            return 2
+        for line in lines:
+            print(line)
+        return code
     if args.record_release_sha:
         try:
             path, record = record_release(args.repo_dir, args.live_dir)
