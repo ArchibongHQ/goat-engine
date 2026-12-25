@@ -59,10 +59,17 @@ SAMPLE_MIN = 3
 
 
 def _f(x):
-    try:
-        v = float(x)
-    except (TypeError, ValueError):
+    """Finite number as written, or None. Never coerced.
+
+    The query template asks for a number or null, so a string
+    or boolean rate, sample, or structured xG value is not a
+    measured figure and must not become one here. Refusing
+    reads as missing, which fails closed: the side stays in
+    the gap-fill queue instead of counting as measured.
+    """
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
+    v = float(x)
     return v if math.isfinite(v) else None
 
 
@@ -279,17 +286,47 @@ def parse_answer(text, expected_team):
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
                        % (named, expected_team))
-    xgf = _f(obj.get("xg_for_per_match", obj.get("xgf_per_match")))
-    xga = _f(obj.get("xg_against_per_match",
-                     obj.get("xga_per_match")))
+    stated_f = obj.get("xg_for_per_match", obj.get("xgf_per_match"))
+    stated_a = obj.get("xg_against_per_match",
+                       obj.get("xga_per_match"))
+    xgf = _f(stated_f)
+    xga = _f(stated_a)
+    # A stated rate that is not a finite number refuses by
+    # name. It is never coerced, and a total must not silently
+    # derive a replacement over the stated field; derivation
+    # below is only for a rate the answer left unstated or
+    # null, which the template invites.
+    for label, stated, value in (
+            ("xg_for_per_match", stated_f, xgf),
+            ("xg_against_per_match", stated_a, xga)):
+        if stated is not None and value is None:
+            reasons.append(
+                "%s not a finite number; never coerced" % label)
     n = _f(obj.get("matches_sample", obj.get("matches")))
-    total_f = _f(obj.get("xg_for_total"))
-    total_a = _f(obj.get("xg_against_total"))
+    # Stated totals enter uncoerced under every spelling and
+    # are judged at the one judgement point the boundary map
+    # uses, so a string or boolean total refuses by name here
+    # instead of arriving as a number, and duplicate-spelling
+    # totals are visible and conflict-judged, never invisible
+    # and never first-wins. A lone null stays lawful absence.
+    from google_ai_mode import judge_xg_totals
+    total_f, total_a, total_codes = judge_xg_totals(obj)
+    for code in total_codes:
+        if code == "xg_name_conflict":
+            reasons.append(
+                "xg_name_conflict: stated total spellings "
+                "disagree; never first-wins")
+        else:
+            reasons.append(
+                "%s: stated total is not a finite number; "
+                "never coerced" % code)
+    total_f = float(total_f) if total_f is not None else None
+    total_a = float(total_a) if total_a is not None else None
     # Totals with a sample derive the per-match rate; rates with a
     # sample must agree with totals when both are stated.
-    if xgf is None and total_f is not None and n:
+    if xgf is None and stated_f is None and total_f is not None and n:
         xgf = total_f / n
-    if xga is None and total_a is not None and n:
+    if xga is None and stated_a is None and total_a is not None and n:
         xga = total_a / n
     for label, v in (("xg_for_per_match", xgf),
                      ("xg_against_per_match", xga)):

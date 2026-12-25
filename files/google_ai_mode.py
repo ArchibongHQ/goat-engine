@@ -1801,6 +1801,66 @@ def _xg_spellings_equal(first, second):
     return type(first) is type(second) and first == second
 
 
+def _judge_xg_spellings(canonical, spellings, rec):
+    """Judge every stated spelling of one canonical field.
+
+    Returns (value, reasons, conflict). Equal duplicate
+    spellings collapse to the stated value; different duplicates
+    conflict, never first-wins. A stated total that is not a
+    finite number quarantines by its not-numeric name and the
+    value is None, so the raw value cannot travel. A lone null
+    total is lawful absence; a null beside a stated spelling
+    conflicts. This is the one judgement point: the boundary
+    map below and the answer parser both call it, so a total
+    is judged identically however it arrives.
+    """
+    present = [rec[name] for name in spellings
+               if rec.get(name) is not None]
+    reasons = []
+    bad_total = False
+    if canonical in ("xg_for_total", "xg_against_total"):
+        if present and any(name in rec and rec[name] is None
+                           for name in spellings):
+            reasons.append("xg_name_conflict")
+            bad_total = True
+        if any(isinstance(value, bool) or
+               not isinstance(value, (int, float)) or
+               value != value or
+               value in (float("inf"), float("-inf"))
+               for value in present):
+            reasons.append("%s_not_numeric" % canonical)
+            bad_total = True
+    conflict = bool(present) and not all(
+        _xg_spellings_equal(present[0], value)
+        for value in present[1:])
+    if not present or bad_total or conflict:
+        return None, reasons, conflict
+    return present[0], reasons, conflict
+
+
+def judge_xg_totals(rec):
+    """Judge stated totals in one answer record, uncoerced.
+
+    Returns (xg_for_total, xg_against_total, reasons) under
+    every spelling, through the same _judge_xg_spellings the
+    boundary map uses. The parser hands stated values through
+    exactly as written, so a string or boolean total refuses
+    by name here instead of arriving as a number.
+    """
+    rec = rec if isinstance(rec, dict) else {}
+    totals = {}
+    reasons = []
+    for canonical in ("xg_for_total", "xg_against_total"):
+        value, judged, conflict = _judge_xg_spellings(
+            canonical, _XG_NAME_SPELLINGS[canonical], rec)
+        reasons.extend(judged)
+        if conflict and "xg_name_conflict" not in reasons:
+            reasons.append("xg_name_conflict")
+        totals[canonical] = value
+    return (totals["xg_for_total"], totals["xg_against_total"],
+            reasons)
+
+
 def canonical_xg_names(rec):
     """xg-name-map-1: one canonical name map for every caller.
 
@@ -1828,30 +1888,12 @@ def canonical_xg_names(rec):
     mapped = {}
     reasons = []
     for canonical, spellings in _XG_NAME_SPELLINGS.items():
-        present = [rec[name] for name in spellings
-                   if rec.get(name) is not None]
-        bad_total = False
-        if canonical in ("xg_for_total", "xg_against_total"):
-            if present and any(name in rec and rec[name] is None
-                               for name in spellings):
-                reasons.append("xg_name_conflict")
-                bad_total = True
-            if any(isinstance(value, bool) or
-                   not isinstance(value, (int, float)) or
-                   value != value or
-                   value in (float("inf"), float("-inf"))
-                   for value in present):
-                reasons.append("%s_not_numeric" % canonical)
-                bad_total = True
-        conflict = bool(present) and not all(
-            _xg_spellings_equal(present[0], value)
-            for value in present[1:])
+        value, judged, conflict = _judge_xg_spellings(
+            canonical, spellings, rec)
+        reasons.extend(judged)
         if conflict and "xg_name_conflict" not in reasons:
             reasons.append("xg_name_conflict")
-        if not present or bad_total or conflict:
-            mapped[canonical] = None
-        else:
-            mapped[canonical] = present[0]
+        mapped[canonical] = value
     kinds = []
     for name in ("xg_basis", "metric_kind", "basis"):
         token = _xg_kind_token(rec.get(name))
