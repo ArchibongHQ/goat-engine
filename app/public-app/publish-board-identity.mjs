@@ -19,6 +19,38 @@ import { pathToFileURL } from 'node:url';
 const hash = (kind, value) => createHash('sha256')
   .update(`free-trial-b8:${kind}:${value}`).digest('hex');
 
+// Lane870: closed vocabularies for the result the command line
+// prints. Status and reason survive only when they are values the
+// publish path itself emits: the five identity statuses plus
+// malformed and identity_mismatch from publishObservation, and the
+// named refusal and publish reasons from the route and product.
+// Any other string, including a lowercase code-shaped token a body
+// the client does not control asserts, reads as no status and the
+// client named refusal. The own server never sends such a body;
+// the client claim is outcome only, judged against that body.
+const RESULT_STATUSES = new Set(['coded', 'withheld', 'empty',
+  'unknown', 'identity_unbound', 'malformed', 'identity_mismatch']);
+const RESULT_REASONS = new Set(['board_identity_malformed',
+  'board_identity_code_forbidden', 'board_identity_mismatch',
+  'board_identity_unbound', 'board_identity_auth_required',
+  'board_malformed', 'board_unavailable', 'board_withheld',
+  'board_publication_future_date', 'board_publication_out_of_order',
+  'board_record_failed', 'b8_store_corrupt', 'three_odds_empty',
+  'invalid_json']);
+const closedStatus = (v) => (RESULT_STATUSES.has(v) ? v : null);
+const closedReason = (v) => (RESULT_REASONS.has(v) ? v : null);
+// Real calendar date, shape plus round-trip, the same check the
+// product validDate uses: an impossible date such as 9999-99-99
+// or 2026-02-30 reads null instead of surviving as a board date.
+const calendarDate = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    return null;
+  }
+  const ms = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(ms)
+    && new Date(ms).toISOString().slice(0, 10) === v ? v : null;
+};
+
 const legTuplesOf = (slip) => {
   if (!Array.isArray(slip?.legs) || !slip.legs.length) return null;
   const tuples = [];
@@ -49,6 +81,15 @@ export function buildBoardIdentity(board) {
   const generationId = board.generationId || board.generation_id
     || slip?.generationId || slip?.generation_id
     || board.freeTrialClaim?.generationId || null;
+  // Lane870: non-scalar generation refuses locally. Object, array,
+  // and boolean generation must never stringify into an identity,
+  // because the product stated-generation compare stringifies an
+  // identically malformed served board the same way and the pair
+  // would record under that string. String and finite number are
+  // the only generation shapes this builder will carry.
+  if (generationId != null && typeof generationId !== 'string'
+    && !(typeof generationId === 'number'
+      && Number.isFinite(generationId))) return null;
   // Lane855: generation stringifies once here, so an unavailable
   // day with numeric generation builds the same string form the
   // product accepts on the coded path instead of refusing its own
@@ -106,6 +147,16 @@ export async function publishBoardIdentity({ identity, url, secret,
     return { ok: false, reason: 'board_identity_code_forbidden',
       attempts: 0 };
   }
+  // Lane870: a prebuilt identity the builder never saw gets the
+  // same generation rule. Present and non-null must be a string;
+  // an object or array generation refuses here by name with zero
+  // attempts instead of crossing the wire to be stringified and
+  // matched against an identically malformed served board.
+  if (identity.generationId != null
+    && typeof identity.generationId !== 'string') {
+    return { ok: false, reason: 'board_identity_malformed',
+      attempts: 0 };
+  }
   const attempts = Math.max(1, Math.min(5,
     Number.isInteger(retries) ? retries : 3));
   let last = { ok: false, reason: 'board_identity_unreachable' };
@@ -121,16 +172,23 @@ export async function publishBoardIdentity({ identity, url, secret,
       // the result the command line prints; the own server never
       // sends one, and the client claim is outcome only. Attempts
       // and http status are set by this client, never the body.
-      const named = (v) => (typeof v === 'string'
-        && /^[a-z][a-z0-9_]*$/.test(v) ? v : null);
-      last = { ok: Boolean(body?.ok),
+      // Lane870: ok is bound, never trusted from the body alone.
+      // True only at http 200 with body ok strictly true and a
+      // boolean recorded: recorded true is a fresh record, recorded
+      // false is exact republication, and every other combination,
+      // a refusal status asserting ok, a string ok, a non-boolean
+      // recorded, is not ok, so the command line exit and the
+      // generation step cannot believe a refused day recorded.
+      // Status, reason, and boardDate carry closed values only.
+      const ok = res.status === 200 && body?.ok === true
+        && typeof body?.recorded === 'boolean';
+      last = { ok,
         recorded: body?.recorded === true,
-        status: named(body?.status),
-        reason: named(body?.reason) || named(body?.error)
-          || (body?.ok ? null : 'board_identity_refused'),
-        boardDate: typeof body?.boardDate === 'string'
-          && /^\d{4}-\d{2}-\d{2}$/.test(body.boardDate)
-          ? body.boardDate : null,
+        status: closedStatus(body?.status),
+        reason: closedReason(body?.reason)
+          || closedReason(body?.error)
+          || (ok ? null : 'board_identity_refused'),
+        boardDate: calendarDate(body?.boardDate),
         mismatch: body?.mismatch === true,
         httpStatus: res.status, attempts: attempt };
       if (res.status < 500) return last;
