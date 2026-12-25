@@ -309,8 +309,8 @@ def _flag_literal(node):
     eligible set to False, 0 or None: writing the eligibility
     flag at all inside a rule condition is the fence shape, so
     the literal spelling does not decide it. A computed or
-    variable value does not judge here; that is a named
-    detector limit for human review.
+    variable value judges in the computed judge below,
+    folded where constant, unjudged where runtime.
     """
     if isinstance(node, ast.Constant):
         return True
@@ -422,8 +422,8 @@ def _target_flag_write(target, value):
     pairs included, so leg.eligible, leg.label equals False, x
     judges the flag slot and leaves the label slot lawful. A
     starred target takes the middle values, so only the fixed
-    slots before and after it pair up. A variable value does
-    not judge; that is the named detector limit.
+    slots before and after it pair up. A variable value
+    judges in the computed judge below.
     """
     if _merge_flag_value(value):
         return True
@@ -524,6 +524,978 @@ def _structural_flag_write(text):
         if _call_flag(node) or _assign_flag(node):
             return True
     return False
+
+
+# Computed flag writes: constant folding, fail-closed unknowns.
+#
+# Lane740 coordinator repair of the lane723 named detector
+# limit. A dynamic key built from literal parts, a zip of
+# literal pairs, a variable bound to a literal, an earlier
+# mapping, an aliased update method, a helper returning a
+# literal patch and a computed setattr name all judge exactly
+# as the literal spelling judges. A shape that cannot be
+# judged, a runtime key, value, mapping or method in a flag
+# write position, blocks as unjudged_computed_rule instead of
+# passing clean. A rule-map annotation binding the statement
+# still judges through the registry, so a mapped computed
+# shape passes.
+#
+# Rule container identification, stated plainly: a flag write
+# position is an attribute or subscript target whose name or
+# key folds to the closed flag name set, an update, setdefault
+# or setattr call carrying a flag entry, a merge or union
+# building a mapping with a flag entry into an assignment, or
+# any of those shapes feeding such a position through a
+# variable, zip, alias or helper. Unknown shapes judge
+# unjudged only in a flag write position, or on a receiver
+# whose dotted name carries a rule container hint segment
+# below. A counts dict carrying an eligible count key
+# is data, not a rule container, so no environment
+# shape hints a receiver.
+# Ordinary zip, setattr, alias and helper use outside those
+# positions stays clean, and plain dict data holding a flag
+# key stays clean until it flows into a flag write position.
+# Cross-file helpers, reflection beyond a folded getattr
+# name, branch-sensitive dataflow and loop-carried shapes
+# stay human review: statements walk in source order, both
+# branches in turn, last assignment wins.
+_CONTAINER_SEGMENTS = {
+    "leg", "legs", "row", "rows", "pick", "picks", "selection",
+    "selections", "fixture", "fixtures", "candidate",
+    "candidates", "entry", "entries", "bet", "bets", "slip",
+    "slips", "team", "teams", "match", "matches", "final",
+    "finals",
+}
+_MUTATING_METHODS = {"update", "setdefault"}
+_MERGE_NAME = re.compile(r"(merge|patch|update|apply)", re.IGNORECASE)
+_HELPER_DEPTH_CAP = 4
+_MERGE_SEGMENTS = {
+    "merge", "patch", "update", "apply", "leg", "legs", "row",
+    "rows", "pick", "selection", "entry", "dict", "mapping",
+    "flag", "flags",
+}
+
+
+def _pure_merge_name(name):
+    """Merge verb name with no other meaning segments.
+
+    merge_patch and apply_patch judge as merge calls.
+    apply_overlap_cap and apply_slip_contract carry their own
+    rule meaning in the name and judge through the ordinary
+    rule word and condition paths, never as a merge of a
+    mapping argument they may not even take.
+    """
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name or "")
+    segments = [part.lower() for part in spaced.split("_") if part]
+    return bool(segments) and set(segments) <= _MERGE_SEGMENTS \
+        and bool({"merge", "patch", "update", "apply"}
+                 .intersection(segments))
+_UNJUDGED = "unjudged_computed_rule"
+
+
+def _dotted(node):
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Subscript):
+        return _dotted(node.value)
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return ""
+
+
+def _container_hint(node, env):
+    dotted = _dotted(node)
+    if not dotted:
+        return False
+    segments = []
+    for part in dotted.split("."):
+        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", part)
+        segments.extend(s.lower() for s in spaced.split("_") if s)
+    return bool(_CONTAINER_SEGMENTS.intersection(segments))
+
+
+def _map_state(entries=None, unknown_keys=False, unknown_parts=()):
+    return {"entries": dict(entries or {}),
+            "unknown_keys": bool(unknown_keys),
+            "unknown_parts": list(unknown_parts)}
+
+
+def _merge_states(states):
+    out = _map_state()
+    for state in states:
+        if state is None:
+            out["unknown_parts"].append("")
+            continue
+        out["entries"].update(state["entries"])
+        out["unknown_keys"] = (out["unknown_keys"]
+                               or state["unknown_keys"])
+        out["unknown_parts"].extend(state["unknown_parts"])
+    return out
+
+
+def _state_verdict(state, base_names=(), allow_unjudged=True):
+    flag_values = [value for key, value in state["entries"].items()
+                   if key in _FLAG_NAME_SET]
+    if "literal" in flag_values:
+        return "unmapped_rule"
+    if not allow_unjudged:
+        return None
+    if flag_values or state["unknown_keys"]:
+        return _UNJUDGED
+    if any(part not in base_names
+           for part in state["unknown_parts"]):
+        return _UNJUDGED
+    return None
+
+
+class _ComputedJudge:
+    """Fold computed flag writes; block what cannot be judged."""
+
+    def __init__(self, tree):
+        self.tree = tree
+        self.findings = {}
+        self.helpers = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef,
+                                 ast.AsyncFunctionDef)):
+                self.helpers[node.name] = node
+
+    def note(self, node, code):
+        if code is None:
+            return
+        index = node.lineno - 1
+        if self.findings.get(index) != "unmapped_rule":
+            self.findings[index] = code
+
+    def run(self):
+        self.walk_body(self.tree.body, {})
+        return self.findings
+
+    # -- constant folding -------------------------------------
+    def fold(self, node, env, depth=0):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value,
+                          (str, int, float, bool, bytes)) \
+                    or node.value is None:
+                return True, node.value
+            return False, None
+        if isinstance(node, ast.Name):
+            entry = env.get(node.id)
+            if entry and entry[0] == "const":
+                return True, entry[1]
+            return False, None
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            values = []
+            for elt in node.elts:
+                known, value = self.fold(elt, env, depth)
+                if not known:
+                    return False, None
+                values.append(value)
+            if isinstance(node, ast.Tuple):
+                return True, tuple(values)
+            if isinstance(node, ast.Set):
+                try:
+                    return True, set(values)
+                except TypeError:
+                    return False, None
+            return True, values
+        if isinstance(node, ast.Dict):
+            out = {}
+            for key, value in zip(node.keys, node.values):
+                if key is None:
+                    return False, None
+                known_key, key_value = self.fold(key, env, depth)
+                known_val, val_value = self.fold(value, env, depth)
+                if not (known_key and known_val):
+                    return False, None
+                try:
+                    out[key_value] = val_value
+                except TypeError:
+                    return False, None
+            return True, out
+        if isinstance(node, ast.UnaryOp):
+            known, value = self.fold(node.operand, env, depth)
+            if not known:
+                return False, None
+            try:
+                if isinstance(node.op, ast.USub):
+                    return True, -value
+                if isinstance(node.op, ast.UAdd):
+                    return True, +value
+                if isinstance(node.op, ast.Not):
+                    return True, not value
+                if isinstance(node.op, ast.Invert):
+                    return True, ~value
+            except TypeError:
+                return False, None
+            return False, None
+        if isinstance(node, ast.BinOp) and isinstance(
+                node.op, (ast.Add, ast.Mult, ast.Mod)):
+            known_left, left = self.fold(node.left, env, depth)
+            known_right, right = self.fold(node.right, env, depth)
+            if not (known_left and known_right):
+                return False, None
+            try:
+                if isinstance(node.op, ast.Add):
+                    value = left + right
+                elif isinstance(node.op, ast.Mult):
+                    value = left * right
+                else:
+                    value = left % right
+            except (TypeError, ValueError, KeyError):
+                return False, None
+            if isinstance(value, str) and len(value) > 1000:
+                return False, None
+            return True, value
+        if isinstance(node, ast.JoinedStr):
+            parts = []
+            for part in node.values:
+                if isinstance(part, ast.Constant):
+                    parts.append(str(part.value))
+                    continue
+                if isinstance(part, ast.FormattedValue) \
+                        and part.format_spec is None:
+                    known, value = self.fold(part.value, env, depth)
+                    if not known:
+                        return False, None
+                    parts.append(str(value))
+                    continue
+                return False, None
+            return True, "".join(parts)
+        if isinstance(node, ast.IfExp):
+            known, test = self.fold(node.test, env, depth)
+            if known:
+                return self.fold(node.body if test else node.orelse,
+                                 env, depth)
+            known_body, body = self.fold(node.body, env, depth)
+            known_else, other = self.fold(node.orelse, env, depth)
+            if known_body and known_else and body == other:
+                return True, body
+            return False, None
+        if isinstance(node, ast.BoolOp):
+            values = [self.fold(value, env, depth)
+                      for value in node.values]
+            if not all(known for known, _ in values):
+                return False, None
+            result = values[0][1]
+            for _, value in values[1:]:
+                if isinstance(node.op, ast.And):
+                    result = result and value
+                else:
+                    result = result or value
+            return True, result
+        if isinstance(node, ast.Subscript):
+            known_box, box = self.fold(node.value, env, depth)
+            known_key, key = self.fold(node.slice, env, depth)
+            if known_box and known_key:
+                try:
+                    return True, box[key]
+                except (TypeError, KeyError, IndexError):
+                    return False, None
+            return False, None
+        if isinstance(node, ast.Starred):
+            return self.fold(node.value, env, depth)
+        if isinstance(node, ast.Call):
+            return self.fold_call(node, env, depth)
+        return False, None
+
+    def fold_call(self, node, env, depth):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "format":
+            known, template = self.fold(func.value, env, depth)
+            if not known or not isinstance(template, str):
+                return False, None
+            args = [self.fold(arg, env, depth) for arg in node.args]
+            kwargs = {kw.arg: self.fold(kw.value, env, depth)
+                      for kw in node.keywords if kw.arg}
+            if not all(known for known, _ in args) or not all(
+                    known for known, _ in kwargs.values()):
+                return False, None
+            try:
+                return True, template.format(
+                    *[value for _, value in args],
+                    **{key: value for key, (_, value)
+                       in kwargs.items()})
+            except (IndexError, KeyError, ValueError):
+                return False, None
+        if isinstance(func, ast.Attribute) and func.attr == "join":
+            known, sep = self.fold(func.value, env, depth)
+            if known and isinstance(sep, str) and len(node.args) == 1:
+                known_items, items = self.fold(
+                    node.args[0], env, depth)
+                if known_items and all(
+                        isinstance(item, str) for item in items):
+                    return True, sep.join(items)
+            return False, None
+        if isinstance(func, ast.Name) and func.id == "str" \
+                and len(node.args) == 1 and not node.keywords:
+            known, value = self.fold(node.args[0], env, depth)
+            if known and isinstance(value, (str, int, float, bool)):
+                return True, str(value)
+            return False, None
+        if isinstance(func, ast.Name) and func.id in self.helpers:
+            return self.helper_fold(node, env, depth)
+        return False, None
+
+    def helper_returns(self, fn):
+        returns = []
+        stack = list(fn.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (ast.FunctionDef,
+                                 ast.AsyncFunctionDef, ast.ClassDef,
+                                 ast.Lambda)):
+                continue
+            if isinstance(node, ast.Return):
+                returns.append(node)
+                continue
+            stack.extend(ast.iter_child_nodes(node))
+        return returns
+
+    def helper_env(self, node, fn, env, depth):
+        bound = dict(env)
+        params = [arg.arg for arg in fn.args.posonlyargs]
+        params += [arg.arg for arg in fn.args.args]
+        for name, arg in zip(params, node.args):
+            bound[name] = self.classify(arg, env, depth)
+        for name in params[len(node.args):]:
+            bound[name] = ("unknown", None)
+        if fn.args.vararg:
+            bound[fn.args.vararg.arg] = ("unknown", None)
+        keyword_args = {kw.arg: kw.value for kw in node.keywords
+                        if kw.arg}
+        for arg in fn.args.kwonlyargs:
+            if arg.arg in keyword_args:
+                bound[arg.arg] = self.classify(
+                    keyword_args[arg.arg], env, depth)
+            else:
+                bound[arg.arg] = ("unknown", None)
+        if fn.args.kwarg:
+            bound[fn.args.kwarg.arg] = ("unknown", None)
+        return bound
+
+    def helper_fold(self, node, env, depth):
+        if depth >= _HELPER_DEPTH_CAP:
+            return False, None
+        fn = self.helpers[node.func.id]
+        bound = self.helper_env(node, fn, env, depth)
+        values = []
+        for ret in self.helper_returns(fn):
+            if ret.value is None:
+                values.append((True, None))
+            else:
+                values.append(self.fold(ret.value, bound, depth + 1))
+        if values and all(known for known, _ in values) and len(
+                {repr(value) for _, value in values}) == 1:
+            return True, values[0][1]
+        return False, None
+
+    def value_state(self, node, env, depth=0):
+        if node is None:
+            return "unjudged"
+        known, _ = self.fold(node, env, depth)
+        if known:
+            return "literal"
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set,
+                             ast.Dict)):
+            return "literal"
+        if isinstance(node, ast.Call) and isinstance(
+                node.func, ast.Name) and node.func.id in (
+                "set", "list", "dict", "tuple") \
+                and not node.args and not node.keywords:
+            return "literal"
+        if isinstance(node, ast.Name):
+            entry = env.get(node.id)
+            if entry and entry[0] == "mapping" and not (
+                    entry[1]["unknown_keys"]
+                    or entry[1]["unknown_parts"]):
+                return "literal"
+        return "unjudged"
+
+    # -- mapping shapes ---------------------------------------
+    def seq_nodes(self, node, env, depth=0):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return list(node.elts)
+        if isinstance(node, ast.Call) and isinstance(
+                node.func, ast.Name) and node.func.id in (
+                "list", "tuple") and len(node.args) == 1:
+            return self.seq_nodes(node.args[0], env, depth)
+        if isinstance(node, ast.BinOp) and isinstance(
+                node.op, ast.Add):
+            left = self.seq_nodes(node.left, env, depth)
+            right = self.seq_nodes(node.right, env, depth)
+            if left is not None and right is not None:
+                return left + right
+            return None
+        known, value = self.fold(node, env, depth)
+        if known and isinstance(value, (list, tuple)):
+            return [ast.Constant(value=item) for item in value]
+        return None
+
+    def pair_entries(self, pairs, env, depth):
+        entries = {}
+        unknown_keys = False
+        for pair in pairs:
+            if not (isinstance(pair, (ast.List, ast.Tuple))
+                    and len(pair.elts) == 2):
+                unknown_keys = True
+                continue
+            known, key = self.fold(pair.elts[0], env, depth)
+            if known and isinstance(key, str):
+                entries[key] = self.value_state(
+                    pair.elts[1], env, depth)
+            elif known:
+                entries[repr(key)] = "other"
+            else:
+                unknown_keys = True
+        return _map_state(entries, unknown_keys)
+
+    def eval_mapping(self, node, env, depth=0):
+        if isinstance(node, ast.Dict):
+            entries = {}
+            states = []
+            unknown_keys = False
+            for key, value in zip(node.keys, node.values):
+                if key is None:
+                    states.append(self.eval_mapping(value, env, depth))
+                    continue
+                known, key_value = self.fold(key, env, depth)
+                if known and isinstance(key_value, str):
+                    entries[key_value] = self.value_state(
+                        value, env, depth)
+                elif known:
+                    entries[repr(key_value)] = "other"
+                else:
+                    unknown_keys = True
+            states.append(_map_state(entries, unknown_keys))
+            return _merge_states(states)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return self.pair_entries(list(node.elts), env, depth)
+        if isinstance(node, ast.BinOp) and isinstance(
+                node.op, ast.BitOr):
+            return _merge_states([
+                self.eval_mapping(node.left, env, depth),
+                self.eval_mapping(node.right, env, depth)])
+        if isinstance(node, ast.IfExp):
+            return _merge_states([
+                self.eval_mapping(node.body, env, depth),
+                self.eval_mapping(node.orelse, env, depth)])
+        if isinstance(node, ast.Starred):
+            return self.eval_mapping(node.value, env, depth)
+        if isinstance(node, ast.Name):
+            entry = env.get(node.id)
+            if entry and entry[0] == "mapping":
+                state = entry[1]
+                return _map_state(state["entries"],
+                                  state["unknown_keys"],
+                                  state["unknown_parts"])
+            if entry and entry[0] == "const" \
+                    and isinstance(entry[1], dict):
+                return _map_state(
+                    {str(key): "literal"
+                     for key in entry[1]})
+            return _map_state(unknown_parts=[node.id])
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "dict":
+                states = [self.eval_mapping(arg, env, depth)
+                          for arg in node.args]
+                entries = {}
+                for keyword in node.keywords:
+                    if keyword.arg is None:
+                        states.append(self.eval_mapping(
+                            keyword.value, env, depth))
+                    else:
+                        entries[keyword.arg] = self.value_state(
+                            keyword.value, env, depth)
+                states.append(_map_state(entries))
+                return _merge_states(states)
+            if isinstance(func, ast.Name) and func.id == "zip":
+                return self.eval_zip(node, env, depth)
+            if isinstance(func, ast.Name) and func.id in (
+                    "list", "tuple") and len(node.args) == 1:
+                return self.eval_mapping(node.args[0], env, depth)
+            if isinstance(func, ast.Name) \
+                    and func.id in self.helpers:
+                return self.helper_state(node, env, depth)
+            return _map_state(unknown_parts=[""])
+        return _map_state(unknown_parts=[""])
+
+    def eval_zip(self, node, env, depth):
+        if len(node.args) != 2:
+            return _map_state(unknown_keys=True)
+        keys = self.seq_nodes(node.args[0], env, depth)
+        values = self.seq_nodes(node.args[1], env, depth)
+        if keys is None:
+            return _map_state(unknown_keys=True)
+        entries = {}
+        unknown_keys = False
+        for pos, key_node in enumerate(keys):
+            known, key = self.fold(key_node, env, depth)
+            if not (known and isinstance(key, str)):
+                if known:
+                    entries[repr(key)] = "other"
+                else:
+                    unknown_keys = True
+                continue
+            if values is not None and pos < len(values):
+                entries[key] = self.value_state(
+                    values[pos], env, depth)
+            else:
+                entries[key] = "unjudged"
+        return _map_state(entries, unknown_keys)
+
+    def helper_state(self, node, env, depth):
+        if depth >= _HELPER_DEPTH_CAP:
+            return _map_state(unknown_parts=[""])
+        fn = self.helpers[node.func.id]
+        bound = self.helper_env(node, fn, env, depth)
+        returns = self.helper_returns(fn)
+        if not returns:
+            return _map_state()
+        return _merge_states([
+            self.eval_mapping(ret.value, bound, depth + 1)
+            if ret.value is not None else _map_state()
+            for ret in returns])
+
+    def classify(self, node, env, depth=0):
+        known, value = self.fold(node, env, depth)
+        if known and not isinstance(value, dict):
+            return ("const", value)
+        if isinstance(node, ast.Attribute) \
+                and node.attr in _MUTATING_METHODS:
+            return ("alias", (_container_hint(node.value, env),
+                              node.attr, _dotted(node.value)))
+        if isinstance(node, ast.Name):
+            entry = env.get(node.id)
+            if entry:
+                return entry
+            if node.id == "setattr":
+                return ("builtin_setattr", None)
+            return ("unknown", None)
+        if isinstance(node, ast.Call) and isinstance(
+                node.func, ast.Name) and node.func.id == "getattr" \
+                and len(node.args) >= 2:
+            known_name, name = self.fold(node.args[1], env, depth)
+            method = name if known_name and name in \
+                _MUTATING_METHODS else None
+            if known_name and name not in _MUTATING_METHODS:
+                return ("unknown", None)
+            return ("alias", (_container_hint(node.args[0], env),
+                              method, _dotted(node.args[0])))
+        if isinstance(node, (ast.Dict, ast.List, ast.Tuple,
+                             ast.Set)) or (
+                isinstance(node, ast.BinOp)
+                and isinstance(node.op, ast.BitOr)) or (
+                isinstance(node, ast.Call) and isinstance(
+                    node.func, ast.Name) and (
+                    node.func.id in ("dict", "zip", "list", "tuple")
+                    or node.func.id in self.helpers)):
+            return ("mapping", self.eval_mapping(node, env, depth))
+        if known and isinstance(value, dict):
+            return ("mapping", _map_state(
+                {str(key): "literal" for key in value}))
+        return ("unknown", None)
+
+    # -- call judging -----------------------------------------
+    def judge_update(self, node, args, keywords, env, hint,
+                     receiver_base, depth=0):
+        args = [arg for arg in args
+                if not self._set_shaped(arg)]
+        states = [self.eval_mapping(arg, env, depth)
+                  for arg in args]
+        entries = {}
+        for keyword in keywords:
+            if keyword.arg is None:
+                states.append(self.eval_mapping(
+                    keyword.value, env, depth))
+            else:
+                entries[keyword.arg] = self.value_state(
+                    keyword.value, env, depth)
+        states.append(_map_state(entries))
+        state = _merge_states(states)
+        flag_present = any(key in _FLAG_NAME_SET
+                           for key in state["entries"])
+        self.note(node, _state_verdict(
+            state, base_names={receiver_base},
+            allow_unjudged=hint or flag_present))
+
+    @staticmethod
+    def _set_shaped(node):
+        if isinstance(node, (ast.GeneratorExp, ast.SetComp,
+                             ast.Set)):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return bool(node.elts) and not any(
+                isinstance(elt, (ast.List, ast.Tuple))
+                and len(elt.elts) == 2 for elt in node.elts)
+        return False
+
+    def judge_setdefault(self, node, args, env, hint, depth=0):
+        if not args:
+            return
+        known, key = self.fold(args[0], env, depth)
+        if known and key in _FLAG_NAME_SET:
+            value = args[1] if len(args) > 1 else None
+            state = self.value_state(value, env, depth) \
+                if value is not None else "literal"
+            self.note(node, "unmapped_rule"
+                      if state == "literal" else _UNJUDGED)
+        elif not known and hint:
+            self.note(node, _UNJUDGED)
+
+    def judge_call(self, node, env, depth=0):
+        func = node.func
+        setattr_shape = (
+            isinstance(func, ast.Name) and (
+                func.id == "setattr"
+                or (env.get(func.id) or (None,))[0]
+                == "builtin_setattr")) or (
+            isinstance(func, ast.Attribute)
+            and func.attr == "__setattr__")
+        if setattr_shape and len(node.args) >= 3:
+            known, name = self.fold(node.args[1], env, depth)
+            if known and name in _FLAG_NAME_SET:
+                state = self.value_state(node.args[2], env, depth)
+                self.note(node, "unmapped_rule"
+                          if state == "literal" else _UNJUDGED)
+            elif not known and _container_hint(node.args[0], env):
+                self.note(node, _UNJUDGED)
+            return
+        if isinstance(func, ast.Attribute) \
+                and func.attr in _MUTATING_METHODS:
+            hint = _container_hint(func.value, env)
+            base = _dotted(func.value).split(".")[0]
+            if func.attr == "update":
+                self.judge_update(node, node.args, node.keywords,
+                                  env, hint, base, depth)
+            else:
+                self.judge_setdefault(node, node.args, env, hint,
+                                      depth)
+            return
+        if isinstance(func, ast.Call) and isinstance(
+                func.func, ast.Name) and func.func.id == "getattr" \
+                and len(func.args) >= 2:
+            known, method = self.fold(func.args[1], env, depth)
+            hint = _container_hint(func.args[0], env)
+            base = _dotted(func.args[0]).split(".")[0]
+            if known and method == "update":
+                self.judge_update(node, node.args, node.keywords,
+                                  env, hint, base, depth)
+            elif known and method == "setdefault":
+                self.judge_setdefault(node, node.args, env, hint,
+                                      depth)
+            elif not known and hint and (
+                    any(kw.arg in _FLAG_NAME_SET
+                        for kw in node.keywords)
+                    or node.args):
+                self.note(node, _UNJUDGED)
+            return
+        if isinstance(func, ast.Name):
+            entry = env.get(func.id)
+            if entry and entry[0] == "alias":
+                hint, method, receiver = entry[1]
+                base = receiver.split(".")[0] if receiver else ""
+                if method == "update":
+                    self.judge_update(
+                        node, node.args, node.keywords, env, hint,
+                        base, depth)
+                elif method == "setdefault":
+                    self.judge_setdefault(node, node.args, env,
+                                          hint, depth)
+                elif any(kw.arg in _FLAG_NAME_SET
+                         for kw in node.keywords) or (
+                        hint and node.args):
+                    self.note(node, _UNJUDGED)
+                return
+            if func.id in ("dict", "zip", "list", "tuple", "set",
+                           "str", "getattr", "setattr", "print"):
+                return
+        name = func.id if isinstance(func, ast.Name) else \
+            func.attr if isinstance(func, ast.Attribute) else ""
+        if not name:
+            return
+        mergeish = _pure_merge_name(name)
+        hint_arg = any(_container_hint(arg, env)
+                       for arg in node.args)
+        if isinstance(func, ast.Attribute) and _container_hint(
+                func.value, env):
+            hint_arg = True
+        flag_keyword = any(kw.arg in _FLAG_NAME_SET
+                           for kw in node.keywords)
+        states = [self.eval_mapping(arg, env, depth)
+                  for arg in node.args]
+        state = _merge_states(states)
+        base_names = {_dotted(arg).split(".")[0]
+                      for arg in node.args
+                      if _dotted(arg)
+                      and _container_hint(arg, env)}
+        verdict = _state_verdict(state, base_names=base_names,
+                                 allow_unjudged=True)
+        if verdict == "unmapped_rule" and mergeish and hint_arg:
+            self.note(node, verdict)
+        elif flag_keyword and mergeish:
+            self.note(node, _UNJUDGED)
+        elif verdict == _UNJUDGED and mergeish and hint_arg:
+            self.note(node, _UNJUDGED)
+
+    def walk_calls(self, node, env, depth=0):
+        if node is None:
+            return
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call):
+                self.judge_call(child, env, depth)
+
+    # -- assignment judging -----------------------------------
+    @staticmethod
+    def _singular_hint(node, env):
+        dotted = _dotted(node)
+        if not dotted:
+            return False
+        segments = []
+        for part in dotted.split("."):
+            spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", part)
+            segments.extend(s.lower()
+                            for s in spaced.split("_") if s)
+        singular = _CONTAINER_SEGMENTS - {
+            "legs", "rows", "picks", "selections", "fixtures",
+            "candidates", "entries", "bets", "slips", "teams",
+            "matches", "finals"}
+        return bool(singular.intersection(segments))
+
+    def judge_target(self, target, value, env, depth=0):
+        if isinstance(target, ast.Attribute) \
+                and target.attr == "__dict__" and value is not None:
+            state = self.eval_mapping(value, env, depth)
+            hint = _container_hint(target.value, env)
+            base = _dotted(target.value).split(".")[0]
+            verdict = _state_verdict(
+                state, base_names={base}, allow_unjudged=hint)
+            if verdict == "unmapped_rule" or (
+                    verdict == _UNJUDGED and hint):
+                self.note(target, verdict)
+            return
+        if isinstance(target, ast.Attribute) \
+                and target.attr in _FLAG_NAME_SET:
+            state = self.value_state(value, env, depth)
+            self.note(target, "unmapped_rule"
+                      if state == "literal" else _UNJUDGED)
+            return
+        if isinstance(target, ast.Subscript):
+            if isinstance(target.slice, ast.Slice):
+                return
+            known, key = self.fold(target.slice, env, depth)
+            if known and key in _FLAG_NAME_SET:
+                state = self.value_state(value, env, depth)
+                self.note(target, "unmapped_rule"
+                          if state == "literal" else _UNJUDGED)
+            elif not known and self._singular_hint(
+                    target.value, env) and not isinstance(
+                    target.slice, (ast.Call, ast.BinOp)):
+                # A runtime string key into a singular rule
+                # container could name the flag. A list index
+                # call or arithmetic index, and a plural
+                # container keyed by name, are ordinary writes.
+                self.note(target, _UNJUDGED)
+            return
+        if isinstance(target, ast.Starred):
+            self.judge_target(target.value, None, env, depth)
+            return
+        if isinstance(target, (ast.Tuple, ast.List)):
+            values = self.seq_nodes(value, env, depth) \
+                if value is not None else None
+            for pos, elt in enumerate(target.elts):
+                paired = values[pos] if values is not None \
+                    and pos < len(values) else None
+                self.judge_target(elt, paired, env, depth)
+
+    def judge_assign(self, targets, value, env, depth=0):
+        for target in targets:
+            self.judge_target(target, value, env, depth)
+        merge_shaped = (
+            isinstance(value, ast.BinOp)
+            and isinstance(value.op, ast.BitOr)) or (
+            isinstance(value, ast.Dict)
+            and any(key is None for key in value.keys)) or (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "dict" and bool(value.args))
+        helper_call = isinstance(value, ast.Call) and isinstance(
+            value.func, ast.Name) and value.func.id in self.helpers
+        if not (merge_shaped or helper_call):
+            return
+        state = self.eval_mapping(value, env, depth)
+        if isinstance(value, ast.Call) and isinstance(
+                value.func, ast.Name) and value.func.id == "dict" \
+                and len(value.args) == 1 and not value.keywords \
+                and not any(key in _FLAG_NAME_SET
+                            for key in state["entries"]):
+            return
+        for target in targets:
+            hint = _container_hint(target, env) or (
+                isinstance(target, ast.Name)
+                and _container_hint(
+                    ast.Name(id=target.id), env))
+            base = _dotted(target).split(".")[0]
+            pure_merge = helper_call and _pure_merge_name(
+                value.func.id)
+            verdict = _state_verdict(
+                state, base_names={base},
+                allow_unjudged=hint and (merge_shaped
+                                         or pure_merge))
+            if verdict == "unmapped_rule" or (
+                    verdict == _UNJUDGED and hint
+                    and (merge_shaped or pure_merge)):
+                self.note(value, verdict)
+
+    def bind_targets(self, targets, value, env, depth=0):
+        for target in targets:
+            if isinstance(target, ast.Name):
+                env[target.id] = self.classify(value, env, depth)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                values = self.seq_nodes(value, env, depth) \
+                    if value is not None else None
+                for pos, elt in enumerate(target.elts):
+                    paired = values[pos] if values is not None \
+                        and pos < len(values) else None
+                    if isinstance(elt, ast.Name):
+                        env[elt.id] = self.classify(
+                            paired, env, depth) if paired \
+                            is not None else ("unknown", None)
+                    elif isinstance(elt, ast.Starred) \
+                            and isinstance(elt.value, ast.Name):
+                        env[elt.value.id] = ("unknown", None)
+
+    # -- statement walking ------------------------------------
+    def walk_body(self, stmts, env, depth=0):
+        for stmt in stmts:
+            self.stmt(stmt, env, depth)
+
+    def stmt(self, node, env, depth=0):
+        if isinstance(node, (ast.FunctionDef,
+                             ast.AsyncFunctionDef)):
+            for default in node.args.defaults:
+                self.walk_calls(default, env, depth)
+            bound = dict(env)
+            params = [arg.arg for arg in node.args.posonlyargs]
+            params += [arg.arg for arg in node.args.args]
+            params += [arg.arg for arg in node.args.kwonlyargs]
+            if node.args.vararg:
+                params.append(node.args.vararg.arg)
+            if node.args.kwarg:
+                params.append(node.args.kwarg.arg)
+            for name in params:
+                bound[name] = ("unknown", None)
+            self.walk_body(node.body, bound, depth)
+            env[node.name] = ("unknown", None)
+            return
+        if isinstance(node, ast.ClassDef):
+            self.walk_body(node.body, dict(env), depth)
+            env[node.name] = ("unknown", None)
+            return
+        if isinstance(node, ast.Assign):
+            self.judge_assign(node.targets, node.value, env, depth)
+            self.walk_calls(node.value, env, depth)
+            self.bind_targets(node.targets, node.value, env, depth)
+            return
+        if isinstance(node, ast.AnnAssign):
+            if node.value is not None:
+                self.judge_assign([node.target], node.value, env,
+                                  depth)
+                self.walk_calls(node.value, env, depth)
+                self.bind_targets([node.target], node.value, env,
+                                  depth)
+            return
+        if isinstance(node, ast.AugAssign):
+            self.judge_target(node.target, node.value, env, depth)
+            if isinstance(node.op, ast.BitOr):
+                state = self.eval_mapping(node.value, env, depth)
+                hint = _container_hint(node.target, env)
+                base = _dotted(node.target).split(".")[0]
+                verdict = _state_verdict(
+                    state, base_names={base}, allow_unjudged=hint)
+                if verdict == "unmapped_rule" or (
+                        verdict == _UNJUDGED and hint):
+                    self.note(node, verdict)
+            self.walk_calls(node.value, env, depth)
+            if isinstance(node.target, ast.Name):
+                entry = env.get(node.target.id)
+                if isinstance(node.op, ast.Add) and entry \
+                        and entry[0] == "const":
+                    known, extra = self.fold(node.value, env, depth)
+                    if known and isinstance(entry[1], str) \
+                            and isinstance(extra, str):
+                        env[node.target.id] = (
+                            "const", entry[1] + extra)
+                        return
+                if isinstance(node.op, ast.BitOr) and entry \
+                        and entry[0] == "mapping":
+                    env[node.target.id] = ("mapping", _merge_states([
+                        entry[1],
+                        self.eval_mapping(node.value, env, depth)]))
+                    return
+                env[node.target.id] = ("unknown", None)
+            return
+        if isinstance(node, (ast.Expr, ast.Return)):
+            self.walk_calls(node.value, env, depth)
+            return
+        if isinstance(node, (ast.If, ast.While)):
+            self.walk_calls(node.test, env, depth)
+            self.walk_body(node.body, env, depth)
+            self.walk_body(node.orelse, env, depth)
+            return
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            self.walk_calls(node.iter, env, depth)
+            self.bind_targets([node.target], None, env, depth)
+            self.walk_body(node.body, env, depth)
+            self.walk_body(node.orelse, env, depth)
+            return
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                self.walk_calls(item.context_expr, env, depth)
+                if item.optional_vars is not None:
+                    self.bind_targets([item.optional_vars], None,
+                                      env, depth)
+            self.walk_body(node.body, env, depth)
+            return
+        if isinstance(node, ast.Try) or (
+                hasattr(ast, "TryStar")
+                and isinstance(node, ast.TryStar)):
+            self.walk_body(node.body, env, depth)
+            for handler in node.handlers:
+                if handler.name:
+                    env[handler.name] = ("unknown", None)
+                self.walk_body(handler.body, env, depth)
+            self.walk_body(node.orelse, env, depth)
+            self.walk_body(node.finalbody, env, depth)
+            return
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                env[(alias.asname or alias.name).split(".")[0]] = (
+                    "unknown", None)
+            return
+        if isinstance(node, ast.Delete):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    env.pop(target.id, None)
+            return
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.stmt):
+                self.stmt(child, env, depth)
+            elif isinstance(child, ast.expr):
+                self.walk_calls(child, env, depth)
+
+
+def _computed_flag_findings(lines):
+    """Line index to finding code for computed flag writes."""
+    try:
+        tree = ast.parse(textwrap.dedent("\n".join(lines)))
+    except (SyntaxError, ValueError):
+        return {}
+    return _ComputedJudge(tree).run()
 
 
 def _statement_spans(lines, skip=()):
@@ -1033,19 +2005,31 @@ def _condition_rule(lines, index):
     return block
 
 
-def _judge(path, number, line, lines, index, registry):
+def _judge(path, number, line, lines, index, registry,
+           forced_code=None):
     ann = _annotation_for(lines, index)
     ids = ann["ids"] if ann else None
     effect = ann["effect"] if ann else ""
     base = {"path": path, "line": number, "text": line.strip()[:200],
             "effect": effect or None, "mapped_to": ids or []}
     if ann is None:
-        code = ("provisional_unmapped" if "provisional" in line.lower()
-                else "unmapped_rule")
-        return dict(base, verdict="block", code=code, message=(
-            "rule bearing statement maps to no registry row; Peter "
-            "decision needed: keep, narrow, or remove, or map it to "
-            "a registry row carrying his exact words"))
+        code = forced_code or (
+            "provisional_unmapped" if "provisional" in line.lower()
+            else "unmapped_rule")
+        if code == _UNJUDGED:
+            message = (
+                "computed rule shape cannot be judged by constant "
+                "folding; map it to a registry row carrying Peter "
+                "exact words, or rewrite it in a literal shape "
+                "the audit can judge")
+        else:
+            message = (
+                "rule bearing statement maps to no registry row; "
+                "Peter decision needed: keep, narrow, or remove, "
+                "or map it to a registry row carrying his exact "
+                "words")
+        return dict(base, verdict="block", code=code,
+                    message=message)
     if not effect:
         return dict(base, verdict="block",
                     code="annotation_effect_missing",
@@ -1237,6 +2221,7 @@ def scan_lines(path, lines, registry, numbers=None, judge_indexes=None):
     findings = []
     skip = _prose_indexes(path, lines)
     spans = _statement_spans(lines, skip)
+    computed = _computed_flag_findings(lines)
     covered = set()
     for index, line in enumerate(lines):
         if index in skip or index in covered:
@@ -1269,6 +2254,19 @@ def scan_lines(path, lines, registry, numbers=None, judge_indexes=None):
             number = numbers[index] if numbers else index + 1
             findings.append(_judge(path, number, line, lines, index,
                                    registry))
+            continue
+        start, end = spans.get(index, (index, index))
+        span_eligible = judge_indexes is None or any(
+            pos in judge_indexes for pos in range(start, end + 1))
+        hits = [pos for pos in range(start, end + 1)
+                if pos in computed]
+        if start == index and hits and span_eligible:
+            hit = hits[0]
+            number = numbers[hit] if numbers else hit + 1
+            findings.append(_judge(
+                path, number, lines[hit], lines, hit, registry,
+                forced_code=computed[hit]))
+            covered.update(range(start + 1, end + 1))
     return findings
 
 
