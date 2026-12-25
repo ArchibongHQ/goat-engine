@@ -570,8 +570,12 @@ class CloudEgressTest(unittest.TestCase):
             teams = [e["team"] for e in xg["entries"]]
             self.assertNotIn("Kappa FC", teams)
             self.assertIn("Lambda FC", teams)
-            self.assertIn("football xG and xGA",
-                          xg["entries"][0]["query"])
+            # Lane 215: pack query is the atomic exact JSON
+            # template demanding every validator proof field.
+            for _key in ("football expected goals", "competition",
+                         "season", "matches_sample", "as_of",
+                         "source_urls"):
+                self.assertIn(_key, xg["entries"][0]["query"])
             self.assertIsNone(pack["execution"]["query_cap"])
             self.assertIsNone(pack["execution"]["budget_cap_s"])
             self.assertTrue(pack["execution"]["same_page_multi_query"])
@@ -1109,7 +1113,7 @@ class BackfillPolicyTest(unittest.TestCase):
                 team = ("Alpha FC" if "Alpha FC" in query
                         else "Beta FC")
                 return stats_answer(team)
-            if "football xG and xGA" in query:
+            if "football expected goals" in query:
                 return xg_json_answer(query, 1.80, 1.00)
             return ("Referee: John Brooks. He averages 4.2 yellow "
                     "cards per match.\nAlpha FC:\n"

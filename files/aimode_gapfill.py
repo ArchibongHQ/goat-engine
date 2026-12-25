@@ -61,6 +61,12 @@ FIELD_SPECS = {
     "injuries": ("side", 9, 8, "referee_injuries"),
     "recent_results": ("side", 10, 9, "stats"),
     "corners_for_against": ("side", 7, 8, "team_stats"),
+    # Lane 215: shots, shots on target and big chances had no gap
+    # record, no query and no consumption path at all, so the board
+    # could neither fill them nor name them unavailable per side.
+    "shots_for_against": ("side", 7, 8, "team_stats"),
+    "shots_on_target_for_against": ("side", 8, 9, "team_stats"),
+    "big_chances_for_against": ("side", 8, 8, "team_stats"),
     "halves": ("side", 6, 7, "team_stats"),
     "clean_sheets": ("side", 5, 6, "team_stats"),
     "btts_rate": ("side", 5, 7, "team_stats"),
@@ -71,6 +77,9 @@ FIELD_SPECS = {
 
 _MARKET_BOOST = {
     "corners_for_against": ("corner",),
+    "shots_for_against": ("shot",),
+    "shots_on_target_for_against": ("shot on target", "shots on target"),
+    "big_chances_for_against": ("big chance",),
     "halves": ("half", "halves"),
     "clean_sheets": ("clean sheet", "win to nil"),
     "btts_rate": ("both teams to score", "gg", "btts"),
@@ -250,6 +259,25 @@ def field_state(field, event, enrich, side=None):
                           ("corners", "corners_for_against"),
                           need_keys=("for", "against"))
         return "partial" if rows and st == "missing" else st
+    if field in ("shots_for_against", "shots_on_target_for_against",
+                 "big_chances_for_against"):
+        stem = field[:-len("_for_against")]
+        ngr = _d(_get(enrich, "non_goal_rates", side))
+        rows = [r for r in (ngr.get("per_match") or [])
+                if isinstance(r, dict)
+                and _num(r.get(stem + "_for")) is not None
+                and _num(r.get(stem + "_against")) is not None]
+        if len(rows) >= 5:
+            return "present"
+        block = _d(ngr.get(stem + "_lastxextended"))
+        if (_num(block.get("for_avg")) is not None
+                and _num(block.get("against_avg")) is not None):
+            return ("present" if (_num(block.get("for_n")) or 0) >= 5
+                    else "partial")
+        st = _block_state(event, enrich, side,
+                          "recent" + stem.replace("_", " ").title().replace(" ", ""),
+                          (stem, field), need_keys=("for", "against"))
+        return "partial" if rows and st == "missing" else st
     if field == "halves":
         gth = _d(_get(enrich, "goal_timing_halves", side))
         if _num(gth.get("avg_1h_goals_for")) is not None:
@@ -315,13 +343,9 @@ def _query(field, event, side):
     team = home if side == "home" else away
     date = str(event.get("kickoff_wat") or "")[:10]
     if field == "xg":
-        return ("%s (%s) football expected goals: give %s season expected "
-                "goals for per match and expected goals against per match "
-                "this season, matches played, and the source. Reply JSON "
-                "{\"team\": \"%s\", \"xgf\": number, \"xga\": number, "
-                "\"n\": matches, \"source\": url}. If no expected goals "
-                "data exists for this team, say so plainly."
-                % (team, league, team, team))
+        import aimode_xg as _xg_lane
+        return _xg_lane.QUERY_TEMPLATE.format(
+            team=team, league=league or "their league")
     if field in ("referee", "referee_card_avg", "injuries"):
         return ("%s vs %s (%s) on %s: list each team's confirmed injured, "
                 "suspended or doubtful players with status, and name the "
@@ -336,10 +360,38 @@ def _query(field, event, side):
                 "\"goals_against\": n, \"ht_for\": n or null, "
                 "\"ht_against\": n or null, \"source\": url}]}"
                 % (team, league, team, date, team))
-    if field == "corners_for_against":
-        return ("%s (%s) football: give %s corners won per match and "
-                "corners conceded per match this season, matches played "
-                "and source as JSON." % (team, league, team))
+    if field in ("corners_for_against", "shots_for_against",
+                 "shots_on_target_for_against",
+                 "big_chances_for_against"):
+        label = {"corners_for_against": "corners won",
+                 "shots_for_against": "shots taken",
+                 "shots_on_target_for_against":
+                     "shots on target taken",
+                 "big_chances_for_against": "big chances created"}[field]
+        conceded = {"corners_for_against": "corners conceded",
+                    "shots_for_against": "shots conceded",
+                    "shots_on_target_for_against":
+                        "shots on target conceded",
+                    "big_chances_for_against":
+                        "big chances conceded"}[field]
+        # Atomic exact query: every proof field the validator needs
+        # is demanded in the query itself. A prose answer with no
+        # team, competition, season, sample, source page or as-of
+        # quarantines for requery and never consumes.
+        return ("%s (%s) football: give %s %s per match and %s per "
+                "match this season in %s. Reply with only a JSON "
+                "object: {\"team\": \"%s\", \"competition\": "
+                "competition name, \"season\": season label, "
+                "\"matches_sample\": matches the rates cover, "
+                "\"for_per_match\": number or null, "
+                "\"against_per_match\": number or null, "
+                "\"basis\": \"measured\" or \"unavailable\", "
+                "\"as_of\": date the source data is current to, "
+                "YYYY-MM-DD, \"source_urls\": [urls the figures "
+                "come from]}. Use measured figures only, never "
+                "estimate. If no such data exists for this team, "
+                "set basis to \"unavailable\" and the rates to null."
+                % (team, league, team, label, conceded, league, team))
     if field == "halves":
         return ("%s (%s) football: give %s first half and second half "
                 "goals scored and conceded per match this season, "
@@ -721,6 +773,32 @@ def _write_reader_shapes(event, stats, field, side, value):
             stats.setdefault("recentCorners", {}).setdefault(side, {
                 "for": block["for_avg"], "against": block["against_avg"],
                 "matches": n, "source": SOURCE})
+    elif field in ("shots_for_against",
+                   "shots_on_target_for_against",
+                   "big_chances_for_against") and side:
+        stem = field[:-len("_for_against")]
+        n = int(_num(v.get("matches_sample") or v.get("matches")
+                     or v.get("n")) or 0)
+        block = {"for_avg": _num(v.get("for_per_match",
+                                       v.get("for", v.get("for_avg")))),
+                 "against_avg": _num(v.get("against_per_match",
+                                           v.get("against",
+                                                 v.get("against_avg")))),
+                 "for_n": n, "against_n": n, "source": SOURCE}
+        if block["for_avg"] is not None and block["against_avg"] is not None:
+            ngr = enrich.setdefault("non_goal_rates", {}).setdefault(side, {})
+            key = stem + "_lastxextended"
+            if key not in ngr:
+                ngr[key] = block
+                written.append(
+                    "enrichment.non_goal_rates.%s.%s" % (side, key))
+            stats_key = ("recent" + stem.replace("_", " ").title()
+                         .replace(" ", ""))
+            stats.setdefault(stats_key, {}).setdefault(side, {
+                "for": block["for_avg"],
+                "against": block["against_avg"],
+                "matches": n, "source": SOURCE})
+            written.append("oracle_stats.%s.%s" % (stats_key, side))
     elif field == "halves" and side:
         block = dict(v, source=SOURCE)
         block.setdefault("matches", int(_num(v.get("n")) or 0))
@@ -907,7 +985,9 @@ def stamp_verdict(verdict, event):
             else home.get("src") or BACKFILL_XG_LABEL,
             "reason": None}
         verdict["xg_present"] = True
-    for field in ("corners_for_against", "halves", "clean_sheets",
+    for field in ("corners_for_against", "shots_for_against",
+                  "shots_on_target_for_against",
+                  "big_chances_for_against", "halves", "clean_sheets",
                   "btts_rate", "home_away_splits", "rest_congestion",
                   "lineups_availability"):
         val = _get(event, "gapfill", field)
@@ -943,6 +1023,22 @@ def consumption_trace(event, verdict=None):
                                 bool(_get(verdict, "gapfill", "corners_for_against")
                                      or stats.get("recentCorners")),
                                 bool(stats.get("recentCorners"))),
+        "shots_for_against": (bool(stats.get("recentShots")),
+                              bool(_get(verdict, "gapfill",
+                                        "shots_for_against")
+                                   or stats.get("recentShots")),
+                              bool(stats.get("recentShots"))),
+        "shots_on_target_for_against": (
+            bool(stats.get("recentShotsOnTarget")),
+            bool(_get(verdict, "gapfill",
+                      "shots_on_target_for_against")
+                 or stats.get("recentShotsOnTarget")),
+            bool(stats.get("recentShotsOnTarget"))),
+        "big_chances_for_against": (
+            bool(stats.get("recentBigChances")),
+            bool(_get(verdict, "gapfill", "big_chances_for_against")
+                 or stats.get("recentBigChances")),
+            bool(stats.get("recentBigChances"))),
         "halves": (bool(stats.get("seasonHalves")
                         or _get(event, "enrichment", "goal_timing_halves")),
                    bool(_get(verdict, "gapfill", "halves")
@@ -985,7 +1081,9 @@ def report_line(events, verdicts=None):
         return "Gap-fill consumption: no fixtures to count."
     counts = {}
     for field in ("xg", "referee", "injuries", "recent_results",
-                  "corners_for_against", "halves"):
+                  "corners_for_against", "shots_for_against",
+                  "shots_on_target_for_against",
+                  "big_chances_for_against", "halves"):
         counts[field] = sum(
             1 for e in events
             if consumption_trace(e, verdicts.get(e.get("eventId")))
@@ -999,7 +1097,9 @@ def report_line(events, verdicts=None):
     return ("Gap-fill consumption, counted where analysis reads it: "
             "expected goals pair %d of %d fixtures, referee %d of %d, "
             "injuries %d of %d (side status %s), recent results %d of "
-            "%d, corners %d of %d, halves %d of %d. Accepted gap-fill "
+            "%d, corners %d of %d, shots %d of %d, shots on target "
+            "%d of %d, big chances %d of %d, halves %d of %d. "
+            "Accepted gap-fill "
             "data carries no confidence penalty."
             % (counts["xg"], total, counts["referee"], total,
                counts["injuries"], total,
@@ -1007,6 +1107,9 @@ def report_line(events, verdicts=None):
                or "none recorded",
                counts["recent_results"], total,
                counts["corners_for_against"], total,
+               counts["shots_for_against"], total,
+               counts["shots_on_target_for_against"], total,
+               counts["big_chances_for_against"], total,
                counts["halves"], total))
 
 
