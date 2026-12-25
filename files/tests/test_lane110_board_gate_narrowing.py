@@ -32,6 +32,7 @@ def bound_row(**overrides):
     row = {
         "eventId": "sr:match:110",
         "verdict": "SELECTION",
+        "arbiter_final": True,
         "market": "Double Chance",
         "specifier": "",
         "outcome": "Home or Draw",
@@ -39,11 +40,12 @@ def bound_row(**overrides):
         "c_hat": 85.7,
         "confidence": 85.7,
         "ev_value": round(85.7 * 1.07 - 100.0, 4),
+        "rationale": "Oracle cover story. " + MISSING_SPLIT_NOTE,
         "arbiter": {
             "mode": "live",
             "chosen_engine": "oracle",
             "odds_snapshot_id": "snapshot-110",
-            "odds_source": "oracle_pick",
+            "odds_source": "frozen_bucket",
             "final_pick": {
                 "event_id": "sr:match:110",
                 "market": "Double Chance",
@@ -52,7 +54,7 @@ def bound_row(**overrides):
                 "odds": 1.07, "probability": 0.857,
                 "chosen_engine": "oracle",
                 "odds_snapshot_id": "snapshot-110",
-                "odds_source": "oracle_pick",
+                "odds_source": "frozen_bucket",
             },
         },
         "double_chance_cover": {
@@ -61,8 +63,9 @@ def bound_row(**overrides):
             "specifier": "",
             "outcome": "Home or Draw",
             "chosen_engine": "oracle",
-            "source": "oracle_pick",
+            "source": "frozen_bucket",
             "snapshot_id": "snapshot-110",
+            "binding": "snapshot_interim_no_generation_identity",
             "cover_pct": 85.7, "odds": 1.07,
             "split_status": "missing",
             "missing_split_note": MISSING_SPLIT_NOTE,
@@ -189,7 +192,7 @@ class ProducerBoundStamp(unittest.TestCase):
             "chosen_engine": "oracle", "agreement": False,
             "thin_data": False, "data_tier": "full",
             "odds_snapshot_id": "snapshot-110",
-            "odds_source": "oracle_pick",
+            "odds_source": "frozen_bucket",
         }
         result = {"fixtures": [{
             "event_id": "sr:match:110", "final_pick": final,
@@ -211,7 +214,7 @@ class ProducerBoundStamp(unittest.TestCase):
         self.assertEqual(stamp["event_id"], "sr:match:110")
         self.assertEqual(stamp["outcome"], "Home or Draw")
         self.assertEqual(stamp["snapshot_id"], "snapshot-110")
-        self.assertEqual(stamp["source"], "oracle_pick")
+        self.assertEqual(stamp["source"], "frozen_bucket")
         self.assertEqual(stamp["cover_pct"], 85.7)
         self.assertEqual(stamp["producer_split_repair"], "queued")
         self.assertIn(MISSING_SPLIT_NOTE, applied[0]["rationale"])
@@ -425,6 +428,360 @@ class WritingScanSurfaces(unittest.TestCase):
         self.assertIn("empty reason", joined)
         self.assertIn("leg text", joined)
 
+
+class Lane113SourceBinding(unittest.TestCase):
+    """Lane 111 blocker: source binding was nominal."""
+
+    def test_mismatched_stamp_source_refused(self):
+        row = bound_row()
+        row["double_chance_cover"]["source"] = "book_fresh"
+        self.assertEqual(len(dc_reports(row)), 1)
+        self.assertFalse(leg_parity.verdict_r25_ok(row))
+
+    def test_arbiter_level_source_is_no_fallback(self):
+        row = bound_row()
+        row["arbiter"]["final_pick"]["odds_source"] = None
+        self.assertEqual(len(dc_reports(row)), 1)
+
+    def test_generic_placeholder_source_refused(self):
+        for generic in ("oracle_pick", "oracle pick", "oracle",
+                        "generic", "unknown", "no odds recorded",
+                        "unpriced", ""):
+            row = bound_row()
+            row["arbiter"]["odds_source"] = generic
+            row["arbiter"]["final_pick"]["odds_source"] = generic
+            row["double_chance_cover"]["source"] = generic
+            self.assertEqual(len(dc_reports(row)), 1, generic)
+
+
+class Lane113PrintedLimitation(unittest.TestCase):
+    """Lane 111 blocker: limitation not enforced for readers."""
+
+    def test_rationale_without_sentence_refused(self):
+        row = bound_row(rationale="Oracle cover story.")
+        reports = dc_reports(row)
+        self.assertEqual(len(reports), 1)
+        self.assertIn("rationale", reports[0])
+        self.assertFalse(leg_parity.verdict_r25_ok(row))
+
+    def test_sentence_reaches_slip_leg_rationale(self):
+        applied = lane113_apply_producer()
+        # Slip legs carry the verdict rationale as the reader
+        # rationale, and the board verifier scans leg
+        # rationale as leg text, so the exact sentence in
+        # that field is the reader surface proof available
+        # before a fresh board.
+        leg = {"rationale": applied.get("rationale")}
+        self.assertIn(MISSING_SPLIT_NOTE, leg["rationale"])
+        self.assertEqual(dc_reports(applied), [])
+
+
+class Lane113ExplicitFinalStatus(unittest.TestCase):
+    """Lane 111 blocker: final status was inferred."""
+
+    def test_absent_final_flag_refused(self):
+        row = bound_row()
+        del row["arbiter_final"]
+        self.assertEqual(len(dc_reports(row)), 1)
+        self.assertFalse(leg_parity.verdict_r25_ok(row))
+
+    def test_false_final_flag_refused(self):
+        row = bound_row(arbiter_final=False)
+        self.assertEqual(len(dc_reports(row)), 1)
+        self.assertFalse(leg_parity.verdict_r25_ok(row))
+
+    def test_non_selection_row_refused(self):
+        row = bound_row(verdict="NO_BET")
+        self.assertEqual(len(dc_reports(row)), 1)
+        self.assertFalse(leg_parity.verdict_r25_ok(row))
+
+
+class Lane113GenerationBinding(unittest.TestCase):
+    """Lane 111 blocker: snapshot is not generation binding."""
+
+    def test_snapshot_interim_binding_named(self):
+        row = bound_row()
+        self.assertEqual(dc_reports(row), [])
+        stamp = row["double_chance_cover"]
+        self.assertEqual(
+            stamp["binding"],
+            "snapshot_interim_no_generation_identity")
+        self.assertNotIn("generation_id", stamp)
+
+    def test_generation_binds_when_row_carries_it(self):
+        row = bound_row(generation_id="generation-113")
+        self.assertEqual(len(dc_reports(row)), 1)
+        row["double_chance_cover"]["generation_id"] = \
+            "generation-113"
+        row["double_chance_cover"]["binding"] = \
+            "board_generation_and_snapshot"
+        self.assertEqual(dc_reports(row), [])
+        row["double_chance_cover"]["generation_id"] = \
+            "generation-other"
+        self.assertEqual(len(dc_reports(row)), 1)
+
+    def test_stamp_generation_without_row_generation_refused(self):
+        row = bound_row()
+        row["double_chance_cover"]["generation_id"] = \
+            "generation-113"
+        row["double_chance_cover"]["binding"] = \
+            "board_generation_and_snapshot"
+        self.assertEqual(len(dc_reports(row)), 1)
+
+    def test_missing_snapshot_fails_closed(self):
+        row = bound_row()
+        row["arbiter"]["odds_snapshot_id"] = ""
+        row["arbiter"]["final_pick"]["odds_snapshot_id"] = ""
+        row["double_chance_cover"]["snapshot_id"] = ""
+        self.assertEqual(len(dc_reports(row)), 1)
+
+
+def lane113_producer_inputs(final_overrides=None,
+                            row_overrides=None):
+    from datetime import datetime, timedelta, timezone
+    wat = timezone(timedelta(hours=1))
+    kickoff = datetime.now(wat) + timedelta(hours=3)
+    row = {
+        "eventId": "sr:match:110", "home": "Home",
+        "away": "Away", "kickoff_wat": kickoff.isoformat(),
+        "verdict": "SELECTION", "market": "Over/Under",
+        "specifier": "total=1.5", "outcome": "Over 1.5",
+        "odds": 1.40, "confidence": 72.0, "c_hat": 72.0,
+        "slip_eligible": True, "gate_labels": [],
+        "thin_data": False, "data_score_published": 90.0,
+        "implied_prob": 71.4, "ev_value": 0.8,
+        "rationale": "Board pick.",
+        "double_chance_cover": {"stale": True},
+    }
+    if row_overrides:
+        row.update(row_overrides)
+    final = {
+        "event_id": "sr:match:110", "market": "Double Chance",
+        "specifier": "", "outcome": "Home or Draw",
+        "odds": 1.07, "probability": 0.857,
+        "chosen_engine": "oracle", "agreement": False,
+        "thin_data": False, "data_tier": "full",
+        "odds_snapshot_id": "snapshot-110",
+        "odds_source": "frozen_bucket",
+    }
+    if final_overrides:
+        final.update(final_overrides)
+    result = {"fixtures": [{
+        "event_id": "sr:match:110", "final_pick": final,
+        "record": {"slip_eligible": True,
+                   "path": "deterministic",
+                   "reason": "chosen_b",
+                   "gate_failures": {}},
+        "goat_card": {"leg": {"market_name": "Over/Under",
+                              "specifier": "total=1.5",
+                              "outcome": "Over 1.5"},
+                      "core": {}, "decision": "selection"},
+        "oracle_card": {"leg": {
+            "market_name": "Double Chance", "specifier": "",
+            "outcome": "Home or Draw"},
+            "core": {}, "decision": "selection"},
+        "presentation": None}]}
+    return result, row
+
+
+def lane113_apply_producer(final_overrides=None,
+                           row_overrides=None):
+    result, row = lane113_producer_inputs(
+        final_overrides, row_overrides)
+    return producer.apply_to_verdicts(result, [row])[0]
+
+
+class Lane113ProducerMalformedFinal(unittest.TestCase):
+    """Lane 111 blocker: malformed final could crash or stamp."""
+
+    def test_produced_row_explicit_final_and_binding(self):
+        applied = lane113_apply_producer()
+        self.assertIs(applied.get("arbiter_final"), True)
+        stamp = applied["double_chance_cover"]
+        self.assertEqual(stamp["source"], "frozen_bucket")
+        self.assertEqual(
+            stamp["binding"],
+            "snapshot_interim_no_generation_identity")
+        self.assertEqual(dc_reports(applied), [])
+
+    def test_produced_generation_stamp(self):
+        applied = lane113_apply_producer(
+            row_overrides={"generation_id": "generation-113"})
+        stamp = applied["double_chance_cover"]
+        self.assertEqual(stamp["generation_id"], "generation-113")
+        self.assertEqual(stamp["binding"],
+                         "board_generation_and_snapshot")
+        self.assertEqual(dc_reports(applied), [])
+
+    def test_malformed_probability_clears_stamp_named(self):
+        for bad in (True, False, 0, 1, 1.5, -0.2, "0.857",
+                    None, float("nan"), float("inf")):
+            applied = lane113_apply_producer(
+                {"probability": bad})
+            self.assertNotIn("double_chance_cover", applied, bad)
+            self.assertIn("double_chance_cover_refused_reason",
+                          applied, bad)
+            self.assertNotIn(MISSING_SPLIT_NOTE,
+                             applied.get("rationale") or "", bad)
+
+    def test_missing_or_generic_source_clears_stamp_named(self):
+        for bad in (None, "", "oracle_pick", "unknown"):
+            applied = lane113_apply_producer(
+                {"odds_source": bad})
+            self.assertNotIn("double_chance_cover", applied, bad)
+            self.assertIn(
+                "source",
+                applied["double_chance_cover_refused_reason"], bad)
+
+    def test_malformed_identity_fields_clear_stamp_named(self):
+        for overrides in ({"specifier": None},
+                          {"outcome": ""},
+                          {"outcome": None},
+                          {"odds": 1.0},
+                          {"odds": "short"},
+                          {"odds_snapshot_id": ""},
+                          {"event_id": "sr:match:other"}):
+            applied = lane113_apply_producer(overrides)
+            self.assertNotIn("double_chance_cover", applied,
+                             overrides)
+            self.assertTrue(
+                applied.get("double_chance_cover_refused_reason"),
+                overrides)
+
+
+class Lane113ExactLabelAudit(unittest.TestCase):
+    """Lane 111 blocker: contradictory second label passed."""
+
+    def _legs(self):
+        return [
+            {"eventId": "sr:match:1", "home": "Home",
+             "away": "Away", "market": "Over 1.5",
+             "outcome": "Over 1.5", "lb_ev": -0.40},
+            {"eventId": "sr:match:2", "home": "Home Two",
+             "away": "Away Two", "market": "Over 1.5",
+             "outcome": "Over 1.5", "lb_ev": 0.05},
+        ]
+
+    def _audit(self, notes, category="lottery_ticket",
+               name="Lottery ticket"):
+        slip_legs = self._legs()
+        verdicts = [dict(leg, verdict="SELECTION")
+                    for leg in slip_legs]
+        slips = [{"category": category, "name": name,
+                  "legs": slip_legs, "notes": notes}]
+        return leg_parity.audit_shipped_legs(slips, verdicts)
+
+    def test_two_exact_labels_fail(self):
+        label = leg_parity.lottery_label(
+            "lottery_ticket", self._legs())
+        violations = self._audit([label, label])
+        self.assertTrue(
+            any("exact" in v for v in violations), violations)
+
+    def test_contradictory_second_label_fails(self):
+        label = leg_parity.lottery_label(
+            "lottery_ticket", self._legs())
+        stale = label.replace("1 of 2", "2 of 2")
+        violations = self._audit([label + ". " + stale])
+        self.assertTrue(
+            any("exact" in v for v in violations), violations)
+
+    def test_label_naming_another_slip_fails(self):
+        label = leg_parity.lottery_label(
+            "lottery_ticket", self._legs())
+        wrong = label.replace("Lottery ticket", "Bold 10", 1)
+        violations = self._audit([wrong])
+        self.assertTrue(
+            any("exact" in v for v in violations), violations)
+
+    def test_reader_name_binds_not_category_key(self):
+        label = leg_parity.lottery_label("bold_10", self._legs())
+        self.assertTrue(label.startswith("Bold 10:"), label)
+        violations = self._audit(
+            [label], category="bold_10", name="Bold 10")
+        self.assertFalse(
+            any("label" in v for v in violations), violations)
+        key_label = label.replace("Bold 10", "bold_10", 1)
+        violations = self._audit(
+            [key_label], category="bold_10", name="Bold 10")
+        self.assertTrue(
+            any("exact" in v for v in violations), violations)
+
+    def test_achieved_suffix_reader_name_binds(self):
+        label = leg_parity.lottery_label("Bold 10", self._legs())
+        violations = self._audit(
+            [label], category="bold_10",
+            name="Bold 10 (achieved 8.09 odds)")
+        self.assertFalse(
+            any("label" in v for v in violations), violations)
+
+
+
+class Lane113ReviewBlockers(unittest.TestCase):
+    """Second review blockers: missing keys, label boundary,
+    generation home agreement."""
+
+    def test_missing_final_keys_clear_stamp_named_no_crash(self):
+        for key in ("market", "specifier", "outcome",
+                    "chosen_engine", "odds", "probability"):
+            result, row = lane113_producer_inputs()
+            del result["fixtures"][0]["final_pick"][key]
+            applied = producer.apply_to_verdicts(
+                result, [row])[0]
+            self.assertNotIn("double_chance_cover", applied, key)
+            self.assertTrue(
+                applied.get(
+                    "double_chance_cover_refused_reason"), key)
+            self.assertIs(applied.get("arbiter_final"), False, key)
+
+    def test_ordinary_note_before_exact_label_passes(self):
+        legs = Lane113ExactLabelAudit()._legs()
+        label = leg_parity.lottery_label("lottery_ticket", legs)
+        violations = Lane113ExactLabelAudit()._audit(
+            ["Ordinary slip note with no full stop", label])
+        self.assertFalse(
+            any("label" in v for v in violations), violations)
+
+    def test_same_label_in_both_note_shapes_is_one_label(self):
+        audit = Lane113ExactLabelAudit()
+        legs = audit._legs()
+        label = leg_parity.lottery_label("lottery_ticket", legs)
+        verdicts = [dict(leg, verdict="SELECTION")
+                    for leg in legs]
+        slips = [{"category": "lottery_ticket",
+                  "name": "Lottery ticket", "legs": legs,
+                  "notes": [label], "note": label}]
+        violations = leg_parity.audit_shipped_legs(
+            slips, verdicts)
+        self.assertFalse(
+            any("label" in v for v in violations), violations)
+
+    def test_reshaped_contradictory_second_label_fails(self):
+        audit = Lane113ExactLabelAudit()
+        legs = audit._legs()
+        label = leg_parity.lottery_label("lottery_ticket", legs)
+        reshaped = ("Lottery ticket: 2 legs below the former "
+                    "clean floor, labelled with a ranking "
+                    "penalty, no edge claimed")
+        violations = audit._audit([label, reshaped])
+        self.assertTrue(
+            any("exact" in v for v in violations), violations)
+
+    def test_generation_on_final_pick_promotes_to_row(self):
+        applied = lane113_apply_producer(
+            {"generation_id": "generation-113"})
+        self.assertEqual(applied.get("generation_id"),
+                         "generation-113")
+        stamp = applied["double_chance_cover"]
+        self.assertEqual(stamp["generation_id"], "generation-113")
+        self.assertEqual(stamp["binding"],
+                         "board_generation_and_snapshot")
+        self.assertEqual(dc_reports(applied), [])
+
+    def test_generation_only_on_arbiter_record_refused(self):
+        row = bound_row()
+        row["arbiter"]["generation_id"] = "generation-113"
+        self.assertEqual(len(dc_reports(row)), 1)
 
 if __name__ == "__main__":
     unittest.main()

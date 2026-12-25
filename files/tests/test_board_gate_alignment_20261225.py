@@ -46,12 +46,15 @@ class DoubleChanceCoverStamp(unittest.TestCase):
         row = {
             "eventId": "sr:match:1", "market": "Double Chance",
             "specifier": "", "outcome": "Home or Draw",
+            "verdict": "SELECTION", "arbiter_final": True,
             "odds": 1.07, "c_hat": 85.7, "confidence": 85.7,
             "ev_value": round(85.7 * 1.07 - 100.0, 4),
+            "rationale": ("Oracle cover story. "
+                          + validate_board.DC_MISSING_SPLIT_NOTE),
             "arbiter": {
                 "mode": "live", "chosen_engine": "oracle",
                 "odds_snapshot_id": "snapshot-1",
-                "odds_source": "oracle_pick",
+                "odds_source": "frozen_bucket",
                 "final_pick": {
                     "event_id": "sr:match:1",
                     "market": "Double Chance", "specifier": "",
@@ -59,14 +62,16 @@ class DoubleChanceCoverStamp(unittest.TestCase):
                     "probability": 0.857,
                     "chosen_engine": "oracle",
                     "odds_snapshot_id": "snapshot-1",
-                    "odds_source": "oracle_pick"}},
+                    "odds_source": "frozen_bucket"}},
             "double_chance_cover": {
                 "event_id": "sr:match:1",
                 "market": "Double Chance", "specifier": "",
                 "outcome": "Home or Draw",
                 "chosen_engine": "oracle",
-                "source": "oracle_pick",
+                "source": "frozen_bucket",
                 "snapshot_id": "snapshot-1",
+                "binding":
+                    "snapshot_interim_no_generation_identity",
                 "cover_pct": 85.7, "odds": 1.07, "split_status": "missing",
                 "missing_split_note":
                     validate_board.DC_MISSING_SPLIT_NOTE,

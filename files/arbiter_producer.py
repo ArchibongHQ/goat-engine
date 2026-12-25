@@ -867,7 +867,8 @@ def _headline_divergence(row, final, board_is_selection=True):
         return None
     written = rationale.split(marker, 1)[1].strip()
     written = written.split(". Confidence")[0].strip().rstrip(".")
-    final_text = "%s %s" % (final["market"], final["outcome"])
+    final_text = "%s %s" % (final.get("market"),
+                            final.get("outcome"))
     if written.lower().startswith(final_text.lower()):
         return None
     closing = ("The Arbiter final is the headline."
@@ -878,8 +879,12 @@ def _headline_divergence(row, final, board_is_selection=True):
     return ("Written analysis headline differed from the Arbiter "
             "final. Written headline: %s. Arbiter final: %s %s "
             "at odds %.2f. %s"
-            % (written, final["market"], final["outcome"],
-               float(final["odds"]), closing))
+            % (written, final.get("market"),
+               final.get("outcome"),
+               float(final["odds"])
+               if isinstance(final.get("odds"), (int, float))
+               and not isinstance(final.get("odds"), bool)
+               else 0.0, closing))
 
 
 def _stamp_eligibility(row, now, preserve_board_stamp=False):
@@ -979,6 +984,55 @@ def apply_to_verdicts(result, rows, now=None):
         has_final = bool(fixture and fixture.get("final_pick"))
         preserve_stamp = False
         if has_final:
+            _candidate_final = fixture["final_pick"]
+            _malformed = None
+            if not isinstance(_candidate_final, dict):
+                _malformed = "the Arbiter final record is not a record"
+            else:
+                _missing = [
+                    key for key in (
+                        "chosen_engine", "market", "specifier",
+                        "outcome", "odds", "probability")
+                    if key not in _candidate_final]
+                if _missing:
+                    _malformed = (
+                        "the Arbiter final record is missing "
+                        "required field(s): "
+                        + ", ".join(_missing))
+                elif not all(
+                        isinstance(_candidate_final.get(key), str)
+                        and _candidate_final[key].strip()
+                        for key in ("chosen_engine", "market",
+                                    "outcome")) or not isinstance(
+                        _candidate_final.get("specifier"), str):
+                    _malformed = (
+                        "the Arbiter final chosen engine, "
+                        "market, specifier or outcome is not "
+                        "recorded as text")
+                elif any(
+                        isinstance(_candidate_final.get(key), bool)
+                        or not isinstance(
+                            _candidate_final.get(key),
+                            (int, float))
+                        or _candidate_final[key]
+                        != _candidate_final[key]
+                        or abs(float(_candidate_final[key]))
+                        == float("inf")
+                        for key in ("odds", "probability")):
+                    _malformed = (
+                        "the Arbiter final odds or probability "
+                        "is not a real number")
+            if _malformed:
+                # Fail closed by name. The board row stands
+                # as written, no final is applied, no cover
+                # stamp can verify, and the reason travels
+                # on the row for the gate records.
+                new["arbiter_final"] = False
+                new.pop("double_chance_cover", None)
+                new["double_chance_cover_refused_reason"] = \
+                    _malformed
+                has_final = False
+        if has_final:
             final = fixture["final_pick"]
             record = fixture["record"]
             chosen_card = (fixture["goat_card"]
@@ -1026,13 +1080,21 @@ def apply_to_verdicts(result, rows, now=None):
                 "final_pick": final,
             }
             new["arbiter_agreement"] = bool(final.get("agreement"))
+            _headline_odds = final.get("odds")
+            _headline_odds = (
+                float(_headline_odds)
+                if isinstance(_headline_odds, (int, float))
+                and not isinstance(_headline_odds, bool)
+                and _headline_odds == _headline_odds
+                and abs(float(_headline_odds)) != float("inf")
+                else 0.0)
             headline = ("Arbiter final: %s%s %s at odds %.2f. "
                         "Chosen engine: %s."
-                        % (final["market"],
+                        % (final.get("market"),
                            " (%s)" % final["specifier"]
-                           if final["specifier"] else "",
-                           final["outcome"], float(final["odds"]),
-                           final["chosen_engine"]))
+                           if final.get("specifier") else "",
+                           final.get("outcome"), _headline_odds,
+                           final.get("chosen_engine")))
             if is_selection:
                 same_leg = (
                     str(row.get("market") or "")
@@ -1098,8 +1160,18 @@ def apply_to_verdicts(result, rows, now=None):
                     # Arbiter still chooses only. This joining
                     # stamp only makes the chosen leg coherent.
                     core = chosen_card.get("core") or {}
-                    probability = float(final["probability"]) * 100
-                    odds = float(final["odds"])
+                    _prob = final.get("probability")
+                    probability = (
+                        float(_prob) * 100
+                        if isinstance(_prob, (int, float))
+                        and not isinstance(_prob, bool)
+                        and 0 < float(_prob) < 1 else 0.0)
+                    _odds = final.get("odds")
+                    odds = (
+                        float(_odds)
+                        if isinstance(_odds, (int, float))
+                        and not isinstance(_odds, bool)
+                        and float(_odds) > 1 else 1.0)
                     fair = core.get("fair_probability")
                     # A fair stamp normalised across overlapping
                     # outcomes is not this leg implied chance.
@@ -1441,11 +1513,16 @@ def apply_to_verdicts(result, rows, now=None):
                     "stays No bet, so this final is kept for "
                     "the record and for scoring and it does "
                     "not enter the slip pool."
-                    % (final["market"],
+                    % (final.get("market"),
                        " (%s)" % final["specifier"]
-                       if final["specifier"] else "",
-                       final["outcome"], float(final["odds"]),
-                       final["chosen_engine"]))
+                       if final.get("specifier") else "",
+                       final.get("outcome"),
+                       float(final["odds"])
+                       if isinstance(final.get("odds"),
+                                     (int, float))
+                       and not isinstance(final.get("odds"), bool)
+                       else 0.0,
+                       final.get("chosen_engine")))
                 if divergence:
                     recorded += " " + divergence
                 old_rationale = str(
@@ -1492,8 +1569,9 @@ def apply_to_verdicts(result, rows, now=None):
         # the exact market, specifier and outcome, the odds
         # snapshot that priced the final, the final odds and
         # the source the final itself names. No source is
-        # invented here: a final with no named source stamps
-        # an empty source and the validator fails closed. The
+        # invented here: a final with no real named source
+        # clears the stamp with a named reason and the
+        # validator fails closed. The
         # missing split limitation prints in full words on the
         # rationale, and the queued producer repair to record
         # the split is named. Every other row loses any stale
@@ -1507,7 +1585,13 @@ def apply_to_verdicts(result, rows, now=None):
             "Double Chance selection. Only the combined "
             "cover chance is recorded, and the producer "
             "repair to record the split is queued.")
+        # Lane 113: explicit final status on the row itself.
+        # The validator never infers it from a copied record.
+        new["arbiter_final"] = bool(
+            has_final and new.get("verdict") == "SELECTION")
         new.pop("double_chance_cover", None)
+        _early_refusal = new.pop(
+            "double_chance_cover_refused_reason", None)
 
         def _numeric(value):
             if isinstance(value, bool) or value is None:
@@ -1517,24 +1601,92 @@ def apply_to_verdicts(result, rows, now=None):
             except (TypeError, ValueError):
                 return None
 
+        def _real_number(value):
+            # A probability or price must be a real number in
+            # the record, never a boolean, a numeric string, or
+            # a non-finite value dressed as evidence.
+            if isinstance(value, bool) or not isinstance(
+                    value, (int, float)):
+                return None
+            number = float(value)
+            if number != number or number in (
+                    float("inf"), float("-inf")):
+                return None
+            return number
+
         _split_present = [
             field for field in ("p_win", "p_draw")
             if _numeric(new.get(field)) is not None]
-        _final_probability = _numeric(
-            final.get("probability")) if has_final else None
+        _final = final if has_final and isinstance(
+            final, dict) else {}
         _exact_dc = has_final and str(
-            final.get("market") or "").strip().lower() == \
-            "double chance" and str(
-                final.get("outcome") or "") in (
-                    "Home or Draw", "Draw or Away",
-                    "Home or Away", "1X", "X2", "12",
-                    "1 or X", "X or 2", "1 or 2")
-        if has_final and new.get("verdict") == "SELECTION" \
-                and final.get("chosen_engine") == "oracle" \
-                and _exact_dc \
-                and len(_split_present) < 2 \
-                and _final_probability is not None \
-                and 0 < _final_probability < 1:
+            _final.get("market") or "").strip().lower() == \
+            "double chance"
+        _candidate = bool(
+            has_final and new.get("verdict") == "SELECTION"
+            and _final.get("chosen_engine") == "oracle"
+            and _exact_dc and len(_split_present) < 2)
+        _refusal = None
+        _final_probability = _real_number(
+            _final.get("probability"))
+        _final_odds = _real_number(_final.get("odds"))
+        _source = _final.get("odds_source")
+        _source = _source.strip() if isinstance(
+            _source, str) else ""
+        _snapshot = _final.get("odds_snapshot_id")
+        _snapshot = _snapshot.strip() if isinstance(
+            _snapshot, str) else ""
+        if _candidate:
+            # Lane 113: a malformed final pick clears the
+            # stamp with a named reason. It never crashes the
+            # board run and never stamps partial evidence.
+            if _final_probability is None or not (
+                    0 < _final_probability < 1):
+                _refusal = (
+                    "the Arbiter final probability is not a "
+                    "real number strictly between zero and one")
+            elif "specifier" not in _final or not isinstance(
+                    _final.get("specifier"), str):
+                _refusal = (
+                    "the Arbiter final specifier is missing or "
+                    "not recorded as text")
+            elif not isinstance(_final.get("outcome"), str) \
+                    or _final["outcome"] not in (
+                        "Home or Draw", "Draw or Away",
+                        "Home or Away", "1X", "X2", "12",
+                        "1 or X", "X or 2", "1 or 2"):
+                _refusal = (
+                    "the Arbiter final outcome is missing, "
+                    "not recorded as text, or not a lawful "
+                    "full match Double Chance outcome")
+            elif not isinstance(_final.get("market"), str) \
+                    or not _final["market"].strip():
+                _refusal = (
+                    "the Arbiter final market is missing or "
+                    "not recorded as text")
+            elif str(_final.get("event_id") or "") != str(
+                    new.get("eventId") or "") \
+                    or not new.get("eventId"):
+                _refusal = (
+                    "the Arbiter final is not bound to this "
+                    "fixture")
+            elif _final_odds is None or _final_odds <= 1:
+                _refusal = (
+                    "the Arbiter final odds are not a real "
+                    "number above 1.00")
+            elif not _snapshot:
+                _refusal = (
+                    "the odds snapshot identity that priced "
+                    "the Arbiter final is missing")
+            elif _source.lower() in (
+                    "", "oracle_pick", "oracle pick", "oracle",
+                    "generic", "unknown", "none",
+                    "no odds recorded", "unpriced"):
+                _refusal = (
+                    "the Arbiter final source is missing or "
+                    "only a generic placeholder, so no real "
+                    "source binds the cover stamp")
+        if _candidate and _refusal is None:
             # One lawful same leg shape carries a lone win
             # field with a driver meaning and no draw field.
             # That lone field is not a split. It is cleared
@@ -1567,26 +1719,58 @@ def apply_to_verdicts(result, rows, now=None):
                 new["edge_suppressed"] = True
                 new["edge_suppressed_reason"] = \
                     "dc_no_actual_triple"
-            new["double_chance_cover"] = {
+            _generation = ""
+            for _home in (
+                    new.get("generation_id"),
+                    (new.get("arbiter") or {}).get(
+                        "generation_id")
+                    if isinstance(new.get("arbiter"), dict)
+                    else None,
+                    _final.get("generation_id")):
+                if isinstance(_home, str) and _home.strip():
+                    _generation = _home.strip()
+                    break
+            if _generation:
+                new["generation_id"] = _generation
+            _stamp = {
                 "event_id": str(new.get("eventId") or ""),
-                "market": final["market"],
-                "specifier": final["specifier"] or "",
-                "outcome": final["outcome"],
+                "market": _final["market"],
+                "specifier": _final["specifier"],
+                "outcome": _final["outcome"],
                 "chosen_engine": "oracle",
-                "source": final.get("odds_source"),
-                "snapshot_id": final.get("odds_snapshot_id"),
+                "source": _source,
+                "snapshot_id": _snapshot,
+                # Lane 113: snapshot binding is the interim
+                # limit while no board generation identity
+                # exists on merged main, and the stamp names
+                # it as such. A row carrying a generation
+                # identity binds that exact identity beside
+                # the snapshot instead.
+                "binding": (
+                    "board_generation_and_snapshot"
+                    if _generation else
+                    "snapshot_interim_no_generation_identity"),
                 "cover_pct": _cover_pct,
-                "odds": _numeric(final.get("odds")),
+                "odds": _final_odds,
                 "split_status": "missing",
                 "lone_split_field_cleared": _cleared,
                 "missing_split_note": missing_split_note,
                 "producer_split_repair": "queued",
             }
+            if _generation:
+                _stamp["generation_id"] = _generation
+            new["double_chance_cover"] = _stamp
             rationale = str(new.get("rationale") or "").strip()
             if missing_split_note not in rationale:
                 new["rationale"] = (
                     rationale + " " + missing_split_note).strip()
         else:
+            if _candidate and _refusal:
+                new["double_chance_cover_refused_reason"] = \
+                    _refusal
+            elif _early_refusal:
+                new["double_chance_cover_refused_reason"] = \
+                    _early_refusal
             rationale = str(new.get("rationale") or "")
             if missing_split_note in rationale:
                 new["rationale"] = rationale.replace(

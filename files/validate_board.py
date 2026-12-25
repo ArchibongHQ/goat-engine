@@ -1599,6 +1599,17 @@ DC_MISSING_SPLIT_NOTE = (
     "selection. Only the combined cover chance is recorded, "
     "and the producer repair to record the split is queued.")
 
+# Lane 113: a generic placeholder is not a source. The stamp
+# source must equal the source the final pick itself names,
+# exactly, and that source must be a real named route.
+DC_GENERIC_SOURCES = frozenset({
+    "", "oracle_pick", "oracle pick", "oracle", "generic",
+    "unknown", "none", "no odds recorded", "unpriced"})
+
+DC_SNAPSHOT_INTERIM_BINDING = \
+    "snapshot_interim_no_generation_identity"
+DC_GENERATION_BINDING = "board_generation_and_snapshot"
+
 
 def _dc_bound_cover_errors(x):
     """Why a combined cover stamp cannot verify this row.
@@ -1623,10 +1634,24 @@ def _dc_bound_cover_errors(x):
     also print the
     missing split limitation in full words and name the queued
     producer repair. Anything else fails closed while Peter
-    ruling on the Double Chance route is still pending. There
+    ruling on the Double Chance route is still pending.
+
+    Lane 113, after the lane 111 review. The row must carry
+    the explicit Arbiter final flag and a selection verdict;
+    final status is never inferred from a copied record. The
+    stamp source must equal the final pick source exactly,
+    with no Arbiter record fallback and no generic
+    placeholder source. The missing split sentence must stand
+    in the reader-facing rationale, which slip legs carry as
+    their reader rationale, not only inside the stamp. There
     is no board generation identity on merged main, so the
-    odds snapshot identity is the generation binding available
-    today; a stamp without it fails.
+    odds snapshot binding is an interim limit named on the
+    stamp itself, never claimed as generation binding. When
+    a row does carry a generation identity, from the lane 64
+    generation work once merged, the stamp must bind that
+    exact identity beside the snapshot, and a stamp carrying
+    a generation the row does not carry fails closed. A
+    stamp without a snapshot fails closed either way.
     """
     errors = []
     arbiter = x.get("arbiter") if isinstance(
@@ -1647,6 +1672,12 @@ def _dc_bound_cover_errors(x):
             "Chance market with a lawful outcome")
     if arbiter.get("mode") != "live":
         errors.append("the row is not a live Arbiter final")
+    if x.get("arbiter_final") is not True:
+        errors.append(
+            "the row does not carry the explicit Arbiter "
+            "final flag")
+    if x.get("verdict") != "SELECTION":
+        errors.append("the row is not a selection")
     if arbiter.get("chosen_engine") != "oracle" or \
             final.get("chosen_engine") != "oracle" or \
             stamp.get("chosen_engine") != "oracle":
@@ -1677,14 +1708,42 @@ def _dc_bound_cover_errors(x):
         errors.append(
             "the cover stamp is not bound to the odds snapshot "
             "that priced the Arbiter final")
-    named_source = str(
-        final.get("odds_source")
-        or arbiter.get("odds_source") or "")
-    if not named_source or str(
-            stamp.get("source") or "") != named_source:
+    named_source = str(final.get("odds_source") or "").strip()
+    if named_source.lower() in DC_GENERIC_SOURCES or str(
+            stamp.get("source") or "").strip() != named_source:
         errors.append(
-            "the cover stamp source does not match the source "
-            "the Arbiter final names")
+            "the cover stamp source does not exactly match a "
+            "real source named on the Arbiter final pick")
+    # The agreed home for a generation identity is the row
+    # itself. The producer resolves an identity recorded on
+    # the Arbiter record or the final pick onto the row
+    # before stamping. An identity standing in another home
+    # with no row identity, or homes that disagree, is a
+    # wiring fault and fails closed by name.
+    row_generation = str(x.get("generation_id") or "").strip()
+    other_generations = {
+        str(record.get("generation_id") or "").strip()
+        for record in (arbiter, final)} - {""}
+    stamp_generation = str(
+        stamp.get("generation_id") or "").strip()
+    if row_generation or other_generations:
+        if not row_generation or other_generations - {
+                row_generation} or \
+                stamp_generation != row_generation or \
+                stamp.get("binding") != DC_GENERATION_BINDING:
+            errors.append(
+                "the cover stamp is not bound to the board "
+                "generation identity on the row")
+    elif stamp_generation or \
+            stamp.get("binding") != DC_SNAPSHOT_INTERIM_BINDING:
+        errors.append(
+            "the cover stamp does not name its snapshot "
+            "binding as the interim limit while no board "
+            "generation identity exists on the row")
+    if DC_MISSING_SPLIT_NOTE not in str(x.get("rationale") or ""):
+        errors.append(
+            "the missing win and draw split sentence is not "
+            "printed in the reader-facing rationale")
     final_odds = _num(final.get("odds"))
     stamp_odds = _num(stamp.get("odds"))
     if final_odds is None or final_odds <= 1 or \
