@@ -246,8 +246,12 @@ test('client builds identity stripping code, retry bounded', async () => {
     assert.equal(opts.headers['x-board-identity-secret'], 's3cret-test');
     if (calls < 3) return { status: 503,
       json: async () => ({ ok: false, reason: 'board_record_failed' }) };
+    // Lane892: agreeing own-server success shape, status and
+    // boardDate matching the identity sent, mismatch false.
     return { status: 200,
-      json: async () => ({ ok: true, recorded: true, status: 'coded' }) };
+      json: async () => ({ ok: true, recorded: true,
+        status: 'coded', boardDate: '2026-12-26',
+        mismatch: false }) };
   };
   const res = await publishBoardIdentity({ identity,
     url: 'http://127.0.0.1/internal', secret: 's3cret-test',
@@ -466,9 +470,18 @@ test('client ok binds http 200, strict true, boolean recorded',
       mismatch: false });
     assert.deepEqual([republication.ok, republication.recorded,
       republication.reason], [true, false, null]);
-    const fresh = await run(200, { ok: true, recorded: true,
-      status: 'withheld', reason: 'board_withheld',
-      boardDate: '2026-12-26', mismatch: false });
+    // Lane892: the fresh shape agrees with the identity sent, a
+    // withheld identity beside its named reason; the prior shape
+    // asserted a withheld outcome ok against a coded identity.
+    const withheldId = buildBoardIdentity({ status: 'withheld',
+      date: '2026-12-26', generationId: 'gen-w', slips: [] });
+    const fresh = await publishBoardIdentity({
+      identity: withheldId, url: 'http://127.0.0.1/internal',
+      secret: 's3cret-test', retries: 1, delayMs: 0,
+      fetchImpl: async () => ({ status: 200,
+        json: async () => ({ ok: true, recorded: true,
+          status: 'withheld', reason: 'board_withheld',
+          boardDate: '2026-12-26', mismatch: false }) }) });
     assert.deepEqual([fresh.ok, fresh.recorded, fresh.status,
       fresh.reason], [true, true, 'withheld', 'board_withheld']);
 
@@ -515,9 +528,16 @@ test('client status, reason, boardDate are closed sets', async () => {
     impossible.boardDate],
   ['identity_mismatch', 'board_identity_mismatch', null]);
 
-  const leap = await run(200, { ok: true, recorded: true,
-    status: 'coded', reason: null, boardDate: '2028-02-29',
-    mismatch: false });
+  // Lane892: leap identity sent for the leap day itself; the
+  // prior shape asserted another day ok against this identity.
+  const leapId = buildBoardIdentity(coded('2028-02-29', code));
+  const leap = await publishBoardIdentity({ identity: leapId,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    retries: 1, delayMs: 0,
+    fetchImpl: async () => ({ status: 200,
+      json: async () => ({ ok: true, recorded: true,
+        status: 'coded', reason: null, boardDate: '2028-02-29',
+        mismatch: false }) }) });
   assert.deepEqual([leap.ok, leap.boardDate], [true, '2028-02-29']);
 
   const malformed = await run(422, { ok: false, recorded: false,
@@ -558,3 +578,80 @@ test('non-scalar generation refuses locally', async () => {
   assert.deepEqual([res.ok, res.reason, res.attempts, calls],
     [false, 'board_identity_malformed', 0, 0]);
 });
+
+// Lane892: ok binds to the outcome it prints. A 200 body whose
+// status, mismatch, or boardDate disagrees with the identity sent
+// is a refused day by its own printed fields, however coherent its
+// ok and recorded pair reads; recorded prints true only on a bound
+// ok record outcome.
+test('client ok binds status, mismatch, boardDate agreement',
+  async () => {
+    const code = synthetic();
+    const identity = buildBoardIdentity(coded('2026-12-26', code));
+    const run = (status, body, id = identity) =>
+      publishBoardIdentity({ identity: id,
+        url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+        fetchImpl: async () => ({ status, json: async () => body }),
+        retries: 1, delayMs: 0 });
+
+    const mismatchBody = await run(200, { ok: true, recorded: true,
+      status: 'identity_mismatch',
+      reason: 'board_identity_mismatch', boardDate: '2026-12-26',
+      mismatch: true });
+    assert.deepEqual([mismatchBody.ok, mismatchBody.recorded,
+      mismatchBody.mismatch], [false, false, true]);
+
+    const malformedBody = await run(200, { ok: true,
+      recorded: false, status: 'malformed',
+      reason: 'board_malformed', boardDate: '2026-12-26',
+      mismatch: false });
+    assert.deepEqual([malformedBody.ok, malformedBody.recorded],
+      [false, false]);
+
+    const wrongDay = await run(200, { ok: true, recorded: true,
+      status: 'coded', reason: null, boardDate: '2026-12-25',
+      mismatch: false });
+    assert.deepEqual([wrongDay.ok, wrongDay.recorded],
+      [false, false]);
+
+    const noDay = await run(200, { ok: true, recorded: true,
+      status: 'coded', reason: null, mismatch: false });
+    assert.deepEqual([noDay.ok, noDay.recorded], [false, false]);
+
+    const wrongStatus = await run(200, { ok: true, recorded: true,
+      status: 'withheld', reason: 'board_withheld',
+      boardDate: '2026-12-26', mismatch: false });
+    assert.deepEqual([wrongStatus.ok, wrongStatus.recorded],
+      [false, false]);
+
+    // Recorded never prints true beside a refused ok: final server
+    // failure after retries and the 201 shape both read false.
+    const failing = await publishBoardIdentity({ identity,
+      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      fetchImpl: async () => ({ status: 503,
+        json: async () => ({ ok: true, recorded: true,
+          status: 'coded', boardDate: '2026-12-26',
+          mismatch: false }) }),
+      retries: 2, delayMs: 0 });
+    assert.deepEqual([failing.ok, failing.recorded, failing.attempts],
+      [false, false, 2]);
+    const created = await run(201, { ok: true, recorded: true,
+      status: 'coded', reason: null, boardDate: '2026-12-26',
+      mismatch: false });
+    assert.deepEqual([created.ok, created.recorded], [false, false]);
+
+    // Agreeing own-server shapes stay ok: fresh record, exact
+    // republication, and an unavailable status carrying its named
+    // reason beside ok true.
+    const fresh = await run(200, { ok: true, recorded: true,
+      status: 'coded', reason: null, boardDate: '2026-12-26',
+      mismatch: false });
+    assert.deepEqual([fresh.ok, fresh.recorded], [true, true]);
+    const withheldId = buildBoardIdentity({ status: 'withheld',
+      date: '2026-12-26', generationId: 'gen-w', slips: [] });
+    const withheld = await run(200, { ok: true, recorded: true,
+      status: 'withheld', reason: 'board_withheld',
+      boardDate: '2026-12-26', mismatch: false }, withheldId);
+    assert.deepEqual([withheld.ok, withheld.recorded,
+      withheld.reason], [true, true, 'board_withheld']);
+  });
