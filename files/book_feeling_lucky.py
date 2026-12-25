@@ -20,13 +20,24 @@ Rules (same as the main slips, plan §4):
 - Booking failure on bizCode 19411 (rate limit): ONE paced retry
   after a 180 s wait. If it still fails, the run fails with the error
   recorded — no silent failure, no silent skip.
-- Journal: the code is journaled to feeling_lucky_journal.json
-  IMMEDIATELY after its E3 success (atomic write). On start, a slip
-  that already has a journaled code for the same board
-  fingerprint is skipped unless --force; a changed board books
-  a revised slip and archives the old entry as superseded. A
-  corrupt booking journal ABORTS the run — it is never treated as
-  empty. A re-run never mints a duplicate code.
+- Journal: an intent entry carrying the bound leg hashes is
+  written to feeling_lucky_journal.json BEFORE the E3 post
+  (lane727 c5), under the journal lock, and the superseded
+  code-bearing entry is archived in that same atomic write.
+  Success replaces the intent with the booked entry keeping
+  the intent hashes. A parsed rejection marks the entry
+  failed and a later run may retry; any exception from the
+  post marks it ambiguous and never auto-retries. On start,
+  an intent, pending, or ambiguous entry with no code stops
+  the run, even under --force, until recovery evidence closes
+  it: reload of a found code proving leg identity then a
+  journal completion entry, or a recorded Peter decision that
+  no code exists. A booked entry for the same board
+  fingerprint skips only beside its matching code record; a
+  missing or mismatched code record refuses and never
+  re-mints. A changed board books a revised slip. A corrupt
+  booking journal ABORTS the run. A re-run never mints a
+  duplicate code.
 - Never create a code with zero legs.
 
 Writes feeling_lucky_code.json (code, loadUrl, booked legs, total
@@ -89,6 +100,7 @@ for _d in reversed(_candidate_dirs()):
     sys.path.insert(0, _d)
 sys.path.insert(0, _HERE)
 import book_main_slips as bms  # noqa: E402
+import booking_journal  # noqa: E402 intent hashes and journal lock
 import safety_gates  # noqa: E402 delivered board proof guard
 import run_date as _run_date  # noqa: E402 one calendar date from any run label
 import board_generation  # noqa: E402
@@ -102,16 +114,37 @@ def _load_journal(path):
     return bms.load_journal(path)
 
 
-def journal_decision(entry, slip, force=False):
-    """book / skip / book_superseding (18 Dec 2026).
+BLOCKING_STATUSES = ("intent", "pending", "ambiguous")
+RECOVERY_NOTE = (
+    "intent recorded before the post; if this entry remains, "
+    "recovery evidence closes it: reload of a found code "
+    "proving leg identity then a journal completion entry, "
+    "or a recorded Peter decision that no code exists")
 
-    A journaled code blocks re-booking only for the same board
-    fingerprint. A changed board books a revised slip and the
-    old entry is archived as superseded. A legacy entry with no
-    fingerprint still blocks unless the slip records that it
-    supersedes a board, so an unchanged board can never mint a
-    duplicate."""
-    if entry is None or force:
+
+def journal_decision(entry, slip, force=False):
+    """book / skip / book_superseding / blocked (18 Dec 2026,
+    lane727 c5).
+
+    Blocking status is tested before force: an intent,
+    pending, or ambiguous entry with no code may sit beside a
+    live code, so no run mints over it, forced or not. A
+    failed entry with no code is a clean rejection and may
+    retry. A journaled code blocks re-booking only for the
+    same board fingerprint. A changed board books a revised
+    slip and the old entry is archived as superseded. A
+    legacy entry with no fingerprint still blocks unless the
+    slip records that it supersedes a board, so an unchanged
+    board can never mint a duplicate."""
+    if entry is None:
+        return "book"
+    if entry.get("status") in BLOCKING_STATUSES \
+            and not entry.get("code"):
+        return "blocked"
+    if entry.get("status") in ("failed", "not_booked") \
+            and not entry.get("code"):
+        return "book"
+    if force:
         return "book"
     entry_fp = entry.get("board_fingerprint")
     slip_fp = slip.get("board_fingerprint")
@@ -121,6 +154,74 @@ def journal_decision(entry, slip, force=False):
             entry_fp != slip_fp:
         return "book_superseding"
     return "skip"
+
+
+def blocking_refusal(entry):
+    """Refusal line for a blocking entry, naming the status,
+    the leg set hash prefix, and the recovery evidence that
+    closes it. Never carries a code."""
+    leg_set = str(entry.get("leg_set_hash") or "")
+    prefix = leg_set[:12] if leg_set else "unrecorded"
+    return (
+        "REFUSED: Feeling Lucky journal holds status %s with "
+        "no code (leg set %s); a code may already exist "
+        "server-side, so this run mints nothing, forced or "
+        "not, until recovery evidence closes it: reload of a "
+        "found code proving leg identity then a journal "
+        "completion entry, or a recorded Peter decision that "
+        "no code exists" % (entry.get("status"), prefix))
+
+
+def code_record_refusal(entry, code_path):
+    """None when the code record beside a booked journal
+    entry exists and its generation and fingerprint match
+    the entry, else the refusal line. A booked journal with
+    no matching code record is the crash-after-journal-write
+    case; it never re-mints to rebuild the file."""
+    try:
+        with open(code_path, encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return (
+            "REFUSED: Feeling Lucky journal holds a booked "
+            "entry but the code record %s is a missing code "
+            "record; refusing to re-mint to rebuild it"
+            % code_path)
+    if not isinstance(record, dict) \
+            or record.get("generation_id") \
+            != entry.get("generation_id") \
+            or record.get("board_fingerprint") \
+            != entry.get("board_fingerprint"):
+        return (
+            "REFUSED: Feeling Lucky code record %s is a "
+            "mismatched code record beside the booked journal "
+            "entry (generation or board fingerprint differs); "
+            "refusing to re-mint" % code_path)
+    return None
+
+
+def intent_entry(slip, generation_id, requested, sels):
+    """The exact intent shape lane609 settles: status, note,
+    generation, both fingerprints, requested and bound leg
+    counts, both leg hashes over the bound selections with
+    category feeling_lucky, and intent time. No booked
+    field, no totalOdds, no code, so the journal validator
+    accepts it today with no schema edit."""
+    return {
+        "status": "intent",
+        "note": RECOVERY_NOTE,
+        "generation_id": generation_id,
+        "board_fingerprint": slip.get("board_fingerprint"),
+        "supersedes_board_fingerprint":
+            slip.get("supersedes_board_fingerprint"),
+        "requested": requested,
+        "bound_legs": len(sels),
+        "leg_identity_hash": booking_journal.leg_identity_hash(
+            sels, category=SLIP_NAME),
+        "leg_set_hash": booking_journal.leg_set_hash(
+            sels, category=SLIP_NAME),
+        "intent_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def skip_message(entry):
@@ -240,11 +341,49 @@ def main():
                   % block)
             return 2
 
+    # Journal lock (lane727 c5): after the suite gate and
+    # composition pass, before journal load, held across load,
+    # decision, binding, intent write, the post and its paced
+    # retry, and the final write. Released on every exit,
+    # including skip. Dry run takes no lock and writes
+    # nothing. Holding across the rate-limit wait is accepted:
+    # this lock guards only the Feeling Lucky journal, and
+    # releasing mid-attempt would reopen the duplicate mint
+    # window the intent exists to close.
+    lock_fh = None
+    if not args.dry_run:
+        try:
+            lock_fh = booking_journal.acquire_journal_lock(
+                journal_path)
+        except BlockingIOError:
+            print("REFUSED: Feeling Lucky journal lock is held "
+                  "by another run; refusing to mint beside a "
+                  "held journal lock")
+            return 2
+    try:
+        return _finish_booking(
+            args, run_dir, out_dir, journal_path, code_path,
+            slip, generation_id, legs)
+    finally:
+        if lock_fh is not None:
+            lock_fh.close()
+
+
+def _finish_booking(args, run_dir, out_dir, journal_path,
+                    code_path, slip, generation_id, legs):
     journal = _load_journal(journal_path)
-    decision = journal_decision(
-        journal.get("slips", {}).get(SLIP_NAME), slip, args.force)
+    entry = journal.get("slips", {}).get(SLIP_NAME)
+    decision = journal_decision(entry, slip, args.force)
+    if decision == "blocked":
+        print(blocking_refusal(entry))
+        return 2
     if decision == "skip":
-        print(skip_message(journal["slips"][SLIP_NAME]))
+        if not args.dry_run:
+            refusal = code_record_refusal(entry, code_path)
+            if refusal:
+                print(refusal)
+                return 2
+        print(skip_message(entry))
         return 0
 
     event_cache = {}
@@ -277,12 +416,64 @@ def main():
                   f"@{s['odds']} (analysed @{s['_analysed_odds']})")
         return 0
 
+    # Intent before post (lane727 c5): the archive move and
+    # the intent entry land in one atomic journal write, so
+    # an intent-write failure moves nothing and mints
+    # nothing. Only a prior code-bearing entry is archived;
+    # a prior failed entry is replaced without an archive
+    # move, so clean-failure retries do not grow the archive.
+    intent = intent_entry(slip, generation_id, len(legs), sels)
+    if entry and entry.get("code"):
+        archive_superseded(journal, slip.get("board_fingerprint"))
+    journal["slips"][SLIP_NAME] = intent
+    try:
+        booking_journal.validate_journal(journal)
+        bms.atomic_write_json(journal_path, journal)
+    except (OSError, ValueError) as e:
+        print(f"FATAL: Feeling Lucky intent write failed "
+              f"({type(e).__name__}): {e}; refusing before "
+              f"the post, because a code that cannot be "
+              f"journaled must not be minted")
+        return 2
+
+    def mark_outcome(status, error):
+        """Replace the intent with a failed or ambiguous
+        entry keeping the intent hashes. Returns False when
+        the marking write fails; the intent then remains on
+        disk and blocks any rerun, which is the safe state."""
+        marked = dict(intent)
+        marked["status"] = status
+        marked["error"] = error
+        marked[status + "_at_utc"] = \
+            datetime.now(timezone.utc).isoformat()
+        journal["slips"][SLIP_NAME] = marked
+        try:
+            booking_journal.validate_journal(journal)
+            bms.atomic_write_json(journal_path, journal)
+        except (OSError, ValueError) as exc:
+            print(f"FATAL: Feeling Lucky {status} journal "
+                  f"write failed ({type(exc).__name__}): "
+                  f"{exc}; the intent entry remains and "
+                  f"blocks any rerun until recovery evidence "
+                  f"closes it")
+            return False
+        return True
+
+    # Outcome classification is exact (lane609): a parsed
+    # non-success bizCode, including 19411 after the one
+    # paced retry, is a clean failure. Any exception from
+    # create_code, the AMBIGUITY invalid-code error or a
+    # transport failure after its internal retries, is
+    # ambiguous and never auto-retries. One intent covers
+    # the first post and the paced retry.
     code_info, resp = None, None
     try:
         code_info, resp = bms.create_code(sels)
     except Exception as e:
-        print(f"E3 FAILED ({type(e).__name__}): {e}")
-        return 1
+        error = f"{type(e).__name__}: {e}"
+        print(f"E3 AMBIGUOUS ({error}); marked ambiguous, "
+              f"never auto-retried")
+        return 1 if mark_outcome("ambiguous", error) else 2
     if code_info is None:
         biz = (resp or {}).get("bizCode")
         if biz == 19411:
@@ -292,31 +483,50 @@ def main():
             try:
                 code_info, resp = bms.create_code(sels)
             except Exception as e:
-                print(f"E3 RETRY FAILED ({type(e).__name__}): {e}")
-                return 1
+                error = f"{type(e).__name__}: {e}"
+                print(f"E3 RETRY AMBIGUOUS ({error}); marked "
+                      f"ambiguous, never auto-retried")
+                return 1 if mark_outcome(
+                    "ambiguous", error) else 2
+            biz = (resp or {}).get("bizCode")
         if code_info is None:
-            print(f"E3 FAILED bizCode={biz}: {str(resp)[:300]}")
-            return 1
+            error = f"bizCode={biz}: {str(resp)[:300]}"
+            print(f"E3 FAILED {error}; marked failed, a later "
+                  f"run may retry")
+            return 1 if mark_outcome("failed", error) else 2
 
     total = 1.0
     for s in sels:
         total *= s["odds"]
     total = round(total, 2)
-    if decision != "skip":
-        # Changed board, or a forced re-book: keep the old entry.
-        archive_superseded(journal, slip.get("board_fingerprint"))
     journal["slips"][SLIP_NAME] = {
+        "status": "booked",
         "code": code_info["code"],
         "generation_id": generation_id,
         "board_fingerprint": slip.get("board_fingerprint"),
         "supersedes_board_fingerprint":
             slip.get("supersedes_board_fingerprint"),
+        "requested": intent["requested"],
+        "bound_legs": intent["bound_legs"],
+        "leg_identity_hash": intent["leg_identity_hash"],
+        "leg_set_hash": intent["leg_set_hash"],
         "loadUrl": code_info["loadUrl"],
         "booked": len(sels),
         "totalOdds": total,
         "booked_at_utc": datetime.now(timezone.utc).isoformat(),
     }
-    bms.atomic_write_json(journal_path, journal)
+    try:
+        booking_journal.validate_journal(journal)
+        bms.atomic_write_json(journal_path, journal)
+    except (OSError, ValueError) as e:
+        print(f"FATAL: Feeling Lucky booked journal write "
+              f"failed ({type(e).__name__}): {e}; the intent "
+              f"entry remains on disk and blocks any rerun "
+              f"until recovery evidence closes it: reload of "
+              f"a found code proving leg identity then a "
+              f"journal completion entry, or a recorded Peter "
+              f"decision that no code exists")
+        return 2
     record = {
         "date": slip.get("date"),
         "generation_id": generation_id,
@@ -340,7 +550,14 @@ def main():
         "unmatched": unmatched,
     }
     os.makedirs(out_dir, exist_ok=True)
-    bms.atomic_write_json(code_path, record)
+    try:
+        bms.atomic_write_json(code_path, record)
+    except OSError as e:
+        print(f"FATAL: Feeling Lucky code record write failed "
+              f"({type(e).__name__}): {e}; the booked journal "
+              f"entry stands and a rerun refuses beside the "
+              f"missing code record instead of re-minting")
+        return 2
     print(f"Feeling Lucky: booked {len(sels)}/{len(legs)} "
           f"legs total {total} (ticket {code_info.get('ticket_legs')}); "
           f"code goes to WhatsApp only")
