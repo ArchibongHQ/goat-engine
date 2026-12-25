@@ -119,11 +119,16 @@ class DefaultsFailClosedTest(unittest.TestCase):
         return native.build_native_categories(chosen, **kw), excluded
 
     def test_no_ruling_no_booked_native_surface(self):
+        # Contract change lane 361: print population is separate
+        # from booking permission. No ruling still populates
+        # Stats Best for print, stamped not a booking ruling,
+        # and nothing books.
         entries, _ = self.entries([verdict(i) for i in range(1, 8)])
         by = {e["category"]: e for e in entries}
-        self.assertEqual(by["STATS_BEST"]["legs"], [])
-        self.assertIn("no story is live",
-                      by["STATS_BEST"]["empty_reason"])
+        self.assertEqual(len(by["STATS_BEST"]["legs"]), 7)
+        self.assertFalse(by["STATS_BEST"]["booked_surface"])
+        self.assertIn("not a booking ruling",
+                      by["STATS_BEST"]["print_population_reason"])
         self.assertTrue(by["STATS_RESULT_HANDICAP"]["legs"])
         self.assertFalse(
             by["STATS_RESULT_HANDICAP"]["booked_surface"])
@@ -150,11 +155,15 @@ class DefaultsFailClosedTest(unittest.TestCase):
         self.assertFalse(ns["booked_surface"])
         self.assertIn("prints only", ns["print_only_reason"])
         self.assertIn("Peter ruling", ns["print_only_reason"])
+        # Contract change lane 361: A5 is absolute in this
+        # module. A caller passing nonsenior_booked cannot book
+        # the print-only slip against the recorded decision.
         entries, _ = self.entries(
             vs, ruling=ruling(nonsenior_booked=True))
         ns = {e["category"]: e for e in entries}["NONSENIOR"]
         self.assertEqual(len(ns["legs"]), 1)
-        self.assertTrue(ns["booked_surface"])
+        self.assertFalse(ns["booked_surface"])
+        self.assertIn("A5", ns["print_only_reason"])
 
     def test_rung_identical_suppressed_and_sliced_stamp(self):
         entries, _ = self.entries(
@@ -185,8 +194,16 @@ class DefaultsFailClosedTest(unittest.TestCase):
         self.assertIn("Issue 1 remains open", held["status"])
         uncovered = {u["fixture"]: u["reason"]
                      for u in held["uncovered_finals"]}
-        self.assertIn("H2 v A2", uncovered)
+        # Contract change lane 361: the youth final now reaches
+        # the print-only Nonsenior category in production
+        # shape, so it is covered for print and not uncovered.
+        # The thin final stays uncovered and named.
+        self.assertNotIn("H2 v A2", uncovered)
+        ns = {e["category"]: e
+              for e in held["categories"]}["NONSENIOR"]
+        self.assertEqual(len(ns["legs"]), 1)
         self.assertIn("H3 v A3", uncovered)
+        self.assertTrue(held["coverage_reconciles"])
         self.assertTrue(all(
             not e["booked_surface"] for e in held["categories"]))
 
