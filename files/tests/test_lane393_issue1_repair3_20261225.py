@@ -139,7 +139,7 @@ class ProofPointerTest(unittest.TestCase):
                 self.assertFalse(
                     by["STATS_GOALS"]["booked_surface"])
 
-    def test_structured_pointer_and_true_book(self):
+    def test_structured_pointer_and_true_refuse(self):
         for journal, reload_ in (
                 (True, True),
                 ("journal:2026-12-25/STATS_GOALS",
@@ -149,7 +149,12 @@ class ProofPointerTest(unittest.TestCase):
                   "sha256": "a" * 64})):
             with self.subTest(journal=journal):
                 by = self.entries(self.ruling(journal, reload_))
-                self.assertTrue(by["STATS_GOALS"]["booked_surface"])
+                # True, pointer, path plus digest and
+                # digest-only shapes all refuse booking.
+                self.assertFalse(
+                    by["STATS_GOALS"]["booked_surface"])
+                self.assertFalse(
+                    by["STATS_GOALS"]["booking_eligible"])
                 self.assertFalse(by["STATS_BEST"]["booked_surface"])
 
 
