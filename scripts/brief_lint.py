@@ -92,14 +92,29 @@ proves nothing about Peter words. Pass lines therefore claim
 internal consistency only, source attestation not claimed, beside
 dispatch proof not claimed. Unknown rows must carry exact words
 null exactly: empty or whitespace wording refuses, because the
-recorded claim is null, not blank. Resource caps are named local
-checker bounds, not directive rules: text fields at most 100000
-characters, recovery places at most 128 distinct entries of at
-most 2048 characters each, recovery priority at most 1000000.
-Duplicate recovery priorities are lawful ties and pass. The
-generated stamp must start with a real YYYY-MM-DD date. The free
-text date field and date_iso agreement beyond non-empty text and
-a real date_iso is not validated here; that agreement is a named
+recorded claim is null, not blank. Non-empty text means visible
+content, lane 830: whitespace plus invisible format characters
+(zero-width space, joiner and non-joiner, word joiner, byte order
+mark and their format kin) alone refuse on exact and partial
+words, authority, row text, quote_covers and recovery places,
+even beside a recomputed hash, while real wording containing
+those characters inside visible text passes byte exact. Resource
+caps are named local checker bounds, not directive rules: every
+free text field at most 100000 characters, quote_covers included,
+recovery places at most 128 entries of at most 2048 characters
+each, distinct after normalising trailing space, non-breaking
+space and invisible variants for duplicate detection only, stored
+values byte exact, recovery priority at most 1000000. Duplicate
+recovery priorities are lawful ties and pass. The generated stamp
+reads a real YYYY-MM-DD date with Nigerian time, WAT or
+Africa/Lagos, optionally with a real HH:MM or HH:MM:SS time by
+space, comma or ISO T separator and a WAT, Nigerian time,
+Africa/Lagos or +01 offset zone, optionally a lane suffix; any
+other zone or remainder refuses, and a stamp in the future
+against the host clock read at the fixed +01 Nigerian offset
+refuses. The free text date field and date_iso agreement beyond
+non-empty text and a real date_iso is not validated here; that
+agreement is a named
 limit owned by the registry reader and the merge record.
 
 Dispatch wiring: the coordinator writes each brief to a file in the
@@ -131,6 +146,7 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 DEFAULT_REGISTRY = pathlib.Path(__file__).resolve().parent.parent / "docs" / "directive-registry.json"
 UNKNOWN_DECLARATION = "Unknown verbatim. Recorded substance only, not Peter words."
@@ -171,6 +187,85 @@ MAX_TEXT_FIELD_CHARS = 100000
 MAX_RECOVERY_PLACES = 128
 MAX_RECOVERY_PLACE_CHARS = 2048
 MAX_RECOVERY_PRIORITY = 1000000
+# Invisible-only text is empty text, lane 830. Ordinary strip keeps
+# zero-width and format characters, so an invisible-only quote with
+# a recomputed hash passed as non-empty. The helper below decides
+# emptiness on visible content only; stored wording is never
+# rewritten, so real text containing these characters inside
+# visible wording stays byte exact and hash exact.
+_INVISIBLE_EXTRA = frozenset("\u034f\u180e\u115f\u1160\u17b4\u17b5")
+
+
+def _is_invisible(char: str) -> bool:
+    return char.isspace() or char in _INVISIBLE_EXTRA \
+        or unicodedata.category(char) == "Cf"
+
+
+def _has_visible_content(value: str) -> bool:
+    return any(not _is_invisible(char) for char in value)
+
+
+def _place_key(place: str) -> str:
+    # Duplicate detection only: invisible characters read as space
+    # and whitespace runs collapse, so trailing-space, non-breaking
+    # space and zero-width variants of one place refuse as one
+    # place checked twice. The stored entry stays byte exact.
+    spaced = "".join(" " if _is_invisible(char) else char
+                     for char in place)
+    return " ".join(spaced.split())
+
+
+# Generated stamp exact shape, lane 830. The shipped producer form
+# is a real date plus Nigerian time plus a lane suffix. Timed forms
+# take space, comma or ISO T separators and only Nigerian zone
+# spellings or the fixed +01 offset; any other zone or remainder
+# refuses instead of riding unvalidated behind a real date.
+_GENERATED_STAMP = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})"
+    r"(?: (?:Nigerian time|WAT|Africa/Lagos)"
+    r"|(?:T| |, )(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?"
+    r"(?: (?:WAT|Nigerian time|Africa/Lagos)"
+    r"| ?\+01(?::00|00)?))"
+    r"(?:, lane \d+)?$")
+_NIGERIAN_OFFSET = datetime.timezone(datetime.timedelta(hours=1))
+
+
+def _generated_stamp_failure(stamp: str) -> str | None:
+    match = _GENERATED_STAMP.match(stamp)
+    if not match:
+        return ("registry: field generated_at_wat must read a real "
+                "YYYY-MM-DD date with Nigerian time, WAT or "
+                "Africa/Lagos, optionally a real HH:MM[:SS] time "
+                "and a WAT, Nigerian time, Africa/Lagos or +01 "
+                "zone, optionally a lane suffix; any other zone "
+                "or remainder refuses")
+    try:
+        day = datetime.date.fromisoformat(match.group(1))
+        if day.isoformat() != match.group(1):
+            raise ValueError
+        hour, minute, second = match.group(2), match.group(3), \
+            match.group(4)
+        fraction = (match.group(5) or "")[:6].ljust(6, "0")
+        moment = datetime.datetime(
+            day.year, day.month, day.day,
+            int(hour or 0), int(minute or 0), int(second or 0),
+            int(fraction), tzinfo=_NIGERIAN_OFFSET)
+    except ValueError:
+        return ("registry: field generated_at_wat must carry a real "
+                "date and a real time of day")
+    now = datetime.datetime.now(_NIGERIAN_OFFSET)
+    if hour is None:
+        future = day > now.date()
+    else:
+        future = moment > now
+    if future:
+        return ("registry: field generated_at_wat is in the future "
+                "against the host clock read at the fixed +01 "
+                "Nigerian offset; a generated stamp cannot postdate "
+                "its generation")
+    return None
+
+
 PETER_MENTION = re.compile(r"\b(?:peter(?:archibong)?|archibong)\b",
                            re.IGNORECASE)
 _NUMBER_WORD = (
@@ -348,26 +443,20 @@ def check_registry(registry: dict) -> list[str]:
             f"registry: schema must read {REGISTRY_SCHEMA!r}")
     for field in ("generated_at_wat", "authority_rule"):
         value = registry.get(field)
-        if not isinstance(value, str) or not value.strip():
-            failures.append(f"registry: field {field} must be non-empty text")
+        if not isinstance(value, str) \
+                or not _has_visible_content(value):
+            failures.append(
+                f"registry: field {field} must be non-empty visible "
+                "text, invisible-only text refuses")
         elif len(value) > MAX_TEXT_FIELD_CHARS:
             failures.append(
                 f"registry: field {field} exceeds the named local "
                 f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
     stamp = registry.get("generated_at_wat")
-    if isinstance(stamp, str) and stamp.strip():
-        match = re.match(r"^(\d{4}-\d{2}-\d{2})(?:\s|$)", stamp)
-        stamp_date = match.group(1) if match else None
-        try:
-            valid_stamp = stamp_date is not None and \
-                datetime.date.fromisoformat(stamp_date).isoformat() \
-                == stamp_date
-        except ValueError:
-            valid_stamp = False
-        if not valid_stamp:
-            failures.append(
-                "registry: field generated_at_wat must start with a "
-                "real YYYY-MM-DD date")
+    if isinstance(stamp, str) and _has_visible_content(stamp):
+        stamp_failure = _generated_stamp_failure(stamp)
+        if stamp_failure:
+            failures.append(stamp_failure)
     rows = registry.get("rows")
     if not isinstance(rows, list) or not rows:
         return failures + ["registry has no rows"]
@@ -397,8 +486,11 @@ def check_registry(registry: dict) -> list[str]:
                 failures.append(f"{rid}: extra field {field}")
         for field in NON_EMPTY_TEXT_FIELDS:
             value = row.get(field)
-            if not isinstance(value, str) or not value.strip():
-                failures.append(f"{rid}: field {field} must be non-empty text")
+            if not isinstance(value, str) \
+                    or not _has_visible_content(value):
+                failures.append(
+                    f"{rid}: field {field} must be non-empty visible "
+                    "text, invisible-only text refuses")
             elif len(value) > MAX_TEXT_FIELD_CHARS:
                 failures.append(
                     f"{rid}: field {field} exceeds the named local "
@@ -415,8 +507,14 @@ def check_registry(registry: dict) -> list[str]:
             failures.append(
                 f"{rid}: exact_peter_words exceeds the named local "
                 f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
+        covers_value = row.get("quote_covers")
+        if isinstance(covers_value, str) \
+                and len(covers_value) > MAX_TEXT_FIELD_CHARS:
+            failures.append(
+                f"{rid}: quote_covers exceeds the named local "
+                f"checker cap of {MAX_TEXT_FIELD_CHARS} characters")
         if status in ("exact", "partial"):
-            if not words or not words.strip():
+            if not words or not _has_visible_content(words):
                 failures.append(
                     f"{rid}: verbatim {status} but exact_peter_words is empty")
             elif digest != hashlib.sha256(words.encode("utf-8")).hexdigest():
@@ -429,7 +527,8 @@ def check_registry(registry: dict) -> list[str]:
                 failures.append(f"{rid}: exact row quote_covers must read 'whole recorded directive'")
             if status == "partial":
                 covers = row.get("quote_covers")
-                if not isinstance(covers, str) or not covers.strip() \
+                if not isinstance(covers, str) \
+                        or not _has_visible_content(covers) \
                         or covers == "whole recorded directive":
                     failures.append(f"{rid}: partial row must name in quote_covers what the fragment does not cover")
         elif status == "unknown":
@@ -472,18 +571,22 @@ def check_registry(registry: dict) -> list[str]:
                 "local checker cap; duplicate priorities are lawful ties")
         places = row.get("recovery_places_checked")
         if not isinstance(places, list) or not all(
-                isinstance(place, str) and place.strip() for place in places):
+                isinstance(place, str)
+                and _has_visible_content(place) for place in places):
             failures.append(
                 f"{rid}: recovery_places_checked must be a list of "
-                "non-empty text")
+                "non-empty visible text, invisible-only text refuses")
         elif len(places) > MAX_RECOVERY_PLACES:
             failures.append(
                 f"{rid}: recovery_places_checked exceeds the named "
                 f"local checker cap of {MAX_RECOVERY_PLACES} entries")
-        elif len(set(places)) != len(places):
+        elif len({_place_key(place) for place in places}) != len(places):
             failures.append(
                 f"{rid}: recovery_places_checked entries must be "
-                "distinct, a duplicated place checks nothing twice")
+                "distinct after normalising trailing space, "
+                "non-breaking space and invisible variants for "
+                "duplicate detection, a duplicated place checks "
+                "nothing twice")
         elif any(len(place) > MAX_RECOVERY_PLACE_CHARS
                  for place in places):
             failures.append(
