@@ -46,8 +46,9 @@ helper calls carrying a numeric count such as keep_best(legs, 2)
 or head(sorted(legs, key=rank), 2), selection helpers naming a
 count in the function name such as trim_to_two, first_two,
 take_two, choose_two, best_two, pick_top_two, grab_two,
-shortlist_two, first_eleven, trim_eleven, grab_twentyone or
-top2, where the count ends the name or carries a selection
+shortlist_two, first_eleven, trim_eleven, grab_twentyone,
+top2, or the camel case forms trimEleven and grabLegs2, where
+the count ends the name or carries a selection
 noun, singular or plural, such as top2_legs, top2_leg or
 take_3_legs, or follows the noun as in grab_legs2, while the
 same helpers with no count in name or
@@ -58,13 +59,23 @@ comparison fences whose block continues, breaks, returns, raises,
 drops, collects, empties a collection, filters by assignment or
 by slice assign filter comprehension, assigns from a removal
 helper, deletes an item, or writes an eligibility flag by
-assignment, setattr or dict update, such as leg.bookable = False,
-setattr(leg, 'bookable', False), leg.update(bookable=False) or
-leg.update({'label': 'x', 'eligible': False}), where a flag key
-anywhere in the update judges in every ordinary spelling, a
-dict literal, a star dict, a dict() call or a pair sequence,
-at a boolean or falsy value such as eligible 0 or None, and
-key order or spelling cannot hide it,
+assignment, setattr, dict update, setdefault, dict merge
+assignment or in-place dict union, such as
+leg.bookable = False, setattr(leg, 'bookable', False),
+leg.update(bookable=False),
+leg.update({'label': 'x', 'eligible': False}),
+leg.setdefault('eligible', False),
+leg = leg | {'eligible': False} or
+leg |= {'eligible': False}. Flag writes judge on the logical
+statement by syntax tree, not on one physical line, so a
+multiline dict, keyword or pair body, list pairs, a comma
+inside an earlier label value, a label built by a call with
+two arguments, a dict or pair sequence beside an eligible
+keyword, an unpacked dict beside the flag key, and an empty
+string, list, dict or tuple value all judge in every ordinary
+spelling, a dict literal, a star dict, a dict() call or a pair
+sequence, at a boolean or falsy value such as eligible 0 or
+None. Key order, spelling and line breaks cannot hide it,
 while a label or seen flag write does not judge, boolean assignment
 and conditional expressions carrying a numeric comparison,
 eligibility names in conditions, discard and remove calls, ban
@@ -84,7 +95,15 @@ setattr name built by concatenation, a flag write through
 leg.__dict__ or vars(leg), and object.__setattr__ do not judge
 here. A pattern detector cannot close those shapes; the wired
 caller plus human review carry them, and finding one in a diff
-is a review stop, never a pass. A condition
+is a review stop, never a pass. The same named limit covers
+the remaining ordinary forms the structural judge does not
+read: a flag value computed or held in a variable, a mapping
+built earlier and passed as update(mapping), a dynamic flag
+key, an aliased update or setdefault method, and a merge done
+inside a helper function. Those shapes are a detector limit
+for human review and the merge record to name, never a silent
+pass, and a pass from this checker is never proof that a diff
+carries no invented rule. A condition
 with a rule word or numeric comparison is judged with its following
 block, including a condition spanning lines, and an added enforcing
 body under existing context conditions judges the enclosing rule
@@ -201,7 +220,10 @@ after the lane 326 repair it is 515, the widened body, slice,
 helper and config shapes naming three more lines. After the lane
 353 repair the recount is still 515: the setattr, dict update,
 slice assign and count in name shapes name no new slip builder
-line. That count is
+line. After the lane 410 structural repair the recount is
+still 515, first lines 273, 329, 330, 331 and 348: judging
+flag writes on the logical statement names no new slip
+builder line and drops none. That count is
 detector findings, never 515 proven invented rules: it mixes real
 legacy rules with naming noise the annotation programme must judge
 line by line. It is the annotation programme owed before the

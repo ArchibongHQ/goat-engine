@@ -1003,5 +1003,78 @@ class Lane383Probes(unittest.TestCase):
         self.assertEqual(full_blocks(lawful), [])
 
 
+class Lane403Probes(unittest.TestCase):
+    """Structural update statements from lane 403 must block."""
+
+    def test_multiline_and_composite_updates_block(self):
+        bodies = [
+            "    leg.update({\n"
+            "        'label': 'x',\n"
+            "        'eligible': False})\n",
+            "    leg.update(\n"
+            "        label='x',\n"
+            "        eligible=False)\n",
+            "    leg.update([\n"
+            "        ('label', 'x'),\n"
+            "        ('eligible', False)])\n",
+            "    leg.update([['label', 'x'],"
+            " ['eligible', False]])\n",
+            "    leg.update((['label', 'x'],"
+            " ['bookable', False]))\n",
+            "    leg.update({'label': 'a,b',"
+            " 'eligible': False})\n",
+            "    leg.update(label='a,b', eligible=False)\n",
+            "    leg.update([('label', 'a,b'),"
+            " ('eligible', False)])\n",
+            "    leg.update(label=make_label('a', 'b'),"
+            " eligible=False)\n",
+            "    leg.update({'label': 'x'}, eligible=False)\n",
+            "    leg.update([('label', 'x')], eligible=False)\n",
+            "    leg.update(**extra, eligible=False)\n",
+            "    leg.update({**extra, 'eligible': False})\n",
+            "    leg.update({'eligible': ''})\n",
+            "    leg.update({'eligible': []})\n",
+            "    leg.update({'eligible': {}})\n",
+            "    leg.update({'eligible': ()})\n",
+            "    leg.update(eligible='')\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.update({\n"
+                  "        'label': 'a,b',\n"
+                  "        'seen': 0})\n"
+                  "    leg.update(\n"
+                  "        label=make_label('a', 'b'),\n"
+                  "        seen=True)\n"
+                  "    leg.update([['label', 'x'],"
+                  " ['seen', False]])\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_other_flag_writes_and_camel_helpers_block(self):
+        bodies = [
+            "    leg.setdefault('eligible', False)\n",
+            "    leg = leg | {'eligible': False}\n",
+            "    leg = {**leg, 'eligible': False}\n",
+            "    leg |= {'eligible': False}\n",
+            "    leg |= dict(eligible=False)\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.setdefault('label', 'x')\n"
+                  "    leg = leg | {'label': 'x'}\n"
+                  "    leg |= {'seen': False}\n")
+        self.assertEqual(full_blocks(lawful), [])
+        for shape in ("legs = trimEleven(legs)\n",
+                      "legs = grabLegs2(legs)\n"):
+            self.assertTrue(full_blocks(shape), shape)
+        lawful_helpers = ("report = trimElevenReports(legs)\n"
+                          "report = grabLegs2Report(legs)\n")
+        self.assertEqual(full_blocks(lawful_helpers), [])
+
+
 if __name__ == "__main__":
     unittest.main()
