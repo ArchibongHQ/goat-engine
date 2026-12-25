@@ -1076,5 +1076,70 @@ class Lane403Probes(unittest.TestCase):
         self.assertEqual(full_blocks(lawful_helpers), [])
 
 
+class Lane419Probes(unittest.TestCase):
+    """Truthy literals, tuple targets and augmented writes block."""
+
+    def test_truthy_literal_flag_writes_block(self):
+        bodies = [
+            "    leg.update(eligible=1)\n",
+            "    leg.update(eligible='yes')\n",
+            "    leg.update(eligible=[1])\n",
+            "    leg.update({'bookable': 1})\n",
+            "    leg.eligible = 1\n",
+            "    leg['bookable'] = 'yes'\n",
+            "    setattr(leg, 'eligible', 1)\n",
+            "    leg = leg | {'eligible': 1}\n",
+            "    leg |= {'eligible': 1}\n",
+            "    leg.setdefault('eligible', 1)\n",
+            "    leg.update(eligible=True)\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.update(label='yes', seen=1)\n"
+                  "    leg.label = 'yes'\n"
+                  "    leg['seen'] = 1\n"
+                  "    setattr(leg, 'label', 'yes')\n"
+                  "    leg = leg | {'label': 'yes'}\n"
+                  "    leg |= {'seen': 1}\n"
+                  "    leg.setdefault('label', 'yes')\n"
+                  "    data = {'eligible': 1}\n"
+                  "    report = trimElevenReports(legs)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_tuple_targets_and_augmented_flag_writes_block(self):
+        bodies = [
+            "    leg.eligible, leg.label = False, 'x'\n",
+            "    [leg.bookable, leg.label] = [1, 'x']\n",
+            "    (leg.eligible, (leg.label, leg.seen)) ="
+            " False, ('x', True)\n",
+            "    leg.label, leg.eligible = 'x', 1\n",
+            "    leg.eligible, *rest = False, 'x', 'y'\n",
+            "    *rest, leg.eligible = 'x', 'y', False\n",
+            "    leg.eligible, leg.label, leg.seen ="
+            " False, *['x', True]\n",
+            "    leg.eligible &= False\n",
+            "    leg['eligible'] &= False\n",
+            "    leg.eligible |= 1\n",
+            "    leg['bookable'] += 1\n",
+            "    leg.eligible = other = 1\n",
+            "    leg.eligible: bool = 1\n",
+        ]
+        for body in bodies:
+            text = "if leg.odds > 2.10:\n" + body
+            self.assertTrue(full_blocks(text), body)
+        lawful = ("if leg.odds > 2.10:\n"
+                  "    leg.label, leg.seen = 'x', 1\n"
+                  "    data, label = {'eligible': 1}, 'x'\n"
+                  "    leg.label += 'x'\n"
+                  "    leg['seen'] += 1\n"
+                  "    leg.eligible = keep\n"
+                  "    leg.update(eligible=keep)\n"
+                  "    leg.eligible, leg.label = keep, 'x'\n"
+                  "    leg.eligible &= keep\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+
 if __name__ == "__main__":
     unittest.main()
