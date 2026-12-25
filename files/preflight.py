@@ -826,7 +826,14 @@ _BODY_PATTERNS = (
         r"\b(TBD|TODO|FIXME|XXX|LIFT_SCOPE_HASH|"
         r"FINAL_MERGED_HEAD)\b|<[A-Za-z][A-Za-z0-9_-]*>|"
         r"\{\{[^}]+\}\}|%[A-Z][A-Z0-9_]*%|"
-        r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Z][A-Z0-9_]*", re.I)),
+        # An escaped dollar is literal text, never a
+        # placeholder, so the escaped dollar delimiter
+        # beside the real line stays clean; a doubled
+        # backslash leaves the dollar live and still hits
+        # (lane809 low four). The plain dollar form keeps
+        # the named Gate0 scope limit above.
+        r"(?<!\\)(?:\\\\)*(\$\{[A-Za-z_][A-Za-z0-9_]*\}|"
+        r"\$[A-Z][A-Z0-9_]*)", re.I)),
 )
 _COPY_VERBS = frozenset(
     ("cp", "rsync", "install", "mv", "ditto", "scp"))
@@ -1332,17 +1339,30 @@ def _heredoc_delimiters(line):
                 # inside the word and expands the content, so a
                 # narrow character class queues nothing and a
                 # strict line in content counts on paper while
-                # never running (lane784). A hash word is a
-                # shell syntax error; queueing it fails closed
-                # the same way. An escaped character joins the
-                # word literally and quotes the whole delimiter,
-                # leading, mid-word, or doubled backslash alike;
-                # the closing word is the unescaped text,
-                # matched exactly. A quote mark still ends the
-                # word, so the partially quoted form keeps
-                # failing closed as unterminated (lane764).
+                # never running (lane784). An escaped character
+                # joins the word literally and quotes the whole
+                # delimiter, leading, mid-word, or doubled
+                # backslash alike; the closing word is the
+                # unescaped text, matched exactly. A quote mark
+                # still ends the word, so the partially quoted
+                # form keeps failing closed as unterminated
+                # (lane764).
+                if line[j:j + 1] == "#":
+                    # A hash-leading word is a shell syntax
+                    # error and nothing after it runs, so it
+                    # queues a delimiter no line can close:
+                    # strict in content and strict after the
+                    # would-be closer both hit F6 with F10 and
+                    # can never paper-pass (lane809 low one,
+                    # Gate0 decision). A hash inside the word,
+                    # escaped, or quoted stays lawful below.
+                    found.append(("\n", strip_tabs, False))
+                    i = len(line)
+                    started = True
+                    continue
                 chars = []
                 quoted = False
+                unclosable = False
                 k = j
                 while k < len(line):
                     ch = line[k]
@@ -1350,11 +1370,40 @@ def _heredoc_delimiters(line):
                         chars.append(line[k + 1])
                         quoted = True
                         k += 2
+                    elif ch == "$" and line[k + 1:k + 2] == "(":
+                        # A substitution-shaped word is literal
+                        # in shell, spaces inside included, and
+                        # closes on its exact text while the
+                        # content expands, verified by running
+                        # it; stopping at the parenthesis hit
+                        # F10 on a lawful body (lane809 low
+                        # two). An unclosed shape is a syntax
+                        # error and queues unclosable instead.
+                        end = _matching_paren(line, k + 1)
+                        if end is None:
+                            unclosable = True
+                            break
+                        chars.append(line[k:end])
+                        k = end
                     elif ch not in " \t;|&<>()'\"":
                         chars.append(ch)
                         k += 1
                     else:
                         break
+                if chars and line[k:k + 1] == "(":
+                    # A plain parenthesis hard against the
+                    # word is a shell syntax error, not a
+                    # terminator: queueing the plain word let
+                    # a matching closer scan clean while
+                    # nothing runs. Unclosable, same Gate0
+                    # decision as the hash form. A closing
+                    # parenthesis stays a lawful subshell end.
+                    unclosable = True
+                if unclosable:
+                    found.append(("\n", strip_tabs, False))
+                    i = len(line)
+                    started = True
+                    continue
                 if chars:
                     found.append(
                         ("".join(chars), strip_tabs, quoted))
@@ -1575,7 +1624,16 @@ def scan_body_bytes(data):
         if heredocs:
             delimiter, strip_tabs, quoted, _opener = heredocs[0]
             candidate = line.lstrip("\t") if strip_tabs else line
-            if candidate == delimiter:
+            # The split artefact after a final newline is not
+            # a physical empty line, so it never closes an
+            # empty delimiter: that heredoc is unterminated
+            # and hits F10 at the opener, while an explicit
+            # empty line before it still closes (lane809 low
+            # three).
+            artefact = (delimiter == ""
+                        and index == len(physical) - 1
+                        and data.endswith(b"\n"))
+            if candidate == delimiter and not artefact:
                 heredocs.pop(0)
             else:
                 # Heredoc content is file content, never commands:
