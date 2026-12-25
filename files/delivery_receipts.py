@@ -317,6 +317,22 @@ def load_delivery_receipts(path_or_run_dir):
     return _validate_doc(doc, path)
 
 
+def _safe_conflict_label(conflict):
+    """Hash prefix label for generation conflict text.
+
+    Conflict text embeds raw generation values from source
+    artefacts. The merged receipts document is copied into
+    Feeling Lucky records and printed by gates, so the merge
+    carries shape, length class and a hash prefix label only.
+    The prefix is a label, never an identity decision.
+    """
+    digest = hashlib.sha256(
+        str(conflict).encode("utf-8", "replace")).hexdigest()
+    return ("generation conflict sha256:%s (%s)"
+            % (digest[:12],
+               booking_journal.safe_value_label(conflict)))
+
+
 def load_delivery_receipts_set(path_or_run_dir):
     """Read canonical receipts plus legacy correction sibling files.
 
@@ -350,7 +366,10 @@ def load_delivery_receipts_set(path_or_run_dir):
         conflict = board_generation.find_generation_conflict(
             doc, os.path.basename(path))
         if conflict:
-            generation_conflicts.append(conflict)
+            generation_conflicts.append(
+                "%s.generation_conflict: %s"
+                % (os.path.basename(path),
+                   _safe_conflict_label(conflict)))
         explicit_rows = {
             row.get("correction_id"): row
             for row in (doc.get("corrections") or [])
@@ -504,6 +523,10 @@ def load_delivery_receipts_set(path_or_run_dir):
         enumerate(declarations),
         key=lambda item: (
             first_sent.get(item[1]["correction_id"], "~"), item[0]))]
+    for row in declarations:
+        if row.get("generation_conflict"):
+            row["generation_conflict"] = _safe_conflict_label(
+                row["generation_conflict"])
     latest = declarations[-1] if declarations else {}
     merged = {
         "schema": SCHEMA,
@@ -754,10 +777,12 @@ def declare_correction(path_or_run_dir, *, correction_id,
             run_dir,
             ("verdicts.json", "slips.json", "arbiter_record.json"))
     except board_generation.GenerationConflict as exc:
+        # From None: the message is sanitised, and the chain
+        # must not print the raw conflict text in a traceback.
         raise ReceiptError(
             "board generation identity conflict in source "
             "artefacts (%s)"
-            % booking_journal.safe_value_label(str(exc)))
+            % booking_journal.safe_value_label(str(exc))) from None
     if generation_id and source_generation and \
             generation_id != source_generation:
         raise ReceiptError(
