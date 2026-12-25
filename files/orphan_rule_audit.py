@@ -564,7 +564,12 @@ def _structural_flag_write(text):
 # families: a subscript key built by concatenation or a call,
 # a runtime write through vars of a hinted receiver, a tracked
 # mapping mutated at runtime before it flows, and a renamed
-# container alias carrying the hint until reassigned.
+# container alias carrying the hint until reassigned. Lane763
+# closes the lane760 spellings in the same families: a walrus
+# rename binds the hint like a plain assignment, a tracked
+# flag mapping assigned into a hinted target judges its
+# tracked state, and a runtime write through getattr dict
+# unwraps exactly as vars unwraps.
 # Cross-file helpers, reflection beyond a folded getattr
 # name, branch-sensitive dataflow and loop-carried shapes
 # stay human review: statements walk in source order, both
@@ -602,13 +607,30 @@ def _pure_merge_name(name):
 _UNJUDGED = "unjudged_computed_rule"
 
 
-def _unwrap_vars(node):
-    """vars(obj) writes the object dict; judge the object."""
-    if isinstance(node, ast.Call) and isinstance(
-            node.func, ast.Name) and node.func.id == "vars" \
-            and len(node.args) == 1 and not node.keywords:
-        return node.args[0]
-    return node
+def _unwrap_receiver(node):
+    """Judge the object behind a receiver spelling.
+
+    vars(obj) and getattr(obj, '__dict__') write the object
+    dict, and a walrus receiver (thing := leg) is the bound
+    value, so each unwraps to the object it writes. A folded
+    getattr name unwraps in the judge methods, where folding
+    is available; the literal name unwraps here.
+    """
+    while True:
+        if isinstance(node, ast.NamedExpr):
+            node = node.value
+            continue
+        if isinstance(node, ast.Call) and isinstance(
+                node.func, ast.Name) and not node.keywords:
+            if node.func.id == "vars" and len(node.args) == 1:
+                node = node.args[0]
+                continue
+            if node.func.id == "getattr" and len(node.args) == 2 \
+                    and isinstance(node.args[1], ast.Constant) \
+                    and node.args[1].value == "__dict__":
+                node = node.args[0]
+                continue
+        return node
 
 
 def _dotted(node):
@@ -616,7 +638,7 @@ def _dotted(node):
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
-    node = _unwrap_vars(node)
+    node = _unwrap_receiver(node)
     if isinstance(node, ast.Subscript):
         return _dotted(node.value)
     if isinstance(node, ast.Name):
@@ -626,9 +648,9 @@ def _dotted(node):
 
 
 def _root_name(node):
-    node = _unwrap_vars(node)
+    node = _unwrap_receiver(node)
     while isinstance(node, (ast.Attribute, ast.Subscript)):
-        node = _unwrap_vars(node.value)
+        node = _unwrap_receiver(node.value)
     return node.id if isinstance(node, ast.Name) else ""
 
 
@@ -743,6 +765,8 @@ class _ComputedJudge:
 
     # -- constant folding -------------------------------------
     def fold(self, node, env, depth=0):
+        if isinstance(node, ast.NamedExpr):
+            return self.fold(node.value, env, depth)
         if isinstance(node, ast.Constant):
             if isinstance(node.value,
                           (str, int, float, bool, bytes)) \
@@ -1021,6 +1045,8 @@ class _ComputedJudge:
         return _map_state(entries, unknown_keys)
 
     def eval_mapping(self, node, env, depth=0):
+        if isinstance(node, ast.NamedExpr):
+            return self.eval_mapping(node.value, env, depth)
         if isinstance(node, ast.Dict):
             entries = {}
             states = []
@@ -1129,6 +1155,8 @@ class _ComputedJudge:
             for ret in returns])
 
     def classify(self, node, env, depth=0):
+        if isinstance(node, ast.NamedExpr):
+            return self.classify(node.value, env, depth)
         known, value = self.fold(node, env, depth)
         if known and not isinstance(value, dict):
             return ("const", value)
@@ -1146,7 +1174,7 @@ class _ComputedJudge:
                 return ("container", (True,
                                       _singular_hint(node, env)))
             return ("unknown", None)
-        if _unwrap_vars(node) is not node or isinstance(
+        if _unwrap_receiver(node) is not node or isinstance(
                 node, (ast.Attribute, ast.Subscript)):
             if _container_hint(node, env):
                 return ("container", (True,
@@ -1155,6 +1183,11 @@ class _ComputedJudge:
                 node.func, ast.Name) and node.func.id == "getattr" \
                 and len(node.args) >= 2:
             known_name, name = self.fold(node.args[1], env, depth)
+            if known_name and name == "__dict__":
+                if _container_hint(node.args[0], env):
+                    return ("container", (True, _singular_hint(
+                        node.args[0], env)))
+                return ("unknown", None)
             method = name if known_name and name in \
                 _MUTATING_METHODS else None
             if known_name and name not in _MUTATING_METHODS:
@@ -1202,7 +1235,7 @@ class _ComputedJudge:
         unjudged. A known label mutation merges clean. State
         mutates in place so a mapping alias shares it.
         """
-        receiver = _unwrap_vars(receiver)
+        receiver = _unwrap_receiver(receiver)
         if not isinstance(receiver, ast.Name):
             return
         entry = env.get(receiver.id)
@@ -1286,7 +1319,32 @@ class _ComputedJudge:
             return
         if isinstance(func, ast.Attribute) \
                 and func.attr in _MUTATING_METHODS:
-            receiver = _unwrap_vars(func.value)
+            receiver = _unwrap_receiver(func.value)
+            if isinstance(receiver, ast.Call) and isinstance(
+                    receiver.func, ast.Name) \
+                    and receiver.func.id == "getattr" \
+                    and len(receiver.args) >= 2:
+                # A folded dict name unwraps like vars; a
+                # runtime name on a hinted receiver could be
+                # the dict, so it surfaces unjudged. A known
+                # other attribute is ordinary data.
+                known_name, attr_name = self.fold(
+                    receiver.args[1], env, depth)
+                if known_name and attr_name == "__dict__":
+                    receiver = _unwrap_receiver(receiver.args[0])
+                elif known_name:
+                    return
+                elif _container_hint(receiver.args[0], env) \
+                        and (node.args or node.keywords):
+                    self.note(node, _UNJUDGED)
+                    return
+                else:
+                    # The runtime name could be the dict of a
+                    # tracked mapping, so its state goes stale
+                    # exactly as a runtime method call makes it.
+                    self._mutate_tracked(
+                        receiver.args[0], None, node, env, depth)
+                    return
             hint = _container_hint(receiver, env)
             base = _dotted(receiver).split(".")[0]
             if func.attr == "update":
@@ -1387,6 +1445,9 @@ class _ComputedJudge:
         could all build the flag name. Arithmetic carrying a
         numeric literal is list indexing and stays clean.
         """
+        if isinstance(node, ast.NamedExpr):
+            return self._runtime_key_judged(node.value, env,
+                                            depth)
         if isinstance(node, ast.Call):
             return True
         if isinstance(node, ast.UnaryOp) and isinstance(
@@ -1433,8 +1494,30 @@ class _ComputedJudge:
         if isinstance(target, ast.Subscript):
             if isinstance(target.slice, ast.Slice):
                 return
-            receiver = _unwrap_vars(target.value)
+            receiver = _unwrap_receiver(target.value)
             known, key = self.fold(target.slice, env, depth)
+            if isinstance(receiver, ast.Call) and isinstance(
+                    receiver.func, ast.Name) \
+                    and receiver.func.id == "getattr" \
+                    and len(receiver.args) >= 2:
+                known_name, attr_name = self.fold(
+                    receiver.args[1], env, depth)
+                if known_name and attr_name == "__dict__":
+                    receiver = _unwrap_receiver(receiver.args[0])
+                elif known_name:
+                    receiver = ast.Constant(value=None)
+                else:
+                    if not known and _singular_hint(
+                            receiver.args[0], env) \
+                            and self._runtime_key_judged(
+                                target.slice, env, depth):
+                        self.note(target, _UNJUDGED)
+                    source = _unwrap_receiver(receiver.args[0])
+                    if isinstance(source, ast.Name):
+                        entry = env.get(source.id)
+                        if entry and entry[0] == "mapping":
+                            entry[1]["unknown_keys"] = True
+                    receiver = ast.Constant(value=None)
             if known and key in _FLAG_NAME_SET:
                 state = self.value_state(value, env, depth)
                 self.note(target, "unmapped_rule"
@@ -1487,6 +1570,44 @@ class _ComputedJudge:
         helper_call = isinstance(value, ast.Call) and isinstance(
             value.func, ast.Name) and value.func.id in self.helpers
         if not (merge_shaped or helper_call):
+            # A tracked mapping assigned into a hinted target
+            # is the same flag write as the literal mapping or
+            # a merge spelling into that target, so its tracked
+            # state judges here: unmapped on a known flag
+            # entry, unjudged on unknown parts. Into an
+            # unhinted name it stays plain data until flow.
+            pairs = []
+            for target in targets:
+                if isinstance(target, (ast.Tuple, ast.List)):
+                    values = self.seq_nodes(value, env, depth) \
+                        if value is not None else None
+                    for pos, elt in enumerate(target.elts):
+                        if values is not None \
+                                and pos < len(values):
+                            pairs.append((elt, values[pos]))
+                else:
+                    pairs.append((target, value))
+            for target, paired in pairs:
+                # Only a name target replaces the hinted
+                # container itself. A subscript or attribute
+                # field write with a known non-flag key is
+                # ordinary data, whatever value it carries.
+                if not isinstance(target, ast.Name):
+                    continue
+                source = _unwrap_receiver(paired)
+                if not isinstance(source, ast.Name):
+                    continue
+                entry = env.get(source.id)
+                if not entry or entry[0] != "mapping":
+                    continue
+                if not _container_hint(target, env):
+                    continue
+                base = _dotted(target).split(".")[0]
+                verdict = _state_verdict(
+                    entry[1], base_names={base},
+                    allow_unjudged=True)
+                if verdict is not None:
+                    self.note(paired, verdict)
             return
         state = self.eval_mapping(value, env, depth)
         if isinstance(value, ast.Call) and isinstance(
@@ -1515,6 +1636,39 @@ class _ComputedJudge:
             if hint and verdict is not None:
                 self.note(value, verdict)
 
+    def bind_walrus(self, node, env, depth=0):
+        """Bind walrus targets in one statement expression.
+
+        A walrus rename carries hint and singular flags like
+        a plain assignment, and a walrus into a hinted target
+        judges like that assignment. Nested function, class,
+        and lambda scopes bind their own names, so their
+        bodies are not walked here. Source order decides
+        reassignment, matching statement order elsewhere.
+        """
+        if node is None:
+            return
+        found = []
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, (ast.Lambda, ast.FunctionDef,
+                                    ast.AsyncFunctionDef,
+                                    ast.ClassDef)):
+                continue
+            if isinstance(current, ast.NamedExpr):
+                found.append(current)
+            for child in ast.iter_child_nodes(current):
+                if not isinstance(child, ast.stmt):
+                    stack.append(child)
+        found.sort(key=lambda item: (item.lineno,
+                                     item.col_offset))
+        for item in found:
+            self.judge_assign([item.target], item.value, env,
+                              depth)
+            env[item.target.id] = self.classify(
+                item.value, env, depth)
+
     def bind_targets(self, targets, value, env, depth=0):
         for target in targets:
             if isinstance(target, ast.Name):
@@ -1542,6 +1696,7 @@ class _ComputedJudge:
         if isinstance(node, (ast.FunctionDef,
                              ast.AsyncFunctionDef)):
             for default in node.args.defaults:
+                self.bind_walrus(default, env, depth)
                 self.walk_calls(default, env, depth)
             bound = _copy_env(env)
             params = [arg.arg for arg in node.args.posonlyargs]
@@ -1562,6 +1717,7 @@ class _ComputedJudge:
             return
         if isinstance(node, ast.Assign):
             self.judge_assign(node.targets, node.value, env, depth)
+            self.bind_walrus(node.value, env, depth)
             self.walk_calls(node.value, env, depth)
             self.bind_targets(node.targets, node.value, env, depth)
             return
@@ -1569,6 +1725,7 @@ class _ComputedJudge:
             if node.value is not None:
                 self.judge_assign([node.target], node.value, env,
                                   depth)
+                self.bind_walrus(node.value, env, depth)
                 self.walk_calls(node.value, env, depth)
                 self.bind_targets([node.target], node.value, env,
                                   depth)
@@ -1583,6 +1740,7 @@ class _ComputedJudge:
                     state, base_names={base}, allow_unjudged=hint)
                 if hint and verdict is not None:
                     self.note(node, verdict)
+            self.bind_walrus(node.value, env, depth)
             self.walk_calls(node.value, env, depth)
             if isinstance(node.target, ast.Name):
                 entry = env.get(node.target.id)
@@ -1603,14 +1761,17 @@ class _ComputedJudge:
                 env[node.target.id] = ("unknown", None)
             return
         if isinstance(node, (ast.Expr, ast.Return)):
+            self.bind_walrus(node.value, env, depth)
             self.walk_calls(node.value, env, depth)
             return
         if isinstance(node, (ast.If, ast.While)):
+            self.bind_walrus(node.test, env, depth)
             self.walk_calls(node.test, env, depth)
             self.walk_body(node.body, env, depth)
             self.walk_body(node.orelse, env, depth)
             return
         if isinstance(node, (ast.For, ast.AsyncFor)):
+            self.bind_walrus(node.iter, env, depth)
             self.walk_calls(node.iter, env, depth)
             self.bind_targets([node.target], None, env, depth)
             self.walk_body(node.body, env, depth)
@@ -1618,6 +1779,7 @@ class _ComputedJudge:
             return
         if isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
+                self.bind_walrus(item.context_expr, env, depth)
                 self.walk_calls(item.context_expr, env, depth)
                 if item.optional_vars is not None:
                     self.bind_targets([item.optional_vars], None,
@@ -1649,6 +1811,7 @@ class _ComputedJudge:
             if isinstance(child, ast.stmt):
                 self.stmt(child, env, depth)
             elif isinstance(child, ast.expr):
+                self.bind_walrus(child, env, depth)
                 self.walk_calls(child, env, depth)
 
 

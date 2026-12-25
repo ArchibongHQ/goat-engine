@@ -1534,5 +1534,117 @@ class Lane754PlainData(unittest.TestCase):
             self.assertIn("unmapped_rule", self.codes(text), text)
 
 
+class Lane763WalrusTrackedGetattr(unittest.TestCase):
+    """Lane760 rename and flow spellings judge like literal ones.
+
+    A walrus rename binds the hint, a tracked flag mapping
+    assigned into a hinted target judges its tracked state,
+    and a runtime write through getattr dict unwraps exactly
+    as vars unwraps. Unhinted walrus, walrus arithmetic, plain
+    counts into leg, label-only tracked mappings, and getattr
+    of an unhinted receiver stay clean.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_walrus_rename_binds_hint(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    (thing := leg).update(patch)\n",
+            "def apply(patch):\n"
+            "    x = (thing := leg)\n"
+            "    thing.update(patch)\n",
+            "def apply(key):\n"
+            "    (thing := leg)[key] = False\n",
+            "def apply(key):\n"
+            "    (thing := leg).setdefault(key, False)\n",
+            "def apply(patch):\n"
+            "    if (thing := leg):\n"
+            "        thing.update(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        flagged = "(thing := leg).update({'eligible': False})\n"
+        self.assertIn("unmapped_rule", self.codes(flagged), flagged)
+        lawful = ("def apply(settings, i):\n"
+                  "    (thing := config).update(settings)\n"
+                  "    row[(n := i + 1)] = cand\n"
+                  "def reset(patch):\n"
+                  "    (thing := leg)\n"
+                  "    (thing := config)\n"
+                  "    thing.update(patch)\n"
+                  "(thing := leg)['seen'] = True\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_tracked_mapping_into_hinted_target(self):
+        unmapped = [
+            "patch = {'eligible': False}\nleg = patch\n",
+            "patch = {'eligible': False}\n"
+            "other = patch\nleg = other\n",
+            "patch = {'eligible': False}\n"
+            "leg: dict = patch\n",
+            "patch = {'eligible': False}\n"
+            "leg, x = patch, 1\n",
+            "patch = {'eligible': False}\n(leg := patch)\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+        unjudged = [
+            "patch = {**extra}\nleg = patch\n",
+            "patch = {'label': 'x'}\n"
+            "patch.update(extra)\nleg = patch\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("counts = {'total': 0}\nleg = counts\n"
+                  "patch = {'label': 'x'}\nleg = patch\n"
+                  "flagged = {'eligible': False}\n"
+                  "counts = flagged\n")
+        self.assertEqual(full_blocks(lawful), [])
+        field_writes = ("patch = {'label': 'x'}\n"
+                        "leg['labels'] = patch\n"
+                        "trial = list(legs)\n"
+                        "legs[:] = trial\n")
+        self.assertEqual(full_blocks(field_writes), [])
+
+    def test_getattr_dict_runtime_write_blocks(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    getattr(leg, '__dict__').update(patch)\n",
+            "def apply(key):\n"
+            "    getattr(leg, '__dict__')[key] = False\n",
+            "def apply(key):\n"
+            "    getattr(leg, '__dict__').setdefault(key, False)\n",
+            "attr = '__dict__'\n"
+            "def apply(patch):\n"
+            "    getattr(leg, attr).update(patch)\n",
+            "def apply(patch):\n"
+            "    thing = leg\n"
+            "    getattr(thing, '__dict__').update(patch)\n",
+            "def apply(name, patch):\n"
+            "    getattr(leg, name).update(patch)\n",
+            "patch = {'label': 'x'}\n"
+            "getattr(patch, name).update(extra)\n"
+            "leg.update(patch)\n",
+            "patch = {'label': 'x'}\n"
+            "getattr(patch, name)[key] = False\n"
+            "leg.update(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        flagged = ("getattr(leg, '__dict__')"
+                   ".update({'eligible': False})\n")
+        self.assertIn("unmapped_rule", self.codes(flagged), flagged)
+        lawful = ("def apply(patch, key):\n"
+                  "    getattr(config, '__dict__').update(patch)\n"
+                  "    getattr(config, '__dict__')[key] = False\n"
+                  "    getattr(leg, 'label').update(patch)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+
 if __name__ == "__main__":
     unittest.main()
