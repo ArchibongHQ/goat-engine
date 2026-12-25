@@ -1870,6 +1870,8 @@ def board_data(verdicts, build_time, delivery_time=None,
                 "chosen_engine": _stamp.get("chosen_engine")
                 or v.get("chosen_engine"),
                 "claimed_probability": _claimed_obj,
+                "claimed_probability_stale_reason":
+                    v.get("claimed_probability_stale_reason"),
             }
             if "specifier" in v:
                 _card_row["specifier"] = v.get("specifier")
