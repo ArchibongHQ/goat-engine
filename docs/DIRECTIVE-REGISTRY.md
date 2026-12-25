@@ -30,6 +30,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Oracle code imported verbatim and invoked direct, plumbing only around inputs, caches and outputs
 
 Artefact field (D01): slips.json native_invocation_stamp
@@ -53,6 +55,8 @@ Date: Authorised 24 Dec 2026 in substance. Catalogue decision Oracle native prim
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Oracle native slip categories adopted and populated the Oracle way
 
@@ -78,6 +82,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Lottery is Stats Best 40, one leg per selected fixture up to 40, short pool ships short, every fixture not carried named
 
 Artefact field (D03): slips.json lottery_ticket legs and fixture coverage
@@ -100,6 +106,8 @@ Source: Exact fragment recorded in lane 227 matrix from Peter message 25 Dec 202
 
 Verbatim source: original Peter message not in records read; exact fragment recorded in lane 227 matrix
 
+Verbatim sha256: 87293270b21c81d09140c7c500aa194387530bb1709411dd92aab92ef7ae73bd
+
 Scope (non-authoritative summary): Daily 3 odds banker and Free Trial code, one code one time, only 3 odds code, no substitute
 
 Artefact field (D04): slips.json three_odds legs and code, Free Trial reveal record
@@ -121,6 +129,8 @@ Date: Standing rule recorded Dec 2026; verbatim date not recovered. Date ISO: no
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; standing rule recorded in memory and lane 227 matrix
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Arbiter fact-checks GOAT and Oracle, chooses one pick at that engine odds, never invents, swaps, meddles or rejects both, signed final is final downstream
 
@@ -146,6 +156,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Judge invoked on disagreement, close margin, No bet against pick, conflicting evidence and audit sample, fallback named degraded only
 
 Artefact field (D06): arbiter_record.json judge_routed, model_fact_checks_ran, deterministic_fallbacks
@@ -167,6 +179,8 @@ Date: 24 Dec 2026 directive in substance. Lane 215 root cause record 25 Dec 2026
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Google AI Mode fills named structured gaps only, expected goals both teams all fixtures, no low confidence tag, provenance audit only, uncapped, consumption proven
 
@@ -190,6 +204,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Never Under, never both teams to score No, pivot to dominant team market and record pivot origin, one narrow Both Halves Under 1.5 No exception
 
 Artefact field (D08): verdicts pivot_origin and slip leg market names
@@ -211,6 +227,8 @@ Date: Corrections recorded 24 Dec 2026. League priority lists named by Peter in 
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): No invented caps, demotions, watchlist moves, league fences or label fences, priority lists bind only named stage
 
@@ -236,6 +254,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Every selected fixture reaches slips, named exceptions only for kickoff passed, market gone or No bet
 
 Artefact field (D10): fixture coverage selected, covered, uncovered with reasons
@@ -260,6 +280,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Odds drift never drops, swaps, refills or withholds an open exact selected leg, book current price and record built and booked odds
 
 Artefact field (D11): booking journal built odds, booked odds and drift per leg
@@ -281,6 +303,8 @@ Date: Peter exact words recorded 20 Dec 2026. Writing guide recorded 9 Dec 2026.
 Source: Exact fragment recorded in lane 227 matrix from Peter words recorded 20 Dec 2026; writing guide 9 Dec 2026 and em dash ban standing in substance. Original message reference not recovered.
 
 Verbatim source: original Peter message not in records read; exact fragment recorded in lane 227 matrix
+
+Verbatim sha256: 2f079c41853940b03a04fb3bac7c0465bbf913d134452f9836e49dee626b5aac
 
 Scope (non-authoritative summary): Plain language full sentences, no shorthand anywhere, banned dash zero, numbers and labels explained first
 
@@ -304,6 +328,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Repository is source of truth, branch test pull request merge main then deploy merged code live, drift is defect
 
 Artefact field (D13): git origin main head equality and live sync hash proof
@@ -325,6 +351,8 @@ Date: Standing rule Dec 2026 in substance. Date ISO: not recovered.
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Nothing approved stays shadow, shadow only with named promotion test and date
 
@@ -348,6 +376,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Universe refresh against fresh SportyBet Nigeria read, other sources enrich never add fixtures
 
 Artefact field (D15): fixtures.json universe refresh diff against fresh read
@@ -369,6 +399,8 @@ Date: Standing rule Dec 2026. Date ISO: not recovered.
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Exact identity joins only, ambiguous refuses, senior data never joins junior, wrong country counts missing
 
@@ -392,6 +424,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Simulated Reality fixtures hard excluded at acquisition, analysis, Arbiter, slips and booking
 
 Artefact field (D17): checklist_prebooking.json acq-srl item
@@ -413,6 +447,8 @@ Date: Standing rule Dec 2026. Date ISO: not recovered.
 Source: Lane 227 directive compliance matrix, checked against code and board artefacts 25 Dec 2026.
 
 Verbatim source: not recovered; closest record named in source field
+
+Verbatim sha256: none, verbatim unknown
 
 Scope (non-authoritative summary): Delivery once each main chat Telegram WhatsApp with receipts read back, Feeling Lucky last WhatsApp only and contained, withheld once no fallback
 
@@ -436,6 +472,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Suite gate booking, exact head green before journal, codes or delivery claim, no weakening tests or gates
 
 Artefact field (D19): suite_result.json repo_head and status
@@ -458,6 +496,8 @@ Source: Lane 227 directive compliance matrix, checked against code and board art
 
 Verbatim source: not recovered; closest record named in source field
 
+Verbatim sha256: none, verbatim unknown
+
 Scope (non-authoritative summary): Data consumption census per field, joined is not consumed, unavailable named, nothing acquired sits silently unused
 
 Artefact field (D20): consumption census consumed count per field
@@ -477,6 +517,8 @@ Date: 2026-12-25 14:29 Nigerian time Date ISO: 2026-12-25.
 Source: Peter message in main chat, recorded in lane 221 log correction.
 
 Verbatim source: original Peter message, recorded in source field
+
+Verbatim sha256: 6e529aad85744749f8ce3c7d4d414683797d9f175b6d1fcfebcba97307933c02
 
 Scope (non-authoritative summary): All board booking, sending and shippable generation until all eight issues close with proof and Peter lifts the halt.
 
@@ -498,6 +540,8 @@ Source: Peter message in main chat, recorded in lane 221 log correction.
 
 Verbatim source: original Peter message, recorded in source field
 
+Verbatim sha256: 7964f2992ca8f322f4dc8b85026070a213fecdd26af001dbe67bcffd92dd82d8
+
 Scope (non-authoritative summary): Eight issue lanes in parallel, finished agents replaced, closeout means fixed at cause, implemented, merged and live where applicable, reflected, regression and replay proof, recorded.
 
 Artefact field (D22): eight issue state table owner, purpose, status, blocker and proof owed per lane
@@ -517,6 +561,8 @@ Date: 2026-12-25 14:42 Nigerian time Date ISO: 2026-12-25.
 Source: Peter message in main chat, relayed in coordinator brief for lane 232.
 
 Verbatim source: original Peter message, recorded in source field
+
+Verbatim sha256: 2e99f2c019d40a8fbb51144d4ea01344d0036d8963c00132b6f22ee1b657c21b
 
 Scope (non-authoritative summary): Solutions S1 to S6: directive registry, consumption proof, outcome acceptance gate, single accountable coordinator with invented rule detector, context rehydration, reporting discipline.
 
