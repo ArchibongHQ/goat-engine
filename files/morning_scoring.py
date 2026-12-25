@@ -375,8 +375,13 @@ def _claimed_summary_for_picks(picks):
         letter = grade_outcome(pick)
         result = {"W": "won", "L": "lost"}.get(letter, "pending")
         obj = pick.get("claimed_probability")
-        if not isinstance(obj, dict) and not pick.get(
-                "claimed_probability_stale_reason"):
+        if _claimed_probability.stale_reason_label(
+                pick.get("claimed_probability_stale_reason")) \
+                is not None:
+            # Stale wins over top and stamp claims alike, falsy
+            # corrupt shapes included; the pick counts missing.
+            obj = None
+        elif not isinstance(obj, dict):
             stamp = pick.get("arbiter")
             if isinstance(stamp, dict):
                 obj = stamp.get("claimed_probability")
@@ -461,8 +466,11 @@ def claimed_block(picks, hit_rate):
     _all_duplicate = False
     for pick in picks:
         obj = pick.get("claimed_probability")
-        if not isinstance(obj, dict) and not pick.get(
-                "claimed_probability_stale_reason"):
+        if _claimed_probability.stale_reason_label(
+                pick.get("claimed_probability_stale_reason")) \
+                is not None:
+            obj = None
+        elif not isinstance(obj, dict):
             stamp = pick.get("arbiter")
             if isinstance(stamp, dict):
                 obj = stamp.get("claimed_probability")
