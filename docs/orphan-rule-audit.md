@@ -19,33 +19,55 @@ the effect of each and a recommendation. The coordinator never
 clears a block by relabelling it.
 
 Annotation binds the next statement only, or the next named number
-of code lines when lines=N is stated. It never binds by distance
-across filler code, and every identifier in the list is judged
-before any warn or pass returns:
+of code lines when lines=N is stated, at most ten code lines. It
+never binds by distance across filler code, including a completed
+multiline statement, and every identifier in the list is judged
+before any warn or pass returns. A Peter row annotation states an
+effect from the closed Peter effect vocabulary, and the effect word
+must be named in the row scope or exact words, or carry a named
+reviewer acceptance on the annotation. An effect the row does not
+name is a relevance block in the Peter decision packet, never a
+silent pass:
 
     # rule-map: D05 effect=finality
     # rule-map: D09 effect=rank lines=2
 
-Detection is structural as well as verbal. Slice caps, numeric
-comparison fences whose block continues, breaks, returns, raises,
-drops or collects, comprehension filters, config numeric limits,
-quota, ban, reject, cutoff and the other rule words all judge.
-A condition with a rule word or numeric comparison is judged with
-its following block, so a fence split across two lines cannot hide.
-Ordinary maths, capture and aggregate names, printing and labelling
-do not judge. Docstring and comment prose in Python surfaces is
+Detection is structural as well as verbal. Slice caps in every
+bound shape, nested islice, numeric comparison fences whose block
+continues, breaks, returns, raises, drops, collects or empties a
+collection, boolean assignment and conditional expressions carrying
+a numeric comparison, eligibility names in conditions, discard and
+remove calls, ban and disallow calls, comprehension filters, config
+numeric limits with snake case, camel case or hyphen keys, quota,
+ban, reject, cutoff and the other rule words all judge. A condition
+with a rule word or numeric comparison is judged with its following
+block, including a condition spanning lines, and an added enforcing
+body under an existing context condition judges that condition, so
+a fence split across lines or introduced one body line at a time
+cannot hide. Ordinary maths on named values, capture and aggregate
+names, printing and label assignment do not judge. A label string
+assigned to a label name enforces nothing; an exclusion reason in
+an append or return still judges. Docstring and comment prose in Python surfaces is
 skipped, while string exclusion reasons in code still judge.
 Prose files are not judged. Config files are.
 
-The registry input is the S1 validated directive registry adapted
-to entries carrying id, kind, date_wat and scope, plus exact_words
-for Peter rows and owner and review_date for lane choice and
-provisional rows. Kind is required and must be known. A duplicate
-identifier, an unknown registry shape, an empty registry, a Peter
-row without exact words, date or scope, and a future date all
-refuse. A hand-made row set is never an input. Removing a rule-map
-annotation in a diff rejudges the following rule statement, so
-provenance cannot be deleted while the rule stays.
+The registry input is the S1 directive registry file itself. The
+adapter in the checker turns only a verbatim exact row into a Peter
+row, carrying exact_peter_words, the structured date_iso and scope.
+A partial or unknown row loads as a named non-authorising entry, so
+a rule mapped to one blocks as verbatim_not_exact: a fragment or
+recorded substance never authorises a rule. Entries already
+carrying id, kind, date_wat and scope, plus exact_words for Peter
+rows and owner and review_date for lane choice and provisional
+rows, are also accepted. Kind is required and must be known. A
+duplicate identifier, an unknown registry shape, an empty registry,
+a Peter row below the meaningful floors for scope and exact words,
+a date with any suffix, and a future date all refuse. The gate line
+pins the registry path and its sha256; the checker prints the hash
+it judged against and refuses a mismatch, so a hand-made row set
+cannot quietly stand in for the pinned registry. Removing a
+rule-map annotation in a diff rejudges every code line it bound,
+so provenance cannot be deleted while the rule stays.
 
 A line that is not a rule declares itself only with a checkable
 reason of at least three words and a named reviewer acceptance.
@@ -84,6 +106,7 @@ scripts/local-ci-gate.sh beside weaken-scan:
 
     run orphan-rule-audit python3 files/orphan_rule_audit.py \
         --registry docs/directive-registry.json \
+        --registry-sha256 <hash recorded when the registry lands> \
         --base "$BASE" --head HEAD
 
 Until that step lands in the gate script and the S1 registry is on
@@ -102,20 +125,25 @@ different truth.
 The diff scan is the proposed merge gate: added rule statements
 are judged, plus a following rule whose mapping was removed, so a
 lane answers for the rules it introduces and for provenance it
-deletes. Only the named replay test file and the audit module
-itself are skipped by path. Production helpers under a tests path
+deletes. Skipped by path are exactly: the audit module itself,
+prose files ending md, rst, txt or adoc, and, unless include-tests
+is passed, the named replay test file. Include-tests still skips
+the audit module and prose. Production helpers under a tests path
 and a copied module under another path still judge. The named
 surface scan is a census of legacy rules still owing a mapping.
 On 25 December 2026 the first count was 557 unmapped rule bearing
 lines in the slip builder alone, docstring lines included. After
 the lane 264 repair, prose skipping and structural detection
 recount the same main slip builder at 488 unmapped findings, all
-block, by scan_text with an empty registry. That count is the
-annotation programme owed before the surface scan can gate
-shipping, and it is named here so nobody quotes the diff gate as
-whole tree proof. The surface scan stays census only until the
-annotation programme maps or removes the legacy lines. It must
-not gate shipping at 488 unjudged lines.
+block, by scan_text with an empty registry. After the lane 295
+structural repair the same recount is 512 detector findings. That
+count is detector findings, never 512 proven invented rules: it
+mixes real legacy rules with naming noise the annotation programme
+must judge line by line. It is the annotation programme owed
+before the surface scan can gate shipping, and it is named here so
+nobody quotes the diff gate as whole tree proof. The surface scan
+stays census only until the annotation programme maps or removes
+the legacy lines. It must not gate shipping at 512 unjudged lines.
 
 Exit 1 means merge is blocked, on a block or a warn. Exit 2 is a
 usage refusal: no registry, empty diff, missing or malformed
@@ -141,9 +169,20 @@ Lane choice entry: id, kind lane_choice, date_wat, scope, owner,
 review_date that has not passed. Provisional entries carry the
 same owner and review date. Neither may claim rule authority
 under authorises_rule, authorizes_rule, rule_authority or any
-other authority alias. Validation rejects an unknown superseded
-target, a self reference, a non-reciprocal chain in either
-direction, and a supersedes or superseded_by chain that cycles.
+other authority alias. The entry key set is closed, so an unknown
+key such as enforces or rule_power refuses by name. An empty
+decision log refuses: it records no decision and validates
+nothing. Validation rejects an unknown superseded target, a self
+reference, a non-reciprocal chain in either direction, and a
+supersedes or superseded_by chain that cycles.
+
+Declaration limits, named plainly: a none-not-a-rule reviewer name
+and a lane choice effect word are declarations. Reviewer identity
+is not verified by the checker and the effect word is trusted over
+code shape. Both only ever warn, warnings fail the merge gate by
+default, and allow-warn is census reporting only, so neither
+merges through a correct caller. The coordinator verifies the
+named reviewer actually accepted before clearing a warn.
 
 Provisional entries may exist in the registry to name a value under
 test. A rule mapped to a provisional row blocks. Promotion of a
@@ -212,5 +251,11 @@ hiding an unknown identifier, lane choice effect synonyms,
 none-not-a-rule without reviewer acceptance, registry row with no
 kind or proof, duplicate and unknown registry shape, removed
 mapping, decision log date and authority aliases, empty diff and
-missing registry. A change that lets any replay case pass without
+missing registry. Lane 286 re-review probes stay in the gate beside
+them: added body under a context condition, removed multi-line
+mapping, completed multiline filler, banana effect with a huge
+span, irrelevant effect, the structural shape list, registry
+floors and strict dates, the S1 adapter exact-only rule, empty
+decision log and authority keys, maths and label false positives,
+and the registry hash pin. A change that lets any replay case pass without
 a recorded Peter decision is a regression, not a relaxation.
