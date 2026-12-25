@@ -347,8 +347,8 @@ def confidence_band(confidence, fraction_scale=False):
 
 
 def _band_midpoint(band):
-    """Claimed confidence for a band label, as a 0-1 fraction (the
-    same scale as hit_rate, so gap = hit_rate - claimed)."""
+    """Band midpoint diagnostic for a band label, as a 0-1 fraction.
+    It is never the signed claimed probability."""
     if band == "unknown":
         return None
     lo = int(band.split("-")[0])
@@ -358,7 +358,9 @@ def _band_midpoint(band):
 def by_confidence_band_split(rows):
     """One row per 10-point confidence band that has picks (bands are
     the interim calibration map's bands; the discounts are not used
-    here). Rows carry claimed (band midpoint), hit_rate and gap."""
+    here). Rows carry band_midpoint_fraction as a labelled
+    diagnostic only, never claimed, plus hit_rate and
+    band_midpoint_gap."""
     fraction_scale = _confidence_scale_is_fraction(rows)
     groups = {}
     for r in rows:
@@ -367,12 +369,16 @@ def by_confidence_band_split(rows):
     out = []
     for band, g in groups.items():
         stats = _split_stats(g)
-        claimed = _band_midpoint(band)
+        midpoint = _band_midpoint(band)
         hit_rate = stats["hit_rate"]
         row = _row_with_stats("band", band, stats, ranked=True)
-        row["claimed"] = claimed
-        row["gap"] = (round(hit_rate - claimed, 4)
-                      if hit_rate is not None and claimed is not None else None)
+        row["band_midpoint_fraction"] = midpoint
+        row["band_midpoint_label"] = (
+            "band midpoint diagnostic only, not signed claimed "
+            "probability")
+        row["band_midpoint_gap"] = (
+            round(hit_rate - midpoint, 4)
+            if hit_rate is not None and midpoint is not None else None)
         out.append(row)
     out.sort(key=lambda r: (r["band"] == "unknown",
                             int(r["band"].split("-")[0]) if r["band"] != "unknown" else 0))
@@ -888,15 +894,13 @@ def _pick_claimed_state(pick):
     identity = {
         "event_id": pick.get("eventId") or pick.get("event_id"),
         "market": pick.get("market"),
-        "specifier": pick.get("specifier")
-        if pick.get("specifier") is not None else "",
         "outcome": pick.get("outcome"),
     }
+    if "specifier" in pick:
+        identity["specifier"] = pick.get("specifier")
     engine = pick.get("chosen_engine")
     if engine is None and isinstance(pick.get("arbiter"), dict):
         engine = pick["arbiter"].get("chosen_engine")
-    if engine is None and isinstance(obj, dict):
-        engine = obj.get("chosen_engine")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj if isinstance(obj, dict) else None, identity, engine)
     return obj, identity, engine, status, reason
@@ -943,6 +947,18 @@ def to_ledger_rows(date, picks, slips_out):
     on every row, so a partial set cannot read as complete.
     """
     picks = list(picks or [])
+    _seen_identities = set()
+    for _pick in picks:
+        if (_pick.get("grade") or {}).get("outcome") not in ("W", "L"):
+            continue
+        _key = (_pick.get("eventId") or _pick.get("event_id"),
+                _pick.get("market"),
+                _pick.get("specifier") if "specifier" in _pick
+                else "<specifier-missing>",
+                _pick.get("outcome"))
+        if _key in _seen_identities:
+            raise ValueError("claimed_probability_duplicate_identity")
+        _seen_identities.add(_key)
     states = [_pick_claimed_state(p) for p in picks]
     denominator = present = missing = invalid = excluded = 0
     for pick, (_obj, _id, _engine, status, _reason) in zip(
@@ -982,6 +998,9 @@ def to_ledger_rows(date, picks, slips_out):
             "pnl": g["profit_units"],
             "p_ship": float(obj["probability_fraction"])
             if status == "present" else None,
+            "claimed_probability": _copy.deepcopy(obj)
+            if isinstance(obj, dict) else None,
+            "event_id": p.get("eventId") or p.get("event_id"),
             "claimed_probability_fraction": float(
                 obj["probability_fraction"])
             if status == "present" else None,
@@ -1020,18 +1039,24 @@ def to_ledger_rows(date, picks, slips_out):
 
 
 def claimed_ledger_summary(rows):
-    """Claimed summary over versioned ledger rows only.
+    """Claimed summary over versioned ledger rows only, recomputed.
 
-    Legacy rows without claimed_row_version are excluded by
-    count, scale null with the named reason, never pooled and
-    never converted by magnitude. Versioned rows count present
-    only where p_ship is a signed fraction with present status.
-    No substitute field is read.
+    Status, scale, basis, source, hash, fraction, and p_ship labels
+    are never trusted. Present requires the carried signed object
+    to validate on the row identity and engine, with p_ship and
+    the fraction and hash labels equal to the object. A label-only
+    or forged row is invalid. Duplicate denominator identity stops
+    the summary with counts saying what was seen and no mean.
+    Legacy rows without claimed_row_version are excluded by count,
+    scale null with the named reason, never pooled and never
+    converted by magnitude.
     """
     denominator = present = missing = invalid = excluded = 0
     legacy_excluded = 0
     fractions = []
     outcomes = []
+    seen = set()
+    duplicate = False
     for row in rows or []:
         if row.get("claimed_row_version") != 1:
             legacy_excluded += 1
@@ -1040,23 +1065,55 @@ def claimed_ledger_summary(rows):
             excluded += 1
             continue
         denominator += 1
-        status = row.get("claimed_probability_status")
+        key = (row.get("eventId") or row.get("event_id"),
+               row.get("market"),
+               row.get("specifier") if "specifier" in row
+               else "<specifier-missing>",
+               row.get("outcome"))
+        if key in seen:
+            duplicate = True
+        seen.add(key)
+        obj = row.get("claimed_probability")
+        identity = {"event_id": key[0], "market": key[1],
+                    "outcome": key[3]}
+        if "specifier" in row:
+            identity["specifier"] = row.get("specifier")
+        status, _reason = (
+            _claimed_probability.validate_claimed_probability(
+                obj if isinstance(obj, dict) else None, identity,
+                row.get("chosen_engine")))
         p_ship = row.get("p_ship")
-        if status == "present" and isinstance(
-                p_ship, (int, float)) and not isinstance(
-                p_ship, bool) and 0.0 <= float(p_ship) <= 1.0 \
-                and row.get("claimed_probability_scale") == \
-                "fraction_0_to_1" and row.get(
-                "claimed_probability_basis") == \
-                "unconditional_win_probability":
+        labels_match = (
+            status == "present"
+            and isinstance(p_ship, (int, float))
+            and not isinstance(p_ship, bool)
+            and abs(float(p_ship)
+                    - float(obj["probability_fraction"])) <= 1e-12
+            and isinstance(row.get("claimed_probability_fraction"),
+                           (int, float))
+            and abs(float(row["claimed_probability_fraction"])
+                    - float(obj["probability_fraction"])) <= 1e-12
+            and row.get("claimed_probability_sha256")
+            == obj.get("claimed_probability_sha256")
+            and row.get("claimed_probability_scale") == obj.get("scale")
+            and row.get("claimed_probability_basis") == obj.get("basis")
+            and row.get("claimed_probability_source")
+            == obj.get("probability_source")
+            and row.get("claimed_probability_status") == "present")
+        if labels_match:
             present += 1
-            fractions.append(float(p_ship))
+            fractions.append(float(obj["probability_fraction"]))
             outcomes.append(1.0 if row["result"] == "W" else 0.0)
-        elif status == "missing":
+        elif obj is None and row.get(
+                "claimed_probability_status") == "missing" \
+                and p_ship is None:
             missing += 1
         else:
             invalid += 1
-    complete = denominator > 0 and present == denominator
+    complete = (not duplicate and denominator > 0
+                and present == denominator)
+    legacy = _claimed_probability.legacy_tracker_row(
+        None, legacy_excluded)
     return {
         "denominator": denominator,
         "present": present,
@@ -1064,6 +1121,7 @@ def claimed_ledger_summary(rows):
         "invalid": invalid,
         "excluded": excluded,
         "legacy_excluded": legacy_excluded,
+        "legacy": legacy,
         "legacy_claimed_scale": None,
         "legacy_claimed_source": None,
         "legacy_claimed_scale_reason":
@@ -1071,12 +1129,25 @@ def claimed_ledger_summary(rows):
         "scale": "fraction_0_to_1" if present else None,
         "basis": "unconditional_win_probability" if present else None,
         "mean_claimed_fraction": (
-            sum(fractions) / len(fractions)) if fractions else None,
+            sum(fractions) / len(fractions))
+        if fractions and not duplicate else None,
+        "mean_claimed_present_subset_fraction": (
+            sum(fractions) / len(fractions))
+        if fractions and not duplicate else None,
+        "mean_claimed_present_subset_n":
+            len(fractions) if not duplicate else 0,
+        "mean_claimed_present_subset_label": (
+            "stopped duplicate identity, no subset mean" if duplicate
+            else "present subset diagnostic only, not headline"
+            if present != denominator else "complete denominator"),
         "brier": (sum((f - o) ** 2 for f, o in zip(
             fractions, outcomes)) / denominator) if complete else None,
-        "brier_status": ("complete" if complete else
+        "brier_status": ("stopped" if duplicate else
+                         "complete" if complete else
                          "not_applicable" if denominator == 0
                          else "partial"),
+        "stopped_reason": ("claimed_probability_duplicate_identity"
+                           if duplicate else None),
     }
 
 
@@ -1448,6 +1519,8 @@ def main(argv=None):
     outcome_rows = build_outcome_rows(verdicts, results_by_id,
                                       shipped_ids=_shipped_ids)
     ledger_rows = to_ledger_rows(date_iso, rows, slips_out)
+    scores["claimed_ledger_summary"] = claimed_ledger_summary(
+        ledger_rows)
 
     s = summary["overall"]
     _lab = summary.get("labelled_separate") or {}

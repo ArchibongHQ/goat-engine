@@ -4087,16 +4087,14 @@ def _carry_claimed_probability(leg, v):
     identity = {
         "event_id": leg.get("eventId") or leg.get("event_id"),
         "market": leg.get("market"),
-        "specifier": leg.get("specifier")
-        if leg.get("specifier") is not None else "",
         "outcome": leg.get("outcome"),
     }
+    if "specifier" in leg:
+        identity["specifier"] = leg.get("specifier")
     engine = leg.get("chosen_engine") or (v or {}).get(
         "chosen_engine")
     if engine is None and isinstance((v or {}).get("arbiter"), dict):
         engine = v["arbiter"].get("chosen_engine")
-    if engine is None and isinstance(source, dict):
-        engine = source.get("chosen_engine")
     if not isinstance(source, dict):
         leg.pop("claimed_probability", None)
         leg["claimed_probability_status"] = "missing"

@@ -304,6 +304,9 @@ def brier_block(calibration):
         if status == "complete" and log_m is not None \
                 and log_k is not None:
             note += f"; log-loss {log_m} vs market {log_k}"
+        if status != "complete":
+            # Never trust that every caller nulled the headline.
+            model = market = skill = None
         return {"model": model, "market": market, "skill": skill,
                 "note": note, "tracker_version": 2,
                 "brier_status": status,
@@ -319,7 +322,12 @@ def brier_block(calibration):
                 if claimed.get("present") else None,
                 "source": "claimed_probability_v1",
                 "brier_present_subset_mean": calibration.get(
-                    "brier_present_subset_mean")}
+                    "brier_present_subset_mean"),
+                "present_subset_n": calibration.get(
+                    "present_subset_n", claimed.get("present")),
+                "present_subset_label": calibration.get(
+                    "present_subset_label",
+                    "present subset diagnostic only, not headline")}
     if model is None or market is None:
         return None
     if skill is not None and skill > 0:
@@ -372,14 +380,12 @@ def _claimed_summary_for_picks(picks):
             if isinstance(stamp, dict):
                 obj = stamp.get("claimed_probability")
         engine = pick.get("chosen_engine")
-        if engine is None and isinstance(obj, dict):
-            engine = obj.get("chosen_engine")
+        if engine is None and isinstance(pick.get("arbiter"), dict):
+            engine = pick["arbiter"].get("chosen_engine")
         row = {
             "event_id": pick.get("eventId") or pick.get("event_id")
             or "",
             "market": pick.get("market"),
-            "specifier": pick.get("specifier")
-            if pick.get("specifier") is not None else "",
             "outcome": pick.get("outcome"),
             "chosen_engine": engine,
             "result": result,
@@ -387,20 +393,47 @@ def _claimed_summary_for_picks(picks):
                 "goat_coherence_confidence_pct",
                 pick.get("verdict_confidence_pct")),
         }
+        if "specifier" in pick:
+            row["specifier"] = pick.get("specifier")
         if isinstance(obj, dict):
             row["claimed_probability"] = obj
         rows.append(row)
     try:
         return _claimed_probability.summarise_claimed(rows)
     except ValueError as exc:
-        denominator = sum(1 for r in rows
-                          if r["result"] in ("won", "lost"))
-        return {"denominator": denominator, "present": 0,
-                "missing": 0, "invalid": denominator,
+        denominator = present = missing = invalid = conflicts = 0
+        for r in rows:
+            if r["result"] not in ("won", "lost"):
+                continue
+            denominator += 1
+            obj = r.get("claimed_probability")
+            status, _reason = (
+                _claimed_probability.validate_claimed_probability(
+                    obj if isinstance(obj, dict) else None, r,
+                    r.get("chosen_engine")))
+            if status == "present":
+                present += 1
+                verdict_pct = r.get("verdict_confidence_pct")
+                if isinstance(verdict_pct, (int, float)) and \
+                        _claimed_probability.conflict_disclosure(
+                            obj["confidence_pct"], verdict_pct)["conflict"]:
+                    conflicts += 1
+            elif status == "missing":
+                missing += 1
+            else:
+                invalid += 1
+        return {"denominator": denominator, "present": present,
+                "missing": missing, "invalid": invalid,
                 "excluded": len(rows) - denominator,
-                "conflict_count": 0, "scale": None,
+                "conflict_count": conflicts,
+                "scale": "fraction_0_to_1" if present else None,
                 "substitutes_refused": [],
-                "mean_claimed_fraction": None, "gap": None,
+                "mean_claimed_fraction": None,
+                "mean_claimed_present_subset_fraction": None,
+                "mean_claimed_present_subset_n": 0,
+                "mean_claimed_present_subset_label":
+                    "stopped duplicate identity, no subset mean",
+                "gap": None,
                 "brier": None, "brier_status": "stopped",
                 "log_loss": None, "log_loss_status": "stopped",
                 "stopped_reason": str(exc)}
@@ -423,25 +456,42 @@ def claimed_block(picks, hit_rate):
                    if mean_fraction is not None else None)
     # Present signed claims across every pick, graded or not.
     all_fractions = []
+    _all_identities = set()
+    _all_duplicate = False
     for pick in picks:
         obj = pick.get("claimed_probability")
+        if not isinstance(obj, dict):
+            stamp = pick.get("arbiter")
+            if isinstance(stamp, dict):
+                obj = stamp.get("claimed_probability")
         if not isinstance(obj, dict):
             continue
         identity = {
             "event_id": pick.get("eventId") or pick.get("event_id"),
             "market": pick.get("market"),
-            "specifier": pick.get("specifier")
-            if pick.get("specifier") is not None else "",
             "outcome": pick.get("outcome")}
+        if "specifier" in pick:
+            identity["specifier"] = pick.get("specifier")
+        engine = pick.get("chosen_engine")
+        if engine is None and isinstance(pick.get("arbiter"), dict):
+            engine = pick["arbiter"].get("chosen_engine")
         status, _reason = (
             _claimed_probability.validate_claimed_probability(
-                obj, identity,
-                pick.get("chosen_engine")
-                or obj.get("chosen_engine")))
+                obj, identity, engine))
         if status == "present":
+            _key = (identity["event_id"], identity["market"],
+                    identity.get("specifier"), identity["outcome"])
+            if _key in _all_identities:
+                _all_duplicate = True
+            _all_identities.add(_key)
             all_fractions.append(float(obj["probability_fraction"]))
-    mean_all = (round(sum(all_fractions) / len(all_fractions)
-                      * 100.0, 4) if all_fractions else None)
+    if _all_duplicate or summary.get("stopped_reason") == \
+            "claimed_probability_duplicate_identity":
+        all_fractions = []
+        mean_all = None
+    else:
+        mean_all = (round(sum(all_fractions) / len(all_fractions)
+                          * 100.0, 4) if all_fractions else None)
     graded = [p for p in picks
               if grade_outcome(p) in DECISIVE + ("P",)]
     raw_graded = [p.get("raw_prob") for p in graded
@@ -473,7 +523,23 @@ def claimed_block(picks, hit_rate):
     return {
         "tracker_version": 2,
         "mean_claimed_confidence_graded": mean_graded,
+        "mean_claimed_confidence_graded_n":
+            summary.get("mean_claimed_present_subset_n",
+                        summary.get("present")),
+        "mean_claimed_confidence_graded_label":
+            summary.get("mean_claimed_present_subset_label") or (
+                "present subset diagnostic only, not headline"
+                if summary.get("present") != summary.get("denominator")
+                else "complete denominator"),
         "mean_claimed_confidence_all": mean_all,
+        "mean_claimed_confidence_all_n": len(all_fractions),
+        "mean_claimed_confidence_all_label": (
+            "stopped duplicate identity, no subset mean"
+            if mean_all is None and summary.get("stopped_reason")
+            == "claimed_probability_duplicate_identity" else
+            "present subset diagnostic only, not headline"
+            if len(all_fractions) != len(picks)
+            else "all picks present"),
         "mean_raw_prob_graded": round(mean_raw, 1)
         if mean_raw is not None else None,
         "mean_raw_prob_note": "audit only, never the signed claim",
@@ -758,9 +824,14 @@ def build_postmortem(date_iso, run_dir, scores, results_doc, day_record):
     for row in scores.get("by_confidence_band") or []:
         bands.append({"band": row.get("band"), "n": row.get("n"),
                       "n_graded": row.get("n_graded"),
-                      "claimed": row.get("claimed"),
+                      "band_midpoint_fraction": row.get(
+                          "band_midpoint_fraction", row.get("claimed")),
+                      "band_midpoint_label":
+                          "band midpoint diagnostic only, not signed "
+                          "claimed probability",
                       "hit_rate": row.get("hit_rate"),
-                      "gap": row.get("gap")})
+                      "band_midpoint_gap": row.get(
+                          "band_midpoint_gap", row.get("gap"))})
     clv = summary.get("clv") or {}
     missing = (results_doc or {}).get("missing") or []
     no_result_picks = [p for p in head if grade_outcome(p) == "no_result"]
@@ -827,18 +898,18 @@ def strip_html(date_iso, strip, weekday):
                     f"claimed confidence — {verdict}.</p>")
     if strip["bands"]:
         rows.append("<h2>By confidence band</h2><div class=\"scroll\"><table>"
-                    "<tr><th>Band</th><th>Claimed</th><th>Hit rate</th><th>Gap</th><th>Legs</th></tr>")
+                    "<tr><th>Band</th><th>Band midpoint diagnostic</th><th>Hit rate</th><th>Gap</th><th>Legs</th></tr>")
         for b in strip["bands"]:
-            gap = b.get("gap")
+            gap = b.get("band_midpoint_gap", b.get("gap"))
             gap_txt = f"{gap:+.1%}" if isinstance(gap, (int, float)) else "—"
             cls = "neg" if isinstance(gap, (int, float)) and gap <= -0.10 else (
                 "pos" if isinstance(gap, (int, float)) and gap >= 0.10 else "")
-            rows.append(f"<tr><td>{esc(b.get('band'))}</td><td class=\"num\">{fmt_pct(b.get('claimed'))}</td>"
+            rows.append(f"<tr><td>{esc(b.get('band'))}</td><td class=\"num\">{fmt_pct(b.get('band_midpoint_fraction', b.get('claimed')))}</td>"
                         f"<td class=\"num\">{fmt_pct(b.get('hit_rate'))}</td>"
                         f"<td class=\"num {cls}\">{gap_txt}</td>"
                         f"<td class=\"num\">{b.get('n_graded') or '—'}</td></tr>")
         rows.append("</table></div>")
-        rows.append("<p class=\"meta\">Gap is hit rate minus claimed confidence. "
+        rows.append("<p class=\"meta\">Gap is hit rate minus band midpoint diagnostic, never signed claimed probability. "
                     "A band 10 points or more below its claim is over-confident; "
                     "10 points or more above it under-claimed.</p>")
     for title, legs in (("Best wins", strip["best_wins"]),
@@ -889,7 +960,7 @@ def strip_html(date_iso, strip, weekday):
 def derive_bands_from_picks(picks):
     """The scorer's by_confidence_band rows, derived from the picks when the
     scores file predates that table (1-4 Dec scores.json has none). Same
-    bucketing: 10-point band of the printed confidence, claimed = midpoint,
+    bucketing: 10-point band of the printed confidence, band midpoint diagnostic,
     hit rate = wins over decisive legs."""
     buckets = {}
     for pick in picks:
@@ -900,7 +971,7 @@ def derive_bands_from_picks(picks):
         band = f"{lo}-{lo + 10}%"
         b = buckets.setdefault(band, {"n": 0, "n_graded": 0, "n_win": 0,
                                       "n_loss": 0, "n_push": 0,
-                                      "claimed": (lo + 5) / 100.0})
+                                      "band_midpoint_fraction": (lo + 5) / 100.0})
         b["n"] += 1
         outcome = grade_outcome(pick)
         if outcome in ("W", "V"):
@@ -919,8 +990,13 @@ def derive_bands_from_picks(picks):
                      "n_win": b["n_win"], "n_loss": b["n_loss"],
                      "n_push": b["n_push"],
                      "hit_rate": (b["n_win"] / decisive) if decisive else None,
-                     "claimed": b["claimed"],
-                     "gap": ((b["n_win"] / decisive) - b["claimed"]) if decisive else None})
+                     "band_midpoint_fraction": b["band_midpoint_fraction"],
+                     "band_midpoint_label":
+                         "band midpoint diagnostic only, not signed "
+                         "claimed probability",
+                     "band_midpoint_gap": ((b["n_win"] / decisive)
+                                           - b["band_midpoint_fraction"])
+                     if decisive else None})
     return rows
 
 
@@ -951,9 +1027,10 @@ def aggregate_bands(runs_root, days):
             a["n_graded"] += row.get("n_graded") or 0
             a["n_win"] += row.get("n_win") or 0
             a["n_loss"] += row.get("n_loss") or 0
-            claimed = row.get("claimed")
-            if isinstance(claimed, (int, float)) and row.get("n_graded"):
-                a["claimed_w"] += claimed * row["n_graded"]
+            midpoint = row.get("band_midpoint_fraction",
+                               row.get("claimed"))
+            if isinstance(midpoint, (int, float)) and row.get("n_graded"):
+                a["claimed_w"] += midpoint * row["n_graded"]
             a["days"] += 1
     out = []
     for band, a in sorted(agg.items()):
@@ -963,7 +1040,11 @@ def aggregate_bands(runs_root, days):
         gap = (hit - claimed) if (hit is not None and claimed is not None) else None
         out.append({"band": band, "n": a["n"], "n_graded": a["n_graded"],
                     "n_win": a["n_win"], "n_loss": a["n_loss"],
-                    "claimed": claimed, "hit_rate": hit, "gap": gap,
+                    "band_midpoint_fraction": claimed,
+                    "band_midpoint_label":
+                        "band midpoint diagnostic only, not signed "
+                        "claimed probability",
+                    "hit_rate": hit, "band_midpoint_gap": gap,
                     "days": a["days"]})
     return out, missing
 
