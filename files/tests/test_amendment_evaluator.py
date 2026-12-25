@@ -763,6 +763,37 @@ class KeyNameLocatorTests(unittest.TestCase):
                 locator, json.dumps(caught.exception.errors), locator)
 
 
+class EvidenceUtf8Tests(unittest.TestCase):
+    # Lane729: non-UTF-8 evidence bytes derive a named finding
+    # with grants fixed false, never a traceback or raw bytes.
+    def test_probe_output_not_utf8(self):
+        bundle = build_bundle()
+        row = bundle["record"]["amendment_rows"][0]
+        probe_id = row["probe_reference"]["probe_row_id"]
+        bad = b"shape=B02d \xff\xfe\n"
+        bundle["evidence"]["probe_bytes"][probe_id]["output"] = bad
+        row["probe_reference"]["output_sha256"] = sha(bad)
+        result = judged(bundle)
+        self.assertIn("probe_output_not_utf8", codes(result))
+        self.assertEqual(result["derived_family"], "stopped")
+        self.assertFalse(result["closes_issue_1"])
+        self.assertFalse(result["permission_granted"])
+        self.assertFalse(result["halt_lift_granted"])
+        self.assertNotIn("\ufffd", json.dumps(result))
+
+    def test_shape_and_control_list_not_utf8(self):
+        for key, code in (("shape_list_bytes",
+                           "shape_list_not_utf8"),
+                          ("control_list_bytes",
+                           "control_list_not_utf8")):
+            bundle = build_bundle()
+            bundle["evidence"][key] = b"entry \xff\n"
+            result = judged(bundle)
+            self.assertIn(code, codes(result), key)
+            self.assertFalse(result["permission_granted"], key)
+            self.assertNotIn("\ufffd", json.dumps(result), key)
+
+
 class RobustnessTests(unittest.TestCase):
     def refusal_codes(self, change):
         bundle = build_bundle()

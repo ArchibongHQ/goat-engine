@@ -81,10 +81,26 @@ def classify_control_id(control_id):
     return "lawful" if match.group(1) == "LAW" else "banned"
 
 
+class ProbeOutputNotUtf8(ValueError):
+    """Probe output bytes are not valid UTF-8, lane729.
+
+    Named refusal instead of a bare decode error: the denominator
+    cannot recount, the finding names the convention, and no raw
+    bytes are echoed.
+    """
+
+
 def recount_probe_denominator(output_bytes):
     """Recount one probe output under probe-denominator-lines-1."""
-    lines = [line for line in
-             output_bytes.decode("utf-8").splitlines() if line.strip()]
+    try:
+        text = output_bytes.decode("utf-8")
+    except (UnicodeDecodeError, AttributeError):
+        raise ProbeOutputNotUtf8(
+            "probe output bytes are not valid UTF-8; the "
+            "denominator cannot recount under "
+            + PROBE_DENOMINATOR_CONVENTION
+            + " and no raw bytes are echoed") from None
+    lines = [line for line in text.splitlines() if line.strip()]
     recount = {
         field: sum(1 for line in lines if pattern.search(line))
         for field, pattern in _MARKER_RES.items()

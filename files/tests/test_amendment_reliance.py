@@ -92,6 +92,18 @@ class NamingDecisionTests(unittest.TestCase):
                          "reserved name must not exist as an alias")
 
 
+class ProbeOutputUtf8Tests(unittest.TestCase):
+    def test_recount_non_utf8_named_refusal(self):
+        # Lane729: decode failure is a named refusal, never a bare
+        # UnicodeDecodeError and never raw bytes echoed.
+        with self.assertRaises(reliance.ProbeOutputNotUtf8) as caught:
+            reliance.recount_probe_denominator(
+                b"shape=B02d \xff\xfe\n")
+        self.assertIn("probe-denominator-lines-1",
+                      str(caught.exception))
+        self.assertNotIn("\ufffd", str(caught.exception))
+
+
 class DuplicateKeyPathTests(unittest.TestCase):
     # Lane729: the pairs hook receives no path, so a narrow scanner
     # tracks object nesting and key paths for duplicate locators.

@@ -1321,15 +1321,25 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "bound shape list bytes are absent from the bundle",
             "blocked")
     else:
-        shape_entries = [line for line in
-                         shape_bytes.decode("utf-8").splitlines()
-                         if line.strip()]
+        try:
+            shape_entries = [line for line in
+                             shape_bytes.decode("utf-8").splitlines()
+                             if line.strip()]
+        except (UnicodeDecodeError, AttributeError):
+            # Lane729: named finding, never a decode traceback.
+            shape_entries = None
+            add("shape_list_not_utf8", "SS10", "shape_list",
+                "header.shape_list",
+                "bound shape list bytes are not valid UTF-8; the "
+                "list cannot be read and no raw bytes are echoed",
+                "blocked")
         if sha256_hex(shape_bytes) != header["shape_list"]["sha256"]:
             add("shape_list_hash_mismatch", "SS10", "shape_list",
                 "header.shape_list.sha256",
                 "shape list hash does not recompute over the exact "
                 "list bytes", "blocked")
-        if len(shape_entries) != header["shape_list"]["entry_count"]:
+        if shape_entries is not None and len(shape_entries) != \
+                header["shape_list"]["entry_count"]:
             add("shape_list_count_mismatch", "SS10", "shape_list",
                 "header.shape_list.entry_count",
                 "shape list entry count claimed %d and counted %d "
@@ -1337,7 +1347,8 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                 % (header["shape_list"]["entry_count"],
                    len(shape_entries)), "blocked")
         for text in ADOPTED_SHAPE_TEXTS:
-            if text not in shape_entries:
+            if shape_entries is not None and \
+                    text not in shape_entries:
                 add("adopted_shape_missing", "SS10", "shape_list",
                     "header.shape_list",
                     "adopted shape %r is absent from the bound shape "
@@ -1350,7 +1361,17 @@ def evaluate_amendment(bundle, allow_synthetic=False):
             "bound control list bytes are absent from the bundle",
             "blocked")
     else:
-        for line in control_bytes.decode("utf-8").splitlines():
+        try:
+            control_lines = control_bytes.decode(
+                "utf-8").splitlines()
+        except (UnicodeDecodeError, AttributeError):
+            control_lines = None
+            add("control_list_not_utf8", "SS10", "controls",
+                "header.control_list",
+                "bound control list bytes are not valid UTF-8; "
+                "the list cannot be read and no raw bytes are "
+                "echoed", "blocked")
+        for line in control_lines or []:
             parts = line.split()
             if len(parts) >= 2:
                 control_kinds[parts[0]] = parts[1]
@@ -1360,7 +1381,8 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                 "header.control_list.sha256",
                 "control list hash does not recompute over the exact "
                 "list bytes", "blocked")
-        if len(control_kinds) != header["control_list"]["entry_count"]:
+        if control_lines is not None and len(control_kinds) != \
+                header["control_list"]["entry_count"]:
             add("control_list_count_mismatch", "SS10", "controls",
                 "header.control_list.entry_count",
                 "control list entry count claimed %d and counted %d "
@@ -1637,7 +1659,7 @@ def evaluate_amendment(bundle, allow_synthetic=False):
                          executed)
     part1_missing = any(row["part1_exact_text"] is None
                         for row in rows)
-    for entry in shape_entries:
+    for entry in shape_entries or []:
         if entry not in row_texts and not part1_missing:
             add("shape_list_entry_unnamed", "SS10", "shape_list",
                 "header.shape_list",
@@ -1693,11 +1715,24 @@ def _check_probe(add, row, base, probe_bytes, header, frozen_at,
                 base + ".probe_reference.output_sha256",
                 "row %s probe output hash does not recompute"
                 % row_id, "blocked", row_id=row_id)
-        recount = reliance.recount_probe_denominator(
-            bundle_probe["output"])
+        try:
+            recount = reliance.recount_probe_denominator(
+                bundle_probe["output"])
+        except reliance.ProbeOutputNotUtf8:
+            # Lane729: named stopped finding, grants stay false,
+            # no traceback and no raw bytes echoed.
+            add("probe_output_not_utf8", "SS10", "probe",
+                base + ".probe_reference.denominator",
+                "row %s probe output bytes are not valid UTF-8; "
+                "the denominator cannot recount under %s and no "
+                "raw bytes are echoed"
+                % (row_id, PROBE_DENOMINATOR_CONVENTION),
+                "stopped", row_id=row_id)
+            recount = None
         claimed = probe["denominator"]
         wrong = [field for field in recount
-                 if claimed[field] != recount[field]]
+                 if claimed[field] != recount[field]] \
+            if recount is not None else []
         if wrong:
             add("probe_denominator_unsupported", None, "probe",
                 base + ".probe_reference.denominator",
