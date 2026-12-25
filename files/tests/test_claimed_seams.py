@@ -632,3 +632,42 @@ class TestLane736MissingSpecifierKey(unittest.TestCase):
         self.assertIsNone(card["leg"]["specifier"])
         self.assertEqual(card["leg"]["market"], "Over/Under")
         self.assertEqual(card["leg"]["outcome"], "Over")
+
+    def test_board_stale_reason_wording_exact(self):
+        import board_presentation as bp
+        obj = claim(ident=dict(IDENT, specifier=""))
+        v = {"eventId": "sr:match:1", "market": "Over/Under",
+             "specifier": "", "outcome": "Over", "odds": 1.8,
+             "verdict": "SELECTION", "confidence": 99.0,
+             "chosen_engine": "goat", "arbiter_final": True,
+             "claimed_probability_stale_reason":
+                 "identity_changed_after_signing",
+             "arbiter": {"chosen_engine": "goat",
+                         "claimed_probability": copy.deepcopy(obj)}}
+        data = bp.board_data([v], "2026-12-26T01:00:00+01:00")
+        card = data["cards"][0]
+        self.assertIsNone(card["confidence_pct"])
+        self.assertEqual(card["claimed_probability_status"], "missing")
+        self.assertEqual(card["claimed_probability_reason"],
+                         "identity_changed_after_signing")
+
+    def test_morning_family_mean_board_confidence_diagnostic(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            day_dir = os.path.join(root, "2026-12-26")
+            os.makedirs(day_dir)
+            with open(os.path.join(day_dir, "scores.json"), "w") as fh:
+                json.dump({"picks": [pick()]}, fh)
+            families, missing = morning_mod.aggregate_families(
+                root, [{"date": "2026-12-26",
+                        "board": "delivered"}])
+        self.assertEqual(missing, [])
+        self.assertEqual(len(families), 1)
+        row = families[0]
+        self.assertNotIn("claimed", row)
+        self.assertAlmostEqual(
+            row["mean_board_confidence_fraction"], 0.7)
+        self.assertIn("diagnostic", row["mean_board_confidence_label"])
+        self.assertIn("not signed claimed probability",
+                      row["mean_board_confidence_label"])
