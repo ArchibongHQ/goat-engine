@@ -38,10 +38,14 @@ Warnings fail the merge gate by default. The registry input is
 the S1 directive registry file itself, adapted here: only a
 verbatim exact row becomes a Peter row, partial and unknown rows
 block as verbatim_not_exact. Contract entries carrying id, kind,
-date_wat, scope and, for Peter rows, exact_words are also accepted.
-The gate pins the registry path and sha256 and refuses a mismatch.
-A row with no kind, a duplicate identifier or an unknown registry
-shape refuses instead of loading empty.
+date_wat, scope and, for Peter rows, exact_words are also accepted,
+under a closed key set, so authority aliases such as enforces or
+rule_power refuse by name. Diff, base and path gate modes require
+the registry sha256 pin and refuse a mismatch or a missing pin, so
+a fabricated registry row cannot stand in unpinned. An unpinned
+run is possible only as --census, printed CENSUS ONLY, and is not
+a gate verdict. A row with no kind, a duplicate identifier or an
+unknown registry shape refuses instead of loading empty.
 
 Decision log schema, validated by --decision-log: every entry has
 id, kind, a real date_wat and a meaningful scope. Peter entries
@@ -58,8 +62,11 @@ to exact head and refuses when git cannot produce it:
 
 Usage:
     python3 orphan_rule_audit.py --registry registry.json \
+        --registry-sha256 <pinned hash> \
         [--diff change.diff] [--path files/slip_builder.py ...] \
         [--decision-log decisions.json] [--json]
+    python3 orphan_rule_audit.py --registry registry.json --census \
+        --path files/slip_builder.py
 
 Exit 0 no block and no warn, 1 block or warn found, 2 usage error.
 """
@@ -92,9 +99,41 @@ ANNOTATION = re.compile(
     r"rule-map:\s*([A-Za-z0-9_,\- ]+?)(?:\s+effect=(\w+))?"
     r"(?:\s+lines=(\d+))?(?:\s+reviewer=([\w.\-]+))?"
     r"(?:\s+reason=(.+?))?\s*$")
+_BOUND_EXPR = (r"(?:-?\d+|[\w.]+)"
+               r"(?:\s*[-+*/]\s*(?:-?\d+|[\w.]+))+")
 SLICE_CAP = re.compile(
     r"\[\s*(?:-?\d+\s*:\s*-?\d*|-?\d*\s*:\s*-?\d+)\s*\]"
-    r"|islice\(.+,\s*\d+\s*\)")
+    r"|\[\s*(?:" + _BOUND_EXPR + r"\s*:[^\]]*"
+    r"|[^:\]]*:\s*" + _BOUND_EXPR + r")\s*\]"
+    r"|islice\(.+,\s*(?:\d+\s*[-+*/]\s*\d+|\d+)\s*\)")
+HELPER_CAP = re.compile(
+    r"\b\w*(?:trim|truncate|cap|limit)_(?:to|at)_"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|dozen|\d+)"
+    r"\w*\s*\("
+    r"|\bkeep_(?:one|two|three|four|five|six|seven|eight|nine|ten"
+    r"|dozen|\d+)\s*\("
+    r"|\b(?:keep_best|keep_top|select_best|best_of|top_n|head"
+    r"|first_n|take_first|trim|truncate|limit_to|cap_at|keep|take"
+    r"|first|limit|cap)\w*\s*\(.*\,\s*\d+\s*\)",
+    re.IGNORECASE)
+REMOVAL_ASSIGN = re.compile(
+    r"^\s*\w+\s*=\s*(?:without|exclude|drop|remove|reject"
+    r"|filter_out|prune|strip_out)\w*\s*\(", re.IGNORECASE)
+FILTER_ASSIGN = re.compile(
+    r"^\s*\w+\s*=\s*(?:(?:list|tuple|set)\s*\()?\s*"
+    r"(?:\[.+\bfor\b.+\bif\b"
+    r"|[^=]*\bfor\b.+\bif\b.+\))"
+    r"|^\s*\w+\s*=\s*(?:list\s*\(\s*)?filter\s*\(")
+DELETE_STMT = re.compile(
+    r"^\s*del\s+\w+(?:\s*\[[^\]]+\]|\s*\.\w+)?\s*(?:#.*)?$")
+_FLAG_NAMES = (r"(?:bookable|eligible|allowed|admitted|qualified"
+               r"|excluded|dropped|watchlist|demoted|banned|blocked"
+               r"|ineligible)")
+FLAG_ASSIGN = re.compile(
+    r"^\s*[\w.]+\." + _FLAG_NAMES + r"\s*=\s*(?:True|False)\b"
+    r"|^\s*\w+\[\s*['\"]" + _FLAG_NAMES
+    + r"['\"]\s*\]\s*=\s*(?:True|False)\b")
+SET_DIFF_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*\1\s*-\s*[\{\[]")
 CONFIG_LIMIT = re.compile(
     r"(?:['\"](?:per[-_]?\w+|max[-_]?\w*|min[-_]?\w*|cap|limit|quota"
     r"|ceiling|floor|threshold|cutoff)['\"]"
@@ -124,8 +163,15 @@ PETER_EFFECTS = {
     "delivery", "deliver", "halt", "buffer", "rank", "ranking",
     "log", "logging", "print", "printing", "label", "labelling",
     "labeling", "stop", "withhold", "provisional", "eligibility",
-    "admission", "population", "category", "odds", "market",
-    "directive", "decision", "rule", "send", "generate",
+    "admission", "send", "generate",
+}
+# Generic words such as market, odds, rule, directive, decision,
+# category, population and selection are deliberately absent: a
+# shared generic word between effect and scope is not relevance.
+GENERIC_REVIEWERS = {
+    "anyone", "everyone", "somebody", "anybody", "all", "team",
+    "reviewer", "unknown", "tbd", "none", "lane", "agent",
+    "peter", "coordinator",
 }
 DECISION_LOG_KEYS = {
     "id", "kind", "date_wat", "date", "scope", "exact_words",
@@ -150,6 +196,72 @@ AUTHORITY_KEYS = {
     "authorises_rule", "authorizes_rule", "rule_authority",
     "authoritative_rule", "is_rule", "enforced_rule",
 }
+
+
+_CONFIG_SEGMENTS = {
+    "cap", "caps", "limit", "limits", "quota", "quotas", "ceiling",
+    "floor", "threshold", "thresholds", "cutoff", "max", "maximum",
+    "min", "minimum",
+}
+_CONFIG_UNITS = {
+    "league", "team", "fixture", "match", "day", "slip",
+    "category", "market", "bookmaker", "competition",
+}
+
+
+def _config_limit(line):
+    """Numeric config limit, key segments found anywhere in the key.
+
+    legsPerLeague, leagueCap, per-league and max_legs all judge.
+    capacity and timeout_seconds do not: a segment must match
+    whole. A per_ key with a numeric value also judges through
+    the older config pattern, per_page included, as a detector
+    finding for the annotation programme to judge.
+    """
+    for quoted, bare in re.findall(
+            r"['\"]([\w-]+)['\"]\s*[:=]\s*\d"
+            r"|\b([A-Za-z_][\w-]*)\s*[:=]\s*\d", line):
+        key = quoted or bare
+        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key)
+        segments = [part for part in
+                    re.split(r"[_\-]+", spaced.lower()) if part]
+        if _CONFIG_SEGMENTS.intersection(segments):
+            return True
+        if "per" in segments and _CONFIG_UNITS.intersection(segments):
+            return True
+    return bool(CONFIG_LIMIT.search(line))
+
+
+def _reviewer_named(reviewer):
+    """A reviewer declaration must name an answerable identity.
+
+    lane317 or a dotted handle names somebody the coordinator can
+    verify. anyone, team, agent or peter names nobody checkable,
+    and a Peter acceptance belongs in the registry with exact
+    words, never in an annotation claim.
+    """
+    if not reviewer:
+        return False
+    lowered = str(reviewer).strip().lower()
+    if lowered in GENERIC_REVIEWERS:
+        return False
+    return bool(re.fullmatch(r"lane\d+", lowered)
+                or re.fullmatch(r"[a-z][a-z0-9]+(?:[._-][a-z0-9]+)+",
+                                lowered))
+
+
+def _body_shape(line):
+    """Enforcing body shapes with no block action word.
+
+    Filter by assignment, a removal helper assignment, deletion
+    and an eligibility flag assignment are ordinary ways to write
+    the same fence inside a rule condition.
+    """
+    return bool(FILTER_ASSIGN.search(line)
+                or REMOVAL_ASSIGN.search(line)
+                or DELETE_STMT.search(line)
+                or FLAG_ASSIGN.search(line)
+                or SET_DIFF_ASSIGN.search(line))
 
 
 def _today_lagos():
@@ -294,6 +406,13 @@ def load_registry(data, today=None):
         rid = str(row["id"]).strip()
         if rid in entries:
             raise ValueError("%s: duplicate registry id" % rid)
+        unknown = [key for key in row if key not in DECISION_LOG_KEYS]
+        if unknown:
+            raise ValueError(
+                "%s: unknown key %r refuses; the contract registry "
+                "entry key set is closed so authority aliases such "
+                "as enforces or rule_power cannot ride in"
+                % (rid, unknown[0]))
         errors = _entry_errors(row, today=today)
         if errors:
             raise ValueError("%s: %s" % (rid, "; ".join(errors)))
@@ -442,7 +561,11 @@ def _is_rule_line(line):
         # total = cap + floor is maths on named values, not a cap.
         # A rule word on the left hand side still judges.
         return False
-    if SLICE_CAP.search(line) or CONFIG_LIMIT.search(line):
+    if SLICE_CAP.search(line) or _config_limit(line):
+        return True
+    if HELPER_CAP.search(line):
+        return True
+    if FLAG_ASSIGN.search(line) or REMOVAL_ASSIGN.search(line):
         return True
     if EXCLUSION_CALL.search(line):
         return True
@@ -518,7 +641,7 @@ def _condition_is_rule(condition):
     return bool(RULE_WORDS.search(condition)
                 or NUMERIC_COMPARISON.search(condition)
                 or SLICE_CAP.search(condition)
-                or CONFIG_LIMIT.search(condition)
+                or _config_limit(condition)
                 or ELIGIBILITY_NAME.search(condition)
                 or EXCLUSION_CALL.search(condition))
 
@@ -526,7 +649,7 @@ def _condition_is_rule(condition):
 def _body_enforces(text):
     if BLOCK_ACTION.search(text):
         return True
-    return any(EMPTYING_ASSIGN.match(line)
+    return any(EMPTYING_ASSIGN.match(line) or _body_shape(line)
                for line in text.splitlines())
 
 
@@ -593,16 +716,20 @@ def _judge(path, number, line, lines, index, registry):
                         message="none-not-a-rule reason is not "
                                 "checkable; state at least three "
                                 "words a reviewer can verify")
-        if not ann["reviewer"]:
+        if not _reviewer_named(ann["reviewer"]):
             return dict(base, verdict="block",
                         code="declared_not_a_rule_pending_review",
                         message="none-not-a-rule declaration blocks "
-                                "pending named reviewer acceptance: "
-                                "%s" % reason)
+                                "pending named reviewer acceptance "
+                                "with an answerable identity such "
+                                "as lane317; %r names nobody "
+                                "checkable: %s"
+                                % (ann["reviewer"], reason))
         return dict(base, verdict="warn", code="declared_not_a_rule",
                     message="declared not a rule, reviewer %s: %s"
                             % (ann["reviewer"], reason))
     blocks, warns = [], []
+    relevance = []
     for rid in unique_ids:
         entry = registry.get(rid)
         if entry is None:
@@ -632,11 +759,34 @@ def _judge(path, number, line, lines, index, registry):
                     "vocabulary; name the rule class the row "
                     "authorises" % effect))
                 continue
-            row_words = set(re.findall(
-                r"[a-z]+", ("%s %s" % (entry.get("scope") or "",
-                                       entry.get("exact_words")
-                                       or "")).lower()))
-            if effect not in row_words and not ann["reviewer"]:
+            exact_words = set(re.findall(
+                r"[a-z]+", (entry.get("exact_words") or "").lower()))
+            scope_words = set(re.findall(
+                r"[a-z]+", (entry.get("scope") or "").lower()))
+            if effect in exact_words:
+                relevance.append("effect %s named in the exact "
+                                 "words of %s" % (effect, rid))
+            elif effect in scope_words:
+                relevance.append("effect %s named in the scope of "
+                                 "%s" % (effect, rid))
+            elif ann["reviewer"] and _reviewer_named(
+                    ann["reviewer"]):
+                warns.append((
+                    "annotation_effect_reviewer_accepted",
+                    "effect %s is named in neither the scope nor "
+                    "the exact words of %s; reviewer %s acceptance "
+                    "is a warn, never a mapped pass, and the "
+                    "coordinator verifies that acceptance before "
+                    "clearing it" % (effect, rid, ann["reviewer"])))
+            elif ann["reviewer"]:
+                blocks.append((
+                    "annotation_reviewer_identity",
+                    "reviewer %r names nobody checkable; relevance "
+                    "acceptance needs an answerable identity such "
+                    "as lane317, and a Peter acceptance belongs "
+                    "in the registry with exact words"
+                    % ann["reviewer"]))
+            else:
                 blocks.append((
                     "annotation_effect_irrelevant",
                     "effect %s is named in neither the scope nor "
@@ -676,8 +826,11 @@ def _judge(path, number, line, lines, index, registry):
     if warns:
         code, message = warns[0]
         return dict(base, verdict="warn", code=code, message=message)
+    message = "mapped to %s" % ", ".join(unique_ids)
+    if relevance:
+        message += "; " + "; ".join(relevance)
     return dict(base, verdict="pass", code="mapped_to_peter_row",
-                message="mapped to %s" % ", ".join(unique_ids))
+                message=message)
 
 
 def _prose_indexes(path, lines):
@@ -757,66 +910,39 @@ def _skip_path(path, include_tests=False):
 
 
 def scan_diff(diff_text, registry, include_tests=False):
-    """Added rule statements, plus rules whose mapping was removed."""
+    """Added rule statements, plus rules whose mapping was removed.
+
+    Removed annotations are carried across every hunk of the same
+    file, keyed by new-file line number: the bound code lines are
+    rejudged wherever the diff shows them, in the removal hunk or
+    a later one. Lines the diff does not show cannot be counted,
+    so known code lines after the removal are counted in order.
+    """
     findings = []
+    files = {}
+    order = []
     path = None
     chunk = None
-
-    def flush():
-        if not chunk or path is None or _skip_path(path, include_tests):
-            return
-        eligible = set(chunk["added"])
-        for position, span in chunk["removed_annotations"]:
-            # A removed mapping rejudges every code line it bound,
-            # not only the first following line.
-            taken = 0
-            for pos in range(position, len(chunk["lines"])):
-                if taken >= span:
-                    break
-                if _is_code_line(chunk["lines"][pos]):
-                    eligible.add(pos)
-                    taken += 1
-        for pos in sorted(chunk["added"]):
-            # An added enforcing body under an existing context
-            # condition introduces the fence. Judge the enclosing
-            # condition with its body, not the bare continue.
-            line = chunk["lines"][pos]
-            if not (_body_enforces(line) or _is_rule_line(line)):
-                continue
-            indent = len(line) - len(line.lstrip())
-            for back in range(pos - 1, -1, -1):
-                text = chunk["lines"][back]
-                if not text.strip() or text.strip().startswith("#"):
-                    continue
-                back_indent = len(text) - len(text.lstrip())
-                if back_indent >= indent:
-                    continue
-                span = _condition_span(chunk["lines"], back)
-                if span and _condition_is_rule(span[1]):
-                    eligible.add(back)
-                break
-        findings.extend(scan_lines(
-            path, chunk["lines"], registry, chunk["numbers"],
-            judge_indexes=eligible))
-
     for raw in diff_text.splitlines():
         if raw.startswith("diff --git "):
-            flush()
             path, chunk = None, None
             continue
         if raw.startswith("+++ "):
-            flush()
             path = raw[4:].strip()
             if path.startswith("b/"):
                 path = path[2:]
             chunk = None
             continue
         if raw.startswith("@@"):
-            flush()
             match = re.search(r"\+(\d+)", raw)
             chunk = {"lines": [], "numbers": [], "added": set(),
                      "removed_annotations": [],
                      "number": int(match.group(1)) if match else 0}
+            if path is not None:
+                if path not in files:
+                    files[path] = []
+                    order.append(path)
+                files[path].append(chunk)
             continue
         if path is None or chunk is None or raw.startswith(
                 ("---", "index ")):
@@ -830,15 +956,75 @@ def scan_diff(diff_text, registry, include_tests=False):
             removed = _parse_annotation(raw[1:])
             if removed:
                 chunk["removed_annotations"].append(
-                    (len(chunk["lines"]), removed["lines"]))
+                    (chunk["number"], removed["lines"]))
         else:
             chunk["lines"].append(raw[1:] if raw.startswith(" ")
                                    else raw)
             chunk["numbers"].append(chunk["number"])
             chunk["number"] += 1
-    flush()
+    for path in order:
+        if _skip_path(path, include_tests):
+            continue
+        chunks = files[path]
+        eligible = {id(item): set(item["added"]) for item in chunks}
+        known = [(item, pos, item["numbers"][pos], item["lines"][pos])
+                 for item in chunks
+                 for pos in range(len(item["lines"]))]
+        added_annotations = []
+        for item, pos, number, line in known:
+            if pos in item["added"]:
+                ann = _parse_annotation(line)
+                if ann:
+                    added_annotations.append((item, number, ann))
+        for item in chunks:
+            for position, span in item["removed_annotations"]:
+                taken = 0
+                for owner, pos, number, line in known:
+                    if number < position or taken >= span:
+                        continue
+                    if not _is_code_line(line):
+                        continue
+                    taken += 1
+                    replaced = any(
+                        other is not owner
+                        and ann_number < number
+                        and number - ann_number <= ann["lines"]
+                        for other, ann_number, ann
+                        in added_annotations)
+                    if not replaced:
+                        eligible[id(owner)].add(pos)
+        for item in chunks:
+            for pos in sorted(item["added"]):
+                # An added enforcing body under existing context
+                # conditions introduces the fence. Walk outward
+                # through enclosing blocks, past a nested non-rule
+                # condition, and judge the rule condition found.
+                line = item["lines"][pos]
+                if not (_body_enforces(line) or _is_rule_line(line)):
+                    continue
+                indent = len(line) - len(line.lstrip())
+                for back in range(pos - 1, -1, -1):
+                    text = item["lines"][back]
+                    if not text.strip() or text.strip().startswith("#"):
+                        continue
+                    back_indent = len(text) - len(text.lstrip())
+                    if back_indent >= indent:
+                        continue
+                    span = _condition_span(item["lines"], back)
+                    if span and _condition_is_rule(span[1]):
+                        eligible[id(item)].add(back)
+                        break
+                    if text.rstrip().endswith(":"):
+                        indent = back_indent
+                        if indent == 0:
+                            break
+                        continue
+                    break
+        for item in chunks:
+            findings.extend(scan_lines(
+                path, item["lines"], registry, item["numbers"],
+                judge_indexes=eligible[id(item)]))
     return findings
-
 
 def audit(registry, diff_text=None, paths=(), include_tests=False):
     findings = []
@@ -933,6 +1119,10 @@ def main(argv=None):
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--decision-log")
     parser.add_argument("--include-tests", action="store_true")
+    parser.add_argument("--census", action="store_true",
+                        help="unpinned census only run, printed "
+                             "CENSUS ONLY; never a gate verdict "
+                             "and cannot clear a merge")
     parser.add_argument("--fail-on-warn", action="store_true",
                         help="accepted for compatibility; warns fail "
                              "by default")
@@ -973,6 +1163,14 @@ def main(argv=None):
             except (ValueError, json.JSONDecodeError) as exc:
                 raise _UsageError("invalid registry %s: %s"
                                   % (args.registry, exc))
+            if (args.diff or args.path or args.base) \
+                    and not args.registry_sha256 and not args.census:
+                raise _UsageError(
+                    "--registry-sha256 pin is required in diff, "
+                    "base and path gate modes; a fabricated "
+                    "registry row cannot stand in unpinned. Use "
+                    "--census for an unpinned census only run, "
+                    "which is not a gate verdict")
         errors = []
         if args.decision_log:
             errors = validate_decision_log(
@@ -992,9 +1190,14 @@ def main(argv=None):
         return 2
     result["decision_log_errors"] = errors
     result["registry"] = registry_record
+    result["census_only"] = bool(args.census
+                                 and not args.registry_sha256)
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
+        if result["census_only"]:
+            print("CENSUS ONLY: registry unpinned; this is not a "
+                  "gate verdict and cannot clear a merge.")
         if registry_record:
             print("Registry: %s sha256=%s"
                   % (registry_record["path"],
