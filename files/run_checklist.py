@@ -1533,9 +1533,24 @@ def rebuild_stale_all_fixtures(run, fx_date, board_fixtures,
                                    r.returncode,
                                    (r.stderr or r.stdout or "")
                                    .strip()[-300:]))
+    # State the count after the rebuild beside the stale
+    # count that triggered it. Reporting the stale count
+    # alone read as the rebuilt manifest still disagreeing
+    # with the board on 25 December 2026, when the rebuilt
+    # manifest already counted every fixture.
+    fresh, fresh_err = safe_load(manifest_path, None)
+    now = fresh.get("fixtures") if isinstance(fresh, dict) \
+        else None
+    if isinstance(now, int) and now == board_fixtures:
+        return True, ("rebuilt stale all-fixtures file: "
+                      "manifest counted %d fixtures, board "
+                      "has %d, manifest now counts %d"
+                      % (rendered, board_fixtures, now))
     return True, ("rebuilt stale all-fixtures file: manifest "
-                  "counted %d fixtures, board has %d"
-                  % (rendered, board_fixtures))
+                  "counted %d fixtures, board has %d, "
+                  "manifest now counts %r and still disagrees "
+                  "with the board; verification judges the file"
+                  % (rendered, board_fixtures, now))
 
 
 def preview_retry_note(vs):

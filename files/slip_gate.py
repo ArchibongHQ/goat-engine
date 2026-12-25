@@ -547,7 +547,8 @@ def validate_post_backfill(category, legs, requested, cfg=None):
             "family_shares": shares, "handicap_legs": handicap_n,
             "renamed_name": renamed, "shortfall": shortfall,
             "lottery_label": (_parity.lottery_label(
-                category, bound_probes)
+                category, bound_probes,
+                display_name=renamed or None)
                 if _parity is not None else None),
             "band": list(band) if band else None}
 

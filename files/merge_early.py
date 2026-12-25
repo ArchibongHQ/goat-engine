@@ -639,7 +639,8 @@ def slip_doc(name, display_name, legs, hit_rate_note=None,
                 "NONSENIOR": "nonsenior"}.get(name, name)
     for lg in legs:
         _stamp_clean_floor(lg)
-    label = _parity_or_die().lottery_label(category, legs)
+    label = _parity_or_die().lottery_label(
+        category, legs, display_name=display_name)
     # 23 Dec 2026 withheld recurrence: an honest empty early slip
     # carried only a hit-rate note, so the checklist failed it as
     # empty with no named reason. Stamp the qualified pool count

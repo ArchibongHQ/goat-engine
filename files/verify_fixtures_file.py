@@ -207,6 +207,26 @@ def verdict_list(verdicts):
     return []
 
 
+def _printed_no_bet_code(code, blk):
+    """True when the section prints this reason code in its
+    No bet label.
+
+    The finished all-fixtures document is a reader surface:
+    reader wording rewrites recorded shorthand into full
+    words before the bytes are written, so kicked_off prints
+    as kicked off and srl prints as simulated reality league.
+    Demanding the raw code failed check 1 on 25 December 2026
+    for six kicked off rows although all fifty nine fixtures
+    rendered; buffer passed only because it needs no rewrite.
+    The plain form must sit inside the No bet label itself.
+    The same words elsewhere in the section prove nothing.
+    """
+    plain = {"srl": "simulated reality league"}.get(
+        code, str(code).replace("_", " "))
+    return ("No bet (%s)" % code) in blk \
+        or ("No bet (%s)" % plain) in blk
+
+
 def verdict_mismatches(blocks, verdicts):
     """Problems where HTML sections disagree with the verdicts.
 
@@ -247,7 +267,7 @@ def verdict_mismatches(blocks, verdicts):
             elif code not in codes:
                 problems.append("%s: NO_BET code %r not in enum"
                                 % (eid, code))
-            elif code not in blk:
+            elif not _printed_no_bet_code(code, blk):
                 problems.append("%s: NO_BET code %s not printed"
                                 % (eid, code))
             if "badge pick'>Selection" in blk:

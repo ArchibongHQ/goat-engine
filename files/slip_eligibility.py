@@ -529,13 +529,11 @@ def apply_data_rich_route(built, verdicts, cfg, eligible=None):
         # unlabelled on this surface.
         for leg in defensible["legs"]:
             _stamp_clean_floor(leg)
-        notes = defensible.setdefault("notes", [])
-        notes[:] = [n for n in notes
-                    if "below the former clean floor" not in str(n)]
-        label = leg_parity.lottery_label(
-            ROUTE_CATEGORY, defensible["legs"])
-        if label:
-            notes.append(label)
+        defensible["notes"] = \
+            leg_parity.restamp_below_floor_notes(
+                defensible.get("notes") or [], ROUTE_CATEGORY,
+                defensible.get("display_name"),
+                defensible["legs"])
     return entries
 
 

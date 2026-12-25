@@ -219,13 +219,13 @@ def _entry(category, legs, target=None, empty_reason=None):
              "slip and proves no Oracle distribution. Overlapping "
              "views are views of one pool and no leg was removed "
              "for overlap."]
-    below = [leg for leg in legs if leg.get("below_clean_floor")]
-    if below:
-        notes.append(
-            "%s: %d of %d leg(s) below the former clean floor "
-            "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
-            "labelled with a ranking penalty, no edge claimed"
-            % (display, len(below), len(legs)))
+    # Shared writer: counts stamped and recomputed below
+    # floor legs alike, bound to the printed display name.
+    import leg_parity
+    label = leg_parity.lottery_label(category, legs,
+                                     display_name=display)
+    if label:
+        notes.append(label)
     if target and legs and combined is not None \
             and combined < target:
         renamed = True

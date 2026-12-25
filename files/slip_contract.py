@@ -616,10 +616,14 @@ def _stamp_clean_floor(leg):
     return leg
 
 
-def _below_floor_notes(category, legs):
+def _below_floor_notes(category, legs, display_name=None):
     if _parity is None:
         return []
-    label = _parity.lottery_label(category, legs)
+    # Bind to the shipped reader name, suffix included. A
+    # base name label failed the parity audit on 25 December
+    # 2026 although the count was right.
+    label = _parity.lottery_label(category, legs,
+                                  display_name=display_name)
     return [label] if label else []
 
 
@@ -805,7 +809,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "one_in_n": metrics["one_in_n"],
             "metrics_line": metrics_line(name, kept, metrics, cfg),
             "label_class": label_class(name, kept, cfg),
-            "notes": _below_floor_notes(name, kept),
+            "notes": _below_floor_notes(name, kept,
+                                        display_name=disp),
             "exclusions": all_exclusions,
             "shortfall": note,
             "step_up_only": False,
@@ -824,7 +829,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             "category": name, "legs": [leg], "metrics": metrics,
             "metrics_line": metrics_line(name, [leg], metrics, cfg),
             "label_class": "clean",
-            "notes": _below_floor_notes(name, [leg])})
+            "notes": _below_floor_notes(name, [leg],
+                                        display_name=display)})
     disp, note = honest_display_name(name, display, singles, n)
     built[name] = {
         "category": name, "display_name": disp,
@@ -843,7 +849,8 @@ def build_short_slips(verdicts, booking_time=None, cfg=None):
             % (len(singles), len(singles))),
         "label_class": "clean",
         "notes": _below_floor_notes(
-            name, [s["legs"][0] for s in singles]),
+            name, [s["legs"][0] for s in singles],
+            display_name=disp),
         "exclusions": exclusions, "shortfall": note,
         "step_up_only": False, "default": True,
     }
@@ -881,8 +888,9 @@ def expand_singles_basket(slips):
             one["legs"] = [leg]
             # The basket label counts every single. Each shipped
             # 1-leg code carries its own label for its own leg.
-            one["notes"] = _below_floor_notes("singles_basket",
-                                              [leg])
+            one["notes"] = _below_floor_notes(
+                "singles_basket", [leg],
+                display_name=one["name"])
             one.pop("singles", None)
             one["singles_index"] = i
             one["slip_id"] = stable_slip_id("singles_basket", i)

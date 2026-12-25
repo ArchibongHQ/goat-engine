@@ -186,17 +186,15 @@ def _stamp_clean_floor(leg, cfg=None):
 
 
 def _below_floor_label(key, legs, display=None):
-    below = [leg for leg in legs if leg.get("below_clean_floor")]
-    if not below:
-        return None
     # Lane 113: the label prints the reader display name the
     # slip face carries, never the internal category key.
-    name = display or (
-        "Lottery ticket" if key == "lottery_ticket" else key)
-    return ("%s: %d of %d leg(s) below the former clean floor "
-            "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
-            "labelled with a ranking penalty, no edge claimed"
-            % (name, len(below), len(legs)))
+    # The shared writer also counts a leg the parity
+    # recomputation calls below floor although its stamp
+    # missed it, so the label cannot vanish while the audit
+    # expects one (25 December 2026).
+    import leg_parity
+    return leg_parity.lottery_label(key, legs,
+                                    display_name=display)
 
 
 def _ranked(picks, cfg=None):

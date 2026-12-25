@@ -1423,6 +1423,21 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
         # the stable internal name, carried so slips.json can record
         # both and downstream consumers never re-derive the mapping.
         legs = list(legs)
+
+        def _floor_note(note_text, label_legs):
+            # The report row is a shipped surface: its below
+            # floor label restamps from the projected legs and
+            # binds to the shipped name, suffix and split part
+            # included. A label bound to the base name failed
+            # Halves 10 (6 legs), Singles Basket (separate
+            # codes) and Lottery ticket (21 legs) on
+            # 25 December 2026 although every count was right.
+            try:
+                import leg_parity as _lp
+                return _lp.restamp_below_floor_note(
+                    note_text, category or name, name, label_legs)
+            except Exception:
+                return note_text
         if not legs:
             # NE27: an empty pool with a booked code is a standing code,
             # not a missing slip — render the row so the code is visible.
@@ -1438,9 +1453,10 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 slips.append({
                     "name": name,
                     "category": category,
-                    "note": (note + " Standing code — already booked; no "
-                             "legs in this board's pool, so nothing is "
-                             "re-booked.").strip(),
+                    "note": _floor_note(
+                        (note + " Standing code — already booked; no "
+                         "legs in this board's pool, so nothing is "
+                         "re-booked.").strip(), []),
                     "legs": [],
                     "leg_summaries": [],
                     "combined_odds": None,
@@ -1463,7 +1479,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             # can be minted for zero legs; the row says why.
             slips.append({
                 "name": name, "category": category,
-                "note": (note + " " + (empty_reason or "")).strip(),
+                "note": _floor_note(
+                    (note + " " + (empty_reason or "")).strip(), []),
                 "legs": [], "leg_summaries": [],
                 "combined_odds": None, "hit_rate": None,
                 "metrics_line": metrics_line,
@@ -1501,14 +1518,15 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             combined = combined_override
         if hit_override is not _NA:
             hit = hit_override
+        projected_legs = [_leg_object(v) for v in legs]
         slips.append({
             "name": name,
             "category": category,
-            "note": note,
+            "note": _floor_note(note, projected_legs),
             # Full leg objects in the Overnight shape (defect 2 fix):
             # never bare eventId strings. leg_summaries stay as the
             # report's display strings.
-            "legs": [_leg_object(v) for v in legs],
+            "legs": projected_legs,
             "leg_summaries": [
                 f"{v['home']} v {v['away']} — {_display_market_name(v['market'], v.get('specifier'))} {v['outcome']} @ {fmt_odds(v['odds'])} ({v['confidence']}%)"
                 + (" (ladder)" if mark_ladder

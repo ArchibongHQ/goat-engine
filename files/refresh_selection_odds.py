@@ -821,6 +821,27 @@ def _stamp_fresh(verdict, now_fn):
     return 0.0 <= age <= SNAPSHOT_WINDOW_SECONDS / 3600.0
 
 
+def _restamp_edge_labels(verdict):
+    """Restamp edge gate labels after a repricing.
+
+    Every refresh route that can move odds, value edge, raw
+    edge or expected value ends here, pre-verify and Arbiter
+    final alike. The board gate restamp adds the edge labels
+    the refreshed values prove and removes the ones they no
+    longer prove, preserving Arbiter and audit labels. It
+    never changes the selection: a labelled final stands and
+    ranks lower, which is Peter standing treatment. A missing
+    board gate sibling leaves the labels as recorded, the same
+    defensive shape the rescue route uses, and the validator
+    then fails by name instead of the refresh crashing.
+    """
+    try:
+        from board_gate import restamp_edge_gate_labels
+        restamp_edge_gate_labels([verdict])
+    except Exception:
+        pass
+
+
 def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
                    snapshot_id=None):
     """Apply one usable payload; return 'ok' or 'gone'."""
@@ -946,6 +967,11 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
                        "ev_printed_pts"):
                 verdict[_f] = None
             verdict["slip_eligible"] = False
+        # The Double Chance early return repriced every edge
+        # field. Restamp the edge labels here, or an Arbiter
+        # final crossing below zero ships unlabelled (25 Dec
+        # 2026, Annaba and Blida).
+        _restamp_edge_labels(verdict)
         return "ok"
     # Odds/implied just moved: live de-vig fields must describe
     # this price, not the pre-refresh pick (14 Dec audit).
@@ -969,6 +995,7 @@ def _apply_payload(verdict, payload, retrieved_at, source, now_fn,
         verdict["devig_method_live"] = None
         verdict["devig_stale_cleared"] = \
             "refresh could not reprice implied"
+    _restamp_edge_labels(verdict)
     return "ok"
 
 
@@ -1230,6 +1257,9 @@ def _rescue_gone(verdict, payload, retrieved_at=None, source=None,
                                                    now_fn())
             verdict.pop("needs_odds_refresh", None)
             verdict.pop("odds_snapshot_carried", None)
+            # The replacement leg was priced from this payload,
+            # so its edge labels restamp from the new values.
+            _restamp_edge_labels(verdict)
         return assigned
     except Exception:
         return False
@@ -1966,13 +1996,10 @@ def _repair_dc_selections(verdicts):
         # Labels must describe the repriced pick, not the price
         # before the sweep. 22 Dec 2026 a negative expected value
         # shipped unlabelled because the label predated pricing.
-        labels = v.get("gate_labels")
-        if isinstance(labels, list):
-            ev = v.get("ev_value")
-            labels = [x for x in labels if x != "negative_ev"]
-            if isinstance(ev, (int, float)) and ev < 0:
-                labels.append("negative_ev")
-            v["gate_labels"] = list(dict.fromkeys(labels))
+        # All four edge labels restamp, not expected value alone:
+        # value edge, raw edge and quarantine cross their lines
+        # in the same repricing (25 Dec 2026).
+        _restamp_edge_labels(v)
         if v.get("edge_suppressed"):
             suppressed += 1
         else:

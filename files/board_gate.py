@@ -402,6 +402,71 @@ def stamp_missing_gate_labels(verdicts):
     return stamped
 
 
+# The four labels an odds refresh can move. Every other label
+# judges story, data or audit truth that a price change alone
+# does not move, so a refresh restamp touches these four only.
+EDGE_GATE_LABELS = (
+    "negative_value_edge", "raw_edge_nonpositive", "negative_ev",
+    "raw_edge_quarantine")
+
+
+def restamp_edge_gate_labels(verdicts):
+    """Restamp the four edge labels from current verdict fields.
+
+    An odds refresh reprices odds, value edge, raw edge and
+    expected value after gate_labels were stamped. On the
+    25 December 2026 board the Arbiter final refresh crossed
+    five finals over an edge line and none of the labels moved,
+    so validator R27 failed on unlabelled violations although
+    labelled violations of the same kinds are penalty ranked
+    warnings under Peter standing treatment. This restamp runs
+    the same selection_violations labelling the gate and the
+    validator use, keeps every non-edge label exactly as
+    recorded (Arbiter regate and audit labels included), adds
+    each edge label the current values prove, and removes each
+    edge label the current values no longer prove. It never
+    changes the selection, the market, the odds or slip
+    eligibility: a labelled final stands and ranks lower.
+    The ranking penalty moves by twenty five points per edge
+    label added or removed, preserving the penalty basis the
+    row already carries. Returns the number of rows restamped.
+    """
+    stamped = 0
+    for v in verdicts or []:
+        if not isinstance(v, dict) or v.get("verdict") != "SELECTION":
+            continue
+        recorded = v.get("gate_labels")
+        labels = [str(x) for x in recorded] \
+            if isinstance(recorded, list) else []
+        current = [viol for viol in selection_violations(v)
+                   if viol in EDGE_GATE_LABELS]
+        kept = [label for label in labels
+                if label not in EDGE_GATE_LABELS]
+        new_labels = list(dict.fromkeys(kept + current))
+        # A row whose label set already tells the truth is
+        # left byte for byte unchanged, order included.
+        if len(new_labels) == len(labels) \
+                and set(new_labels) == set(labels):
+            continue
+        delta = 25.0 * (len([label for label in new_labels
+                             if label in EDGE_GATE_LABELS])
+                        - len([label for label in labels
+                               if label in EDGE_GATE_LABELS]))
+        v["gate_labels"] = new_labels
+        penalty = _num(v.get("ranking_penalty_pts"))
+        if penalty is not None:
+            v["ranking_penalty_pts"] = max(0.0, penalty + delta)
+            combined = _num(v.get("combined_score"))
+            if combined is not None:
+                v["combined_score_labelled"] = round(
+                    combined - v["ranking_penalty_pts"], 2)
+                if _num(v.get("ranking_edge")) is not None:
+                    v["ranking_edge"] = round(
+                        v["ranking_edge"] - delta, 2)
+        stamped += 1
+    return stamped
+
+
 def _cand_fields(c):
     # Candidates persist priced fields under ref (odds/family/specifier);
     # top level carries market/outcome/edge/raw_prob. Merge ref first.

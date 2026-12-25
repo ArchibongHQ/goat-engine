@@ -10024,20 +10024,26 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
     # penalty on every category, Lottery included.
     if _parity is not None:
         for _name, _info in out.items():
-            _legs = _info.get("legs") or []
+            _legs = _info.get("legs") or [
+                single["legs"][0]
+                for single in _info.get("singles") or []
+                if single.get("legs")]
             for _leg in _legs:
                 _parity.ensure_lb_fields(_leg)
                 _leg["below_clean_floor"] = bool(
                     _parity.below_clean_floor(_leg))
                 _leg["clean_floor_penalty_pts"] = (
                     _parity.clean_floor_penalty_pts(_leg))
-            _notes = _info.setdefault("notes", [])
-            _notes[:] = [
-                n for n in _notes
-                if "below the former clean floor" not in str(n)]
-            _label = _parity.lottery_label(_name, _legs)
-            if _label:
-                _notes.append(_label)
+            # Bind the label to the reader name the slip face
+            # prints, suffix included. Binding the base name
+            # failed Halves 10 (6 legs), Singles Basket
+            # (separate codes) and Lottery ticket (21 legs) on
+            # 25 December 2026 although every count was right.
+            _info["notes"] = _parity.restamp_below_floor_notes(
+                _info.get("notes") or [], _name,
+                _info.get("display_name")
+                or (cats.get(_name) or {}).get("display"),
+                _legs)
     # An empty slip sells nothing, so it carries its plain
     # category name. A fence pass can empty a slip after an
     # achieved name was stamped from legs that no longer ship,
@@ -10314,15 +10320,29 @@ def slips_document(built, display=None):
             hit = 1.0
             for v in legs:
                 hit *= float(v.get("confidence") or 0) / 100.0
+        shipped_name = info.get("display_name") \
+            or (display or {}).get(name, name)
+        note = "; ".join(
+            [s for s in (list(info.get("notes") or [])
+                         + ([info["shortfall"]]
+                           if info.get("shortfall") else []))
+             if s])
+        if _parity is not None:
+            # The document is a shipped surface of its own: the
+            # label restamps here from the projected legs and
+            # binds to the shipped name, so a rename or a
+            # projection change after the builder stamp cannot
+            # leave a label naming another slip.
+            label_legs = legs or [
+                leg_object(single["legs"][0])
+                for single in info.get("singles") or []
+                if single.get("legs")]
+            note = _parity.restamp_below_floor_note(
+                note, name, shipped_name, label_legs)
         slips.append({
-            "name": info.get("display_name")
-                    or (display or {}).get(name, name),
+            "name": shipped_name,
             "category": name,
-            "note": "; ".join(
-                [s for s in (list(info.get("notes") or [])
-                             + ([info["shortfall"]]
-                               if info.get("shortfall") else []))
-                 if s]),
+            "note": note,
             "legs": legs,
             "combined_odds": (None if name == "singles_basket"
                               else info.get("combined_odds")),

@@ -845,21 +845,96 @@ def reader_display_name(category):
     return str(category)
 
 
-def lottery_label(category, legs):
-    """Face label when a Lottery/record slip carries legs failing
-    the clean gate. Counts only those legs: a leg inside the
-    -0.218 floor is clean-eligible and is not counted as
-    negative lb_ev. The full-words cautious value margin text stays:
-    the shipped audit (R31) checks the label carries it,
-    and the board writing scan bans the shorthand form."""
-    negative = [l for l in legs or [] if below_clean_floor(l)]
-    if not negative:
+def lottery_label(category, legs, display_name=None):
+    """Face label when a slip carries legs below the former
+    clean floor. Counts only those legs: a leg inside the
+    minus 21.8 percent floor is not counted. The count is
+    recomputed from the final legs; when the recomputation
+    finds none but the shipped leg stamps still count some,
+    the stamped count stands, because the audit judges both
+    definitions and a label that vanishes while a stamp says
+    below floor fails it. The label binds to display_name,
+    the reader name the slip face actually prints, suffix
+    included: on 25 December 2026 Halves 10 (6 legs), Singles
+    Basket (separate codes) and Lottery ticket (21 legs)
+    carried labels bound to the base name and failed the
+    parity audit although the counts were right. Without a
+    display name the category reader name binds. The
+    full-words cautious value margin text stays: the shipped
+    audit checks the label carries it, and the board writing
+    scan bans the shorthand form."""
+    legs = list(legs or [])
+    negative = [l for l in legs if below_clean_floor(l)]
+    count = len(negative)
+    if not count:
+        count = sum(1 for leg in legs
+                    if isinstance(leg, dict)
+                    and leg.get("below_clean_floor") is True)
+    if not count:
         return None
-    name = reader_display_name(category)
+    name = str(display_name or "").strip() \
+        or reader_display_name(category)
     return ("%s: %d of %d leg(s) below the former clean floor "
             "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
             "labelled with a ranking penalty, no edge claimed"
-            % (name, len(negative), len(legs or [])))
+            % (name, count, len(legs)))
+
+
+# One exact below floor label, whoever it names. A restamp
+# removes every match before appending the current label, so
+# an old name, an old count or a duplicate can never stand
+# beside the exact label. A reshaped phrase that is not this
+# exact form is left in place and fails the audit by name.
+_FLOOR_LABEL_RE = re.compile(
+    r"(?:[^.;]|\.(?=\d))*?: \d+ of \d+ leg\(s\) below the "
+    r"former clean "
+    r"floor \(cautious value margin below minus 21\.8 points "
+    r"per 100 staked, or cautious value margin missing\), "
+    r"labelled with a ranking penalty, no edge claimed")
+
+
+def restamp_below_floor_note(note, category, display_name, legs):
+    """One note string with exactly one exact below floor label.
+
+    The label binds to display_name and its counts recompute
+    from the final legs, so a rename, a split part or a leg
+    change after the first stamp cannot leave a label naming
+    another slip or counting other legs. Other note text is
+    preserved. When no leg sits below the floor the label is
+    removed and the rest of the note stands.
+    """
+    text = _FLOOR_LABEL_RE.sub("", str(note or ""))
+    text = re.sub(r";\s*;", "; ", text)
+    text = re.sub(r"\s+", " ", text).strip(" ;")
+    label = lottery_label(category, legs,
+                          display_name=display_name)
+    if not label:
+        return text
+    if not text:
+        return label
+    joiner = " " if text.endswith((".", ";")) else "; "
+    return text + joiner + label
+
+
+def restamp_below_floor_notes(notes, category, display_name,
+                              legs):
+    """Notes list form of restamp_below_floor_note.
+
+    Each entry keeps its boundary, entries emptied by removing
+    an old label drop out, and the exact label appends once.
+    """
+    out = []
+    for note in notes or []:
+        cleaned = _FLOOR_LABEL_RE.sub("", str(note or ""))
+        cleaned = re.sub(r";\s*;", "; ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ;")
+        if cleaned:
+            out.append(cleaned)
+    label = lottery_label(category, legs,
+                          display_name=display_name)
+    if label:
+        out.append(label)
+    return out
 
 
 def exact_floor_label_present(notes, category, name, legs):
@@ -1071,7 +1146,7 @@ def audit_shipped_legs(slips, verdicts):
         if singular and singular not in [
                 note.strip() for note in notes]:
             notes.append(singular)
-        label = lottery_label(category, legs)
+        label = lottery_label(category, legs, display_name=name)
         if not exact_floor_label_present(
                 notes, category, name, legs):
             # Lane 110: the opening phrase alone proved
