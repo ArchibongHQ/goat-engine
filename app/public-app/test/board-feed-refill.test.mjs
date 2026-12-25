@@ -57,11 +57,15 @@ test('Promise 13/14: tiered daily report, 13 categories, overnight fenced', () =
 });
 
 // Test-change-reason: Peter's correction of 20 Dec 2026 makes the 3 odds slip code, shown one time only, the only Free Trial value.
+// Lane742: assertion follows the B8 note wording. An unavailable
+// day does not use the reveal and the next coded day is the one
+// reveal day; the old not-used phrasing is gone from the surface.
 test('Promise 22: free trial empty 3 odds day consumes nothing, no codes leak', () => {
   const trial = boardForTier(board, 'free-trial');
   assert.equal(trial.freeTrialPick, null);
   assert.equal(trial.freeTrialRevealState, 'empty-today');
-  assert.match(trial.freeTrialNote, /not used/);
+  assert.match(trial.freeTrialNote, /does not use the reveal/);
+  assert.match(trial.freeTrialNote, /next coded day is the one reveal day/);
   assert.equal(trial.dailyReport.access, 'preview');
   assert.equal(trial.dailyReport.categories.length, 14);
   assert.ok(trial.dailyReport.categories.every((c) => c.code === null && c.locked === true));
