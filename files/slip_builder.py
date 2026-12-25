@@ -7698,6 +7698,14 @@ def restamp_final_honesty(built, cfg=None, consensus=None):
             continue
         legs = info.get("legs") or []
         if name == "singles_basket":
+            # Printed order is the category rank order, as on
+            # every other slip. Refill and contract passes
+            # after the final sort disturb it, and this restamp
+            # is the last composition pass, so sort here too.
+            # Skipping singles failed the checklist rank check
+            # on 25 December 2026.
+            legs = sort_slip_legs(name, legs, cfg)
+            info["legs"] = legs
             # Ten separate codes: no accumulator honesty figure
             # over the set may ever be quoted. The standard
             # honesty keys still ride on the slip, with the
