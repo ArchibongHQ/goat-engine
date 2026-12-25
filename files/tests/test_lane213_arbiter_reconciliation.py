@@ -958,6 +958,136 @@ class TestLane386ArbiterRepair3(unittest.TestCase):
         self.assertEqual(leg["ranking_penalty_pts"], 25.0)
 
 
+class TestLane411ArbiterRepair4(unittest.TestCase):
+    """Lane 398 findings, repaired lane 411, 25 Dec 2026.
+
+    A blank top-level signed field is absent, so bookAs and
+    alias keys supply it. A legacy parity record naming a
+    specifier or outcome with an empty verdict_market fails
+    closed. Integer gate_labels never crashes a stamper, and
+    specifier decimals compare exactly with non-finite values
+    refused.
+    """
+
+    def test_blank_signed_market_falls_through_to_bookas(self):
+        verdict = final_row(
+            market="  ", specifier="total=1.5", outcome="No",
+            implied_prob=63.3, ev_value=-2.0,
+            bookAs={"market": "Both Halves Under 1.5"})
+        exact = dict(verdict, market="Both Halves Under 1.5")
+        del exact["bookAs"]
+        record = leg_parity.stamp_parity(exact, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(
+            record["verdict_market"], "Both Halves Under 1.5")
+        self.assertEqual(leg_parity.audit_block_reasons(exact), [])
+        self.assertNotIn(
+            "audit_not_supported",
+            leg_parity.admission_reasons("steady_5", exact))
+        synthetic = dict(
+            exact, outcome="Yes", sourced_from="family_best_line")
+        record = leg_parity.stamp_parity(synthetic, verdict)
+        self.assertFalse(record["ok"], record)
+        self.assertIn("evidence_floor", record["reasons"])
+        self.assertIn("audit_not_supported",
+                      leg_parity.audit_block_reasons(synthetic))
+        self.assertFalse(
+            leg_parity.slip_admission_ok("steady_5", synthetic))
+
+    def test_blank_signed_outcome_and_specifier_fall_through(self):
+        verdict = final_row(
+            outcome=" ", implied_prob=63.3, ev_value=-2.0,
+            bookAs={"outcome": "Over 0.5"})
+        leg = dict(verdict, outcome="Over 0.5")
+        del leg["bookAs"]
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(record["verdict_outcome"], "Over 0.5")
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+
+        verdict = final_row(
+            specifier=" ", implied_prob=63.3, ev_value=-2.0,
+            bookAs={"specifier": "total=0.5"})
+        leg = dict(verdict, specifier="total=0.5")
+        del leg["bookAs"]
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(record["verdict_specifier"], "total=0.5")
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+
+    def test_blank_signed_fields_fall_through_to_aliases(self):
+        verdict = final_row(
+            market="", market_name="Both Halves Under 1.5",
+            specifier="total=1.5", outcome="",
+            selection_desc="No", implied_prob=63.3, ev_value=-2.0)
+        leg = dict(verdict, market="Both Halves Under 1.5",
+                   outcome="No")
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(
+            record["verdict_market"], "Both Halves Under 1.5")
+        self.assertEqual(record["verdict_outcome"], "No")
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+
+    def test_legacy_blank_verdict_market_fails_closed(self):
+        for parity in (
+                {"verdict_market": "",
+                 "verdict_specifier": "total=1.5",
+                 "verdict_outcome": "No"},
+                {"verdict_market": "  ",
+                 "verdict_specifier": "total=1.5"},
+                {"verdict_market": None,
+                 "verdict_outcome": "No"}):
+            leg = final_row(
+                market="Both Halves Under 1.5",
+                specifier="total=1.5", outcome="Yes",
+                sourced_from="family_best_line", parity=parity)
+            self.assertFalse(
+                leg_parity.exact_signed_leg(leg), parity)
+            self.assertIn(
+                "audit_not_supported",
+                leg_parity.audit_block_reasons(leg), parity)
+            self.assertFalse(
+                leg_parity.slip_admission_ok("steady_5", leg),
+                parity)
+
+    def test_integer_gate_labels_never_crash_stampers(self):
+        leg = {"gate_labels": 7, "ranking_penalty_pts": 0.0,
+               "combined_score": 55.0}
+        leg_parity.stamp_audit_label_penalty(leg)
+        self.assertEqual(leg["gate_labels"],
+                         ["audit_not_supported"])
+        self.assertEqual(leg["ranking_penalty_pts"], 25.0)
+        corners = {
+            "market": "Corners - Over/Under",
+            "market_family": "corners",
+            "evidence_verdict": "WEAKLY_SUPPORTED",
+            "gate_labels": 7, "ranking_penalty_pts": 0.0}
+        labels = slip_builder._stamp_corners_labels(corners)
+        self.assertIn("corners_audit_weakly_supported", labels)
+        self.assertIsInstance(corners["gate_labels"], list)
+        self.assertIn("corners_audit_weakly_supported",
+                      corners["gate_labels"])
+
+    def test_specifier_decimals_exact_and_finite(self):
+        verdict = final_row(
+            market="Over/Under", specifier="total=2.5",
+            outcome="Over 2.5", implied_prob=63.3, ev_value=-2.0)
+        near = dict(verdict, specifier="total=2.50000000001")
+        self.assertNotEqual(
+            leg_parity.signed_leg_identity(near),
+            leg_parity.signed_leg_identity(verdict))
+        self.assertFalse(
+            leg_parity.exact_signed_leg(near, verdict))
+        for specifier in ("total=nan", "total=inf",
+                          "total=-inf", "total=Infinity"):
+            bad_verdict = dict(verdict, specifier=specifier)
+            bad_leg = dict(verdict, specifier=specifier)
+            self.assertFalse(
+                leg_parity.exact_signed_leg(
+                    bad_leg, bad_verdict), specifier)
+
+
 class TestStaleContractCommentsRemoved(unittest.TestCase):
     def test_no_comment_rebuilds_the_signed_final_fence(self):
         stale = {

@@ -76,6 +76,7 @@ validate_board all judge the same legs by the same rules.
 """
 import math
 import re
+from decimal import Decimal, InvalidOperation
 
 LOTTERY_CATEGORIES = frozenset({"lottery_ticket"})
 # Label-only slips keep legs failing the clean gate under a face
@@ -122,12 +123,16 @@ def _identity_field(row, *keys):
     row = row if isinstance(row, dict) else {}
     book = row.get("bookAs") if isinstance(
         row.get("bookAs"), dict) else {}
+    # Lane 411, 25 Dec 2026: a blank top-level value is
+    # absent, not a shadow. It must fall through to the
+    # same key in bookAs, then to alias keys, or parity
+    # stores an empty signed field and downstream audit
+    # and admission judge a different identity.
     for key in keys:
-        value = row.get(key)
-        if value is None:
-            value = book.get(key)
-        if value is not None and str(value).strip():
-            return str(value).strip()
+        for source in (row, book):
+            value = source.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
     return ""
 
 
@@ -136,15 +141,20 @@ def _specifier_value(value):
     if "=" in text:
         text = text.rsplit("=", 1)[1].strip()
     try:
-        number = float(text)
-    except ValueError:
+        number = Decimal(text)
+    except InvalidOperation:
         return text
     # Lane 386, 25 Dec 2026: total=2.50 and total=2.5 name
     # one line. Numeric formatting never splits the exact
-    # signed leg from its signed identity.
+    # signed leg from its signed identity. Lane 411: exact
+    # decimal comparison, so 2.50000000001 stays a different
+    # line from 2.5, and nan or an infinity is refused as
+    # an identity (None, judged in exact_signed_leg).
+    if not number.is_finite():
+        return None
     if number == 0:
         return "0"
-    return format(number, ".10f").rstrip("0").rstrip(".")
+    return format(number.normalize(), "f")
 
 
 def _canonical_market(market, specifier=""):
@@ -223,7 +233,7 @@ def exact_signed_leg(leg, verdict=None):
     if verdict is None:
         parity = leg.get("parity") \
             if isinstance(leg.get("parity"), dict) else {}
-        if parity.get("verdict_market"):
+        if str(parity.get("verdict_market") or "").strip():
             verdict = {
                 "eventId": _identity_field(
                     leg, "eventId", "event_id"),
@@ -232,6 +242,14 @@ def exact_signed_leg(leg, verdict=None):
                 "outcome": parity.get("verdict_outcome"),
                 "arbiter_final": True,
             }
+        elif str(parity.get("verdict_specifier") or "").strip() \
+                or str(parity.get("verdict_outcome")
+                       or "").strip():
+            # Lane 411: a legacy record naming a specifier
+            # or outcome with an empty verdict_market is a
+            # broken signed identity. Fail closed; never
+            # fall back to a copied stamp on the leg.
+            return False
         else:
             return arbiter_final(leg)
     verdict = verdict if isinstance(verdict, dict) else {}
@@ -241,6 +259,10 @@ def exact_signed_leg(leg, verdict=None):
         return arbiter_final(leg)
     leg_id = signed_leg_identity(leg)
     verdict_id = signed_leg_identity(verdict)
+    if leg_id[2] is None or verdict_id[2] is None:
+        # Lane 411: a non-finite specifier value, nan or
+        # an infinity, is never a signed line identity.
+        return False
     if not leg_id[0] or leg_id[0] != verdict_id[0]:
         return False
     if not leg_id[1] or leg_id[1] != verdict_id[1]:
@@ -279,13 +301,16 @@ def gate_label_list(value):
 
     Lane 386, 25 Dec 2026: a string value is one label.
     list(value) char-split it, corrupting the printed
-    label list while the penalty still read 25.
+    label list while the penalty still read 25. Lane 411:
+    a non-iterable value such as an integer is no labels,
+    never a TypeError inside either stamper.
     """
     if isinstance(value, str):
         return [value.strip()] if value.strip() else []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return list(value or [])
+    try:
+        return list(value or [])
+    except TypeError:
+        return []
 
 
 def stamp_audit_label_penalty(leg):

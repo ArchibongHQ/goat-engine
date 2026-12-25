@@ -1672,11 +1672,17 @@ def _stamp_corners_labels(leg, verdict=None):
         gate = leg["gate_labels"] = _parity.gate_label_list(
             leg.get("gate_labels"))
     else:
+        # Lane 411: mirror the helper fallback exactly. A
+        # non-iterable value such as an integer is no
+        # labels, never a TypeError in this stamper.
         raw = leg.get("gate_labels")
-        gate = leg["gate_labels"] = (
-            [raw.strip()] if isinstance(raw, str) and raw.strip()
-            else list(raw or []) if not isinstance(raw, str)
-            else [])
+        if isinstance(raw, str):
+            gate = leg["gate_labels"] = (
+                [raw.strip()] if raw.strip() else [])
+        elif isinstance(raw, (list, tuple, set, frozenset, dict)):
+            gate = leg["gate_labels"] = list(raw)
+        else:
+            gate = leg["gate_labels"] = []
     added = [lbl for lbl in labels if lbl not in gate]
     gate.extend(added)
     base = _num(leg.get("ranking_penalty_pts"))
