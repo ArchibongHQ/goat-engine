@@ -640,6 +640,84 @@ def _numeric_odds(value):
     return odds if odds > 1 else None
 
 
+
+def _sync_exact_identity_copies(verdict):
+    """Refresh exact-identity evaluated copies with the signed row.
+
+    Lane616 commit 6: exact identity copies inside evaluated
+    lines refresh before build, so a family best line, priced
+    line, or totals line naming the signed final can never
+    carry the pre-refresh price into slip construction beside
+    the refreshed verdict row. Copies on any other identity
+    keep their own numbers. Audit audited odds bind from the
+    signed row audit record, never from the refreshed price,
+    so a moved price still reads stale until bound audit
+    refresh clears it.
+    """
+    if not _is_arbiter_final(verdict):
+        return 0
+    refreshed = _numeric_odds(verdict.get("odds"))
+    if refreshed is None:
+        return 0
+    identity = _arbiter_identity(verdict)
+    book = identity.get("bookAs") or {}
+    fields = ("odds", "implied_prob", "value_edge", "raw_edge",
+              "claimed_raw_edge_pts", "ev_value",
+              "odds_age_hours", "odds_retrieved_at",
+              "odds_snapshot_id")
+    audit = ((verdict.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    audited = _numeric_odds(
+        audit.get("audited_odds")) if isinstance(audit, dict) else None
+    synced = 0
+
+    def sync(row):
+        nonlocal synced
+        if not isinstance(row, dict):
+            return
+        if str(row.get("market") or "").strip() != str(
+                identity["market"] or "").strip():
+            return
+        if str(row.get("specifier") or "").strip() != str(
+                identity["specifier"] or "").strip():
+            return
+        if str(row.get("outcome") or "").strip() != str(
+                identity["outcome"] or "").strip():
+            return
+        row_id = row.get("market_id")
+        book_id = book.get("market_id")
+        if row_id not in (None, "") and book_id not in (None, "") \
+                and str(row_id) != str(book_id):
+            return
+        for field in fields:
+            if verdict.get(field) is not None:
+                row[field] = copy.deepcopy(verdict[field])
+        row["odds"] = refreshed
+        row_audit = ((row.get("goal_verifier") or {})
+                     .get("evidence_audit") or {})
+        if audited is not None and isinstance(row_audit, dict) \
+                and row_audit:
+            row_audit["audited_odds"] = audited
+        synced += 1
+
+    families = verdict.get("evaluated_families") or {}
+    if isinstance(families, dict):
+        for record in families.values():
+            if not isinstance(record, dict):
+                continue
+            sync(record.get("best_line"))
+            for key in ("priced_legs", "priced_lines",
+                        "evaluated_lines", "lines", "candidates"):
+                rows = record.get(key)
+                if isinstance(rows, list):
+                    for row in rows:
+                        sync(row)
+    rows = verdict.get("priced_legs")
+    if isinstance(rows, list):
+        for row in rows:
+            sync(row)
+    return synced
+
 def _stamp_arbiter_refresh(verdict, built_odds, source):
     """Record one exact repricing of a signed final.
 
@@ -710,6 +788,8 @@ def _stamp_arbiter_refresh(verdict, built_odds, source):
         record["audit_stale_after_refresh"] = bool(
             verdict.get("evidence_audit_stale"))
     verdict["arbiter_odds_refresh"] = record
+    record["exact_identity_copies_synced"] = \
+        _sync_exact_identity_copies(verdict)
     arbiter = verdict.get("arbiter")
     if isinstance(arbiter, dict):
         arbiter["built_odds"] = built

@@ -1802,6 +1802,156 @@ def _is_exact_signed_leg(leg, verdict):
         leg, verdict if isinstance(verdict, dict) else None)
 
 
+_SIGNED_ODDS_FIELDS = (
+    "odds", "implied_prob", "value_edge", "raw_edge",
+    "claimed_raw_edge_pts", "ev_value", "odds_age_hours",
+    "odds_retrieved_at", "odds_snapshot_id")
+
+
+def _odds_number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 1 else None
+
+
+def _bind_exact_signed_odds(leg, verdict):
+    """Bind one exact-identity leg to the refreshed signed row.
+
+    Lane616 commit 6, 25 Dec 2026. The five held mismatches
+    carried slip odds from an evaluated family line, a priced
+    line, a totals best line, or a synthetic constructor while
+    the refreshed signed verdict row held the current price on
+    the exact same identity. Whenever an emitted leg identity
+    equals an exact signed final, the refreshed signed row is
+    the single source for odds, implied probability, edge
+    fields, expected value, odds age, retrieved time, snapshot
+    identity, and audit audited odds. A synthetic leg on any
+    other identity keeps its own line numbers untouched, and a
+    copied signed stamp never counts as exact coverage. Odds
+    drift still never drops, swaps, refills, or withholds an
+    open exact leg; this binds the one truthful built price.
+    """
+    if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return leg
+    if not _is_exact_signed_leg(leg, verdict):
+        return leg
+    odds = _odds_number(verdict.get("odds"))
+    if odds is None:
+        return leg
+    for field in _SIGNED_ODDS_FIELDS:
+        if verdict.get(field) is not None:
+            leg[field] = copy.deepcopy(verdict[field])
+    leg["odds"] = odds
+    claim = verdict.get("c_hat")
+    if isinstance(claim, bool) or not isinstance(
+            claim, (int, float)):
+        claim = verdict.get("confidence")
+    if isinstance(claim, bool) or not isinstance(
+            claim, (int, float)):
+        claim = None
+    elif claim <= 1:
+        claim = claim * 100.0
+    if claim is not None:
+        leg["c_hat"] = claim
+        leg["confidence"] = claim
+        leg["confidence_calibrated"] = claim
+    audit = ((verdict.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    audited = _odds_number(
+        audit.get("audited_odds")) if isinstance(audit, dict) else None
+    if audited is not None:
+        leg["audited_odds"] = audited
+        leg_audit = ((leg.get("goal_verifier") or {})
+                     .get("evidence_audit") or {})
+        if isinstance(leg_audit, dict) and leg_audit:
+            leg_audit["audited_odds"] = audited
+    if isinstance(leg.get("slip_leg"), dict):
+        leg["slip_leg"]["odds"] = odds
+    if isinstance(leg.get("board_pick"), dict):
+        leg["board_pick"]["odds"] = odds
+    leg["odds_binding"] = {
+        "source": "refreshed_signed_verdict_row",
+        "odds": odds,
+        "implied_prob": leg.get("implied_prob"),
+        "odds_age_hours": leg.get("odds_age_hours"),
+        "odds_retrieved_at": leg.get("odds_retrieved_at"),
+        "odds_snapshot_id": leg.get("odds_snapshot_id"),
+        "audited_odds": leg.get("audited_odds"),
+    }
+    return leg
+
+
+def _prefer_signed_row_copies(options, verdict):
+    """Exact-identity dedupe keeping the signed row copy.
+
+    Options are leg dicts or (leg, kind) pairs. When a synthetic
+    copy and the signed row copy share one exact identity, the
+    signed row copy survives regardless of rank, because rank
+    was computed on the stale line price. Other identities keep
+    their first copy and their order.
+    """
+    def leg_of(item):
+        return item[0] if isinstance(item, tuple) else item
+
+    def signed_copy(item):
+        leg = leg_of(item)
+        return bool(
+            isinstance(leg, dict)
+            and _is_exact_signed_leg(leg, verdict)
+            and not leg.get("evaluated_not_selected"))
+
+    kept = {}
+    order = []
+    for item in options or []:
+        leg = leg_of(item)
+        if not isinstance(leg, dict):
+            order.append((False, item))
+            continue
+        key = _leg_identity_key(leg)
+        if key not in kept:
+            kept[key] = item
+            order.append((True, key))
+        elif signed_copy(item) and not signed_copy(kept[key]):
+            kept[key] = item
+    return [kept[value] if is_key else value
+            for is_key, value in order]
+
+
+def _assert_exact_signed_odds(built, verdicts):
+    """Builder defence: exact legs carry the signed row odds.
+
+    Constructors bind at build time. This final check faults by
+    identity when any other path, a carried slip, a bridge leg,
+    or a contract refill, emits an exact-identity leg at a
+    different price, so the mismatch withholds loudly instead
+    of shipping two truths for one selection.
+    """
+    finals = {str(v.get("eventId") or ""): v
+              for v in _signed_final_rows(verdicts)}
+    for name, leg in _built_leg_rows(built):
+        verdict = finals.get(str(leg.get("eventId") or ""))
+        if verdict is None or not _is_exact_signed_leg(leg, verdict):
+            continue
+        signed = _odds_number(verdict.get("odds"))
+        carried = _odds_number(leg.get("odds"))
+        if signed is not None and carried != signed:
+            raise ValueError(
+                "exact_identity_odds_mismatch: %s %s %s %s in %s "
+                "carries odds %s beside refreshed signed final "
+                "odds %s" % (
+                    leg.get("eventId"), leg.get("market"),
+                    leg.get("specifier") or "",
+                    leg.get("outcome"), name,
+                    ("%.2f" % carried) if carried is not None
+                    else "missing",
+                    "%.2f" % signed))
+    return True
+
+
 def _cross_market_synthetic(leg, verdict):
     """True for a synthetic leg in a different canonical
     market than the signed verdict on the same fixture.
@@ -4104,8 +4254,10 @@ def _family_synthetic_leg(v, fam, line, source_kind="best_line"):
     _cl = _corners_lambda(v, leg)
     if _cl is not None:
         leg["corners_lambda"] = _cl
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    _bind_exact_signed_odds(leg, v)
     if _parity is not None:
         _parity.stamp_parity(leg, v)
     # Print and penalty-rank the judgement labels on this exact
@@ -4370,6 +4522,7 @@ def _priced_leg_pool(cat, base_pool, eligible, cfg):
             options.append((_final_option(final), "final"))
         priced, _counts = _synthetic_options(cat, v, cfg, sources=None)
         options.extend(priced)
+        options = _prefer_signed_row_copies(options, v)
         if not options:
             continue
         options.sort(key=lambda item: _option_sort_key(
@@ -4461,16 +4614,13 @@ def _family_candidates(cat, eligible, verdicts, cfg):
                 _seen_options["best_line" if is_best
                               else "priced_leg"] += 1
                 options.append(leg)
-        # Exact-identity dedupe, best ranked copy kept. A priced
-        # line identical to the final selection is one leg.
+        # Exact-identity dedupe, best ranked copy kept, except
+        # the signed row copy always survives its synthetic
+        # exact-identity twin: rank was computed on the stale
+        # line price. A priced line identical to the final
+        # selection is one leg at the refreshed signed odds.
         options.sort(key=_family_rank_key)
-        seen = set()
-        for leg in options:
-            key = _leg_identity_key(leg)
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(leg)
+        candidates.extend(_prefer_signed_row_copies(options, v))
     if build.get("exclude_thin_data"):
         candidates = [c for c in candidates
                       if not c.get("thin_data")
@@ -5212,8 +5362,10 @@ def _synthetic_leg(v, line, sharp_closes=None, sharp_missing_reason=None,
         leg["odds_age_hours"] = line["odds_age_hours"]
     if v.get("track") is not None:
         leg["track"] = v["track"]
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v)
     _restore_recorded_best_line_raw_prob(leg, line)
+    _bind_exact_signed_odds(leg, v)
     if _parity is not None:
         _parity.stamp_parity(leg, v)
     # F5b: a synthetic totals leg gets its sharp edge + report-only
@@ -5705,7 +5857,9 @@ def _tier1_synthetic_leg(v, r, sharp_closes=None,
         and not isinstance(p_model, bool)
         and isinstance(p_market, (int, float))
         and not isinstance(p_market, bool) else None)
+    _bind_exact_signed_odds(leg, v)
     _leg_truth(leg, v, normalise=False)
+    _bind_exact_signed_odds(leg, v)
     if not leg.get("goal_verifier"):
         # The totals best line may carry its own exact-leg audit
         # (the verdict block audits the selected pick, a
@@ -7202,6 +7356,20 @@ def apply_exact_duplicate_dedup(built):
     code. Retired categories never build on a new board.
     """
     family_products = KEEP_LEGS_CATEGORIES
+    for _name, _info in built.items():
+        if _name == "singles_basket" or not isinstance(_info, dict):
+            continue
+        _legs = _info.get("legs") or []
+        if len(_legs) < 2:
+            continue
+        _verdict = next(
+            (leg for leg in _legs
+             if isinstance(leg, dict) and _arbiter_final(leg)
+             and not leg.get("evaluated_not_selected")), None)
+        _deduped = _prefer_signed_row_copies(_legs, _verdict)
+        if len(_deduped) != len(_legs):
+            _info["legs"] = _deduped
+            _info["combined_odds"] = combined_odds(_deduped)
     seen = {}
     dups = []
     # Allocation priority (Peter, 23 Dec 2026): 3 odds first,
@@ -10748,6 +10916,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 (cats.get(_name) or {}).get("display") or _name)
             _info["renamed"] = False
             _info["combined_odds"] = None
+    _assert_exact_signed_odds(out, verdicts)
     _coverage = board_coverage(out, len(ranked_eligible or []))
     _census = funnel_census(verdicts, eligible, out, cfg,
                             board_type=board_type)
@@ -10967,6 +11136,10 @@ def leg_object(v):
     out = {k: v.get(k) for k in LEG_FIELDS}
     out["exact_final_identity"] = v.get("exact_final_identity")
     out["exact_completion"] = v.get("exact_completion")
+    out["odds_binding"] = copy.deepcopy(v.get("odds_binding"))
+    out["odds_retrieved_at"] = v.get("odds_retrieved_at")
+    out["odds_snapshot_id"] = v.get("odds_snapshot_id")
+    out["audited_odds"] = v.get("audited_odds")
     if out.get("xg_bucket") is None and _p2 is not None:
         out["xg_bucket"] = _p2.xg_bucket(v)
     # Always the FINAL haircut edge: an inherited ranking_edge may

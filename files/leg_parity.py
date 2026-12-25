@@ -682,6 +682,15 @@ def stamp_parity(leg, verdict, bound_odds=None):
             verdict.get("verdict") != "SELECTION":
         reasons.append("verdict_absent")
         verdict = verdict if isinstance(verdict, dict) else {}
+    # Exact signed identity: calibration claim binds to the
+    # refreshed signed row before any repricing reads it.
+    if exact_signed_leg(leg, verdict):
+        _claim = _num(verdict.get("c_hat"))
+        if _claim is None:
+            _claim = _num(verdict.get("confidence"))
+        if _claim is not None:
+            leg["c_hat"] = _claim
+            leg["confidence"] = _claim
     # Calibration fields, leg-specific: c_hat is the leg's own
     # calibrated confidence; confidence_calibrated is the same
     # number (one probability truth), never a second claim.
@@ -703,6 +712,23 @@ def stamp_parity(leg, verdict, bound_odds=None):
             reasons.append("c_hat_floor")
     analysed_odds = _num(leg.get("odds"))
     price = _num(bound_odds) if bound_odds is not None else analysed_odds
+    # Lane616 commit 6: an exact-identity leg binds parity to
+    # the refreshed signed verdict row price, never the stale
+    # evaluated line copy the constructor started from. A
+    # synthetic leg on any other identity keeps its own price,
+    # and reviewer limits below do not weaken.
+    exact_signed = exact_signed_leg(leg, verdict)
+    signed_odds = _num(verdict.get("odds")) if exact_signed else None
+    if signed_odds is not None:
+        analysed_odds = signed_odds
+        price = signed_odds
+        leg["odds"] = signed_odds
+        for _field in ("implied_prob", "value_edge", "raw_edge",
+                       "claimed_raw_edge_pts", "ev_value",
+                       "odds_age_hours", "odds_retrieved_at",
+                       "odds_snapshot_id"):
+            if verdict.get(_field) is not None:
+                leg[_field] = verdict[_field]
     if c_hat is not None and price:
         _ev=_num(leg.get("ev_value"))
         _conf_pct=c_hat*100 if c_hat<=1 else c_hat
@@ -794,6 +820,22 @@ def stamp_parity(leg, verdict, bound_odds=None):
         "labels": labels,
         "analysed_odds": analysed_odds,
         "bound_odds": price,
+        "odds_binding_source": (
+            "refreshed_signed_verdict_row"
+            if signed_odds is not None else None),
+        "odds_retrieved_at": (
+            verdict.get("odds_retrieved_at")
+            if signed_odds is not None
+            else leg.get("odds_retrieved_at")),
+        "odds_snapshot_id": (
+            verdict.get("odds_snapshot_id")
+            if signed_odds is not None
+            else leg.get("odds_snapshot_id")),
+        "audited_odds": (
+            _num(((verdict.get("goal_verifier") or {})
+                  .get("evidence_audit") or {}).get("audited_odds"))
+            if signed_odds is not None
+            else _num(leg.get("audited_odds"))),
         "repriced": bool(bound_odds is not None and analysed_odds
                          and abs(float(bound_odds) - analysed_odds)
                          > 1e-9),

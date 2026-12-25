@@ -2897,6 +2897,69 @@ def apply_to_verdicts(result, rows, now=None):
     return out
 
 
+
+def _repository_leg_projection(leg, finals_by_id=None):
+    """One repository slip leg, exact odds bound to signed row.
+
+    Lane616 commit 6: candidate construction, duplicate
+    removal, parity stamp, leg object, and this repository
+    projection bind odds, implied probability, edge fields,
+    odds age, retrieved time, snapshot identity, and audit
+    audited odds from the same refreshed signed final record
+    whenever the leg identity equals an exact signed final.
+    Alternative leg proof and lawful labels ride along, as
+    before, so the verifier projection cannot disagree with
+    the canonical slips document.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    final = (finals_by_id or {}).get(str(leg.get("eventId") or ""))
+    exact = bool(
+        isinstance(final, dict)
+        and str(final.get("market") or "").strip()
+        == str(leg.get("market") or "").strip()
+        and str(final.get("specifier") or "").strip()
+        == str(leg.get("specifier") or "").strip()
+        and str(final.get("outcome") or "").strip()
+        == str(leg.get("outcome") or "").strip())
+    source = final if exact else leg
+    audit = ((source.get("goal_verifier") or {})
+             .get("evidence_audit") or {})
+    return {
+        "event_id": str(leg.get("eventId")),
+        "market": leg.get("market"),
+        "specifier": leg.get("specifier") or "",
+        "outcome": leg.get("outcome"),
+        "odds": source.get("odds"),
+        "implied_prob": source.get("implied_prob"),
+        "value_edge": source.get("value_edge"),
+        "raw_edge": source.get("raw_edge"),
+        "ev_value": source.get("ev_value"),
+        "odds_age_hours": source.get("odds_age_hours"),
+        "odds_retrieved_at": source.get("odds_retrieved_at"),
+        "odds_snapshot_id": source.get("odds_snapshot_id"),
+        "audited_odds": (
+            audit.get("audited_odds")
+            if isinstance(audit, dict) else None),
+        "odds_binding": copy.deepcopy(
+            leg.get("odds_binding") or (
+                {"source": "refreshed_signed_verdict_row",
+                 "odds": source.get("odds"),
+                 "odds_snapshot_id":
+                     source.get("odds_snapshot_id")}
+                if exact else None)),
+        "thin_data": bool(leg.get("thin_data")),
+        "confidence": leg.get("confidence"),
+        "is_alt": leg.get("is_alt"),
+        "alt_reason": leg.get("alt_reason"),
+        "board_pick": leg.get("board_pick"),
+        "slip_leg": leg.get("slip_leg"),
+        "sourced_from": leg.get("sourced_from"),
+        "speculative_labels": leg.get("speculative_labels"),
+        "lottery_booking_safety_only": leg.get(
+            "lottery_booking_safety_only"),
+    }
+
+
 def repository_slips(result, applied, now, run_dir=None,
                      document=None, early=False, board_type=None):
     """Fill slips through the repository slip builder only.
@@ -2950,35 +3013,12 @@ def repository_slips(result, applied, now, run_dir=None,
                 "status": "failed_closed",
                 "failure": "%s: %s" % (type(exc).__name__, exc),
                 "categories": {}}
+    finals_by_id = {str(row.get("eventId") or ""): row
+                    for row in finals}
     categories = {}
     for name, info in built.items():
-        legs = []
-        for leg in info.get("legs") or []:
-            legs.append({
-                "event_id": str(leg.get("eventId")),
-                "market": leg.get("market"),
-                "specifier": leg.get("specifier") or "",
-                "outcome": leg.get("outcome"),
-                "odds": leg.get("odds"),
-                "thin_data": bool(leg.get("thin_data")),
-                # Alternative leg proof and lawful labels ride
-                # into the verifier projection. Stripping them
-                # failed twenty lawful category alternative
-                # legs as odds mismatches and three labelled
-                # Lottery booking safety legs as ineligible
-                # on 24 December 2026, although the canonical
-                # slips document carried every stamp.
-                "confidence": leg.get("confidence"),
-                "is_alt": leg.get("is_alt"),
-                "alt_reason": leg.get("alt_reason"),
-                "board_pick": leg.get("board_pick"),
-                "slip_leg": leg.get("slip_leg"),
-                "sourced_from": leg.get("sourced_from"),
-                "speculative_labels": leg.get(
-                    "speculative_labels"),
-                "lottery_booking_safety_only": leg.get(
-                    "lottery_booking_safety_only"),
-            })
+        legs = [_repository_leg_projection(leg, finals_by_id)
+                for leg in info.get("legs") or []]
         categories[name] = {
             "legs": legs,
             "empty_reason": info.get("empty_reason"),
