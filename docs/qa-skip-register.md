@@ -1,8 +1,11 @@
 # Skipped test register (QA-015)
 
 Scanned on 23 December 2026, Nigerian time, at branch head 3bbe312f
-plus the QA-015 change in this commit, and scanned again on
-24 December 2026, Nigerian time. The scan found 70 static skip
+plus the QA-015 change in this commit, scanned again on
+24 December 2026, Nigerian time, and regenerated on
+25 December 2026, Nigerian time, after the suite red fix lane
+found eleven sites with no row: nine had moved lines and two
+were new. The scan found 72 static skip
 sites in Python test files under `files/tests` and JavaScript test
 files under `app`. A static site is a place in code that can skip.
 It is not the runtime skipped count: the nightly record quoted 36
@@ -33,8 +36,8 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_a3_ratification.py:359 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_a4_ah_parser_patch.py:56 | live refresh.py not present in this environment | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_a4_wiring_after_landing.py:44 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_d23_odds_target.py:381 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_d23_odds_target.py:440 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_d23_odds_target.py:383 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_d23_odds_target.py:442 | 10 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d27_half_scoped_clean_sheet.py:355 | 2 Dec run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d30_append_only_ledger.py:271 | live ledger not present at %s | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_d71_f233_specifier.py:58 | 10 Dec run folder absent: %s | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -55,13 +58,15 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_goat_scoring_v4.py:438 | model_core not importable from this layout | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_goat_verifier.py:906 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_golden_master_e7.py:161 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:296 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:298 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_golden_master_e7.py:321 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:301 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_golden_master_e7.py:303 | golden events packet is an unmaterialised LFS pointer locally | UNKNOWN | UNKNOWN | The golden events packet is materialised from LFS, so the byte for byte check runs instead of skipping |
+| files/tests/test_golden_master_e7.py:326 | GOAT_GOLDEN_E2E=0 (slow end-to-end test) | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:88 | missing fixture: {p} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item3_acceptance.py:185 | missing register: {REGISTER} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_item4_v6.py:41 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_item5_scoring.py:419 | live BetExplorer page not saved in /tmp/item5probe | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_item5_scoring.py:423 | live BetExplorer page not saved in /tmp/item5probe | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
+| files/tests/test_lane123_release_review_20261225.py:658 | home repository checkout absent | UNKNOWN | UNKNOWN | The home repository checkout is present, so the suite directory resolution check runs instead of skipping |
+| files/tests/test_lane64_generation_servy_nested.py:239 | 24 December run folder is not present | UNKNOWN | UNKNOWN | The 24 December 2026 run folder is present, so the generation identity check runs on that board instead of skipping |
 | files/tests/test_ne16_merge_margin.py:266 | real run files not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_ne18_checklist_regen.py:383 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_ne18_checklist_regen.py:396 | dry-run story_verdicts.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -75,13 +80,9 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_phase8_or_under_newpath.py:204 | 2026-12-09 run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_phase8_or_under_newpath.py:226 | 2026-12-10 run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_phase8_or_under_newpath.py:244 | 2026-12-09 run folder not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_qa_gates_slice_c.py:299 | repo-root writing scope; live files layout | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_qa_gates_slice_c.py:318 | repo-root writing scope; live files layout | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_rank_key_fix.py:137 | evidence absent under {base} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_rating_rules.py:157 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_rating_rules.py:170 | live files dir absent | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_qa_gates_slice_c.py:310 | repo-root writing scope; live files layout has no app tree | qa gates test owner | 2027-01-23 | The app tree is present in the repo layout, so the writing scope check runs instead of skipping |
 | files/tests/test_qa_gates_slice_c.py:329 | repo-root writing scope; live files layout | qa gates test owner | 2027-01-23 | The writing scope plan document is present in the repo layout, so the check runs instead of skipping |
+| files/tests/test_rank_key_fix.py:137 | evidence absent under {base} | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_rating_rules.py:190 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the tripwire scan runs instead of skipping |
 | files/tests/test_rating_rules.py:203 | live files dir absent | rating rules test owner | 2027-01-23 | The live files folder is present, so the display only scan runs instead of skipping |
 | files/tests/test_story_selector.py:267 | live model_core.py not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
@@ -98,7 +99,7 @@ test to get green; a genuine test change names its reason.
 | files/tests/test_story_selector.py:1173 | No reason string found by scan; a person must read the site and name the reason | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1295 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
 | files/tests/test_story_selector.py:1316 | 1 Dec events.json not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |
-| files/tests/test_suite_gate_red_log_20261224.py:159 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
-| files/tests/test_suite_gate_red_log_20261224.py:254 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
-| files/tests/test_suite_gate_red_log_20261224.py:268 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:160 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:255 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
+| files/tests/test_suite_gate_red_log_20261224.py:269 | symbolic links are not available here | suite gate test owner | 2027-01-23 | Symbolic links are available here, so the link is created and the gate check runs instead of skipping |
 | files/tests/test_validate_board.py:577 | 1 Dec corrected board not present | UNKNOWN | UNKNOWN | UNKNOWN: name the condition that unskips it |

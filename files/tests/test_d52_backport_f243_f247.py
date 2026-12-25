@@ -34,6 +34,9 @@ if FILES not in sys.path:
     # build_report.py does `import slip_builder` at module level.
     sys.path.insert(0, FILES)
 import suite_gate  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_composition_fixture import (  # noqa: E402
+    write_passing_gate_composition)
 
 
 def _load(name, path):
@@ -262,6 +265,9 @@ class BookSlipsApiD52Case(unittest.TestCase):
             json.dump(obj, f)
 
     def _book(self):
+        # Test-change-reason: full gate composition fixture, as in
+        # test_book_slips_api. The real gate judges the records.
+        write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir, "--book"]
         self.assertEqual(BSA.main(), 0)
         with open(os.path.join(self.run_dir, "booking_2026-12-07.json")) as f:

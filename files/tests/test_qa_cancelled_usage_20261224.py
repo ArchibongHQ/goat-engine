@@ -87,8 +87,14 @@ def delivery(cancelled):
                  "Cancelled code OLD123 do not use."}
         for index, channel in enumerate(("telegram", "whatsapp", "main"))]
     receipts[0]["supersedes_message_id"] = 205
+    # Test-change-reason: the acceptance gate requires the
+    # Feeling Lucky receipt to belong to the latest declared
+    # correction, pinned by the lane 49 receipts tests. This
+    # fixture receipt therefore carries that correction
+    # identity, as a real corrected delivery records it.
     receipts.append({"channel": "whatsapp", "kind": "feeling_lucky",
-                     "status": "sent", "sequence": 4, "code": "LUCKY1"})
+                     "status": "sent", "sequence": 4, "code": "LUCKY1",
+                     "correction_id": "corr-24dec"})
     return {"receipts": receipts, "correction_id": "corr-24dec",
             "prior_withheld_message_id": 205,
             "cancelled_codes": cancelled}

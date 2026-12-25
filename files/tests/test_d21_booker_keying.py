@@ -47,6 +47,9 @@ from datetime import datetime, timezone, timedelta
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)  # slip_builder lives beside the booker
 import suite_gate  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_composition_fixture import (  # noqa: E402
+    write_passing_gate_composition)
 
 import slip_builder  # noqa: E402
 
@@ -239,6 +242,9 @@ class BookKeyingCase(unittest.TestCase):
             json.dump({"slips": slips}, f)
 
     def _book(self):
+        # Test-change-reason: full gate composition fixture, as in
+        # test_book_slips_api. The real gate judges the records.
+        write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir, "--book"]
         self.assertEqual(BSA.main(), 0)
         with open(os.path.join(self.run_dir, "booking_2026-12-07.json")) as f:
@@ -303,6 +309,7 @@ class BookKeyingCase(unittest.TestCase):
             {"name": "1000 odds", "category": "thousand_odds",
              "combined_odds": 900.00, "legs": _five_at_two()},
         ])
+        write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir,
                     "--book"]
         with self.assertRaises(ValueError) as cm:

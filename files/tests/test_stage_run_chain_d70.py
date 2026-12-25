@@ -267,11 +267,16 @@ class TestStageRunChainD70(unittest.TestCase):
                 with open(dst, "wb") as fh:
                     fh.write(body)
 
-            # The 9 Dec failure, reproduced: no goat_scoring beside it.
+            # The run folder failure, reproduced: no staged
+            # support files beside the verifier. The first
+            # missing module the verifier names is now the board
+            # generation identity, imported before goat_scoring,
+            # so that exact name is pinned here and the staged
+            # import below proves the whole closure.
             before = _import_in_dir("from engine import goal_verifier", run_dir)
             self.assertNotEqual(before.returncode, 0)
             self.assertIn("ModuleNotFoundError", before.stderr)
-            self.assertIn("goat_scoring", before.stderr)
+            self.assertIn("board_generation", before.stderr)
             before_t1 = _import_in_dir("import tier1_ratings", run_dir)
             self.assertNotEqual(before_t1.returncode, 0)
             self.assertIn("ModuleNotFoundError", before_t1.stderr)

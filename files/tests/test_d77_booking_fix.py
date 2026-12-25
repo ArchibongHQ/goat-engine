@@ -47,6 +47,9 @@ from datetime import datetime, timezone, timedelta
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)  # slip_builder lives beside the booker
 import suite_gate  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_composition_fixture import (  # noqa: E402
+    write_passing_gate_composition)
 
 import slip_builder  # noqa: E402
 import book_main_slips as BMS  # noqa: E402
@@ -472,6 +475,9 @@ class D77Case(unittest.TestCase):
             "unmatched": []}}})
 
     def _book(self):
+        # Test-change-reason: full gate composition fixture, as in
+        # test_book_slips_api. The real gate judges the records.
+        write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir,
                     "--book"]
         buf = io.StringIO()
@@ -721,9 +727,14 @@ class D77Case(unittest.TestCase):
         sys.argv = ["book_main_slips.py", "--book", "--fallback",
                     "--run-dir", tmp]
         buf = io.StringIO()
-        # Both gates pass (WARNING logged); the run then fails on the
-        # missing board (no slips.json in the empty dir) — proving it
-        # got past the gates instead of refusing.
+        # Test-change-reason: the fallback flag still passes the
+        # D-77 legacy gate, which the warning proves, and the
+        # suite record still passes the suite stop rule. Since
+        # 25 Dec 2026 the empty folder then refuses at the gate
+        # composition, because no governing record exists for a
+        # board that does not exist. That refusal is the correct
+        # fail closed outcome, named exactly here, and it is not
+        # the D-77 refusal.
         # D-77/C1: BMS.main() forces slip_builder._HONESTY_AVAILABLE
         # False + swaps the edge_winsorized ranker (book_main_slips.py
         # pinned-context guard). That mutates the shared slip_builder
@@ -731,10 +742,15 @@ class D77Case(unittest.TestCase):
         # (e.g. test_slip_builder_honesty) still see the real state.
         self._save_slip_builder_state()
         with redirect_stdout(buf):
-            with self.assertRaises(FileNotFoundError):
-                BMS.main()
+            rc = BMS.main()
+        self.assertEqual(rc, 2)
         self.assertIn("WARNING: --fallback", buf.getvalue())
-        self.assertNotIn("REFUSED", buf.getvalue())
+        self.assertIn("FATAL: release gate composition:",
+                      buf.getvalue())
+        self.assertIn("checklist_prebooking.json is missing",
+                      buf.getvalue())
+        self.assertNotIn("is NOT the pipeline booker",
+                         buf.getvalue())
 
     def test_legacy_booker_dry_run_needs_no_fallback(self):
         tmp = os.path.join(self.dir, "2026-12-09-empty")

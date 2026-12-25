@@ -20,6 +20,15 @@ class AllFixturesVerifier20261222Test(unittest.TestCase):
         self.assertIsNotNone(now)
         self.assertEqual(now.hour, 11)
         self.assertEqual(now.minute, 44)
+        # The builder now prints the plain Nigerian time label.
+        # The verifier must read that exact shipped format too,
+        # or the presentation order check compares against no
+        # build time and fails every current board.
+        html = ("<p>Generated 2026-12-25 09:08 Nigerian time. "
+                "Data file.</p>")
+        now = verify._generated_now(html, board_presentation)
+        self.assertIsNotNone(now)
+        self.assertEqual((now.hour, now.minute), (9, 8))
 
     def test_section_card_allows_style_attribute(self):
         html = ("<section class='card' style='--i:1' "

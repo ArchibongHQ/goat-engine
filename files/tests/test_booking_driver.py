@@ -33,6 +33,8 @@ sys.path.insert(0, STAGE)
 
 import book_main_slips as booker  # noqa: E402
 import suite_gate  # noqa: E402
+from gate_composition_fixture import (  # noqa: E402
+    write_passing_gate_composition)
 
 REGEN_TIME = "2026-12-02 08:47:00+01:00"
 
@@ -104,8 +106,14 @@ def _matching_slips_md5_inner(tmp, verdicts_doc, cfg, regen_time,
     cats, top10, _bookable = booker.categories(
         verdicts, verdicts_doc, cfg, regen_time=regen_time, events=events)
     display = booker.slip_builder.display_map(cfg)
+    # Test-change-reason: the real slips file carries full leg
+    # records, and the gate composition fingerprint binds those
+    # leg identities. Bare event identifiers cannot be
+    # fingerprinted, so the fixture writes the rebuilt legs
+    # themselves, exactly as the report build writes them. The
+    # rebuild verification compares their event identifiers.
     slips = [{"name": display.get(name, name),
-              "legs": [x["eventId"] for x in legs]}
+              "legs": [dict(x) for x in legs]}
              for name, legs in cats.items()]
     # categories() pops the Singles Basket into top10 (separate
     # 1-leg codes), but slips.json carries it as one combined
@@ -115,7 +123,7 @@ def _matching_slips_md5_inner(tmp, verdicts_doc, cfg, regen_time,
     for name in booker.slip_builder.singles_categories(cfg):
         slips.append({"name": display.get(name, name),
                       "category": name,
-                      "legs": [x["eventId"] for x in top10]})
+                      "legs": [dict(x) for x in top10]})
     raw = json.dumps({"slips": slips}).encode("utf-8")
     with open(os.path.join(tmp, "slips.json"), "wb") as f:
         f.write(raw)
@@ -216,6 +224,14 @@ class TestBookingDriverRegenWiring(unittest.TestCase):
             os.path.join(STAGE, "slips_config.json"))
         self.slips_md5 = _matching_slips_md5(
             self.tmp, self.verdicts_doc, cfg, REGEN_TIME)
+        # Test-change-reason: booking authority is the full gate
+        # composition on one generation since 25 Dec 2026. The
+        # fixture writes every governing record passing on this
+        # board, then the slips pin is recomputed over the
+        # generation stamped slips file the booker will read.
+        write_passing_gate_composition(self.tmp)
+        with open(os.path.join(self.tmp, "slips.json"), "rb") as f:
+            self.slips_md5 = hashlib.md5(f.read()).hexdigest()
 
     def tearDown(self):
         shutil.rmtree(self.parent, ignore_errors=True)
@@ -554,6 +570,9 @@ class TestBookingDriverLegKeying(unittest.TestCase):
             slips_md5 = _matching_slips_md5(
                 tmp, {"verdicts": self._verdicts()}, cfg, REGEN_TIME,
                 events=self._events())
+            write_passing_gate_composition(tmp)
+            with open(os.path.join(tmp, "slips.json"), "rb") as f:
+                slips_md5 = hashlib.md5(f.read()).hexdigest()
             journal = os.path.join(tmp, "journal.json")
             out_dir = os.path.join(tmp, "out")
             argv = ["book_main_slips.py", "--book", "--fallback", "--run-dir", tmp,

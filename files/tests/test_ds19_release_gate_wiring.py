@@ -66,8 +66,19 @@ class CronReportBeforeBook(unittest.TestCase):
         self.assertIn("must exit 0 again", step9)
 
     def test_booking_step_requires_7b_pass(self):
-        self.assertIn("8. Booking, only after step 7B passed",
-                      body(MAIN))
+        # Test-change-reason: lane 112 added step 7C, the named
+        # pre-booking checklist pass and suite record rebind,
+        # between the report gate and booking. The booking step
+        # now requires both steps by their exact names.
+        text = body(MAIN)
+        self.assertIn("7C. PRE-BOOKING CHECKLIST AND SUITE RECORD",
+                      text)
+        self.assertLess(text.index("7B. Report build"),
+                        text.index("7C. PRE-BOOKING CHECKLIST"))
+        self.assertLess(text.index("7C. PRE-BOOKING CHECKLIST"),
+                        text.index("8. Booking"))
+        self.assertIn("8. Booking, only after steps 7B and 7C passed",
+                      text)
 
     def test_other_bodies_unchanged_scope(self):
         for name in (EARLY, MIDDAY, PREP):
@@ -157,8 +168,13 @@ class ReleaseGateCaller(unittest.TestCase):
 
     def test_gate_runs_before_slips_write_full_path_only(self):
         src = source("build_report.py")
+        # Test-change-reason: the gate result is now captured
+        # so the governing records can bind to the written
+        # slips after the build. The exact guarded call shape
+        # is pinned, full render path only, before the write.
         call = src.index("if not args.slips_only:\n"
-                         "        _run_release_gate(")
+                         "        _release_gate_result = "
+                         "_run_release_gate(")
         write = src.index('os.path.join(BASE, "slips.json"), "w"')
         self.assertLess(call, write)
 

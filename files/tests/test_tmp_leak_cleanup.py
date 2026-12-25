@@ -53,6 +53,23 @@ class ScratchTmpTest(unittest.TestCase):
         run_tests = _load_run_tests()
         old_env = os.environ.get("TMPDIR")
         old_tempdir = tempfile.tempdir
+        # Test-change-reason: a suite run may set the scratch
+        # base override to workspace disk. This test pins the
+        # default base under tests/tmp, so it clears the
+        # override for its own run and restores it after. The
+        # override behaviour itself is pinned by the next test.
+        old_override = os.environ.pop("GOAT_TEST_TMPDIR", None)
+        try:
+            self._scratch_tmp_redirects_and_removes(run_tests)
+        finally:
+            if old_override is not None:
+                os.environ["GOAT_TEST_TMPDIR"] = old_override
+        self.assertEqual(os.environ.get("TMPDIR"), old_env)
+        self.assertEqual(tempfile.tempdir, old_tempdir)
+
+    def _scratch_tmp_redirects_and_removes(self, run_tests):
+        old_env = os.environ.get("TMPDIR")
+        old_tempdir = tempfile.tempdir
         with run_tests.scratch_tmp() as scratch:
             self.assertIsNotNone(scratch)
             # On workspace disk under tests/tmp/, never the system tmp.

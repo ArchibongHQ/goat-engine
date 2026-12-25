@@ -27,6 +27,9 @@ from datetime import datetime, timezone, timedelta
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import suite_gate  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_composition_fixture import (  # noqa: E402
+    write_passing_gate_composition)
 
 
 def load_book_slips_api():
@@ -185,6 +188,11 @@ class BookSlipsApiCase(unittest.TestCase):
                     datetime.now(timezone.utc).isoformat()}, f)
 
     def _book(self):
+        # Test-change-reason: booking authority is the full gate
+        # composition on one generation since 25 Dec 2026, so the
+        # fixture writes every governing record passing on this
+        # board and the real gate judges them. No bypass.
+        write_passing_gate_composition(self.run_dir)
         sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir, "--book"]
         self.assertEqual(BSA.main(), 0)
         with open(os.path.join(self.run_dir, "booking_2026-12-07.json")) as f:
@@ -227,6 +235,26 @@ class BookSlipsApiCase(unittest.TestCase):
             self.assertEqual(str(bl["bound_market_id"]), str(sl["market_id"]))
             self.assertEqual(str(bl["bound_specifier"] or ""),
                              str(sl["specifier"] or ""))
+
+
+    def test_withheld_board_refuses_before_any_booking_call(self):
+        # Negative gate proof beside the passing composition
+        # fixture: a withheld board refuses with exit 2 and no
+        # booking call is made, even with every governing record
+        # passing on the same generation.
+        self._stub_network()
+        self._write_slips([{"name": "Test slip", "legs": [leg()]}])
+        write_passing_gate_composition(self.run_dir)
+        with open(os.path.join(self.run_dir,
+                               "withheld_release_gate.txt"),
+                  "w", encoding="utf-8") as f:
+            f.write("WITHHELD fixture board\n")
+        sys.argv = ["book_slips_api.py", "--run-dir", self.run_dir,
+                    "--book"]
+        with self.assertRaises(SystemExit) as caught:
+            BSA.main()
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(self.post_calls["n"], 0)
 
 
 class BookSlipsApiAlreadyBookedCase(BookSlipsApiCase):

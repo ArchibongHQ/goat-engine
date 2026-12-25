@@ -221,6 +221,23 @@ STAGE_FILES = (
     # and a closeout check from a run folder never dies on
     # import or reads a stale log as fresh.
     "closeout_log_check.py",
+    # 25 Dec 2026: the board generation identity module is hard
+    # imported by the regeneration driver, the report builder
+    # and engine/goal_verifier.py. It was missing from this
+    # staging list, so a staged run folder died on import
+    # before any gate could judge the board. It imports only
+    # the standard library, so staging it closes the chain.
+    "board_generation.py",
+    # The report builder also hard imports the reader wording
+    # cleaner at its write boundary and the producer stamping
+    # module at its release record boundary. Producer stamping
+    # imports the generation agreement assessor beside the
+    # board generation identity. All three stage with the
+    # chain or a staged report build dies after the board is
+    # built, before the report file is written.
+    "reader_wording.py",
+    "generation_producers.py",
+    "board_generation_agreement.py",
 )
 
 

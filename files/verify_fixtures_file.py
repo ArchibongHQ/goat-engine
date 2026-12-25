@@ -85,7 +85,11 @@ def sub_section(block, letter):
     heads = {
         "a": r"\(a\) Enriched stats",
         "b": r"\(b\) Odds comparison",
-        "c": r"\(c\) xG",
+        # The builder heading is cleaned at the write boundary
+        # to plain reader wording, so the shipped section reads
+        # expected goals. The older short heading is accepted
+        # for boards built before that cleaning landed.
+        "c": r"\(c\) (?:expected goals|xG)",
         "d": r"\(d\) All markets",
     }
     m = re.search(r"<details><summary>" + heads[letter] + r".*?</summary>(.*?)</details>",
@@ -177,15 +181,19 @@ def _board_presentation():
 def _generated_now(html_text, bp):
     """Build time from the dashboard Generated row."""
     m = re.search(r"Generated\s+(\d{4}-\d{2}-\d{2}\s+"
-                  r"\d{2}:\d{2}\s+WAT)", html_text or "")
+                  r"\d{2}:\d{2}\s+(?:WAT|Nigerian time))",
+                  html_text or "")
     if not m:
         m = re.search(r"<tr><td>Generated</td><td>([^<]+)</td>",
                       html_text or "")
     if not m or bp is None:
         return None
     text = html_mod.unescape(m.group(1)).strip()
-    if text.endswith(" WAT"):
-        text = text[:-4].strip().replace(" ", "T") + "+01:00"
+    for suffix in (" Nigerian time", " WAT"):
+        if text.endswith(suffix):
+            text = text[:-len(suffix)].strip().replace(
+                " ", "T") + "+01:00"
+            break
     return bp.parse_time(text)
 
 

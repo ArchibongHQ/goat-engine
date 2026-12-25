@@ -1008,7 +1008,8 @@
   "run_checklist.py",
   "scoring.py",
   "slip_builder.py",
-  "story_selector.py"
+  "story_selector.py",
+  "validate_board.py"
  ],
  "red_cards": [
   "build_report.py",
@@ -1122,7 +1123,8 @@
   "learning.py",
   "run_checklist.py",
   "slip_builder.py",
-  "story_selector.py"
+  "story_selector.py",
+  "validate_board.py"
  ],
  "sources_used": [],
  "squad_availability": [
@@ -1165,7 +1167,8 @@
   "run_checklist.py",
   "scoring.py",
   "slip_builder.py",
-  "story_selector.py"
+  "story_selector.py",
+  "validate_board.py"
  ],
  "strength_of_schedule_last5_opponent_ppg": [
   "build_report.py"

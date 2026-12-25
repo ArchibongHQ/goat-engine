@@ -63,10 +63,16 @@ class TestRegenDriverWiring(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_steps_are_the_integrated_step6_order(self):
+        # Test-change-reason: lane 112 put the named pre-booking
+        # checklist pass and the suite record step between the
+        # report build and booking, so booking can only run
+        # after every governing record exists on one generation.
+        # The exact full order is pinned, nothing dropped.
         self.assertEqual([n for n, _ in rb.STEPS],
                          ["acquire", "enrich", "analyse", "story",
-                          "consensus", "verify", "report", "book",
-                          "checklist"])
+                          "consensus", "verify", "report",
+                          "prebooking-checklist", "suite-record",
+                          "book", "checklist"])
 
     def test_default_verifier_cmd_is_engine_selfcheck(self):
         cmd = rb.default_verifier_cmd(
@@ -116,8 +122,13 @@ class TestRegenDriverWiring(unittest.TestCase):
             # run_date beside it. The fake live dir must stage
             # both or the run-folder import dies before the
             # driver can prove its fallback path.
+            # Test-change-reason: the driver hard imports the
+            # board generation identity beside slip_builder, so
+            # the fake live dir stages it too or the run folder
+            # import dies before the fallback path is proven.
             for mod in ("market_register.py", "one_engine.py",
-                        "empty_majority_gate.py", "run_date.py"):
+                        "empty_majority_gate.py", "run_date.py",
+                        "board_generation.py"):
                 shutil.copy(os.path.join(STAGE, mod),
                             os.path.join(live, mod))
             # NE25: slip_builder imports goal_verifier_story, which
@@ -304,7 +315,9 @@ class TestRegenDriverWiring(unittest.TestCase):
                                  "arbiter (promote finals)",
                                  "slips (rebuild slips.json from the new "
                                  "builder)",
-                                 "report", "book",
+                                 "report",
+                                 "checklist (pre-booking gate)",
+                                 "book",
                                  "checklist (final gate)"])
         slips_calls = [cmd for name, cmd in calls
                        if name.startswith("slips")]
@@ -334,8 +347,17 @@ class TestRegenDriverWiring(unittest.TestCase):
                       if name.startswith("verify")][0]
         self.assertIn("engine_selfcheck.py", " ".join(verify_cmd))
         self.assertNotIn("goat_verifier.py", " ".join(verify_cmd))
+        # Test-change-reason: two checklist passes now run, the
+        # named pre-booking gate before booking and the final
+        # gate after it. Each command is pinned by its exact
+        # step name, and only the pre-booking pass carries the
+        # pre-booking flag.
+        prebooking_cmd = [cmd for name, cmd in calls
+                          if name == "checklist (pre-booking gate)"][0]
+        self.assertIn("--pre-booking", prebooking_cmd)
         checklist_cmd = [cmd for name, cmd in calls
-                         if name.startswith("checklist")][0]
+                         if name == "checklist (final gate)"][0]
+        self.assertNotIn("--pre-booking", checklist_cmd)
         self.assertIn("--verifier", checklist_cmd)
         self.assertEqual(
             checklist_cmd[checklist_cmd.index("--verifier") + 1],
