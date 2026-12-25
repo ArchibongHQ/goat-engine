@@ -609,7 +609,8 @@ class Lane745TokeniserContextTest(unittest.TestCase):
                 ("F9", "X=$(cp evil.py live/)\n"),
                 ("F2", 'run --out="$(sync_run_folder.py '
                        '--apply)"\n'),
-                ("F9", 'echo "$(echo "$(cp evil.py live/)")"\n')):
+                ("F9", 'echo "$(echo "$(cp evil.py live/)")"\n'),
+                ("F9", 'echo "$( (cp evil.py live/) )"\n')):
             self.assertIn((rule, 2), self.hits(self.STRICT + text),
                           text)
         # Single-quoted substitution executes nothing and stays
