@@ -2212,7 +2212,20 @@ def apply_to_verdicts(result, rows, now=None):
                 "odds_retrieved_at": final.get("odds_retrieved_at"),
                 "odds_snapshot_id": final.get("odds_snapshot_id"),
                 "odds_source": final.get("odds_source"),
-                "final_pick": final,
+                "final_pick": dict(
+                    final,
+                    claimed_probability=copy.deepcopy(
+                        final.get("claimed_probability")),
+                    claimed_probability_status=fixture.get(
+                        "_claimed_status_recomputed",
+                        "missing" if final.get(
+                            "claimed_probability") is None
+                        else "invalid"),
+                    claimed_probability_reason=fixture.get(
+                        "_claimed_reason_recomputed",
+                        final.get("claimed_probability_reason")
+                        if final.get("claimed_probability") is None
+                        else "claimed_probability_not_recomputed")),
                 "claimed_probability": copy.deepcopy(
                     final.get("claimed_probability")),
                 "claimed_probability_status": fixture.get(
