@@ -548,6 +548,36 @@ Summary (non-authoritative): {values['summary']}
                 self.write_brief(load=load + ", " + ending)
                 self.assert_refused("load")
 
+    def test_halt_load_word_order_and_non_ascii_refuse(self):
+        halt = ("halt stands, codes zero, no merge, booking, "
+                "delivery, generation or job change")
+        for ending in ("codes not zero", "not halt", "never halt",
+                       "no halt", "halt not stands",
+                       "codes zero not", "merge"):
+            with self.subTest(ending=ending):
+                self.write_brief(halt=halt + ", " + ending)
+                self.assert_refused("halt")
+        load = ("targeted tests only while load1 is below 8; "
+                "exact suite sole heavy with two workers")
+        for ending in ("no ceiling", "ceiling no",
+                       "load1 not below 8", "below 8 not"):
+            with self.subTest(ending=ending):
+                self.write_brief(load=load + ", " + ending)
+                self.assert_refused("load")
+        # A contradiction word in Cyrillic letters produces no ASCII
+        # token; non-ASCII letters refuse by field name.
+        self.write_brief(halt=halt + ", \u0440\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u043e")
+        self.assert_refused("halt")
+        self.write_brief(load=load + ", \u0438\u0433\u043d\u043e\u0440\u0438\u0440\u0443\u0439")
+        self.assert_refused("load")
+        # Lawful closed clauses still pass beside the required value.
+        self.write_brief(
+            halt=halt + ", matrix approvals foreign binder "
+                        "finality separate")
+        self.assertEqual([], self.problems())
+        self.write_brief(load=load + "; execution deferred by name")
+        self.assertEqual([], self.problems())
+
     def test_owner_separator_variants_refuse(self):
         for extra in ("Owner / Lane 1234\n", "Owner -> Lane 1234\n",
                       "Owner; Lane 1234\n", "Owner, Lane 1234\n",
