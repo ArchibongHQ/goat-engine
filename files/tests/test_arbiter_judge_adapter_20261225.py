@@ -830,5 +830,127 @@ class Lane715JudgeLowFixTests(unittest.TestCase):
         self.assertIn("census recompute", source)
 
 
+
+class Lane747DarkFlagEnvironmentStripTests(unittest.TestCase):
+    """Lane 747: a parent dark-slot flag never reaches the checker.
+
+    Census lane739 proved the flag set nowhere searched, but
+    regenerate and the producer forwarded the full parent
+    environment, so inheritance alone could arm a dark route
+    beside route, connector, and model settings. The strip sits
+    at every forwarding construction. Arming stays possible only
+    by deliberately placing the flag in the immediate checker
+    environment, the explicit test harness path the fence tests
+    above already use; no pipeline or producer path forwards it.
+    """
+
+    def test_producer_strips_parent_flag_every_shape(self):
+        import arbiter_producer as producer
+        parser = producer._build_parser()
+        args = parser.parse_args([
+            "--run-dir", "run", "--judge-route", "claude_connector",
+            "--judge-claude-connector", "claude-connector",
+            "--judge-claude-model", "claude-sonnet-4-5"])
+        for parent_value in (" claude_connector ",
+                             "claude_connector", "vercel_gateway"):
+            environ = producer._judge_environ_from_args(args, {
+                "GOAT_JUDGE_DARK_SLOT": parent_value,
+                "GOAT_JUDGE_ROUTE": "gemini_testing"})
+            self.assertNotIn("GOAT_JUDGE_DARK_SLOT", environ,
+                             parent_value)
+            self.assertEqual(environ["GOAT_JUDGE_ROUTE"],
+                             "claude_connector")
+            self.assertEqual(
+                environ["GOAT_JUDGE_CLAUDE_CONNECTOR"],
+                "claude-connector")
+            self.assertEqual(environ["GOAT_JUDGE_CLAUDE_MODEL"],
+                             "claude-sonnet-4-5")
+            checker = judge.default_judge_checker(environ=environ)
+            with self.assertRaises(
+                    judge.JudgeUnavailable) as caught:
+                checker(_packet())
+            self.assertEqual(
+                caught.exception.kind,
+                "judge_route_dark_slot_required", parent_value)
+            self.assertEqual(
+                caught.exception.transport_attempts, 0)
+
+    def test_producer_flag_absent_unchanged(self):
+        import arbiter_producer as producer
+        parser = producer._build_parser()
+        args = parser.parse_args(["--run-dir", "run"])
+        environ = producer._judge_environ_from_args(
+            args, {"UNRELATED": "kept"})
+        self.assertEqual(environ, {"UNRELATED": "kept"})
+
+    def test_pipeline_env_deletes_flag_and_run_step_strips(self):
+        import tempfile
+        from unittest import mock
+        import regenerate_board as rb
+        env = rb.pipeline_env(
+            "/tmp/run-2026-12-25",
+            "/tmp/run-2026-12-25/regen_manifest.json",
+            rb.parse_regen_time("2026-12-25 21:33:00+01:00"))
+        self.assertIn("GOAT_JUDGE_DARK_SLOT", env)
+        self.assertIsNone(env["GOAT_JUDGE_DARK_SLOT"])
+        probe = [sys.executable, "-c",
+                 "import os; print(os.environ.get("
+                 "'GOAT_JUDGE_DARK_SLOT')); "
+                 "print(os.environ.get('GOAT_JUDGE_ROUTE'))"]
+        with mock.patch.dict(os.environ, {
+                "GOAT_JUDGE_DARK_SLOT": " claude_connector ",
+                "GOAT_JUDGE_ROUTE": "claude_connector"}):
+            for env_extra in (env, None,
+                              {"GOAT_JUDGE_DARK_SLOT":
+                               "claude_connector"}):
+                out = rb.run_step(
+                    "dark-flag-probe", probe,
+                    tempfile.gettempdir(), env_extra,
+                    timeout_s=30)
+                self.assertEqual(
+                    out.stdout.splitlines(),
+                    ["None", "claude_connector"], env_extra)
+
+    def test_merge_early_producer_environment_strips_flag(self):
+        from unittest import mock
+        import merge_early
+        with mock.patch.dict(os.environ, {
+                "GOAT_JUDGE_DARK_SLOT": " vercel_gateway ",
+                "GOAT_JUDGE_ROUTE": "vercel_gateway"}):
+            environ = merge_early._producer_environ()
+        self.assertNotIn("GOAT_JUDGE_DARK_SLOT", environ)
+        self.assertEqual(environ["GOAT_JUDGE_ROUTE"],
+                         "vercel_gateway")
+
+    def test_fresh_suite_environment_strips_flag(self):
+        import tempfile
+        import types
+        from unittest import mock
+        import regenerate_board as rb
+        seen = {}
+
+        def fake_runner(command, cwd, env, log_path):
+            seen.update(env)
+            return 0
+
+        fake_gate = types.SimpleNamespace(
+            record_suite_result=lambda *a: {"status": "PASS"},
+            SuiteRecordRefused=type(
+                "SuiteRecordRefused", (Exception,), {}))
+        files_dir = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {
+                    "GOAT_JUDGE_DARK_SLOT": "claude_connector",
+                    "GOAT_JUDGE_ROUTE": "claude_connector"}), \
+                mock.patch.dict(sys.modules,
+                                {"suite_gate": fake_gate}):
+            rb.record_fresh_suite(
+                tmp, suite_dir=files_dir, runner=fake_runner)
+        self.assertFalse("GOAT_JUDGE_DARK_SLOT" in seen)
+        self.assertEqual(seen.get("GOAT_JUDGE_ROUTE"),
+                         "claude_connector")
+
+
 if __name__ == "__main__":
     unittest.main()
