@@ -44,13 +44,27 @@ REPLAY_SUMMARY_ONLY_BRIEFS = {
 
 
 def compliant_brief(*ids):
-    lines = [f"Registry rows: {', '.join(ids)}"]
+    lines = [f"Registry rows: {', '.join(ids)}",
+             "Plan-first status: new",
+             "Plan: ~/workspace/plans/2026-12-25-example/PLAN.md",
+             "Gstack router start: office-hours",
+             "Gstack session identifier: example-session",
+             "Gstack agents digest read: yes, digest read before dispatch",
+             "Gstack review before finishing: independent review named",
+             "Gstack closing telemetry: recorded at closeout"]
     for rid in ids:
         row = ROWS[rid]
         if row["verbatim_status"] == "exact":
             lines.append(f'> [{rid} exact] "{row["exact_peter_words"]}"')
+        elif row["verbatim_status"] == "partial":
+            lines.append(f'> [{rid} partial] "{row["exact_peter_words"]}" '
+                         f'Quote covers: {row["quote_covers"]}')
+            lines.append(f"Recorded substance ({rid}, not Peter words): "
+                         f"{row['verbatim_note']}")
         else:
             lines.append(f"> [{rid} verbatim unknown] {brief_lint.UNKNOWN_DECLARATION}")
+            lines.append(f"Recorded substance ({rid}, not Peter words): "
+                         f"{row['verbatim_note']}")
         lines.append(f"Artefact field ({rid}): {row['artefact_field']}")
     lines.append("Summary (non-authoritative): lane purpose and proof owed.")
     return "\n".join(lines) + "\n"
@@ -73,6 +87,47 @@ class RegistryShapeTest(unittest.TestCase):
     def test_exact_rows_quote_recorded_words(self):
         self.assertEqual(
             ROWS["D12"]["exact_peter_words"], "STOP USING SHORT HAND ANYWHERE.")
+        self.assertEqual(ROWS["D12"]["verbatim_status"], "partial")
+        self.assertEqual(ROWS["D04"]["verbatim_status"], "partial")
+        self.assertTrue(ROWS["D04"]["quote_covers"])
+        self.assertTrue(ROWS["D12"]["quote_covers"])
+
+    def test_honest_verbatim_counts_and_d05_unknown(self):
+        counts = {}
+        for row in REGISTRY["rows"]:
+            counts[row["verbatim_status"]] = counts.get(row["verbatim_status"], 0) + 1
+        self.assertEqual(counts, {"exact": 3, "partial": 2, "unknown": 18})
+        self.assertEqual(ROWS["D05"]["verbatim_status"], "unknown")
+        self.assertIsNone(ROWS["D05"]["exact_peter_words"])
+        self.assertNotIn("especially Arbiter", ROWS["D05"]["verbatim_note"])
+
+    def test_duplicate_exact_quote_refused(self):
+        registry = json.loads(json.dumps(REGISTRY))
+        registry["rows"][0]["verbatim_status"] = "exact"
+        registry["rows"][0]["exact_peter_words"] = ROWS["D21"]["exact_peter_words"]
+        registry["rows"][0]["quote_covers"] = "whole recorded directive"
+        failures = brief_lint.check_registry(registry)
+        self.assertTrue(any("duplicate" in f for f in failures), failures)
+
+    def test_registry_chain_and_empty_field_holes_refused(self):
+        def mutated(fn):
+            registry = json.loads(json.dumps(REGISTRY)); fn(registry)
+            return brief_lint.check_registry(registry)
+        cases = [
+            lambda r: r["rows"][0].update(superseded_by="D01"),
+            lambda r: (r["rows"][0].update(superseded_by="D02"),
+                       r["rows"][1].update(superseded_by="D01")),
+            lambda r: r["rows"][0].update(superseded_by="D02"),
+            lambda r: r["rows"][0].update(source=""),
+            lambda r: r["rows"][0].update(date=""),
+            lambda r: r["rows"][0].update(artefact_field="  "),
+            lambda r: r["rows"][0].pop("verbatim_note"),
+        ]
+        for fn in cases:
+            self.assertTrue(mutated(fn))
+        registry = json.loads(json.dumps(REGISTRY))
+        registry["rows"][0].pop("verbatim_note")
+        self.assertTrue(brief_lint.check_registry(registry))
         self.assertIn("especially Arbiter", ROWS["D21"]["exact_peter_words"])
         self.assertEqual(
             ROWS["D23"]["exact_peter_words"],
@@ -107,7 +162,7 @@ class BriefLintReplayTest(unittest.TestCase):
             "it is extremely important that we fix 3 odds",
             "fixing 3 odds matters a lot")
         failures = brief_lint.lint_brief(brief, REGISTRY)
-        self.assertTrue(any("character for character" in f for f in failures))
+        self.assertTrue(any("partial quote block" in f for f in failures))
 
     def test_fabricated_quote_for_unknown_row_fails(self):
         brief = compliant_brief("D01").replace(
@@ -147,6 +202,54 @@ class BriefLintReplayTest(unittest.TestCase):
         brief = compliant_brief("D04") + "Ship it \u2014 quickly.\n"
         failures = brief_lint.lint_brief(brief, REGISTRY)
         self.assertTrue(any("banned dash" in f for f in failures))
+
+    def test_unknown_row_without_substance_line_fails(self):
+        brief = compliant_brief("D01")
+        brief = "\n".join(l for l in brief.splitlines()
+                          if not l.startswith("Recorded substance")) + "\n"
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("Recorded substance (D01" in f for f in failures), failures)
+
+    def test_partial_row_without_quote_covers_fails(self):
+        brief = compliant_brief("D04").replace(
+            f' Quote covers: {ROWS["D04"]["quote_covers"]}', "")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("partial" in f for f in failures), failures)
+
+    def test_fabricated_peter_attribution_fails(self):
+        brief = compliant_brief("D21") + "Peter said: always cap odds at 2.10.\n"
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("attribution" in f for f in failures), failures)
+
+    def test_invented_numeric_cap_in_summary_routes_s4(self):
+        brief = compliant_brief("D21").replace(
+            "lane purpose and proof owed.",
+            "lane purpose. Always cap odds at 2.10.")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("S4" in f for f in failures), failures)
+        cleared = brief + "S4 invented-rule detector: cleared, rule traces to D21\n"
+        self.assertEqual(brief_lint.lint_brief(cleared, REGISTRY), [])
+
+    def test_negated_artefact_line_fails(self):
+        brief = compliant_brief("D21").replace(
+            f"Artefact field (D21): {ROWS['D21']['artefact_field']}",
+            f"Do not use Artefact field (D21): {ROWS['D21']['artefact_field']}")
+        failures = brief_lint.lint_brief(brief, REGISTRY)
+        self.assertTrue(any("Artefact field (D21)" in f for f in failures), failures)
+
+    def test_missing_plan_and_gstack_fields_fail_new_task(self):
+        brief = compliant_brief("D21")
+        for prefix in ("Plan:", "Gstack session identifier:"):
+            cut = "\n".join(l for l in brief.splitlines()
+                            if not l.startswith(prefix)) + "\n"
+            failures = brief_lint.lint_brief(cut, REGISTRY)
+            self.assertTrue(any(prefix.rstrip(":") in f for f in failures), failures)
+        missing = brief.replace("example-session", "missing")
+        failures = brief_lint.lint_brief(missing, REGISTRY)
+        self.assertTrue(any("Gstack session identifier" in f for f in failures), failures)
+        backfilled = missing.replace("Plan-first status: new",
+                                     "Plan-first status: backfilled")
+        self.assertEqual(brief_lint.lint_brief(backfilled, REGISTRY), [])
 
 
 if __name__ == "__main__":
