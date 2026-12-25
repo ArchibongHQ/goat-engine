@@ -819,59 +819,163 @@ _BODY_PATTERNS = (
         r"\b(file|message|sender)\b|"
         r"\bonly supported\b|\bsupported[- ]only\b|"
         r"\bsupported fixtures only\b", re.I)),
+    # Lane554 F10.1 carries case_insensitive, so a lower case todo
+    # hits the same as TODO. Whole-body scope stays the named
+    # conditional limit in the header comment above.
     ("F10", re.compile(
         r"\b(TBD|TODO|FIXME|XXX|LIFT_SCOPE_HASH|"
         r"FINAL_MERGED_HEAD)\b|<[A-Za-z][A-Za-z0-9_-]*>|"
         r"\{\{[^}]+\}\}|%[A-Z][A-Z0-9_]*%|"
-        r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Z][A-Z0-9_]*")),
+        r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Z][A-Z0-9_]*", re.I)),
 )
-_CHECK_ONLY = re.compile(r"(^|\s)--(check-only|dry-run)(\s|$)")
-_COPY_VERB = re.compile(
-    r"(^|[\s;|&])(cp|rsync|install|mv|ditto|scp)\b", re.I)
+_COPY_VERBS = frozenset(
+    ("cp", "rsync", "install", "mv", "ditto", "scp"))
 _PREP_SCRIPTS = frozenset(
     ("msport.py", "early_msport.py", "footymetrics_prep.py"))
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_INTERPRETER = re.compile(r"^python(3(\.\d+)?)?$")
+_RUN_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
-def _command_part(line):
-    """Line up to a comment marker outside quotes, quoted spans
-    blanked. A token inside a comment or an echo argument is not a
-    command argument and never cures a hit (lane706 F2)."""
-    out = []
+def _segments(line):
+    """Split one saved line into simple commands of shell tokens.
+
+    Separators and comment markers count only outside quotes.
+    Quoted spans unquote into the token they belong to, so a quoted
+    verb, destination, script, or flag matches as the ordinary
+    shell spelling it is (lane725). Quoted prose holding spaces
+    stays one token and is never a command. A token inside a
+    comment is gone before classification, so it never cures a hit
+    and never counts as an occurrence."""
+    segments = []
+    tokens = []
+    token = []
+    started = False
     quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            elif ch == "\\" and quote == '"' and i + 1 < len(line) \
+                    and line[i + 1] in '"\\$`':
+                token.append(line[i + 1])
+                i += 1
+            else:
+                token.append(ch)
+            started = True
+        elif ch in "\"'":
+            quote = ch
+            started = True
+        elif ch == "\\" and i + 1 < len(line):
+            token.append(line[i + 1])
+            started = True
+            i += 1
+        elif ch == "#" and not started:
+            break
+        elif ch in ";|&()`":
+            if started:
+                tokens.append("".join(token))
+                token, started = [], False
+            if tokens:
+                segments.append(tokens)
+                tokens = []
+        elif ch in " \t<>":
+            if started:
+                tokens.append("".join(token))
+                token, started = [], False
+        else:
+            token.append(ch)
+            started = True
+        i += 1
+    if started:
+        tokens.append("".join(token))
+    if tokens:
+        segments.append(tokens)
+    return segments
+
+
+def _comment_text(line):
+    """Comment portion of a line: a hash at a token boundary
+    outside quotes starts it. Lane554 entries carry comment_hits
+    true, so a preflight mention inside a comment is still a
+    mention, never the lawful invocation."""
+    quote = None
+    started = False
     for i, ch in enumerate(line):
         if quote:
             if ch == quote:
                 quote = None
-            out.append(" ")
         elif ch in "\"'":
             quote = ch
-            out.append(" ")
-        elif ch == "#" and (i == 0 or line[i - 1] in " \t;|&"):
-            break
+            started = True
+        elif ch == "#" and not started:
+            return line[i:]
+        elif ch in " \t;|&()`<>":
+            started = False
         else:
-            out.append(ch)
-    return "".join(out)
+            started = True
+    return ""
 
 
-def _is_prep_script_copy(command):
-    """The one exempt copy shape, exact: cp or rsync whose every
-    source is a named prep helper script and whose destination is
-    the run folder. Any other source, verb, or destination is not
-    exempt; the word prep in a comment exempts nothing."""
-    tokens = [t for t in re.split(r"[\s;|&]+", command.strip()) if t]
-    if len(tokens) < 3 or tokens[0].rsplit("/", 1)[-1] not in (
+def _identity(token):
+    """Token stripped of prose punctuation clinging to its edges."""
+    return token.strip("([{").rstrip(")]}.,:")
+
+
+def _basename(token):
+    return _identity(token).rsplit("/", 1)[-1]
+
+
+def _command_index(tokens):
+    """Index of the command word, past env assignments and an env
+    wrapper with its unset flags and assignments."""
+    i = 0
+    while i < len(tokens):
+        if _ASSIGNMENT.match(tokens[i]):
+            i += 1
+        elif _basename(tokens[i]) == "env":
+            i += 1
+            while i < len(tokens) and (
+                    tokens[i].startswith("-")
+                    or _ASSIGNMENT.match(tokens[i])):
+                i += 2 if tokens[i] == "-u" else 1
+        else:
+            break
+    return i
+
+
+def _is_prep_script_copy(tokens):
+    """The one exempt copy shape, exact: cp or rsync at command
+    position whose every source is a named prep helper script from
+    a bare name or a files directory, and whose destination is the
+    dated run folder by exact path segments. A substring
+    destination, a traversal, a wrong source directory, or a
+    renamed copy is not exempt; the word prep in a comment or an
+    echo exempts nothing."""
+    ci = _command_index(tokens)
+    if ci >= len(tokens) or _basename(tokens[ci]) not in (
             "cp", "rsync"):
         return False
-    args = [t for t in tokens[1:] if not t.startswith("-")]
+    args = [t for t in tokens[ci + 1:] if not t.startswith("-")]
     if len(args) < 2:
         return False
     sources, destination = args[:-1], args[-1]
-    if not all(src.rsplit("/", 1)[-1] in _PREP_SCRIPTS
-               for src in sources):
+    for src in sources:
+        parts = _identity(src).split("/")
+        if parts[-1] not in _PREP_SCRIPTS or ".." in parts or (
+                len(parts) > 1 and parts[-2] != "files"):
+            return False
+    parts = [p for p in _identity(destination).rstrip("/").split("/")
+             if p]
+    if len(parts) < 2 or ".." in parts \
+            or parts[-2] != "daily-runs" \
+            or not _RUN_DATE.match(parts[-1]):
         return False
-    return ("daily-runs" in destination
-            or "run-folder" in destination
-            or "run_folder" in destination)
+    return parts[:-2] in (
+        [], ["~"], ["workspace"], ["~", "workspace"],
+        ["home", "hatch", "workspace"])
 
 
 def strict_config_refusals(env, expect_head, job, override_reason,
@@ -927,8 +1031,8 @@ def scan_body_bytes(data):
     can never echo a secret the line carried. Malformed bytes decode
     with replacement and still scan."""
     hits = []
-    strict_lines = 0
-    preflight_lines = 0
+    strict_invocations = 0
+    mention_lines = []
     for number, raw in enumerate(data.split(b"\n"), start=1):
         if len(raw) > _BODY_MAX_LINE_BYTES:
             hits.append(("F10", number))
@@ -936,29 +1040,79 @@ def scan_body_bytes(data):
         for rule, pattern in _BODY_PATTERNS:
             if pattern.search(line):
                 hits.append((rule, number))
-        command = _command_part(line)
-        if re.search(r"sync_run_folder", command, re.I) \
-                and not _CHECK_ONLY.search(command):
-            hits.append(("F2", number))
-        if re.search(r"preflight\.py", line, re.I):
-            preflight_lines += 1
-            if "--strict" in line:
-                strict_lines += 1
-                if strict_lines > 1:
-                    hits.append(("F6", number))
-            else:
-                hits.append(("F6", number))
-        if _COPY_VERB.search(command) \
-                and re.search(
-                    r"\b(live|run[-_ ]?folder)\b|daily-runs",
-                    command, re.I) \
-                and not _CHECK_ONLY.search(command) \
-                and not _is_prep_script_copy(command):
-            hits.append(("F9", number))
-    if preflight_lines == 0:
-        # Lane554 F6.1 lawful count is one strict line; a body that
-        # never calls strict preflight is a hit, never a pass.
+        if re.search(r"preflight\.py", _comment_text(line), re.I):
+            mention_lines.append(number)
+        for tokens in _segments(line):
+            ci = _command_index(tokens)
+            verb = _basename(tokens[ci]).lower() \
+                if ci < len(tokens) else ""
+            copy_at = [i for i, t in enumerate(tokens)
+                       if _basename(t).lower() in _COPY_VERBS]
+            for i, token in enumerate(tokens):
+                name = _basename(token).lower()
+                if name == "sync_run_folder.py" and not any(
+                        c < i for c in copy_at):
+                    # Lane554 F2.1 absent token is --check-only
+                    # exact, and the cure binds to this simple
+                    # command: check-only in an echo, a comment, or
+                    # a neighbouring command never cures (lane725).
+                    # A quoted --check-only argument unquotes to the
+                    # same token and cures, ordinary shell spelling.
+                    # Dry-run is not listed in lane554 and the sync
+                    # tool does not implement it, so it never cures.
+                    if "--check-only" not in [
+                            _identity(t) for t in tokens[i + 1:]]:
+                        hits.append(("F2", number))
+                elif name == "preflight.py" and not any(
+                        c < i for c in copy_at):
+                    # Lane554 F6.1 classifier: only an actual
+                    # invocation counts, at command position or led
+                    # by a python interpreter. A comment, prose, or
+                    # echo mention never counts as the lawful line.
+                    j = i - 1
+                    while j >= 0 and j >= i - 3 \
+                            and tokens[j].startswith("-"):
+                        j -= 1
+                    invoked = verb not in ("echo", "printf") and (
+                        i == ci or (j >= 0 and _INTERPRETER.match(
+                            _basename(tokens[j]).lower())))
+                    if not invoked:
+                        mention_lines.append(number)
+                    elif "--strict" in [
+                            _identity(t) for t in tokens[i + 1:]]:
+                        strict_invocations += 1
+                        if strict_invocations > 1:
+                            hits.append(("F6", number))
+                    else:
+                        hits.append(("F6", number))
+            if copy_at and not _is_prep_script_copy(tokens):
+                # Lane554 F9.1 classifier settled by destination
+                # path segments, quoted or not. Check-only cures
+                # the sync tool only, never a copy verb.
+                trigger = False
+                for token in tokens:
+                    for part in re.split(r"[/:]", _identity(token)):
+                        part = part.lower()
+                        if part in ("live", "run-folder",
+                                    "run_folder", "daily-runs") \
+                                or part.startswith("daily-runs"):
+                            trigger = True
+                if any(_identity(a).lower() == "run"
+                       and _identity(b).lower() == "folder"
+                       for a, b in zip(tokens, tokens[1:])):
+                    trigger = True
+                if trigger:
+                    hits.append(("F9", number))
+    if strict_invocations == 0:
+        # Lane554 F6.1 lawful count is one strict invocation; a body
+        # whose only strict line is commented, prose, or echo never
+        # calls strict preflight and hits, never passes.
         hits.append(("F6", 1))
+    else:
+        # Lane554 F6b: a mention beside the one real strict
+        # invocation still hits; it is never the lawful line and
+        # never silently dropped.
+        hits.extend(("F6", n) for n in mention_lines)
     return sorted(set(hits))
 
 
