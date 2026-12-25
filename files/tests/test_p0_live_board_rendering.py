@@ -59,7 +59,9 @@ class TestAbsentResults(P0LiveCase):
     def test_all_blocks_render_with_honest_placeholders(self):
         html = self.section()
         for marker in ("Claims table", "Incremental-information test",
-                       "Edge distribution (H3)", "De-vig method",
+                       # Test-change-reason (lane 114): the
+                       # heading drops the internal check code.
+                       "Edge distribution", "De-vig method",
                        "Goals-rich harm status",
                        "Daily bundle ledger hash", "Candidate coverage"):
             self.assertIn(marker, html)
@@ -83,9 +85,11 @@ class TestAbsentResults(P0LiveCase):
 
     def test_edge_distribution_counts(self):
         html = self.section()
-        self.assertIn("n=6 selections", html)
-        self.assertIn("4/6 (66.7%) claim a positive edge", html)
-        self.assertIn("1 claim &ge;10 pts", html)
+        # Test-change-reason (lane 114): counts and points
+        # print in full words in the edge distribution.
+        self.assertIn("6 selections with a recorded edge", html)
+        self.assertIn("4 of 6 (66.7%) claim a positive edge", html)
+        self.assertIn("1 claim at least 10 points", html)
         self.assertIn("max +12.0", html)
 
     def test_no_edges_is_unavailable_not_zero(self):
@@ -95,7 +99,11 @@ class TestAbsentResults(P0LiveCase):
 
     def test_devig_live_power_shadow_record_only(self):
         html = self.section()
-        self.assertIn("Live de-vig: <b>shin (3-way) / power (pre-P0 live method", html)  # P0-live devig record, 14 Dec 2026
+        # Test-change-reason (lane 114): full words, and the
+        # internal phase code no longer prints for the reader.
+        self.assertIn(
+            "Live de-vig: <b>Shin for three outcome books, power "
+            "otherwise (earlier live method", html)
         self.assertIn("No devig result file", html)
 
     def test_board_fingerprint_labelled_not_ledger(self):
@@ -232,7 +240,9 @@ class TestSuppliedJson(P0LiveCase):
         self.assertIn("Not publishable yet", html)
         self.assertIn("<b>INSUFFICIENT</b>", html)
         self.assertIn("b" * 64, html)
-        self.assertIn("Shin (3-way) / power (otherwise), P0 live", html)
+        self.assertIn(
+            "Shin for three outcome books, power otherwise, live",
+            html)
         self.assertIn("2 marked live/deciding", html)
 
     def test_corrupt_json_fails_open(self):

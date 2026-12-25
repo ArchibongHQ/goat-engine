@@ -425,11 +425,11 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
 </div>
 %s
 %s
-<p class="foot">Generated %s (UTC) by the GOAT AI WITHHELD page generator
-(ORACLE import item 1). This page names failing checks only; it is not
+<p class="foot">Generated %s, Coordinated Universal Time, by the
+GOAT AI withheld page generator. This page names failing checks only; it is not
 a board, and it carries no selections or slip codes. Delivery policy
 (Peter, 1 Dec 2026): on a failed gate this page IS sent, to the same
-channels as the normal delivery, and a fix is attempted — the page is
+channels as the normal delivery, and a fix is attempted. The page is
 sent regardless of the fix outcome, never silently missing.</p>
 </body>
 </html>
@@ -442,6 +442,35 @@ sent regardless of the fix outcome, never silently missing.</p>
        fails_html,
        checklist_line,
        esc(generated_at_utc))
+    # Whole reader surface proof (lane 114): recorded failure
+    # text is rewritten into full words and the finished page
+    # is scanned whole before it can ship. A wording failure
+    # must never suppress the withheld notice itself, so any
+    # failure here falls back to a minimal safe page that
+    # names the withholding without copying recorded evidence.
+    try:
+        import os as _os
+        import sys as _sys
+        _here = _os.path.dirname(_os.path.abspath(__file__))
+        if _here not in _sys.path:
+            _sys.path.insert(0, _here)
+        import reader_wording
+        page = reader_wording.clean_and_scan(page, "withheld page")
+    except Exception:
+        page = (
+            "<!DOCTYPE html>\n<html lang=\"en\"><head>"
+            "<meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, "
+            "initial-scale=1\">"
+            "<title>Board withheld</title></head><body>"
+            "<h1>Board withheld for %s</h1>"
+            "<p>The board did not pass its release checks, so "
+            "nothing was booked or delivered. A fix is underway "
+            "and the board will follow if the checks pass. This "
+            "page carries no selections and no slip codes. The "
+            "full failure detail could not be printed safely, "
+            "so only this plain notice is shown.</p>"
+            "</body></html>\n" % esc(run_date))
     # Correction C2 (1 Dec 2026): the page must be provably code-free.
     assert_code_free(page)
     return page
