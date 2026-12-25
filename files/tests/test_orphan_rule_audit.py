@@ -2013,5 +2013,243 @@ class Lane814CopyImportAlias(unittest.TestCase):
         self.assertEqual(full_blocks(limits), [])
 
 
+
+class Lane834MatchWalk(unittest.TestCase):
+    """Lane825 low: match bodies, guards, and subject are walked.
+
+    The statement walker had no Match case and match_case is
+    neither statement nor expression, so an aliased copy import
+    inside a case, a flagged update inside a case, a subject
+    walrus used in a case, and a guard flag write all passed
+    clean where the If and Try spellings block. Match is an
+    ordinary conditional spelling, so the whole computed judge
+    walks it: subject and guard walrus bind, pattern captures
+    bind unknown on the matched path, case bodies judge, and
+    copy aliases merge from before the match and every case
+    end. A wildcard case with no guard covers every path, so
+    clearing the alias in every case stays clean; without a
+    wildcard the fall-through path keeps the alias bound.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_match_case_bodies_judged(self):
+        unmapped = [
+            # Aliased import and use inside the same case.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        import copy as c\n"
+            "        leg = c.copy(patch)\n",
+            # Aliased import in a case, used after the match:
+            # that path may have bound the alias.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        import copy as c\n"
+            "    case _:\n"
+            "        pass\n"
+            "leg = c.copy(patch)\n",
+            # Flagged update inside a case, no import involved:
+            # the whole computed judge was blind inside match.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        leg.update(patch)\n",
+            # Subject walrus binds for the case body.
+            "patch = {'eligible': False}\n"
+            "match (thing := leg):\n"
+            "    case 1:\n"
+            "        thing.update(patch)\n",
+            # Guard flag write judges.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1 if leg.update(patch):\n"
+            "        pass\n",
+            # Guard walrus binds for the case body.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1 if (seen := patch):\n"
+            "        leg.update(seen)\n",
+            # One case clears the alias, another leaves it
+            # bound, wildcard present: still may bind after.
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        c = make()\n"
+            "    case _:\n"
+            "        pass\n"
+            "leg = c.copy(patch)\n",
+            # Every case clears but no wildcard: the
+            # fall-through path keeps the alias bound.
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        c = make()\n"
+            "    case 2:\n"
+            "        c = other()\n"
+            "leg = c.copy(patch)\n",
+            # A capture shadowing the alias binds unknown on
+            # the matched path only; the next case still sees
+            # the import alias.
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case c:\n"
+            "        leg = c.copy(patch)\n"
+            "    case _:\n"
+            "        leg = c.copy(patch)\n",
+            # A guarded wildcard covers no fall-through, so
+            # clearing in both cases still keeps the alias.
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        c = make()\n"
+            "    case _ if flag:\n"
+            "        c = other()\n"
+            "leg = c.copy(patch)\n",
+            # Nested match inside a case judges too.
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        match other:\n"
+            "            case 2:\n"
+            "                leg.update(patch)\n",
+            # Match inside a function body judges.
+            "def apply(patch):\n"
+            "    match kind:\n"
+            "        case 1:\n"
+            "            leg.update({'eligible': False})\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+
+    def test_match_unknown_and_captures(self):
+        unjudged = [
+            # Unknown source copied through an alias bound in
+            # a case blocks unjudged, as outside match.
+            "def apply(patch):\n"
+            "    match kind:\n"
+            "        case 1:\n"
+            "            import copy as c\n"
+            "            leg = c.copy(patch)\n",
+            # Runtime update inside a case blocks unjudged.
+            "def apply(patch):\n"
+            "    match kind:\n"
+            "        case 1:\n"
+            "            leg.update(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        # Pattern captures of every shape bind unknown, so a
+        # capture named like the alias shadows it in that
+        # case, and capture values are not tracked mappings.
+        shadowed = (
+            "import copy as c\n"
+            "from copy import copy as cp\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case {'k': c, **cp}:\n"
+            "        leg = c.copy(patch)\n"
+            "        leg = cp(patch)\n"
+            "    case [c, *cp]:\n"
+            "        leg = c.copy(patch)\n"
+            "        leg = cp(patch)\n"
+            "    case Point(x=c) | [cp]:\n"
+            "        leg = c.copy(patch)\n"
+            "        leg = cp(patch)\n"
+            "    case _:\n"
+            "        pass\n")
+        self.assertEqual(full_blocks(shadowed), [])
+
+    def test_match_plain_and_cleared_clean(self):
+        lawful = (
+            "import copy as c\n"
+            "counts = {'total': 0}\n"
+            "patch = {'label': 'x'}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        leg = c.copy(counts)\n"
+            "        leg.update(patch)\n"
+            "    case {'total': total} if total:\n"
+            "        leg.update(counts)\n"
+            "    case _:\n"
+            "        pass\n")
+        self.assertEqual(full_blocks(lawful), [])
+        # Clear in every case with a wildcard covering all
+        # paths: the alias is unbound after the match.
+        cleared = (
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        c = make()\n"
+            "    case _:\n"
+            "        c = other()\n"
+            "leg = c.copy(patch)\n")
+        self.assertEqual(full_blocks(cleared), [])
+        # A guarded wildcard does not cover every path, so
+        # the fall-through keeps the alias: covered in the
+        # blocking shapes by the no-wildcard spelling; here
+        # the bare capture case clears and covers.
+        bare_capture = (
+            "import copy as c\n"
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        c = make()\n"
+            "    case rest:\n"
+            "        c = other()\n"
+            "leg = c.copy(patch)\n")
+        self.assertEqual(full_blocks(bare_capture), [])
+        # An import inside one case does not judge a later
+        # case body: only one case runs. It still may bind
+        # after the match, covered in the blocking shapes.
+        cross_case = (
+            "patch = {'eligible': False}\n"
+            "match kind:\n"
+            "    case 1:\n"
+            "        import copy as c\n"
+            "    case _:\n"
+            "        counts = {'total': 0}\n"
+            "        leg = c.copy(counts)\n")
+        self.assertEqual(full_blocks(cross_case), [])
+
+    def test_other_statement_forms_audited(self):
+        # Same-family audit: async with and async for bodies,
+        # assert and raise expressions, and comprehension and
+        # conditional walrus already walk or bind; pin them so
+        # a future walker change cannot blind them silently.
+        unmapped = [
+            "async def apply():\n"
+            "    patch = {'eligible': False}\n"
+            "    async with lock:\n"
+            "        leg.update(patch)\n",
+            "async def apply():\n"
+            "    patch = {'eligible': False}\n"
+            "    async for item in stream:\n"
+            "        leg.update(patch)\n",
+            "patch = {'eligible': False}\n"
+            "assert leg.update(patch)\n",
+            "patch = {'eligible': False}\n"
+            "seen = [leg.update(patch) for item in items]\n",
+            "patch = {'eligible': False}\n"
+            "seen = leg.update(patch) if flag else None\n",
+            "patch = {'eligible': False}\n"
+            "try:\n"
+            "    pass\n"
+            "except Error:\n"
+            "    leg.update(patch)\n"
+            "finally:\n"
+            "    leg.update(patch)\n",
+        ]
+        for text in unmapped:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+
 if __name__ == "__main__":
     unittest.main()

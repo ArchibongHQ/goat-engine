@@ -776,6 +776,41 @@ def _merge_copy_aliases(env, *branches):
         env[name] = (kind, None)
 
 
+def _pattern_captures(pattern):
+    """Names a match pattern binds: captures, star, and rest.
+
+    Class, mapping, sequence, and or-patterns nest captures;
+    a bare capture and an as-pattern bind their name. The
+    wildcard binds nothing. Captured values are unknown to
+    the judge, never tracked mappings.
+    """
+    names = []
+    for node in ast.walk(pattern):
+        kind = type(node).__name__
+        if kind in ("MatchAs", "MatchStar") and node.name:
+            names.append(node.name)
+        elif kind == "MatchMapping" and node.rest:
+            names.append(node.rest)
+    return names
+
+
+def _pattern_wildcard(pattern):
+    """True when a pattern matches every subject value.
+
+    The wildcard and a bare capture match anything; an
+    or-pattern with a wildcard alternative does too. A
+    guarded case never covers every path, so the caller
+    checks the guard separately.
+    """
+    kind = type(pattern).__name__
+    if kind == "MatchAs":
+        return pattern.pattern is None
+    if kind == "MatchOr":
+        return any(_pattern_wildcard(part)
+                   for part in pattern.patterns)
+    return False
+
+
 class _ComputedJudge:
     """Fold computed flag writes; block what cannot be judged."""
 
@@ -1956,6 +1991,55 @@ class _ComputedJudge:
                     self.bind_targets([item.optional_vars], None,
                                       env, depth)
             self.walk_body(node.body, env, depth)
+            return
+        if hasattr(ast, "Match") and isinstance(node, ast.Match):
+            # match_case is neither statement nor expression,
+            # so the generic child walk never judged case
+            # bodies, guards, or pattern captures. Walk each
+            # case as its own branch: subject and guard walrus
+            # bind, captures bind unknown on the matched path,
+            # and copy aliases merge from before the match and
+            # every case end. A wildcard or bare capture case
+            # with no guard covers every path, so clearing an
+            # alias in every case stays clean; without one the
+            # fall-through path joins the merge and keeps an
+            # alias bound before the match alive after it.
+            self.bind_walrus(node.subject, env, depth)
+            self.walk_calls(node.subject, env, depth)
+            before = _copy_aliases(env)
+            snapshot = dict(env)
+            branches = []
+            exhaustive = False
+            seen_captures = set()
+            for case in node.cases:
+                # Each case starts from the alias and capture
+                # state before the match: only one case runs,
+                # so an import or capture in an earlier case
+                # must not judge a later case body.
+                for name in list(_copy_aliases(env)):
+                    if name not in before:
+                        env[name] = ("unknown", None)
+                for name, kind in before.items():
+                    env[name] = (kind, None)
+                for name in seen_captures:
+                    if name in snapshot:
+                        env[name] = snapshot[name]
+                    else:
+                        env.pop(name, None)
+                captures = _pattern_captures(case.pattern)
+                seen_captures.update(captures)
+                for name in captures:
+                    env[name] = ("unknown", None)
+                if case.guard is not None:
+                    self.bind_walrus(case.guard, env, depth)
+                    self.walk_calls(case.guard, env, depth)
+                elif _pattern_wildcard(case.pattern):
+                    exhaustive = True
+                self.walk_body(case.body, env, depth)
+                branches.append(_copy_aliases(env))
+            if not exhaustive:
+                branches.append(before)
+            _merge_copy_aliases(env, *branches)
             return
         if isinstance(node, ast.Try) or (
                 hasattr(ast, "TryStar")
