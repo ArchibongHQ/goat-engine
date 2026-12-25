@@ -566,6 +566,21 @@ def assess_release_composition(run_dir, expected_head=None,
     if docs[arbiter_name] is not None:
         _check_arbiter(docs[arbiter_name],
                        buckets[arbiter_name])
+    if not diagnostic and not expected_head:
+        # Lane702 c4: the sentinel stays None in the signature
+        # and no required Python signature is claimed, but an
+        # authoritative decision with omitted, None or empty
+        # expected head refuses by name. The suite record head
+        # alone never proves which code is executing; only the
+        # executing head helper bound to the release record
+        # may name it. Diagnostic mode is unchanged.
+        buckets["suite_result.json"].append(
+            "missing executing head: authoritative composition "
+            "was given no executing head (expected_head "
+            "omitted, None or empty); the suite record head "
+            "alone never proves which code is executing, so "
+            "booking refuses until the executing head helper "
+            "binds the release record to the executing files")
     if docs["suite_result.json"] is not None:
         _check_suite(run_dir, docs["suite_result.json"],
                      buckets["suite_result.json"],
@@ -677,6 +692,10 @@ def assess_release_composition(run_dir, expected_head=None,
                  "authoritative-early" if early
                  else "authoritative"),
         "generation_id": generation_id,
+        "expected_head": expected_head or None,
+        "suite_head": (docs["suite_result.json"].get("repo_head")
+                       if isinstance(docs.get("suite_result.json"),
+                                     dict) else None),
         "failures": failures,
         "superseded": superseded if not composition_passed else [],
         "records": {
