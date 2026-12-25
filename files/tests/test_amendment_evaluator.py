@@ -711,6 +711,31 @@ class StopShapeTests(unittest.TestCase):
         self.assertIn("SS12", shapes(result))
 
 
+class KeyNameLocatorTests(unittest.TestCase):
+    def test_key_name_locator_withheld(self):
+        # Lane712: unknown and duplicate key names are withheld,
+        # the parent path and a placeholder locate the fault.
+        secret = "".join(map(chr, [115, 107, 45, 108, 105, 118, 101,
+                                   45, 120, 121, 122, 57, 57, 57]))
+        bundle = build_bundle()
+        bundle["record"][secret] = 1
+        result = evaluator.evaluate_amendment(
+            bundle, allow_synthetic=True)
+        self.assertTrue(result["refusal"], result)
+        self.assertIn("unknown_field",
+                      [e["code"] for e in result["errors"]])
+        self.assertIn("record.<unknown-key>",
+                      [e["field_path"] for e in result["errors"]])
+        self.assertNotIn(secret, json.dumps(result))
+        dup = ('{"%s":1,"%s":2}' % (secret, secret)).encode()
+        with self.assertRaises(evaluator.RefusalError) as caught:
+            evaluator.strict_load_json_bytes(dup, "record")
+        self.assertNotIn(secret, json.dumps(caught.exception.errors))
+        with self.assertRaises(ValueError) as caught:
+            evaluator.canonical_json_bytes({secret: 1.5})
+        self.assertNotIn(secret, str(caught.exception))
+
+
 class RobustnessTests(unittest.TestCase):
     def refusal_codes(self, change):
         bundle = build_bundle()

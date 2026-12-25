@@ -105,6 +105,17 @@ ENTRY_FIELDS = {"id", "family", "delta", "layer", "exit_code",
                 "derived_kind", "field", "repair_code"}
 SOURCE_FIELDS = {"lane", "path", "byte_count", "sha256"}
 
+# Locator allowlist, lane712: only these closed schema key names may
+# appear in a field path. Every other key name is withheld as <key>,
+# so a secret used as a key name never echoes in an error.
+LOCATOR_KNOWN_KEYS = (
+    HEADER_FIELDS | COUNT_FIELDS | CONSTANT_FIELDS | ENTRY_FIELDS
+    | SOURCE_FIELDS
+    | {"header", "constants", "entries", "counts", "family_counts"}
+    | set(SEPARATE_COUNT_FAMILIES) | FAMILIES | LAYERS | REPAIR_CODES
+    | set(EXPECTED_CONSTANTS["layer_exit_map"])
+    | set(EXPECTED_CONSTANTS["repair_codes"]))
+
 
 def _error(code, field, message, repair):
     return {"code": code, "field": field, "message": message,
@@ -138,9 +149,9 @@ def strict_load_registry(data):
         for key, value in pairs:
             if key in obj:
                 errors.append(_error(
-                    "duplicate_key", "/" + key,
-                    "Duplicate key at this field path refuses "
-                    "before judgement.",
+                    "duplicate_key", "/<duplicate-key>",
+                    "Duplicate key refuses before judgement; the "
+                    "key name is withheld from the locator.",
                     "VA"))
             obj[key] = value
         return obj
@@ -190,7 +201,8 @@ def _find_markers(value, path, errors):
                              "in this artefact.", "VA"))
     elif isinstance(value, dict):
         for key in sorted(value):
-            _find_markers(value[key], path + "/" + key, errors)
+            segment = key if key in LOCATOR_KNOWN_KEYS else "<key>"
+            _find_markers(value[key], path + "/" + segment, errors)
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _find_markers(item, "%s/%d" % (path, index), errors)
@@ -213,9 +225,9 @@ def _check_exact_fields(obj, expected, path, errors):
                              "missing.", "VA"))
     for name in sorted(set(obj) - expected):
         errors.append(_error(
-            "unknown_field", path + "/" + name,
+            "unknown_field", path + "/<unknown-key>",
             "Field at this field path widens the closed shape "
-            "and refuses.", "VA"))
+            "and refuses; the key name is withheld.", "VA"))
     return True
 
 

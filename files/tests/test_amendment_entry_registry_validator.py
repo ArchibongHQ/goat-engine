@@ -257,7 +257,27 @@ class ParseRefusalsTest(unittest.TestCase):
         result = judge(self.raw(dup.encode()))
         self.assertEqual(result["exit_code"], 2)
         self.assertIn("duplicate_key", codes(result))
-        self.assertIn("/header", fields(result))
+        self.assertIn("/<duplicate-key>", fields(result))
+
+    def test_key_name_locator_withheld(self):
+        # Lane712 low disposition fixed, not accepted: a secret
+        # used as a key name never appears in errors or findings.
+        secret = "".join(map(chr, [115, 107, 45, 108, 105, 118, 101,
+                                   45, 120, 121, 122, 57, 57, 57]))
+        obj = build_a0()
+        obj[secret] = 1
+        result = judge(bundle_for(obj))
+        self.assertIn("unknown_field", codes(result))
+        self.assertIn("/<unknown-key>", fields(result))
+        self.assertNotIn(secret, json.dumps(result))
+        dup = ('{"%s":1,"%s":2}' % (secret, secret)).encode()
+        result = judge(self.raw(dup))
+        self.assertIn("duplicate_key", codes(result))
+        self.assertNotIn(secret, json.dumps(result))
+        marker = ('{"%s":1.5}\n' % secret).encode()
+        result = judge(self.raw(marker))
+        self.assertIn("float_forbidden", codes(result))
+        self.assertNotIn(secret, json.dumps(result))
 
     def test_p03_trailing_bytes(self):
         data = validator.canonical_registry_bytes(build_a0()) + b" "
@@ -344,10 +364,10 @@ class ShapeRefusalsTest(unittest.TestCase):
             ("S01", lambda o: o.pop("constants"),
              "missing_field", "/constants"),
             ("S02", lambda o: o.update(summary="pass"),
-             "unknown_field", "/summary"),
+             "unknown_field", "/<unknown-key>"),
             ("S03", lambda o: o["header"].update(
                 amendment_entry_registry_sha256="0" * 64),
-             "unknown_field", "/header/amendment_entry_registry_sha256"),
+             "unknown_field", "/header/<unknown-key>"),
             ("S04", lambda o: o["header"].update(
                 schema_version="amendment-entry-fixture-registry-2"),
              "identity_mismatch", "/header/schema_version"),
@@ -367,7 +387,7 @@ class ShapeRefusalsTest(unittest.TestCase):
              "field_type_invalid", "/header/source_packets"),
             ("S15", lambda o: o["header"]["source_packets"][0].update(
                 note="x"),
-             "unknown_field", "/header/source_packets/0/note"),
+             "unknown_field", "/header/source_packets/0/<unknown-key>"),
             ("S16", lambda o: o["header"]["source_packets"][0].update(
                 lane="630"),
              "field_type_invalid", "/header/source_packets/0/lane"),
@@ -382,7 +402,7 @@ class ShapeRefusalsTest(unittest.TestCase):
             ("S20", lambda o: o["constants"].update(baseline_id="B1"),
              "identity_mismatch", "/constants/baseline_id"),
             ("S21", lambda o: o["constants"].update(pass_flag=True),
-             "unknown_field", "/constants/pass_flag"),
+             "unknown_field", "/constants/<unknown-key>"),
             ("S22", lambda o: o.update(
                 entries={row["id"]: row for row in o["entries"]}),
              "field_type_invalid", "/entries"),
@@ -391,7 +411,7 @@ class ShapeRefusalsTest(unittest.TestCase):
             ("S24", lambda o: by_id(o, "C11").update(alias_of="A01"),
              "unknown_field", None),
             ("S25", lambda o: by_id(o, "P01").update(counted=1),
-             "unknown_field", "/entries/0/counted"),
+             "unknown_field", "/entries/0/<unknown-key>"),
             ("S26", lambda o: by_id(o, "P01").update(delta=""),
              "field_type_invalid", "/entries/0/delta"),
             ("S27", lambda o: by_id(o, "P01").update(family="p"),

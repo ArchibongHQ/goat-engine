@@ -97,7 +97,9 @@ def _reject_floats(value, path="$"):
         raise ValueError("float at %s" % path)
     if isinstance(value, dict):
         for key, item in value.items():
-            _reject_floats(item, path + "." + str(key))
+            # Key names are withheld from locators, lane712: a
+            # secret used as a key name must never echo.
+            _reject_floats(item, path + ".<key>")
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             _reject_floats(item, "%s[%d]" % (path, index))
@@ -135,7 +137,7 @@ def strict_load_json_bytes(data, label):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                raise ValueError("duplicate key %s" % key)
+                raise ValueError("duplicate key; key name withheld")
             obj[key] = value
         return obj
 
@@ -224,9 +226,10 @@ class _Schema:
         for field in obj:
             if field not in fields:
                 complete = False
-                self.err("unknown_field", path + "." + field,
-                         "unknown field refuses; the record cannot "
-                         "grade itself or state its own hash rule")
+                self.err("unknown_field", path + ".<unknown-key>",
+                         "unknown field refuses and its key name is "
+                         "withheld; the record cannot grade itself "
+                         "or state its own hash rule")
         return complete
 
     def string(self, value, path, allow_null=False):
