@@ -454,19 +454,22 @@ def verify_board(rows, arbiter_record=None, slips=None,
     # identity is canonicalised first: a display name such as
     # Lottery ticket is the same exempt category as its
     # canonical name, and a display name for a core category
-    # must not slip out of the scoped count either. Lane 110:
-    # exempt cover no longer masks core concentration in the
-    # coverage floor below. Total booked entries and unique
-    # fixtures still count every category for the record.
-    # The dictionary key is the category identity. An entry
+    # must not slip out of the scoped count either. Total
+    # booked entries and unique fixtures count every
+    # category for the standing coverage floor below. The
+    # dictionary key is the category identity. An entry
     # category field that disagrees with its key never moves
     # the entry into or out of a scoped count. Repetition
     # binds every category that is not overlap exempt, so
     # retired and unknown category concentration still warns.
-    # The coverage floor below judges only the named core
-    # categories that are not overlap exempt, so retired,
-    # historical and unknown categories cannot lift the core
-    # over the floor, and exempt cover cannot mask it either.
+    # Core and exempt unique counts are recorded and printed
+    # beside the total so concentration stays visible, but
+    # neither count judges the floor on its own. Peter
+    # ruling of 25 December 2026 named the repetition
+    # warning and the Double Chance combined cover route
+    # only. It did not name a core only coverage floor, so
+    # lane 127c split that stricter floor out for a later
+    # named decision instead of merging it as approved.
     canonical = {name: _canonical_name(name)
                  for name in categories}
     core_categories = frozenset(CORE_CATEGORIES) - \
@@ -530,23 +533,24 @@ def verify_board(rows, arbiter_record=None, slips=None,
                  % (header.get("fixtures"), len(rows)))
 
     coverage_base = max(len(eligible), len(pool))
-    # Lane 110: the coverage floor judges the overlap bound
-    # core on its own. Overlap exempt categories covering the
-    # whole board used to mask a core repeating a handful of
-    # fixtures, because the floor counted every category
-    # together. Exempt cover is counted and printed beside
-    # the core count, and it never lifts the core over the
-    # floor unless Peter names that masking as intended.
-    if coverage_base >= 10 and core_unique < math.ceil(
+    # Standing merged floor, restored by lane 127c: unique
+    # fixtures across every category judge coverage, as
+    # they did on main before lane 110. A true collapse
+    # under this floor still fails hard. The core and
+    # exempt counts print inside the failure sentence so a
+    # reader can see where the cover sits, and a future
+    # core only floor needs its own named Peter decision.
+    if coverage_base >= 10 and unique_booked < math.ceil(
             coverage_base * COVERAGE_FLOOR_SHARE):
         fail("slip_coverage_collapsed",
-             "Only %d unique fixtures reached the overlap "
-             "bound core slips from %d eligible selections, "
-             "while overlap exempt categories covered %d "
-             "unique fixtures. Exempt cover does not mask "
-             "core concentration. Coverage collapsed. Fix "
-             "core slip filling before booking, never pad."
-             % (core_unique, coverage_base, exempt_unique))
+             "Only %d unique fixtures reached the slips from "
+             "%d eligible selections, with %d unique fixtures "
+             "in overlap bound core slips and %d unique "
+             "fixtures in overlap exempt categories. "
+             "Coverage collapsed. Fix slip filling before "
+             "booking, never pad."
+             % (unique_booked, coverage_base, core_unique,
+                exempt_unique))
     if scoped_unique and ratio > REPETITION_RATIO_CEILING:
         # Peter discarded the overlap cap as a fence on
         # 24 December 2026, and the current directive says the

@@ -1,15 +1,19 @@
 """Lane 110 board gate narrowing, 25 December 2026.
 
 The merged board gate alignment let any Double Chance row pass
-on an unbound combined cover number, let overlap exempt
-categories mask a collapsed core in the coverage floor, hid
-repetition warnings behind a clean dispatch sentence, accepted
-a shipped slip label that carried only the opening phrase with
-wrong counts, and scanned only channel text, card text and slip
-names for banned short field names. Each test below names one
-of those holes. The narrowed gate fails closed by default
-while Peter rulings on repetition scope and the Double Chance
-route are still pending. Booking stays withheld either way.
+on an unbound combined cover number, hid repetition warnings
+behind a clean dispatch sentence, accepted a shipped slip
+label that carried only the opening phrase with wrong counts,
+and scanned only channel text, card text and slip names for
+banned short field names. Each test below names one of those
+holes. Peter ruled narrowly on 25 December 2026 that the
+repetition ceiling becomes a printed warning and that Double
+Chance Arbiter finals may book with the combined cover chance
+named. That ruling did not name a core only coverage floor,
+so lane 127c split that stricter floor out of this branch and
+restored the standing merged floor, which counts unique
+fixtures across every category. The core and exempt counts
+still print beside the total for a later named decision.
 """
 import os
 import sys
@@ -252,22 +256,82 @@ def legs(indexes):
 
 
 class RepetitionAndCoverage(unittest.TestCase):
-    def test_exempt_categories_cannot_mask_core_collapse(self):
+    def test_exempt_cover_counts_toward_standing_floor(self):
         # Core slips cover three unique fixtures from twelve
         # eligible selections, below the one third floor of
-        # four. The overlap exempt Lottery covers all twelve.
-        # The exempt cover must not hide the core collapse.
+        # four on their own. The overlap exempt Lottery
+        # covers all twelve. Peter ruling of 25 December
+        # 2026 did not name a core only coverage floor, so
+        # the standing merged floor counts unique fixtures
+        # across every category and this board passes that
+        # floor. The core count of three and the exempt
+        # count of twelve still print for a later decision.
         slips = {"categories": {
             "steady_5": {"legs": legs([0, 1, 2, 0, 1])},
             "lottery_ticket": {"legs": legs(range(12))},
         }}
         result = verifier.verify_board(board_rows(), slips=slips)
         codes = {f["code"] for f in result["failures"]}
-        self.assertIn("slip_coverage_collapsed", codes)
+        self.assertNotIn("slip_coverage_collapsed", codes)
+        self.assertEqual(result["counts"]["unique_booked"], 12)
         self.assertEqual(
             result["counts"]["core_unique_booked"], 3)
         self.assertEqual(
             result["counts"]["exempt_unique_booked"], 12)
+
+    def test_true_coverage_collapse_still_fails_hard(self):
+        # Every category together covers only three unique
+        # fixtures from twelve eligible selections, below
+        # the standing one third floor of four. That true
+        # collapse stays a hard failure under the ruling.
+        slips = {"categories": {
+            "steady_5": {"legs": legs([0, 1, 2, 0, 1])},
+            "lottery_ticket": {"legs": legs([0, 1, 2])},
+        }}
+        result = verifier.verify_board(board_rows(), slips=slips)
+        codes = {f["code"] for f in result["failures"]}
+        self.assertIn("slip_coverage_collapsed", codes)
+        self.assertTrue(result["withheld"])
+        self.assertFalse(result["booking_allowed"])
+
+    def test_identical_leg_sets_still_fail_hard(self):
+        # Two category names carrying the same leg set are
+        # the same slip sold twice. That stays a hard
+        # failure and is not repetition concentration.
+        slips = {"categories": {
+            "steady_5": {"legs": legs(range(5))},
+            "bold_10": {"legs": legs(range(5))},
+        }}
+        result = verifier.verify_board(board_rows(), slips=slips)
+        codes = {f["code"] for f in result["failures"]}
+        self.assertIn(
+            "identical_leg_sets_named_differently", codes)
+        self.assertTrue(result["withheld"])
+
+    def test_repetition_warns_with_counts_and_never_withholds(self):
+        # Overlap bound slips carry ten entries over three
+        # unique fixtures. The exempt Lottery covers all
+        # twelve, so the standing coverage floor passes.
+        # Repetition above the ceiling prints as a named
+        # warning with its counts and never as a failure.
+        slips = {"categories": {
+            "steady_5": {"legs": legs(
+                [0, 1, 2, 0, 1, 2, 0, 1, 2, 0])},
+            "lottery_ticket": {"legs": legs(range(12))},
+        }}
+        result = verifier.verify_board(board_rows(), slips=slips)
+        failure_codes = {f["code"] for f in result["failures"]}
+        warnings = {w["code"]: w["detail"]
+                    for w in result["warnings"]}
+        self.assertNotIn("slip_repetition_high", failure_codes)
+        self.assertNotIn("slip_coverage_collapsed", failure_codes)
+        self.assertIn("slip_repetition_high", warnings)
+        self.assertIn(
+            "10 entries over 3 unique fixtures",
+            warnings["slip_repetition_high"])
+        self.assertIn("3.33", warnings["slip_repetition_high"])
+        self.assertIn("slip_repetition_high",
+                      result["fix_dispatch"])
 
     def test_display_name_exempt_category_is_recognised(self):
         slips = {"categories": {
@@ -279,14 +343,22 @@ class RepetitionAndCoverage(unittest.TestCase):
         # display name too, so the scoped ratio stays at one.
         self.assertEqual(result["counts"]["repetition_ratio"], 1.0)
 
-    def test_unknown_category_cannot_mask_core_collapse(self):
+    def test_unknown_category_counts_under_standing_floor(self):
+        # Splitting out the unapproved core only floor
+        # restores the standing merged semantics in full:
+        # the floor counts unique fixtures across every
+        # category on the board, including a category name
+        # the core list does not carry. A stricter rule
+        # for unknown categories needs its own named
+        # decision and must not ride on the ruling.
         slips = {"categories": {
             "steady_5": {"legs": legs([0, 1, 2, 0, 1])},
             "mystery_category": {"legs": legs(range(12))},
         }}
         result = verifier.verify_board(board_rows(), slips=slips)
         codes = {f["code"] for f in result["failures"]}
-        self.assertIn("slip_coverage_collapsed", codes)
+        self.assertNotIn("slip_coverage_collapsed", codes)
+        self.assertEqual(result["counts"]["unique_booked"], 12)
         self.assertEqual(result["counts"]["core_unique_booked"], 3)
 
     def test_lying_category_field_does_not_move_entry(self):
