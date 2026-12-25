@@ -457,20 +457,36 @@ sent regardless of the fix outcome, never silently missing.</p>
         import reader_wording
         page = reader_wording.clean_and_scan(page, "withheld page")
     except Exception:
-        page = (
-            "<!DOCTYPE html>\n<html lang=\"en\"><head>"
-            "<meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width, "
-            "initial-scale=1\">"
-            "<title>Board withheld</title></head><body>"
-            "<h1>Board withheld for %s</h1>"
-            "<p>The board did not pass its release checks, so "
-            "nothing was booked or delivered. A fix is underway "
-            "and the board will follow if the checks pass. This "
-            "page carries no selections and no slip codes. The "
-            "full failure detail could not be printed safely, "
-            "so only this plain notice is shown.</p>"
-            "</body></html>\n" % esc(run_date))
+        if failing:
+            page = (
+                "<!DOCTYPE html>\n<html lang=\"en\"><head>"
+                "<meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width, "
+                "initial-scale=1\">"
+                "<title>Board withheld</title></head><body>"
+                "<h1>Board withheld for %s</h1>"
+                "<p>The board did not pass its release checks, so "
+                "nothing was booked or delivered. A fix is underway "
+                "and the board will follow if the checks pass. This "
+                "page carries no selections and no slip codes. The "
+                "full failure detail could not be printed safely, "
+                "so only this plain notice is shown.</p>"
+                "</body></html>\n" % esc(run_date))
+        else:
+            page = (
+                "<!DOCTYPE html>\n<html lang=\"en\"><head>"
+                "<meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width, "
+                "initial-scale=1\">"
+                "<title>Nothing withheld</title></head><body>"
+                "<h1>Nothing withheld for %s</h1>"
+                "<p>The run checklist recorded no failing checks, "
+                "so no board was withheld on checklist grounds. "
+                "This plain record carries no selections and no "
+                "slip codes. The full checklist detail could not "
+                "be printed safely, so only this plain notice is "
+                "shown.</p>"
+                "</body></html>\n" % esc(run_date))
     # Correction C2 (1 Dec 2026): the page must be provably code-free.
     assert_code_free(page)
     return page
