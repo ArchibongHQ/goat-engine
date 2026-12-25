@@ -646,6 +646,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(board["judge_census"]["producer_faults"], 1)
 
     def test_caller_forwarding_and_settlement_cohorts(self):
+        import arbiter_producer
         import merge_early
         import nightly_settlement
         import regenerate_board
@@ -653,6 +654,10 @@ class ReviewRegressionTests(unittest.TestCase):
             "GOAT_JUDGE_ROUTE": "gemini_testing",
             "GOAT_JUDGE_GEMINI_CONNECTOR": "registered-name",
             "GOAT_JUDGE_GEMINI_THINKING_LEVEL": "LOW",
+            "GOAT_JUDGE_CLAUDE_CONNECTOR": "claude-name",
+            "GOAT_JUDGE_CLAUDE_MODEL": "claude-model",
+            "GOAT_JUDGE_GATEWAY_CONNECTOR": "gateway-name",
+            "GOAT_JUDGE_GATEWAY_MODEL": "vendor/model",
             "GOAT_JUDGE_TIMEOUT_S": "75",
         }
         for helper in (merge_early._judge_cli_args_from_env,
@@ -662,6 +667,19 @@ class ReviewRegressionTests(unittest.TestCase):
                 "--judge-gemini-connector=registered-name", args)
             self.assertIn(
                 "--judge-gemini-thinking-level=LOW", args)
+            self.assertIn(
+                "--judge-claude-connector=claude-name", args)
+            self.assertIn("--judge-claude-model=claude-model", args)
+            self.assertIn(
+                "--judge-gateway-connector=gateway-name", args)
+            self.assertIn(
+                "--judge-gateway-model=vendor/model", args)
+            parsed = arbiter_producer._build_parser().parse_args(
+                ["--run-dir", "/tmp/run"] + args)
+            self.assertEqual(parsed.judge_claude_connector,
+                             "claude-name")
+            self.assertEqual(parsed.judge_gateway_model,
+                             "vendor/model")
         fixtures = []
         for group, grade, claim, taken, closing in (
                 (judge_group(), "W", 0.60, 2.0, 1.8),
