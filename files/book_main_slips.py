@@ -139,6 +139,13 @@ from suite_gate import (  # noqa: E402,F401
     record_suite_result,
     suite_gate_or_stop,
 )
+# Release gate composition (25 Dec 2026): the fallback booker
+# applies the same one authoritative decision as the pipeline
+# booker, so --fallback can never mint on a release pass alone
+# while validator, Arbiter, checklist or suite records fail.
+from release_gate_composition import (  # noqa: E402
+    assess_release_composition,
+)
 try:
     import leg_parity as _parity_mod
     import slip_contract as _contract_mod
@@ -1267,6 +1274,17 @@ def _main():
     # exactly as in the early booker.
     if args.book and not suite_gate_or_stop(args.run_dir):
         return 2
+    if args.book:
+        _composition = assess_release_composition(args.run_dir)
+        if not _composition["booking_allowed"]:
+            for _failure in _composition["failures"]:
+                print(f"FATAL: release gate composition: "
+                      f"{_failure}")
+            print("FATAL: governing gate records do not agree "
+                  "on one passing generation; the fallback "
+                  "booker refuses exactly as the pipeline "
+                  "booker refuses")
+            return 2
     if args.book and _contract_mod is None:
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")

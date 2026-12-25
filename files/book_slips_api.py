@@ -145,6 +145,18 @@ from suite_gate import (  # noqa: E402,F401
     suite_gate_or_stop,
 )
 
+# Release gate composition (25 Dec 2026): release_gate.json
+# passed while the Arbiter record withheld the board, the
+# validator had failed and the suite was red, and the release
+# record alone read as booking permission. Booking authority is
+# the composition of validator, Arbiter verification, checklist,
+# exact-head suite and release gate on one generation, never
+# one record. The module syncs with the gate set; if it is
+# absent the import fails and nothing books, the safe direction.
+from release_gate_composition import (  # noqa: E402
+    assess_release_composition,
+)
+
 # F5c re-price + F13 lineup feed (guarded: the booker must keep
 # booking at live price if the modules are absent — fail open).
 try:
@@ -3160,34 +3172,38 @@ def load_slips(run_dir):
     return doc, slips
 
 
-def refuse_if_withheld(run_dir):
-    """Refuse booking unless the release gate passed this board.
+def refuse_if_withheld(run_dir, expected_head=None, now=None):
+    """Refuse booking unless the gate composition passed.
 
     A gate-failed report build leaves a stale slips.json in the
     folder and exits nonzero with withheld_release_gate.txt
     written (19 Dec 2026 wiring). slips.json presence proves
-    nothing. Booking needs both: no withheld file, and a
-    release_gate.json that says passed. Absent, corrupt or
-    failed gate record all refuse with exit 2, same shape as a
-    corrupt journal. Dry runs mint nothing and are not gated
-    here; the minting path is."""
+    nothing, and since 25 Dec 2026 neither does a passing
+    release_gate.json alone: that record passed while the
+    Arbiter record withheld the board, the validator had
+    failed and the suite was red. Booking needs no withheld
+    file and one authoritative composition decision: final
+    validator, Arbiter board verification, checklist,
+    exact-head suite record and release gate all present, all
+    passing, all stamped with the same board generation.
+    Absent, corrupt, stale, mismatched or failing records all
+    refuse with exit 2, same shape as a corrupt journal, and
+    are named superseded. Dry runs mint nothing and are not
+    gated here; the minting path is."""
     if os.path.exists(os.path.join(run_dir,
                                    "withheld_release_gate.txt")):
         print("FATAL: withheld_release_gate.txt present, board "
               "withheld by the release gate; refusing to book "
               "from a stale slips.json")
         raise SystemExit(2)
-    gate_path = os.path.join(run_dir, "release_gate.json")
-    try:
-        with open(gate_path, encoding="utf-8") as f:
-            gate = json.load(f)
-    except (OSError, ValueError) as e:
-        print(f"FATAL: release_gate.json unreadable ({e}); "
-              "refusing to book without a passed release gate")
-        raise SystemExit(2)
-    if not isinstance(gate, dict) or gate.get("passed") is not True:
-        print("FATAL: release gate did not pass "
-              f"({gate_path}); refusing to book")
+    decision = assess_release_composition(
+        run_dir, expected_head=expected_head, now=now)
+    if not decision["booking_allowed"]:
+        for failure in decision["failures"]:
+            print(f"FATAL: release gate composition: {failure}")
+        print("FATAL: governing gate records do not agree on "
+              "one passing generation; refusing to book until "
+              "every record passes on the same generation")
         raise SystemExit(2)
 
 

@@ -102,8 +102,70 @@ class BookerRefuseIfWithheld(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
     def test_passed_board_allowed(self):
-        self._gate('{"passed": true}')
-        self.assertIsNone(self.bsa.refuse_if_withheld(self.tmp.name))
+        # 25 Dec 2026 composition rule: a release pass alone is
+        # diagnostic, never booking permission. The board is
+        # allowed only when validator, Arbiter verification,
+        # checklist, exact-head suite and release gate all pass
+        # on one generation identity.
+        import hashlib
+        gen = "board-wiring-c-gen"
+        run = self.tmp.name
+
+        def write(name, doc):
+            with open(os.path.join(run, name), "w",
+                      encoding="utf-8") as fh:
+                json.dump(doc, fh)
+
+        def sha(name):
+            with open(os.path.join(run, name), "rb") as fh:
+                return hashlib.sha256(fh.read()).hexdigest()
+
+        write("verdicts.json", {"generation_id": gen,
+                                "verdicts": []})
+        write("slips.json", {"generation_id": gen, "slips": []})
+        self._gate(json.dumps(
+            {"passed": True, "withheld": False,
+             "generation_id": gen,
+             "checks": {"board_content": {"passed": True,
+                                           "failures": []}}}))
+        write("checklist.json", {
+            "generation_id": gen, "validator_exit": 0,
+            "verifier_exit": 0, "verifier_result": "PASS",
+            "final_gate": {"final": True, "blocked": False,
+                           "nonblocking_fails": [],
+                           "ship_with_fail_reason": None},
+            "board_fingerprint": {
+                "verdicts": {"file": "verdicts.json",
+                             "sha256": sha("verdicts.json")},
+                "slips": {"file": "slips.json",
+                          "sha256": sha("slips.json")}},
+            "summary": {"PASS": 1, "FAIL": 0, "WARN": 0,
+                        "N/A": 0, "PENDING": 0},
+            "items": [{"id": "an-validator", "blocking": True,
+                       "status": "PASS",
+                       "evidence": "exit 0"}]})
+        write("arbiter_record.json", {
+            "generation_id": gen, "withheld": False,
+            "booking_allowed": True,
+            "board_verification": {
+                "ok": True, "withheld": False,
+                "booking_allowed": True, "failures": []}})
+        write("suite_result.json", {
+            "generation_id": gen, "status": "PASS",
+            "exit_code": 0, "repo_head": "d" * 40,
+            "run_date": os.path.basename(run),
+            "result_line": "OK (skipped=33)",
+            "recorded_at_utc":
+                datetime.now(timezone.utc).isoformat()})
+        self.assertIsNone(self.bsa.refuse_if_withheld(run))
+
+    def test_release_pass_alone_refused(self):
+        # The 25 Dec 2026 incident shape in miniature: release
+        # passed, every governing record beside it absent.
+        self._gate('{"passed": true, "withheld": false}')
+        with self.assertRaises(SystemExit) as ctx:
+            self.bsa.refuse_if_withheld(self.tmp.name)
+        self.assertEqual(ctx.exception.code, 2)
 
 
 class ManifestUnion(unittest.TestCase):

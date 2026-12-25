@@ -47,6 +47,15 @@ import sys
 import time
 from datetime import datetime, timezone
 
+# Release gate composition (25 Dec 2026): Feeling Lucky mints a
+# code from the main board generation, so it applies the same
+# one authoritative decision as the pipeline booker. A withheld
+# or disagreeing main board can never mint a Feeling Lucky code
+# from a stale slip file. The module syncs with the gate set;
+# if it is absent the import fails and nothing mints.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from release_gate_composition import assess_release_composition  # noqa: E402
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # book_main_slips.py lives in the run folder (the copy the board used);
 # it is NOT in the live files dir. Resolve candidate dirs from --run-dir
@@ -136,6 +145,17 @@ def main():
     run_dir = args.run_dir or os.environ.get("GOAT_RUN_DIR") or \
         os.path.expanduser(f"~/workspace/daily-runs/{today}")
     out_dir = args.out_dir or run_dir
+    if not args.dry_run:
+        composition = assess_release_composition(run_dir)
+        if not composition["booking_allowed"]:
+            for failure in composition["failures"]:
+                print(f"FATAL: release gate composition: "
+                      f"{failure}")
+            print("FATAL: governing gate records do not agree "
+                  "on one passing generation; Feeling Lucky "
+                  "refuses to mint exactly as the pipeline "
+                  "booker refuses")
+            return 2
     journal_path = os.path.join(out_dir, "feeling_lucky_journal.json")
     code_path = os.path.join(out_dir, "feeling_lucky_code.json")
 
