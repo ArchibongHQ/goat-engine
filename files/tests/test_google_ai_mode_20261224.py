@@ -1179,5 +1179,142 @@ class BackfillPolicyTest(unittest.TestCase):
         self.assertEqual(result["funnel"]["xg"]["queried"], 0)
 
 
+class Lane185ProducerAccountingTest(unittest.TestCase):
+    """Answered expected-goals units are classified at ingest.
+
+    The 25 December 2026 summary said forty-eight answered,
+    forty parsed and quarantined, and eight answered with no
+    classification. The producer now stamps the reason for
+    every quarantined, unparsed and explicitly unavailable
+    team. No accepted value is invented.
+    """
+
+    def test_collect_xg_48_40_40_8_classification(self):
+        teams = ["Team %02d FC" % i for i in range(48)]
+
+        def ask(query):
+            team = query.split(" football xG")[0].strip()
+            index = int(team.split()[1])
+            if index < 40:
+                return ("%s xG is 1.42 and xGA is 1.08."
+                        % team)
+            return "No reliable figure was returned."
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                teams, {}, Path(tmp) / "ai_mode_xg.json",
+                ask, sleep_s=0, sleep=lambda s: None,
+                date=DATE)
+        self.assertEqual(stats["answered"], 48)
+        self.assertEqual(stats["parsed"], 40)
+        self.assertEqual(stats["matched"], 0)
+        self.assertEqual(stats["consumed"], 0)
+        self.assertEqual(len(stats["quarantined"]), 40)
+        self.assertEqual(stats["lawful_quarantined_count"], 40)
+        self.assertEqual(
+            set(stats["lawful_quarantined_reasons"]),
+            set(stats["quarantined"]))
+        self.assertTrue(all(
+            reasons for reasons in
+            stats["lawful_quarantined_reasons"].values()))
+        self.assertEqual(len(stats["unparsed"]), 8)
+        self.assertEqual(stats["unparsed_count"], 8)
+        self.assertEqual(set(stats["unparsed_reasons"]),
+                         set(stats["unparsed"]))
+        self.assertTrue(all(
+            reasons for reasons in
+            stats["unparsed_reasons"].values()))
+        self.assertEqual(stats["explicit_unavailable"], [])
+        self.assertEqual(stats["explicit_unavailable_count"], 0)
+
+    def test_collect_xg_explicit_unavailable_reason(self):
+        def ask(query):
+            team = query.split(" football xG")[0].strip()
+            return json.dumps({
+                "team": team, "competition": "Test League",
+                "season": "2026/27", "matches_sample": None,
+                "xg_for_per_match": None,
+                "xg_against_per_match": None,
+                "xg_basis": "unavailable", "as_of": DATE,
+                "source_urls": []})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = gam.collect_xg(
+                ["Alpha FC"], {}, Path(tmp) / "ai_mode_xg.json",
+                ask, sleep_s=0, sleep=lambda s: None,
+                date=DATE)
+        self.assertEqual(stats["answered"], 1)
+        self.assertEqual(stats["parsed"], 0)
+        self.assertEqual(stats["matched"], 0)
+        self.assertEqual(stats["explicit_unavailable"],
+                         ["Alpha FC"])
+        self.assertIn(
+            "unavailable",
+            stats["explicit_unavailable_reasons"]
+            ["Alpha FC"][0])
+
+    def test_apply_stats_cache_form_shapes_fail_closed(self):
+        shapes = [
+            ("list", ["W", "W", "D"], False),
+            ("string", "WWDLW", False),
+            ("none", None, True),
+            ("dict", {"home": {"last5": "WWWWW"},
+                      "away": {"last5": "WWWWW"}}, True),
+        ]
+        for label, form, should_fill in shapes:
+            with self.subTest(shape=label), \
+                    tempfile.TemporaryDirectory() as tmp:
+                event = gap_event()
+                event["stats"]["form"] = form
+                gam.collect_stats(
+                    [event], DATE, tmp,
+                    lambda q: stats_answer(
+                        "Alpha FC" if "Alpha FC" in q
+                        else "Beta FC"),
+                    sleep_s=0)
+                applied = gam.apply_stats_cache(
+                    [event], DATE, tmp)
+                row = applied["events"][0]
+                if should_fill:
+                    self.assertEqual(applied["filled"], 1)
+                    self.assertEqual(
+                        row["stats"]["form"]["home"]["last5"],
+                        "WWWWW")
+                else:
+                    self.assertEqual(applied["filled"], 0)
+                    self.assertEqual(row["stats"]["form"], form)
+                    reasons = [
+                        item.get("reason")
+                        for item in applied["quarantined"]]
+                    self.assertIn(
+                        "malformed_existing_stats_form_%s"
+                        % label, reasons)
+
+    def test_apply_stats_cache_malformed_side_preserves_other(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            event = gap_event()
+            event["stats"]["form"] = {
+                "home": ["W", "W"],
+                "away": {"last5": "WWWWW"}}
+            gam.collect_stats(
+                [event], DATE, tmp,
+                lambda q: stats_answer(
+                    "Alpha FC" if "Alpha FC" in q
+                    else "Beta FC"),
+                sleep_s=0)
+            applied = gam.apply_stats_cache([event], DATE, tmp)
+        self.assertEqual(applied["filled"], 1)
+        row = applied["events"][0]
+        self.assertEqual(row["stats"]["form"]["home"],
+                         ["W", "W"])
+        self.assertEqual(row["stats"]["form"]["away"]["last5"],
+                         "WWWWW")
+        self.assertTrue(any(
+            item.get("side") == "home"
+            and item.get("reason") ==
+            "malformed_existing_stats_form_home_list"
+            for item in applied["quarantined"]))
+
+
 if __name__ == "__main__":
     unittest.main()

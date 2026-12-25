@@ -1882,6 +1882,103 @@ def _team_xg_scopes(events, date):
                 scopes[team] = _expected_xg_scope(event, side, date)
     return scopes
 
+def _xg_classification_init(stats):
+    """Empty answered-unit classification on one producer run.
+
+    Every answered expected-goals team ends accepted, lawfully
+    quarantined with validator reasons, unparsed with parser
+    reasons, or explicitly unavailable with its reason. The
+    25 December 2026 summary named forty quarantined teams and
+    left eight answered teams unclassified, so the census could
+    only report a defect. These fields are stamped at ingest,
+    beside the answer that produced them.
+    """
+    stats.setdefault("quarantined", [])
+    stats.setdefault("quarantine_reasons", {})
+    stats.setdefault("lawful_quarantined_reasons", {})
+    stats.setdefault("lawful_quarantined_count", 0)
+    stats.setdefault("unparsed", [])
+    stats.setdefault("unparsed_reasons", {})
+    stats.setdefault("unparsed_count", 0)
+    stats.setdefault("explicit_unavailable", [])
+    stats.setdefault("explicit_unavailable_reasons", {})
+    stats.setdefault("explicit_unavailable_count", 0)
+    return stats
+
+
+def _xg_reason_list(reasons, fallback):
+    if isinstance(reasons, str):
+        reasons = [reasons]
+    out = []
+    for reason in reasons or []:
+        text = str(reason or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out or [fallback]
+
+
+def _xg_stamp_classification(stats, kind, team, reasons):
+    _xg_classification_init(stats)
+    if kind == "quarantine":
+        names_key = "quarantined"
+        reasons_key = "quarantine_reasons"
+        fallback = "validator_reason_missing"
+    elif kind == "unparsed":
+        names_key = "unparsed"
+        reasons_key = "unparsed_reasons"
+        fallback = "no_expected_goals_record_in_answer"
+    else:
+        names_key = "explicit_unavailable"
+        reasons_key = "explicit_unavailable_reasons"
+        fallback = "explicit_unavailable"
+    if team not in stats[names_key]:
+        stats[names_key].append(team)
+    stats[reasons_key][team] = _xg_reason_list(reasons, fallback)
+    if kind == "quarantine":
+        stats["lawful_quarantined_reasons"] = dict(
+            stats["quarantine_reasons"])
+        stats["lawful_quarantined_count"] = len(
+            stats["quarantined"])
+    elif kind == "unparsed":
+        stats["unparsed_count"] = len(stats["unparsed"])
+    else:
+        stats["explicit_unavailable_count"] = len(
+            stats["explicit_unavailable"])
+
+
+def _xg_explicit_unavailable_reasons(answer, parsed_record,
+                                     reasons):
+    """Named explicit unavailable evidence, or an empty list.
+
+    A vague answer with no figure is unparsed, not unavailable.
+    Only an unavailable basis, an unavailable validator reason
+    or plain unavailable wording earns this class.
+    """
+    out = []
+    if isinstance(parsed_record, dict):
+        basis = str(parsed_record.get("xg_basis")
+                    or parsed_record.get("basis")
+                    or parsed_record.get("status") or "").lower()
+        if "unavailable" in basis:
+            out.append("explicit_unavailable:xg_basis_unavailable")
+    for reason in _xg_reason_list(reasons, ""):
+        if "unavailable" in reason.lower():
+            out.append("explicit_unavailable:" + reason)
+    text = str(answer or "").lower()
+    for phrase in ("not publicly available",
+                   "no publicly available",
+                   "expected goals unavailable",
+                   "expected-goals unavailable",
+                   "xg unavailable", "data unavailable",
+                   "figure unavailable", "not available for",
+                   "no available expected goals"):
+        if phrase in text:
+            out.append("explicit_unavailable:" + phrase.replace(
+                " ", "_"))
+            break
+    return list(dict.fromkeys(out))
+
+
 def collect_xg(teams, structured_table, cache_path: Path,
                ask: Optional[Callable[[str], Optional[str]]] = None,
                max_queries: Optional[int] = None,
@@ -1935,6 +2032,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
              "blocked_routes": [], "deadline": False,
              "offline": ask is None and not ask_routes and not live,
              "remaining_teams": []}
+    _xg_classification_init(stats)
     budget = _budget_seconds(deadline_epoch, budget_s, clock=time.time)
     deadline = None if budget is None else clock() + budget
     if max_queries is not None:
@@ -1970,7 +2068,8 @@ def collect_xg(teams, structured_table, cache_path: Path,
             else:
                 table[key] = dict(rec, status="quarantined",
                                   quarantine_reasons=why)
-                stats.setdefault("quarantined", []).append(key)
+                _xg_stamp_classification(
+                    stats, "quarantine", key, why)
         if fetched:
             write_json_atomic(cache_path, table)
         stats["remaining_teams"] = [
@@ -1994,6 +2093,9 @@ def collect_xg(teams, structured_table, cache_path: Path,
         query = xg_tool._QUERY_TMPL.format(team=team)
         found = None
         answered = False
+        parser_reasons = []
+        validator_reasons = []
+        unavailable_reasons = []
         for route_name, route_ask in routes:
             if route_name in blocked_routes or _owner_dead(route_ask):
                 blocked_routes.add(route_name)
@@ -2017,8 +2119,14 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 import aimode_xg as _xg_lane
                 parsed_record, _reasons = _xg_lane.parse_answer(
                     answer or text, team)
-            except Exception:
+            except Exception as exc:
                 parsed_record = None
+                _reasons = ["parser_exception:%s"
+                            % type(exc).__name__]
+            parser_reasons.extend(_xg_reason_list(_reasons, ""))
+            unavailable_reasons.extend(
+                _xg_explicit_unavailable_reasons(
+                    answer or text, parsed_record, _reasons))
             if parsed_record:
                 _scope = (team_scopes or {}).get(team) or (None, None)
                 payload, _why = validated_xg_record(
@@ -2028,20 +2136,58 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 if payload:
                     found = payload
                     break
+                validator_reasons.extend(
+                    _xg_reason_list(_why, ""))
+                unavailable_reasons.extend(
+                    _xg_explicit_unavailable_reasons(
+                        answer or text, parsed_record, _why))
             found = xg_tool._extract_xg_from_text(answer or text)
             if found:
-                found = dict(found, _quarantine=[
-                    "prose_xg_no_sample_source_as_of"])
+                reasons = list(dict.fromkeys(
+                    validator_reasons
+                    + ["prose_xg_no_sample_source_as_of"]))
+                found = dict(found, _quarantine=reasons)
+                break
+            if parsed_record and not unavailable_reasons:
+                # A record parsed and the validator rejected it.
+                # That unit is parsed and quarantined with the
+                # validator reasons, never unparsed and never
+                # silently dropped from the answered count.
+                found = {
+                    "xgf": parsed_record.get(
+                        "xg_for_per_match",
+                        parsed_record.get("xgf")),
+                    "xga": parsed_record.get(
+                        "xg_against_per_match",
+                        parsed_record.get("xga")),
+                    "_quarantine": list(dict.fromkeys(
+                        validator_reasons
+                        or parser_reasons
+                        or ["validator_reason_missing"])),
+                }
                 break
         if answered:
             stats["answered"] += 1
         if not found:
+            if answered:
+                if unavailable_reasons:
+                    _xg_stamp_classification(
+                        stats, "unavailable", team,
+                        list(dict.fromkeys(unavailable_reasons)))
+                else:
+                    reasons = list(dict.fromkeys(
+                        parser_reasons
+                        or ["no_json_object_in_answer",
+                            "no_expected_goals_record_in_answer"]))
+                    _xg_stamp_classification(
+                        stats, "unparsed", team, reasons)
             stats["remaining_teams"].append(team)
             continue
         key = normalise(team) or team.lower()
         if found.get("_quarantine"):
             table[key] = {
-                "xgf": found["xgf"], "xga": found["xga"], "n": None,
+                "xgf": found.get("xgf"), "xga": found.get("xga"),
+                "n": None,
                 "div": "", "src": SOURCE_XG,
                 "status": "quarantined",
                 "quarantine_reasons": found["_quarantine"],
@@ -2049,7 +2195,8 @@ def collect_xg(teams, structured_table, cache_path: Path,
                     tz=timezone.utc).date().isoformat(),
             }
             stats["parsed"] += 1
-            stats.setdefault("quarantined", []).append(team)
+            _xg_stamp_classification(
+                stats, "quarantine", team, found["_quarantine"])
             stats["remaining_teams"].append(team)
             write_json_atomic(cache_path, table)
             continue
@@ -2178,13 +2325,26 @@ def stats_block_from_cache(entry: dict) -> Optional[dict]:
     """
     if not isinstance(entry, dict) or entry.get("status") != "ok":
         return None
-    sides = entry.get("sides") or {}
+    sides = entry.get("sides")
+    if not isinstance(sides, dict):
+        return None
     details, goals_long, recent_goals, form = {}, {}, {}, {}
     for side in ("home", "away"):
-        rows = (sides.get(side) or {}).get("rows") or []
-        if len(rows) < 5:
+        side_block = sides.get(side)
+        if not isinstance(side_block, dict):
             return None
-        stamped = [normalise_downstream(dict(row)) for row in rows]
+        rows = side_block.get("rows")
+        if not isinstance(rows, list) or len(rows) < 5 or any(
+                not isinstance(row, dict) for row in rows):
+            return None
+        try:
+            stamped = [normalise_downstream(dict(row))
+                       for row in rows]
+            for row in stamped:
+                float(row["gf"])
+                float(row["ga"])
+        except (TypeError, ValueError, KeyError):
+            return None
         details[side] = stamped[:5]
         goals_long[side] = stamped[5:10]
         n = len(stamped)
@@ -2286,18 +2446,26 @@ def collect_stats(events, date: str, run_dir,
         if not isinstance(entry, dict):
             continue
         changed = False
-        for side, row in list((entry.get("sides") or {}).items()):
-            if isinstance(row, dict) and (
-                    schedule.is_usage_limit_answer(row.get("answer"))
-                    or schedule.is_blocked_answer(row.get("answer"))):
-                del entry["sides"][side]
-                changed = True
-        for side, row in list((entry.get("misses") or {}).items()):
-            if isinstance(row, dict) and (
-                    schedule.is_usage_limit_answer(row.get("excerpt"))
-                    or schedule.is_blocked_answer(row.get("excerpt"))):
-                del entry["misses"][side]
-                changed = True
+        sides_block = entry.get("sides")
+        if isinstance(sides_block, dict):
+            for side, row in list(sides_block.items()):
+                if isinstance(row, dict) and (
+                        schedule.is_usage_limit_answer(
+                            row.get("answer"))
+                        or schedule.is_blocked_answer(
+                            row.get("answer"))):
+                    del entry["sides"][side]
+                    changed = True
+        misses_block = entry.get("misses")
+        if isinstance(misses_block, dict):
+            for side, row in list(misses_block.items()):
+                if isinstance(row, dict) and (
+                        schedule.is_usage_limit_answer(
+                            row.get("excerpt"))
+                        or schedule.is_blocked_answer(
+                            row.get("excerpt"))):
+                    del entry["misses"][side]
+                    changed = True
         if changed:
             entry["status"] = "insufficient"
             write_json_atomic(entry_path, entry)
@@ -2418,6 +2586,34 @@ def _stats_block_from_merged(merged_by_side):
             "recentGoals": recent_goals, "form": form}
 
 
+def _shape_name(value):
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (int, float)):
+        return "number"
+    return type(value).__name__.lower()
+
+
+def _stats_shape_quarantine(quarantined, event_id, side, team,
+                            reason):
+    quarantined.append({
+        "eventId": event_id,
+        "side": side,
+        "team": team,
+        "verdict": "quarantined",
+        "reason": reason,
+        "counts": {},
+    })
+
+
 def apply_stats_cache(events, date: str, run_dir) -> dict:
     """Fill missing or thin stats subfields. Never overwrite data.
 
@@ -2442,63 +2638,237 @@ def apply_stats_cache(events, date: str, run_dir) -> dict:
                 eid = str(row.get("eventId") or row.get("event_id") or "")
                 entry = load_json(
                     stats_tool.cache_file(cache_dir, date, eid), {})
+                # Malformed structured shapes fail closed for
+                # the affected fixture or side. They never crash
+                # the whole ingest, never get overwritten and
+                # never become invented values. Lane 183 found
+                # stats.form as a list on fifty-two fixtures,
+                # which crashed this apply step.
+                existing_stats_raw = row.get("stats")
+                if existing_stats_raw is not None and not isinstance(
+                        existing_stats_raw, dict):
+                    _stats_shape_quarantine(
+                        quarantined, eid, None, None,
+                        "malformed_existing_stats_%s"
+                        % _shape_name(existing_stats_raw))
+                    insufficient += 1
+                    out.append(row)
+                    continue
+                if entry and not isinstance(entry, dict):
+                    _stats_shape_quarantine(
+                        quarantined, eid, None, None,
+                        "malformed_stats_cache_entry_%s"
+                        % _shape_name(entry))
+                    insufficient += 1
+                    out.append(row)
+                    continue
                 if entry:
                     entry = stats_tool.finalize(
                         entry, {"home": row.get("home") or "",
                                 "away": row.get("away") or "",
                                 "kickoff_utc": _kickoff_utc(row, date)},
                         date)
+                    if entry and not isinstance(entry, dict):
+                        _stats_shape_quarantine(
+                            quarantined, eid, None, None,
+                            "malformed_stats_cache_entry_%s"
+                            % _shape_name(entry))
+                        insufficient += 1
+                        out.append(row)
+                        continue
                 # Per side: one quarantined side never blocks the
                 # other, and only judged usable rows consume.
                 merged_by_side = {}
                 if entry:
-                    sides = entry.get("sides") or {}
-                    existing_stats = row.get("stats") or {}
-                    form_block = existing_stats.get("form") or {}
-                    details = existing_stats.get("recentMatchDetails") or {}
+                    sides_raw = entry.get("sides")
+                    if sides_raw is not None and not isinstance(
+                            sides_raw, dict):
+                        _stats_shape_quarantine(
+                            quarantined, eid, None, None,
+                            "malformed_stats_cache_sides_%s"
+                            % _shape_name(sides_raw))
+                        sides = {}
+                    else:
+                        sides = sides_raw or {}
+                    existing_stats = existing_stats_raw or {}
+                    form_raw = existing_stats.get("form")
+                    if form_raw is not None and not isinstance(
+                            form_raw, dict):
+                        _stats_shape_quarantine(
+                            quarantined, eid, None, None,
+                            "malformed_existing_stats_form_%s"
+                            % _shape_name(form_raw))
+                        insufficient += 1
+                        out.append(row)
+                        continue
+                    form_block = form_raw or {}
+                    details_raw = existing_stats.get(
+                        "recentMatchDetails")
+                    if details_raw is not None and not isinstance(
+                            details_raw, dict):
+                        _stats_shape_quarantine(
+                            quarantined, eid, None, None,
+                            "malformed_existing_stats_"
+                            "recent_match_details_%s"
+                            % _shape_name(details_raw))
+                        details = {}
+                    else:
+                        details = details_raw or {}
                     for side in ("home", "away"):
-                        rows_in = (sides.get(side) or {}).get("rows") or []
+                        side_raw = sides.get(side)
+                        if side_raw is not None and not isinstance(
+                                side_raw, dict):
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_stats_cache_side_%s_%s"
+                                % (side, _shape_name(side_raw)))
+                            continue
+                        rows_raw = (side_raw or {}).get("rows")
+                        if rows_raw is not None and not isinstance(
+                                rows_raw, list):
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_stats_cache_rows_%s_%s"
+                                % (side, _shape_name(rows_raw)))
+                            continue
+                        rows_in = rows_raw or []
                         if not rows_in:
                             continue
-                        judged = gapfill.judge_stats_block(
-                            rows_in, row.get(side) or "",
-                            gismo_matches=gismo_matches,
-                            form_sequence=(form_block.get(side) or {})
-                            .get("last5") or "")
+                        form_side = form_block.get(side)
+                        form_sequence = ""
+                        if form_side is None:
+                            pass
+                        elif isinstance(form_side, dict):
+                            last5 = form_side.get("last5")
+                            if isinstance(last5, str):
+                                form_sequence = last5
+                            elif last5 is not None:
+                                _stats_shape_quarantine(
+                                    quarantined, eid, side,
+                                    row.get(side),
+                                    "malformed_existing_stats_"
+                                    "form_%s_last5_%s"
+                                    % (side, _shape_name(last5)))
+                        else:
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_existing_stats_form_"
+                                "%s_%s"
+                                % (side, _shape_name(form_side)))
+                        existing_rows_raw = details.get(side)
+                        if existing_rows_raw is not None and (
+                                not isinstance(existing_rows_raw,
+                                               list)
+                                or any(not isinstance(item, dict)
+                                       for item in
+                                       existing_rows_raw)):
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_existing_stats_rows_"
+                                "%s_%s"
+                                % (side,
+                                   _shape_name(existing_rows_raw)))
+                            continue
+                        existing_rows = existing_rows_raw or []
+                        try:
+                            judged = gapfill.judge_stats_block(
+                                rows_in, row.get(side) or "",
+                                gismo_matches=gismo_matches,
+                                form_sequence=form_sequence)
+                        except (TypeError, ValueError, KeyError,
+                                AttributeError):
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_stats_cache_rows_%s"
+                                % side)
+                            continue
+                        if not isinstance(judged, dict) or \
+                                "verdict" not in judged:
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_stats_judgement_%s"
+                                % side)
+                            continue
                         if judged["verdict"] != "accepted":
                             quarantined.append({
                                 "eventId": eid, "side": side,
                                 "team": row.get(side),
                                 "verdict": judged["verdict"],
-                                "counts": judged["counts"]})
+                                "counts": judged.get("counts")
+                                or {}})
                             continue
-                        existing_rows = details.get(side) or []
-                        merged = merge_usable_stats_rows(
-                            existing_rows, judged["usable_rows"])
+                        try:
+                            merged = merge_usable_stats_rows(
+                                existing_rows,
+                                judged.get("usable_rows") or [])
+                        except (TypeError, ValueError, KeyError,
+                                AttributeError):
+                            _stats_shape_quarantine(
+                                quarantined, eid, side,
+                                row.get(side),
+                                "malformed_stats_usable_rows_%s"
+                                % side)
+                            continue
                         if len(merged) > len(existing_rows):
                             merged_by_side[side] = merged
                 block = _stats_block_from_merged(merged_by_side)
                 if block:
                     # Merged rows replace thin lists by date; other
                     # supplied subfields win through _fill_missing.
-                    current = copy.deepcopy(row.get("stats") or {})
+                    # A malformed supplied side is preserved
+                    # exactly while the other side may fill.
+                    current = copy.deepcopy(existing_stats_raw or {})
                     for key in ("recentMatchDetails",
                                 "recentMatchDetails_goals_long",
                                 "recentGoals", "form"):
-                        cur = current.get(key) or {}
+                        cur_raw = current.get(key)
+                        if cur_raw is not None and not isinstance(
+                                cur_raw, dict):
+                            continue
+                        cur = cur_raw or {}
                         for side, val in (block.get(key) or {}).items():
+                            existing_side = cur.get(side)
+                            if key in ("recentMatchDetails",
+                                       "recentMatchDetails_"
+                                       "goals_long"):
+                                if existing_side is not None and \
+                                        not isinstance(
+                                            existing_side, list):
+                                    continue
+                            elif existing_side is not None and \
+                                    not isinstance(
+                                        existing_side, dict):
+                                continue
+                            if key == "form" and isinstance(
+                                    existing_side, dict):
+                                last5 = existing_side.get("last5")
+                                if last5 is not None and \
+                                        not isinstance(last5, str):
+                                    continue
                             # Supplied rate with a real sample wins.
                             # Thin or missing subfields fill.
-                            existing_side = cur.get(side) or {}
                             if key == "recentGoals" and isinstance(
-                                    existing_side, dict) and (
-                                    existing_side.get("n") or 0) >= 5:
-                                continue
+                                    existing_side, dict):
+                                sample = existing_side.get("n")
+                                if isinstance(sample, (int, float)) \
+                                        and not isinstance(
+                                            sample, bool) \
+                                        and sample >= 5:
+                                    continue
                             cur[side] = val
                         if cur:
                             current[key] = cur
                     row["stats"] = current
-                    fields = row.setdefault("backfill_fields", [])
+                    fields = row.get("backfill_fields")
+                    if not isinstance(fields, list):
+                        fields = []
+                        row["backfill_fields"] = fields
                     if "stats" not in fields:
                         fields.append("stats")
                     filled += 1
@@ -5153,6 +5523,13 @@ def collector_consumption_records(shared, stats, xg, applied_events):
     xg = xg or {}
     remaining_teams = set(xg.get("remaining_teams") or [])
     quarantined_teams = set(xg.get("quarantined") or [])
+    quarantine_reasons = xg.get("quarantine_reasons") or \
+        xg.get("lawful_quarantined_reasons") or {}
+    unparsed_teams = set(xg.get("unparsed") or [])
+    unparsed_reasons = xg.get("unparsed_reasons") or {}
+    unavailable_teams = set(xg.get("explicit_unavailable") or [])
+    unavailable_reasons = xg.get(
+        "explicit_unavailable_reasons") or {}
     events = [e for e in applied_events or [] if isinstance(e, dict)]
     denominator = len(events) * 2
     for event in events:
@@ -5168,23 +5545,62 @@ def collector_consumption_records(shared, stats, xg, applied_events):
             supplied = isinstance(block, dict) and \
                 block.get("xgf") is not None and not gapfill
             quarantined = team in quarantined_teams
-            records.append({
+            unparsed = team in unparsed_teams
+            unavailable = team in unavailable_teams
+            answered = gapfill or quarantined or unparsed \
+                or unavailable
+            parsed = gapfill or quarantined
+            team_quarantine_reasons = _xg_reason_list(
+                quarantine_reasons.get(team)
+                if isinstance(quarantine_reasons, dict) else None,
+                "expected_goals_identity_quarantine")
+            team_unparsed_reasons = _xg_reason_list(
+                unparsed_reasons.get(team)
+                if isinstance(unparsed_reasons, dict) else None,
+                "no_expected_goals_record_in_answer")
+            team_unavailable_reasons = _xg_reason_list(
+                unavailable_reasons.get(team)
+                if isinstance(unavailable_reasons, dict) else None,
+                "explicit_unavailable")
+            record = {
                 "field": "expected_goals", "eventId": event_id,
                 "unit_id": team, "team": team, "side": side,
                 "denominator_type": "teams",
                 "denominator": denominator,
                 "gap_before": 0 if supplied else 1,
                 "queried": 0 if supplied else 1,
-                "answered": 1 if gapfill or quarantined else 0,
-                "parsed": 1 if gapfill or quarantined else 0,
+                "answered": 1 if answered else 0,
+                "parsed": 1 if parsed else 0,
                 "accepted": 1 if gapfill else 0,
                 "value": block.get("xgf") if gapfill else None,
                 "still_missing": 0 if gapfill or supplied else 1,
                 "still_missing_reason": None if gapfill else
                 "supplied_value_already_present" if supplied else
-                "expected_goals_identity_quarantine"
+                "; ".join(team_quarantine_reasons)
                 if quarantined else
-                "expected_goals_not_publicly_available"})
+                "; ".join(team_unparsed_reasons)
+                if unparsed else
+                "; ".join(team_unavailable_reasons)
+                if unavailable else
+                "expected_goals_not_publicly_available"}
+            if quarantined:
+                record["quarantined"] = [team]
+                record["quarantine_reasons"] = {
+                    team: team_quarantine_reasons}
+                record["lawful_quarantined_count"] = 1
+                record["lawful_quarantined_reasons"] = {
+                    team: team_quarantine_reasons}
+            if unparsed:
+                record["unparsed"] = [team]
+                record["unparsed_count"] = 1
+                record["unparsed_reasons"] = {
+                    team: team_unparsed_reasons}
+            if unavailable:
+                record["explicit_unavailable"] = [team]
+                record["explicit_unavailable_count"] = 1
+                record["explicit_unavailable_reasons"] = {
+                    team: team_unavailable_reasons}
+            records.append(record)
     return records
 
 
