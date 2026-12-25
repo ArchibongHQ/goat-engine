@@ -8,6 +8,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isOwner } from './god-mode.mjs';
+import { calendarDate } from './run-date.mjs';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -37,7 +38,8 @@ function record(runDir, names, now) {
 function discoverRuns(dailyRunsDir) {
   try {
     return readdirSync(dailyRunsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$/i.test(e.name))
+      .filter((e) => e.isDirectory() && calendarDate(e.name)
+        && /^\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$/i.test(e.name))
       .map((e) => {
         let mtimeMs = 0;
         try { mtimeMs = statSync(join(dailyRunsDir, e.name)).mtimeMs; } catch {}

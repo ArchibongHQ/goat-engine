@@ -7,6 +7,7 @@
 // land in this same thread: the admin queue reads and writes this
 // same store file, and support reads reload it first.
 import { randomBytes } from 'node:crypto';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const RESULTS = ['won', 'lost', 'void'];
@@ -80,7 +81,7 @@ export function personalRecords(entries, { from = null, to = null } = {}) {
   }
   const settled = (Array.isArray(entries) ? entries : []).filter((e) => {
     if (!e || e.status === 'open' || !e.settledAt) return false;
-    const at = Date.parse(e.settledAt);
+    const at = parseStrictTimestampMs(e.settledAt);
     if (!Number.isFinite(at)) return false;
     return (fromMs === null || at >= fromMs) && (toMs === null || at <= toMs);
   });
