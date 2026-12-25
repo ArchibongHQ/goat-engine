@@ -52,6 +52,7 @@ sys.modules["clv"].load_fd_consensus_index = lambda *a: ({}, {})
 _preexisted_consumer = {name: name in sys.modules
                         for name in ("learning", "panel")}
 
+import claimed_probability as cp
 import learning
 import panel
 
@@ -79,13 +80,34 @@ for _name, _existed in _preexisted_consumer.items():
 del _preexisted_consumer
 
 
+def _claimed_pick(i, outcome, fraction, odds, source="verdict"):
+    ident = {"event_id": "sr:match:%d" % i, "market": "Over/Under",
+             "specifier": "2.5", "outcome": "Over"}
+    return {"eventId": ident["event_id"], "market": ident["market"],
+            "specifier": "2.5", "outcome": "Over",
+            "chosen_engine": "goat",
+            "grade": {"outcome": outcome},
+            # raw_prob rides along as a refused substitute: panel p
+            # comes only from the signed claimed fraction below.
+            "raw_prob": fraction * 100, "odds": odds,
+            "claimed_probability": cp.build_claimed_probability(
+                probability_fraction=fraction, chosen_engine="goat",
+                identity=ident, board_date="2026-12-26",
+                generation_id="gen-1", generation_binding_limit=None,
+                signed_at_wat="2026-12-26T01:00:00+01:00",
+                source_card_field="clean.probability",
+                probability_source=source)}
+
+
 def _picks():
-    return [
-        {"grade": {"outcome": "W"}, "raw_prob": 70, "odds": 1.5},
-        {"grade": {"outcome": "L"}, "raw_prob": 60, "odds": 2.0},
-        {"grade": {"outcome": "W"}, "raw_prob": 80, "odds": 1.3},
-        {"grade": {"outcome": "L"}, "raw_prob": 55, "odds": 2.2},
-    ]
+    # Lawful complete denominator: every decisive row carries a
+    # present, valid, unconditional-win signed claimed fraction on
+    # exact identity. A raw_prob-only row is missing claimed state
+    # and nulls the headline (pinned in the lane805 class below).
+    return [_claimed_pick(1, "W", 0.70, 1.5),
+            _claimed_pick(2, "L", 0.60, 2.0),
+            _claimed_pick(3, "W", 0.80, 1.3),
+            _claimed_pick(4, "L", 0.55, 2.2)]
 
 
 def _triple_rows(n=300, fav_prob=0.6, fav_win_rate=0.7, start="2026-11-04"):
@@ -115,16 +137,25 @@ class TestHeadlineMetricsD15(unittest.TestCase):
         block = panel.headline_metrics(_picks())
         self.assertEqual(block["primary_metric"], "log_loss")
         h = block["headline"]
-        self.assertIsNotNone(h["logloss_ours"])
-        self.assertIsNotNone(h["logloss_market"])
-        self.assertIsNotNone(h["brier_ours"])
+        # Exact hand arithmetic over claimed fractions
+        # (.70 W, .60 L, .80 W, .55 L) and raw implied 1/odds.
+        self.assertEqual(h["logloss_ours"], 0.573654)
+        self.assertEqual(h["logloss_market"], 0.491778)
+        self.assertEqual(h["logloss_skill"], -0.1665)
+        self.assertEqual(h["brier_ours"], 0.198125)
+        self.assertEqual(h["brier_market"], 0.155244)
+        self.assertEqual(block["claimed_denominator"], 4)
+        self.assertEqual(block["claimed_present"], 4)
+        self.assertEqual(block["claimed_missing"], 0)
+        self.assertEqual(block["brier_status"], "complete")
+        self.assertEqual(block["log_loss_status"], "complete")
         self.assertIsNone(h["rps"])
         self.assertIn("reporting secondary", h["rps_note"])
 
     def test_logloss_skill_accessor(self):
         ours, mkt, skill, n = panel.logloss_skill_for_picks(_picks())
-        self.assertEqual(n, 4)
-        self.assertAlmostEqual(skill, 1.0 - ours / mkt, places=3)
+        self.assertEqual((ours, mkt, skill, n),
+                         (0.573654, 0.491778, -0.1665, 4))
 
     def test_rps_1x2_reporting_only(self):
         # Perfect forecast scores 0; a draw-actual vs home-heavy scores > 0.
@@ -132,6 +163,101 @@ class TestHeadlineMetricsD15(unittest.TestCase):
         self.assertGreater(panel.rps_1x2((0.8, 0.1, 0.1), "draw"), 0.0)
         with self.assertRaises(ValueError):
             panel.rps_1x2((0.5, 0.3, 0.2), "over")
+
+
+class TestHeadlineClaimedDenominatorLane805(unittest.TestCase):
+    """Headline null rules: no subset mean, no invented probability.
+
+    Partial, stopped, duplicate, and empty claimed state print
+    headline log-loss and Brier null beside denominator counts.
+    A present subset may print only in labelled diagnostic fields.
+    """
+
+    def _assert_headline_null(self, block):
+        h = block["headline"]
+        for key in ("logloss_ours", "logloss_market", "logloss_skill",
+                    "brier_ours", "brier_market", "brier_skill"):
+            self.assertIsNone(h[key], key)
+
+    def test_raw_prob_only_never_substitutes(self):
+        picks = _picks()
+        for pick in picks:
+            del pick["claimed_probability"]
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 4)
+        self.assertEqual(block["claimed_present"], 0)
+        self.assertEqual(block["claimed_missing"], 4)
+        self.assertEqual(block["brier_status"], "partial")
+        self.assertEqual(block["log_loss_status"], "partial")
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertIsNone(block["logloss_present_subset_mean"])
+
+    def test_partial_nulls_headline_subset_diagnostic_only(self):
+        picks = _picks()
+        del picks[3]["claimed_probability"]
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 4)
+        self.assertEqual(block["claimed_present"], 3)
+        self.assertEqual(block["claimed_missing"], 1)
+        self.assertEqual(block["brier_status"], "partial")
+        self.assertEqual(block["present_subset_n"], 3)
+        self.assertEqual(block["present_subset_label"],
+                         "partial subset diagnostic only, not headline")
+        self.assertEqual(block["logloss_present_subset_mean"], 0.498703)
+        self.assertEqual(block["brier_present_subset_mean"], 0.163333)
+
+    def test_duplicate_identity_stops_no_subset_mean(self):
+        picks = _picks()
+        block = panel.headline_metrics(picks + [picks[0]])
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 5)
+        self.assertEqual(block["claimed_present"], 5)
+        self.assertEqual(block["brier_status"], "stopped")
+        self.assertEqual(block["log_loss_status"], "stopped")
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertEqual(block["present_subset_label"],
+                         "stopped duplicate identity, no subset mean")
+        self.assertIsNone(block["logloss_present_subset_mean"])
+        self.assertIsNone(block["brier_present_subset_mean"])
+
+    def test_unknown_basis_stops_headline(self):
+        picks = [_picks()[0],
+                 _claimed_pick(2, "L", 0.60, 2.0, source="mystery")]
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 2)
+        self.assertEqual(block["claimed_present"], 1)
+        self.assertEqual(block["claimed_invalid"], 1)
+        self.assertEqual(block["brier_status"], "stopped")
+        self.assertEqual(block["present_subset_label"],
+                         "stopped claimed state, subset diagnostic "
+                         "only, not headline")
+
+    def test_empty_denominator_null_never_zero(self):
+        block = panel.headline_metrics([])
+        self._assert_headline_null(block)
+        self.assertEqual(block["n"], 0)
+        self.assertEqual(block["claimed_denominator"], 0)
+        self.assertEqual(block["claimed_present"], 0)
+        self.assertEqual(block["brier_status"], "not_applicable")
+        self.assertEqual(block["log_loss_status"], "not_applicable")
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertEqual(block["present_subset_label"],
+                         "empty denominator, no subset mean")
+        self.assertIsNone(block["logloss_present_subset_mean"])
+
+    def test_push_only_excluded_empty_denominator(self):
+        pick = _picks()[0]
+        pick["grade"] = {"outcome": "P"}
+        block = panel.headline_metrics([pick])
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 0)
+        self.assertEqual(block["claimed_excluded"], 1)
+        self.assertEqual(block["brier_status"], "not_applicable")
+        self.assertEqual(block["present_subset_label"],
+                         "empty denominator, no subset mean")
 
 
 class TestDiscriminationBacktest(unittest.TestCase):
