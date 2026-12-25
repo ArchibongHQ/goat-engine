@@ -99,22 +99,34 @@ def _kickoff(row):
     return parsed
 
 
-def restore_missing_kicked_off(rows, listed, now):
+def restore_missing_kicked_off(rows, listed, now, wall_now=None,
+                               buffer_minutes=30):
     """Truthful No bet rows for listed fixtures with no verdict.
 
-    A listed fixture dropped before analysis whose kickoff
-    has already passed can only be a No bet with the kicked
-    off reason. Restoring that row keeps the count
-    reconciliation honest without inventing a pick, a price,
-    or analysis that never ran. A future listed fixture with
-    no verdict is never restored here, because its analysis
-    cannot be invented and the completeness check must
-    withhold the board naming it. On 22 Dec 2026 two
-    placeholder identifier fixtures with bindable markets
-    were dropped before analysis and kicked off at half past
-    nine in the morning, so the final checklist failed the
-    count reconciliation with no verdict surface at all.
+    Two clocks govern this row and they must never be merged.
+    The stated regeneration time, now, sets the exclusion
+    cutoff: a listed fixture kicking off at or before that
+    time plus the thirty minute bookable buffer cannot be
+    analysed or booked on this board, so it is restored as a
+    named No bet row and every listed fixture is accounted
+    exactly once. The wall clock, wall_now, sets the label:
+    kicked_off only when the kickoff has actually passed at
+    the wall clock, buffer when the kickoff is still in the
+    future at the wall clock but inside the regeneration
+    cutoff. On 25 Dec 2026 the stated regeneration time was
+    12:15 Nigerian time and the wall clock read 11:53, so the
+    12:00 fixture was wrongly labelled kicked_off and the
+    12:30 fixture was deleted with no named exclusion at all,
+    leaving fifty-nine listed fixtures and fifty-eight board
+    rows. A listed fixture beyond the cutoff is never
+    restored here, because its analysis cannot be invented
+    and the completeness check must withhold the board
+    naming it.
     """
+    wall = wall_now or now
+    if wall.tzinfo is None:
+        wall = wall.replace(tzinfo=WAT)
+    cutoff = now + timedelta(minutes=buffer_minutes)
     have = {str(row.get("eventId")) for row in rows or []
             if isinstance(row, dict) and row.get("eventId")}
     restored = []
@@ -131,13 +143,25 @@ def restore_missing_kicked_off(rows, listed, now):
         kickoff = _kickoff({
             "kickoff_wat": fixture.get("kickoff_wat")
             or fixture.get("ko") or fixture.get("kickoff")})
-        if kickoff is None or kickoff > now:
+        if kickoff is None or kickoff > cutoff:
             continue
-        reason = (
-            "No bet (kicked_off): this listed fixture was "
-            "dropped before analysis and kicked off at %s, "
-            "so no pick can be booked and no analysis is "
-            "invented for it." % kickoff.isoformat())
+        code = "kicked_off" if kickoff <= wall else "buffer"
+        if code == "kicked_off":
+            reason = (
+                "No bet (kicked_off): this listed fixture was "
+                "dropped before analysis and kicked off at %s "
+                "Nigerian time, so no pick can be booked and "
+                "no analysis is invented for it."
+                % kickoff.isoformat())
+        else:
+            reason = (
+                "No bet (buffer): this listed fixture kicks "
+                "off at %s Nigerian time, inside the thirty "
+                "minute bookable buffer after the stated "
+                "regeneration time %s Nigerian time, so it is "
+                "excluded from this board by name and no "
+                "analysis is invented for it."
+                % (kickoff.isoformat(), now.isoformat()))
         row = {
             "eventId": event_id,
             "home": fixture.get("home"),
@@ -146,7 +170,7 @@ def restore_missing_kicked_off(rows, listed, now):
             "level": fixture.get("level") or "Senior",
             "kickoff_wat": kickoff.isoformat(),
             "verdict": "NO_BET",
-            "no_bet_reason_code": "kicked_off",
+            "no_bet_reason_code": code,
             "no_bet_reason": reason,
             "no_bet_bucket": "kicked_off",
             "rationale": reason,
@@ -154,12 +178,15 @@ def restore_missing_kicked_off(rows, listed, now):
             "confidence": None, "specifier": "",
             "thin_data": True, "data_tier": "thin",
             "slip_eligible": False,
-            "slip_ineligible_reason": "kicked_off",
+            "slip_ineligible_reason": code,
+            "excluded_at_regen_time_wat": now.isoformat(),
+            "excluded_wall_time_wat": wall.isoformat(),
             "evaluated_families": {},
             "data_citations": [],
             "preview_note": "Not publicly available",
             "score_breakdown": {"data": 0.0},
-            "restored_missing_kicked_off": True,
+            "restored_missing_kicked_off": code == "kicked_off",
+            "restored_missing_excluded": True,
         }
         if _bp is not None:
             probe = dict(fixture)
@@ -172,6 +199,40 @@ def restore_missing_kicked_off(rows, listed, now):
         restored.append(row)
         have.add(event_id)
     return restored
+
+
+def bind_double_chance_cover_generation(rows, generation_id):
+    """Bind every Double Chance cover stamp to the generation.
+
+    The cover stamp is written while finals are applied,
+    before promotion mints the board generation identity, so
+    it can only name its snapshot binding at that point.
+    Promotion then stamps the generation on each row. On
+    25 Dec 2026 nothing carried that identity into the nested
+    stamp, so three Oracle Double Chance finals shipped with
+    the interim snapshot binding beside a row generation and
+    the validator rightly refused every one. This binds the
+    exact promoted generation into every cover stamp on the
+    board, beside the snapshot, fixture, outcome and odds the
+    stamp already carries. No win and draw split is invented
+    and the missing split sentence stays printed. Returns
+    how many stamps were bound.
+    """
+    generation = str(generation_id or "").strip()
+    if not generation:
+        return 0
+    bound = 0
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        stamp = row.get("double_chance_cover")
+        if not isinstance(stamp, dict):
+            continue
+        row["generation_id"] = generation
+        stamp["generation_id"] = generation
+        stamp["binding"] = "board_generation_and_snapshot"
+        bound += 1
+    return bound
 
 
 def _prob(value):
@@ -724,7 +785,12 @@ def build(run_dir, now=None, future_only=True, checker=None,
     if os.path.exists(fixtures_path):
         with open(fixtures_path, encoding="utf-8") as fh:
             listed = _rows(json.load(fh), "fixtures")
-        restored = restore_missing_kicked_off(rows, listed, now)
+        # The stated board time sets the exclusion cutoff and
+        # the wall clock sets the kicked off or buffer label.
+        # Merging the two clocks deleted the buffer fixture
+        # and mislabelled the future fixture on 25 Dec 2026.
+        restored = restore_missing_kicked_off(
+            rows, listed, now, wall_now=datetime.now(WAT))
         if restored:
             rows = list(rows) + restored
     events = {}
@@ -2093,6 +2159,11 @@ def main(argv=None):
         for applied_row in applied:
             if isinstance(applied_row, dict):
                 applied_row["generation_id"] = generation_id
+        # The nested Double Chance cover stamps bind the same
+        # promoted generation in the same write, so no final
+        # ships with an interim snapshot-only binding beside
+        # a generation row.
+        bind_double_chance_cover_generation(applied, generation_id)
     for applied_row in applied:
         applied_row["exclusion_reason"] = (
             result.get("exclusion_reasons") or {}).get(
