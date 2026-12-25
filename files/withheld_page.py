@@ -275,6 +275,41 @@ def fingerprint_failures(run_dir, checklist):
                          "current files before delivery"}]
 
 
+
+def manifest_failures(run_dir):
+    """Stale manifest blocks coded board delivery (lane 269).
+
+    Exact withheld notices bypass delivery_decision at their
+    senders, so this refusal never blocks the honest withheld
+    notice. A coded board beside a stale manifest record must
+    not deliver: readers trust that record for slip totals.
+    """
+    path = os.path.join(run_dir, "manifest.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError) as exc:
+        return [{"id": "manifest-stale", "blocking": True,
+                 "status": "FAIL", "title": "Manifest fresh",
+                 "evidence": "manifest.json missing or "
+                 "unreadable (%s); delivery refused until "
+                 "manifest, gate and checklist rerun on the "
+                 "current slips" % type(exc).__name__}]
+    try:
+        import run_manifest
+        problems = run_manifest.check_manifest_against_run(
+            manifest, run_dir)
+    except Exception as exc:  # fail closed, never send stale
+        problems = ["manifest check failed (%s)" % type(exc).__name__]
+    if not problems:
+        return []
+    return [{"id": "manifest-stale", "blocking": True,
+             "status": "FAIL", "title": "Manifest fresh",
+             "evidence": "; ".join(problems) +
+             "; delivery refused until manifest, gate and "
+             "checklist rerun on the current slips"}]
+
+
 def delivery_decision(items, checklist=None, run_dir=None):
     """Hard FAIL/PENDING withholds; cosmetic disclosed on the board.
 
@@ -291,6 +326,7 @@ def delivery_decision(items, checklist=None, run_dir=None):
     blocking = gate_failure_items(items or [], checklist=checklist)
     if run_dir is not None:
         blocking = blocking + fingerprint_failures(run_dir, checklist)
+        blocking = blocking + manifest_failures(run_dir)
     cosmetic = [it for it in (_normalised(raw) for raw in items or [])
                 if not it["blocking"]
                 and it["status"] in ("FAIL", "PENDING")]

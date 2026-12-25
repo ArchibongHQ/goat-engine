@@ -557,32 +557,62 @@ def build_manifest(run_folder, verdicts, slips, booking, errors=None,
     return manifest
 
 
+def _canonical_slips_bytes(slips):
+    return json.dumps(slips, sort_keys=True,
+                      separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def _leg_identity(leg):
+    if isinstance(leg, str):
+        return leg
+    if not isinstance(leg, dict):
+        return repr(leg)
+    book = leg.get("bookAs") or leg.get("book_as") or {}
+    market = (book.get("market_name") or leg.get("market")
+              or leg.get("market_name") or "")
+    specifier = book.get("specifier") or leg.get("specifier") or ""
+    outcome = (book.get("selection_desc") or leg.get("outcome")
+               or leg.get("selection_desc") or "")
+    return "%s|%s|%s|%s" % (
+        leg.get("eventId") or leg.get("event_id") or "",
+        market, specifier, outcome)
+
+
 def _artefact_binding(run_folder, slips):
-    """Identity of the slips artefact this manifest describes."""
-    binding = {"generation_id": None, "slips_sha256": None,
-               "slips_bytes": None}
-    if isinstance(slips, dict):
-        binding["generation_id"] = slips.get("generation_id")
-    path = os.path.join(run_folder, "slips.json")
-    try:
-        binding["slips_sha256"] = file_sha256(path)
-        binding["slips_bytes"] = os.path.getsize(path)
-    except OSError:
-        pass
-    return binding
+    """Identity of the exact slips object the totals describe.
+
+    Lane 269 repair: the binding hashes the canonical
+    serialisation of the in-memory slips object, never whatever
+    slips.json happens to sit on disk beside it, and records
+    leg identities per slip. A same-odds leg swap therefore
+    fails identity even when names, counts and combined odds
+    agree. The disk file is judged against this binding by
+    check_manifest_against_run.
+    """
+    raw = _canonical_slips_bytes(slips)
+    return {
+        "generation_id": slips.get("generation_id")
+        if isinstance(slips, dict) else None,
+        "slips_sha256": hashlib.sha256(raw).hexdigest(),
+        "slips_bytes": len(raw),
+        "slips_binding_kind": "canonical_serialised_slips_object",
+        "slip_leg_identities": {
+            name: [_leg_identity(leg) for leg in legs]
+            for name, legs in _slips_by_name(slips).items()},
+    }
 
 
 def check_manifest_against_run(manifest, run_dir):
     """Problems when manifest.json no longer describes slips.json.
 
-    Lane 212, 25 Dec 2026: slips were rebuilt after the manifest was
-    written, under the same generation identity, and the stale
-    manifest kept reporting 3 odds empty. Two checks, either catches
-    it: the artefact binding hash and generation, and a recomputation
-    of combined odds per slip from the slips file on disk for every
-    slip with no booked code (a booked slip may legitimately carry
-    the bookmaker total instead of the analysis product). A legacy
-    manifest with no binding is judged by the recomputation alone.
+    Lane 212: slips rebuilt under one generation identity left
+    the manifest reporting 3 odds empty. Lane 269: a missing
+    binding is stale by name, booked slips are compared on leg
+    count and identity (their combined odds may carry the
+    bookmaker total), and the canonical object hash catches a
+    same-odds leg swap. Legacy manifests are today's defect
+    class, never a pass.
     """
     problems = []
     if not isinstance(manifest, dict):
@@ -594,20 +624,26 @@ def check_manifest_against_run(manifest, run_dir):
     except (OSError, ValueError) as exc:
         return ["manifest cannot be checked: slips.json unreadable "
                 "(%s)" % type(exc).__name__]
-    binding = manifest.get("artefact_binding") or {}
-    if binding.get("slips_sha256"):
-        try:
-            actual = file_sha256(slips_path)
-        except OSError:
-            actual = None
+    binding = manifest.get("artefact_binding")
+    if not isinstance(binding, dict) or not binding.get(
+            "slips_sha256"):
+        problems.append(
+            "manifest stale: no artefact binding to the slips "
+            "object it describes; rerun manifest, gate and "
+            "checklist on the current slips before any booking "
+            "or delivery claim")
+        binding = binding if isinstance(binding, dict) else {}
+    else:
+        actual = hashlib.sha256(
+            _canonical_slips_bytes(slips_doc)).hexdigest()
         if actual != binding["slips_sha256"]:
             problems.append(
-                "manifest stale: slips.json changed after the "
-                "manifest was built (bound sha256 %s, on disk %s); "
-                "rerun manifest, gate and checklist on the current "
+                "manifest stale: slips identity binding mismatch; "
+                "slips.json object changed after the manifest "
+                "was built (bound sha256 %s, on disk %s); rerun "
+                "manifest, gate and checklist on the current "
                 "slips before any booking or delivery claim"
-                % (binding["slips_sha256"][:12],
-                   (actual or "missing")[:12]))
+                % (str(binding["slips_sha256"])[:12], actual[:12]))
     bound_gen = binding.get("generation_id")
     disk_gen = (slips_doc.get("generation_id")
                 if isinstance(slips_doc, dict) else None)
@@ -619,9 +655,30 @@ def check_manifest_against_run(manifest, run_dir):
     recorded = totals.get("combined_odds_by_slip") or {}
     codes = manifest.get("codes") or {}
     slip_legs = _slips_by_name(slips_doc)
+    bound_identities = binding.get("slip_leg_identities")
+    if isinstance(bound_identities, dict):
+        for name, legs in slip_legs.items():
+            actual_ids = [_leg_identity(leg) for leg in legs]
+            if bound_identities.get(name) != actual_ids:
+                problems.append(
+                    "manifest stale: %s leg identity recorded %r "
+                    "but slips.json carries %r; rerun manifest, "
+                    "gate and checklist on the current slips"
+                    % (name, bound_identities.get(name), actual_ids))
+        for name in bound_identities:
+            if name not in slip_legs:
+                problems.append(
+                    "manifest stale: slip %r leg identity recorded "
+                    "in the binding is not in slips.json" % name)
+    elif binding.get("slips_sha256"):
+        problems.append(
+            "manifest stale: artefact binding carries no slip "
+            "leg identities; booked leg identity is unproven")
     for name, legs in slip_legs.items():
-        if name in codes or name not in recorded:
+        if name not in recorded:
             continue
+        if name in codes:
+            continue  # identity and count judged above and below
         odds = [_leg_odds(leg) for leg in legs]
         expected = None
         if odds and all(o is not None for o in odds):
@@ -658,13 +715,15 @@ def check_manifest_against_run(manifest, run_dir):
             % (recorded_legs, actual_legs))
     return problems
 
-
-
 def write_manifest_atomic(path, manifest):
     """Write manifest.json atomically (temp file + os.replace), the same
     pattern run_checklist.py uses for checklist.json, so a crash cannot
     leave a half-written manifest."""
-    problems = validate_manifest(manifest)
+    run_dir = os.path.dirname(os.path.abspath(path))
+    problems = validate_manifest(
+        manifest,
+        run_dir=run_dir if os.path.exists(
+            os.path.join(run_dir, "slips.json")) else None)
     if problems:
         raise ValueError(
             "refusing to write an invalid manifest: " + "; ".join(problems))
