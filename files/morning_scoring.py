@@ -306,10 +306,12 @@ def brier_block(calibration):
 
     Partial or stopped claimed state prints headline model null
     with denominator, present, missing, invalid, excluded, and
-    conflict counts, and so does a partial market denominator
-    beside a complete claim, or beside no claimed record at
-    all: a stated partial market never prints headline values
-    on any path. Outer and nested statuses resolve by stronger
+    conflict counts, and so does a partial or stopped market
+    denominator beside a complete claim, or beside no claimed
+    record at all: a stated partial or stopped market never
+    prints headline values on any path, and the log-loss note
+    line prints only beside a complete log status. Outer and
+    nested statuses resolve by stronger
     truth, stopped over not_applicable over partial over
     complete. A present subset mean never reads as the
     headline, and a complete denominator names itself complete
@@ -339,7 +341,8 @@ def brier_block(calibration):
     outer_log_status = _canonical_status(
         calibration.get("log_loss_status"))
     if claimed or corrupt_claimed \
-            or market_status in ("partial", "not_applicable") \
+            or market_status in ("partial", "not_applicable",
+                                 "stopped") \
             or outer_status in ("partial", "not_applicable",
                                 "stopped") \
             or outer_log_status in ("partial", "not_applicable",
@@ -363,12 +366,16 @@ def brier_block(calibration):
             # stopped state, never a crash and never a headline.
             status = _stronger_status(status, "stopped")
             log_status = _stronger_status(log_status, "stopped")
-        if market_status in ("partial", "not_applicable"):
-            # A partial market denominator can never print a
-            # complete headline, whatever the claimed or outer
-            # status says, and neither can an empty one beside
-            # stated values. The production block already
-            # carries partial outer statuses here; this forces
+        if market_status in ("partial", "not_applicable",
+                             "stopped"):
+            # A partial or stopped market denominator can never
+            # print a complete headline, whatever the claimed
+            # or outer status says, and neither can an empty
+            # one beside stated values: stopped ranks stronger
+            # than partial, so it forces at least partial like
+            # every other non-complete market word. The
+            # production block already carries partial outer
+            # statuses here; this forces
             # the same truth on an inconsistent, legacy-shaped,
             # or claimed-absent block. Stopped and not_applicable
             # claimed states are stronger and stay themselves,
@@ -393,8 +400,13 @@ def brier_block(calibration):
                                         claimed.get("present")),
                         calibration.get("market_missing"),
                         calibration.get("market_invalid")))
-        if status == "complete" and log_m is not None \
-                and log_k is not None:
+        if status == "complete" \
+                and log_status in (None, "complete") \
+                and log_m is not None and log_k is not None:
+            # The log-loss line is gated on the log status, not
+            # the brier status alone: a stopped or partial log
+            # denominator never prints its values in the note
+            # beside a complete brier headline.
             note += f"; log-loss {log_m} vs market {log_k}"
         if status != "complete":
             # Never trust that every caller nulled the headline.
@@ -409,7 +421,8 @@ def brier_block(calibration):
             subset_n = 0
             subset_label = "complete denominator, no subset mean"
         elif not isinstance(subset_label, str) \
-                or subset_label.startswith("complete denominator"):
+                or subset_label.strip().lower().startswith(
+                    "complete denominator"):
             if market_status == "partial":
                 subset_n = calibration.get("market_valid")
                 subset_label = ("market odds incomplete, subset "
