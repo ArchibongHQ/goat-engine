@@ -830,6 +830,25 @@ class ScannerTest(unittest.TestCase):
                 refused = se.scan(root, expect_head=wrong,
                                   today=TODAY, tracked_only=True)
                 self.assertEqual(refused["exit_code"], 3)
+                self.assertIsNone(refused["dirty"])
+                # Head itself pointing at a tree or annotated tag
+                # refuses in both modes, even when the same value
+                # is named as the expected head. Neither object is
+                # a commit the scan can bind to.
+                with open(os.path.join(root, ".git", "HEAD"), "w",
+                          encoding="utf-8") as handle:
+                    handle.write(wrong + "\n")
+                for expect in (wrong, None):
+                    corrupt_kind = se.scan(
+                        root, expect_head=expect, today=TODAY,
+                        tracked_only=True)
+                    self.assertEqual(corrupt_kind["verdict"],
+                                     "do not ship")
+                    self.assertEqual(corrupt_kind["exit_code"], 3)
+                    self.assertIsNone(corrupt_kind["dirty"])
+                with open(os.path.join(root, ".git", "HEAD"), "w",
+                          encoding="utf-8") as handle:
+                    handle.write(head + "\n")
 
             root_link = os.path.join(td, "root-link")
             os.symlink(root, root_link)
@@ -851,6 +870,38 @@ class ScannerTest(unittest.TestCase):
             self.assertEqual(explicit["verdict"], "ship")
             self.assertEqual(explicit["tracked_scope"], "subfolder")
             self.assertEqual(explicit["scope"]["files_seen"], 1)
+
+            # A symbolic link followed by a parent step names the
+            # physical repository, not the lexical one. The link
+            # inside the clean repository points into the secret
+            # repository package, so link then parent is the
+            # secret repository root and the command line must
+            # scan that repository and block on its secret.
+            secret_root = os.path.join(td, "secret-repo")
+            os.makedirs(os.path.join(secret_root, "pkg"))
+            self.git(secret_root, "init", "-q")
+            fake = "ghp_" + "A1b2C3d4" * 4
+            write(secret_root, "leak.py",
+                  "TOKEN = '" + fake + "'\n")
+            write(secret_root, "pkg/app.py", "VALUE = 3\n")
+            self.git(secret_root, "add", ".")
+            self.git(secret_root, "commit", "-q", "-m", "fixture")
+            secret_head = subprocess.run(
+                ["git", "-C", secret_root, "rev-parse", "HEAD"],
+                check=True, capture_output=True, text=True
+            ).stdout.strip()
+            os.symlink(os.path.join(secret_root, "pkg"),
+                       os.path.join(root, "link"))
+            via_parent = subprocess.run(
+                [sys.executable, SCANNER, "scan",
+                 os.path.join(root, "link", ".."),
+                 "--tracked-only", "--expect-head", secret_head,
+                 "--format", "json"],
+                capture_output=True, text=True)
+            self.assertEqual(via_parent.returncode, 2,
+                             via_parent.stdout + via_parent.stderr)
+            self.assertEqual(
+                json.loads(via_parent.stdout)["head"], secret_head)
 
             with open(os.path.join(root, ".git", "HEAD"), "w",
                       encoding="utf-8") as handle:

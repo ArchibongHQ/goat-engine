@@ -317,6 +317,18 @@ def tracked_entries(root, tracked_subfolder=False, expect_head=None):
                             expect_head):
             raise ValueError(
                 "expected head is not a full commit identifier")
+        # A tree or annotated tag identifier is full hexadecimal
+        # and ls-tree reads both, so form alone cannot prove an
+        # exact commit. The named object itself must be a commit.
+        try:
+            kind = _run_git(root, ["cat-file", "-t", expect_head])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError(
+                "tracked-only scan could not read the expected "
+                "head object: %s" % exc)
+        if kind.returncode != 0 or kind.stdout.strip() != b"commit":
+            raise ValueError(
+                "expected head is not a commit object")
         args = ["ls-tree", "-r", "-z", "--full-tree", expect_head]
     else:
         args = ["ls-files", "-s", "-z", "--cached"]
@@ -804,6 +816,14 @@ def git_state(root, tracked_only=False):
     status, status_error = run(*status_args)
     if status_error:
         return head, None, "could not determine the dirty state"
+    if head and not head_error and tracked_only:
+        # rev-parse also resolves a corrupt head pointing straight
+        # at a tree or annotated tag, and neither is a commit the
+        # scan can bind to. Refuse with the dirty state unknown,
+        # because status against a non-commit head proves nothing.
+        kind, kind_error = run("cat-file", "-t", head)
+        if kind_error or kind != "commit":
+            return "", None, "git head is not a commit object"
     if head_error and tracked_only:
         # A checkout with no commit yet has an unborn symbolic
         # head and no head to bind, which warns. Any other head
@@ -1028,7 +1048,11 @@ def main(argv=None):
         _emit("--today is not a YYYY-MM-DD date: " + args.today,
               error=True)
         return 3
-    result = scan(os.path.abspath(args.path), args.baseline,
+    # Resolve the physical path first. Lexical normalisation of a
+    # symbolic link followed by a parent step cancels both on paper
+    # and proves the wrong repository, while the physical path is
+    # the repository the caller actually named.
+    result = scan(os.path.realpath(args.path), args.baseline,
                   args.expect_head, today,
                   tracked_only=args.tracked_only,
                   tracked_subfolder=args.tracked_subfolder)
