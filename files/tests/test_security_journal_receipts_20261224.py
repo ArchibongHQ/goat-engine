@@ -1148,6 +1148,120 @@ class TombstoneCase(unittest.TestCase):
                             make_tombstone("three_odds")]}])
         self.assertEqual(failures, [])
 
+    def test_tombstone_extra_key_never_echoes(self):
+        # Lane781 low: a code-shaped extra field name echoed in
+        # row validation, assess print and cross-check. Extra
+        # fields are count and shape only; a known field name
+        # from the closed allowlist may still be named, and
+        # missing fields are closed tombstone names only.
+        secret = "ZXQSECRET99"
+        row = dict(make_tombstone("three_odds"), **{secret: 1})
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.validate_journal(
+                {"slips": {}, "cancelled_tombstones": [row]})
+        message = str(ctx.exception)
+        self.assertFalse(secret in message)
+        self.assertTrue("extra 1 unrecognised field" in message)
+        self.assertTrue("shape" in message)
+        # Cross-check direct route carries the same message.
+        failures = delivery_receipts.cross_check_tombstones(
+            {"generation_id": TOMB_GEN, "cancelled_codes": [],
+             "corrections": [], "receipts": []},
+            [{"slips": {}, "cancelled_tombstones": [row]}])
+        self.assertFalse(secret in " ".join(failures))
+        # Writer route: journal on disk, bytes unchanged.
+        run = self.run_dir()
+        path = os.path.join(run, "journal.json")
+        doc = {"slips": {}, "cancelled_tombstones": [row]}
+        self.write_json(path, doc)
+        with open(path, "rb") as fh:
+            before = fh.read()
+        leg_hash = make_tombstone("three_odds")["leg_set_hash"]
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.record_cancelled_tombstone(
+                path, TOMB_CODE, "three_odds", TOMB_GEN, leg_hash,
+                "cancelled; do not use",
+                cancelled_at_utc="2026-12-26T01:00:00+00:00")
+        self.assertFalse(secret in str(ctx.exception))
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        # Known extra field name is named; missing is closed.
+        row = dict(make_tombstone("three_odds"), code=TOMB_CODE)
+        del row["reason"]
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.validate_journal(
+                {"slips": {}, "cancelled_tombstones": [row]})
+        message = str(ctx.exception)
+        self.assertTrue("missing reason" in message)
+        self.assertTrue("code" in message)
+        self.assertFalse(TOMB_CODE in message)
+
+    def test_cross_check_category_generation_never_echo(self):
+        # Journal-authored category and generation values are
+        # arbitrary text. Cross-check failures name a closed
+        # category or shape only, and a generation by strict
+        # board shape or hash prefix, never raw.
+        secret_cat = "ZXQCAT99"
+        secret_gen = "ZXQGEN99"
+        row = make_tombstone(secret_cat, generation=secret_gen)
+        failures = delivery_receipts.cross_check_tombstones(
+            {"generation_id": secret_gen, "cancelled_codes": [],
+             "corrections": [], "receipts": []},
+            [{"slips": {}, "cancelled_tombstones": [row]}])
+        joined = " ".join(failures)
+        self.assertTrue(failures)
+        self.assertFalse(secret_cat in joined)
+        self.assertFalse(secret_gen in joined)
+        self.assertTrue("unrecognised category" in joined)
+        self.assertTrue("generation sha256:" in joined)
+        # Category proven by a journal entry, same rule.
+        receipts = {"generation_id": TOMB_GEN,
+                    "cancelled_codes": [TOMB_CODE],
+                    "corrections": [], "receipts": []}
+        journal = {"slips": {"3 odds": {
+            "code": TOMB_CODE, "category": secret_cat,
+            "booked": 1, "totalOdds": 1.5}}}
+        failures = delivery_receipts.cross_check_tombstones(
+            receipts, [journal])
+        self.assertFalse(secret_cat in " ".join(failures))
+        # Refusal line: arbitrary labels sanitized, known
+        # category and strict generation still named.
+        line = booking_journal.tombstone_refusal(
+            row, secret_cat, secret_gen)
+        self.assertFalse(secret_cat in line)
+        self.assertFalse(secret_gen in line)
+        line = booking_journal.tombstone_refusal(
+            make_tombstone("three_odds"), "three_odds", TOMB_GEN)
+        self.assertTrue("three_odds" in line)
+        self.assertTrue(TOMB_GEN in line)
+
+    def test_booking_error_text_never_echoes_raw_values(self):
+        # Audit sweep: journal entry name and status, leg
+        # identity, and receipt channel, kind, status and
+        # correction refusals carry shape or closed names
+        # only, never the raw arbitrary value.
+        secret = "ZXQSECRET99"
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.validate_journal(
+                {"slips": {secret: {"status": secret}}})
+        self.assertFalse(secret in str(ctx.exception))
+        for bad_leg in (secret, {"eventId": secret}):
+            with self.assertRaises(ValueError) as ctx:
+                booking_journal.leg_set_hash([bad_leg])
+            self.assertFalse(secret in str(ctx.exception))
+        run = self.run_dir()
+        for kwargs in ({"channel": secret, "kind": "board"},
+                       {"channel": "main", "kind": secret},
+                       {"channel": "main", "kind": "board",
+                        "status": secret},
+                       {"channel": "main", "kind": "withheld",
+                        "correction_id": secret,
+                        "message_id": "m1", "text": "held"}):
+            with self.assertRaises(
+                    delivery_receipts.ReceiptError) as ctx:
+                delivery_receipts.record_receipt(run, **kwargs)
+            self.assertFalse(secret in str(ctx.exception))
+
     def test_tombstone_different_leg_set_proceeds(self):
         code, out, _before, _after = self.run_feeling(
             event="sr:match:2")
