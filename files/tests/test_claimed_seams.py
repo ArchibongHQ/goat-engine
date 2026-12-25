@@ -256,3 +256,160 @@ class TestMorningSeam(unittest.TestCase):
                          "legacy_tracker_no_scale_or_source_field")
         self.assertEqual(
             record["claimed_confidence_vs_hit_rate"]["present"], 1)
+
+
+class TestLane719CoherenceSigningProducer(unittest.TestCase):
+    def test_tampered_claim_never_signed_mirrors(self):
+        obj = claim()
+        obj["probability_fraction"] = 0.99
+        obj["confidence_pct"] = 99.0
+        v = verdict(claimed_probability=obj, confidence=99.0,
+                    confidence_calibrated=99.0, c_hat=99.0,
+                    p_win_pct=99.0)
+        cg.normalise(v)
+        self.assertEqual(v["claimed_probability_status"], "invalid")
+        self.assertEqual(v["claimed_probability_reason"],
+                         "claimed_probability_hash_mismatch")
+        for key in ("confidence", "confidence_calibrated", "c_hat",
+                    "p_win_pct"):
+            self.assertIsNone(v[key], key)
+        self.assertNotEqual(v.get("confidence_source"),
+                            "arbiter_signed_final")
+        self.assertIn("claimed_probability_invalid",
+                      cg.probability_truth_violations(v))
+
+    def test_market_and_unknown_basis_claims_null_mirrors(self):
+        for source in ("bucket_fair_fallback_named", "new_source_x"):
+            v = verdict(claimed_probability=claim(source=source))
+            cg.normalise(v)
+            self.assertEqual(v["claimed_probability_status"], "invalid",
+                             source)
+            self.assertIsNone(v["confidence"], source)
+            self.assertIsNone(v["c_hat"], source)
+
+    def test_coherence_missing_or_null_specifier_join_fault(self):
+        obj = claim(ident=dict(IDENT, specifier=""))
+        for mutate in ("missing", "null"):
+            v = verdict(claimed_probability=copy.deepcopy(obj),
+                        specifier="")
+            if mutate == "missing":
+                del v["specifier"]
+            else:
+                v["specifier"] = None
+            cg.normalise(v)
+            self.assertEqual(v["claimed_probability_status"], "invalid",
+                             mutate)
+            self.assertIn("specifier",
+                          v["claimed_probability_reason"], mutate)
+            self.assertIsNone(v["confidence"], mutate)
+
+    def test_stale_clear_stamp_not_second_source(self):
+        obj = claim()
+        v = verdict(outcome="Under",
+                    arbiter={"chosen_engine": "goat",
+                             "claimed_probability": copy.deepcopy(obj),
+                             "final_pick": {
+                                 "claimed_probability":
+                                     copy.deepcopy(obj)}})
+        cg.normalise(v)
+        self.assertNotIn("claimed_probability", v)
+        self.assertNotIn("claimed_probability", v["arbiter"])
+        self.assertNotIn("claimed_probability",
+                         v["arbiter"]["final_pick"])
+        self.assertEqual(v["claimed_probability_stale_reason"],
+                         "identity_changed_after_signing")
+
+    def _final_pick(self, leg_over=None, signing_over=None,
+                    core_over=None):
+        import arbiter_live as live
+        leg = {"market_name": "Over/Under", "specifier": "2.5",
+               "outcome": "Over"}
+        leg.update(leg_over or {})
+        clean = {"decision": "pick", "leg": leg, "event_id": "sr:match:1",
+                 "odds": 1.8, "probability": 0.6, "engine": "goat"}
+        core = {"slip_score": 1.0, "probability_source": "verdict",
+                "p_push": None}
+        core.update(core_over or {})
+        signing = {"board_date": "2026-12-26", "generation_id": "gen-1",
+                   "generation_binding_limit": None,
+                   "signed_at_wat": "2026-12-26T01:00:00+01:00"}
+        signing.update(signing_over or {})
+        return live._final_pick(
+            clean, core, {"chosen": "goat"}, {}, signing=signing)
+
+    def test_signing_refusals_named_never_crash(self):
+        cases = [
+            ({"leg_over": {"specifier": None}},
+             "claimed_probability_specifier_null"),
+            ({"signing_over": {"generation_id": "",
+                               "generation_binding_limit": "named"}},
+             "claimed_probability_generation_binding_invalid"),
+            ({"core_over": {"p_push": 9.0}},
+             "claimed_probability_push_invalid"),
+            ({"signing_over": {"board_date": "garbage"}},
+             "claimed_probability_board_date_invalid"),
+        ]
+        for kwargs, reason in cases:
+            final = self._final_pick(**kwargs)
+            self.assertIsNotNone(final, reason)
+            self.assertIsNone(final["claimed_probability"], reason)
+            self.assertEqual(final["claimed_probability_status"],
+                             "missing", reason)
+            self.assertEqual(final["claimed_probability_reason"], reason)
+
+    def test_producer_recomputed_status_and_fail_closed_reasons(self):
+        import arbiter_producer as producer
+        # Label says present, object is market-source invalid: stamp
+        # must carry recomputed invalid, never the copied label.
+        obj = claim(source="bucket_fair_fallback_named",
+                    ident=dict(IDENT, event_id="sr:1",
+                               specifier="total=1.5",
+                               outcome="Over 1.5"))
+        final = {"event_id": "sr:1", "market": "Over/Under",
+                 "specifier": "total=1.5", "outcome": "Over 1.5",
+                 "odds": 1.42, "probability": 0.6,
+                 "chosen_engine": "goat", "agreement": True,
+                 "claimed_probability": obj,
+                 "claimed_probability_status": "present",
+                 "claimed_probability_reason": None}
+        leg = {"market_name": "Over/Under", "specifier": "total=1.5",
+               "outcome": "Over 1.5"}
+        result = {"fixtures": [{
+            "event_id": "sr:1", "final_pick": final,
+            "record": {"slip_eligible": True, "path": "deterministic"},
+            "goat_card": {"leg": leg, "core": {}, "decision": "pick"},
+            "oracle_card": {"leg": leg, "core": {}, "decision": "pick"},
+            "presentation": None}]}
+        row_in = {"eventId": "sr:1", "verdict": "SELECTION",
+                  "market": "Over/Under", "specifier": "total=1.5",
+                  "outcome": "Over 1.5", "odds": 1.40,
+                  "confidence": 99.0}
+        applied = producer.apply_to_verdicts(result, [row_in])
+        stamp = applied[0]["arbiter"]
+        self.assertEqual(stamp["claimed_probability_status"], "invalid")
+        self.assertEqual(stamp["claimed_probability_reason"],
+                         "probability_source_not_engine_claim")
+        # Self-hashed garbage basis evidence fails closed, not audit.
+        bad = claim(ident=dict(IDENT, event_id="sr:1",
+                               specifier="total=1.5",
+                               outcome="Over 1.5"))
+        bad["basis_evidence"] = "anything"
+        bad["claimed_probability_sha256"] = cp.claimed_hash(bad)
+        final["claimed_probability"] = bad
+        applied = producer.apply_to_verdicts(result, [dict(row_in)])
+        self.assertFalse(applied[0]["arbiter_final"])
+        self.assertIn("basis_evidence",
+                      applied[0]["double_chance_cover_refused_reason"])
+
+    def test_board_missing_specifier_null_pair(self):
+        import board_presentation as bp
+        obj = claim(ident=dict(IDENT, specifier=""))
+        v = {"eventId": "sr:match:1", "market": "Over/Under",
+             "outcome": "Over", "odds": 1.8, "verdict": "SELECTION",
+             "confidence": 99.0, "chosen_engine": "goat",
+             "arbiter_final": True, "claimed_probability": obj}
+        data = bp.board_data([v], "2026-12-26T01:00:00+01:00")
+        card = data["cards"][0]
+        self.assertIsNone(card["confidence_pct"])
+        self.assertEqual(card["claimed_probability_status"], "invalid")
+        self.assertIn("specifier", card["claimed_probability_reason"])

@@ -308,30 +308,36 @@ def _final_pick(clean, core, record, fixture, bucket_hash=None,
     claimed_status = "missing"
     claimed_reason = "claimed_probability_signing_context_absent"
     if signing:
-        claimed = claimed_probability.build_claimed_probability(
-            probability_fraction=clean["probability"],
-            chosen_engine=clean["engine"],
-            identity={"event_id": clean["event_id"],
-                      "market": leg["market_name"],
-                      "specifier": leg["specifier"],
-                      "outcome": leg["outcome"]},
-            board_date=signing["board_date"],
-            generation_id=signing.get("generation_id"),
-            generation_binding_limit=signing.get(
-                "generation_binding_limit"),
-            signed_at_wat=signing["signed_at_wat"],
-            source_card_field="clean.probability",
-            probability_source=core.get("probability_source"),
-            push_probability_fraction=core.get("p_push"),
-            odds_snapshot_id=provenance.get("odds_snapshot_id"))
-        claimed_status, claimed_reason = (
-            claimed_probability.validate_claimed_probability(
-                claimed,
-                {"event_id": clean["event_id"],
-                 "market": leg["market_name"],
-                 "specifier": leg["specifier"],
-                 "outcome": leg["outcome"]},
-                clean["engine"]))
+        _identity = {"event_id": clean.get("event_id"),
+                     "market": leg.get("market_name"),
+                     "outcome": leg.get("outcome")}
+        if "specifier" in leg:
+            _identity["specifier"] = leg.get("specifier")
+        try:
+            claimed = claimed_probability.build_claimed_probability(
+                probability_fraction=clean.get("probability"),
+                chosen_engine=clean.get("engine"),
+                identity=_identity,
+                board_date=signing.get("board_date"),
+                generation_id=signing.get("generation_id"),
+                generation_binding_limit=signing.get(
+                    "generation_binding_limit"),
+                signed_at_wat=signing.get("signed_at_wat"),
+                source_card_field="clean.probability",
+                probability_source=core.get("probability_source"),
+                push_probability_fraction=core.get("p_push"),
+                odds_snapshot_id=provenance.get("odds_snapshot_id"))
+        except ValueError as exc:
+            # Signing fails closed by name. A malformed leg or
+            # signing context prints missing claim with the reason;
+            # it never crashes the run and never invents a value.
+            claimed = None
+            claimed_status = "missing"
+            claimed_reason = str(exc)
+        else:
+            claimed_status, claimed_reason = (
+                claimed_probability.validate_claimed_probability(
+                    claimed, _identity, clean.get("engine")))
     return dict({
         "source": "arbiter_final",
         "event_id": clean["event_id"],
