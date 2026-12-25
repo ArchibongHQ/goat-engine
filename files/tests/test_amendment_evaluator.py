@@ -731,6 +731,33 @@ class RobustnessTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertIn(code, self.refusal_codes(change))
 
+    def test_empty_record_and_sections_refuse_by_name(self):
+        def empty_record(bundle):
+            bundle["record"] = {}
+        self.assertIn("missing_field",
+                      self.refusal_codes(empty_record))
+        for section in ("header", "permission_block", "timing",
+                        "verdict"):
+            with self.subTest(section=section):
+                def empty_section(bundle, section=section):
+                    bundle["record"][section] = {}
+                self.assertIn("missing_field",
+                              self.refusal_codes(empty_section))
+        def empty_row(bundle):
+            bundle["record"]["amendment_rows"] = [{}]
+        self.assertIn("missing_field", self.refusal_codes(empty_row))
+
+    def test_enum_error_never_echoes_found_value(self):
+        probe = "".join(map(chr, [115, 107, 45])) + "x" * 24
+        bundle = build_bundle()
+        bundle["record"]["amendment_rows"][0]["disposition"] = probe
+        result = evaluator.evaluate_amendment(
+            bundle, allow_synthetic=True)
+        self.assertTrue(result["refusal"], result)
+        self.assertIn("unknown_enum",
+                      [e["code"] for e in result["errors"]])
+        self.assertNotIn(probe, json.dumps(result))
+
     def test_strict_load_refusals(self):
         for data in (b'{"a": 1, "a": 2}', b'{"a": 1} trailing',
                      b'{"a": NaN}', b'not json'):
@@ -803,6 +830,51 @@ class RobustnessTests(unittest.TestCase):
                 "context": {}}))
             with self.assertRaises(evaluator.RefusalError):
                 evaluator.load_bundle(manifest, root, manifest)
+
+    def test_wrapper_malformed_manifest_refuses_no_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out.json"
+            cases = []
+            cases.append(root / "absent-manifest.json")
+            list_manifest = root / "list-manifest.json"
+            list_manifest.write_text("[]")
+            cases.append(list_manifest)
+            list_artefacts = root / "list-artefacts.json"
+            list_artefacts.write_text(json.dumps(
+                {"artefacts": [], "context": {}}))
+            cases.append(list_artefacts)
+            list_context = root / "list-context.json"
+            list_context.write_text(json.dumps(
+                {"artefacts": {}, "context": []}))
+            cases.append(list_context)
+            for manifest in cases:
+                with self.subTest(manifest=manifest.name):
+                    with self.assertRaises(
+                            evaluator.RefusalError) as caught:
+                        evaluator.load_bundle(manifest, root, out)
+                    self.assertIn(
+                        "missing_input",
+                        [e["code"] for e in caught.exception.errors])
+                    self.assertFalse(out.exists())
+                    self.assertEqual(evaluator.main([
+                        "--bundle", str(manifest), "--root", str(root),
+                        "--out", str(out)]), 2)
+                    self.assertFalse(out.exists())
+
+    def test_wrapper_empty_record_refuses_exit_two_no_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "record.json").write_text("{}")
+            manifest = root / "bundle.json"
+            manifest.write_text(json.dumps({
+                "artefacts": {"record": "record.json"},
+                "context": {}}))
+            out = root / "out.json"
+            self.assertEqual(evaluator.main([
+                "--bundle", str(manifest), "--root", str(root),
+                "--out", str(out)]), 2)
+            self.assertFalse(out.exists())
 
     def test_compare_hash_maps_moved_byte(self):
         before = {"a.txt": "1" * 64}

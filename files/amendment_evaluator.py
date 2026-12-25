@@ -215,16 +215,19 @@ class _Schema:
         if not isinstance(obj, dict):
             self.err("wrong_type", path, "expected an object")
             return False
+        complete = True
         for field in fields:
             if field not in obj:
+                complete = False
                 self.err("missing_field", path + "." + field,
                          "required field is missing")
         for field in obj:
             if field not in fields:
+                complete = False
                 self.err("unknown_field", path + "." + field,
                          "unknown field refuses; the record cannot "
                          "grade itself or state its own hash rule")
-        return True
+        return complete
 
     def string(self, value, path, allow_null=False):
         if value is None:
@@ -314,8 +317,11 @@ class _Schema:
         elif not isinstance(value, str):
             self.err("wrong_type", path, "expected a string")
         elif value not in allowed:
+            expected = ", ".join(
+                item if item else "(blank)" for item in allowed)
             self.err("unknown_enum", path,
-                     "value %r is not in the closed enum" % value)
+                     "value is not in the closed enum; expected "
+                     "one of: " + expected)
 
     def array(self, value, path):
         if value is None:
@@ -1933,10 +1939,32 @@ def load_bundle(bundle_path, bundle_root, output_path):
     root = Path(bundle_root)
     manifest_file = Path(bundle_path)
     output_file = Path(output_path)
-    manifest = strict_load_json_bytes(
-        manifest_file.read_bytes(), "bundle manifest")
-    artefacts = manifest.get("artefacts") or {}
-    context = manifest.get("context") or {}
+    try:
+        manifest_bytes = manifest_file.read_bytes()
+    except OSError:
+        raise RefusalError([_error(
+            "missing_input", "bundle",
+            "bundle manifest is missing or unreadable; judgement "
+            "stops by that input name")])
+    manifest = strict_load_json_bytes(manifest_bytes,
+                                      "bundle manifest")
+    if not isinstance(manifest, dict):
+        raise RefusalError([_error(
+            "missing_input", "bundle.manifest",
+            "bundle manifest is not an object; judgement stops "
+            "by that input name")])
+    artefacts = manifest.get("artefacts", {})
+    if not isinstance(artefacts, dict):
+        raise RefusalError([_error(
+            "missing_input", "artefacts",
+            "bundle artefacts is not an object; judgement stops "
+            "by that input name")])
+    context = manifest.get("context", {})
+    if not isinstance(context, dict):
+        raise RefusalError([_error(
+            "missing_input", "context",
+            "bundle context is not an object; judgement stops "
+            "by that input name")])
     paths = {}
     for name, relative in artefacts.items():
         if not isinstance(relative, str):
@@ -2005,6 +2033,8 @@ def load_bundle(bundle_path, bundle_root, output_path):
     moved = compare_hash_maps(before, after)
     if moved is not None:
         raise RefusalError([moved])
+    if result.get("refusal"):
+        raise RefusalError(result["errors"])
     output_file.write_bytes(canonical_json_bytes(result))
     return result
 
