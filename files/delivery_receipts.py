@@ -349,16 +349,46 @@ def _deep_sanitise_conflicts(value):
     prints by name; generation_conflict is the one key the
     gates search anywhere, so it is the one deep-sanitised.
     The copy also stops the merge mutating source rows.
+
+    Iterative with an explicit stack, matching the two conflict
+    searchers: planted nesting depth that JSON parse, search,
+    and dump each handle must merge labelled, not crash gate
+    and Feeling readers with RecursionError. A direct cycle
+    cannot arrive through JSON; it is refused by name instead
+    of looping, while a shared subrecord copied twice stays
+    two copies, as the recursive form made.
     """
-    if isinstance(value, dict):
-        return {
-            key: (_safe_conflict_label(item)
-                  if key == "generation_conflict" and item
-                  else _deep_sanitise_conflicts(item))
-            for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_deep_sanitise_conflicts(item) for item in value]
-    return value
+    if not isinstance(value, (dict, list, tuple)):
+        return value
+    root = {} if isinstance(value, dict) else []
+    active = set()
+    stack = [(value, root, False)]
+    while stack:
+        source, target, exiting = stack.pop()
+        if exiting:
+            active.discard(id(source))
+            continue
+        if id(source) in active:
+            raise ReceiptError(
+                "receipts record has a cyclic nested value")
+        active.add(id(source))
+        stack.append((source, target, True))
+        if isinstance(source, dict):
+            items = source.items()
+        else:
+            target.extend([None] * len(source))
+            items = enumerate(source)
+        for key, item in items:
+            if (isinstance(source, dict)
+                    and key == "generation_conflict" and item):
+                target[key] = _safe_conflict_label(item)
+            elif isinstance(item, (dict, list, tuple)):
+                child = {} if isinstance(item, dict) else []
+                target[key] = child
+                stack.append((item, child, False))
+            else:
+                target[key] = item
+    return root
 
 
 def load_delivery_receipts_set(path_or_run_dir):
