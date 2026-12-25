@@ -823,7 +823,8 @@ def _resolve_artefact(item, roots, row_id, path, failures):
     """Raw artefact bytes or None, with root containment enforced."""
     root_name = item.get("artefact_root")
     rel = item.get("artefact_path")
-    if root_name not in roots or not _nonempty(rel):
+    if not isinstance(root_name, str) or root_name not in roots \
+            or not _nonempty(rel):
         failures.add("field_type_invalid", row_id, path + "/artefact_path")
         return None
     rel_path = Path(rel)
@@ -856,7 +857,8 @@ def _extract(data, field_path, extractor_id, extractors, row_id,
              path, failures):
     """Extracted field value, or the _MISSING sentinel."""
     if extractor_id is not None:
-        fn = (extractors or {}).get(extractor_id)
+        fn = (extractors or {}).get(extractor_id) \
+            if isinstance(extractor_id, str) else None
         if fn is None:
             failures.add("extractor_unsupported", row_id,
                          path + "/extractor_id")
@@ -1146,7 +1148,9 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
                          path, failures):
         return False
     ok = True
-    extension = row.get("d06_extension") or {}
+    extension = row.get("d06_extension")
+    if not isinstance(extension, dict):
+        extension = {}
     standard = extension.get("standard_applied")
     set_aside = extension.get("standard_set_aside")
     gap_class = d06_ruling.get("gap_class")
@@ -1157,6 +1161,12 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
         failures.add("field_type_invalid", row_id,
                      path + "/uncovered_classes")
         uncovered = []
+        ok = False
+    if any(not isinstance(value, str) for value in uncovered):
+        failures.add("field_type_invalid", row_id,
+                     path + "/uncovered_classes")
+        uncovered = [value for value in uncovered
+                     if isinstance(value, str)]
         ok = False
     if len(set(uncovered)) != len(uncovered):
         failures.add("field_type_invalid", row_id,
@@ -1262,6 +1272,7 @@ def _check_d06_ruling(row, ruling, envelope, evidence_results,
     producer_roles = {
         r["item"].get("producer_role")
         for eid, r in evidence_results.items()
+        if isinstance(r["item"].get("producer_role"), str)
         if eid in dict((e, None) for e in
                        [x[0] for x in D06_REQUIRED])
     }
@@ -1318,7 +1329,9 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
         failures.add("ruling_text_hash_mismatch", row_id,
                      path + "/exact_text_sha256")
         ok = False
-    board_date = envelope.get("board_date") or ""
+    board_date = envelope.get("board_date")
+    if not isinstance(board_date, str):
+        board_date = ""
     for token in (row_id, "Peter Archibong"):
         if token not in exact_text:
             failures.add("ruling_object_invalid", row_id,
@@ -1437,7 +1450,11 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
                          observed="expiry bound")
             ok = False
     record_path = ruling.get("record_path")
-    if not _nonempty(record_path) or Path(record_path).is_absolute() \
+    if not _nonempty(record_path):
+        failures.add("artefact_root_escape", row_id,
+                     path + "/record_path")
+        ok = False
+    elif Path(record_path).is_absolute() \
             or ".." in Path(record_path).parts:
         failures.add("artefact_root_escape", row_id,
                      path + "/record_path")
@@ -1485,7 +1502,10 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
                 ok = False
             prior_row = None
             if isinstance(prior_binder, dict):
-                for candidate in prior_binder.get("rows", []):
+                prior_rows = prior_binder.get("rows")
+                if not isinstance(prior_rows, list):
+                    prior_rows = []
+                for candidate in prior_rows:
                     if isinstance(candidate, dict) and \
                             candidate.get("row_id") == "D14":
                         prior_row = candidate
@@ -1501,10 +1521,15 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
                                  path + "/pre_ruling_freeze/"
                                         "row_record_sha256")
                     ok = False
-                prior_remainder = prior_row.get("remainder") or ""
+                prior_remainder = prior_row.get("remainder")
+                if not isinstance(prior_remainder, str):
+                    prior_remainder = ""
+                row_remainder = row.get("remainder")
+                if not isinstance(row_remainder, str):
+                    row_remainder = ""
                 if _sha(prior_remainder.encode()) != \
                         pre["remainder_sha256"] or \
-                        _sha((row.get("remainder") or "").encode()) != \
+                        _sha(row_remainder.encode()) != \
                         pre["remainder_sha256"]:
                     failures.add("d14_remainder_changed", row_id,
                                  "rows/D14/remainder")
@@ -1531,7 +1556,9 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
                          path + "/adopted_narrowing")
             ok = False
         else:
-            adopted_text = adopted.get("exact_text") or ""
+            adopted_text = adopted.get("exact_text")
+            if not isinstance(adopted_text, str):
+                adopted_text = ""
             if adopted.get("exact_text_sha256") != \
                     _sha(adopted_text.encode()) or \
                     adopted.get("exact_text_sha256") not in related or \
@@ -2101,9 +2128,11 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
     matrix_source = binder.get("matrix_source")
     if _exact_fields(matrix_source, {"path", "sha256"}, None,
                      "matrix_source", failures):
-        if not _nonempty(matrix_source.get("path")) or \
-                Path(matrix_source.get("path") or "").is_absolute() or \
-                ".." in Path(matrix_source.get("path") or "").parts:
+        if not _nonempty(matrix_source.get("path")):
+            failures.add("artefact_root_escape", None,
+                         "matrix_source/path")
+        elif Path(matrix_source["path"]).is_absolute() or \
+                ".." in Path(matrix_source["path"]).parts:
             failures.add("artefact_root_escape", None,
                          "matrix_source/path")
         if not _is_hash(matrix_source.get("sha256")):
@@ -2227,6 +2256,12 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
         for item in evidence:
             if not isinstance(item, dict):
                 continue
+            if not isinstance(item.get("artefact_root"), str) or \
+                    not isinstance(item.get("artefact_path"), str):
+                failures.add("field_type_invalid",
+                             row.get("row_id"),
+                             "artefact_inventory_sha256")
+                continue
             key = (item.get("artefact_root"), item.get("artefact_path"))
             entry = {
                 "artefact_root": item.get("artefact_root"),
@@ -2240,6 +2275,7 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
                              "artefact_inventory_sha256")
             entries[key] = entry
     if isinstance(matrix_source, dict) and \
+            isinstance(matrix_source.get("path"), str) and \
             matrix_source_bytes is not None:
         key = ("run_folder", matrix_source.get("path"))
         entry = {

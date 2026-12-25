@@ -5,8 +5,9 @@ outside the gate manifest. No pipeline, booker, watcher, release
 gate, or delivery path calls this module. The producer assembles
 one canonical candidate binder from supplied row inputs and
 refuses, by named code, any shape it can already see is unbound:
-status before other than the frozen 25 December status supplied
-by the caller, future capture or ruling times, the frozen
+status before other than the frozen 25 December status map bound
+to its source artefact by path, hash, and byte count, future
+capture or ruling times, the frozen
 25 December generation offered as tomorrow proof, verbatim source
 text whose hash does not bind, traceability offered as proof,
 maker equals reviewer, evidence generation or head unbound from
@@ -32,7 +33,7 @@ a credential, or ruling text.
 """
 
 import hashlib
-import json
+import math
 import re
 import unicodedata
 from datetime import datetime
@@ -94,6 +95,70 @@ def _refuse(code, row_id=None, field=None):
     raise ProducerRefusal(code, row_id, field)
 
 
+def _is_hash(value):
+    return isinstance(value, str) and bool(_HASH_RE.match(value))
+
+
+def _is_commit(value):
+    return isinstance(value, str) and bool(_COMMIT_RE.match(value))
+
+
+def _has_surrogate(text):
+    return any(0xD800 <= ord(char) <= 0xDFFF for char in text)
+
+
+def _shape_ok(value, path=()):
+    """One JSON shape guard family for supplied spec shapes.
+
+    Records, lists, strings without lone surrogates, finite
+    numbers, booleans, and null only, depth capped like the
+    validator parse. The frozen status source content is the one
+    bytes field and is judged by its own hash check.
+    """
+    if path == ("frozen_status_source", "content"):
+        return isinstance(value, (bytes, bytearray, str))
+    stack = [(value, path, 0)]
+    while stack:
+        node, node_path, depth = stack.pop()
+        if depth > 100:
+            return False
+        if node_path == ("frozen_status_source", "content"):
+            if not isinstance(node, (bytes, bytearray, str)):
+                return False
+            continue
+        if node is None or isinstance(node, bool):
+            continue
+        if isinstance(node, int):
+            continue
+        if isinstance(node, float):
+            if not math.isfinite(node):
+                return False
+            continue
+        if isinstance(node, str):
+            if _has_surrogate(node):
+                return False
+            continue
+        if isinstance(node, list):
+            stack.extend(
+                (item, node_path + (index,), depth + 1)
+                for index, item in enumerate(node))
+            continue
+        if isinstance(node, dict):
+            for key, item in node.items():
+                if not isinstance(key, str) or _has_surrogate(key):
+                    return False
+                stack.append((item, node_path + (key,), depth + 1))
+            continue
+        return False
+    return True
+
+
+def _bytes_or_none(value):
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    return None
+
+
 def _check_evidence(item, row_id, envelope, frozen_at):
     if not isinstance(item, dict):
         _refuse("field_type_invalid", row_id, "evidence")
@@ -116,13 +181,15 @@ def _check_evidence(item, row_id, envelope, frozen_at):
         _refuse("d06_required_for_invalid", row_id,
                 "evidence/required_for")
     path = item.get("artefact_path")
-    if not _nonempty(path) or Path(path).is_absolute() \
-            or ".." in Path(path).parts:
+    if not _nonempty(path):
+        _refuse("artefact_root_escape", row_id,
+                "evidence/artefact_path")
+    if Path(path).is_absolute() or ".." in Path(path).parts:
         _refuse("artefact_root_escape", row_id,
                 "evidence/artefact_path")
     if item.get("artefact_root") not in ("run_folder", "repository"):
         _refuse("enum_value_invalid", row_id, "evidence/artefact_root")
-    if not _HASH_RE.match(item.get("artefact_sha256") or ""):
+    if not _is_hash(item.get("artefact_sha256")):
         _refuse("field_type_invalid", row_id,
                 "evidence/artefact_sha256")
     byte_count = item.get("artefact_bytes")
@@ -138,7 +205,7 @@ def _check_evidence(item, row_id, envelope, frozen_at):
         value, digest = item.get(pair[0]), item.get(pair[1])
         if value is not None and digest is not None:
             _refuse("field_type_invalid", row_id, "evidence/" + pair[0])
-        if digest is not None and not _HASH_RE.match(digest or ""):
+        if digest is not None and not _is_hash(digest):
             _refuse("field_type_invalid", row_id, "evidence/" + pair[1])
     captured = _timestamp(item.get("captured_at_wat"))
     if captured is None:
@@ -182,8 +249,9 @@ def _check_ruling(ruling, row_id, envelope, frozen_at):
     if row_id not in text or envelope["board_date"] not in text:
         _refuse("ruling_text_unbound", row_id, "ruling/exact_text")
     scope = ruling.get("scope")
-    if not _nonempty(scope) or scope not in text \
-            or envelope["board_date"] not in scope:
+    if not _nonempty(scope):
+        _refuse("ruling_scope_unbound", row_id, "ruling/scope")
+    if scope not in text or envelope["board_date"] not in scope:
         _refuse("ruling_scope_unbound", row_id, "ruling/scope")
     if ruling.get("expiry_wat") is None \
             and ruling.get("expiry_event") is None:
@@ -203,11 +271,11 @@ def _check_ruling(ruling, row_id, envelope, frozen_at):
                 "ruling/readback_verified")
     related = ruling.get("related_narrowing_sha256")
     if not isinstance(related, list) \
-            or len(set(related)) != len(related) \
-            or any(not _HASH_RE.match(item or "") for item in related):
+            or any(not _is_hash(item) for item in related) \
+            or len(set(related)) != len(related):
         _refuse("related_narrowing_not_append_only_set", row_id,
                 "ruling/related_narrowing_sha256")
-    if not _HASH_RE.match(ruling.get("record_file_sha256") or ""):
+    if not _is_hash(ruling.get("record_file_sha256")):
         _refuse("field_type_invalid", row_id,
                 "ruling/record_file_sha256")
     return {field: ruling.get(field)
@@ -217,11 +285,19 @@ def _check_ruling(ruling, row_id, envelope, frozen_at):
 def produce_candidate(spec):
     """Assemble one canonical candidate binder from supplied inputs.
 
-    Returns (binder, canonical_bytes). Raises ProducerRefusal with
-    a named code on any unbound shape. Derives no status, judges
-    no real binder, and grants nothing.
+    Returns (binder, canonical_bytes, freeze_provenance). The
+    provenance records the frozen status source artefact path,
+    hash, and byte count, the frozen map hash, board date, and
+    binder hash, for the S3 freeze record beside the binder hash.
+    Raises ProducerRefusal with a named code on any unbound shape.
+    Derives no status, judges no real binder, and grants nothing.
+    The frozen status source content must be the exact frozen
+    artefact bytes in the shape {"status_before": {row: status}};
+    S3 sources that artefact and records its hash, never a silent
+    transform of some other census format. Board date truth is
+    owned by the validator expected date and the S3 caller.
     """
-    if not isinstance(spec, dict):
+    if not isinstance(spec, dict) or not _shape_ok(spec):
         _refuse("field_type_invalid", None, "spec")
     frozen_at = _timestamp(spec.get("frozen_at_wat"))
     if frozen_at is None:
@@ -240,19 +316,24 @@ def produce_candidate(spec):
         _refuse("field_type_invalid", None, "created_by_role")
     if spec["created_by_role"] == spec["reviewer_role"]:
         _refuse("maker_equals_reviewer", None, "reviewer_role")
-    head = spec.get("head") or {}
+    head = spec.get("head")
+    if not isinstance(head, dict):
+        _refuse("field_type_invalid", None, "head")
     for field in ("merged_commit", "tree_sha", "origin_commit"):
-        if not _COMMIT_RE.match(head.get(field) or ""):
+        if not _is_commit(head.get(field)):
             _refuse("field_type_invalid", None, "head/" + field)
     if head["merged_commit"].startswith(validator.FROZEN_HEAD_PREFIX):
         _refuse("frozen25_generation_not_tomorrow_proof", None,
                 "head/merged_commit")
-    matrix = spec.get("matrix_source") or {}
-    if not _nonempty(matrix.get("path")) \
-            or Path(matrix["path"]).is_absolute() \
+    matrix = spec.get("matrix_source")
+    if not isinstance(matrix, dict):
+        _refuse("field_type_invalid", None, "matrix_source")
+    if not _nonempty(matrix.get("path")):
+        _refuse("artefact_root_escape", None, "matrix_source/path")
+    if Path(matrix["path"]).is_absolute() \
             or ".." in Path(matrix["path"]).parts:
         _refuse("artefact_root_escape", None, "matrix_source/path")
-    if not _HASH_RE.match(matrix.get("sha256") or "") \
+    if not _is_hash(matrix.get("sha256")) \
             or not isinstance(matrix.get("bytes"), int) \
             or isinstance(matrix.get("bytes"), bool) \
             or matrix["bytes"] < 0:
@@ -262,6 +343,42 @@ def produce_candidate(spec):
             or set(frozen_before) != set(validator.ROW_IDS):
         _refuse("status_before_not_frozen25", None,
                 "frozen_status_before")
+    frozen_source = spec.get("frozen_status_source")
+    source_map = None
+    if isinstance(frozen_source, dict) \
+            and _nonempty(frozen_source.get("path")) \
+            and not Path(frozen_source["path"]).is_absolute() \
+            and ".." not in Path(frozen_source["path"]).parts:
+        content = frozen_source.get("content")
+        if isinstance(content, str):
+            try:
+                content = content.encode("utf-8")
+            except UnicodeEncodeError:
+                content = None
+        elif isinstance(content, bytearray):
+            content = bytes(content)
+        elif not isinstance(content, bytes):
+            content = None
+        if content is not None \
+                and _is_hash(frozen_source.get("sha256")) \
+                and frozen_source["sha256"] == _sha(content) \
+                and isinstance(frozen_source.get("bytes"), int) \
+                and not isinstance(frozen_source.get("bytes"), bool) \
+                and frozen_source["bytes"] == len(content):
+            try:
+                parsed_source = validator._strict_parse(content)
+            except validator._ParseRefusal:
+                parsed_source = None
+            if isinstance(parsed_source, dict) \
+                    and set(parsed_source) == {"status_before"} \
+                    and isinstance(parsed_source["status_before"],
+                                   dict):
+                source_map = parsed_source["status_before"]
+    if source_map is None or source_map != frozen_before or any(
+            value not in STATUS_VALUES[:3]
+            for value in source_map.values()):
+        _refuse("frozen_status_source_mismatch", None,
+                "frozen_status_source")
     rows_in = spec.get("rows")
     if not isinstance(rows_in, list) \
             or [row.get("row_id") for row in rows_in
@@ -284,7 +401,9 @@ def produce_candidate(spec):
             _refuse("enum_value_invalid", row_id, "status_after")
         if row_in.get("ship_disposition") not in DISPOSITION_VALUES:
             _refuse("enum_value_invalid", row_id, "ship_disposition")
-        source_in = row_in.get("directive_source") or {}
+        source_in = row_in.get("directive_source")
+        if not isinstance(source_in, dict):
+            _refuse("field_type_invalid", row_id, "directive_source")
         verbatim = source_in.get("verbatim_status")
         if verbatim not in ("exact", "partial", "unknown"):
             _refuse("enum_value_invalid", row_id,
@@ -296,7 +415,7 @@ def produce_candidate(spec):
                     or digest != _sha(text.encode("utf-8")):
                 _refuse("verbatim_text_hash_mismatch", row_id,
                         "directive_source/verbatim_text_sha256")
-        if verbatim == "exact" and not _HASH_RE.match(digest or ""):
+        if verbatim == "exact" and not _is_hash(digest):
             _refuse("verbatim_text_hash_mismatch", row_id,
                     "directive_source/verbatim_text_sha256")
         if verbatim == "unknown" and digest is not None:
@@ -305,9 +424,14 @@ def produce_candidate(spec):
         if not _nonempty(source_in.get("registry_ref")):
             _refuse("field_type_invalid", row_id,
                     "directive_source/registry_ref")
+        evidence_in = row_in.get("evidence")
+        if evidence_in is None:
+            evidence_in = []
+        if not isinstance(evidence_in, list):
+            _refuse("field_type_invalid", row_id, "evidence")
         evidence = [
             _check_evidence(item, row_id, envelope, frozen_at)
-            for item in row_in.get("evidence") or []
+            for item in evidence_in
         ]
         if row_in.get("status_after") in ("proven", "proven_narrow") \
                 and not any(
@@ -407,15 +531,56 @@ def produce_candidate(spec):
         row["row_record_sha256"] = _canonical_sha(body)
     body = {k: v for k, v in binder.items() if k != "binder_sha256"}
     binder["binder_sha256"] = _canonical_sha(body)
-    return binder, validator.canonical_json(binder)
+    provenance = {
+        "frozen_status_source": {
+            "path": frozen_source["path"],
+            "sha256": frozen_source["sha256"],
+            "bytes": frozen_source["bytes"],
+        },
+        "frozen_status_before_sha256": _canonical_sha(frozen_before),
+        "board_date": spec["board_date"],
+        "binder_sha256": binder["binder_sha256"],
+    }
+    return binder, validator.canonical_json(binder), provenance
 
 
 def _parse_binder(binder_bytes):
+    """Strict parse through the validator parse, one truth.
+
+    Returns (binder_or_None, failure_code_or_None). Duplicate
+    keys, non-finite numbers, lone surrogates, byte order mark,
+    trailing data, and deep nesting refuse by the validator code
+    instead of last-wins plain parsing or a recursion traceback.
+    """
+    raw = _bytes_or_none(binder_bytes)
+    if raw is None:
+        return None, "invalid_json"
     try:
-        binder = json.loads(binder_bytes.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    return binder if isinstance(binder, dict) else None
+        binder = validator._strict_parse(raw)
+    except validator._ParseRefusal as refusal:
+        return None, refusal.code
+    if not isinstance(binder, dict):
+        return None, "field_type_invalid"
+    return binder, None
+
+
+def _counts_equal(recorded, recomputed):
+    """Recorded counts equal recomputed, bool never a count."""
+    if not isinstance(recorded, dict) \
+            or set(recorded) != set(recomputed):
+        return False
+    return all(
+        isinstance(recorded[key], int)
+        and not isinstance(recorded[key], bool)
+        and recorded[key] == recomputed[key]
+        for key in recomputed)
+
+
+_HASH_FAILURE_CODES = {
+    "invalid_json", "duplicate_json_key", "non_finite_number",
+    "binder_hash_mismatch", "row_record_hash_mismatch",
+    "inventory_hash_mismatch", "inventory_entry_conflict",
+}
 
 
 def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
@@ -426,16 +591,20 @@ def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
 
     Hash and count recomputation here is independent code. Status
     and disposition derivation is the validator alone, named in
-    the verdict, so no second derivation can drift. Grants
-    nothing.
+    the verdict, so no second derivation can drift. The booleans
+    never read clean beside a structural or inventory failure:
+    strict parse refuses duplicate keys, bool is never a count,
+    and inventory conflict and mismatch are checked whether or
+    not matrix bytes are supplied. Grants nothing.
     """
-    binder = _parse_binder(binder_bytes)
+    raw = _bytes_or_none(binder_bytes)
     failures = []
     hashes_match = False
     counts_match = False
-    recomputed = _sha(binder_bytes)
+    recomputed = _sha(raw) if raw is not None else _sha(b"")
+    binder, parse_code = _parse_binder(binder_bytes)
     if binder is None:
-        failures.append("invalid_json")
+        failures.append(parse_code)
     else:
         body = {k: v for k, v in binder.items()
                 if k != "binder_sha256"}
@@ -446,10 +615,15 @@ def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
         hashes_match = binder.get("binder_sha256") == recomputed
         if not hashes_match and "binder_hash_mismatch" not in failures:
             failures.append("binder_hash_mismatch")
-        rows = binder.get("rows") if isinstance(
-            binder.get("rows"), list) else []
+        rows = binder.get("rows")
+        if not isinstance(rows, list):
+            failures.append("field_type_invalid")
+            rows = []
+            hashes_match = False
         for row in rows:
             if not isinstance(row, dict):
+                failures.append("field_type_invalid")
+                hashes_match = False
                 continue
             row_body = {k: v for k, v in row.items()
                         if k != "row_record_sha256"}
@@ -463,44 +637,77 @@ def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
                     failures.append("row_record_hash_mismatch")
         entries = {}
         conflict = False
+        inventory_invalid = False
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            for item in row.get("evidence") or []:
+            evidence = row.get("evidence")
+            if evidence is None:
+                evidence = []
+            if not isinstance(evidence, list):
+                failures.append("field_type_invalid")
+                inventory_invalid = True
+                continue
+            for item in evidence:
                 if not isinstance(item, dict):
+                    failures.append("field_type_invalid")
+                    inventory_invalid = True
                     continue
-                key = (item.get("artefact_root"),
-                       item.get("artefact_path"))
+                root_name = item.get("artefact_root")
+                rel_path = item.get("artefact_path")
+                if not isinstance(root_name, str) \
+                        or not isinstance(rel_path, str):
+                    failures.append("field_type_invalid")
+                    inventory_invalid = True
+                    continue
+                key = (root_name, rel_path)
                 entry = {
-                    "artefact_root": item.get("artefact_root"),
-                    "artefact_path": item.get("artefact_path"),
+                    "artefact_root": root_name,
+                    "artefact_path": rel_path,
                     "artefact_bytes": item.get("artefact_bytes"),
                     "artefact_sha256": item.get("artefact_sha256"),
                 }
                 if key in entries and entries[key] != entry:
                     conflict = True
                 entries[key] = entry
-        matrix = binder.get("matrix_source") or {}
-        if matrix_source_bytes is not None:
-            entries[("run_folder", matrix.get("path"))] = {
-                "artefact_root": "run_folder",
-                "artefact_path": matrix.get("path"),
-                "artefact_bytes": len(matrix_source_bytes),
-                "artefact_sha256": _sha(matrix_source_bytes),
-            }
-            inventory = [entries[key] for key in sorted(
-                entries, key=lambda k: (str(k[0]), str(k[1])))]
-            try:
-                inventory_hash = _canonical_sha(inventory)
-            except (TypeError, ValueError):
-                inventory_hash = None
-            if conflict:
-                failures.append("inventory_entry_conflict")
-                hashes_match = False
-            if binder.get("artefact_inventory_sha256") \
-                    != inventory_hash:
-                hashes_match = False
-                failures.append("inventory_hash_mismatch")
+        matrix = binder.get("matrix_source")
+        if not isinstance(matrix, dict):
+            failures.append("field_type_invalid")
+            inventory_invalid = True
+            matrix = {}
+        matrix_bytes = _bytes_or_none(matrix_source_bytes)
+        if matrix_source_bytes is not None and matrix_bytes is None:
+            failures.append("field_type_invalid")
+            inventory_invalid = True
+        if matrix_bytes is not None:
+            matrix_path = matrix.get("path")
+            if not isinstance(matrix_path, str):
+                failures.append("field_type_invalid")
+                inventory_invalid = True
+            else:
+                key = ("run_folder", matrix_path)
+                entry = {
+                    "artefact_root": "run_folder",
+                    "artefact_path": matrix_path,
+                    "artefact_bytes": len(matrix_bytes),
+                    "artefact_sha256": _sha(matrix_bytes),
+                }
+                if key in entries and entries[key] != entry:
+                    conflict = True
+                entries[key] = entry
+        inventory = [entries[key] for key in sorted(entries)]
+        try:
+            inventory_hash = _canonical_sha(inventory)
+        except (TypeError, ValueError):
+            inventory_hash = None
+        if conflict:
+            failures.append("inventory_entry_conflict")
+            hashes_match = False
+        if inventory_invalid:
+            hashes_match = False
+        if binder.get("artefact_inventory_sha256") != inventory_hash:
+            hashes_match = False
+            failures.append("inventory_hash_mismatch")
         status_counts = {value: 0 for value in STATUS_VALUES}
         disposition_counts = {value: 0 for value in DISPOSITION_VALUES}
         for row in rows:
@@ -510,22 +717,53 @@ def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
                 status_counts[row["status_after"]] += 1
             if row.get("ship_disposition") in disposition_counts:
                 disposition_counts[row["ship_disposition"]] += 1
-        recorded = binder.get("counts") or {}
-        counts_match = recorded.get("status") == status_counts \
-            and recorded.get("disposition") == disposition_counts
+        recorded = binder.get("counts")
+        if not isinstance(recorded, dict):
+            recorded = {}
+        counts_match = _counts_equal(
+            recorded.get("status"), status_counts) and _counts_equal(
+                recorded.get("disposition"), disposition_counts)
         if not counts_match:
             failures.append("counts_mismatch")
-    verdict = validator.validate_binder(
-        binder_bytes, roots,
-        matrix_source_bytes=matrix_source_bytes,
-        decision_record_bytes=decision_record_bytes,
-        prior_binder_bytes=prior_binder_bytes,
-        expected_board_date=expected_board_date,
-        mode="decision",
-    )
+    optional = {}
+    for name, value in (
+            ("matrix_source_bytes", matrix_source_bytes),
+            ("decision_record_bytes", decision_record_bytes),
+            ("prior_binder_bytes", prior_binder_bytes)):
+        converted = _bytes_or_none(value)
+        if value is not None and converted is None:
+            failures.append("field_type_invalid")
+            hashes_match = False
+            counts_match = False
+        optional[name] = converted
+    if raw is None or not isinstance(roots, dict):
+        if not isinstance(roots, dict):
+            failures.append("field_type_invalid")
+        verdict = validator._empty_verdict(
+            failures[0] if failures else "invalid_json",
+            None, recomputed)
+    else:
+        verdict = validator.validate_binder(
+            raw, roots,
+            matrix_source_bytes=optional["matrix_source_bytes"],
+            decision_record_bytes=optional["decision_record_bytes"],
+            prior_binder_bytes=optional["prior_binder_bytes"],
+            expected_board_date=expected_board_date,
+            mode="decision",
+        )
     for failure in verdict["failures"]:
         if failure["code"] not in failures:
             failures.append(failure["code"])
+        if failure["code"] in _HASH_FAILURE_CODES:
+            hashes_match = False
+        # Validator counts_mismatch is recorded against derived,
+        # a different claim from counts_match here, recorded
+        # against recomputed from rows. Folding it would break
+        # the honest synthetic shape that recomputes clean while
+        # deriving not ready. Only counts shape faults fold.
+        if failure["code"] == "field_type_invalid" and str(
+                failure.get("field_path") or "").startswith("counts"):
+            counts_match = False
     return {
         "schema_version": RECOMPUTE_SCHEMA,
         "derivation_source": "matrix_binder_validator",
@@ -563,48 +801,94 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
                           prior_binder_bytes=None):
     """Check attestation separation, windows, and record binding.
 
-    Related narrowing hashes are append-only against a supplied
-    prior binder: a removed hash refuses, and a related hash
-    alone never covers a row. Exotic spelling residue is named
-    as a limit for record reading at S3, never widened here.
+    Invalid frozen, recorded, captured, and attested times name
+    field_type_invalid instead of skipping their window. The D06
+    attester must be a nonempty role separate from creator and
+    evidence producers. A supplied prior binder that does not
+    strict-parse names prior_binder_unparseable instead of
+    emptying append-only checking. Related narrowing hashes are
+    append-only against that prior: a removed hash refuses, and
+    a related hash alone never covers a row. Malformed shapes
+    refuse by name, never by traceback. Exotic spelling residue
+    is named as a limit for record reading at S3, never widened
+    here. Bytes cannot prove Peter spoke the words.
     """
-    binder = _parse_binder(binder_bytes)
+    binder, parse_code = _parse_binder(binder_bytes)
     failures = []
     limits = []
     if binder is None:
         return {
             "schema_version": ATTESTATION_SCHEMA,
             "attestation_ok": False,
-            "failure_codes": ["invalid_json"],
+            "failure_codes": [parse_code],
             "limits": limits,
         }
+    record = _bytes_or_none(decision_record_bytes)
+    if decision_record_bytes is not None and record is None:
+        failures.append("field_type_invalid")
     frozen_at = _timestamp(binder.get("frozen_at_wat"))
-    if binder.get("created_by_role") == binder.get("reviewer_role"):
+    if frozen_at is None:
+        failures.append("field_type_invalid")
+    creator = binder.get("created_by_role")
+    reviewer = binder.get("reviewer_role")
+    if not _nonempty(creator) or not _nonempty(reviewer):
+        failures.append("field_type_invalid")
+    elif creator == reviewer:
         failures.append("maker_equals_reviewer")
     prior_related = {}
     if prior_binder_bytes is not None:
-        prior = _parse_binder(prior_binder_bytes) or {}
-        for row in prior.get("rows") or []:
-            if isinstance(row, dict) and isinstance(
-                    row.get("ruling"), dict):
-                prior_related[row.get("row_id")] = set(
-                    row["ruling"].get("related_narrowing_sha256")
-                    or [])
-    for row in binder.get("rows") or []:
+        prior, prior_code = _parse_binder(prior_binder_bytes)
+        if prior is None:
+            failures.append("prior_binder_unparseable")
+        else:
+            prior_rows = prior.get("rows")
+            if not isinstance(prior_rows, list):
+                failures.append("prior_binder_unparseable")
+                prior_rows = []
+            for row in prior_rows:
+                if not isinstance(row, dict):
+                    continue
+                ruling = row.get("ruling")
+                if not isinstance(ruling, dict):
+                    continue
+                related = ruling.get("related_narrowing_sha256")
+                if not isinstance(related, list) or any(
+                        not _is_hash(item) for item in related):
+                    failures.append(
+                        "related_narrowing_not_append_only_set")
+                    continue
+                if isinstance(row.get("row_id"), str):
+                    prior_related[row["row_id"]] = set(related)
+    rows = binder.get("rows")
+    if not isinstance(rows, list):
+        failures.append("field_type_invalid")
+        rows = []
+    for row in rows:
         if not isinstance(row, dict):
+            failures.append("field_type_invalid")
             continue
         row_id = row.get("row_id")
         producers = set()
-        for item in row.get("evidence") or []:
+        evidence = row.get("evidence")
+        if evidence is None:
+            evidence = []
+        if not isinstance(evidence, list):
+            failures.append("field_type_invalid")
+            evidence = []
+        for item in evidence:
             if not isinstance(item, dict):
+                failures.append("field_type_invalid")
                 continue
-            producers.add(item.get("producer_role"))
+            producer_role = item.get("producer_role")
+            if _nonempty(producer_role):
+                producers.add(producer_role)
+            elif item.get("reviewer_attested"):
+                failures.append("field_type_invalid")
             if item.get("source_kind") in validator.TRACEABILITY_KINDS \
                     and item.get("reviewer_attested"):
                 failures.append("attestation_on_traceability")
             if item.get("reviewer_attested") and \
-                    item.get("producer_role") \
-                    == item.get("reviewer_role"):
+                    producer_role == item.get("reviewer_role"):
                 failures.append("maker_equals_reviewer")
             captured = _timestamp(item.get("captured_at_wat"))
             if captured is None:
@@ -612,7 +896,10 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             elif frozen_at is not None and captured > frozen_at:
                 failures.append("capture_after_freeze")
         ruling = row.get("ruling")
+        if ruling is None:
+            continue
         if not isinstance(ruling, dict):
+            failures.append("field_type_invalid")
             continue
         limits.append(
             "Row %s ruling: bytes cannot prove Peter spoke the "
@@ -620,27 +907,36 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             "spaced-row, and distant unnamed shapes beside a valid "
             "assent are owned by producer, attestation, and S3 "
             "record reading." % row_id)
-        text = ruling.get("exact_text") or ""
-        if ruling.get("exact_text_sha256") \
-                != _sha(text.encode("utf-8")):
+        text = ruling.get("exact_text")
+        if not isinstance(text, str):
+            failures.append("field_type_invalid")
+            text = ""
+        try:
+            text_bytes = text.encode("utf-8")
+        except UnicodeEncodeError:
+            failures.append("field_type_invalid")
+            text_bytes = b""
+        if ruling.get("exact_text_sha256") != _sha(text_bytes):
             failures.append("ruling_exact_text_hash_mismatch")
         if ruling.get("readback_verified") is not True:
             failures.append("ruling_readback_unverified")
         recorded = _timestamp(ruling.get("recorded_at_wat"))
-        if recorded is not None and frozen_at is not None \
-                and recorded > frozen_at:
+        if recorded is None:
+            failures.append("field_type_invalid")
+        elif frozen_at is not None and recorded > frozen_at:
             failures.append("ruling_recorded_after_freeze")
-        if decision_record_bytes is not None:
-            if text.encode("utf-8") not in decision_record_bytes:
+        if record is not None:
+            if text_bytes not in record:
                 failures.append("ruling_text_not_in_record")
-            if ruling.get("record_file_sha256") \
-                    != _sha(decision_record_bytes):
+            if ruling.get("record_file_sha256") != _sha(record):
                 failures.append("ruling_record_hash_mismatch")
-        related = ruling.get("related_narrowing_sha256") or []
-        if len(set(related)) != len(related) or any(
-                not _HASH_RE.match(item or "") for item in related):
+        related = ruling.get("related_narrowing_sha256")
+        if not isinstance(related, list) or any(
+                not _is_hash(item) for item in related) or \
+                len(set(related)) != len(related):
             failures.append("related_narrowing_not_append_only_set")
-        if row_id in prior_related \
+            related = []
+        if isinstance(row_id, str) and row_id in prior_related \
                 and not prior_related[row_id] <= set(related):
             failures.append("related_narrowing_not_append_only_set")
         residue = _exotic_residue(text)
@@ -655,28 +951,34 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
         if isinstance(d06, dict) \
                 and d06.get("scope_matches_gap_class_attested"):
             attester = d06.get("scope_attested_by_role")
-            if attester in (binder.get("created_by_role"),) \
+            if not _nonempty(attester) or attester == creator \
                     or attester in producers:
                 failures.append("d06_attester_not_separate")
             attested_at = _timestamp(d06.get("scope_attested_at_wat"))
-            if attested_at is None or (
-                    recorded is not None and attested_at < recorded) \
+            if attested_at is None:
+                failures.append("field_type_invalid")
+                failures.append("d06_attestation_outside_window")
+            elif (recorded is not None and attested_at < recorded) \
                     or (frozen_at is not None
                         and attested_at > frozen_at):
                 failures.append("d06_attestation_outside_window")
+            extension = row.get("d06_extension")
+            if not isinstance(extension, dict):
+                extension = {}
             binding = {
                 "exact_text_sha256": ruling.get("exact_text_sha256"),
                 "gap_class": d06.get("gap_class"),
                 "uncovered_classes": d06.get("uncovered_classes"),
-                "standard_applied": (
-                    (row.get("d06_extension") or {}).get(
-                        "standard_applied")),
-                "standard_set_aside": (
-                    (row.get("d06_extension") or {}).get(
-                        "standard_set_aside")),
+                "standard_applied": extension.get("standard_applied"),
+                "standard_set_aside": extension.get(
+                    "standard_set_aside"),
             }
+            try:
+                binding_hash = _canonical_sha(binding)
+            except (TypeError, ValueError):
+                binding_hash = None
             if d06.get("scope_attestation_binding_sha256") \
-                    != _canonical_sha(binding):
+                    != binding_hash:
                 failures.append("d06_ruling_scope_unattested")
     return {
         "schema_version": ATTESTATION_SCHEMA,

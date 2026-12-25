@@ -128,6 +128,9 @@ class Fixture:
                     "standard_set_aside": None,
                     "overall_words": "Synthetic overall words.",
                 }
+        frozen_content = json.dumps(
+            {"status_before": frozen_before},
+            sort_keys=True).encode()
         return {
             "board_date": "2026-12-26",
             "generation_id": GEN,
@@ -148,6 +151,12 @@ class Fixture:
             "created_by_role": "Binder Creator Role",
             "reviewer_role": "Binder Reviewer Role",
             "frozen_status_before": frozen_before,
+            "frozen_status_source": {
+                "path": "frozen-status.json",
+                "sha256": sha(frozen_content),
+                "bytes": len(frozen_content),
+                "content": frozen_content,
+            },
             "rows": rows,
         }
 
@@ -166,7 +175,7 @@ class ProducerTests(unittest.TestCase):
         return caught.exception.code
 
     def test_candidate_canonical_hashes_and_counts(self):
-        binder, raw = producer.produce_candidate(self.fx.spec())
+        binder, raw, _prov = producer.produce_candidate(self.fx.spec())
         self.assertEqual(binder["schema_version"],
                          validator.BINDER_SCHEMA)
         self.assertEqual([r["row_id"] for r in binder["rows"]],
@@ -209,7 +218,7 @@ class ProducerTests(unittest.TestCase):
                          "verbatim_text_hash_mismatch")
         spec["rows"][0]["directive_source"]["verbatim_text_sha256"] = (
             sha(b"Synthetic directive words."))
-        binder, _raw = producer.produce_candidate(spec)
+        binder, _raw, _prov = producer.produce_candidate(spec)
         source = binder["rows"][0]["directive_source"]
         self.assertNotIn("verbatim_text", source)
 
@@ -248,7 +257,7 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(self.refuse_code(spec),
                          "d06_required_for_invalid")
         spec["rows"][5]["evidence"][0]["required_for"] = "status_move"
-        binder, _raw = producer.produce_candidate(spec)
+        binder, _raw, _prov = producer.produce_candidate(spec)
         self.assertIsNotNone(binder["rows"][5]["d06_extension"])
         spec = self.fx.spec()
         spec["rows"][0]["evidence"][0]["required_for"] = "status_move"
@@ -261,7 +270,7 @@ class ProducerTests(unittest.TestCase):
         row.update(status_after="violated", remainder="Synthetic gap.",
                    ship_disposition="ruled_for_board",
                    ruling=self.fx.ruling("D09"))
-        binder, _raw = producer.produce_candidate(spec)
+        binder, _raw, _prov = producer.produce_candidate(spec)
         self.assertEqual(binder["rows"][8]["ruling"]["decider"],
                          "Peter Archibong")
         spec = self.fx.spec()
@@ -290,7 +299,7 @@ class EvaluatorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.fx = Fixture(self.tmp.name)
-        self.binder, self.raw = producer.produce_candidate(
+        self.binder, self.raw, self.prov = producer.produce_candidate(
             self.fx.spec())
         self.roots = {"run_folder": self.fx.run,
                       "repository": self.fx.repo}
@@ -351,7 +360,7 @@ class EvaluatorTests(unittest.TestCase):
         ruling["record_file_sha256"] = sha(record)
         row.update(status_after="violated", remainder="Synthetic gap.",
                    ship_disposition="ruled_for_board", ruling=ruling)
-        binder, raw = producer.produce_candidate(spec)
+        binder, raw, _prov = producer.produce_candidate(spec)
         verdict = producer.evaluate_attestations(
             raw, decision_record_bytes=record)
         self.assertTrue(verdict["attestation_ok"], verdict)
@@ -381,12 +390,257 @@ class EvaluatorTests(unittest.TestCase):
         ruling["record_file_sha256"] = sha(record)
         row.update(status_after="violated", remainder="Synthetic gap.",
                    ship_disposition="ruled_for_board", ruling=ruling)
-        _binder, raw = producer.produce_candidate(spec)
+        _binder, raw, _prov = producer.produce_candidate(spec)
         verdict = producer.evaluate_attestations(
             raw, decision_record_bytes=record)
         self.assertTrue(verdict["attestation_ok"], verdict)
         self.assertTrue(any("exotic" in limit
                             for limit in verdict["limits"]))
+
+
+class Lane828Tests(unittest.TestCase):
+    """Lane 826 low families and frozen map provenance, synthetic."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = Fixture(self.tmp.name)
+        self.binder, self.raw, self.prov = producer.produce_candidate(
+            self.fx.spec())
+        self.roots = {"run_folder": self.fx.run,
+                      "repository": self.fx.repo}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refuse_code(self, spec):
+        with self.assertRaises(producer.ProducerRefusal) as caught:
+            producer.produce_candidate(spec)
+        return caught.exception.code
+
+    def ruling_binder(self):
+        spec = self.fx.spec()
+        row = spec["rows"][8]
+        ruling = self.fx.ruling(
+            "D09", related_narrowing_sha256=["1" * 64])
+        record = (ruling["exact_text"] + "\n").encode()
+        ruling["record_file_sha256"] = sha(record)
+        row.update(status_after="violated", remainder="Synthetic gap.",
+                   ship_disposition="ruled_for_board", ruling=ruling)
+        binder, raw, _prov = producer.produce_candidate(spec)
+        return binder, raw, record
+
+    def test_frozen_map_provenance_recorded_and_wrong_map_refused(self):
+        spec = self.fx.spec()
+        _binder, _raw, prov = producer.produce_candidate(spec)
+        source = spec["frozen_status_source"]
+        self.assertEqual(prov["frozen_status_source"], {
+            "path": source["path"], "sha256": source["sha256"],
+            "bytes": source["bytes"]})
+        self.assertEqual(
+            prov["frozen_status_before_sha256"],
+            sha(validator.canonical_json(spec["frozen_status_before"])))
+        self.assertEqual(prov["binder_sha256"],
+                         _binder["binder_sha256"])
+        self.assertEqual(prov["board_date"], "2026-12-26")
+        # Wrong map at the caller: rows follow the wrong map, the
+        # frozen source artefact does not, so production refuses.
+        spec = self.fx.spec()
+        spec["frozen_status_before"]["D01"] = "violated"
+        spec["rows"][0]["status_before"] = "violated"
+        self.assertEqual(self.refuse_code(spec),
+                         "frozen_status_source_mismatch")
+        spec = self.fx.spec()
+        del spec["frozen_status_source"]
+        self.assertEqual(self.refuse_code(spec),
+                         "frozen_status_source_mismatch")
+        spec = self.fx.spec()
+        spec["frozen_status_source"]["sha256"] = "0" * 64
+        self.assertEqual(self.refuse_code(spec),
+                         "frozen_status_source_mismatch")
+        spec = self.fx.spec()
+        spec["frozen_status_source"]["content"] = b"not json"
+        spec["frozen_status_source"]["sha256"] = sha(b"not json")
+        spec["frozen_status_source"]["bytes"] = len(b"not json")
+        self.assertEqual(self.refuse_code(spec),
+                         "frozen_status_source_mismatch")
+
+    def test_attestation_invalid_times_attester_prior_named(self):
+        binder, _raw, record = self.ruling_binder()
+        bad = copy.deepcopy(binder)
+        bad["frozen_at_wat"] = "not-a-time"
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode(), decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        bad = copy.deepcopy(binder)
+        bad["rows"][8]["ruling"]["recorded_at_wat"] = "not-a-time"
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode(), decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        for attester in (None, "", "   "):
+            bad = copy.deepcopy(binder)
+            bad["rows"][5]["ruling"] = {
+                "exact_text": "Synthetic D06 shape.",
+                "exact_text_sha256": sha(b"Synthetic D06 shape."),
+                "recorded_at_wat": "2026-12-25T22:10:00+01:00",
+                "readback_verified": True,
+                "related_narrowing_sha256": [],
+                "d06_ruling": {
+                    "scope_matches_gap_class_attested": True,
+                    "scope_attested_by_role": attester,
+                    "scope_attested_at_wat":
+                        "2026-12-25T22:15:00+01:00",
+                    "scope_attestation_binding_sha256": "0" * 64,
+                    "gap_class": "audit_absence_only",
+                    "uncovered_classes": ["agreement_audit_sample"],
+                },
+            }
+            verdict = producer.evaluate_attestations(
+                json.dumps(bad).encode())
+            self.assertFalse(verdict["attestation_ok"])
+            self.assertIn("d06_attester_not_separate",
+                          verdict["failure_codes"])
+        verdict = producer.evaluate_attestations(
+            _raw, decision_record_bytes=record,
+            prior_binder_bytes=b"not json")
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("prior_binder_unparseable",
+                      verdict["failure_codes"])
+
+    def test_recompute_booleans_never_clean_beside_failures(self):
+        raw = self.raw.replace(
+            b'"board_date":"2026-12-26"',
+            b'"board_date":"2026-12-26","board_date":"2026-12-26"', 1)
+        self.assertNotEqual(raw, self.raw)
+        verdict = producer.recompute_binder(
+            raw, self.roots, matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["hashes_match"])
+        self.assertFalse(verdict["counts_match"])
+        self.assertIn("duplicate_json_key", verdict["failure_codes"])
+        binder = copy.deepcopy(self.binder)
+        for row in binder["rows"][1:]:
+            row["status_after"] = "violated"
+        binder["counts"]["status"] = {
+            "violated": 19, "unproven": 0, "proven_narrow": 0,
+            "proven": True}
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["counts_match"])
+        binder = copy.deepcopy(self.binder)
+        binder["artefact_inventory_sha256"] = "0" * 64
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots)
+        self.assertFalse(verdict["hashes_match"])
+        self.assertIn("inventory_hash_mismatch",
+                      verdict["failure_codes"])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][1]["evidence"][0]["artefact_path"] = (
+            binder["rows"][0]["evidence"][0]["artefact_path"])
+        binder["rows"][1]["evidence"][0]["artefact_sha256"] = "f" * 64
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots)
+        self.assertFalse(verdict["hashes_match"])
+        self.assertIn("inventory_entry_conflict",
+                      verdict["failure_codes"])
+
+    def test_producer_malformed_shapes_refuse_by_name(self):
+        cases = []
+        spec = self.fx.spec(); spec["head"] = []
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec(); spec["matrix_source"] = []
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec()
+        spec["rows"][0]["directive_source"] = []
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec(); spec["rows"][0]["evidence"] = 5
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec()
+        spec["rows"][8]["ruling"] = self.fx.ruling(
+            "D09", related_narrowing_sha256=[[]])
+        cases.append((spec, "related_narrowing_not_append_only_set"))
+        spec = self.fx.spec()
+        spec["rows"][8]["ruling"] = self.fx.ruling(
+            "D09", exact_text="Synthetic \ud800 D09 2026-12-26")
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec()
+        spec["rows"][0]["directive_source"] = {
+            "registry_ref": "syn828",
+            "verbatim_status": "exact",
+            "verbatim_text": "Words \ud800 here.",
+            "verbatim_text_sha256": "0" * 64,
+        }
+        cases.append((spec, "field_type_invalid"))
+        spec = self.fx.spec()
+        spec["head"]["merged_commit"] = []
+        cases.append((spec, "field_type_invalid"))
+        for spec, code in cases:
+            self.assertEqual(self.refuse_code(spec), code)
+
+    def test_evaluator_malformed_shapes_named_no_traceback(self):
+        binder = copy.deepcopy(self.binder)
+        binder["counts"] = []
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["counts_match"])
+        self.assertFalse(verdict["hashes_match"])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["evidence"] = 5
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["hashes_match"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["evidence"][0]["artefact_path"] = []
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["hashes_match"])
+        binder = copy.deepcopy(self.binder)
+        binder["matrix_source"]["path"] = []
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["hashes_match"])
+        ruling_binder, _raw, record = self.ruling_binder()
+        bad = copy.deepcopy(ruling_binder)
+        bad["rows"][8]["ruling"]["related_narrowing_sha256"] = [[]]
+        raw = json.dumps(bad).encode()
+        verdict = producer.evaluate_attestations(
+            raw, decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("related_narrowing_not_append_only_set",
+                      verdict["failure_codes"])
+        verdict = producer.recompute_binder(
+            raw, self.roots, matrix_source_bytes=MATRIX,
+            decision_record_bytes=record)
+        self.assertFalse(verdict["decision_ready"])
+        bad = copy.deepcopy(ruling_binder)
+        bad["rows"][8]["ruling"]["record_path"] = []
+        verdict = producer.recompute_binder(
+            json.dumps(bad).encode(), self.roots,
+            matrix_source_bytes=MATRIX, decision_record_bytes=record)
+        self.assertFalse(verdict["decision_ready"])
+        bad = copy.deepcopy(self.binder)
+        bad["rows"][0]["evidence"][0]["producer_role"] = []
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode())
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        deep = b"[" * 5000 + b"]" * 5000
+        verdict = producer.recompute_binder(deep, self.roots)
+        self.assertFalse(verdict["hashes_match"])
+        self.assertIn("invalid_json", verdict["failure_codes"])
+        verdict = producer.evaluate_attestations(deep)
+        self.assertFalse(verdict["attestation_ok"])
+        surrogate = json.dumps(
+            {"rows": [{"ruling": {"exact_text": "\ud800"}}]}).encode()
+        verdict = producer.evaluate_attestations(surrogate)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("invalid_json", verdict["failure_codes"])
 
 
 if __name__ == "__main__":
