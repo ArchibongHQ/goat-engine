@@ -364,20 +364,25 @@ class ProductionGateCallerTest(unittest.TestCase):
             [verdict(1)], generation_id="gen-1",
             ruling=ruling(),
             cfg={"min_played": 3, "band": {"lo": 1.10}})
-        self.assertEqual(
-            held["ruling_input"]["source"],
-            "recorded test ruling input")
+        # Held output never echoes the raw ruling object.
+        self.assertNotIn("ruling_input", held)
+        self.assertTrue(held["ruling_status"]["supplied"])
+        self.assertFalse(held["ruling_status"]["grants_booking"])
+        self.assertFalse(held["booking_eligible"])
+        self.assertNotIn("recorded test ruling input",
+                         json.dumps(held))
         self.assertEqual(held["cfg_override_keys"],
                          ["band", "min_played"])
         self.assertTrue(all(
-            e["ruling_source"] == "recorded test ruling input"
+            e["ruling_source"].startswith("redacted:")
             and e["cfg_override_keys"] == ["band", "min_played"]
             for e in held["categories"]))
         self.assertTrue(all(
             not e["booked_surface"] for e in held["categories"]))
         default = native.build_held_artefact(
             [verdict(1)], generation_id="gen-1")
-        self.assertIsNone(default["ruling_input"])
+        self.assertNotIn("ruling_input", default)
+        self.assertFalse(default["ruling_status"]["supplied"])
         self.assertEqual(default["cfg_override_keys"], [])
         self.assertTrue(all(
             e["ruling_source"] is None
