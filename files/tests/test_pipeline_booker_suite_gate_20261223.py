@@ -352,5 +352,95 @@ class TestCommandLine(PipelineSuiteGateCase):
                          proc.stdout + proc.stderr)
 
 
+class TestExecutingHeadHelper(unittest.TestCase):
+    """Lane702 c3: executing head from the release record only.
+
+    The helper reads release_sha.json beside the executing
+    suite_gate.py (here a disposable directory standing in for
+    it) and accepts the sha only when the manifest digest
+    recomputed over that exact directory equals the record
+    digest. Suite record head, environment and command line are
+    never sources. No caller uses the helper in c3.
+    """
+
+    SHA = "c" * 40
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+        with open(os.path.join(self.dir, "gate_modules_manifest.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"modules": ["a.py"], "import_closure": []}, f)
+        with open(os.path.join(self.dir, "a.py"), "w",
+                  encoding="utf-8") as f:
+            f.write("VALUE = 1\n")
+
+    def digest(self):
+        # Independent recompute of the manifest digest shape:
+        # canonically ordered names plus per-file sha256.
+        h = hashlib.sha256()
+        with open(os.path.join(self.dir, "a.py"), "rb") as f:
+            file_hash = hashlib.sha256(f.read()).hexdigest()
+        h.update(b"a.py\0")
+        h.update(file_hash.encode() + b"\n")
+        return h.hexdigest()
+
+    def write_record(self, doc):
+        with open(os.path.join(self.dir, "release_sha.json"),
+                  "w", encoding="utf-8") as f:
+            if isinstance(doc, str):
+                f.write(doc)
+            else:
+                json.dump(doc, f)
+
+    def test_executing_head_accepts_bound_record(self):
+        self.write_record({"sha": self.SHA,
+                           "manifest_digest": self.digest()})
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertEqual(head, self.SHA)
+        self.assertIn("release record", detail)
+        self.assertIn(self.SHA[:12], detail)
+
+    def test_executing_head_missing_record(self):
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertIsNone(head)
+        self.assertIn("release record missing", detail)
+        self.assertIn("release_sha.json", detail)
+
+    def test_executing_head_corrupt_and_malformed(self):
+        self.write_record("{broken")
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertIsNone(head)
+        self.assertIn("corrupt", detail)
+        self.write_record({"sha": "not-a-head",
+                           "manifest_digest": self.digest()})
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertIsNone(head)
+        self.assertIn("malformed sha", detail)
+        self.assertNotIn("not-a-head", detail)
+        self.write_record({"sha": self.SHA,
+                           "manifest_digest": "short"})
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertIsNone(head)
+        self.assertIn("malformed manifest_digest", detail)
+
+    def test_executing_head_digest_mismatch_refuses(self):
+        recorded = self.digest()
+        self.write_record({"sha": self.SHA,
+                           "manifest_digest": recorded})
+        with open(os.path.join(self.dir, "a.py"), "w",
+                  encoding="utf-8") as f:
+            f.write("VALUE = 2  # drifted executing file\n")
+        current = self.digest()
+        head, detail = suite_gate.executing_head(self.dir)
+        self.assertIsNone(head)
+        self.assertIn("digest mismatch", detail)
+        self.assertIn(recorded[:12], detail)
+        self.assertIn(current[:12], detail)
+        self.assertNotIn(self.SHA, detail)
+
+
+
 if __name__ == "__main__":
     unittest.main()
