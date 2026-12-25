@@ -555,6 +555,109 @@ class Lane731ScanTest(unittest.TestCase):
             "F6", strict + "# files/preflight.py --strict\n", line=2)
 
 
+class Lane745TokeniserContextTest(unittest.TestCase):
+    STRICT = ("python3 files/preflight.py --strict "
+              "--expect-head x\n")
+
+    def hits(self, text):
+        return pf.scan_body_bytes(text.encode())
+
+    def test_prose_apostrophe_never_swallows_a_command(self):
+        # Lane743 shape 1: an apostrophe inside a word is prose,
+        # not a quote opener, so the copy and sync after it scan.
+        self.assertIn(
+            ("F9", 2),
+            self.hits(self.STRICT
+                      + "It's fine to cp evil.py live/ now\n"))
+        self.assertIn(
+            ("F2", 2),
+            self.hits(self.STRICT + "It's fine: python3 "
+                      "sync_run_folder.py --apply\n"))
+        self.assertIn(
+            ("F9", 2),
+            self.hits(self.STRICT + "the users' copy step: "
+                      "cp evil.py live/\n"))
+        # Lawful controls: contractions with no command, a whole
+        # single-quoted echo argument naming a copy, and a
+        # contraction inside a comment all stay clean.
+        self.assertEqual(
+            self.hits(self.STRICT + "don't copy anything by "
+                      "hand; it isn't needed\n"), [])
+        self.assertEqual(
+            self.hits(self.STRICT + "echo 'cp evil.py live/'\n"),
+            [])
+        self.assertEqual(
+            self.hits(self.STRICT + "# don't run cp evil.py "
+                      "live/ by hand\n"), [])
+        # An unbalanced quote fails closed by name and never
+        # swallows the command after it.
+        for text in ('echo "cp evil.py live/\n',
+                     "echo 'cp evil.py live/\n"):
+            hits = self.hits(self.STRICT + text)
+            self.assertIn(("F9", 2), hits, text)
+            self.assertIn(("F10", 2), hits, text)
+
+    def test_double_quoted_substitution_segments_as_commands(self):
+        # Lane743 shape 2: shell executes substitution inside
+        # double quotes, so copy and sync shapes inside it hit.
+        for rule, text in (
+                ("F9", 'echo "$(cp evil.py live/)"\n'),
+                ("F2", 'echo "$(python3 sync_run_folder.py '
+                       '--apply)"\n'),
+                ("F9", 'echo "`cp evil.py live/`"\n'),
+                ("F9", 'X="$(cp evil.py live/)"\n'),
+                ("F9", "X=$(cp evil.py live/)\n"),
+                ("F2", 'run --out="$(sync_run_folder.py '
+                       '--apply)"\n'),
+                ("F9", 'echo "$(echo "$(cp evil.py live/)")"\n')):
+            self.assertIn((rule, 2), self.hits(self.STRICT + text),
+                          text)
+        # Single-quoted substitution executes nothing and stays
+        # lawful prose. Check-only inside a substitution cures
+        # the sync it belongs to. Arithmetic is not a command.
+        for text in ("echo '$(cp evil.py live/)'\n",
+                     "echo '`cp evil.py live/`'\n",
+                     'echo "$(python3 sync_run_folder.py '
+                     '--check-only)"\n',
+                     "echo $((1 + 2))\n"):
+            self.assertEqual(self.hits(self.STRICT + text), [],
+                             text)
+        # A strict invocation inside substitution executes, so it
+        # counts as the one lawful occurrence.
+        self.assertNotIn(
+            "F6", [r for r, _ in self.hits(
+                'echo "$(python3 files/preflight.py '
+                '--strict)"\n')])
+        # Nesting past the depth cap fails closed, never passes.
+        deep = "cp evil.py live/"
+        for _ in range(12):
+            deep = 'echo "$(' + deep + ')"'
+        hits = self.hits(self.STRICT + deep + "\n")
+        self.assertTrue(
+            any(r in ("F9", "F10") and line == 2
+                for r, line in hits), hits)
+
+    def test_quoted_prose_mention_beside_real_invocation_hits(self):
+        # Lane743 shape 5 and lane554 F6b: a preflight.py word
+        # inside a quoted prose sentence token is a mention. An
+        # argument token is one shell word with no spaces, so a
+        # quoted --check-only argument still cures its sync.
+        for text in ('echo "see files/preflight.py for the '
+                     'gate"\n',
+                     "echo 'the preflight.py gate'\n"):
+            self.assertIn(("F6", 2),
+                          self.hits(self.STRICT + text), text)
+        self.assertIn(
+            ("F6", 1),
+            self.hits('echo "see files/preflight.py --strict"\n'))
+        self.assertEqual(
+            self.hits(self.STRICT + "python3 "
+                      'sync_run_folder.py "--check-only"\n'), [])
+        self.assertEqual(
+            self.hits(self.STRICT
+                      + 'echo "--check-only is the flag"\n'), [])
+
+
 class BodyBindingTest(StrictRunCase):
     def write_body(self, text):
         fd, path = tempfile.mkstemp(suffix=".md")
