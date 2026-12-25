@@ -144,15 +144,31 @@ def strict_load_registry(data):
                              "Leading whitespace breaks canonical form.",
                              "VA")]
 
+    # Lane729: duplicate locators carry the parent path from the
+    # reliance scanner, formatted through the closed allowlist, so
+    # a known schema key locates exactly and every other key name
+    # stays withheld. The pairs hook only counts, covering a
+    # duplicate the scanner could not reach with the placeholder.
+    scanned_duplicates = reliance.duplicate_key_paths(text)
+    for parent, key in scanned_duplicates:
+        segments = [segment if isinstance(segment, int)
+                    or segment in LOCATOR_KNOWN_KEYS else "<key>"
+                    for segment in parent]
+        segments.append(key if key in LOCATOR_KNOWN_KEYS
+                        else "<duplicate-key>")
+        errors.append(_error(
+            "duplicate_key",
+            "/" + "/".join(str(segment) for segment in segments),
+            "Duplicate key refuses before judgement; only closed "
+            "schema key names appear in the locator.",
+            "VA"))
+    hook_duplicates = [0]
+
     def pairs_hook(pairs):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                errors.append(_error(
-                    "duplicate_key", "/<duplicate-key>",
-                    "Duplicate key refuses before judgement; the "
-                    "key name is withheld from the locator.",
-                    "VA"))
+                hook_duplicates[0] += 1
             obj[key] = value
         return obj
 
@@ -171,6 +187,13 @@ def strict_load_registry(data):
             "parse_invalid_utf8", "artefact bytes",
             "Artefact carries a number token beyond the parser "
             "conversion limit and refuses before judgement.", "VA")]
+    for _ in range(hook_duplicates[0] - len(scanned_duplicates)):
+        errors.append(_error(
+            "duplicate_key", "/<duplicate-key>",
+            "Duplicate key refuses before judgement; the scanner "
+            "could not reach its parent path, so the placeholder "
+            "locates it and the key name stays withheld.",
+            "VA"))
     remainder = text[end:]
     if remainder == "":
         errors.append(_error("canonical_bytes_mismatch", "artefact bytes",

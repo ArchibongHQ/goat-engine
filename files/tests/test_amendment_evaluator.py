@@ -735,6 +735,24 @@ class KeyNameLocatorTests(unittest.TestCase):
             evaluator.canonical_json_bytes({secret: 1.5})
         self.assertNotIn(secret, str(caught.exception))
 
+    def test_duplicate_key_parent_path(self):
+        # Lane729: the duplicate refusal locates the parent path;
+        # known schema keys name exactly, other names withheld.
+        cases = [
+            (b'{"header":{"record_id":1,"record_id":2}}',
+             "$.header.record_id"),
+            (b'{"header":{"zz":1,"zz":2}}',
+             "$.header.<duplicate-key>"),
+            (b'{"amendment_rows":[{"row_id":1,"row_id":2}]}',
+             "$.amendment_rows[0].row_id"),
+            (b'{"zz":1,"zz":2}', "$.<duplicate-key>"),
+        ]
+        for data, locator in cases:
+            with self.assertRaises(evaluator.RefusalError) as caught:
+                evaluator.strict_load_json_bytes(data, "record")
+            self.assertIn(
+                locator, json.dumps(caught.exception.errors), locator)
+
 
 class RobustnessTests(unittest.TestCase):
     def refusal_codes(self, change):

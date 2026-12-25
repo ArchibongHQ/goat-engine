@@ -257,7 +257,25 @@ class ParseRefusalsTest(unittest.TestCase):
         result = judge(self.raw(dup.encode()))
         self.assertEqual(result["exit_code"], 2)
         self.assertIn("duplicate_key", codes(result))
-        self.assertIn("/<duplicate-key>", fields(result))
+        # Lane729: a known schema key duplicate locates exactly.
+        self.assertIn("/header", fields(result))
+
+    def test_duplicate_key_parent_path(self):
+        # Lane729: duplicate locators carry the parent path plus a
+        # placeholder, or the exact known schema key name.
+        cases = [
+            (b'{"header":{"counts":{},"counts":{}}}\n',
+             "/header/counts"),
+            (b'{"header":{"zz":1,"zz":2}}\n',
+             "/header/<duplicate-key>"),
+            (b'{"entries":[{"id":1,"id":2}]}\n', "/entries/0/id"),
+            (b'{"zz":1,"zz":2}\n', "/<duplicate-key>"),
+        ]
+        for data, field in cases:
+            result = judge(self.raw(data))
+            self.assertEqual(result["exit_code"], 2, field)
+            self.assertIn("duplicate_key", codes(result), field)
+            self.assertIn(field, fields(result), field)
 
     def test_key_name_locator_withheld(self):
         # Lane712 low disposition fixed, not accepted: a secret

@@ -124,6 +124,60 @@ def ss_case_registry_sha256():
     return reliance.ss_case_registry_sha256()
 
 
+# Locator allowlist, lane729: only these closed schema key names
+# may appear in a duplicate locator. Every other key name is
+# withheld, so a secret used as a key name never echoes. The set is
+# locator precision only, never judgement: a schema field missing
+# here locates as <key> until added, failing closed.
+LOCATOR_KNOWN_KEYS = frozenset({
+    "schema_version", "header", "amendment_rows", "permission_block",
+    "timing", "verdict", "record_sha256", "family", "printed_line",
+    "record_id", "record_version", "supersedes",
+    "census_generation_state", "census_generation",
+    "slot_head_commit", "slot_tree", "origin_readback",
+    "live_sync_state", "live_sync_proof", "module_hashes",
+    "copy_census", "shape_list", "control_list",
+    "disposition_block", "disposition_sha256", "header_quote",
+    "header_quote_sha256", "quote_equality_claim", "author_role",
+    "probe_author_role", "repair_author_role", "evaluator_role",
+    "evaluator_file_path", "evaluator_file_sha256",
+    "evaluator_schema_version", "ss_case_registry_sha256",
+    "amendment_recorded_at", "header_frozen_at",
+    "held_execution_state", "held_execution_started_at",
+    "held_execution_finished_at", "held_count_declaration",
+    "state", "exact_words", "recorded_at", "shapes_named",
+    "board_scope", "surfaces", "expiry_at", "expiry_event",
+    "downside_read_back", "evidence_shown", "sentence_sha256",
+    "append_only_record", "readback_confirmed",
+    "readback_confirmed_at", "row_id", "amendment_kind",
+    "first_carried_record_version", "part1_exact_text",
+    "part2_tokens", "part3_binding_cells",
+    "part4_expected_judge_results", "part5_controls",
+    "part6_upstream_duty", "disposition", "held_effect",
+    "probe_reference", "downside", "separation_proof",
+    "entry_count", "sha256", "path", "probe_row_id", "run_at",
+    "input_sha256", "output_sha256", "head_commit",
+    "shape_list_sha256", "denominator", "verdict_word",
+    "not_run_reason",
+})
+
+
+def _duplicate_locator(parent, key):
+    locator = "$"
+    for segment in parent:
+        if isinstance(segment, int):
+            locator += "[%d]" % segment
+        elif segment in LOCATOR_KNOWN_KEYS:
+            locator += "." + segment
+        else:
+            locator += ".<key>"
+    if key in LOCATOR_KNOWN_KEYS:
+        locator += "." + key
+    else:
+        locator += ".<duplicate-key>"
+    return locator
+
+
 def strict_load_json_bytes(data, label):
     """Strict JSON parse. Duplicate keys, floats, non-finite numbers,
     and trailing bytes refuse by artefact label."""
@@ -133,11 +187,22 @@ def strict_load_json_bytes(data, label):
         raise RefusalError([_error(
             "unparseable_json", label, "artefact is not UTF-8 JSON")])
 
+    duplicates = reliance.duplicate_key_paths(text)
+    if duplicates:
+        parent, key = duplicates[0]
+        raise RefusalError([_error(
+            "unparseable_json", label,
+            "duplicate key at %s refuses before judgement; only "
+            "closed schema key names appear in the locator"
+            % _duplicate_locator(parent, key))])
+
     def no_duplicates(pairs):
         obj = {}
         for key, value in pairs:
             if key in obj:
-                raise ValueError("duplicate key; key name withheld")
+                raise ValueError(
+                    "duplicate key at $; the scanner could not reach "
+                    "its parent path, so the key name stays withheld")
             obj[key] = value
         return obj
 

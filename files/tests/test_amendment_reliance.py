@@ -92,5 +92,40 @@ class NamingDecisionTests(unittest.TestCase):
                          "reserved name must not exist as an alias")
 
 
+class DuplicateKeyPathTests(unittest.TestCase):
+    # Lane729: the pairs hook receives no path, so a narrow scanner
+    # tracks object nesting and key paths for duplicate locators.
+    def test_nested_and_top_level_paths(self):
+        self.assertEqual(
+            reliance.duplicate_key_paths(
+                '{"header":{"counts":1,"counts":2}}'),
+            [(("header",), "counts")])
+        self.assertEqual(
+            reliance.duplicate_key_paths('{"a":1,"a":2}'),
+            [((), "a")])
+        self.assertEqual(
+            reliance.duplicate_key_paths(
+                '{"rows":[{"id":1},{"id":2,"id":3}]}'),
+            [(("rows", 1), "id")])
+        self.assertEqual(
+            reliance.duplicate_key_paths('{"a":1,"b":{"a":2}}'), [])
+
+    def test_escaped_keys_and_string_braces(self):
+        self.assertEqual(
+            reliance.duplicate_key_paths(
+                '{"a\\u0062":1,"ab":2}'),
+            [((), "ab")])
+        self.assertEqual(
+            reliance.duplicate_key_paths(
+                '{"a":"}\\"{","a":1}'),
+            [((), "a")])
+
+    def test_malformed_after_duplicate_keeps_found_path(self):
+        self.assertEqual(
+            reliance.duplicate_key_paths('{"a":1,"a":2'),
+            [((), "a")])
+        self.assertEqual(reliance.duplicate_key_paths('not json'), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -95,6 +95,117 @@ def recount_probe_denominator(output_bytes):
     return recount
 
 
+class _ScanStop(Exception):
+    """Internal: duplicate scanner reached malformed or deep text."""
+
+
+# Duplicate scanner coverage, lane729. The JSON pairs hook receives
+# no path, so this narrow scanner tracks object nesting, array
+# indices, and decoded key names over the artefact text both tools
+# accept, and returns each duplicate key with its parent path. It
+# stops at the first malformed token or beyond the depth cap and
+# returns the duplicates found so far; the strict parser still
+# refuses the artefact, and a duplicate the scanner could not reach
+# falls back to the placeholder locator in each tool. Key names in
+# the returned paths are raw: each tool formats the locator through
+# its own closed schema allowlist, so a secret used as a key name
+# never echoes.
+_DUPLICATE_SCAN_DEPTH_CAP = 200
+_STRING_DECODER = json.JSONDecoder()
+
+
+def duplicate_key_paths(text):
+    """Duplicate keys as (parent path tuple, key) in document order.
+
+    Parent path segments are decoded object keys (str) and array
+    indices (int). Malformed text returns the duplicates found
+    before the fault; judgement refusal stays with the parser.
+    """
+    found = []
+    length = len(text)
+
+    def skip_space(pos):
+        while pos < length and text[pos] in " \t\r\n":
+            pos += 1
+        return pos
+
+    def scan_string(pos):
+        try:
+            value, end = _STRING_DECODER.raw_decode(text, pos)
+        except ValueError:
+            raise _ScanStop()
+        if not isinstance(value, str):
+            raise _ScanStop()
+        return value, end
+
+    def scan_value(pos, path, depth):
+        if depth > _DUPLICATE_SCAN_DEPTH_CAP:
+            raise _ScanStop()
+        pos = skip_space(pos)
+        if pos >= length:
+            raise _ScanStop()
+        char = text[pos]
+        if char == "{":
+            return scan_object(pos, path, depth)
+        if char == "[":
+            return scan_array(pos, path, depth)
+        if char == '"':
+            return scan_string(pos)[1]
+        end = pos
+        while end < length and text[end] not in ",}] \t\r\n":
+            end += 1
+        if end == pos:
+            raise _ScanStop()
+        return end
+
+    def scan_object(pos, path, depth):
+        pos = skip_space(pos + 1)
+        seen = set()
+        if pos < length and text[pos] == "}":
+            return pos + 1
+        while True:
+            pos = skip_space(pos)
+            if pos >= length or text[pos] != '"':
+                raise _ScanStop()
+            key, pos = scan_string(pos)
+            if key in seen:
+                found.append((path, key))
+            seen.add(key)
+            pos = skip_space(pos)
+            if pos >= length or text[pos] != ":":
+                raise _ScanStop()
+            pos = scan_value(pos + 1, path + (key,), depth + 1)
+            pos = skip_space(pos)
+            if pos < length and text[pos] == ",":
+                pos += 1
+                continue
+            if pos < length and text[pos] == "}":
+                return pos + 1
+            raise _ScanStop()
+
+    def scan_array(pos, path, depth):
+        pos = skip_space(pos + 1)
+        if pos < length and text[pos] == "]":
+            return pos + 1
+        index = 0
+        while True:
+            pos = scan_value(pos, path + (index,), depth + 1)
+            index += 1
+            pos = skip_space(pos)
+            if pos < length and text[pos] == ",":
+                pos += 1
+                continue
+            if pos < length and text[pos] == "]":
+                return pos + 1
+            raise _ScanStop()
+
+    try:
+        scan_value(0, (), 0)
+    except _ScanStop:
+        pass
+    return found
+
+
 def _canonical_json_bytes(value):
     text = json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, allow_nan=False)
