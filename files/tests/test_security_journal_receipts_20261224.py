@@ -1352,3 +1352,107 @@ class TombstoneCase(unittest.TestCase):
                 merged.get("generation_conflict")}
         self.assertFalse(secret in json.dumps(delivery_source))
         self.assertTrue(delivery_source["generation_conflict"])
+
+    def test_merged_deep_conflict_sanitised_everywhere(self):
+        # Lane844 residual: validation does not close extra
+        # fields and the merge copied receipt rows verbatim and
+        # declaration rows shallowly, so a receipt row own
+        # generation_conflict and nested subrecords inside
+        # correction and receipt rows carried raw conflict text
+        # into the merged document. Deep-sanitise every
+        # generation_conflict anywhere in merged declarations
+        # and receipts through the one helper. Truthiness kept,
+        # raw absent from the whole dumped document, boolean
+        # absence only.
+        secrets = ["ZXQRECEIPT99", "ZXQNESTC99", "ZXQNESTR99"]
+        run = self.run_dir()
+        doc = {
+            "schema": delivery_receipts.SCHEMA,
+            "correction_id": "c1",
+            "prior_withheld_message_id": None,
+            "generation_id": None,
+            "generation_conflict": None,
+            "cancelled_codes": [],
+            "corrections": [{
+                "correction_id": "c1",
+                "prior_withheld_message_id": None,
+                "cancelled_codes": [],
+                "generation_id": None,
+                "generation_conflict": None,
+                "checks": [{"generation_conflict":
+                            "nested correction %s" % secrets[1]}],
+            }],
+            "receipts": [{
+                "channel": "main",
+                "kind": "board",
+                "status": "failed",
+                "sequence": 1,
+                "correction_id": "c1",
+                "message_id": None,
+                "text": None,
+                "text_sha256": None,
+                "sent_at": None,
+                "generation_conflict":
+                    "receipt own %s" % secrets[0],
+                "audit": {"generation_conflict":
+                          "nested receipt %s" % secrets[2]},
+            }],
+        }
+        self.write_json(os.path.join(
+            run, "delivery_receipts.json"), doc)
+        merged = delivery_receipts.load_delivery_receipts_set(run)
+        self.assertTrue(merged["generation_conflict"])
+        dumped = json.dumps(merged)
+        for secret in secrets:
+            self.assertFalse(secret in dumped)
+        receipt = merged["receipts"][0]
+        self.assertTrue(receipt["generation_conflict"])
+        self.assertTrue(
+            "sha256:" in receipt["generation_conflict"])
+        self.assertTrue(
+            receipt["audit"]["generation_conflict"])
+        self.assertTrue(
+            "sha256:" in receipt["audit"]["generation_conflict"])
+        nested = merged["corrections"][0]["checks"][0]
+        self.assertTrue(nested["generation_conflict"])
+        self.assertTrue(
+            "sha256:" in nested["generation_conflict"])
+
+    def test_merged_duplicate_declaration_conflict_carried(self):
+        # Lane844 observation: a duplicate declaration whose
+        # conflict arrives only in the second sibling file
+        # merged with top level truthy but the row falsy.
+        # Carry the label into the existing row so row
+        # truthiness stays honest, raw absent.
+        secret = "ZXQSIBLING99"
+        run = self.run_dir()
+
+        def doc(conflict):
+            return {
+                "schema": delivery_receipts.SCHEMA,
+                "correction_id": "c1",
+                "prior_withheld_message_id": None,
+                "generation_id": None,
+                "generation_conflict": conflict,
+                "cancelled_codes": [],
+                "corrections": [{
+                    "correction_id": "c1",
+                    "prior_withheld_message_id": None,
+                    "cancelled_codes": [],
+                    "generation_id": None,
+                    "generation_conflict": conflict,
+                }],
+                "receipts": [],
+            }
+
+        self.write_json(os.path.join(
+            run, "delivery_receipts.json"), doc(None))
+        self.write_json(os.path.join(
+            run, "delivery_receipts_correction2.json"),
+            doc("sibling conflict %s" % secret))
+        merged = delivery_receipts.load_delivery_receipts_set(run)
+        self.assertTrue(merged["generation_conflict"])
+        row = merged["corrections"][0]
+        self.assertTrue(row["generation_conflict"])
+        self.assertTrue("sha256:" in row["generation_conflict"])
+        self.assertFalse(secret in json.dumps(merged))

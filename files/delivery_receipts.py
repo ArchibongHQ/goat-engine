@@ -333,6 +333,34 @@ def _safe_conflict_label(conflict):
                booking_journal.safe_value_label(conflict)))
 
 
+def _deep_sanitise_conflicts(value):
+    """Copy with every generation_conflict value labelled.
+
+    Validation does not close extra fields, so a receipt row
+    own generation_conflict and nested subrecords inside
+    correction and receipt rows reach the merge verbatim.
+    Labelling only the top level and declaration row field
+    left those raw. Every truthy generation_conflict anywhere
+    inside merged declarations and receipts goes through the
+    one helper; falsy shapes and every other key keep their
+    value, so truthiness and legitimate fields such as board
+    text and cancelled codes are unchanged. Other extra keys
+    are inert source data no merged consumer searches or
+    prints by name; generation_conflict is the one key the
+    gates search anywhere, so it is the one deep-sanitised.
+    The copy also stops the merge mutating source rows.
+    """
+    if isinstance(value, dict):
+        return {
+            key: (_safe_conflict_label(item)
+                  if key == "generation_conflict" and item
+                  else _deep_sanitise_conflicts(item))
+            for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_deep_sanitise_conflicts(item) for item in value]
+    return value
+
+
 def load_delivery_receipts_set(path_or_run_dir):
     """Read canonical receipts plus legacy correction sibling files.
 
@@ -409,6 +437,14 @@ def load_delivery_receipts_set(path_or_run_dir):
                            path))
                 if not existing_generation and incoming_generation:
                     existing["generation_id"] = incoming_generation
+                # A conflict arriving only in a later sibling
+                # file must reach the existing row too, or the
+                # row reads falsy beside a truthy top level.
+                # The deep sanitise below labels it.
+                if not existing.get("generation_conflict") \
+                        and row.get("generation_conflict"):
+                    existing["generation_conflict"] = \
+                        row["generation_conflict"]
                 # A legacy sibling file carries the cancelled code
                 # union at top level, so its declaration for a later
                 # correction appears to cancel older codes again.
@@ -523,10 +559,9 @@ def load_delivery_receipts_set(path_or_run_dir):
         enumerate(declarations),
         key=lambda item: (
             first_sent.get(item[1]["correction_id"], "~"), item[0]))]
-    for row in declarations:
-        if row.get("generation_conflict"):
-            row["generation_conflict"] = _safe_conflict_label(
-                row["generation_conflict"])
+    declarations = [_deep_sanitise_conflicts(row)
+                    for row in declarations]
+    receipts = [_deep_sanitise_conflicts(row) for row in receipts]
     latest = declarations[-1] if declarations else {}
     merged = {
         "schema": SCHEMA,
