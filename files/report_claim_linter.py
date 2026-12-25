@@ -1,13 +1,30 @@
 """Deterministic reporting discipline checker for coordinator reports.
 
 Solution S6, 25 December 2026, repaired in lane 251 after the lane 241
-independent review. A report claim is not evidence. Words that claim an
-outcome need an evidence pointer in the same sentence or stage entry: a
-link, a file path, a named head or generation with an identifier, a
-receipt with a number, or test output with counts. Stage fields stay
-separate, and any affirmative stage value needs its own evidence, not
-only the word yes. A lane claim forwarded without coordinator artefact
-verification is flagged, never forwarded as fact.
+independent review and in lane 283 after the lane 272 re-review. A
+report claim is not evidence. Words that claim an outcome need an
+evidence pointer in the same sentence or stage entry: a link, a file
+path, a named head or generation with an identifier, a receipt with a
+number, or test output with counts. Stage fields stay separate, and
+any affirmative stage value needs its own evidence, not only the word
+yes. A lane claim forwarded without coordinator artefact verification
+bound to that claim is flagged, never forwarded as fact. Quoting a
+claim word as a predicate is still claiming it; only metalinguistic
+discussion of a word, term, claim, label or ban is masked.
+
+Wiring contract, not yet wired. The coordinator caller supplies
+verified facts as a required mapping, explicitly empty only where no
+artefact truth exists and named as such in the merge record, plus
+exact codes where codes print. Channel builders include a generation
+evidence pointer in built text or keep outcome words out. The
+acceptance delivery draft argument is required on the coded delivery
+path, refusing on findings before send, with the draft hash recorded
+beside generation identity. Manifest decision: a coordinator-only
+caller from the repo checkout stays out of the gate modules manifest
+with that boundary named in the merge record; channel or acceptance
+wiring joins import closure in the same change with a why sentence,
+expected 51 core plus 342 closure, 393 unique names, recount by name
+from the integrated tree, never force the remembered total.
 
 Known limits, named plainly. The claim vocabulary is a named list of
 common reporting outcome words and synonyms; it will never be complete.
@@ -54,6 +71,17 @@ CLAIM_WORDS = (
     "landed",
     "delivered",
     "sent",
+    "launched",
+    "operational",
+    "released",
+    "available",
+    "active",
+    "enabled",
+    "cleared",
+    "verified",
+    "confirmed",
+    "integrated",
+    "wired",
 )
 
 # Phrase claims: label, pattern. Ready for review or decision is a
@@ -62,10 +90,18 @@ CLAIM_WORDS = (
 # Green counts only where it claims a suite, test, gate or build result.
 CLAIM_PHRASES = (
     ("in production", r"\bin production\b"),
-    ("ready", r"\bready\b(?!\s+(?:for\s+(?:review|decision|your|peter|a\s+tap)|when\s+you))"),
+    ("ready", r"\bready\b(?!\s+(?:for\s+(?:review|decision|a\s+tap|"
+              r"your\s+(?:review|decision|tap|approval)|"
+              r"peter\s+to\s+(?:review|decide|tap|approve))|when\s+you))"),
     ("working", r"\b(?:is\s+working|working\s+(?:for|live|now|as\s+intended|end\s+to\s+end))\b"),
     ("green", r"\b(?:suite|tests?|gate|build)\b[^.;]{0,30}?\bgreen\b"
-              r"|\bgreen\b[^.;]{0,30}?\b(?:suite|tests?|gate|build)\b"),
+              r"|\bgreen\b[^.;]{0,30}?\b(?:suite|tests?|gate|build)\b"
+              r"|\ball\s+green\b"),
+    ("rolled out", r"\brolled\s+out\b"),
+    ("in effect", r"\bin\s+effect\b"),
+    ("all set", r"\ball\s+set\b"),
+    ("used", r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
+             r"(?:analysis|picks|selections|board)\b"),
 )
 
 COORDINATOR_CHECKLIST = (
@@ -80,22 +116,27 @@ COORDINATOR_CHECKLIST = (
     "State what is not proven in plain words beside what is proven, with Nigerian time on every time claim.",
 )
 
-# Evidence shape, tightened in lane 251. A head or commit needs a
-# hexadecimal identifier, a receipt needs a number, a generation needs an
-# identifier carrying a digit, and a bare document file name is not a
-# pointer: a path, link or sandbox reference is.
+# Evidence shape, tightened in lanes 251 and 283. A head or commit
+# needs a hexadecimal identifier, a receipt needs a number, a
+# generation needs an identifier carrying a digit, and a bare document
+# file name is not a pointer: a path, link or sandbox reference is. A
+# branch needs a known prefix or a digit-bearing suffix, a date
+# identifier needs a generation prefix or a hash-like suffix, and a
+# bare field name is not a pointer at all: a structured field beside
+# an artefact path passes through the path.
 _EVIDENCE_RE = re.compile(
     r"(sandbox://\S+|https?://\S+"
     r"|(?:[\w.-]+/)+[\w.-]+\.(?:py|json|jsonl|md|html|log|txt)\b"
     r"|\b(?:head|commit)\s+`?[0-9a-f]{7,40}\b"
-    r"|\bbranch\s+[\w.-]+/[\w./-]+"
+    r"|\bbranch\s+(?:(?:fix|feat|feature|chore|docs|refactor|test|hotfix|release)"
+    r"/[\w./-]+|[\w.-]+/[\w./-]*\d[\w./-]*)"
     r"|\bgeneration\s+`?[\w-]*\d[\w-]*"
     r"|\breceipt\b[^.;]{0,24}?\b(?:message\s+)?\d[\w-]*\b"
     r"|\bmessage\s+\d+\b"
     r"|\b(?:hash|sha-?256)\s+`?[0-9a-f]{8,64}\b"
-    r"|\b\d{4}-\d{2}-\d{2}-[\w-]+\b"
-    r"|\b\d+\s+(?:tests?\s+)?(?:passed|pass|ok)\b"
-    r"|\bfield\s+`[^`]+`)",
+    r"|\b\d{4}-\d{2}-\d{2}-(?:main|early|board|generation)-[\w-]*\d[\w-]*\b"
+    r"|\b\d{4}-\d{2}-\d{2}-[\w-]*[0-9a-f]{6,}[\w-]*\b"
+    r"|\b\d+\s+(?:tests?\s+)?(?:passed|pass|ok)\b)",
     re.IGNORECASE,
 )
 
@@ -154,16 +195,18 @@ _BANNED_DASHES = {
 # excluded adverbs, and words such as empty, missing and null are not
 # negation at all for claim purposes.
 _NEGATION_BEFORE_RE = re.compile(
-    r"(?:\bnot\s+(?:yet\s+|fully\s+|currently\s+)?"
-    r"|\bnever\s+"
+    r"(?:\bnot\s+(?:yet\s+|fully\s+|currently\s+|in\s+any\s+(?:way|sense)\s+)?"
+    r"(?:been\s+|being\s+)?"
+    r"|\bnever\s+(?:been\s+)?"
     r"|\bno\s+longer\s+"
     r"|\bno\s+"
     r"|\b(?:nothing|none)\s+(?:was\s+|were\s+)?"
     r"|\b(?:isn|aren|wasn|weren|hasn|haven|hadn|doesn|don|can|couldn|won|wouldn)'t\s+"
+    r"(?:been\s+|being\s+)?"
     r"|\bcannot\s+"
     r"|\bwithout\s+being\s+"
     r"|\byet\s+to\s+be\s+"
-    r"|\bstill\s+not\s+"
+    r"|\bstill\s+not\s+(?:been\s+|being\s+)?"
     r"|\bnon-)$",
     re.IGNORECASE,
 )
@@ -186,15 +229,40 @@ def _has_evidence(segment):
 
 
 def _mask_quoted(sentence):
-    """Blank quoted spans and the-word mentions, keeping length.
+    """Blank metalinguistic quoted spans and the-word mentions.
 
-    Discussing a claim word is not claiming it. The word fixed must not
-    appear, and a quoted live, are rule talk. Evidence checks still read
-    the original sentence.
+    Discussing a claim word is not claiming it, but quoting it as a
+    predicate is claiming it. A quoted span is masked only where the
+    surrounding words talk about a word, term, claim, label, phrase or
+    ban, before or after the span. The board is "live" for everyone
+    stays visible to claim and contradiction checks. The claim 'live'
+    needs evidence is discussion and is masked. Evidence checks still
+    read the original sentence.
     """
     chars = list(sentence)
-    for pattern in (r'"[^"]*"', "\u201c[^\u201d]*\u201d", r"`[^`]*`"):
+    patterns = (
+        r'"[^"]*"',
+        "\u201c[^\u201d]*\u201d",
+        r"`[^`]*`",
+        r"(?<![\w])'[^']{1,60}'(?![\w])",
+    )
+    for pattern in patterns:
         for match in re.finditer(pattern, sentence):
+            before = sentence[max(0, match.start() - 48):match.start()].lower()
+            # The metalinguistic word must sit in the last few words
+            # before the span, so a claim earlier in the sentence
+            # cannot mask a quoted predicate later in it.
+            before_tail = " ".join(before.split()[-4:])
+            after = sentence[match.end():match.end() + 48].lower()
+            metalinguistic = bool(
+                re.search(r"\b(word|term|claim|label|phrase|ban|banned|"
+                          r"wording|called|named|quote|quoted)\b", before_tail)
+                or re.match(r"\s*(?:is|was)?\s*(?:a|the)?\s*"
+                            r"(?:claim|word|term|label|phrase|banned)\b", after)
+                or re.search(r"\b(must\s+not|needs\s+evidence|is\s+banned)\b", after)
+            )
+            if not metalinguistic:
+                continue
             for index in range(match.start(), match.end()):
                 chars[index] = " "
     masked = "".join(chars)
@@ -208,7 +276,7 @@ def _mask_quoted(sentence):
 
 
 def _claim_is_negated(sentence, match_start):
-    window = sentence[max(0, match_start - 32):match_start]
+    window = sentence[max(0, match_start - 48):match_start]
     return bool(_NEGATION_BEFORE_RE.search(window))
 
 
@@ -315,18 +383,22 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                         field + ": " + segment,
                     ))
 
-    verified_escape = any(
-        re.search(r"\b(coordinator\s+verified|verified\s+the\s+artefact|recounted|"
-                  r"reproduced|read\s+the\s+artefact|checked\s+the\s+artefact)\b",
-                  candidate.lower()) and _has_evidence(candidate)
-        for candidate in sentences)
+    def _is_verification(candidate):
+        return bool(
+            re.search(r"\b(coordinator\s+verified|verified\s+the\s+artefact|recounted|"
+                      r"reproduced|read\s+the\s+artefact|checked\s+the\s+artefact)\b",
+                      candidate.lower()) and _has_evidence(candidate))
+
+    verification_sentences = [candidate for candidate in sentences
+                              if _is_verification(candidate)]
     for sentence in sentences:
         lower = sentence.lower()
         masked = _mask_quoted(sentence)
         for first, second in _SMOOTHING_PAIRS:
             pattern = (
-                r"\b" + first + r"\b[^.;]{0,40}?\b(?:and|so|therefore|thus|/)\b"
-                r"[^.;]{0,24}?\b" + second + r"\b"
+                r"\b" + first + r"\b(?!\s*:)[^.;]{0,40}?"
+                r"(?:,|;|\b(?:and|so|therefore|thus)\b|/)"
+                r"[^.;]{0,24}?\b" + second + r"\b(?!\s*:)"
             )
             match = re.search(pattern, masked, re.IGNORECASE)
             if match and not _claim_is_negated(masked, match.start()):
@@ -354,19 +426,29 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
         )
         if lane_match:
             claimed = _claimed_labels(sentence)
-            if claimed and not verified_escape:
+            # The escape binds to this claim: verification in the same
+            # sentence, or a verification sentence that names at least
+            # one of the claimed labels beside its evidence. An
+            # unrelated verification sentence escapes nothing, and the
+            # lane sentence still needs its own evidence pointer below.
+            claim_subjects = set(claimed) - {"verified", "confirmed"}
+            escape = bool(claimed) and (
+                _is_verification(sentence)
+                or any((set(_claimed_labels(candidate))
+                        - {"verified", "confirmed"}) & claim_subjects
+                       for candidate in verification_sentences
+                       if candidate != sentence)
+            )
+            if claimed and not escape:
                 findings.append(_finding(
                     "LANE_CLAIM_UNVERIFIED",
                     "Lane claim forwarded as fact for: " + ", ".join(sorted(set(claimed)))
-                    + ". Coordinator verifies the artefact and attaches evidence, "
-                    "or reports it as an unverified lane claim.",
+                    + ". Coordinator verifies the artefact for this claim and "
+                    "attaches evidence, or reports it as an unverified lane claim.",
                     sentence,
                 ))
 
-        if lane_match and verified_escape:
-            claimed_labels = []
-        else:
-            claimed_labels = _claimed_labels(sentence)
+        claimed_labels = _claimed_labels(sentence)
         for label in claimed_labels:
             # Stage labels are judged by their own entry above.
             label_pattern = dict(CLAIM_PHRASES).get(
@@ -387,7 +469,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
                 ))
 
         for token, (expansion, any_case) in _SHORTHAND.items():
-            token_re = r"(?<![\w-])" + re.escape(token) + r"\+?(?![\w-])"
+            token_re = r"(?<!\w)" + re.escape(token) + r"\+?(?!\w)"
             flags = re.IGNORECASE if any_case else 0
             if re.search(token_re, sentence, flags) and expansion not in lower:
                 findings.append(_finding(
@@ -399,46 +481,95 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
 
     whole = text.lower()
     if facts.get("three_odds_manifest", "present") in (None, "", "null", "empty"):
-        progress = re.search(
-            r"\b3\s+odds\b[^.]{0,120}?\b(rebuilt|filled|fixed|ready|complete|done|"
-            r"resolved|closed|working)\b", whole)
-        discrepancy_stated = re.search(
-            r"\b3\s+odds\b[^.]{0,200}?\b(manifest)\b[^.]{0,80}?\b(null|empty)\b"
-            r"[^.]{0,120}?\b(discrepancy|stale|mismatch)\b", whole)
-        if progress and not (discrepancy_stated and _has_evidence(text)):
+        def _three_odds_progress(candidate, context=False):
+            lowered = candidate.lower()
+            if not re.search(r"\b3\s+odds\b", lowered):
+                # A rebuilt slip sentence right after a 3 odds sentence
+                # carries the progress claim by context.
+                return bool(context and re.search(
+                    r"\b(rebuilt|filled|fixed|available|ready)\b[^.]{0,40}?"
+                    r"\bslip\b|\bslip\b[^.]{0,40}?\b(rebuilt|filled|fixed|"
+                    r"available|ready)\b", lowered))
+            return bool(
+                re.search(r"\b(rebuilt|filled|fixed|ready|complete|done|resolved|"
+                          r"closed|working|available|launched|operational|live|"
+                          r"delivered|present)\b", lowered)
+                or re.search(r"\blegs?\s+combined\b|\bcombined\s+(?:to\s+)?\d", lowered)
+                or re.search(r"\bslip\s+code\b|\bcode\s+is\s+present\b", lowered)
+                or (re.search(r"\b(signup|sign-up|free\s+trial|new\s+users?)\b", lowered)
+                    and re.search(r"\b(available|present|ready|code|legs?|combined|"
+                                  r"filled)\b", lowered))
+            )
+
+        def _three_odds_discrepancy(candidate):
+            lowered = candidate.lower()
+            return bool(
+                re.search(r"\b3\s+odds\b", lowered)
+                and re.search(r"\bmanifest\b", lowered)
+                and re.search(r"\b(null|empty)\b", lowered)
+                and re.search(r"\b(discrepancy|stale|mismatch)\b", lowered)
+                and _has_evidence(candidate)
+            )
+
+        discrepancy_sentences = [candidate for candidate in sentences
+                                 if _three_odds_discrepancy(candidate)]
+        later_progress = []
+        for index, candidate in enumerate(sentences):
+            context = index > 0 and bool(
+                re.search(r"\b3\s+odds\b", sentences[index - 1].lower()))
+            if (_three_odds_progress(candidate, context=context)
+                    and candidate not in discrepancy_sentences):
+                later_progress.append(candidate)
+        if later_progress:
             findings.append(_finding(
                 "CONTRADICTION_MANIFEST_NULL",
                 "Report claims 3 odds progress while the verified manifest "
                 "value is null or empty. Name the artefact discrepancy as "
-                "the conclusion, with the artefact path, instead of "
-                "reporting the rebuilt claim.",
+                "the conclusion, with the artefact path in that sentence "
+                "and no later progress claim, instead of reporting the "
+                "rebuilt claim.",
             ))
-    live_claim = (_affirmative_claim(text, "live")
-                  or _affirmative_claim(text, "deployed")
-                  or any(True for _ in _affirmative_matches(text, r"\bin production\b")))
+    def _any_claim(words):
+        return any(_affirmative_claim(text, word) for word in words)
+
+    live_claim = (_any_claim(("live", "deployed", "launched", "operational",
+                              "released"))
+                  or any(True for _ in _affirmative_matches(
+                      text, r"\bin production\b|\brolled\s+out\b")))
     if facts.get("merged_scope") == "local" and live_claim:
         findings.append(_finding(
             "CONTRADICTION_LOCAL_NOT_LIVE",
             "Verified merge scope is local only, so a live claim contradicts "
             "the artefact. Merged locally is not live.",
         ))
-    if facts.get("oracle_views") == "present_not_consumed" and _affirmative_claim(text, "adopted"):
+    if facts.get("oracle_views") == "present_not_consumed" and _any_claim(
+            ("adopted", "integrated", "wired")):
         findings.append(_finding(
             "CONTRADICTION_PRESENT_NOT_ADOPTED",
             "Verified state is present and not consumed, so an adopted claim "
             "contradicts the artefact. Present is not adopted.",
         ))
-    if facts.get("expected_goals_consumed") == 0 and _affirmative_claim(text, "consumed"):
+    used_claim = any(True for _ in _affirmative_matches(
+        text, r"\bused\s+(?:in|by|for)\s+(?:the\s+)?"
+              r"(?:analysis|picks|selections|board)\b"))
+    if facts.get("expected_goals_consumed") == 0 and (
+            _affirmative_claim(text, "consumed") or used_claim):
         findings.append(_finding(
             "CONTRADICTION_ZERO_CONSUMED",
             "Verified expected goals consumption is zero, so a consumed claim "
             "contradicts the artefact. Acquired or answered is not consumed.",
         ))
+    # Verified and confirmed count as proven only in outcome position,
+    # so coordinator verified the artefact stays an action, not a claim
+    # that the work is proven.
+    proven_synonym = any(True for _ in _affirmative_matches(
+        text, r"\b(?:result|board|issue|work|fix|it|this)\b[^.;]{0,24}?"
+              r"\b(?:verified|confirmed)\b"
+              r"|\b(?:is|are|was|were)\s+(?:verified|confirmed)\b"))
     synonym_claims = {
         "live": live_claim,
-        "delivered": (_affirmative_claim(text, "delivered")
-                      or _affirmative_claim(text, "shipped")),
-        "proven": _affirmative_claim(text, "proven"),
+        "delivered": _any_claim(("delivered", "shipped", "sent")),
+        "proven": _affirmative_claim(text, "proven") or proven_synonym,
     }
     for key, code in (("live", "CONTRADICTION_NOT_LIVE"),
                       ("delivered", "CONTRADICTION_NOT_DELIVERED"),
@@ -451,7 +582,7 @@ def lint_report(text, facts=None, expected_codes=None, profile="coordinator"):
             ))
 
     for code in expected_codes or []:
-        token_re = r"(?<![A-Za-z0-9-])" + re.escape(code) + r"(?![A-Za-z0-9-])"
+        token_re = r"(?<![A-Za-z0-9_-])" + re.escape(code) + r"(?![A-Za-z0-9_-])"
         if not re.search(token_re, text):
             findings.append(_finding(
                 "EXACT_CODE_NOT_PRESERVED",
@@ -477,8 +608,19 @@ def lint_coordinator_draft(text, facts=None, expected_codes=None):
     The coordinator writes the draft to a file, calls this with verified
     facts from artefacts read directly and exact codes where codes print,
     and sends only on ok. A refused draft is rewritten, never sent.
-    Channel builders use lint_report with profile channel instead.
+    Facts is a required mapping at this boundary: pass an explicitly
+    empty mapping only where no artefact truth exists, and name that
+    in the merge record, because optional facts plus a verification
+    sentence was the escape hole. Channel builders use lint_report
+    with profile channel instead, include a generation evidence
+    pointer in built text or keep outcome words out, and the
+    acceptance delivery draft argument is required on the coded
+    delivery path with the draft hash beside generation identity.
     """
+    if facts is None:
+        raise ValueError(
+            "facts mapping is required for a coordinator draft; pass an "
+            "explicitly empty mapping only where no artefact truth exists")
     return lint_report(text, facts=facts, expected_codes=expected_codes,
                        profile="coordinator")
 
@@ -505,6 +647,9 @@ def main(argv=None):
             text = handle.read()
     else:
         text = sys.stdin.read()
+    if args.profile == "coordinator" and args.facts_json is None:
+        parser.error("--facts-json is required for the coordinator profile; "
+                     "pass {} only where no artefact truth exists")
     facts = json.loads(args.facts_json) if args.facts_json else None
     result = lint_report(text, facts=facts, expected_codes=args.code,
                          profile=args.profile)
