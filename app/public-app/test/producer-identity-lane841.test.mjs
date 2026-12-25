@@ -320,3 +320,108 @@ test('internal route auth, records identity, response has no code', async () => 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+// Lane855: tuple proof is bound to present legs. Malformed present
+// legs cannot recompute, so arbitrary producer tuples must not mint
+// proven leg identity over contradictory board content. The
+// stripped count form keeps the tuple path.
+test('tuple proof refuses over malformed present legs', () => {
+  const code = synthetic();
+  const malformedLegs = legs().map(({ specifier, ...rest }) => rest);
+  const board = coded('2026-12-26', code, 'gen-malformed', malformedLegs);
+  const arbitrary = [['sr:match:91', 'Total Goals', '2.5', 'Over 2.5'],
+    ['sr:match:92', 'Match Winner', '', 'Home']];
+  const r = rig(board);
+  const res = r.product.publishBoardIdentity(identityFor(board, {
+    legTuples: arbitrary,
+    legIdentityHash: hash('legs', JSON.stringify(arbitrary)),
+  }), board);
+  assert.deepEqual([res.ok, res.reason],
+    [false, 'board_identity_mismatch']);
+  assert.equal((r.db.data.codedDayRegistry || []).length, 0);
+
+  // Stripped count form with no bound claim still proves by tuples.
+  const stripped = coded('2026-12-26', code, 'gen-strip-only', 2);
+  const r2 = rig(stripped);
+  const identity = identityFor(stripped);
+  const pub = r2.product.publishBoardIdentity(identity, stripped);
+  assert.deepEqual([pub.ok, pub.recorded], [true, true]);
+  assert.equal(r2.db.data.codedDayRegistry[0].legIdentityHash,
+    identity.legIdentityHash);
+});
+
+// Lane855: client result is a whitelist. A code or extra field in a
+// server body never survives into the printed result, and numeric
+// generation stringifies once for unavailable statuses too.
+test('client whitelists result, stringifies generation once', async () => {
+  const code = synthetic();
+  const withheld = buildBoardIdentity({ status: 'withheld',
+    date: '2026-12-26', generationId: 123, slips: [] });
+  assert.deepEqual([withheld.status, withheld.generationId],
+    ['withheld', '123']);
+  const unknown = buildBoardIdentity({ status: 'something',
+    date: '2026-12-26', generation_id: 456, slips: [] });
+  assert.deepEqual([unknown.status, unknown.generationId],
+    ['unknown', '456']);
+
+  const identity = buildBoardIdentity(coded('2026-12-26', code));
+  const fetchImpl = async () => ({ status: 200,
+    json: async () => ({ ok: true, recorded: true, status: 'coded',
+      reason: null, boardDate: '2026-12-26', mismatch: false,
+      code, shareCode: code, extra: 'drop-me' }) });
+  const res = await publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl, retries: 1, delayMs: 0 });
+  assert.equal(JSON.stringify(res).includes(code), false);
+  assert.deepEqual(Object.keys(res).sort(),
+    ['attempts', 'boardDate', 'httpStatus', 'mismatch', 'ok',
+      'reason', 'recorded', 'status']);
+  assert.deepEqual([res.ok, res.recorded, res.status, res.boardDate,
+    res.mismatch, res.httpStatus, res.attempts],
+  [true, true, 'coded', '2026-12-26', false, 200, 1]);
+
+  // Whitelisted fields carry whitelisted values only: a code
+  // smuggled as status, reason, or board date reads null or the
+  // named refusal, never the value itself.
+  const poisoned = async () => ({ status: 422,
+    json: async () => ({ ok: false, recorded: false, status: code,
+      reason: code, boardDate: code, mismatch: 'yes', code }) });
+  const no = await publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: poisoned, retries: 1, delayMs: 0 });
+  assert.equal(JSON.stringify(no).includes(code), false);
+  assert.deepEqual([no.ok, no.status, no.reason, no.boardDate,
+    no.mismatch, no.httpStatus],
+  [false, null, 'board_identity_refused', null, false, 422]);
+});
+
+// Lane855: a throwing board loader on the internal route returns
+// the named board_malformed 422 from the seam guard, never a
+// generic 500. The route passes no board argument; the product
+// loads through getBoard inside its own guard.
+test('internal route throwing loader refuses board_malformed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'goat-lane855-'));
+  writeFileSync(join(dir, 'codes.json'), JSON.stringify({
+    date: '2026-12-26', generation_id: 'gen-throw', codes: {},
+    slips: { not: 'an-array' },
+  }));
+  writeFileSync(join(dir, 'verdicts.json'), '{}');
+  const board = coded('2026-12-26', synthetic(), 'gen-throw');
+  const server = createApp({
+    env: { GOAT_BOARD_IDENTITY_SECRET: 'route-secret-test' },
+    boardDir: dir, now: () => new Date(at('2026-12-26')) });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/internal/board-identity`,
+      { method: 'POST',
+        headers: { 'content-type': 'application/json',
+          'x-board-identity-secret': 'route-secret-test' },
+        body: JSON.stringify(identityFor(board)) });
+    const body = await res.json();
+    assert.deepEqual([res.status, body.ok, body.reason],
+      [422, false, 'board_malformed']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
