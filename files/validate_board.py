@@ -1594,6 +1594,147 @@ def _check_dnb(x, tag, in_slip, report):
                f"fair {fair:.2f} vs book {odds})", in_slip)
 
 
+DC_MISSING_SPLIT_NOTE = (
+    "The win and draw split is missing for this Double Chance "
+    "selection. Only the combined cover chance is recorded, "
+    "and the producer repair to record the split is queued.")
+
+
+def _dc_bound_cover_errors(x):
+    """Why a combined cover stamp cannot verify this row.
+
+    Lane 110 narrowing, 25 December 2026. The merged gate let
+    any Double Chance row pass on an unbound combined number
+    that matched the claimed chance. A matching number proves
+    nothing about where it came from: the coherence gate writes
+    that field from a split, and refresh can restamp or clear
+    it. Combined cover now verifies only an Arbiter final
+    chosen from the Oracle pick, with both split fields absent,
+    under a stamp bound to this fixture, this exact market,
+    specifier and outcome, the odds snapshot that priced the
+    final, the final probability, the final odds and the
+    source the final itself names. The exact full match
+    Double Chance market and one of its three lawful outcomes
+    are required, so a half or combined Double Chance market
+    can never take this route. Row odds may drift from the
+    stamped final odds under Peter standing rule that odds
+    drift alone never blocks booking, and the drift is judged
+    by the booking record, not hidden here. The stamp must
+    also print the
+    missing split limitation in full words and name the queued
+    producer repair. Anything else fails closed while Peter
+    ruling on the Double Chance route is still pending. There
+    is no board generation identity on merged main, so the
+    odds snapshot identity is the generation binding available
+    today; a stamp without it fails.
+    """
+    errors = []
+    arbiter = x.get("arbiter") if isinstance(
+        x.get("arbiter"), dict) else {}
+    final = arbiter.get("final_pick") if isinstance(
+        arbiter.get("final_pick"), dict) else {}
+    stamp = x.get("double_chance_cover") if isinstance(
+        x.get("double_chance_cover"), dict) else {}
+    event_id = str(x.get("eventId") or x.get("event_id") or "")
+    if str(x.get("market") or "").strip().lower() != \
+            "double chance" or str(
+                x.get("outcome") or "") not in (
+                    "Home or Draw", "Draw or Away",
+                    "Home or Away", "1X", "X2", "12",
+                    "1 or X", "X or 2", "1 or 2"):
+        errors.append(
+            "the selection is not the exact full match Double "
+            "Chance market with a lawful outcome")
+    if arbiter.get("mode") != "live":
+        errors.append("the row is not a live Arbiter final")
+    if arbiter.get("chosen_engine") != "oracle" or \
+            final.get("chosen_engine") != "oracle" or \
+            stamp.get("chosen_engine") != "oracle":
+        errors.append(
+            "the Arbiter final was not chosen from the Oracle pick")
+    for label, record in (("final pick", final),
+                          ("cover stamp", stamp)):
+        if str(record.get("event_id") or "") != event_id \
+                or not event_id:
+            errors.append(
+                "the %s is not bound to this fixture" % label)
+        if str(record.get("market") or "") != \
+                str(x.get("market") or ""):
+            errors.append(
+                "the %s market does not match the row" % label)
+        if str(record.get("specifier") or "") != \
+                str(x.get("specifier") or ""):
+            errors.append(
+                "the %s specifier does not match the row" % label)
+        if str(record.get("outcome") or "") != \
+                str(x.get("outcome") or ""):
+            errors.append(
+                "the %s outcome does not match the row" % label)
+    snapshot = str(arbiter.get("odds_snapshot_id") or "")
+    if not snapshot or \
+            str(final.get("odds_snapshot_id") or "") != snapshot or \
+            str(stamp.get("snapshot_id") or "") != snapshot:
+        errors.append(
+            "the cover stamp is not bound to the odds snapshot "
+            "that priced the Arbiter final")
+    named_source = str(
+        final.get("odds_source")
+        or arbiter.get("odds_source") or "")
+    if not named_source or str(
+            stamp.get("source") or "") != named_source:
+        errors.append(
+            "the cover stamp source does not match the source "
+            "the Arbiter final names")
+    final_odds = _num(final.get("odds"))
+    stamp_odds = _num(stamp.get("odds"))
+    if final_odds is None or final_odds <= 1 or \
+            stamp_odds is None or abs(stamp_odds - final_odds) > 0.005:
+        errors.append(
+            "the cover stamp odds do not match the Arbiter "
+            "final odds")
+    if stamp.get("split_status") != "missing":
+        errors.append(
+            "the cover stamp does not record the split as missing")
+    if str(stamp.get("missing_split_note") or "") != \
+            DC_MISSING_SPLIT_NOTE:
+        errors.append(
+            "the missing win and draw split is not printed in "
+            "full words on the stamp")
+    if stamp.get("producer_split_repair") != "queued":
+        errors.append(
+            "the producer repair to record the split is not "
+            "named as queued")
+    cover_pct = _num(stamp.get("cover_pct"))
+    if cover_pct is None or not (0 < cover_pct < 100):
+        errors.append(
+            "the bound combined cover chance is missing or "
+            "outside zero to one hundred percent")
+        return errors, None
+    final_probability = _num(final.get("probability"))
+    if final_probability is None or not (
+            0 < final_probability < 1) or abs(
+                cover_pct - final_probability * 100.0) > 0.6:
+        errors.append(
+            "the bound combined cover chance does not match "
+            "the Arbiter final probability")
+    claimed_values = [_num(x.get("c_hat")),
+                      _num(x.get("confidence"))]
+    claimed_values = [value for value in claimed_values
+                      if value is not None]
+    if not claimed_values or any(
+            abs(cover_pct - value) > 0.6
+            for value in claimed_values):
+        errors.append(
+            "the bound combined cover chance does not match "
+            "the claimed chance on the row")
+    loose = _num(x.get("p_win_dc"))
+    if loose is not None and abs(loose - cover_pct) > 0.6:
+        errors.append(
+            "the loose combined cover number on the row "
+            "contradicts the bound cover stamp")
+    return errors, cover_pct
+
+
 def _check_dc(x, tag, in_slip, report):
     """R25 Double Chance by the EV method, mirroring the DNB check.
 
@@ -1615,33 +1756,47 @@ def _check_dc(x, tag, in_slip, report):
         return
     pw, pd = _num(x.get("p_win")), _num(x.get("p_draw"))
     odds = _num(x.get("odds"))
-    if pw is None or pd is None:
+    if odds is None or odds <= 1:
+        report(f"R25 {tag}: Double Chance verdict has no valid odds above 1.00 (cannot verify edge)", in_slip)
+        return
+    if (pw is None) != (pd is None):
+        # A partial split is a contradiction, never a combined
+        # cover case. One recorded half beside a missing half
+        # means the producer dropped or contradicted evidence,
+        # and the bound stamp must not paper over it.
+        report(f"R25 {tag}: Double Chance verdict carries a partial win and draw split, one half recorded and one half missing (cannot verify edge)", in_slip)
+        return
+    if pw is None and pd is None:
         # The expected value of a Double Chance cover depends
         # on the combined cover probability alone, never on
-        # the win and draw split inside it. An Arbiter final
-        # chosen from the Oracle pick carries that combined
-        # probability as the structured p_win_dc stamp, in
-        # percent, matching the claimed chance. That stamp
-        # verifies the edge claim exactly; inventing a split
-        # the evidence does not contain would prove nothing.
-        # A missing or mismatched stamp still fails closed.
-        cover_pct = _num(x.get("p_win_dc"))
-        claimed = _num(x.get("c_hat"))
-        if claimed is None:
-            claimed = _num(x.get("confidence"))
-        if (cover_pct is None or claimed is None
-                or not (0 < cover_pct < 100)
-                or abs(cover_pct - claimed) > 0.6):
-            report(f"R25 {tag}: Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)", in_slip)
-            return
-        if odds is None:
-            report(f"R25 {tag}: Double Chance verdict has no numeric odds (cannot verify edge)", in_slip)
+        # the win and draw split inside it. That arithmetic is
+        # not a licence to accept any matching number. Only a
+        # bound stamp on an Arbiter final chosen from the
+        # Oracle pick verifies, as _dc_bound_cover_errors
+        # names. Inventing a split the evidence does not
+        # contain would prove nothing, and neither does an
+        # unbound combined number.
+        errors, cover_pct = _dc_bound_cover_errors(x)
+        if errors:
+            report(f"R25 {tag}: Double Chance verdict has no bound combined cover stamp: "
+                   + "; ".join(errors)
+                   + " (cannot verify edge)", in_slip)
             return
         p = cover_pct / 100.0
         fair = 1 / p
         ev = p * (odds - fair) * 100
         field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
         recorded = _num(x.get(field))
+        if recorded is None and x.get("edge_suppressed") \
+                and x.get("edge_suppressed_reason"):
+            # The producer suppresses the edge claim when no
+            # actual Double Chance triple priced it, and the
+            # pricing check already refuses a suppressed pick
+            # that is slip eligible or still carries a claim.
+            # A bound cover with a named suppressed edge makes
+            # no edge claim for this check to verify. The
+            # probability claim itself is bound above.
+            return
         expected, basis = _ev_expected(x, ev, 0.0) \
             if field == "ev_value" else (ev, "raw EV edge")
         if recorded is None or abs(expected - recorded) > 1.5:
@@ -1653,9 +1808,6 @@ def _check_dc(x, tag, in_slip, report):
     if not (0 < pw <= 1) or not (0 <= pd < 1) or pw + pd > 1:
         report(f"R25 {tag}: Double Chance probabilities out of range (p_win={pw}, p_draw={pd}; "
                f"need 0 < p_win <= 1, 0 <= p_draw < 1, p_win + p_draw <= 1)", in_slip)
-        return
-    if odds is None:
-        report(f"R25 {tag}: Double Chance verdict has no numeric odds (cannot verify edge)", in_slip)
         return
     p = (1 - pd) if kind == "12" else (pw + pd)
     if not (0 < p < 1):

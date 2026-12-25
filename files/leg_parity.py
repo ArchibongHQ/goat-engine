@@ -824,6 +824,69 @@ def lottery_label(category, legs):
             % (name, len(negative), len(legs or [])))
 
 
+def exact_floor_label_present(notes, category, name, legs):
+    """True only for the exact generated below floor label.
+
+    Lane 110: the shipped audit used to accept the opening
+    phrase alone, so a label with wrong counts, wrong
+    threshold wording or wrong missing value wording passed
+    while naming a different slip. Three writers generate
+    this label with one wording: this module, the Arbiter
+    slip builder and the mirrored Oracle views. They differ
+    only in the name they print, canonical category, slip
+    name or display name, so the audit binds every other
+    part exactly and accepts only those names. The below
+    floor count is recomputed from the shipped legs, never
+    read from a stamp the label writer also wrote.
+    """
+    legs = list(legs or [])
+    below = sum(1 for leg in legs if below_clean_floor(leg))
+    stamped = sum(1 for leg in legs
+                  if isinstance(leg, dict)
+                  and leg.get("below_clean_floor") is True)
+    if not below and not stamped:
+        return True
+    names = {str(category), str(name)}
+    # A renamed achieved odds slip prints its label under the
+    # original display name, so the name before the achieved
+    # suffix is a lawful label name beside the shipped name.
+    for item in list(names):
+        names.add(re.sub(r" \(achieved [^)]*\)$", "", item))
+    if _cat(category) in LOTTERY_CATEGORIES:
+        names.add("Lottery ticket")
+    # The three writers count below floor legs by two stamp
+    # definitions beside this recomputation. A label whose
+    # count matches either the recomputed count or the
+    # stamped count on the shipped legs is exact in every
+    # other part. Unifying the writers on one count
+    # definition is named as a follow-up in the lane report,
+    # and a count matching neither definition still fails.
+    counts = {below, stamped} - {0}
+    exact = (
+        r"(?:%s): (?:%s) of %d leg\(s\) below the former clean "
+        r"floor \(cautious value margin below minus 21\.8 "
+        r"points per 100 staked, or cautious value margin "
+        r"missing\), labelled with a ranking penalty, "
+        r"no edge claimed"
+        % ("|".join(re.escape(item) for item in names
+                    if item),
+           "|".join(str(count) for count in sorted(counts)),
+           len(legs)))
+    text = str(notes or "")
+    if not re.search(exact, text):
+        return False
+    # A stale below floor label beside a correct one is a
+    # contradiction on the slip face, never a pass. Every
+    # below floor label sentence in the notes must be exact.
+    any_label = (
+        r"[^.;]*: \d+ of \d+ leg\(s\) below the former clean "
+        r"floor \(cautious value margin below[^)]*\), "
+        r"labelled[^.;]*no edge claimed")
+    return all(re.fullmatch(exact, match.group(0).strip())
+               or re.search(exact, match.group(0))
+               for match in re.finditer(any_label, text))
+
+
 def apply_clean_lb_filter(category, legs):
     """(kept, removed, label): legs failing slip admission drop
     (clean gate on clean slips; Lottery fence on the Lottery;
@@ -910,8 +973,28 @@ def verdict_r25_ok(verdict):
     if "double chance" not in market and "draw no bet" not in market \
             and market.strip() != "dnb":
         return True
-    return (_num((verdict or {}).get("p_win")) is not None
-            and _num((verdict or {}).get("p_draw")) is not None)
+    if _num((verdict or {}).get("p_win")) is not None \
+            and _num((verdict or {}).get("p_draw")) is not None:
+        return True
+    if "double chance" not in market:
+        return False
+    if _num((verdict or {}).get("p_win")) is not None \
+            or _num((verdict or {}).get("p_draw")) is not None:
+        # A partial split never ships. It is a contradiction,
+        # not a combined cover case.
+        return False
+    # Lane 110: the one combined cover route is the bound
+    # stamp the validator checks, on an Arbiter final chosen
+    # from the Oracle pick with both split fields absent. The
+    # same definition judges slip admission and validation,
+    # so the two fences cannot split. Any doubt fails closed.
+    try:
+        import validate_board
+        errors, _cover = validate_board._dc_bound_cover_errors(
+            verdict or {})
+    except Exception:
+        return False
+    return not errors
 
 
 def audit_shipped_legs(slips, verdicts):
@@ -928,8 +1011,15 @@ def audit_shipped_legs(slips, verdicts):
     for slip in slips or []:
         if not isinstance(slip, dict):
             continue
-        category = slip.get("category") or slip.get("name") or "?"
-        name = slip.get("name") or category
+        # The Arbiter slip record carries key and display
+        # fields beside the category and name fields other
+        # writers use. Both shapes name the same slip, and
+        # the audit must judge the label under its real name,
+        # never under a placeholder.
+        category = slip.get("category") or slip.get("key") \
+            or slip.get("name") or "?"
+        name = slip.get("name") or slip.get("display_name") \
+            or slip.get("display") or category
         legs = slip.get("legs") or []
         # slips.json carries the face label in the singular "note"
         # string (build_report); the builder's internal form is a
@@ -938,11 +1028,19 @@ def audit_shipped_legs(slips, verdicts):
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
-        if label and "cautious value margin below" not in notes:
+        if label and not exact_floor_label_present(
+                notes, category, name, legs):
+            # Lane 110: the opening phrase alone proved
+            # nothing. A label with wrong below floor counts,
+            # a wrong total, wrong threshold wording or wrong
+            # missing value wording passed while naming a
+            # different slip. The exact generated label binds
+            # the slip name, both counts, the threshold and
+            # the missing value wording together.
             violations.append(
                 "%s: legs below the former clean floor shipped "
-                "without the "
-                "below clean floor label" % name)
+                "without the exact below clean floor label. "
+                "Expected label: %s" % (name, label))
         for leg in legs:
             if not isinstance(leg, dict):
                 continue

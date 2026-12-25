@@ -220,7 +220,7 @@ def joint_honesty(slip_name, legs, combined_odds=None, day_effect=None,
         "day_effect_n_days": de.get("n_days"),
         "combined_odds": combined_odds,
         "lottery": lottery,
-        "lottery_label": ("Lottery ticket — honest joint hit rate %s; "
+        "lottery_label": ("Lottery ticket, honest joint hit rate %s; "
                           "expect to lose this stake" % fmt_pct(adjusted))
         if lottery else None,
         "promotion_bars": PROMOTION_BARS["joint_honesty"],
@@ -244,8 +244,8 @@ def joint_line(joint):
     """One board line for a joint_honesty dict ('' when absent)."""
     if not joint or joint.get("naive_joint") is None:
         return ""
-    line = ("Joint hit rate — naive %s · dependence-adjusted %s "
-            "(shrink+copula+haircut, rho %.3f, %s) · conservative "
+    line = ("Joint hit rate: naive %s, dependence adjusted %s "
+            "(shrinkage, copula and haircut applied, correlation %.3f, %s), conservative "
             "lower bound %s"
             % (fmt_pct(joint["naive_joint"]),
                fmt_pct(joint["dependence_adjusted_joint"]),
@@ -300,7 +300,7 @@ def overlap_line(overlap):
             "(cap %.0f%%)%s"
             % (overlap["slip_a"], overlap["slip_b"], overlap["jaccard"],
                100 * overlap["leg_sharing"], 100 * overlap["leg_sharing_cap"],
-               " — CAP EXCEEDED, warn only, no rebuild (sanctioned "
+               ", overlap cap exceeded, warning only, no rebuild (sanctioned "
                "duplicate; see decision record)"
                if overlap["cap_exceeded"] else ""))
     return line

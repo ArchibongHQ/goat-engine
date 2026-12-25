@@ -1484,6 +1484,113 @@ def apply_to_verdicts(result, rows, now=None):
         if thin_basis and isinstance(new.get("thin_data"), bool):
             new["data_tier"] = (
                 "thin" if new["thin_data"] else "full")
+        # Lane 110 bound combined cover stamp. An exact full
+        # match Double Chance Arbiter final chosen from the
+        # Oracle pick can carry no win and draw split, because
+        # the Oracle evidence holds only the combined cover
+        # chance. The stamp binds that chance to this fixture,
+        # the exact market, specifier and outcome, the odds
+        # snapshot that priced the final, the final odds and
+        # the source the final itself names. No source is
+        # invented here: a final with no named source stamps
+        # an empty source and the validator fails closed. The
+        # missing split limitation prints in full words on the
+        # rationale, and the queued producer repair to record
+        # the split is named. Every other row loses any stale
+        # stamp and any stale missing split sentence, so a
+        # stamp or sentence from an earlier leg or board can
+        # never verify or describe a different selection. The
+        # validator fails closed when any binding is missing,
+        # including a missing odds snapshot identity.
+        missing_split_note = (
+            "The win and draw split is missing for this "
+            "Double Chance selection. Only the combined "
+            "cover chance is recorded, and the producer "
+            "repair to record the split is queued.")
+        new.pop("double_chance_cover", None)
+
+        def _numeric(value):
+            if isinstance(value, bool) or value is None:
+                return None
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        _split_present = [
+            field for field in ("p_win", "p_draw")
+            if _numeric(new.get(field)) is not None]
+        _final_probability = _numeric(
+            final.get("probability")) if has_final else None
+        _exact_dc = has_final and str(
+            final.get("market") or "").strip().lower() == \
+            "double chance" and str(
+                final.get("outcome") or "") in (
+                    "Home or Draw", "Draw or Away",
+                    "Home or Away", "1X", "X2", "12",
+                    "1 or X", "X or 2", "1 or 2")
+        if has_final and new.get("verdict") == "SELECTION" \
+                and final.get("chosen_engine") == "oracle" \
+                and _exact_dc \
+                and len(_split_present) < 2 \
+                and _final_probability is not None \
+                and 0 < _final_probability < 1:
+            # One lawful same leg shape carries a lone win
+            # field with a driver meaning and no draw field.
+            # That lone field is not a split. It is cleared
+            # and named on the stamp, never silently read as
+            # half a split, and the claimed chance aligns to
+            # the chosen final whose headline the row carries.
+            _cleared = None
+            if len(_split_present) == 1:
+                _cleared = _split_present[0]
+                new.pop(_cleared, None)
+            _cover_pct = round(_final_probability * 100.0, 4)
+            _claim_aligned = False
+            for _claim in ("c_hat", "confidence"):
+                _claimed = _numeric(new.get(_claim))
+                if _claimed is not None and abs(
+                        _claimed - _cover_pct) > 0.6:
+                    new[_claim] = _cover_pct
+                    _claim_aligned = True
+            if _claim_aligned:
+                # The board edge claim was priced from the old
+                # claimed chance and no actual Double Chance
+                # triple prices the aligned claim, so the edge
+                # claim is suppressed by name instead of
+                # shipping stale. The pricing check then keeps
+                # the row out of slips honestly.
+                for _field in ("ev_value", "ev_printed_pts",
+                               "raw_edge", "value_edge",
+                               "edge_live_pts"):
+                    new[_field] = None
+                new["edge_suppressed"] = True
+                new["edge_suppressed_reason"] = \
+                    "dc_no_actual_triple"
+            new["double_chance_cover"] = {
+                "event_id": str(new.get("eventId") or ""),
+                "market": final["market"],
+                "specifier": final["specifier"] or "",
+                "outcome": final["outcome"],
+                "chosen_engine": "oracle",
+                "source": final.get("odds_source"),
+                "snapshot_id": final.get("odds_snapshot_id"),
+                "cover_pct": _cover_pct,
+                "odds": _numeric(final.get("odds")),
+                "split_status": "missing",
+                "lone_split_field_cleared": _cleared,
+                "missing_split_note": missing_split_note,
+                "producer_split_repair": "queued",
+            }
+            rationale = str(new.get("rationale") or "").strip()
+            if missing_split_note not in rationale:
+                new["rationale"] = (
+                    rationale + " " + missing_split_note).strip()
+        else:
+            rationale = str(new.get("rationale") or "")
+            if missing_split_note in rationale:
+                new["rationale"] = rationale.replace(
+                    missing_split_note, "").strip()
         eligible = _stamp_eligibility(
             new, now, preserve_board_stamp=preserve_stamp)
         if new.get("booking_identity_fault"):

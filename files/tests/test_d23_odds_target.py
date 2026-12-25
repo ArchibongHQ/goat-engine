@@ -321,7 +321,9 @@ class TestDedup(unittest.TestCase):
         self.assertEqual({v["eventId"] for v in
                           built["hundred_odds"]["duplicate_legs"]},
                          {v["eventId"] for v in legs})
-        self.assertIn("Identical to lottery_ticket — not booked "
+        # Test-change-reason: lane 110 writing scan, 25 Dec 2026.
+        # The generated note no longer carries the banned dash.
+        self.assertIn("Identical to lottery_ticket, not booked "
                       "separately",
                       built["hundred_odds"]["notes"])
         self.assertIsNone(built["hundred_odds"]["combined_odds"])

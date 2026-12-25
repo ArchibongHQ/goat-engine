@@ -279,11 +279,11 @@ def rationale_line(category, leg, bonus_applied=False, registry=None):
         "Not publicly available"
     sample = m["sample"] if m["sample"] else "Not publicly available"
     pts = bonus(category, leg, registry)
-    effect = ("bonus +%g ranking pts applied" % pts if bonus_applied
+    effect = ("bonus of %g ranking points applied" % pts if bonus_applied
               and pts else "no ranking bonus applied")
     return ("Peter's named goal-rich league: %s (%s) Tier %s, %.2f goals/match, "
             "Over 2.5 %.1f%%, Over 1.5 %s, sample %s; %s "
-            "(ranking only, probability/EV unchanged)."
+            "(ranking only, probability and expected value unchanged)."
             % (entry["competition"], entry["country"], entry["tier"],
                m["goals_per_match"], m["over25_pct"], o15, sample,
                effect))

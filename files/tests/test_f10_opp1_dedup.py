@@ -340,7 +340,9 @@ class TestDedupUnit(unittest.TestCase):
                           "break_even": None, "implied": None,
                           "one_in_n": None, "ev": None,
                           "leg_count": 0})
-        self.assertIn("Identical to lottery_ticket — "
+        # Test-change-reason: lane 110 writing scan, 25 Dec 2026.
+        # The generated note no longer carries the banned dash.
+        self.assertIn("Identical to lottery_ticket, "
                       "not booked separately", dup["notes"])
 
     def test_order_insensitive(self):

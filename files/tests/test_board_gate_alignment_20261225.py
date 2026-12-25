@@ -37,11 +37,40 @@ class DoubleChanceCoverStamp(unittest.TestCase):
     def test_cover_stamp_verifies_edge_without_split(self):
         # Combined cover chance 85.7 percent at odds 1.07.
         # Expected value on the declared basis is the claimed
-        # chance times the odds minus one hundred.
-        row = {"outcome": "Home or Draw", "odds": 1.07,
-               "p_win_dc": 85.7, "c_hat": 85.7,
-               "confidence": 85.7,
-               "ev_value": round(85.7 * 1.07 - 100.0, 4)}
+        # chance times the odds minus one hundred. Lane 110
+        # narrowing: the cover verifies only under a stamp
+        # bound to the fixture, the exact outcome, the odds
+        # snapshot and the Oracle chosen Arbiter final, with
+        # the missing split printed and the producer repair
+        # queued. An unbound matching number no longer passes.
+        row = {
+            "eventId": "sr:match:1", "market": "Double Chance",
+            "specifier": "", "outcome": "Home or Draw",
+            "odds": 1.07, "c_hat": 85.7, "confidence": 85.7,
+            "ev_value": round(85.7 * 1.07 - 100.0, 4),
+            "arbiter": {
+                "mode": "live", "chosen_engine": "oracle",
+                "odds_snapshot_id": "snapshot-1",
+                "odds_source": "oracle_pick",
+                "final_pick": {
+                    "event_id": "sr:match:1",
+                    "market": "Double Chance", "specifier": "",
+                    "outcome": "Home or Draw", "odds": 1.07,
+                    "probability": 0.857,
+                    "chosen_engine": "oracle",
+                    "odds_snapshot_id": "snapshot-1",
+                    "odds_source": "oracle_pick"}},
+            "double_chance_cover": {
+                "event_id": "sr:match:1",
+                "market": "Double Chance", "specifier": "",
+                "outcome": "Home or Draw",
+                "chosen_engine": "oracle",
+                "source": "oracle_pick",
+                "snapshot_id": "snapshot-1",
+                "cover_pct": 85.7, "odds": 1.07, "split_status": "missing",
+                "missing_split_note":
+                    validate_board.DC_MISSING_SPLIT_NOTE,
+                "producer_split_repair": "queued"}}
         self.assertEqual(self._reports(row), [])
 
     def test_missing_cover_stamp_still_fails_closed(self):
@@ -50,7 +79,8 @@ class DoubleChanceCoverStamp(unittest.TestCase):
                "ev_value": round(85.7 * 1.07 - 100.0, 4)}
         reports = self._reports(row)
         self.assertEqual(len(reports), 1)
-        self.assertIn("lacks structured", reports[0])
+        self.assertIn("no bound combined cover stamp",
+                      reports[0])
 
     def test_mismatched_cover_stamp_still_fails_closed(self):
         row = {"outcome": "Home or Draw", "odds": 1.07,
@@ -59,7 +89,8 @@ class DoubleChanceCoverStamp(unittest.TestCase):
                "ev_value": round(85.7 * 1.07 - 100.0, 4)}
         reports = self._reports(row)
         self.assertEqual(len(reports), 1)
-        self.assertIn("lacks structured", reports[0])
+        self.assertIn("no bound combined cover stamp",
+                      reports[0])
 
 
 class FullWordsFloorLabel(unittest.TestCase):
