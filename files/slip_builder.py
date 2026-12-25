@@ -6351,6 +6351,76 @@ def _record_goals_rich_paired(cat_name, shadow_legs, make_without, notes,
             % (_exc,))
 
 
+def _tier1_pool_proof(admitted, excluded, calibrated_reasons,
+                      build, qualified, parity_checked):
+    """Structured Tier 1 pool proof for one three odds record.
+
+    Computed from the actual admitted pool legs the optimizer
+    searches, never from note text, so the funnel census can
+    tell a mathematically lawful band-unreachable empty from
+    a defect empty. Qualified counts the calibrated pool
+    before the parity admission step; admitted counts the
+    legs that reached the optimizer; excluded counts the
+    qualified legs fenced at that step, with their reasons.
+    Calibrated pool exclusions are the standing Tier 1 gates
+    applied before qualification and ride along for audit.
+    The maximum reachable combined odds is the best product
+    over lawful two to five leg combinations of the admitted
+    full time Over 1.5 prices, named as the product of all
+    admitted legs when fewer than five legs were admitted.
+    A missing price stamps a null maximum, which the census
+    treats as missing proof and keeps alarming.
+    """
+    build = build or {}
+    odds = []
+    for row in admitted or []:
+        price = _num(row.get("ft_over15_odds"))
+        if price is None:
+            price = _num(row.get("odds"))
+        odds.append(price)
+    maximum = None
+    if odds and all(price is not None for price in odds):
+        running = 1.0
+        for index, price in enumerate(
+                sorted(odds, reverse=True)[:5]):
+            running *= price
+            if index >= 1:
+                maximum = running if maximum is None \
+                    else max(maximum, running)
+        if len(odds) == 1:
+            maximum = running
+        maximum = round(maximum, 4)
+    exclusion_reasons = {}
+    for reasons in (excluded or {}).values():
+        for reason in reasons or []:
+            exclusion_reasons[str(reason)] = \
+                exclusion_reasons.get(str(reason), 0) + 1
+    optimizer = build.get("optimizer") or {}
+    return {
+        "qualified_count": int(qualified),
+        "admitted_count": len(admitted or []),
+        "excluded_count": len(excluded or {}),
+        "exclusion_reasons": dict(sorted(
+            exclusion_reasons.items())),
+        "calibrated_pool_exclusions": {
+            str(name): int(amount)
+            for name, amount in sorted(
+                (calibrated_reasons or {}).items())
+            if isinstance(amount, (int, float))
+            and not isinstance(amount, bool) and amount > 0},
+        "admitted_leg_odds": odds,
+        "max_reachable_combined_odds": maximum,
+        "max_reachable_basis": (
+            "all_admitted_legs_product" if len(odds) < 5
+            else "best_2_to_5_leg_combination"),
+        "band_floor": _num(build.get("product_floor"))
+                      or _num(build.get("target")) or 3.0,
+        "min_legs": int(optimizer.get("min_legs") or 2),
+        "max_legs": min(int(build.get("cap") or 5), 5),
+        "parity_checked": bool(parity_checked),
+    }
+
+
 def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  enrichment=None, league_table=None,
                                  stakes_labels=None,
@@ -6362,7 +6432,8 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  sharp_closes=None,
                                  sharp_missing_reason=None,
                                  sharp_include_raw_close=False,
-                                 run_dir=None, lawful_pool_sink=None):
+                                 run_dir=None, lawful_pool_sink=None,
+                                 tier1_proof_sink=None):
     """Build three_odds from the Tier 1 calibrated pool (plan §2,
     C2/C5 decision 4 Dec 2026).
 
@@ -6421,6 +6492,7 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     # R25 and the clean lb_ev floor), so a leg the record-time
     # parity gate would remove never enters selection and leaves
     # 3 odds / Goal Rush short while admitted legs sit in the pool.
+    _excluded = {}
     if _parity is not None and ranked:
         _admitted, _excluded = _tier1_parity_admitted(
             ranked, verdict_by_id, cat["name"])
@@ -6435,6 +6507,17 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
                                  _excluded.items())),
                    len(_admitted)))
         ranked = _admitted
+    if tier1_proof_sink is not None:
+        # Stamp the structured pool proof from the admitted
+        # legs the optimizer is about to search, before any
+        # ranking choice reorders them. The funnel census
+        # judges a band-unreachable empty from this record,
+        # never from the empty reason text alone.
+        tier1_proof_sink.clear()
+        tier1_proof_sink.update(_tier1_pool_proof(
+            ranked, _excluded, reasons, build,
+            qualified=qualified,
+            parity_checked=_parity is not None))
     if lawful_pool_sink is not None and cat["name"] == "three_odds":
         # Freeze the admitted Tier 1 pool before ranking choices
         # or allocation. The empty-majority gate
@@ -7733,6 +7816,8 @@ def funnel_census(verdicts, eligible, built, cfg=None,
             "fixtures_covered": len(fixtures),
             "combined_odds": (info or {}).get("combined_odds"),
             "empty_reason": (info or {}).get("empty_reason"),
+            "tier1_pool_proof": (info or {}).get(
+                "tier1_pool_proof"),
             "positive_priced_family_legs": _positive_priced(name),
         }
 
@@ -9564,6 +9649,7 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                 # stakes labels/paths) are passed through from
                 # build_slips; with none supplied the pool degrades
                 # gracefully (see _build_tier1_calibrated_pool).
+                _tier1_proof = {}
                 legs, qualified, shortfall, notes = _build_tier1_calibrated_pool(
                     cat, verdicts, cfg, events=events,
                     enrichment=enrichment, league_table=league_table,
@@ -9580,8 +9666,11 @@ def build_slips(verdicts, board_lists=None, cfg=None, exclude_event_ids=None,
                     run_dir=run_dir,
                     lawful_pool_sink=(_tier1_lawful_pool
                                       if name == "three_odds"
-                                      else None))
+                                      else None),
+                    tier1_proof_sink=_tier1_proof)
                 _record(name, legs, qualified, shortfall, notes)
+                if _tier1_proof:
+                    built[name]["tier1_pool_proof"] = _tier1_proof
             else:
                 legs, qualified, shortfall, notes = _build_accumulate(
                     cat, ranked_eligible, cfg, verdicts=verdicts)
@@ -10241,6 +10330,7 @@ def slips_document(built, display=None):
             "empty_reason": info.get("empty_reason"),
             "pool_counts": info.get("pool_counts"),
             "qualified": info.get("qualified"),
+            "tier1_pool_proof": info.get("tier1_pool_proof"),
             "fixture_coverage": info.get("fixture_coverage"),
             "shortfall": info.get("shortfall"),
             "honesty": info.get("honesty"),

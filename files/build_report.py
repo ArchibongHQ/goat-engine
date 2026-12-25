@@ -1450,6 +1450,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                     "empty_reason": empty_reason,
                     "pool_counts": pool_counts,
                     "qualified": (info_extra or {}).get("qualified"),
+                    "tier1_pool_proof":
+                        (info_extra or {}).get("tier1_pool_proof"),
                     "shortfall": (info_extra or {}).get("shortfall"),
                     "fixture_coverage":
                         (info_extra or {}).get("fixture_coverage"),
@@ -1468,6 +1470,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
                 "empty_reason": empty_reason,
                 "pool_counts": pool_counts,
                 "qualified": (info_extra or {}).get("qualified"),
+                "tier1_pool_proof":
+                    (info_extra or {}).get("tier1_pool_proof"),
                 "shortfall": (info_extra or {}).get("shortfall"),
                 "fixture_coverage":
                     (info_extra or {}).get("fixture_coverage"),
@@ -1524,6 +1528,8 @@ def build_slips(verdicts, data, config_path=None, codes=None, events=None,
             "metrics_line": metrics_line or (info_extra or {}).get(
                 "metrics_line"),
             "qualified": (info_extra or {}).get("qualified"),
+            "tier1_pool_proof":
+                (info_extra or {}).get("tier1_pool_proof"),
             "shortfall": (info_extra or {}).get("shortfall"),
             "fixture_coverage":
                 (info_extra or {}).get("fixture_coverage"),

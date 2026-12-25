@@ -15,8 +15,15 @@ Alarms are defects, not data gaps. A ship-with-fail data-gap
 reason recorded elsewhere never waives a funnel alarm here. The
 one lawful escape for a dead defining feed is a suspended
 category that prints the feed failure, which downgrades that
-field alarm to a recorded warning.
+field alarm to a recorded warning. A three odds empty whose
+structured Tier 1 pool proof shows every qualified leg was
+admitted and no lawful two to five leg combination reaches
+the 3.00 band floor is a named lawful warning, never an
+alarm, because padding or widening the standing Tier 1 fences
+to reach the band would break Peter rules. Reason text alone
+never earns that warning.
 """
+import math
 import re
 
 # GOAT category to Oracle family names that prove the day data
@@ -403,6 +410,111 @@ def _qualified(slip):
     return None
 
 
+def _lawful_band_unreachable(slip, category, reason):
+    """Structured proof for a lawful three odds band empty.
+
+    Returns the warning message when the slip builder proof
+    shows the empty is mathematically lawful, else None and
+    the oracle alarm stands. Every field is required and
+    cross-checked: the census recomputes the maximum
+    reachable combined odds from the admitted leg odds the
+    builder stamped, so neither reason text nor a stamped
+    maximum is trusted on its own. A qualified leg fenced
+    after qualification (admitted below qualified, or any
+    exclusion recorded) keeps the alarm, which preserves the
+    24 Dec 2026 defect detection. Calibrated pool exclusions
+    are the standing Tier 1 gates applied before
+    qualification; they are printed in the proof for audit
+    and never widened here.
+    """
+    if category not in ("three_odds", "three_odds_enhanced"):
+        return None
+    if "band unreachable" not in str(reason or "").lower():
+        return None
+    proof = slip.get("tier1_pool_proof")
+    if not isinstance(proof, dict):
+        return None
+    counts = {}
+    for field in ("qualified_count", "admitted_count",
+                  "excluded_count"):
+        value = proof.get(field)
+        if type(value) is not int or value < 0:
+            return None
+        counts[field] = value
+    qualified = counts["qualified_count"]
+    admitted = counts["admitted_count"]
+    excluded = counts["excluded_count"]
+    slip_qualified = _qualified(slip)
+    if slip_qualified is not None \
+            and slip_qualified != qualified:
+        return None
+    if admitted < 2 or admitted != qualified or excluded != 0:
+        return None
+    if proof.get("exclusion_reasons") != {}:
+        return None
+    calibrated = proof.get("calibrated_pool_exclusions")
+    if not isinstance(calibrated, dict) or any(
+            type(amount) is not int or amount <= 0
+            for amount in calibrated.values()):
+        return None
+    if proof.get("parity_checked") is not True:
+        return None
+    if proof.get("min_legs") != 2 or proof.get("max_legs") != 5:
+        return None
+    band_floor = proof.get("band_floor")
+    if isinstance(band_floor, bool) \
+            or not isinstance(band_floor, (int, float)) \
+            or float(band_floor) != 3.0:
+        return None
+    odds = proof.get("admitted_leg_odds")
+    if not isinstance(odds, list) or len(odds) != admitted:
+        return None
+    prices = []
+    for price in odds:
+        if isinstance(price, bool) \
+                or not isinstance(price, (int, float)) \
+                or not math.isfinite(float(price)) \
+                or float(price) <= 1.0:
+            return None
+        prices.append(float(price))
+    # The maximum product over lawful two to five leg
+    # combinations of positive prices is a prefix product of
+    # the prices sorted descending, so recompute it exactly
+    # instead of trusting the stamped figure.
+    running = 1.0
+    maximum = None
+    for index, price in enumerate(sorted(prices, reverse=True)[:5]):
+        running *= price
+        if index >= 1:
+            maximum = running if maximum is None \
+                else max(maximum, running)
+    stamped = proof.get("max_reachable_combined_odds")
+    if isinstance(stamped, bool) \
+            or not isinstance(stamped, (int, float)) \
+            or not math.isfinite(float(stamped)):
+        return None
+    stamped = float(stamped)
+    if maximum is None or maximum >= 3.0 or stamped >= 3.0 \
+            or abs(stamped - maximum) > 0.0001:
+        return None
+    basis = ("all_admitted_legs_product" if admitted < 5
+             else "best_2_to_5_leg_combination")
+    if proof.get("max_reachable_basis") != basis:
+        return None
+    printed = ("%.4f" % stamped).rstrip("0").rstrip(".")
+    return (
+        "%s ships empty and is unavailable today: lawful band "
+        "unreachable with %d qualified leg(s), %d admitted, "
+        "%d excluded after qualification, maximum reachable "
+        "combined odds %s below the 3.00 band floor; every "
+        "qualified Tier 1 leg reached the pool the optimizer "
+        "searched, so no lawful two to five leg combination "
+        "reaches the band without padding or widening the "
+        "standing Tier 1 fences; no slip, no code, never "
+        "padded" % (category, qualified, admitted, excluded,
+                    printed))
+
+
 def _oracle_families(board, cards):
     """Family fill counts from the Oracle card in the same run.
 
@@ -660,6 +772,7 @@ def build_funnel_census(board):
             "malformed_exclusion_counts": sorted(
                 malformed_exclusions),
             "suspended": category in suspended,
+            "tier1_pool_proof": slip.get("tier1_pool_proof"),
         })
         if legs:
             if positive is not None and candidates is not None \
@@ -696,9 +809,32 @@ def build_funnel_census(board):
         # category is a duplicate, not a funnel collapse: the
         # legs shipped. Every other lawful reason still alarms
         # when Oracle fills the family, because band
-        # unreachable with qualified legs was the 24 Dec defect.
+        # unreachable with a fenced qualified leg was the
+        # 24 Dec 2026 defect. The one exception is a three
+        # odds empty whose structured Tier 1 pool proof shows
+        # every qualified leg was admitted and the maximum
+        # reachable combined odds is below the 3.00 band
+        # floor, as on 25 Dec 2026: that empty is
+        # mathematically lawful, so it records a named
+        # warning and the board prints the category
+        # unavailable with no code. Missing or inconsistent
+        # proof keeps the alarm.
         duplicate = "identical leg set" in text
-        if oracle_fill > 0 and not duplicate:
+        lawful_band = None
+        if not duplicate:
+            lawful_band = _lawful_band_unreachable(
+                slip, category, reason)
+        if lawful_band is not None:
+            message = lawful_band
+            if oracle_fill > 0:
+                message += ("; the Oracle card fills its "
+                            "family with %d fixture(s) in "
+                            "the same run" % oracle_fill)
+            warnings.append({
+                "code": "lawful_band_unreachable",
+                "message": message,
+                "category": category})
+        elif oracle_fill > 0 and not duplicate:
             alarm(
                 "oracle_fills_goat_empty",
                 "%s ships empty while the Oracle card fills "

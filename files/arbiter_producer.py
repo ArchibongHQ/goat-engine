@@ -2012,6 +2012,7 @@ def repository_slips(result, applied, now, run_dir=None,
         categories[name] = {
             "legs": legs,
             "empty_reason": info.get("empty_reason"),
+            "tier1_pool_proof": info.get("tier1_pool_proof"),
             "notes": info.get("notes"),
         }
     return {"source": "repository_slip_builder",
