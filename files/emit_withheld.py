@@ -99,9 +99,33 @@ build_withheld_html = _withheld_page.build_withheld_html
 gate_failure_items = _withheld_page.gate_failure_items
 
 
+def _unsafe_bound_bytes(event):
+    """Canonical bytes an unsafe-page notice binds.
+
+    The event file gains the ledger result after the notice is
+    recorded, so hashing the file would bind bytes that change
+    a moment later. The bound record names the stable unsafe
+    facts only, with no timestamp and no ledger result, so a
+    repeated unsafe emit binds the same record and deduplicates
+    instead of drifting.
+    """
+    bound = {
+        "run_date": event.get("run_date"),
+        "event_type": "WITHHELD_PAGE_UNSAFE",
+        "artifact": event.get("artifact"),
+        "unsafe_tokens": sorted(event.get("unsafe_tokens") or []),
+        "failing": [it.get("id") for it in
+                    event.get("failing_checks") or []],
+        "page": None,
+    }
+    return json.dumps(bound, sort_keys=True).encode("utf-8")
+
+
 def _record_notice_best_effort(ledger_path, run_date, event_file, note,
                                chat_id="chat", source_file=None,
-                               dedupe_content=None):
+                               dedupe_content=None,
+                               source_sha256=None,
+                               source_byte_length=None):
     """Record the WITHHELD page in the ledger as kind 'notice'.
 
     Best-effort by design: returns "recorded", "deduplicated" (same
@@ -117,7 +141,9 @@ def _record_notice_best_effort(ledger_path, run_date, event_file, note,
             ledger_path, run_date, chat_id=chat_id,
             event=os.path.basename(event_file), note=note,
             source_file=source_file or event_file,
-            dedupe_content=dedupe_content)
+            dedupe_content=dedupe_content,
+            source_sha256=source_sha256,
+            source_byte_length=source_byte_length)
         return "deduplicated" if notice.get("deduplicated") else "recorded"
     except Exception as exc:  # noqa: BLE001 - ledger must never lose a WITHHELD
         print("WARNING: could not record WITHHELD notice in ledger %s: %s"
@@ -944,6 +970,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     attempts = []
     previously_fixed = False
     old_failing_ids = None
+    old_page_sha256 = None
+    old_event_type = None
     if os.path.exists(event_file):
         try:
             old = _load_event(event_file)
@@ -953,6 +981,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             old_failing_ids = sorted(
                 str(it.get("id")) if isinstance(it, dict) else str(it)
                 for it in old.get("failing_checks") or [])
+            old_page_sha256 = old.get("page_sha256")
+            old_event_type = old.get("event_type")
         except (ValueError, OSError):
             attempts = []
     # Duplicate guard, fail closed: the same failing set with the
@@ -960,13 +990,48 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     # not invite a second send or a second ledger notice, even
     # when the ledger write itself failed last time. A changed
     # failing set, a fixed event, or a missing page re-emits.
+    # Lane 131: already emitted only while the page on disk is
+    # still the exact bytes the event and ledger notice bound.
+    # A page edited after emit re-emits and rebinds, so no
+    # receipt is ever declared against stale bytes. An older
+    # event with no page hash cannot prove the binding, so it
+    # re-emits once and gains one.
+    _page_path = os.path.join(run_dir, "withheld.html")
+    _page_bound = False
+    if old_page_sha256 and os.path.isfile(_page_path):
+        try:
+            with open(_page_path, "rb") as _fh:
+                _page_bound = hashlib.sha256(
+                    _fh.read()).hexdigest() == old_page_sha256
+        except OSError:
+            _page_bound = False
     if not previously_fixed and old_failing_ids is not None and \
             old_failing_ids == sorted(str(it.get("id"))
                                       for it in failing) and \
-            os.path.isfile(os.path.join(run_dir, "withheld.html")):
+            _page_bound:
         print("ALREADY EMITTED: %s board: this exact WITHHELD "
               "failure already has its event and page; do not send "
               "the page again. Event: %s"
+              % (run_date, os.path.basename(event_file)),
+              file=sys.stderr)
+        return 4
+    if not previously_fixed \
+            and old_event_type == "WITHHELD_PAGE_UNSAFE" \
+            and old_failing_ids is not None and \
+            old_failing_ids == sorted(str(it.get("id"))
+                                      for it in failing):
+        # Lane 131: a repeated unsafe emit is already emitted.
+        # Rewriting the event beside a deduplicated notice would
+        # drift the bound record, so nothing is rewritten. Any
+        # stale page at the standard path is removed, because
+        # an unsafe page must leave no sendable page behind.
+        try:
+            os.remove(_page_path)
+        except OSError:
+            pass
+        print("ALREADY EMITTED: %s board: this exact unsafe "
+              "WITHHELD failure already stands; no page was sent "
+              "and no page stands to send. Event: %s"
               % (run_date, os.path.basename(event_file)),
               file=sys.stderr)
         return 4
@@ -1013,8 +1078,17 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
             artifact=artifact, failing=failing,
             summary=checklist_summary,
             checklist_path=verdict_file, fix_note=fix_note)
-        with open(page_path, "w", encoding="utf-8") as f:
-            f.write(page_html)
+        page_bytes = page_html.encode("utf-8")
+        with open(page_path, "wb") as f:
+            f.write(page_bytes)
+        # Lane 131: the event binds the exact page bytes, the
+        # ledger notice binds the same bytes as its source hash,
+        # and a withheld receipt binds them as its text hash.
+        # One hash, three records, current bytes only.
+        event["page"] = "withheld.html"
+        event["page_sha256"] = hashlib.sha256(
+            page_bytes).hexdigest()
+        event["page_byte_length"] = len(page_bytes)
         n_named = len(failing)
     except WithheldPageUnsafeError as exc:
         # Plan §A1 / C1 §8.1: the page is NOT sent; the failure escalates
@@ -1025,17 +1099,35 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         event["event_type"] = "WITHHELD_PAGE_UNSAFE"
         event["unsafe_tokens"] = exc.tokens
         event["page"] = None
+        event["page_sha256"] = None
+        event["page_byte_length"] = None
+        # Lane 131: an earlier safe page at the standard path is
+        # stale the moment this emit is unsafe. Remove it, so no
+        # later send can pick up a page the event disowns.
+        try:
+            os.remove(page_path)
+            event["stale_page_removed"] = True
+        except FileNotFoundError:
+            event["stale_page_removed"] = False
+        except OSError:
+            event["stale_page_removed"] = False
+        bound = _unsafe_bound_bytes(event)
+        event["bound_sha256"] = hashlib.sha256(bound).hexdigest()
+        event["bound_byte_length"] = len(bound)
         event["ledger_notice"] = _record_notice_best_effort(
             ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
-            "WITHHELD_PAGE_UNSAFE — page NOT sent (code-like tokens: %s)"
+            "WITHHELD_PAGE_UNSAFE: page NOT sent (code-like tokens: %s)"
             % ", ".join(exc.tokens), chat_id=chat_id,
             source_file=event_file,
+            source_sha256=event["bound_sha256"],
+            source_byte_length=event["bound_byte_length"],
             dedupe_content={"event_type": "WITHHELD_PAGE_UNSAFE",
                             "artifact": artifact,
                             "tokens": sorted(exc.tokens),
-                            "failing": [it.get("id") for it in failing]})
+                            "failing": [it.get("id") for it in failing],
+                            "bound_sha256": event["bound_sha256"]})
         _atomic_write_json(event_file, event)
-        print("ESCALATION: WITHHELD_PAGE_UNSAFE — the WITHHELD page for "
+        print("ESCALATION: WITHHELD_PAGE_UNSAFE. The WITHHELD page for "
               "%s failed its code-free self-check (tokens: %s) and was "
               "NOT sent. Event %s updated; fix the checklist evidence "
               "that carried a code and re-emit."
@@ -1051,7 +1143,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
         "WITHHELD page emitted for delivery (chat + Telegram when "
         "wired)", chat_id=chat_id, source_file=page_path,
         dedupe_content={"event_type": "WITHHELD", "artifact": artifact,
-                        "failing": [it.get("id") for it in failing]})
+                        "failing": [it.get("id") for it in failing],
+                        "page_sha256": event.get("page_sha256")})
     _atomic_write_json(event_file, event)
     if event["ledger_notice"] == "deduplicated":
         print("ALREADY EMITTED: %s board: this exact WITHHELD "
@@ -1060,10 +1153,10 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
               % (run_date, os.path.basename(event_file)),
               file=sys.stderr)
         return 4
-    print("WITHHELD — %s board: %d failing check%s"
+    print("WITHHELD: %s board, %d failing check%s"
           % (run_date, len(failing), "" if len(failing) == 1 else "s"))
     for it in failing:
-        print("  - %s: %s — %s"
+        print("  - %s: %s. Evidence: %s"
               % (it.get("id"), it.get("title"),
                  str(it.get("evidence") or "")[:160]))
     print("Artifact withheld: %s (no selections, no slip codes in this "
@@ -1170,7 +1263,7 @@ def main(argv=None):
                          "delivery_ledger.json)")
     ap.add_argument("--chat-id", default="chat",
                     help="chat id for the ledger notice (default: 'chat' "
-                         "— the WITHHELD page is delivered in this chat "
+                         "because the WITHHELD page is delivered in this chat "
                          "today; Telegram carries it too once wired)")
     args = ap.parse_args(argv)
     run_date = args.run_date

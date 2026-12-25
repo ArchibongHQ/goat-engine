@@ -134,7 +134,7 @@ def assert_code_free(page):
     found = [t for t in CODE_LIKE.findall(page) if _is_code_like(t)]
     if found:
         raise WithheldPageUnsafeError(
-            "WITHHELD page carries code-like token(s): %s — the page must "
+            "WITHHELD page carries code-like token(s): %s. The page must "
             "never carry a booking code (see the 22 Nov 2026 leak)"
             % ", ".join(sorted(set(found))),
             tokens=found)
@@ -361,7 +361,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
     esc = html.escape
 
     if failing:
-        headline = "Board withheld — %d failing check%s" % (
+        headline = "Board withheld: %d failing check%s" % (
             len(failing), "" if len(failing) == 1 else "s")
         sub = ("The %s GOAT AI board did not pass its run checklist, so "
                "the %s was NOT delivered. The failing checks are listed "
@@ -370,7 +370,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
                % (esc(run_date), esc(artifact)))
         fix_note = fix_note or (
             "A fix is underway: the failing checks are being worked on now, "
-            "and the board will follow as soon as the gate clears — the next "
+            "and the board will follow as soon as the gate clears. The next "
             "watcher window runs at 06:25 after the 06:00 delivery (22:45 "
             "after the 22:00 early pass), and a fixed board is delivered "
             "with a short correction note superseding this page. "
@@ -379,7 +379,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
             "worker.")
         fix_html = "<p class=\"fix\">%s</p>" % esc(strip_codes(fix_note))
     else:
-        headline = "Nothing withheld — no failing checks"
+        headline = "Nothing withheld: no failing checks"
         sub = ("The %s GOAT AI run checklist recorded no FAIL items, so "
                "no artifact was withheld on checklist grounds. This page "
                "was generated as a no-withhold record."
@@ -422,7 +422,7 @@ def build_withheld_html(*, run_date, run_dir_name, artifact, failing,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GOAT AI — Board withheld (%s)</title>
+<title>GOAT AI board withheld (%s)</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif;

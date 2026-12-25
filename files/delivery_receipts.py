@@ -51,6 +51,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -60,7 +61,8 @@ import booking_journal
 SCHEMA = "delivery-receipts-v1"
 FILENAME = "delivery_receipts.json"
 CHANNELS = ("telegram", "whatsapp", "main")
-KINDS = ("board", "correction", "all_fixtures", "feeling_lucky")
+KINDS = ("board", "correction", "all_fixtures", "feeling_lucky",
+         "withheld")
 BOARD_KINDS = ("board", "correction")
 STATUSES = ("sent", "failed")
 WAT = timezone(timedelta(hours=1))
@@ -100,6 +102,7 @@ def _validate_doc(doc, path):
     if not isinstance(receipts, list):
         bad("receipts is not a list")
     sequences = set()
+    sent_withheld_channels = set()
     for index, receipt in enumerate(receipts):
         where = "receipt %d" % index
         if not isinstance(receipt, dict):
@@ -128,7 +131,7 @@ def _validate_doc(doc, path):
                 and not isinstance(supersedes, bool)):
             bad("%s supersedes_message_id is not a number" % where)
         if receipt.get("kind") in ("feeling_lucky",
-                                   "all_fixtures") \
+                                   "all_fixtures", "withheld") \
                 and receipt.get("text"):
             bad("%s stores %s text; hash only"
                 % (where, receipt.get("kind")))
@@ -167,6 +170,39 @@ def _validate_doc(doc, path):
                     and receipt.get("correction_id") != correction:
                 bad("%s all-fixtures receipt does not carry "
                     "the declared correction" % where)
+            elif kind == "withheld":
+                # Lane 131: a sent withheld receipt proves the
+                # exact page bytes sent, by hash only. One sent
+                # withheld receipt per channel is the identity,
+                # whatever the correction declaration timing: a
+                # receipt recorded before declaration carries no
+                # correction name, one recorded after carries
+                # the declared name, and no other name is lawful.
+                # A planted record outside those rules proves
+                # nothing and must not stand as delivery proof.
+                if not receipt.get("message_id"):
+                    bad("%s sent withheld receipt carries no "
+                        "message identifier" % where)
+                digest = receipt.get("text_sha256") or ""
+                if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    bad("%s sent withheld receipt page hash is "
+                        "not a full hash of page bytes" % where)
+                named = receipt.get("correction_id")
+                if named is not None and named != correction:
+                    bad("%s sent withheld receipt carries a "
+                        "correction name that was never declared"
+                        % where)
+                if receipt.get("supersedes_message_id") \
+                        is not None:
+                    bad("%s sent withheld receipt claims to "
+                        "supersede a message; a withheld page "
+                        "supersedes nothing" % where)
+                channel = receipt.get("channel")
+                if channel in sent_withheld_channels:
+                    bad("%s is a second sent withheld receipt "
+                        "for %s; one per channel only"
+                        % (where, channel))
+                sent_withheld_channels.add(channel)
     return doc
 
 
@@ -395,11 +431,37 @@ def record_receipt(path_or_run_dir, *, channel, kind,
             raise ReceiptError(
                 "sent all-fixtures receipt carries no message "
                 "identifier")
+        if kind == "withheld" and correction_id \
+                and not declared:
+            raise ReceiptError(
+                "withheld receipt names correction %r before "
+                "any correction was declared" % correction_id)
+        if kind == "withheld" \
+                and supersedes_message_id is not None:
+            raise ReceiptError(
+                "withheld receipt supersedes nothing; the "
+                "superseded withheld message belongs on the "
+                "Telegram correction receipt")
+        if status == "sent" and kind == "withheld":
+            # Lane 131: declare the receipt against the current
+            # page bytes. The hash recorded is the hash of the
+            # exact text handed in, so handing in the current
+            # withheld.html binds event, notice and receipt to
+            # one hash. Edited bytes under the same channel
+            # conflict below and are refused.
+            if not message_id:
+                raise ReceiptError(
+                    "sent withheld receipt on %s carries no "
+                    "message identifier" % channel)
+            if not text:
+                raise ReceiptError(
+                    "sent withheld receipt on %s carries no "
+                    "page text to hash" % channel)
         # Feeling Lucky and all-fixtures text is never stored,
         # only its hash: a mislabelled Feeling Lucky message
         # cannot park its code in this file under either kind.
         stored_text = None if kind in (
-            "feeling_lucky", "all_fixtures") else text
+            "feeling_lucky", "all_fixtures", "withheld") else text
         text_hash = None
         if text:
             text_hash = hashlib.sha256(
@@ -417,7 +479,19 @@ def record_receipt(path_or_run_dir, *, channel, kind,
                 if r.get("status") == "sent"]
         if status == "sent":
             for existing in sent:
-                if (existing.get("channel"), existing.get("kind"),
+                if kind == "withheld":
+                    # Lane 131: identity is channel and kind
+                    # alone. The correction field changes across
+                    # the declaration boundary, empty before and
+                    # the declared name after, so including it
+                    # would append a second receipt for the
+                    # exact repeat and wave edited page bytes
+                    # through as a new receipt.
+                    if (existing.get("channel"),
+                            existing.get("kind")) != (channel, kind):
+                        continue
+                elif (existing.get("channel"),
+                        existing.get("kind"),
                         existing.get("correction_id")) != \
                         (channel, kind, correction_id):
                     continue
@@ -492,7 +566,10 @@ def main(argv=None):
         else:
             text = None
             if args.text_file:
-                with open(args.text_file, encoding="utf-8") as fh:
+                # newline="" keeps the exact bytes, so the
+                # receipt hash binds the file as written.
+                with open(args.text_file, encoding="utf-8",
+                          newline="") as fh:
                     text = fh.read()
             receipt = record_receipt(
                 args.run_dir, channel=args.channel, kind=args.kind,
