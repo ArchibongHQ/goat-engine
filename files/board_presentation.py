@@ -14,6 +14,7 @@ reprice line, thin cap) are the integration points to re-point at it.
 from __future__ import annotations
 
 import math
+import claimed_probability
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -1849,6 +1850,27 @@ def board_data(verdicts, build_time, delivery_time=None,
         state = audit_state(v)
         ev = headline_ev(v)
         conf = _num(v.get("confidence"))
+        # Signed rows print the card pair from the claimed
+        # probability object only. Missing or invalid claim prints
+        # a null pair plus status. Verdict confidence never fills it.
+        _stamp = v.get("arbiter") if isinstance(
+            v.get("arbiter"), dict) else {}
+        _claimed_obj = v.get("claimed_probability") or _stamp.get(
+            "claimed_probability")
+        _signed = bool(v.get("arbiter_final")
+                       or _stamp.get("final_pick")
+                       or _claimed_obj is not None)
+        _pair = None
+        if _signed:
+            _pair = claimed_probability.card_pair({
+                "event_id": v.get("eventId") or v.get("event_id"),
+                "market": v.get("market"),
+                "specifier": v.get("specifier") or "",
+                "outcome": v.get("outcome"),
+                "chosen_engine": _stamp.get("chosen_engine")
+                or v.get("chosen_engine"),
+                "claimed_probability": _claimed_obj,
+            })
         reason = (no_bet_reason(v, build_time)
                   if v.get("verdict") != "SELECTION" else None)
         cards.append({
@@ -1887,9 +1909,24 @@ def board_data(verdicts, build_time, delivery_time=None,
             "headline_ev_pts": ev,
             "headline_ev_fraction": (ev / 100.0
                                      if ev is not None else None),
-            "confidence_pct": conf,
-            "confidence_fraction": (conf / 100.0
-                                    if conf is not None else None),
+            "confidence_pct": (_pair["confidence_pct"] if _pair
+                               else conf),
+            "confidence_fraction": (
+                _pair["confidence_fraction"] if _pair
+                else (conf / 100.0 if conf is not None else None)),
+            "claimed_probability_status": (
+                _pair["claimed_probability_status"] if _pair
+                else "not_signed"),
+            "claimed_probability_reason": (
+                _pair["claimed_probability_reason"] if _pair else None),
+            "claimed_probability_scale": (
+                _pair["claimed_probability_scale"] if _pair else None),
+            "claimed_probability_basis": (
+                _pair["claimed_probability_basis"] if _pair else None),
+            "claimed_probability_source": (
+                _pair["claimed_probability_source"] if _pair else None),
+            "claimed_probability_sha256": (
+                _pair["claimed_probability_sha256"] if _pair else None),
             "odds_age_hours": (
                 round(_age_minutes(v, build_time) / 60.0, 3)
                 if _age_minutes(v, build_time) is not None else None),
