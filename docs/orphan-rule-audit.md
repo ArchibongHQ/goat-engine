@@ -184,27 +184,36 @@ S1 validated registry, fails on warns, and prints the packet as
 the Peter decision packet, keep, narrow or remove per block with
 recommendation and downside named by the coordinator. Clearing a
 block takes a recorded Peter decision with exact words, date and
-scope, or removal. The local gate step to add in the serialised
-train, once the S1 registry has landed, is one run line in
-scripts/local-ci-gate.sh beside weaken-scan:
+scope, or removal. The local gate step in scripts/local-ci-gate.sh
+beside weaken-scan is one run line, landed stacked in lane723 with
+the pin set to the S1 registry blob hash recorded at the S1
+candidate head cd28acb7:
 
     run orphan-rule-audit python3 files/orphan_rule_audit.py \
         --registry docs/directive-registry.json \
-        --registry-sha256 <hash recorded when the registry lands> \
+        --registry-sha256 679dbd13e22ebcb2d2bc967744afefdd830563e512f6150c7aa67db834de1127 \
         --base "$BASE" --head HEAD
 
-Until that step lands in the gate script and the S1 registry is on
-main, no production caller runs this checker. Checker built and
-caller mode built are not checker consumed, and cause 4 is not
-closed. Manifest truth follows the real caller: the module stays
-out of files/gate_modules_manifest.json while no pipeline or gate
-caller executes it. When the gate step lands executing it as a
-gate script, it joins core modules with a why sentence, expected
-52 core plus 341 import closure, 393 unique names, recounted by
-name from the integrated tree and never forced to the remembered
-total. If a core module imports it instead, it joins import
-closure with the importer named, 51 plus 342, same total,
-different truth.
+Serial order puts the S1 registry slot before the S4 slot, so at
+the S4 merge the registry is on main and the pin must match the
+merged registry bytes. Until then this caller fails closed by
+name: an absent registry file or a pin mismatch exits 2 and fails
+the gate, never passes silently. A registry change after merge is
+a new serial slot that updates this pin in the same commit, with
+fresh review. Checker built and caller built are not checker
+consumed until the S4 slot merges this step with the registry
+present, the gate refuses a real invented rule diff, and a mapped
+rule passes the same caller; cause 4 is not closed before that
+proof. Manifest truth follows the real caller: the gate script
+executes this module as a coordinator tool, and no shipping
+pipeline module imports it, so it stays out of
+files/gate_modules_manifest.json under the coordinator tool
+classification. Recounted by name on the lane723 restacked tree:
+51 core modules plus 341 import closure, union 392, added and
+removed name sets empty. If a shipping module ever imports it,
+classification flips in that slot, the importer is named, and the
+recount is done again from the integrated tree, never forced to a
+remembered total.
 
 The diff scan is the proposed merge gate: added rule statements
 are judged, plus a following rule whose mapping was removed, so a
