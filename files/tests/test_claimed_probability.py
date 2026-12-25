@@ -274,3 +274,115 @@ class TestWiring(unittest.TestCase):
         self.assertFalse(applied[0]["arbiter_final"])
         self.assertIn("claimed probability",
                       applied[0]["double_chance_cover_refused_reason"])
+
+
+class TestLane719HelperHardening(unittest.TestCase):
+    def _self_hashed(self, **changes):
+        obj = build()
+        obj.update(changes)
+        obj["claimed_probability_sha256"] = cp.claimed_hash(obj)
+        return obj
+
+    def test_self_hashed_garbage_invalid(self):
+        cases = [
+            {"board_date": "garbage"},
+            {"board_date": "2026-02-30"},
+            {"basis_evidence": "anything"},
+            {"basis": "value_probability_including_half_push"},
+            {"push_probability_fraction": "0.1"},
+            {"push_probability_fraction": 9.0},
+            {"source_card_field": 7},
+            {"source_card_field": ""},
+            {"probability_source": 7},
+            {"generation_id": 7},
+            {"generation_id": ""},
+            {"odds_snapshot_id": 7},
+            {"source_artefact_sha256": "not-a-hash"},
+            {"signed_at_wat": "2026-99-99T99:99:99+01:00"},
+        ]
+        for changes in cases:
+            obj = self._self_hashed(**changes)
+            status, reason = cp.validate_claimed_probability(
+                obj, dict(IDENT), "goat")
+            self.assertEqual(status, "invalid", (changes, reason))
+            self.assertTrue(reason.startswith("claimed_probability_")
+                            or reason.startswith("probability_source_"),
+                            (changes, reason))
+
+    def test_zero_hash_invalid(self):
+        obj = build()
+        obj["claimed_probability_sha256"] = "0" * 64
+        status, reason = cp.validate_claimed_probability(
+            obj, dict(IDENT), "goat")
+        self.assertEqual(status, "invalid")
+        self.assertIn("hash", reason)
+
+    def test_engine_membership_not_self_asserted(self):
+        obj = self._self_hashed(chosen_engine="bogus")
+        status, reason = cp.validate_claimed_probability(
+            obj, dict(IDENT), "bogus")
+        self.assertEqual((status, reason),
+                         ("invalid", "claimed_probability_engine_invalid"))
+        pair = cp.card_pair(row(build()))
+        self.assertEqual(pair["claimed_probability_status"], "present")
+        no_engine = row(build())
+        del no_engine["chosen_engine"]
+        pair = cp.card_pair(no_engine)
+        self.assertEqual(pair["claimed_probability_status"], "invalid")
+        self.assertIsNone(pair["confidence_pct"])
+
+    def test_card_pair_missing_specifier_join_fault(self):
+        obj = build(identity=dict(IDENT, specifier=""))
+        r = row(obj)
+        del r["specifier"]
+        pair = cp.card_pair(r)
+        self.assertEqual(pair["claimed_probability_status"], "invalid")
+        self.assertEqual(pair["claimed_probability_reason"],
+                         "claimed_probability_specifier_missing")
+        self.assertIsNone(pair["confidence_pct"])
+        r["specifier"] = None
+        pair = cp.card_pair(r)
+        self.assertEqual(pair["claimed_probability_reason"],
+                         "claimed_probability_specifier_null")
+
+    def test_conflict_exact_decimal_boundary_silent(self):
+        exact = cp.conflict_disclosure(23.3853, 23.4353)
+        self.assertFalse(exact["conflict"])
+        self.assertAlmostEqual(
+            exact["difference_percentage_points"], 0.05, places=9)
+        over = cp.conflict_disclosure(23.3853, 23.4354)
+        self.assertTrue(over["conflict"])
+
+    def test_clear_removes_stamp_and_final_pick_copies(self):
+        obj = build()
+        r = row(obj, confidence=60.0,
+                confidence_source="arbiter_signed_final",
+                arbiter={"chosen_engine": "goat",
+                         "claimed_probability": copy.deepcopy(obj),
+                         "claimed_probability_status": "present",
+                         "final_pick": {
+                             "claimed_probability": copy.deepcopy(obj),
+                             "claimed_probability_status": "present"}})
+        changed = cp.clear_claimed_if_changed(
+            r, dict(IDENT, market="BTTS"), "goat")
+        self.assertNotIn("claimed_probability", changed)
+        self.assertNotIn("claimed_probability", changed["arbiter"])
+        self.assertNotIn("claimed_probability",
+                         changed["arbiter"]["final_pick"])
+        self.assertEqual(changed["arbiter"]["claimed_probability_status"],
+                         "missing")
+        self.assertEqual(
+            changed["arbiter"]["claimed_probability_reason"],
+            "identity_changed_after_signing")
+
+    def test_card_corroboration_absent_and_invalid(self):
+        self.assertEqual(cp.card_corroboration(build(), None),
+                         ("absent", "card_absent"))
+        self.assertEqual(
+            cp.card_corroboration(None, {"confidence_pct": 60.0,
+                                         "confidence_fraction": 0.6})[0],
+            "invalid")
+        self.assertEqual(
+            cp.card_corroboration(build(), {"confidence_pct": 99.0,
+                                            "confidence_fraction": 0.99})[0],
+            "invalid")
