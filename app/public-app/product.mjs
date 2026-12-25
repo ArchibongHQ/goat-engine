@@ -304,8 +304,22 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // Same-date replacement generation is the same coded day. The
   // registry and claim journal store hashes only, never the code.
   const lagosDateOf = (ms) => new Date(ms + 3600e3).toISOString().slice(0, 10);
-  const validDate = (d) => typeof d === 'string'
-    && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+  // Lane774: shape plus Date.parse is not a calendar check, because
+  // Date.parse rolls overflow days forward instead of refusing, so
+  // 2026-02-30 parsed as 2 March and entered the registry as a day
+  // that does not exist. Round-trip: the parsed instant formatted
+  // back to an ISO date must equal the input string exactly. Every
+  // lexical date compare below then runs over valid dates only,
+  // and a pre-existing invalid registry row is ignored by the
+  // latest and first-coded compares instead of poisoning them.
+  const validDate = (d) => {
+    if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      return false;
+    }
+    const ms = Date.parse(`${d}T00:00:00Z`);
+    return !Number.isNaN(ms)
+      && new Date(ms).toISOString().slice(0, 10) === d;
+  };
   const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY)
     .toISOString().slice(0, 10);
   const b8Hash = (kind, value) => createHash('sha256')
@@ -578,8 +592,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   const publicationOutOfOrder = (data, obs) => {
     if (!obs.boardDate) return false;
     const rows = data.codedDayRegistry;
-    const latest = rows.reduce((m, r) => (r.boardDate > m
-      ? r.boardDate : m), '');
+    const latest = rows.reduce((m, r) => (validDate(r.boardDate)
+      && r.boardDate > m ? r.boardDate : m), '');
     if (obs.boardDate >= latest) return false;
     const exact = obs.status === 'coded'
       ? rows.some((r) => r.status === 'coded'
@@ -706,14 +720,16 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     return outcome;
   };
   const firstCodedDate = (data, fromDate) => {
+    if (!validDate(fromDate)) return null;
     const dates = data.codedDayRegistry
-      .filter((r) => r.status === 'coded' && r.boardDate >= fromDate)
+      .filter((r) => r.status === 'coded' && validDate(r.boardDate)
+        && r.boardDate >= fromDate)
       .map((r) => r.boardDate).sort();
     return dates[0] || null;
   };
   const historyComplete = (data, row, toDate) => {
-    const from = row.freeTrialCode?.startedBoardDate || row.boardDate
-      || lagosDateOf(row.startedAt || now());
+    const from = [row.freeTrialCode?.startedBoardDate, row.boardDate]
+      .find((d) => validDate(d)) || lagosDateOf(row.startedAt || now());
     if (!validDate(from) || !validDate(toDate) || toDate < from) return false;
     for (let d = from; d <= toDate; d = addDays(d, 1)) {
       const known = data.codedDayRegistry.some((r) => r.boardDate === d)
@@ -738,7 +754,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   const classifyLegacy = (data, row, today) => {
     if (row.freeTrialCode?.version === 2) return 'unchangedVersion2';
     if (row.freeTrialCodeRevealedAt) return 'legacyRevealed';
-    const from = row.boardDate || lagosDateOf(row.startedAt || now());
+    const from = validDate(row.boardDate) ? row.boardDate
+      : lagosDateOf(row.startedAt || now());
     const first = firstCodedDate(data, from);
     if (first && first < today) return 'expiredPassedCoded';
     const probe = { ...row, freeTrialCode: blankState(row, from) };
@@ -747,12 +764,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     return 'awaitingCodedDay';
   };
   const applyLegacy = (data, row, kind, today) => {
-    const from = row.boardDate || lagosDateOf(row.startedAt || now());
+    const from = validDate(row.boardDate) ? row.boardDate
+      : lagosDateOf(row.startedAt || now());
     const state = blankState(row, from);
     if (kind === 'legacyRevealed') {
       state.state = 'revealed';
       state.claim = { claimId: null, category: 'three_odds',
-        boardDate: row.freeTrialCodeBoardDate || null, generationId: null,
+        boardDate: validDate(row.freeTrialCodeBoardDate)
+          ? row.freeTrialCodeBoardDate : null, generationId: null,
         legIdentityHash: null, codeHash: null, legCount: null,
         combinedOdds: null, revealedAt: row.freeTrialCodeRevealedAt,
         carryoverUsed: false, legacyUnbound: true };
@@ -954,7 +973,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             return { commit: false,
               result: refusal('trial_expired', 'coded_day_expired') };
           }
-          if (!obs.boardDate || obs.boardDate < state.startedBoardDate) {
+          const startedBoardDate = validDate(state.startedBoardDate)
+            ? state.startedBoardDate
+            : lagosDateOf(row.startedAt || now());
+          if (!obs.boardDate || obs.boardDate < startedBoardDate) {
             return { commit: false,
               result: refusal('empty-today', 'board_unavailable') };
           }
@@ -982,7 +1004,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             return { commit: true, result: refusal('empty-today',
               'coded_day_history_unavailable') };
           }
-          const first = firstCodedDate(data, state.startedBoardDate);
+          const first = firstCodedDate(data, startedBoardDate);
           if (first && first < obs.boardDate) {
             state.state = 'expired';
             state.eligibleCodedBoardDate = first;
@@ -997,7 +1019,8 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             return { commit: true, result: refusal('empty-today', obs.reason) };
           }
           const carryoverUsed = state.unavailableDays
-            .some((u) => u.boardDate < obs.boardDate);
+            .some((u) => validDate(u.boardDate)
+              && u.boardDate < obs.boardDate);
           state.state = 'available';
           state.eligibleCodedBoardDate = obs.boardDate;
           state.revealDeadlineDate = obs.boardDate;

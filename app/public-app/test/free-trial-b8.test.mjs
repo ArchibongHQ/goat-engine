@@ -1151,3 +1151,134 @@ test('B8 server board view future board blocks trial reveal, paid unaffected', a
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+// Lane774: an invalid calendar date is not a board day. Date.parse
+// rolls overflow days forward, so shape plus parse alone let
+// 2026-02-30 into the registry, where it sorted before the real
+// 1 March coded day and expired every awaiting user. Publish and
+// claim refuse board_unavailable, record and journal nothing, and
+// leave the store byte-identical. The clock sits after each
+// rollover target, so the future guard cannot be what refuses.
+test('B8 invalid calendar dates refuse publish and claim, store identical', () => {
+  const shapes = [
+    ['2026-02-30', '2026-03-03'],
+    ['2027-02-29', '2027-03-02'],
+    ['2026-04-31', '2026-05-02'],
+    ['2026-13-01', '2026-03-01'],
+    ['2026-01-32', '2026-03-01'],
+    ['2026-03-01T00:00:00Z', '2026-03-01'],
+    [' 2026-03-01', '2026-03-01'],
+  ];
+  for (const [date, clock] of shapes) {
+    const code = synthetic();
+    const r = rig(withheld('2026-02-28'));
+    assert.equal(r.startAt(withheld('2026-02-28'), '2026-02-28').ok,
+      true, date);
+    const before = JSON.stringify(r.db.data);
+    r.setClock(clock);
+    const pub = r.product.publishBoardDay(coded(date, code));
+    assert.equal(pub.ok, false, date);
+    assert.equal(pub.recorded, false, date);
+    assert.equal(pub.reason, 'board_unavailable', date);
+    assert.equal(pub.boardDate, null, date);
+    assert.equal(JSON.stringify(r.db.data), before, date);
+    const got = r.claimAt(coded(date, code), clock);
+    assert.ok(got.slip === null, date);
+    assert.equal(got.reason, 'board_unavailable', date);
+    assert.equal(JSON.stringify(r.db.data), before, date);
+    assert.equal(r.db.data.freeTrialClaims.length, 0, date);
+    assert.equal(JSON.stringify(r.db.data).includes(code), false, date);
+  }
+});
+
+// Lane774 poison sequence from lane768, then the real coded day
+// reveals. A pre-existing invalid registry row, written before the
+// fix, never enters the lexical latest or first-coded compares,
+// so it can neither expire the user nor wedge publication.
+test('B8 invalid coded publish cannot poison the real coded day', () => {
+  const code = synthetic();
+  const r = rig(withheld('2026-02-28'));
+  assert.equal(r.startAt(withheld('2026-02-28'), '2026-02-28').ok, true);
+  r.setClock('2026-03-01');
+  const bad = r.product.publishBoardDay(coded('2026-02-30', synthetic()));
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'board_unavailable');
+  assert.equal(r.db.data.codedDayRegistry
+    .some((x) => x.boardDate === '2026-02-30'), false);
+  assert.equal(r.product.publishBoardDay(coded('2026-03-01', code)).ok,
+    true);
+  const got = r.claimAt(coded('2026-03-01', code), '2026-03-01');
+  assert.equal(got.state, 'revealed');
+  assert.ok(got.slip.code === code);
+
+  const code2 = synthetic();
+  const r2 = rig(withheld('2026-02-28'));
+  assert.equal(r2.startAt(withheld('2026-02-28'), '2026-02-28').ok, true);
+  r2.db.data.codedDayRegistry.push({ boardDate: '2026-02-30',
+    status: 'coded', category: 'three_odds', generationId: 'gen-bad',
+    legIdentityHash: null, codeHash: 'x', legCount: 2,
+    combinedOdds: 3.1, publishedAt: 0 });
+  r2.db.data.codedDayRegistry.push({ boardDate: '2027-02-29',
+    status: 'coded', category: 'three_odds', generationId: 'gen-bad-2',
+    legIdentityHash: null, codeHash: 'y', legCount: 2,
+    combinedOdds: 3.1, publishedAt: 0 });
+  r2.setClock('2026-03-01');
+  assert.equal(r2.product.publishBoardDay(coded('2026-03-01', code2)).ok,
+    true);
+  const got2 = r2.claimAt(coded('2026-03-01', code2), '2026-03-01');
+  assert.equal(got2.state, 'revealed');
+  assert.ok(got2.slip.code === code2);
+});
+
+// Lane774 leap control and stale invalid start. 2028 is a leap
+// year, so 2028-02-29 is a real day: future refuses by the future
+// guard, on the date it publishes and reveals. Start on a stale
+// invalid coded board records nothing in the registry and starts
+// carryover pending bound to Lagos today, never the impossible
+// date. Legacy migration with an invalid boardDate falls back to
+// the Lagos start day.
+test('B8 leap day publishes on its date, invalid start records nothing', () => {
+  const code = synthetic();
+  const r = rig(withheld('2028-02-28'));
+  assert.equal(r.startAt(withheld('2028-02-28'), '2028-02-28').ok, true);
+  const early = r.product.publishBoardDay(coded('2028-02-29', code));
+  assert.equal(early.ok, false);
+  assert.equal(early.reason, 'board_publication_future_date');
+  r.setClock('2028-02-29');
+  assert.equal(r.product.publishBoardDay(coded('2028-02-29', code)).ok,
+    true);
+  const got = r.claimAt(coded('2028-02-29', code), '2028-02-29');
+  assert.equal(got.state, 'revealed');
+  assert.ok(got.slip.code === code);
+
+  const r2 = rig(withheld('2026-02-28'));
+  const started = r2.startAt(coded('2026-02-30', synthetic()),
+    '2026-03-01');
+  assert.equal(started.ok, true);
+  assert.equal(started.trial.freeTrialCode.state, 'awaiting_coded_day');
+  assert.equal(started.trial.freeTrialCode.carryoverPending, true);
+  assert.equal(started.trial.freeTrialCode.eligibleCodedBoardDate, null);
+  assert.equal(r2.db.data.codedDayRegistry.length, 0);
+  assert.equal(r2.db.data.trials[0].boardDate, '2026-03-01');
+  assert.equal(r2.db.data.trials[0].freeTrialCode.startedBoardDate,
+    '2026-03-01');
+  const code3 = synthetic();
+  assert.equal(r2.product.publishBoardDay(coded('2026-03-01', code3)).ok,
+    true);
+  assert.equal(r2.claimAt(coded('2026-03-01', code3), '2026-03-01').state,
+    'revealed');
+
+  const db = createLocalDb({});
+  const r3 = rig(withheld('2026-03-01'), db);
+  r3.setClock('2026-03-01');
+  assert.equal(r3.product.publishBoardDay(withheld('2026-03-01')).ok, true);
+  db.data.trials = [{ userId: 'legacy-1', startedAt: at('2026-03-01'),
+    expiresAt: at('2026-03-01') + 7 * 86400000,
+    boardDate: '2026-02-30', freeTrialCodeRevealedAt: null,
+    freeTrialCodeBoardDate: null }];
+  const migrated = r3.product.migrateFreeTrials({});
+  assert.equal(migrated.ok, true);
+  assert.equal(migrated.counts.awaitingCodedDay, 1);
+  assert.equal(db.data.trials[0].freeTrialCode.startedBoardDate,
+    '2026-03-01');
+});
