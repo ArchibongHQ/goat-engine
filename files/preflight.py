@@ -1379,6 +1379,7 @@ def scan_body_bytes(data):
                 hits.append((rule, number))
         if re.search(r"preflight\.py", _comment_text(line), re.I):
             mention_lines.append(number)
+        line_delimiters = [d for d, _t in _heredoc_delimiters(line)]
         line_segments, malformed = _segments(line)
         if malformed:
             # An unbalanced quote or substitution, or nesting past
@@ -1437,7 +1438,14 @@ def scan_body_bytes(data):
                     # holding a sentence never counts as the
                     # lawful invocation (lane743).
                     mention_lines.append(number)
-            if copy_at and not _is_prep_script_copy(tokens):
+            # A heredoc delimiter token trails the command that
+            # feeds it; it is not a copy destination, so the prep
+            # exemption reads the command without it.
+            prep_copy = _is_prep_script_copy(tokens) or (
+                bool(line_delimiters) and len(tokens) > 1
+                and _identity(tokens[-1]) in line_delimiters
+                and _is_prep_script_copy(tokens[:-1]))
+            if copy_at and not prep_copy:
                 # Lane554 F9.1 classifier settled by destination
                 # path segments, quoted or not. Check-only cures
                 # the sync tool only, never a copy verb.
