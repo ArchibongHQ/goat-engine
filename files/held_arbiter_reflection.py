@@ -1,20 +1,27 @@
-"""Held Arbiter reflection wrapper, commit 1: containment and binding.
+"""Held Arbiter reflection wrapper, commits 1 and 2.
 
 Coordinator proof tool outside the gate manifest. No shipping caller may
 import this module; a shipping import flips classification and stops the
-slot. This commit proves only that a held run starts from contained paths,
-an exact hash-bound input inventory, a generation record that agrees with
-those hashes, a pinned environment, a clean checkout at the expected head
-and tree, and a transitive imported-module closure inside the repository
-files folder or the standard library. Assertions over slips, arithmetic,
-nested codes, and canonical after-hashes land in commit 2. Nothing here
-books, delivers, mints, or writes outside held output scratch.
+slot. Commit 1 proves containment and binding: contained paths, an exact
+hash-bound input inventory, a generation record that agrees with those
+hashes, a pinned environment, a clean checkout at the expected head and
+tree, and a transitive imported-module closure inside the repository
+files folder or the standard library. Commit 2 adds assertions over the
+held result: canonical hashes before held writes, after held writes, and
+after the binding write; arithmetic set partitions by event identity;
+named identity and label assertions; slips document cross-check against
+repository categories with combined odds recomputed; nested code scan;
+and a two-stage binding writer whose digest recomputes outside itself,
+with a plain binding print. Nothing here books, delivers, mints, or
+writes outside held output.
 """
 
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import sysconfig
@@ -253,6 +260,344 @@ def _bind_checkout_and_modules(repo, expected_head, expected_tree,
     }
 
 
+def _assert_canonical_unchanged(before, after, stage):
+    """Full canonical hash comparison, changed names fault by stage."""
+    for name in sorted(set(before) | set(after)):
+        if before.get(name) != after.get(name):
+            raise HeldRefusal("canonical_changed", f"{stage}: {name}")
+    return {"files": len(before), "unchanged": True, "stage": stage}
+
+
+_PARTITION_CHAIN = (
+    "universe", "considered", "choices", "applied_verdicts",
+    "signed_coverage", "exact_coverage",
+)
+
+
+def _event_set(census, name):
+    values = census.get(name)
+    if not isinstance(values, (list, tuple)):
+        raise HeldRefusal("arithmetic_partition_break", name)
+    seen = set()
+    for value in values:
+        if not isinstance(value, str) or not value:
+            raise HeldRefusal("arithmetic_partition_break", name)
+        if value in seen:
+            raise HeldRefusal("arithmetic_partition_break",
+                              f"{name}: {value}")
+        seen.add(value)
+    return seen
+
+
+def _assert_arithmetic_partitions(census):
+    """Set partitions by event identity, every break names the event.
+
+    Chain: exact coverage inside signed coverage inside applied verdicts
+    inside choices inside considered inside universe. Category leg events
+    sit inside signed coverage, and each category leg total equals its
+    leg instance count. Fixture coverage and exact coverage are reported
+    separately and never merged into one number.
+    """
+    if not isinstance(census, dict):
+        raise HeldRefusal("arithmetic_partition_break", "census")
+    sets = {name: _event_set(census, name) for name in _PARTITION_CHAIN}
+    for inner, outer in zip(_PARTITION_CHAIN[1:], _PARTITION_CHAIN):
+        for event in sorted(sets[inner] - sets[outer]):
+            raise HeldRefusal(
+                "arithmetic_partition_break",
+                f"{inner} outside {outer}: {event}")
+    category_legs = census.get("category_legs") or {}
+    category_totals = census.get("category_leg_totals") or {}
+    if not isinstance(category_legs, dict) or \
+            not isinstance(category_totals, dict):
+        raise HeldRefusal("arithmetic_partition_break", "category_legs")
+    for category in sorted(set(category_legs) | set(category_totals)):
+        legs = category_legs.get(category)
+        if not isinstance(legs, (list, tuple)):
+            raise HeldRefusal("arithmetic_partition_break", category)
+        for event in legs:
+            if event not in sets["signed_coverage"]:
+                raise HeldRefusal(
+                    "arithmetic_partition_break",
+                    f"{category} leg outside signed_coverage: {event}")
+        if category_totals.get(category) != len(legs):
+            raise HeldRefusal(
+                "arithmetic_partition_break",
+                f"{category} leg total {category_totals.get(category)}"
+                f" against {len(legs)} legs")
+    signed = sets["signed_coverage"]
+    exact = sets["exact_coverage"]
+    applied = sets["applied_verdicts"]
+    return {
+        "counts": {name: len(sets[name]) for name in _PARTITION_CHAIN},
+        "category_leg_totals": {
+            name: len(category_legs[name]) for name in sorted(category_legs)
+        },
+        "fixture_coverage": f"{len(signed)} of {len(applied)}",
+        "exact_coverage": f"{len(exact)} of {len(signed)}",
+        "exact_uncovered": sorted(signed - exact),
+    }
+
+
+def _assert_named_identities(rows, expected):
+    """Named identity and label assertions, every break names the row.
+
+    Expected entries carry name, event_id, role, and label for buffer
+    rows, producer skips, Manama Club, USM Blida, Baish, and any other
+    named row the caller binds. Every signed final row must also carry
+    a non-empty label, named or not.
+    """
+    if not isinstance(rows, (list, tuple)) or \
+            not isinstance(expected, (list, tuple)):
+        raise HeldRefusal("named_identity_label_break", "rows")
+    by_name = {}
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("name"):
+            raise HeldRefusal("named_identity_label_break", "unnamed row")
+        if row["name"] in by_name:
+            raise HeldRefusal("named_identity_label_break", row["name"])
+        by_name[row["name"]] = row
+        if row.get("role") == "signed_final":
+            labels = row.get("labels") or (
+                [row["label"]] if row.get("label") else [])
+            if not row.get("event_id") or not labels:
+                raise HeldRefusal("named_identity_label_break", row["name"])
+    for want in expected:
+        name = want.get("name") if isinstance(want, dict) else None
+        row = by_name.get(name)
+        if row is None:
+            raise HeldRefusal("named_identity_label_break",
+                              f"{name}: missing")
+        labels = row.get("labels") or (
+            [row["label"]] if row.get("label") else [])
+        if row.get("event_id") != want.get("event_id") or \
+                row.get("role") != want.get("role") or \
+                want.get("label") not in labels:
+            raise HeldRefusal("named_identity_label_break", name)
+    return {"named": len(expected), "rows": len(rows)}
+
+
+def _cross_check_slips_document(document, repository_categories):
+    """Slips document against repository categories, odds recomputed.
+
+    Category name sets must match exactly. Each leg identity is event,
+    market, specifier, and outcome, unique inside its category, with
+    numeric odds above one. Combined odds recompute as the leg product,
+    allowing two-decimal rounding in the document. An empty category
+    carries combined odds null, never a number.
+    """
+    categories = document.get("categories") if isinstance(document, dict) \
+        else None
+    if isinstance(categories, list):
+        categories = {entry.get("name"): entry for entry in categories
+                      if isinstance(entry, dict)}
+    if not isinstance(categories, dict):
+        raise HeldRefusal("slips_document_mismatch", "categories")
+    wanted = set(repository_categories)
+    for name in sorted(set(categories) - wanted):
+        raise HeldRefusal("slips_document_mismatch",
+                          f"{name}: not a repository category")
+    for name in sorted(wanted - set(categories)):
+        raise HeldRefusal("slips_document_mismatch",
+                          f"{name}: missing from document")
+    summary = {}
+    for name in sorted(categories):
+        entry = categories[name] or {}
+        legs = entry.get("legs")
+        if not isinstance(legs, list):
+            raise HeldRefusal("slips_document_mismatch", name)
+        identities = set()
+        product = 1.0
+        for leg in legs:
+            if not isinstance(leg, dict):
+                raise HeldRefusal("slips_document_mismatch", name)
+            identity = (leg.get("event_id"), leg.get("market"),
+                        leg.get("specifier"), leg.get("outcome"))
+            if not all(isinstance(part, str) and part
+                       for part in identity):
+                raise HeldRefusal("slips_document_mismatch",
+                                  f"{name}: leg identity incomplete")
+            if identity in identities:
+                raise HeldRefusal(
+                    "slips_document_mismatch",
+                    f"{name}: duplicate leg {identity[0]}")
+            identities.add(identity)
+            odds = leg.get("odds")
+            if isinstance(odds, bool) or not isinstance(odds, (int, float)) \
+                    or not math.isfinite(odds) or odds <= 1:
+                raise HeldRefusal("slips_document_mismatch",
+                                  f"{name}: leg odds {identity[0]}")
+            product *= odds
+        stated = entry.get("combined_odds")
+        if not legs:
+            if stated is not None:
+                raise HeldRefusal("slips_document_mismatch",
+                                  f"{name}: empty category combined odds")
+            summary[name] = {"legs": 0, "combined_odds": None}
+            continue
+        if isinstance(stated, bool) or \
+                not isinstance(stated, (int, float)) or \
+                abs(stated - product) > max(0.0051, product * 1e-6):
+            raise HeldRefusal(
+                "slips_document_mismatch",
+                f"{name}: combined odds stated {stated}"
+                f" recomputed {product}")
+        summary[name] = {"legs": len(legs), "combined_odds": product}
+    return summary
+
+
+_CODE_KEYS = {
+    "code", "codes", "sharecode", "bookingcode", "slipcode", "loadcode",
+    "bookingcodes", "sharecodes",
+}
+_SHARE_CODE_PATTERNS = (
+    re.compile(r"\b[A-Z]{2,4}\d{4,}[A-Z0-9]*\b"),
+    re.compile(r"[?&](?:code|shareCode|share_code)=[^&\s]+"),
+    re.compile(r"\bshare[-_ ]?code\s*[:=]\s*\S+", re.IGNORECASE),
+)
+
+
+def _scan_nested_codes(payload, path=""):
+    """Nested code scan. Faults name the path, never the value.
+
+    Code-like keys fault on any non-empty value, so an envelope with
+    codes empty and code count zero passes while a non-empty code
+    collection faults. Booking allowed true faults anywhere. Share-code
+    shaped strings fault under any key.
+    """
+    if isinstance(payload, dict):
+        for key in sorted(payload, key=str):
+            value = payload[key]
+            here = f"{path}.{key}" if path else str(key)
+            normalised = re.sub(r"[^a-z0-9]", "", str(key).lower())
+            if normalised == "bookingallowed" and value is True:
+                raise HeldRefusal("nested_code", here)
+            if normalised in _CODE_KEYS and value not in (None, "", [], {}):
+                raise HeldRefusal("nested_code", here)
+            _scan_nested_codes(value, here)
+    elif isinstance(payload, (list, tuple)):
+        for index, value in enumerate(payload):
+            _scan_nested_codes(value, f"{path}[{index}]")
+    elif isinstance(payload, str):
+        for pattern in _SHARE_CODE_PATTERNS:
+            if pattern.search(payload):
+                raise HeldRefusal("nested_code", path or "value")
+    return True
+
+
+def _binding_digest(binding):
+    """Canonical digest of the binding outside its own digest field."""
+    body = {key: value for key, value in binding.items()
+            if key != "binding_sha256"}
+    canonical = json.dumps(body, sort_keys=True,
+                           separators=(",", ":")).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _write_binding_two_stage(path, binding, canonical, canonical_before,
+                             held_output):
+    """Two-stage binding writer with canonical checks at every stage.
+
+    Stage one refuses before any write when canonical hashes moved after
+    held writes, forces codes empty, code count zero, booking allowed
+    false, and withheld true, scans for nested codes, inventories held
+    output, and writes the binding with a null digest. Stage two writes
+    the digest computed outside itself, then canonical hashes are
+    checked again after the binding write and the stored file is read
+    back and its digest recomputed.
+    """
+    path = Path(path)
+    held_output = Path(held_output)
+    if held_output.resolve() not in path.resolve().parents:
+        raise HeldRefusal("binding_outside_held_output", path.name)
+    _assert_canonical_unchanged(
+        canonical_before, _hash_tree(canonical), "after held writes")
+    record = dict(binding)
+    record.update({"held": True, "codes": [], "code_count": 0,
+                   "booking_allowed": False, "withheld": True,
+                   "binding_sha256": None})
+    _scan_nested_codes(record)
+    inventory = _hash_tree(held_output)
+    inventory.pop(str(path.relative_to(held_output)), None)
+    record["held_output_inventory"] = inventory
+    record["canonical"] = {"files": len(canonical_before),
+                           "unchanged_after_held_writes": True}
+    _scan_nested_codes(record)
+
+    def write_atomically(payload):
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_bytes(json.dumps(
+            payload, sort_keys=True, separators=(",", ":")).encode())
+        os.replace(temporary, path)
+
+    write_atomically(record)
+    _assert_canonical_unchanged(
+        canonical_before, _hash_tree(canonical), "after binding stage one")
+    record["binding_sha256"] = _binding_digest(record)
+    write_atomically(record)
+    _assert_canonical_unchanged(
+        canonical_before, _hash_tree(canonical), "after binding write")
+    stored = json.loads(path.read_bytes())
+    if stored.get("binding_sha256") != _binding_digest(stored):
+        raise HeldRefusal("binding_hash_mismatch", path.name)
+    _scan_nested_codes(stored)
+    return stored
+
+
+def _render_binding(binding):
+    """Plain binding print. Codes print as zero, never as values."""
+    _scan_nested_codes(binding)
+    generation = binding.get("generation") or {}
+    if isinstance(generation, str):
+        generation = {"generation": generation}
+    checkout = binding.get("binding") or {}
+    arithmetic = binding.get("arithmetic") or {}
+    reasons = binding.get("exact_uncovered_reasons") or {}
+    lines = [
+        f"generation: {generation.get('generation', 'not recorded')}",
+        f"board time: {generation.get('board_time', 'not recorded')}",
+        f"head: {checkout.get('head', 'not recorded')}",
+        f"tree: {checkout.get('tree', 'not recorded')}",
+        f"wrapper sha256: {checkout.get('wrapper_sha256', 'not recorded')}",
+    ]
+    for name in sorted(binding.get("inputs") or {}):
+        entry = binding["inputs"][name] or {}
+        lines.append(f"input {name}: {entry.get('sha256', 'not recorded')}")
+    for name in sorted(checkout.get("modules") or {}):
+        lines.append(f"module {name}: {checkout['modules'][name]}")
+    canonical = binding.get("canonical") or {}
+    lines.append(
+        f"canonical files: {canonical.get('files', 'not recorded')},"
+        f" unchanged after held writes:"
+        f" {str(canonical.get('unchanged_after_held_writes')).lower()}")
+    for name in sorted(arithmetic.get("counts") or {}):
+        lines.append(f"arithmetic {name}: {arithmetic['counts'][name]}")
+    for name in sorted(arithmetic.get("category_leg_totals") or {}):
+        lines.append(
+            f"category legs {name}:"
+            f" {arithmetic['category_leg_totals'][name]}")
+    lines.append(
+        f"fixture coverage: {arithmetic.get('fixture_coverage', 'not recorded')}")
+    lines.append(
+        f"exact coverage: {arithmetic.get('exact_coverage', 'not recorded')}")
+    for event in arithmetic.get("exact_uncovered") or []:
+        lines.append(f"exact uncovered {event}:"
+                     f" {reasons.get(event, 'reason not recorded')}")
+    lines.append(
+        f"verifier failures: {binding.get('verifier_failures', 'not recorded')}")
+    lines.append(
+        f"verifier warnings: {binding.get('verifier_warnings', 'not recorded')}")
+    lines.append(f"faults: {binding.get('faults', 'not recorded')}")
+    lines.append("codes: zero")
+    lines.append("booking allowed: false")
+    lines.append(f"withheld: {str(binding.get('withheld', True)).lower()}")
+    for limit in binding.get("limits") or []:
+        lines.append(f"limit: {limit}")
+    lines.append(
+        f"binding sha256: {binding.get('binding_sha256', 'not recorded')}")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -265,10 +610,16 @@ def main(argv=None):
     parser.add_argument("--generation-record", required=True)
     parser.add_argument("--expected-inventory", required=True)
     parser.add_argument("--expected-modules", default=None)
+    parser.add_argument("--census-json", default=None)
+    parser.add_argument("--named-identities-json", default=None)
+    parser.add_argument("--slips-document-json", default=None)
+    parser.add_argument("--repository-categories", default=None)
+    parser.add_argument("--binding-output", default=None)
     args = parser.parse_args(argv)
     try:
         paths = _resolve_contained_paths(
             args.repo, args.held_input, args.held_output, args.canonical)
+        canonical_before = _hash_tree(paths["canonical"])
         _pinned_reexec(
             list(argv) if argv is not None else sys.argv[1:],
             paths["repo"] / "files",
@@ -286,28 +637,58 @@ def main(argv=None):
         binding = _bind_checkout_and_modules(
             paths["repo"], args.expected_head, args.expected_tree,
             expected_modules)
-        canonical_before = _hash_tree(paths["canonical"])
+        assertions = {}
+        if args.census_json:
+            assertions["arithmetic"] = _assert_arithmetic_partitions(
+                json.loads(Path(args.census_json).read_bytes()))
+        if args.named_identities_json:
+            named = json.loads(Path(args.named_identities_json).read_bytes())
+            assertions["named_identities"] = _assert_named_identities(
+                named.get("rows"), named.get("expected"))
+        if args.slips_document_json:
+            categories = [name for name in
+                          (args.repository_categories or "").split(",")
+                          if name]
+            assertions["slips_document"] = _cross_check_slips_document(
+                json.loads(Path(args.slips_document_json).read_bytes()),
+                categories)
+        _assert_canonical_unchanged(
+            canonical_before, _hash_tree(paths["canonical"]),
+            "after held writes")
+        envelope = {
+            "held": True,
+            "withheld": True,
+            "booking_allowed": False,
+            "codes": [],
+            "code_count": 0,
+            "generation": proof,
+            "inputs": inventory,
+            "canonical_before_files": len(canonical_before),
+            "canonical_unchanged": True,
+            "binding": binding,
+            "assertions": assertions,
+            "environment": {
+                "TZ": os.environ.get("TZ"),
+                "PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"),
+                "PYTHONPATH": os.environ.get("PYTHONPATH"),
+            },
+        }
+        if "arithmetic" in assertions:
+            envelope["arithmetic"] = assertions["arithmetic"]
+        _scan_nested_codes(envelope)
+        if args.binding_output:
+            written = _write_binding_two_stage(
+                Path(args.binding_output), envelope, paths["canonical"],
+                canonical_before, paths["held_output"])
+            print(_render_binding(written), end="")
+            return 0
     except HeldRefusal as fault:
         print(json.dumps({"held": True, "refused": fault.code,
                           "field": fault.field, "codes": [],
                           "code_count": 0, "booking_allowed": False},
                          sort_keys=True))
         return 2
-    print(json.dumps({
-        "held": True,
-        "booking_allowed": False,
-        "codes": [],
-        "code_count": 0,
-        "generation": proof,
-        "inputs": inventory,
-        "canonical_before_files": len(canonical_before),
-        "binding": binding,
-        "environment": {
-            "TZ": os.environ.get("TZ"),
-            "PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED"),
-            "PYTHONPATH": os.environ.get("PYTHONPATH"),
-        },
-    }, sort_keys=True))
+    print(json.dumps(envelope, sort_keys=True))
     return 0
 
 
