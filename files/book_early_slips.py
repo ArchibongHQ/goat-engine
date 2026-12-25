@@ -365,6 +365,7 @@ from suite_gate import (  # noqa: E402,F401
     STALE_SUITE_MARKER,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -463,7 +464,10 @@ def main():
     # content fingerprint. No main record substitutes, and no
     # exemption is invented for this path. Dry run above mints
     # nothing and stays ungated.
-    _composition = assess_release_composition(RUN, early=True)
+    _executing_head, _executing_detail = executing_head()
+    print(_executing_detail)
+    _composition = assess_release_composition(
+        RUN, early=True, expected_head=_executing_head)
     if not _composition["booking_allowed"]:
         print("FATAL: early release gate composition refused "
               "booking; no code will be minted:")

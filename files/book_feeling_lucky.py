@@ -61,7 +61,7 @@ from release_gate_composition import assess_release_composition  # noqa: E402
 # touch, slip load for booking, or binding. The module syncs
 # with the gate set; if it is absent the import fails and
 # nothing mints, which is the safe direction.
-from suite_gate import suite_gate_or_stop  # noqa: E402
+from suite_gate import executing_head, suite_gate_or_stop  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # book_main_slips.py lives in the run folder (the copy the board used);
@@ -159,7 +159,10 @@ def main():
     if not args.dry_run:
         if not suite_gate_or_stop(run_dir):
             return 2
-        composition = assess_release_composition(run_dir)
+        _executing_head, _executing_detail = executing_head()
+        print(_executing_detail)
+        composition = assess_release_composition(
+            run_dir, expected_head=_executing_head)
         if not composition["booking_allowed"]:
             for failure in composition["failures"]:
                 print(f"FATAL: release gate composition: "

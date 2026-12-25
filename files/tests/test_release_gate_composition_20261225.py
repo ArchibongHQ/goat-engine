@@ -12,13 +12,15 @@ mismatched or failing records fail closed and are named
 superseded until a fresh same-generation record replaces them.
 Diagnostic assessment is explicit and never grants booking.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 FILES = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, FILES)
@@ -359,7 +361,8 @@ class ReleaseGateComposition(unittest.TestCase):
         import book_slips_api
         os.remove(os.path.join(self.run, "checklist_prebooking.json"))
         with self.assertRaises(SystemExit) as ctx:
-            book_slips_api.refuse_if_withheld(self.run)
+            book_slips_api.refuse_if_withheld(
+                self.run, expected_head=HEAD, now=NOW)
         self.assertEqual(ctx.exception.code, 2)
 
     def test_booker_allows_only_full_composition(self):
@@ -367,6 +370,343 @@ class ReleaseGateComposition(unittest.TestCase):
         self.assertIsNone(
             book_slips_api.refuse_if_withheld(
                 self.run, expected_head=HEAD, now=NOW))
+
+
+WRONG_HEAD = "b" * 40
+
+
+def _live_passing_records(run, early=False):
+    """Passing records whose suite head is the real executing
+    repo head, so the shared suite gate passes and composition
+    is the gate that must refuse a wrong expected head.
+    Returns the suite record head."""
+    import suite_gate
+    today = os.path.basename(run)
+    now = datetime.now(timezone.utc) - timedelta(seconds=60)
+    leg = {"eventId": "sr:match:1", "home": "Home FC",
+           "away": "Away FC", "kickoff_wat": today + "T18:00",
+           "market": "Over/Under", "specifier": "total=2.5",
+           "outcome": "Over 2.5", "market_id": "18",
+           "bookAs": {"market_name": "Over/Under",
+                      "specifier": "total=2.5",
+                      "selection_desc": "Over 2.5"},
+           "odds": 1.9}
+    verdicts_name = "early_verdicts.json" if early else "verdicts.json"
+    slips_name = "early_slips.json" if early else "slips.json"
+    _write(run, verdicts_name,
+           {"date": today, "generation_id": GEN,
+            "verdicts": [dict(leg, verdict="SELECTION")]})
+    _write(run, slips_name,
+           {"date": today, "generation_id": GEN,
+            "slips": [{"category": "three_odds",
+                       "name": "3.15 odds",
+                       "combined_odds": 1.9, "legs": [leg]}]})
+    fingerprint = board_generation.board_content_fingerprint_files(
+        run, early=early)
+
+    def sha(name):
+        with open(os.path.join(run, name), "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+
+    if not early:
+        _write(run, "release_gate.json",
+               {"passed": True, "withheld": False,
+                "generation_id": GEN,
+                "board_content_fingerprint": fingerprint,
+                "checks": {"board_content": {"passed": True,
+                                              "failures": []}}})
+    items = _template_items()
+    _write(run, "early_checklist_prebooking.json" if early
+           else "checklist_prebooking.json", {
+        "generation_id": GEN,
+        "board_content_fingerprint": fingerprint,
+        "validator_exit": 0, "verifier_exit": 0,
+        "verifier_result": "PASS",
+        "checklist_pass": "pre-booking",
+        "final_gate": {"final": True, "pass": "pre-booking",
+                       "blocked": False,
+                       "nonblocking_fails": [],
+                       "ship_with_fail_reason": None},
+        "summary": _summary(items),
+        "board_fingerprint": {
+            "verdicts": {"file": verdicts_name,
+                         "sha256": sha(verdicts_name)},
+            "slips": {"file": slips_name,
+                      "sha256": sha(slips_name)},
+            "verdicts_count": 1, "slips_count": 0},
+        "items": items})
+    _write(run, "early_arbiter_record.json" if early
+           else "arbiter_record.json", {
+        "generation_id": GEN, "withheld": False,
+        "board_content_fingerprint": fingerprint,
+        "booking_allowed": True,
+        "board_verification": {"ok": True, "withheld": False,
+                               "booking_allowed": True,
+                               "failures": []},
+        "summary": {"chosen": 1, "reject_both": 0},
+        "final_picks": [{"event_id": "sr:match:1"}]})
+    log_text = "Ran 10 tests in 1s\nOK (skipped=33)\n"
+    log_path = os.path.join(run, "main_suite.log")
+    with open(log_path, "w", encoding="utf-8") as fh:
+        fh.write(log_text)
+    os.utime(log_path, (now.timestamp(), now.timestamp()))
+    provenance = suite_gate.suite_provenance(FILES)
+    _write(run, "suite_result.json", {
+        "generation_id": GEN, "status": "PASS", "exit_code": 0,
+        "board_content_fingerprint": fingerprint,
+        "suite_dir": FILES,
+        "repo_head": provenance["repo_head"],
+        "manifest_digest": provenance["manifest_digest"],
+        "suite_log_sha256": hashlib.sha256(
+            log_text.encode()).hexdigest(),
+        "log": "main_suite.log", "run_date": today,
+        "result_line": "OK (skipped=33)",
+        "ran_line": "Ran 10 tests in 1s",
+        "log_completed_at_utc": now.isoformat(),
+        "recorded_at_utc": now.isoformat()})
+    return provenance["repo_head"]
+
+
+class TestExpectedHeadRule(unittest.TestCase):
+    # Lane702 c4: authoritative composition needs the
+    # executing head. The sentinel stays None in the
+    # signature; omission, None and empty all refuse by name
+    # in authoritative mode, diagnostic mode is unchanged,
+    # and no required Python signature is claimed here.
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = os.path.join(self.tmp.name, "2026-12-25")
+        os.makedirs(self.run)
+        _passing_records(self.run)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def assess(self, **kw):
+        kw.setdefault("expected_head", HEAD)
+        kw.setdefault("now", NOW)
+        return comp.assess_release_composition(self.run, **kw)
+
+    def test_composition_authoritative_missing_head_refuses(self):
+        for label, kw in (("omitted", {}),
+                          ("none", {"expected_head": None}),
+                          ("empty", {"expected_head": ""})):
+            with self.subTest(shape=label):
+                result = comp.assess_release_composition(
+                    self.run, now=NOW, **kw)
+                self.assertFalse(result["booking_allowed"])
+                self.assertIn("missing executing head",
+                              "\n".join(result["failures"]))
+
+    def test_composition_wrong_head_names_both(self):
+        result = self.assess(expected_head=WRONG_HEAD)
+        self.assertFalse(result["booking_allowed"])
+        text = "\n".join(result["failures"])
+        self.assertIn(HEAD[:12], text)
+        self.assertIn(WRONG_HEAD[:12], text)
+        self.assertIn("executing head", text)
+
+    def test_composition_matching_head_passes_suite_arm(self):
+        result = self.assess(expected_head=HEAD)
+        self.assertTrue(result["booking_allowed"],
+                        result["failures"])
+        self.assertEqual(result["expected_head"], HEAD)
+        self.assertEqual(result["suite_head"], HEAD)
+
+    def test_composition_diagnostic_unchanged(self):
+        result = comp.assess_release_composition(
+            self.run, now=NOW, diagnostic=True)
+        self.assertFalse(result["booking_allowed"])
+        text = "\n".join(result["failures"])
+        self.assertIn("diagnostic assessment only", text)
+        self.assertNotIn("missing executing head", text)
+
+    def test_refuse_if_withheld_requires_expected_head(self):
+        import book_slips_api
+        with self.assertRaises(TypeError):
+            book_slips_api.refuse_if_withheld(self.run, now=NOW)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as ctx:
+                book_slips_api.refuse_if_withheld(
+                    self.run, expected_head=None, now=NOW)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("missing executing head", buf.getvalue())
+
+    def test_expected_head_source_shape(self):
+        # Shape only; the behaviour probes carry the proof.
+        def source(name):
+            with open(os.path.join(FILES, name),
+                      encoding="utf-8") as fh:
+                return fh.read()
+        composition = source("release_gate_composition.py")
+        self.assertIn("expected_head=None", composition)
+        pipeline = source("book_slips_api.py")
+        self.assertIn(
+            "def refuse_if_withheld(run_dir, expected_head, "
+            "now=None):", pipeline)
+        self.assertIn("expected_head=expected_head", pipeline)
+        for name in ("book_early_slips.py",
+                     "book_feeling_lucky.py",
+                     "book_main_slips.py", "book_slips_api.py"):
+            text = source(name)
+            with self.subTest(booker=name):
+                self.assertIn("executing_head(", text)
+                self.assertIn("expected_head=", text)
+                self.assertNotIn("GOAT_RELEASE_SHA", text)
+                self.assertNotIn("--expected-head", text)
+
+
+class TestFourBookersWrongHead(unittest.TestCase):
+    """Lane702 c4 probes 6 and 7: green suite record on the
+    real head passes the shared suite gate, then composition
+    refuses a wrong executing head, and a stale release record
+    helper None prints its reason before the composition
+    missing-head failure. Counting fakes stay at zero and the
+    run inventory is unchanged apart from named lock files.
+    The helper is bound in each booker namespace; the shared
+    suite gate is never stubbed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.fake_calls = []
+
+    def _fake_create(self, *args, **kwargs):
+        self.fake_calls.append(args)
+        return {"code": "FAKECODE", "loadUrl": "https://x.invalid"}, None
+
+    def _inventory(self, folder):
+        snap = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    snap[name] = hashlib.sha256(fh.read()).hexdigest()
+        return snap
+
+    def _run_booker(self, booker, helper):
+        run = os.path.join(self.tmp.name, booker, self.today)
+        os.makedirs(run)
+        head_a = _live_passing_records(
+            run, early=(booker == "early"))
+        if booker == "feeling":
+            _write(run, "feeling_lucky.json",
+                   {"generation_id": GEN, "date": self.today,
+                    "legs": []})
+        before = self._inventory(run)
+        self.fake_calls = []
+        saved = []
+        old_argv = sys.argv
+
+        def patch(module, name, value):
+            saved.append((module, name, getattr(module, name, None),
+                          hasattr(module, name)))
+            setattr(module, name, value)
+
+        buf = io.StringIO()
+        code = None
+        try:
+            if booker == "early":
+                import book_early_slips as mod
+                patch(mod, "RUN", run)
+                patch(mod, "JOURNAL", os.path.join(
+                    run, "early_booking_journal.json"))
+                patch(mod, "DATE", self.today)
+                patch(mod, "executing_head", helper)
+                patch(mod, "post_share", self._fake_create)
+                patch(mod, "bind_live",
+                      lambda leg, cache: (self.fake_calls.append(leg),
+                                          (None, "fake"))[1])
+                sys.argv = ["book_early_slips.py", "--book"]
+            elif booker == "feeling":
+                import book_feeling_lucky as mod
+                patch(mod, "executing_head", helper)
+                patch(mod.bms, "create_code", self._fake_create)
+                sys.argv = ["book_feeling_lucky.py",
+                            "--run-dir", run]
+            elif booker == "main":
+                import book_main_slips as mod
+                patch(mod, "executing_head", helper)
+                patch(mod, "create_code", self._fake_create)
+                patch(mod, "bind_live",
+                      lambda leg, cache: (self.fake_calls.append(leg),
+                                          (None, "fake"))[1])
+                sys.argv = ["book_main_slips.py", "--book",
+                            "--fallback", "--run-dir", run,
+                            "--out-dir",
+                            os.path.join(self.tmp.name, "main-out")]
+            else:
+                import book_slips_api as mod
+                patch(mod, "executing_head", helper)
+                patch(mod, "create_code", self._fake_create)
+                def _fake_listing():
+                    self.fake_calls.append("listing")
+                    raise RuntimeError("fake listing refusal")
+                patch(mod, "fetch_listing", _fake_listing)
+                sys.argv = ["book_slips_api.py", "--run-dir", run,
+                            "--out-dir",
+                            os.path.join(self.tmp.name,
+                                         "pipeline-out"),
+                            "--book"]
+            with contextlib.redirect_stdout(buf):
+                try:
+                    code = mod.main()
+                except SystemExit as exc:
+                    code = exc.code
+        finally:
+            sys.argv = old_argv
+            for module, name, value, existed in reversed(saved):
+                if existed:
+                    setattr(module, name, value)
+                elif hasattr(module, name):
+                    delattr(module, name)
+        after = self._inventory(run)
+        for name in list(after):
+            if name.endswith(".lock") and name not in before:
+                del after[name]
+        return head_a, code, buf.getvalue(), before, after
+
+    def test_four_bookers_wrong_head_refuse(self):
+        helper = lambda: (  # noqa: E731
+            WRONG_HEAD,
+            "executing head %s from release record "
+            "release_sha.json; manifest digest matches"
+            % WRONG_HEAD[:12])
+        for booker in ("early", "feeling", "main", "pipeline"):
+            with self.subTest(booker=booker):
+                head_a, code, out, before, after = \
+                    self._run_booker(booker, helper)
+                self.assertEqual(code, 2, out)
+                self.assertEqual(self.fake_calls, [])
+                self.assertEqual(after, before)
+                self.assertIn("suite gate: PASS", out)
+                self.assertNotIn("suite gate: STOP", out)
+                self.assertIn(head_a[:12], out)
+                self.assertIn(WRONG_HEAD[:12], out)
+                self.assertIn("release gate composition", out)
+
+    def test_stale_release_record_refuses_before_binding(self):
+        reason = ("executing head refused: release record "
+                  "manifest digest mismatch, recorded "
+                  "aaaaaaaaaaaa != recomputed bbbbbbbbbbbb; "
+                  "the executing files drifted from the "
+                  "recorded release, so its sha is not accepted")
+        helper = lambda: (None, reason)  # noqa: E731
+        for booker in ("early", "feeling", "main", "pipeline"):
+            with self.subTest(booker=booker):
+                _head, code, out, before, after = \
+                    self._run_booker(booker, helper)
+                self.assertEqual(code, 2, out)
+                self.assertEqual(self.fake_calls, [])
+                self.assertEqual(after, before)
+                self.assertIn("suite gate: PASS", out)
+                self.assertNotIn("suite gate: STOP", out)
+                self.assertLess(out.index("digest mismatch"),
+                                out.index("missing executing head"))
+
 
 
 if __name__ == "__main__":

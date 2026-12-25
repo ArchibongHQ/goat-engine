@@ -139,6 +139,7 @@ from suite_gate import (  # noqa: E402,F401
     SUITE_RECORD_NAME,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -1589,7 +1590,10 @@ def _main():
             print("REFUSED: %s; refusing to book" % block)
             return 2
     if args.book:
-        _composition = assess_release_composition(args.run_dir)
+        _executing_head, _executing_detail = executing_head()
+        print(_executing_detail)
+        _composition = assess_release_composition(
+            args.run_dir, expected_head=_executing_head)
         if not _composition["booking_allowed"]:
             for _failure in _composition["failures"]:
                 print(f"FATAL: release gate composition: "

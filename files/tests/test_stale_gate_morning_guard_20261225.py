@@ -109,7 +109,8 @@ class BookerRefusalTest(unittest.TestCase):
         write(self.dir, "withheld_%s.json" % DATE,
               {"run_date": DATE, "status": "withheld", "fixed": False})
         with self.assertRaises(SystemExit) as caught:
-            book_slips_api.refuse_if_withheld(self.dir)
+            book_slips_api.refuse_if_withheld(
+                self.dir, expected_head=None)
         self.assertEqual(caught.exception.code, 2)
 
     def test_api_booker_refuses_passed_true_withheld_true(self):
@@ -117,7 +118,8 @@ class BookerRefusalTest(unittest.TestCase):
         write(self.dir, "release_gate.json",
               {"passed": True, "withheld": True})
         with self.assertRaises(SystemExit) as caught:
-            book_slips_api.refuse_if_withheld(self.dir)
+            book_slips_api.refuse_if_withheld(
+                self.dir, expected_head=None)
         self.assertEqual(caught.exception.code, 2)
 
     def test_api_booker_allows_only_full_composition_clean_pass(self):

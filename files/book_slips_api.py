@@ -144,6 +144,7 @@ from suite_gate import (  # noqa: E402,F401
     SUITE_RECORD_NAME,
     SuiteRecordRefused,
     evaluate_suite_gate,
+    executing_head,
     record_suite_result,
     suite_gate_or_stop,
 )
@@ -3190,7 +3191,7 @@ def load_slips(run_dir):
     return doc, slips
 
 
-def refuse_if_withheld(run_dir, expected_head=None, now=None):
+def refuse_if_withheld(run_dir, expected_head, now=None):
     """Refuse booking unless the gate composition passed.
 
     A gate-failed report build leaves a stale slips.json in the
@@ -4258,7 +4259,10 @@ def main():
             # cannot lose entries to a last-writer-wins replace.
             _journal_lock = booking_journal.acquire_journal_lock(
                 journal_path)
-            refuse_if_withheld(run_dir)
+            _executing_head, _executing_detail = executing_head()
+            print(_executing_detail)
+            refuse_if_withheld(run_dir,
+                               expected_head=_executing_head)
         slips_doc, slips = load_slips(run_dir)
         slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
