@@ -33,6 +33,119 @@ _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _STATUSES = ("ambiguous", "booked", "failed", "not_booked",
              "intent", "pending")
 
+# Closed category vocabulary for refusal and failure text
+# (lane781). Journal-authored category and slip names are
+# arbitrary text: a code-shaped name must never echo into a
+# refusal, print, journal error or assess failure. A name in
+# this closed set may be printed; anything else is named by
+# shape and length class only. The set mirrors the active,
+# retired, alias, historical and display category names plus
+# the early and Feeling Lucky booker names.
+_KNOWN_CATEGORIES = frozenset((
+    "three_odds", "lottery_ticket", "steady_2", "steady_5",
+    "bold_10", "bold_20", "long_50", "long_100",
+    "banker_treble", "single_pick", "singles_basket",
+    "goal_rush", "corners_10", "three_odds_enhanced",
+    "halves_10", "value_picks", "clean_sheet", "ev_plus_six",
+    "xg_10", "nonsenior", "overnight",
+    "top_3_slip_score", "top_5_slip_score",
+    "top_8_slip_score", "non_under_three", "verified_three",
+    "plus_line_away_five",
+    "3_odds", "3_0_odds_enhanced", "double_pick",
+    "corners_rush_10", "singles_basket_separate_codes",
+    "ev_6", "ev_six", "ev_plus_6", "top_3_by_slip_score",
+    "top_5_by_slip_score", "top_8_by_slip_score",
+    "top_3_by_slip_score_provisional",
+    "short_5_by_slip_score",
+    "short_5_by_slip_score_provisional",
+    "top_8_by_slip_score_provisional",
+    "top_8_by_slip_score_provisional_step_up_only",
+    "long_100_plus",
+    "top_10", "top_40", "over15_3odds", "top_5",
+    "hundred_odds", "thousand_odds", "twenty_thousand_odds",
+    "defensible_10", "match_result_10",
+    "early_slip", "feeling_lucky",
+    "3 odds", "100 odds", "1000 odds", "Lottery ticket",
+    "Lottery Ticket", "20,000 odds", "Defensible 10",
+    "Match result 10", "Halves 10", "Corners 10",
+    "Corners Rush 10", "3.0 Odds Enhanced", "EV+ Six",
+    "Plus-Line Away Five", "xG 10", "NONSENIOR", "Overnight",
+    "Goal Rush", "Steady 2", "Steady 5", "Bold 10", "Bold 20",
+    "Long 50", "Long 100+", "Value Picks", "Banker Treble",
+    "Clean Sheet", "Single Pick", "Double Pick",
+    "Singles Basket", "Top 3 by Slip Score",
+    "Top 5 by Slip Score", "Top 8 by Slip Score (step-up only)",
+    "Top 3 by Slip Score (provisional)",
+    "Short 5 by Slip Score (provisional)",
+    "Top 8 by Slip Score (provisional, step-up only)",
+    "Non-Under Three", "Singles Basket (separate codes)",
+    "Verified Three", "EV +6"))
+_GENERATION_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}-(main|early|remaining-fixtures)"
+    r"-\d{6}-[0-9a-f]{8,64}$")
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9._+-]+$")
+
+
+def _shape_class(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, (list, tuple)):
+        return "list"
+    if not isinstance(value, str):
+        return "other"
+    if not value:
+        return "empty"
+    if value != value.strip():
+        return "whitespace-padded"
+    if any(ch.isspace() for ch in value):
+        return "contains whitespace"
+    if _TOKEN_RE.match(value):
+        return "token characters"
+    return "illegal characters"
+
+
+def _length_class(value):
+    if not isinstance(value, str):
+        return "non-string"
+    if not value:
+        return "empty"
+    if len(value) <= 3:
+        return "1 to 3"
+    if len(value) <= 32:
+        return "4 to 32"
+    return "over 32"
+
+
+def safe_value_label(value):
+    """Shape and length class only, never the raw value."""
+    return ("shape: %s, length class: %s"
+            % (_shape_class(value), _length_class(value)))
+
+
+def safe_category_label(value):
+    """Closed category name, or shape only for arbitrary text."""
+    if isinstance(value, str) and value in _KNOWN_CATEGORIES:
+        return value
+    return "unrecognised category (%s)" % safe_value_label(value)
+
+
+def safe_generation_label(value):
+    """Strict board generation, null, or hash prefix only."""
+    if value is None or value == "":
+        return "null generation"
+    if isinstance(value, str) and _GENERATION_RE.match(value):
+        return "generation %s" % value
+    digest = hashlib.sha256(
+        str(value).encode("utf-8", "replace")).hexdigest()
+    return ("generation sha256:%s (%s)"
+            % (digest[:12], safe_value_label(value)))
+
 
 def atomic_write_json(path, obj):
     """Durable atomic JSON write, owner-only permissions."""
@@ -125,7 +238,9 @@ def _canonical_specifier(specifier):
 
 def _leg_identity(leg, with_odds):
     if not isinstance(leg, dict):
-        raise ValueError("booked leg is not a record: %r" % (leg,))
+        raise ValueError(
+            "booked leg is not a record (%s)"
+            % safe_value_label(leg))
     market = (leg.get("bound_market") or leg.get("_market")
               or leg.get("market") or "")
     outcome = (leg.get("bound_outcome") or leg.get("_outcome")
@@ -133,11 +248,15 @@ def _leg_identity(leg, with_odds):
     specifier = leg.get("bound_specifier")
     if specifier is None:
         specifier = leg.get("specifier")
-    if not str(leg.get("eventId") or "").strip() \
-            or not str(market).strip() \
-            or not str(outcome).strip():
+    empty_parts = [
+        part for part, value in (
+            ("eventId", leg.get("eventId")),
+            ("market", market), ("outcome", outcome))
+        if not str(value or "").strip()]
+    if empty_parts:
         raise ValueError(
-            "booked leg identity is empty: %r" % (leg,))
+            "booked leg identity is empty: %s"
+            % ", ".join(empty_parts))
     row = [
         str(leg.get("eventId") or ""),
         booking_links.canonical_market_name(
@@ -192,12 +311,17 @@ def validate_journal_entry(name, entry):
     """Strict schema for one journal entry. Raises ValueError
     naming the entry. A bad loadUrl is rebuilt from the code,
     never trusted and never a reason to rebook."""
-    where = "journal entry %r" % (name,)
+    if isinstance(name, str) and name in _KNOWN_CATEGORIES:
+        where = "journal entry %r" % (name,)
+    else:
+        where = "journal entry with %s" % safe_category_label(name)
     if not isinstance(entry, dict) or not entry:
         raise ValueError("%s is not a record" % where)
     status = entry.get("status")
     if status is not None and status not in _STATUSES:
-        raise ValueError("%s has unknown status %r" % (where, status))
+        raise ValueError(
+            "%s has unknown status (%s)"
+            % (where, safe_value_label(status)))
     verified = entry.get("verified")
     if verified is not None and not isinstance(verified, bool):
         raise ValueError("%s verified is not a boolean" % where)
@@ -292,6 +416,23 @@ def validate_journal_entry(name, entry):
 TOMBSTONE_FIELDS = frozenset((
     "code_hash", "category", "generation_id", "leg_set_hash",
     "cancelled_at_utc", "reason"))
+# Closed allowlist of field names that may be named in a
+# tombstone field refusal (lane781). An extra field outside
+# this set is arbitrary journal-authored text, possibly
+# code-shaped, and is named by count and shape only. Missing
+# fields come from TOMBSTONE_FIELDS alone, already closed.
+_KNOWN_FIELD_NAMES = TOMBSTONE_FIELDS | frozenset((
+    "code", "loadUrl", "load_url", "status", "verified",
+    "booked", "requested", "requested_legs", "totalOdds",
+    "leg_identity_hash", "error", "note", "superseded",
+    "slips", "drops", "cancelled_tombstones",
+    "cancelled_codes", "corrections", "receipts",
+    "correction_id", "channel", "kind", "message_id", "text",
+    "text_sha256", "sent_at", "sequence",
+    "board_generation_id", "artefact_generation_id",
+    "artifact_generation_id", "generation_conflict",
+    "prior_withheld_message_id", "supersedes_message_id",
+    "schema", "name", "legs", "combined_odds"))
 
 
 def code_hash(code):
@@ -314,11 +455,29 @@ def _validate_tombstone(row):
     fields = set(row)
     if fields != TOMBSTONE_FIELDS:
         missing = sorted(TOMBSTONE_FIELDS - fields)
-        extra = sorted(fields - TOMBSTONE_FIELDS)
+        extra = fields - TOMBSTONE_FIELDS
+        known_extra = sorted(
+            name for name in extra
+            if name in _KNOWN_FIELD_NAMES)
+        unknown_extra = [
+            name for name in extra
+            if name not in _KNOWN_FIELD_NAMES]
+        extra_parts = list(known_extra)
+        if unknown_extra:
+            shapes = sorted({_shape_class(name)
+                             for name in unknown_extra})
+            lengths = sorted({_length_class(name)
+                              for name in unknown_extra})
+            extra_parts.append(
+                "%d unrecognised field%s (shape: %s, "
+                "length class: %s)" % (
+                    len(unknown_extra),
+                    "" if len(unknown_extra) == 1 else "s",
+                    ", ".join(shapes), ", ".join(lengths)))
         raise ValueError(
             "cancelled tombstone fields are wrong: missing %s, "
             "extra %s" % (", ".join(missing) or "none",
-                          ", ".join(extra) or "none"))
+                          ", ".join(extra_parts) or "none"))
     for field in ("code_hash", "leg_set_hash"):
         value = row[field]
         if not (isinstance(value, str)
@@ -441,17 +600,19 @@ def tombstone_refusal(tombstone, category, generation_id):
                  "which blocks every generation")
     elif not generation_id:
         scope = ("current generation is unproven, so the "
-                 "tombstone for generation %s blocks wider"
-                 % tombstone["generation_id"])
+                 "tombstone for %s blocks wider"
+                 % safe_generation_label(
+                     tombstone["generation_id"]))
     else:
-        scope = "generation %s" % generation_id
+        scope = safe_generation_label(generation_id)
     return (
         "REFUSED: cancelled-code tombstone match for category "
         "%s, %s; code hash %s, leg set hash %s. The same leg "
         "set never re-mints after cancellation and force does "
         "not override a tombstone. Nothing was booked, minted "
         "or written." % (
-            category, scope, tombstone["code_hash"][:12],
+            safe_category_label(category), scope,
+            tombstone["code_hash"][:12],
             tombstone["leg_set_hash"][:12]))
 
 
