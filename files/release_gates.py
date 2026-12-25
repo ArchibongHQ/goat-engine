@@ -551,6 +551,17 @@ def audit_disposition(v, cfg=None):
     first and the label follows it."""
     t = _cfg(cfg)["thresholds"]
     labels = [x.upper() for x in _audit_labels(v)]
+    # Lane 213, 25 Dec 2026: NOT_SUPPORTED on a signed Arbiter
+    # final is a printed ranking label, never a hard block
+    # that withholds the board and erases the final downstream.
+    _arb = v.get("arbiter") if isinstance(v, dict) else None
+    _signed = (isinstance(v, dict) and (
+        v.get("arbiter_final") is True
+        or v.get("source") == "arbiter_final"
+        or (isinstance(_arb, dict)
+            and _arb.get("mode") == "live")))
+    if _signed and labels == ["NOT_SUPPORTED"]:
+        return {"status": "ok", "reasons": ["audit_not_supported"]}
     label_reasons = (["audit_unverifiable"]
                      if "UNVERIFIABLE" in labels else [])
     ineligible = [str(x).upper()

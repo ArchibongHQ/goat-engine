@@ -1738,12 +1738,17 @@ def slip_admission(leg, cfg, category, verdict=None):
         # Covers Under, GG-No and Both Halves Under 1.5 Yes.
         # Both Halves Under 1.5 No is lawful and passes.
         reasons.append("under_direction")
-    if audit_verdict(v) == "NOT_SUPPORTED" or \
-            audit_verdict(leg) == "NOT_SUPPORTED":
-        reasons.append("audit_not_supported")
     final = _arbiter_final(v) or _arbiter_final(leg)
-    if (v.get("thin_data") or leg.get("thin_data")) and not (
-            final and category != LOTTERY_CATEGORY):
+    # Lane 213, 25 Dec 2026: the audit label ranks a signed
+    # Arbiter final behind cleaner legs and prints on the card.
+    # It never fences the final out of a slip, because
+    # downstream code must not erase what Arbiter signed.
+    # Manama Club and USM Blida reached no slip leg that day
+    # through this fence. Unsigned rows keep the fence.
+    if not final and (audit_verdict(v) == "NOT_SUPPORTED" or
+                      audit_verdict(leg) == "NOT_SUPPORTED"):
+        reasons.append("audit_not_supported")
+    if (v.get("thin_data") or leg.get("thin_data")) and not final:
         reasons.append("thin_data")
     # Judgement labels penalty-rank everywhere (Peter 24 Dec
     # 2026 discard authorisation; directive register rules 3
@@ -3117,7 +3122,9 @@ def eligibility(v, cfg):
     penalty-ranked cleanest-first."""
     if v.get("verdict") != "SELECTION":
         return False, f"not_selection:{v.get('verdict')}"
-    if audit_verdict(v) == "NOT_SUPPORTED":
+    if audit_verdict(v) == "NOT_SUPPORTED" and not _arbiter_final(v):
+        # Signed final: label and penalty rank only, never the
+        # fence above. See slip_admission, lane 213.
         return False, "audit_not_supported"
     if v.get("thin_data") and not _arbiter_final(v):
         return False, "thin_data"

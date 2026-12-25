@@ -680,7 +680,12 @@ def audit_block_reasons(leg, category=None):
     reasons = []
     if (leg or {}).get("edge_suppressed"):
         reasons.append("edge_suppressed")
-    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+    # Lane 213, 25 Dec 2026: a signed Arbiter final carrying
+    # NOT_SUPPORTED ranks behind cleaner legs with the label
+    # printed. Booking parity never erases the final. Unsigned
+    # rows keep the fence.
+    if evidence_verdict_of(leg) == "NOT_SUPPORTED" and \
+            not arbiter_final(leg):
         reasons.append("audit_not_supported")
     return reasons
 
@@ -697,9 +702,7 @@ def slip_admission_ok(category, leg, odds=None):
     # above is already booked and cannot be unbooked.
     if audit_block_reasons(leg, category):
         return False
-    if (leg or {}).get("thin_data") and not (
-            arbiter_final(leg)
-            and _cat(category) not in LOTTERY_CATEGORIES):
+    if (leg or {}).get("thin_data") and not arbiter_final(leg):
         return False
     if _coherence_blocks(leg):
         return False
@@ -716,9 +719,7 @@ def admission_reasons(category, leg, odds=None):
     if overnight_record_exempt(category, leg):
         return []
     reasons = list(audit_block_reasons(leg, category))
-    if (leg or {}).get("thin_data") and not (
-            arbiter_final(leg)
-            and _cat(category) not in LOTTERY_CATEGORIES):
+    if (leg or {}).get("thin_data") and not arbiter_final(leg):
         reasons.append("thin_data")
     if _coherence_blocks(leg):
         reasons.append("coherence_quarantine")

@@ -99,6 +99,106 @@ def _kickoff(row):
     return parsed
 
 
+def category_population_census(categories, final_event_ids):
+    """Category population beside the Arbiter choice census.
+
+    Lane 213 addendum, 25 Dec 2026, supporting the lane 212
+    catalogue table. Arbiter finals are the sole input to
+    slip population, native Oracle families included through
+    verbatim plumbing when that catalogue lands. Adoption of
+    Oracle slip categories is not live proven today, so this
+    census reports the categories actually built and never
+    claims a native family that did not populate. Every
+    signed final is either covered by at least one slip leg
+    or named uncovered, so choices, selections and slip legs
+    reconcile per category and in total.
+    """
+    finals = [str(event_id) for event_id in final_event_ids or []]
+    per_category = {}
+    covered = set()
+    total_legs = 0
+    for name, info in (categories or {}).items():
+        legs = (info or {}).get("legs") or []
+        events = [str(leg.get("event_id") or leg.get("eventId"))
+                  for leg in legs if isinstance(leg, dict)]
+        covered.update(events)
+        total_legs += len(legs)
+        per_category[name] = {
+            "legs": len(legs),
+            "unique_fixtures": len(set(events)),
+            "empty_reason": (info or {}).get("empty_reason"),
+        }
+    uncovered = [event_id for event_id in finals
+                 if event_id not in covered]
+    return {
+        "categories": per_category,
+        "category_count": len(per_category),
+        "filled_categories": sum(
+            1 for row in per_category.values() if row["legs"]),
+        "empty_categories": sum(
+            1 for row in per_category.values() if not row["legs"]),
+        "total_legs": total_legs,
+        "signed_finals": len(finals),
+        "finals_covered_by_slip_legs": len(finals) - len(uncovered),
+        "finals_uncovered_event_ids": uncovered,
+        "oracle_native_categories_live_proven": False,
+        "plain": (
+            "Slip population built %s categories, %s filled and "
+            "%s empty with a named reason each, %s legs in "
+            "total. Signed Arbiter finals covered by at least "
+            "one slip leg: %s of %s. Uncovered finals are named "
+            "by event identifier and are never silently "
+            "dropped. Oracle native slip categories are not "
+            "live proven on this board."
+            % (len(per_category),
+               sum(1 for row in per_category.values() if row["legs"]),
+               sum(1 for row in per_category.values()
+                   if not row["legs"]),
+               total_legs, len(finals) - len(uncovered),
+               len(finals))),
+    }
+
+
+def bookable_rows(rows, now, buffer_minutes=30):
+    """Split rows into bookable and named buffer exclusions.
+
+    Lane 213, 25 Dec 2026: Arbiter signed Stade Tunisien and
+    CA Bizertin at 13:50 Nigerian time for 14:00 kickoffs,
+    inside the thirty minute bookable buffer, so the summary
+    counted 29 choices against 27 selections and downstream
+    code had to convert two signed finals to No bet. Arbiter
+    now never signs a fixture at or inside the buffer. Every
+    excluded fixture is named with its kickoff in Nigerian
+    time, so choices reconcile to selections exactly. A
+    kickoff exactly thirty minutes out is inside the buffer.
+    Rows with no readable kickoff stay excluded by the caller
+    future check and are not named here.
+    """
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=WAT)
+    cutoff = now + timedelta(minutes=buffer_minutes)
+    kept, excluded = [], []
+    for row in rows or []:
+        kickoff = _kickoff(row)
+        if kickoff is None or kickoff <= now:
+            continue
+        if kickoff <= cutoff:
+            excluded.append({
+                "event_id": str(row.get("eventId")),
+                "home": row.get("home"), "away": row.get("away"),
+                "kickoff_wat": kickoff.isoformat(),
+                "reason": (
+                    "No bet (buffer): kickoff %s Nigerian time "
+                    "is inside the thirty minute bookable "
+                    "buffer after the stated board time %s "
+                    "Nigerian time, so Arbiter does not sign "
+                    "this fixture and it is excluded by name."
+                    % (kickoff.isoformat(), now.isoformat()))})
+            continue
+        kept.append(row)
+    return kept, excluded
+
+
 def restore_missing_kicked_off(rows, listed, now, wall_now=None,
                                buffer_minutes=30):
     """Truthful No bet rows for listed fixtures with no verdict.
@@ -799,12 +899,12 @@ def build(run_dir, now=None, future_only=True, checker=None,
         with open(events_path, encoding="utf-8") as fh:
             for event in _rows(json.load(fh), "events"):
                 events[str(event.get("eventId"))] = event
-    selected = []
-    for row in rows:
-        kickoff = _kickoff(row)
-        if future_only and (kickoff is None or kickoff <= now):
-            continue
-        selected.append(row)
+    buffer_exclusions = []
+    if future_only:
+        # Lane 213: never sign inside the thirty minute buffer.
+        selected, buffer_exclusions = bookable_rows(rows, now)
+    else:
+        selected = list(rows)
     selected.sort(key=lambda r: _kickoff(r) or now)
     bucket_events, bucket_verdicts, prepared, skipped = [], [], [], []
     for row in selected:
@@ -858,7 +958,28 @@ def build(run_dir, now=None, future_only=True, checker=None,
         _enrich_card(card, row, event, pick, now.timestamp())
     result = arbiter_live.run_live(bundle, checker=checker)
     result["future_fixtures"] = len(prepared)
-    result["producer_skipped"] = skipped
+    result["buffer_exclusions"] = buffer_exclusions
+    result["producer_skipped"] = skipped + buffer_exclusions
+    summary = result.get("summary") or {}
+    result["reconciliation"] = {
+        "arbiter_choices": summary.get("chosen"),
+        "chosen_goat": summary.get("chosen_goat"),
+        "chosen_oracle": summary.get("chosen_oracle"),
+        "signed_selections": summary.get("chosen"),
+        "buffer_exclusions": len(buffer_exclusions),
+        "buffer_excluded_event_ids": [
+            entry["event_id"] for entry in buffer_exclusions],
+        "producer_skipped": len(skipped),
+        "plain": (
+            "Arbiter made %s choices, %s GOAT and %s Oracle, "
+            "and every choice is a signed selection because "
+            "fixtures inside the thirty minute buffer are "
+            "excluded by name before signing. Buffer "
+            "exclusions on this board: %s."
+            % (summary.get("chosen"), summary.get("chosen_goat"),
+               summary.get("chosen_oracle"),
+               len(buffer_exclusions))),
+    }
     result["restored_missing_kicked_off"] = [
         row["eventId"] for row in restored]
     result["generated_at_wat"] = now.isoformat()
@@ -889,6 +1010,12 @@ def build(run_dir, now=None, future_only=True, checker=None,
         board_type=board_type)
     result["_canonical_slips_document"] = slips_document
     result["slips_source"] = "repository_slip_builder"
+    result["reconciliation"]["category_population"] = \
+        category_population_census(
+            (result["repository_slips"] or {}).get("categories"),
+            [row.get("eventId") for row in applied
+             if row.get("verdict") == "SELECTION"
+             and row.get("arbiter_final")])
     # Board level verification before booking (Peter order,
     # 18:10 West Africa Time on 21 December 2026). Any failure
     # withholds loudly and names the fix. A collapsed board
