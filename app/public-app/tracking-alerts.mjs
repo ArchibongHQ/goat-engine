@@ -9,6 +9,7 @@
 // until a sender returns success for that channel.
 import { randomBytes } from 'node:crypto';
 import { trackSlip } from './live-tracking.mjs';
+import { parseStrictTimestampMs } from './strict-timestamp.mjs';
 
 export const TRACKING_CHANNELS = Object.freeze(['telegram', 'whatsapp']);
 export const MAX_WATCHES_PER_USER = 10;
@@ -57,9 +58,23 @@ export function diffLegAlerts(prev, next) {
   const merged = [];
   for (const leg of Array.isArray(next) ? next : []) {
     const old = before.get(legKey(leg));
+    // Lane807: strict parse both stamps. An overflow observed
+    // time rolls forward under Date.parse and would replace a
+    // newer valid score; here it never replaces, never alerts,
+    // and its raw string rides nowhere.
+    const nextMs = leg.score
+      ? parseStrictTimestampMs(leg.score.observedAt) : NaN;
+    const oldMs = old?.score
+      ? parseStrictTimestampMs(old.score.observedAt) : NaN;
     if (old?.score && leg.score
-      && Date.parse(leg.score.observedAt) < Date.parse(old.score.observedAt)) {
+      && (!Number.isFinite(nextMs)
+        || (Number.isFinite(oldMs) && nextMs < oldMs))) {
       merged.push(old);
+      continue;
+    }
+    if (leg.score && !Number.isFinite(nextMs)) {
+      merged.push({ ...leg, score: null,
+        alerted: { ...(old?.alerted || {}) } });
       continue;
     }
     const kept = { ...leg, alerted: { ...(old?.alerted || {}) } };

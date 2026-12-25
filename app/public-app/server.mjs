@@ -1124,8 +1124,11 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         // are judged on the same record the route serves. Lagos
         // today, never the host day.
         const record = loadPublicRecord({ runsDir: runsDir ?? findRunsDir(env) });
-        const today = new Intl.DateTimeFormat('en-CA',
-          { timeZone: 'Africa/Lagos' }).format(new Date());
+        const parts = new Intl.DateTimeFormat('en-CA',
+          { timeZone: 'Africa/Lagos', year: 'numeric',
+            month: '2-digit', day: '2-digit' }).formatToParts(now());
+        const part = (type) => parts.find((p) => p.type === type).value;
+        const today = `${part('year')}-${part('month')}-${part('day')}`;
         return json(res, 200,
           { ...record, feedAssessment: assessPublicRecordFeed(record, { today }) });
       }

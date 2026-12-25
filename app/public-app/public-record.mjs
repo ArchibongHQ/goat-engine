@@ -3,7 +3,7 @@
 // feed reads, headline selections only. Misses stay on the page.
 // Before 30 scored days the claim is interim and no proven edge is
 // claimed. An empty or unreadable record says so, never invents.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,8 +45,14 @@ export function isCalendarDay(name) {
 export function runDateNames(runsDir) {
   let shaped = [];
   try {
+    // Lane807 review: only directories count. A plain file with
+    // a date name is not a run day and must not hide the board.
     shaped = readdirSync(runsDir)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .filter((d) => {
+        try { return statSync(join(runsDir, d)).isDirectory(); }
+        catch { return false; }
+      }).sort();
   } catch { shaped = []; }
   const names = shaped.filter(isCalendarDay);
   return { names, invalidDateDirectories: shaped.length - names.length };
