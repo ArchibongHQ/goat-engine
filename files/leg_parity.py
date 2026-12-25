@@ -997,7 +997,7 @@ def _coherence_blocks(leg):
     return coherence_quarantined(leg) or coherence_unproven(leg)
 
 
-def audit_block_reasons(leg, category=None):
+def audit_block_reasons(leg, category=None, verdict=None):
     """Audit bars on every slip, Lottery included.
 
     Only NOT_SUPPORTED fences. WEAKLY_SUPPORTED, UNVERIFIABLE,
@@ -1013,7 +1013,14 @@ def audit_block_reasons(leg, category=None):
     # NOT_SUPPORTED ranks behind cleaner legs with the label
     # printed. Booking parity never erases the final. Unsigned
     # rows keep the fence.
-    if evidence_verdict_of(leg) == "NOT_SUPPORTED":
+    # A distinct real verdict beside the leg is row
+    # authority: forged parity provenance beside an unsigned
+    # verdict still fences. A leg passed as its own verdict
+    # is no verdict at all, so stored parity provenance
+    # decides (lane 447, 25 Dec 2026).
+    real_verdict = verdict if isinstance(verdict, dict) \
+        and verdict is not leg else None
+    if evidence_verdict_of(leg, real_verdict) == "NOT_SUPPORTED":
         # A1, lane 350: one exact identity definition. The
         # exact signed leg and a cross-market synthetic leg
         # are labelled and penalty-ranked, never audit
@@ -1025,16 +1032,31 @@ def audit_block_reasons(leg, category=None):
         # market, so spelling cannot walk around the fence.
         parity = (leg or {}).get("parity") \
             if isinstance((leg or {}).get("parity"), dict) else {}
-        verdict, _legacy_exact = _parity_verdict(leg or {})
-        exact = exact_signed_leg(leg)
-        # Cross-market exemption at booking readback needs
-        # stored signed provenance, the stored verdict
-        # event and a passing parity record. A legacy ok
-        # record without provenance is never trusted for a
-        # synthetic leg (lane 447, 25 Dec 2026).
-        cross_market = bool(
-            verdict and parity.get("ok") is True
-            and cross_market_synthetic(leg, verdict))
+        parity_verdict, _legacy_exact = _parity_verdict(leg or {})
+        if real_verdict is not None:
+            exact = exact_signed_leg(leg, real_verdict)
+            cross_market = cross_market_synthetic(
+                leg, real_verdict)
+            if cross_market and parity_verdict is not None:
+                # A parity record riding a signed cross-market
+                # leg must agree with the real verdict: passing
+                # record, stored signed provenance, stored
+                # event and stored identity all bound to it.
+                cross_market = bool(
+                    parity.get("ok") is True
+                    and arbiter_final(parity_verdict)
+                    and _identity_matches(
+                        parity_verdict, real_verdict))
+        else:
+            exact = exact_signed_leg(leg)
+            # Cross-market exemption at booking readback needs
+            # stored signed provenance, the stored verdict
+            # event and a passing parity record. A legacy ok
+            # record without provenance is never trusted for a
+            # synthetic leg (lane 447, 25 Dec 2026).
+            cross_market = bool(
+                parity_verdict and parity.get("ok") is True
+                and cross_market_synthetic(leg, parity_verdict))
         if not cross_market and not exact:
             reasons.append("audit_not_supported")
     return reasons
@@ -1541,6 +1563,20 @@ def audit_shipped_legs(slips, verdicts):
                 violations.append(
                     "%s: shipped leg %s has no verdict" % (name, match))
                 continue
+            # R31 parity ok alone never carries an audit
+            # fenced shipped leg. The real verdict beside the
+            # leg is row authority, so forged signed parity
+            # beside an unsigned verdict violates here too.
+            # The already-booked Overnight record keeps its
+            # one named exception (lane 447, 25 Dec 2026).
+            if not overnight_record_exempt(category, leg):
+                for _audit_reason in audit_block_reasons(
+                        leg, category, verdict=verdict):
+                    violations.append(
+                        "%s: shipped leg %s %s %r is audit "
+                        "blocked (%s)"
+                        % (name, match, leg.get("market"),
+                           leg.get("outcome"), _audit_reason))
             if not is_verdict_leg(leg, verdict):
                 record = leg.get("parity") or {}
                 if not record.get("ok"):

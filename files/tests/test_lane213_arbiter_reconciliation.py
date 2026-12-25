@@ -1392,6 +1392,113 @@ class TestLane447SignedProvenanceRepair(unittest.TestCase):
         self.assertEqual(
             [reason for _leg, reason in removed], ["parity_fail"])
 
+    def test_shipped_legs_audit_beyond_parity_ok(self):
+        row = self.unsigned_verdict()
+        leg = self.synthetic(
+            row, arbiter_final=True,
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": row["market"],
+                "verdict_specifier": row["specifier"],
+                "verdict_outcome": row["outcome"],
+                "verdict_event_id": row["eventId"],
+                "verdict_arbiter_final": True})
+        slips = [{"category": "steady_5", "name": "Steady 5",
+                  "legs": [leg]}]
+        violations = leg_parity.audit_shipped_legs(slips, [row])
+        self.assertTrue(
+            any("audit blocked (audit_not_supported)" in v
+                for v in violations), violations)
+
+    def test_release_beside_unsigned_card_and_slip_contract(self):
+        row = self.unsigned_verdict()
+        leg = self.synthetic(
+            row, arbiter_final=True, odds_age_hours=0.1,
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": row["market"],
+                "verdict_specifier": row["specifier"],
+                "verdict_outcome": row["outcome"],
+                "verdict_event_id": row["eventId"],
+                "verdict_arbiter_final": True})
+        disp = release_gates.audit_disposition(leg, verdict=row)
+        self.assertEqual(disp["status"], "hard_block", disp)
+        violations = release_gates.slip_leg_violations(
+            "steady_5", leg, verdict=row)
+        self.assertIn("audit_not_supported", violations)
+        # No card context: stored provenance decides, and an
+        # explicit false record fences through slip contract
+        # because a synthetic leg is not its own verdict.
+        import slip_contract
+        false_leg = self.synthetic(
+            row, arbiter_final=True, odds_age_hours=0.1,
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": row["market"],
+                "verdict_specifier": row["specifier"],
+                "verdict_outcome": row["outcome"],
+                "verdict_event_id": row["eventId"],
+                "verdict_arbiter_final": False})
+        reason = slip_contract.release_gate_reason(
+            "steady_5", false_leg)
+        self.assertIsNotNone(reason)
+        self.assertIn("audit_not_supported", reason)
+
+    def test_signed_row_verifier_merge_and_slip_gate_cross(self):
+        import arbiter_board_verifier
+        import slip_gate
+        row = final_row(implied_prob=63.3)
+        leg = self.synthetic(
+            row, speculative_labels=["booking_safety_only"])
+        record = leg_parity.stamp_parity(leg, row)
+        self.assertTrue(record["ok"], record)
+        merged = arbiter_board_verifier._lottery_admission_record(
+            row, leg)
+        self.assertIs(merged["arbiter_final"], True)
+        self.assertEqual(
+            leg_parity.audit_block_reasons(
+                merged, verdict=row), [])
+        kept, removed, gate = slip_gate.enforce_post_backfill(
+            "steady_5", [leg], requested=1, cfg={})
+        self.assertEqual(len(kept), 1, (removed, gate))
+        self.assertEqual(removed, [])
+        # Already-booked Overnight record keeps its exception
+        # even when the audit label would fence a fresh leg.
+        overnight = self.synthetic(
+            self.unsigned_verdict(), early_pass_done=True,
+            parity={"ok": True, "reasons": []})
+        kept, removed, _gate = slip_gate.enforce_post_backfill(
+            "overnight", [overnight], requested=1, cfg={})
+        self.assertEqual(len(kept), 1, removed)
+
+    def test_source_only_signed_stamp_and_thin_exact_provenance(self):
+        row = final_row(
+            arbiter_final=None, source="arbiter_final",
+            implied_prob=63.3)
+        leg = self.synthetic(row)
+        record = leg_parity.stamp_parity(leg, row)
+        self.assertIs(record["verdict_arbiter_final"], True)
+        self.assertTrue(record["ok"], record)
+        for parity in (
+                {"ok": True, "verdict_market": row["market"],
+                 "verdict_specifier": row["specifier"],
+                 "verdict_outcome": row["outcome"],
+                 "verdict_event_id": "sr:match:other",
+                 "verdict_arbiter_final": True},
+                {"ok": True, "verdict_market": row["market"],
+                 "verdict_specifier": row["specifier"],
+                 "verdict_outcome": row["outcome"],
+                 "verdict_event_id": row["eventId"],
+                 "verdict_arbiter_final": False}):
+            thin_exact = final_row(
+                implied_prob=63.3, thin_data=True, parity=parity)
+            self.assertFalse(
+                leg_parity.exact_signed_leg(thin_exact), parity)
+            self.assertIn(
+                "thin_data",
+                leg_parity.admission_reasons(
+                    "steady_5", thin_exact), parity)
+
 
 if __name__ == "__main__":
     unittest.main()

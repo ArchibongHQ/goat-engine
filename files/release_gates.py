@@ -541,7 +541,7 @@ _KNOWN_OK_VERDICTS = frozenset(
     {"SUPPORTED", "WEAKLY_SUPPORTED", "UNVERIFIABLE"})
 
 
-def audit_disposition(v, cfg=None):
+def audit_disposition(v, cfg=None, verdict=None):
     """ok, watchlist or hard_block for one card or leg, judged
     by audit_ineligible_verdicts and audit_stale_ineligible in
     the config. Unknown verdicts fail closed to watchlist.
@@ -572,6 +572,20 @@ def audit_disposition(v, cfg=None):
             _signed = True
         elif v.get("arbiter_final") is not False:
             _signed = v.get("source") == "arbiter_final"
+    # A distinct card beside the leg is row authority. An
+    # unsigned card removes a copied stamp or forged parity
+    # provenance exemption; a signed card still needs the
+    # exact or lawful cross-market identity below. A leg
+    # passed as its own verdict is no context (lane 447,
+    # 25 Dec 2026).
+    _context = verdict if isinstance(verdict, dict) \
+        and verdict is not v else None
+    if _context is not None:
+        try:
+            import leg_parity as _context_parity
+            _signed = _context_parity.arbiter_final(_context)
+        except Exception:  # noqa: BLE001 - fail closed
+            _signed = False
     if _signed and labels == ["NOT_SUPPORTED"]:
         # A stamp alone does not prove this leg is the exact
         # signed final or a lawful signed cross-market leg.
@@ -585,7 +599,8 @@ def audit_disposition(v, cfg=None):
             import leg_parity as _leg_parity
             _probe = dict(v)
             _probe["evidence_verdict"] = "NOT_SUPPORTED"
-            if not _leg_parity.audit_block_reasons(_probe):
+            if not _leg_parity.audit_block_reasons(
+                    _probe, verdict=_context):
                 return {"status": "ok",
                         "reasons": ["audit_not_supported"]}
         except Exception:  # noqa: BLE001 - fail closed below
@@ -768,7 +783,7 @@ def slip_leg_violations(category, leg, verdict=None, cfg=None):
         out.extend(synthetic_leg_reconciliation(leg))
     source = leg if synthetic or _audit_labels(leg) \
         else (verdict or leg)
-    disp = audit_disposition(source, cfg)
+    disp = audit_disposition(source, cfg, verdict=verdict)
     if disp["status"] != "ok":
         # The audit_unverifiable label is never a violation on
         # any category, three odds and Enhanced included. When
@@ -1106,9 +1121,17 @@ def release_gate(board, cfg=None):
                     t["odds_age_slip_reprice_hours"] and not repriced:
                 checks["freshness"].append(
                     label + ": odds over 4 hours old, no reprice")
+            # Provenance context always reads the fixture
+            # card, including a tier-one synthetic leg whose
+            # reconciliation card stays None above. The card
+            # never substitutes for the leg audit identity;
+            # it only proves or removes signed provenance.
+            provenance_card = card if card is not None else \
+                by_event.get(str(leg.get("eventId") or ""))
             disp = audit_disposition(
                 leg if synthetic or _audit_labels(leg)
-                else (card or leg), cfg)
+                else (card or leg), cfg,
+                verdict=provenance_card)
             if disp["status"] != "ok":
                 # Label only on every category, not Lottery
                 # alone. A hard reason beside the label still
@@ -1119,7 +1142,8 @@ def release_gate(board, cfg=None):
                     checks["audit_completeness"].append(
                         label + ": " + ", ".join(reasons))
             for reason in slip_leg_violations(
-                    category, leg, verdict=card, cfg=cfg):
+                    category, leg, verdict=provenance_card,
+                    cfg=cfg):
                 checks["zero_threshold_violating_slip_legs"].append(
                     label + ": " + reason)
             flag = bind_drift_flag(leg, cfg)
