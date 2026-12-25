@@ -1126,6 +1126,13 @@ try:
     for _family, _rows in _decision_sources.records_from_run_files(
             WORK, events, TS()).items():
         _ref_records.setdefault(_family, _rows)
+    # ESPN fixture discovery: convert the ESPN rows the news route
+    # already wrote in this run folder into restored family records.
+    # Context only at weight zero, identity cross-check, no fixture
+    # added and no selection moved.
+    for _family, _rows in _ref.records_from_rss_news(
+            WORK, events, TS()).items():
+        _ref_records.setdefault(_family, _rows)
     restored_summary = _ref.attach_restored_context(
         events, _ref_records, retrieved_at=TS())
     atomic_write(os.path.join(

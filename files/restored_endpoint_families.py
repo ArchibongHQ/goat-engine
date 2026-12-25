@@ -212,6 +212,96 @@ def _validate_record(family_id, record, event):
     return None
 
 
+_RSS_SLUG_SUFFIXES = (" fc", " cf", " sc", " afc", " ac", " u21",
+                      " u23", " ii", " b")
+
+
+def _rss_slug(name):
+    """Team slug exactly as the news route keys its rows.
+
+    Mirrors the documented rss_news slug rule: accent folded,
+    lower case, non alphanumeric to space, one trailing club suffix
+    stripped, spaces to underscores.
+    """
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = text.encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[^a-z0-9 ]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    for suffix in _RSS_SLUG_SUFFIXES:
+        if text.endswith(suffix):
+            text = text[: -len(suffix)].strip()
+            break
+    return text.replace(" ", "_")
+
+
+def records_from_rss_news(work_dir, events, retrieved_at):
+    """ESPN fixture discovery records from news rows already held.
+
+    The lawful route for this family is the public ESPN soccer news
+    feed already wired in the news route. That route writes
+    rss_news_<date>.json in the run folder, keyed by team slug, with
+    the feed name on every row. Until now nothing converted those
+    rows into restored family records, so the family read missing on
+    every fixture even when the feed had matched a team. This reads
+    the newest non-delta news file, keeps rows whose source is the
+    ESPN feed only, and emits one identity cross-check record per
+    SportyBet Nigeria fixture whose home or away team the feed
+    matched. Context only at weight zero: it adds no fixture and
+    moves no selection. A missing or unreadable file yields no
+    records and the family reads missing with the reason named.
+    """
+    import glob
+    import json
+    import os
+    paths = [p for p in glob.glob(os.path.join(
+        work_dir, "rss_news_*.json"))
+        if not p.endswith("_delta.json")]
+    if not paths:
+        return {}
+    try:
+        with open(sorted(paths)[-1], encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except Exception:
+        return {}
+    teams = payload.get("teams") if isinstance(payload, dict) else None
+    if not isinstance(teams, dict):
+        return {}
+    rows = []
+    for event in events or []:
+        if _is_simulated(event):
+            continue
+        matched_sides = []
+        headlines = []
+        news_count = 0
+        for side in ("home", "away"):
+            slug = _rss_slug(event.get(side))
+            side_rows = [r for r in teams.get(slug) or []
+                         if isinstance(r, dict)
+                         and r.get("source") == "espn"] if slug else []
+            if side_rows:
+                matched_sides.append(side)
+                news_count += len(side_rows)
+                headlines.extend(
+                    str(r.get("summary") or "")[:300]
+                    for r in side_rows if r.get("summary"))
+        if not matched_sides:
+            continue
+        rows.append({
+            "eventId": event.get("eventId"),
+            "home": event.get("home"), "away": event.get("away"),
+            "retrieved_at": retrieved_at,
+            "source": ("public ESPN soccer news feed already wired "
+                       "in the news route"),
+            "value": {
+                "identity_cross_check": (
+                    "ESPN feed item matched the %s team name"
+                    % " and ".join(matched_sides)),
+                "matched_sides": matched_sides,
+                "news_count": news_count,
+                "headlines": headlines[:3]}})
+    return {"espn_fixture_discovery": rows} if rows else {}
+
+
 def attach_restored_context(events, records_by_family=None,
                             retrieved_at=None):
     """Attach restored family context to SportyBet fixtures only.
