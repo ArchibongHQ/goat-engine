@@ -904,9 +904,11 @@ def _pick_claimed_state(pick):
         engine = pick["arbiter"].get("chosen_engine")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj if isinstance(obj, dict) else None, identity, engine)
-    if status == "missing" and pick.get(
-            "claimed_probability_stale_reason"):
-        reason = pick["claimed_probability_stale_reason"]
+    if status == "missing":
+        label = _claimed_probability.stale_reason_label(
+            pick.get("claimed_probability_stale_reason"))
+        if label is not None:
+            reason = label
     return obj, identity, engine, status, reason
 
 
