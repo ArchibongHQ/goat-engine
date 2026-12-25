@@ -1330,10 +1330,23 @@ def grade_goat_pick(pick, result_row):
                 # outcome is the exact complement through the same
                 # win and loss helper, so letter, word, profit
                 # fraction and profit units can never disagree.
+                # Two outcome spellings name that Yes proposition:
+                # the word Yes itself, and the side word when it
+                # names the same side the market names, as in the
+                # recorded pick market "Home Win Either Half" with
+                # outcome "Home". The opposite side word, a market
+                # with no side, and every other outcome word refuse
+                # below, because their proposition is not proven.
                 side = ("home" if market.startswith("Home")
                         else "away" if market.startswith("Away")
                         else None)
-                if side is None or outcome not in ("Yes", "No"):
+                if outcome in ("Yes", "No"):
+                    yes = outcome == "Yes"
+                elif side is not None and outcome == side.capitalize():
+                    yes = True
+                else:
+                    yes = None
+                if side is None or yes is None:
                     return _not_gradeable(
                         "unparseable win-halves market %r outcome "
                         "%r" % (market, outcome))
@@ -1344,7 +1357,7 @@ def grade_goat_pick(pick, result_row):
                     return graded
                 yes_won = graded["outcome"] == "W"
                 return _win_loss(
-                    yes_won if outcome == "Yes" else not yes_won,
+                    yes_won if yes else not yes_won,
                     odds)
             if "Double Chance" in market:
                 # 2nd Half Double Chance (14 legs on 8 Dec 2026): a DC pick
