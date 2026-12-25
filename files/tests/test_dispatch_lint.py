@@ -6,12 +6,15 @@ skill files, digest file and replay record are all disposable test
 artefacts. A pass behind the test banner never dispatches a lane.
 """
 import contextlib
+import datetime
 import hashlib
 import io
 import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -409,6 +412,144 @@ Summary (non-authoritative): {values['summary']}
         self.assertTrue(any("malformed" in p for p in problems), problems)
         with open(self.replay_path, "rb") as handle:
             self.assertEqual(before, handle.read())
+
+    def test_replay_torn_append_without_newline_refuses(self):
+        record = build_replay_record(
+            self.brief_path, self.lint_path, self.registry_path, "pass")
+        status, problems = append_replay_record(self.replay_path, record)
+        self.assertEqual(("appended", []), (status, problems))
+        with open(self.replay_path, "rb") as handle:
+            torn = handle.read().rstrip(b"\n")
+        with open(self.replay_path, "wb") as handle:
+            handle.write(torn)
+        changed = json.loads(json.dumps(record))
+        changed["hashes"]["plan"] = "0" * 64
+        changed = dl.finalise_replay_record(changed)
+        for candidate in (changed, record):
+            status, problems = append_replay_record(
+                self.replay_path, candidate)
+            self.assertEqual("refused", status)
+            self.assertTrue(
+                any("newline" in p for p in problems), problems)
+            with open(self.replay_path, "rb") as handle:
+                self.assertEqual(torn, handle.read())
+
+    def test_replay_record_shape_and_duplicate_keys_refuse(self):
+        record = build_replay_record(
+            self.brief_path, self.lint_path, self.registry_path, "pass")
+        bad = json.loads(json.dumps(record))
+        bad["hashes"] = "not-a-record"
+        bad = dl.finalise_replay_record(bad)
+        with open(self.replay_path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(bad, sort_keys=True) + "\n")
+        with open(self.replay_path, "rb") as handle:
+            before = handle.read()
+        status, problems = append_replay_record(self.replay_path, record)
+        self.assertEqual("refused", status)
+        self.assertTrue(any("malformed" in p for p in problems), problems)
+        with open(self.replay_path, "rb") as handle:
+            self.assertEqual(before, handle.read())
+
+        line = json.dumps(record, sort_keys=True)
+        duplicate = line[:-1] + ', "verdict": "pass"}\n'
+        with open(self.replay_path, "w", encoding="utf-8") as handle:
+            handle.write(duplicate)
+        status, problems = append_replay_record(self.replay_path, record)
+        self.assertEqual("refused", status)
+        self.assertTrue(
+            any("duplicate" in p or "malformed" in p for p in problems),
+            problems)
+        with open(self.replay_path, encoding="utf-8") as handle:
+            self.assertEqual(duplicate, handle.read())
+
+    def test_replay_concurrent_appends_serialise(self):
+        base = build_replay_record(
+            self.brief_path, self.lint_path, self.registry_path, "pass")
+        results = []
+
+        def append_one(index):
+            candidate = json.loads(json.dumps(base))
+            candidate["hashes"]["plan"] = "%064x" % index
+            candidate = dl.finalise_replay_record(candidate)
+            results.append(append_replay_record(
+                self.replay_path, candidate)[0])
+
+        threads = [threading.Thread(target=append_one, args=(i,))
+                   for i in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(1, results.count("appended"), results)
+        self.assertEqual(7, results.count("refused"), results)
+        with open(self.replay_path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+        self.assertEqual(1, len(lines))
+        json.loads(lines[0])
+
+    def test_invalid_utf8_brief_and_plan_refuse_by_name(self):
+        with open(self.brief_path, "wb") as handle:
+            handle.write(b"Lane: 999\n\xff\xfe not utf-8\n")
+        code, output = self.run_main()
+        self.assertEqual(2, code, output)
+        self.assertIn("utf-8", output.lower())
+        self.assertNotIn("Traceback", output)
+        self.write_brief()
+        with open(self.plan_path, "wb") as handle:
+            handle.write(b"# Plan\n\xff\xfe not utf-8\n")
+        self.assert_refused("utf-8")
+
+    def test_duplicate_and_ambiguous_brief_fields_refuse(self):
+        self.write_brief(successor="Lane 0999")
+        self.assert_refused("successor")
+        self.write_brief(extra="Gstack session identifier: 999-1798234620-1234abcd\n")
+        self.assert_refused("session identifier")
+        self.write_brief(extra="Plan-first status: backfilled\n")
+        self.assert_refused("plan-first status")
+        self.write_brief(extra="**Owner:** Lane 1234\n")
+        self.assert_refused("owner")
+        self.write_brief(extra="**Proof:** a second proof statement\n")
+        self.assert_refused("proof")
+        self.write_brief(extra="**Registry sha256:** " + "0" * 64 + "\n")
+        self.assert_refused("registry sha256")
+
+    def test_skill_folder_binding_and_negated_load_halt_refuse(self):
+        swapped = (
+            f"Humanizer {self.skill_paths['ponytail']}; "
+            f"Ponytail {self.skill_paths['humanizer']}; "
+            f"Security Enforcement {self.skill_paths['humanizer']}; "
+            "QA Enforcement absent, named")
+        self.write_brief(skills=swapped)
+        self.assert_refused("skills")
+        self.write_brief(
+            load="targeted tests only while load1 is not below 8; "
+                 "exact suite sole heavy with two workers")
+        self.assert_refused("load")
+        self.write_brief(
+            halt="halt does not stand, codes zero, no merge, booking, "
+                 "delivery, generation or job change")
+        self.assert_refused("halt")
+
+    def test_fake_quote_marker_and_unassigned_quote_refuse(self):
+        self.write_brief(extra="> [note] prose hiding a dash \u2014 here\n")
+        self.assert_refused("banned dash")
+        invisible = "\u2065"
+        self.write_registry(exact=invisible)
+        self.write_plan(exact=invisible)
+        self.write_brief(exact=invisible)
+        self.assert_refused("invisible")
+
+    def test_stamp_fraction_counts_in_future_comparison(self):
+        lagos = datetime.timezone(datetime.timedelta(hours=1))
+        for _ in range(40):
+            now = datetime.datetime.now(lagos)
+            if now.microsecond < 500000:
+                break
+            time.sleep(0.05)
+        stamp = now.replace(microsecond=900000).strftime(
+            "%Y-%m-%d %H:%M:%S.%f WAT")
+        self.write_brief(stamp=stamp)
+        self.assert_refused("stamp")
 
 
 if __name__ == "__main__":
