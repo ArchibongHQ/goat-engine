@@ -85,7 +85,8 @@ MIN_REWEIGHT_N = 300
 
 def _pick_claimed_state(pick):
     obj = pick.get("claimed_probability")
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) and not pick.get(
+            "claimed_probability_stale_reason"):
         stamp = pick.get("arbiter")
         if isinstance(stamp, dict):
             obj = stamp.get("claimed_probability")
@@ -101,6 +102,9 @@ def _pick_claimed_state(pick):
         engine = pick["arbiter"].get("chosen_engine")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj if isinstance(obj, dict) else None, identity, engine)
+    if status == "missing" and pick.get(
+            "claimed_probability_stale_reason"):
+        reason = pick["claimed_probability_stale_reason"]
     return obj, identity, engine, status, reason
 
 
