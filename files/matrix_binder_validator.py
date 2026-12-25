@@ -292,8 +292,45 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 BARE_LANE_RE = re.compile(r"(?i)^lane[\s_-]?\d+$")
 WIDE_SCOPE_MARKERS = (
     "all boards", "every board", "all future", "forever",
-    "until further", "launch", "any board",
+    "until further", "launch", "any board", "later", "every",
+    "future",
 )
+# Ruling expiry bound, lane 525 design pair: common expiry 23:59
+# Nigerian time on 29 December 2026, event the first board after
+# the board date, whichever comes first. A ruling read after
+# expiry is void. Later board dates need a schema-text bound
+# settled before S3 wiring; until then expiry beyond this bound
+# refuses, failing closed rather than inventing a wider bound.
+EXPIRY_BOUND_WAT = "2026-12-29T23:59:00+01:00"
+D06_AUDIT_EXPIRY_EVENT = "first_generation_with_audit_due_row"
+
+
+def _scope_ok(scope, board_date):
+    """Closed scope grammar: the named board only, or narrower.
+
+    Exact shapes: "<board date> board only", the recorded words
+    "26 December 2026 board only" for that board date, either with
+    one narrower surface suffix " for <surface>" carrying no wide
+    marker. Any extra clause, later-board, or open-ended wording
+    refuses.
+    """
+    if not _nonempty(scope):
+        return False
+    heads = []
+    if board_date:
+        heads.append(board_date + " board only")
+    if board_date == "2026-12-26":
+        heads.append("26 December 2026 board only")
+    for head in heads:
+        if scope == head:
+            return True
+        if scope.startswith(head + " for "):
+            suffix = scope[len(head) + 5:]
+            if re.fullmatch(r"[a-z0-9][a-z0-9 _-]{0,60}", suffix) \
+                    and not any(marker in suffix
+                                for marker in WIDE_SCOPE_MARKERS):
+                return True
+    return False
 
 
 def _number_text(value):
@@ -995,9 +1032,7 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
     if not _nonempty(scope):
         failures.add("field_type_invalid", row_id, path + "/scope")
         ok = False
-    elif any(marker in scope.lower() for marker in WIDE_SCOPE_MARKERS) \
-            or (board_date not in scope
-                and "26 December 2026" not in scope):
+    elif not _scope_ok(scope, board_date):
         failures.add("ruling_scope_too_wide", row_id, path + "/scope")
         ok = False
     gap_named = ruling.get("gap_named")
@@ -1032,11 +1067,28 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
             failures.add("expiry_incomplete", row_id,
                          path + "/expiry_event")
             ok = False
-    if expiry_wat is not None and frozen_at is not None:
+        elif expiry_event != "first board after %s" % board_date:
+            # Closed expiry event set from the design pair. A vague
+            # event the binder cannot check refuses by name.
+            failures.add("ruling_object_invalid", row_id,
+                         path + "/expiry_event",
+                         observed="expiry event")
+            ok = False
+    if expiry_wat is not None:
         expiry_dt = _timestamp(expiry_wat)
-        if expiry_dt is not None and expiry_dt < frozen_at:
+        bound_dt = _timestamp(EXPIRY_BOUND_WAT)
+        if expiry_dt is not None and frozen_at is not None \
+                and expiry_dt <= frozen_at:
+            # Read at or after expiry is void, expiry exactly at
+            # the freeze included.
             failures.add("ruling_object_invalid", row_id,
                          path + "/expiry_wat", observed="expiry passed")
+            ok = False
+        elif expiry_dt is not None and bound_dt is not None \
+                and expiry_dt > bound_dt:
+            failures.add("ruling_object_invalid", row_id,
+                         path + "/expiry_wat",
+                         observed="expiry bound")
             ok = False
     record_path = ruling.get("record_path")
     if not _nonempty(record_path) or Path(record_path).is_absolute() \
