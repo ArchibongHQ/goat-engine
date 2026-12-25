@@ -4242,6 +4242,7 @@ def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
                 season=event.get("season") or None,
                 kickoff=_kickoff)
             _equal_confirmed = False
+            _first_hash = None
             if "equal_for_against_exact_copy_requery" in \
                     (verdict.get("reasons") or []):
                 # C2: one requery per deduped question. The
@@ -4299,14 +4300,25 @@ def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
                         "answer_hash": verdict["audit"].get(
                             "answer_hash"),
                         # C2 provenance: repeated equal figure
-                        # accepted after one requery. The flag
-                        # lets apply revalidate the same shape
-                        # without treating it as first sight.
+                        # accepted after one requery. Lane 354
+                        # Medium 3: the flag alone is
+                        # self-asserted, so the bound record
+                        # below ties it to the first answer
+                        # hash, the repeat answer hash and a
+                        # value hash apply recomputes. Cache
+                        # trust boundary named in
+                        # aimode_gapfill.equal_copy_requery_record.
                         "equal_copy_requery_confirmed":
                             bool(_equal_confirmed),
                         "equal_copy_first_answer_hash":
                             verdict["audit"].get(
-                                "equal_copy_first_answer_hash")}}
+                                "equal_copy_first_answer_hash"),
+                        "equal_copy_requery": (
+                            _gapfill.equal_copy_requery_record(
+                                str(event_id), item["field"], side,
+                                verdict["payload"], _first_hash,
+                                verdict["audit"].get("answer_hash"))
+                            if _equal_confirmed else None)}}
                 key = (str(event_id), item["field"], side)
                 if key in index:
                     entries[index[key]] = entry
@@ -4736,8 +4748,12 @@ def apply_backfill_to_events(events, date: str, run_dir,
                 kickoff=str(event.get("kickoff_wat")
                             or event.get("kickoff") or "")[:10]
                 or date,
-                equal_copy_requery_confirmed=bool(
-                    audit.get("equal_copy_requery_confirmed")))
+                # Lane 354 Medium 3: confirmed only when the
+                # bound requery record recomputes. A flag with
+                # no first hash or no record is self-asserted
+                # cache text and the equal figure quarantines.
+                equal_copy_requery_confirmed=(
+                    _gapfill.equal_copy_binding_ok(entry, event)))
             if verdict["status"] != "accepted":
                 return False
             entry["value"] = dict(

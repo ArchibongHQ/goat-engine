@@ -33,6 +33,7 @@ consumption_trace reports per field where the value landed.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -817,24 +818,32 @@ def _recent_block_usable(block, field):
 
 def _lambda_per_match_source(ngr, stem):
     """True when the non-goal lambda picks per-match rows for this
-    side, mirroring goat_scoring._ng_side_rates precedence: usable
+    side, mirroring goat_scoring._ng_side_rates exactly: usable
     rows only, corners excluded-family rows never count, numeric
-    for-rate, at least three rows, corners average above the
-    plausibility bound quarantines that source and falls through.
-    Writing a last-extended block beside a picked per-match source
-    moves nothing, so it earns no consumed credit."""
+    for and against values, sample is the smaller of the for and
+    against counts when against values are present, at least
+    three, and a corners for or against average above 15
+    quarantines that source and falls through. Writing a
+    last-extended block beside a picked per-match source moves
+    nothing, so it earns no consumed credit. Lane 354 Medium 1:
+    five for values beside one against value is sample one in
+    the lambda, never a governing structured source here."""
     rows = [r for r in (_d(ngr).get("per_match") or [])
             if isinstance(r, dict) and r.get("usable")
             and not (stem == "corners"
                      and "corners" in (r.get("excluded_families")
                                        or []))]
-    vals = [_num(r.get(stem + "_for")) for r in rows]
-    vals = [v for v in vals if v is not None]
-    if len(vals) < 3:
+    def _avg(suffix):
+        vals = [float(r[stem + suffix]) for r in rows
+                if isinstance(r.get(stem + suffix), (int, float))]
+        return (sum(vals) / len(vals), len(vals)) if vals else (None, 0)
+    f, nf = _avg("_for")
+    a, na = _avg("_against")
+    n = min(nf, na) if a is not None else nf
+    if stem == "corners" and f is not None and (
+            f > 15.0 or (a is not None and a > 15.0)):
         return False
-    if stem == "corners" and sum(vals) / len(vals) > 15.0:
-        return False
-    return True
+    return f is not None and n >= 3
 
 
 def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
@@ -855,12 +864,14 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
         enrich = event["enrichment"] = {}
     v = value if isinstance(value, dict) else {}
 
-    def _out(shape, consumed, joined=None):
+    def _out(shape, consumed, joined=None, governing_reader=None):
         if reader_out is not None:
             reader_out["reader_shape"] = shape
             reader_out["consumed"] = bool(consumed)
             reader_out["joined"] = bool(consumed if joined is None
                                         else joined)
+            if governing_reader:
+                reader_out["governing_reader"] = governing_reader
 
     if field in RATE_FIELDS and side:
         stem = field[:-len("_for_against")]
@@ -976,8 +987,80 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
         _out("already_usable_gapfill" if own_same and not written
              else "written", True)
         return written
-    if field in ("clean_sheets", "btts_rate",
-                 "home_away_splits") and side:
+    if field in ("clean_sheets", "btts_rate") and side:
+        # Lane 354 Medium 2: a present structured rate in any
+        # reader location governs every reader. Scoring,
+        # enrichment and over-under must agree, so an accepted
+        # different figure writes no matches key, no enrichment
+        # mirror and no over-under split beside the governing
+        # structured rate, and earns no consumed or joined
+        # credit. The trace names the governing reader. Only
+        # when no structured rate governs do own or missing
+        # mirrors update together to the accepted figure.
+        rate_key = ("clean_sheet_rate" if field == "clean_sheets"
+                    else "btts_rate")
+        # Read governing locations without creating empty side
+        # buckets beside a structured figure that blocks writes.
+        scoring = _d(_d(stats.get("scoringConceding")).get(side))
+        over = _d(_d(stats.get("overunder")).get(side))
+        enrich_bucket = _d(enrich.get(field))
+        enrich_side = enrich_bucket.get(side)
+        if not isinstance(enrich_side, dict):
+            enrich_side = {}
+        locations = [
+            (scoring,
+             "oracle_stats.scoringConceding.%s.%s" % (side, rate_key))]
+        if field == "btts_rate":
+            locations.append(
+                (over, "oracle_stats.overunder.%s.%s"
+                 % (side, rate_key)))
+        locations.append(
+            (enrich_side, "enrichment.%s.%s.%s"
+             % (field, side, rate_key)))
+        structured = [(block, name) for block, name in locations
+                      if _num(block.get(rate_key)) is not None
+                      and 0 <= _num(block.get(rate_key)) <= 1
+                      and block.get("source") != SOURCE]
+        if structured:
+            _out("already_present_structured", False, joined=False,
+                 governing_reader=structured[0][1])
+            return written
+        accepted_rate = _num(v.get(rate_key))
+        if accepted_rate is None or not 0 <= accepted_rate <= 1:
+            _out("not_written", False, joined=False)
+            return written
+        matches = _num(v.get("matches", v.get("n")))
+        scoring = stats.setdefault("scoringConceding", {}) \
+            .setdefault(side, {})
+        targets = [(scoring, "oracle_stats.scoringConceding." + side)]
+        if field == "btts_rate":
+            over = stats.setdefault("overunder", {}) \
+                .setdefault(side, {})
+            targets.append((over, "oracle_stats.overunder." + side))
+        enrich_bucket = enrich.setdefault(field, {})
+        if not isinstance(enrich_bucket.get(side), dict):
+            enrich_bucket[side] = {}
+        targets.append((enrich_bucket[side],
+                        "enrichment.%s.%s" % (field, side)))
+        changed = False
+        for bucket, name in targets:
+            bucket_changed = (
+                _num(bucket.get(rate_key)) != accepted_rate
+                or bucket.get("source") != SOURCE
+                or (matches is not None
+                    and _num(bucket.get("matches")) != matches))
+            if bucket_changed:
+                bucket[rate_key] = accepted_rate
+                if matches is not None:
+                    bucket["matches"] = int(matches) \
+                        if int(matches) == matches else matches
+                bucket["source"] = SOURCE
+                written.append(name)
+                changed = True
+        _out("written" if changed else "already_usable_gapfill",
+             True, joined=True)
+        return written
+    if field == "home_away_splits" and side:
         scoring = stats.setdefault("scoringConceding", {}) \
             .setdefault(side, {})
         over = stats.setdefault("overunder", {}).setdefault(side, {})
@@ -1046,6 +1129,152 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
     return written
 
 
+def _canonical_hash(value):
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def _hex64(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value))
+
+
+def _normalized_rate_payload(value, event=None, side=None):
+    """Clean rate payload shape the C2 value hash binds.
+
+    Source addresses never enter the hash. Rates and sample are
+    numbers, so an answer record and the validator payload for
+    the same figure hash the same."""
+    v = value if isinstance(value, dict) else {}
+    def _rate(*keys):
+        for key in keys:
+            if v.get(key) is not None:
+                return _num(v.get(key))
+        return None
+    matches = _rate("matches_sample", "matches", "n")
+    return {
+        "team": v.get("team") or _d(event).get(side),
+        "competition": v.get("competition"),
+        "season": v.get("season"),
+        "matches_sample": (int(matches) if matches is not None
+                           and int(matches) == matches else matches),
+        "for_per_match": _rate("for_per_match", "for", "for_avg"),
+        "against_per_match": _rate(
+            "against_per_match", "against", "against_avg"),
+        "basis": v.get("basis"),
+        "as_of": v.get("as_of") or v.get("data_as_of"),
+    }
+
+
+def equal_copy_requery_record(event_id, field, side, payload,
+                              first_answer_hash,
+                              repeat_answer_hash):
+    """Bound C2 requery record, derived manifest shape.
+
+    The audit flag alone is self-asserted text. This record binds
+    the flag to the first answer hash, the repeat answer hash and
+    a value hash over the exact fixture, field, side, team and
+    clean payload, so apply can recompute every link. Named
+    cache trust boundary: entry and record are both cache data
+    and the answer texts are not persisted for recomputation, so
+    cache-folder write access sits inside the trust boundary. A
+    fully consistent self-authored record still passes and must
+    never be described as proven requery provenance."""
+    normalized = _normalized_rate_payload(payload)
+    return {
+        "kind": "equal_copy_requery",
+        "first_answer_hash": first_answer_hash,
+        "repeat_answer_hash": repeat_answer_hash,
+        "value_hash": _canonical_hash({
+            "eventId": str(event_id), "field": field, "side": side,
+            "team": normalized.get("team"), "value": normalized,
+            "first_answer_hash": first_answer_hash,
+            "repeat_answer_hash": repeat_answer_hash}),
+    }
+
+
+def equal_copy_binding_ok(entry, event, value=None):
+    """True only for a bound repeated-equal record, lane 354.
+
+    Flag true, first hash present, repeat hash matching the
+    audit answer hash, exact record shape and a recomputed
+    value hash must all hold. A self-asserted flag, a flag with
+    a first hash but no record, or a tampered value refuses."""
+    if not isinstance(entry, dict):
+        return False
+    audit = entry.get("audit")
+    if not isinstance(audit, dict):
+        return False
+    if audit.get("equal_copy_requery_confirmed") is not True:
+        return False
+    record = audit.get("equal_copy_requery")
+    if not isinstance(record, dict) or set(record) != {
+            "kind", "first_answer_hash", "repeat_answer_hash",
+            "value_hash"}:
+        return False
+    if record.get("kind") != "equal_copy_requery":
+        return False
+    first = record.get("first_answer_hash")
+    repeat = record.get("repeat_answer_hash")
+    if not _hex64(first) or not _hex64(repeat):
+        return False
+    if audit.get("equal_copy_first_answer_hash") != first:
+        return False
+    if audit.get("answer_hash") != repeat:
+        return False
+    field, side = entry.get("field"), entry.get("side")
+    normalized = _normalized_rate_payload(
+        value if value is not None else entry.get("value"),
+        event, side)
+    expected = _canonical_hash({
+        "eventId": str(entry.get("eventId")
+                       or _d(event).get("eventId") or ""),
+        "field": field, "side": side,
+        "team": normalized.get("team"), "value": normalized,
+        "first_answer_hash": first,
+        "repeat_answer_hash": repeat})
+    return record.get("value_hash") == expected
+
+
+def _derived_binding_ok(entry, event, value):
+    """Bound profile-derived record shape for an equal figure.
+
+    Same derived manifest shape the apply gate checks against
+    the evidence manifest in the production path: team identity,
+    truth confirmed at least five with zero conflict, rows hash
+    and a recomputed value hash. Named cache trust boundary as
+    in equal_copy_requery_record: judged rows are not persisted
+    here, so this stops unbound and mismatched entries, never
+    proves rows were judged."""
+    if not isinstance(entry, dict):
+        return False
+    field, side = entry.get("field"), entry.get("side")
+    team = entry.get("team")
+    if not _same_team(_d(event).get(side), team):
+        return False
+    truth = entry.get("truth")
+    derived = entry.get("derived")
+    if not isinstance(truth, dict) or not isinstance(derived, dict):
+        return False
+    if not (type(truth.get("confirmed")) is int
+            and truth["confirmed"] >= 5
+            and truth.get("conflict") == 0):
+        return False
+    if not (derived.get("kind") == "profile_truth_gate"
+            and derived.get("confirmed") == truth["confirmed"]
+            and derived.get("conflict") == 0
+            and _hex64(derived.get("rows_hash"))):
+        return False
+    expected = _canonical_hash({
+        "eventId": str(entry.get("eventId")
+                       or _d(event).get("eventId") or ""),
+        "field": field, "side": side, "team": team,
+        "value": value, "truth": truth,
+        "rows_hash": derived["rows_hash"]})
+    return derived.get("value_hash") == expected
+
+
 RATE_FIELDS = ("corners_for_against", "shots_for_against",
                "shots_on_target_for_against",
                "big_chances_for_against")
@@ -1058,8 +1287,7 @@ def _clean_rate_value(event, field, side, value, run_date=None):
 
 
 def _clean_rate_value_reason(event, field, side, value,
-                             run_date=None,
-                             equal_copy_requery_confirmed=False):
+                             run_date=None, entry=None):
     """Writer defence for rate fields, lane 224 Medium 3.
 
     Status accepted alone never writes. A proof-shaped value, one
@@ -1069,7 +1297,13 @@ def _clean_rate_value_reason(event, field, side, value,
     proof fields and must still clear bounds and the sample floor.
     Basis unavailable never writes. Source addresses are audit
     side only and are stripped from every stored shape. Returns
-    the clean value, or None to refuse the write.
+    the clean value, or None to refuse the write. Lane 354
+    Medium 3: an equal for and against figure writes only with
+    a bound requery record or a bound derived record on the
+    entry. Legacy equal without binding and a self-asserted
+    audit flag without the first hash and record quarantine as
+    equal_for_against_binding_missing. Cache trust boundary is
+    named in equal_copy_requery_record.
     """
     if not isinstance(value, dict) or not side:
         return None, "rate_value_not_object"
@@ -1084,14 +1318,24 @@ def _clean_rate_value_reason(event, field, side, value,
         kickoff = str(event.get("kickoff_wat")
                       or event.get("kickoff") or "")[:10] \
             or (str(run_date)[:10] if run_date else None)
+        # Validate with the equal guard held open, then judge
+        # the binding against the clean payload. Every other
+        # validator check still runs on the repeated answer.
+        # An equal figure with no bound record quarantines by
+        # name here, whatever the audit flag claims.
         verdict = _val.validate_rate_record(
             value, field=field, expected_team=team,
             competition=event.get("league") or None,
             season=event.get("season") or None, kickoff=kickoff,
-            equal_copy_requery_confirmed=
-            equal_copy_requery_confirmed)
+            equal_copy_requery_confirmed=True)
         if verdict["status"] == "accepted":
-            return verdict["payload"], None
+            payload = verdict["payload"]
+            if payload["for_per_match"] == \
+                    payload["against_per_match"] and not (
+                    equal_copy_binding_ok(entry, event, payload)
+                    or _derived_binding_ok(entry, event, value)):
+                return None, "equal_for_against_binding_missing"
+            return payload, None
         return None, (verdict["reasons"][0]
                       if verdict.get("reasons")
                       else "rate_validator_quarantined")
@@ -1120,6 +1364,14 @@ def _clean_rate_value_reason(event, field, side, value,
         return None, "sample_below_floor_or_not_whole"
     if rates["for"] == 0 and rates["against"] == 0 and n >= 10:
         return None, "zero_rates_implausible_sample"
+    if rates["for"] == rates["against"] and not (
+            _derived_binding_ok(entry, event, value)
+            or equal_copy_binding_ok(entry, event, {
+                "team": team, "matches_sample": int(n),
+                "for_per_match": rates["for"],
+                "against_per_match": rates["against"],
+                "basis": "measured"})):
+        return None, "equal_for_against_binding_missing"
     return {"team": team, "matches_sample": int(n),
             "for_per_match": rates["for"],
             "against_per_match": rates["against"],
@@ -1162,11 +1414,7 @@ def apply_gapfill(event, entries, run_date=None):
         if field in RATE_FIELDS:
             value, _reason = _clean_rate_value_reason(
                 event, field, side, value, run_date=run_date,
-                equal_copy_requery_confirmed=bool(
-                    (entry.get("audit") or {}).get(
-                        "equal_copy_requery_confirmed"))
-                if isinstance(entry.get("audit"), dict)
-                else False)
+                entry=entry)
             if value is None:
                 trace.append({"field": field, "side": side,
                               "status": "quarantined",
@@ -1286,6 +1534,9 @@ def apply_gapfill(event, entries, run_date=None):
                      "source": BACKFILL_XG_LABEL if field == "xg" else SOURCE}
         if reader_out.get("reader_shape"):
             row_trace["reader_shape"] = reader_out["reader_shape"]
+        if reader_out.get("governing_reader"):
+            row_trace["governing_reader"] = \
+                reader_out["governing_reader"]
         trace.append(row_trace)
     event["gapfill_trace"] = trace
     return trace
