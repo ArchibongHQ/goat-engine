@@ -200,70 +200,28 @@ def _outcome_line(outcome):
     return match[-1] if match else ""
 
 
-def exact_signed_leg(leg, verdict=None):
-    """True only when this leg is the exact signed Arbiter leg.
+def _identity_matches(leg, verdict, require_event=True):
+    """Exact booking identity, with the signed line proof rule.
 
-    One definition for parity, slip admission and oracle
-    views, so the surfaces cannot split again (lane 350,
-    25 Dec 2026). Identity is event, canonical market,
-    specifier and outcome. A copied signed stamp on a
-    different market, outcome or line is synthetic. An
-    absent specifier proves the signed line only when the
-    signed specifier is absent and the outcome itself
-    carries the line number; a generic outcome beside an
+    An absent leg specifier proves the signed line only when
+    the signed specifier is absent and the outcome itself
+    carries the line number. A generic outcome beside an
     absent specifier against a signed total is an unknown
-    line and fails closed as synthetic in its own market.
-
-    With no verdict beside it, a leg carrying a parity
-    record is judged against the verdict identity that
-    record names. A signed row with no parity record is
-    the final itself and counts exact on its stamp.
-
-    Named limit (lane 367, 25 Dec 2026): a copied-stamp
-    thin or NOT_SUPPORTED leg with no parity record and
-    no verdict beside it reads as the final row itself.
-    Identity cannot be proven from the stamp alone, so
-    the exemption requires the verdict beside the leg or
-    the parity record on it. Family admission passes the
-    verdict and booking legs carry the persisted parity
-    record with parity-ok checks; the merge record must
-    name this limit.
+    line and fails closed. A stored verdict event always
+    binds. Only a legacy parity record with no stored event
+    may omit the event check, and only for the exact identity
+    named limit in exact_signed_leg.
     """
-    leg = leg if isinstance(leg, dict) else {}
-    if verdict is None:
-        parity = leg.get("parity") \
-            if isinstance(leg.get("parity"), dict) else {}
-        if str(parity.get("verdict_market") or "").strip():
-            verdict = {
-                "eventId": _identity_field(
-                    leg, "eventId", "event_id"),
-                "market": parity.get("verdict_market"),
-                "specifier": parity.get("verdict_specifier"),
-                "outcome": parity.get("verdict_outcome"),
-                "arbiter_final": True,
-            }
-        elif str(parity.get("verdict_specifier") or "").strip() \
-                or str(parity.get("verdict_outcome")
-                       or "").strip():
-            # Lane 411: a legacy record naming a specifier
-            # or outcome with an empty verdict_market is a
-            # broken signed identity. Fail closed; never
-            # fall back to a copied stamp on the leg.
-            return False
-        else:
-            return arbiter_final(leg)
-    verdict = verdict if isinstance(verdict, dict) else {}
-    if not (arbiter_final(verdict) or arbiter_final(leg)):
-        return False
-    if leg is verdict:
-        return arbiter_final(leg)
     leg_id = signed_leg_identity(leg)
     verdict_id = signed_leg_identity(verdict)
     if leg_id[2] is None or verdict_id[2] is None:
         # Lane 411: a non-finite specifier value, nan or
         # an infinity, is never a signed line identity.
         return False
-    if not leg_id[0] or leg_id[0] != verdict_id[0]:
+    if verdict_id[0]:
+        if leg_id[0] != verdict_id[0]:
+            return False
+    elif require_event:
         return False
     if not leg_id[1] or leg_id[1] != verdict_id[1]:
         return False
@@ -282,12 +240,113 @@ def exact_signed_leg(leg, verdict=None):
     return not leg_id[2] or leg_id[2] == line
 
 
+def _parity_verdict(leg):
+    """Reconstruct the verdict a parity record names.
+
+    Returns (verdict, legacy_exact_allowed). Provenance is
+    read from the record, never invented from the presence
+    of a verdict market, and the event is the stored verdict
+    event, never borrowed from the leg (lane 447, 25 Dec
+    2026). A record with no identity fields at all returns
+    (None, False): the copied-stamp named limit in
+    exact_signed_leg governs it, and parity_required plus
+    the slip gate still fence a record without ok. A legacy
+    record with identity but no provenance field may prove
+    only the exact identity beside the leg own signed stamp.
+    A synthetic leg on missing, false or unreadable
+    provenance fails closed.
+    """
+    parity = leg.get("parity") \
+        if isinstance(leg, dict) and isinstance(
+            leg.get("parity"), dict) else {}
+    def _text(key):
+        value = parity.get(key)
+        return "" if value is None else str(value).strip()
+
+    market = _text("verdict_market")
+    specifier = _text("verdict_specifier")
+    outcome = _text("verdict_outcome")
+    event = _text("verdict_event_id")
+    has_provenance = "verdict_arbiter_final" in parity
+    if not market:
+        if specifier or outcome or event or has_provenance:
+            # A broken signed identity. Fail closed; never
+            # fall back to a copied stamp on the leg.
+            return ({
+                "eventId": event,
+                "market": "",
+                "specifier": specifier,
+                "outcome": outcome,
+                "arbiter_final": False,
+            }, False)
+        return None, False
+    provenance = parity.get("verdict_arbiter_final")
+    verdict = {
+        "eventId": event,
+        "market": market,
+        "specifier": specifier,
+        "outcome": outcome,
+        "arbiter_final": provenance is True,
+    }
+    return verdict, not has_provenance
+
+
+def exact_signed_leg(leg, verdict=None):
+    """True only when this leg is the exact signed Arbiter leg.
+
+    One definition for parity, slip admission and oracle
+    views, so the surfaces cannot split again (lane 350,
+    25 Dec 2026). Identity is event, canonical market,
+    specifier and outcome. A copied signed stamp on a
+    different market, outcome or line is synthetic. Beside a
+    real verdict, the verdict itself must be signed; a
+    copied stamp on the leg never substitutes for it
+    (lane 447, 25 Dec 2026).
+
+    With no verdict beside it, a leg carrying a parity
+    record is judged against the stored verdict identity,
+    stored event and stored signed provenance. Missing
+    legacy provenance proves only the exact identity beside
+    the leg own signed stamp, a named limit. Explicit false
+    or unreadable provenance, a missing stored event on a
+    signed record, and a synthetic identity all fail closed.
+
+    Named limit: a copied-stamp thin or NOT_SUPPORTED leg
+    with no parity record, or a parity record naming no
+    identity, and no verdict beside it reads as the final
+    row itself. Identity cannot be proven from the stamp
+    alone. Family admission passes the verdict and booking
+    legs carry the persisted parity record with parity-ok
+    checks; the merge record must name this limit.
+    """
+    leg = leg if isinstance(leg, dict) else {}
+    if verdict is None:
+        parity_verdict, legacy_exact = _parity_verdict(leg)
+        if parity_verdict is None:
+            return arbiter_final(leg)
+        if legacy_exact:
+            return bool(
+                arbiter_final(leg)
+                and _identity_matches(
+                    leg, parity_verdict, require_event=False))
+        verdict = parity_verdict
+    verdict = verdict if isinstance(verdict, dict) else {}
+    if not arbiter_final(verdict):
+        return False
+    if leg is verdict:
+        return True
+    return _identity_matches(leg, verdict)
+
+
 def cross_market_synthetic(leg, verdict):
     """True for a leg on the signed fixture in a different
-    canonical market than the signed verdict. Unknown market
-    or a different fixture fails closed as not cross-market,
-    so the own-market fence stands (A1, lane 350)."""
+    canonical market than the signed verdict. An unsigned
+    verdict, an unknown market or a different fixture fails
+    closed as not cross-market, so the audit fence stands
+    (A1, lane 350; signed guard lane 447, 25 Dec 2026)."""
     if not isinstance(leg, dict) or not isinstance(verdict, dict):
+        return False
+    if not arbiter_final(verdict):
         return False
     leg_id = signed_leg_identity(leg)
     verdict_id = signed_leg_identity(verdict)
@@ -719,6 +778,14 @@ def stamp_parity(leg, verdict, bound_odds=None):
             verdict, "specifier"),
         "verdict_outcome": _identity_field(
             verdict, "outcome", "selection_desc"),
+        # Lane 447, 25 Dec 2026: store the real verdict
+        # event and signed provenance beside the identity.
+        # Booking readback must never invent signed
+        # provenance from a verdict market or borrow the
+        # leg event to make the match tautological.
+        "verdict_event_id": _identity_field(
+            verdict, "eventId", "event_id"),
+        "verdict_arbiter_final": arbiter_final(verdict),
         "story_outcome": (verdict.get("story_pick") or {}).get(
             "outcome"),
         "c_hat": c_hat,
@@ -958,19 +1025,16 @@ def audit_block_reasons(leg, category=None):
         # market, so spelling cannot walk around the fence.
         parity = (leg or {}).get("parity") \
             if isinstance((leg or {}).get("parity"), dict) else {}
-        verdict = None
-        if parity.get("verdict_market"):
-            verdict = {
-                "eventId": _identity_field(
-                    leg, "eventId", "event_id"),
-                "market": parity.get("verdict_market"),
-                "specifier": parity.get("verdict_specifier"),
-                "outcome": parity.get("verdict_outcome"),
-                "arbiter_final": True,
-            }
-        exact = exact_signed_leg(leg, verdict)
+        verdict, _legacy_exact = _parity_verdict(leg or {})
+        exact = exact_signed_leg(leg)
+        # Cross-market exemption at booking readback needs
+        # stored signed provenance, the stored verdict
+        # event and a passing parity record. A legacy ok
+        # record without provenance is never trusted for a
+        # synthetic leg (lane 447, 25 Dec 2026).
         cross_market = bool(
-            verdict and cross_market_synthetic(leg, verdict))
+            verdict and parity.get("ok") is True
+            and cross_market_synthetic(leg, verdict))
         if not cross_market and not exact:
             reasons.append("audit_not_supported")
     return reasons

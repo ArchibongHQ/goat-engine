@@ -573,7 +573,23 @@ def audit_disposition(v, cfg=None):
         elif v.get("arbiter_final") is not False:
             _signed = v.get("source") == "arbiter_final"
     if _signed and labels == ["NOT_SUPPORTED"]:
-        return {"status": "ok", "reasons": ["audit_not_supported"]}
+        # A stamp alone does not prove this leg is the exact
+        # signed final or a lawful signed cross-market leg.
+        # When a parity record names the verdict identity,
+        # the shared audit definition judges stored signed
+        # provenance and event; unsigned, legacy synthetic
+        # and explicit-false records hard-block here too
+        # (lane 447, 25 Dec 2026). No parity identity keeps
+        # the named copied-stamp limit in leg_parity.
+        try:
+            import leg_parity as _leg_parity
+            _probe = dict(v)
+            _probe["evidence_verdict"] = "NOT_SUPPORTED"
+            if not _leg_parity.audit_block_reasons(_probe):
+                return {"status": "ok",
+                        "reasons": ["audit_not_supported"]}
+        except Exception:  # noqa: BLE001 - fail closed below
+            pass
     label_reasons = (["audit_unverifiable"]
                      if "UNVERIFIABLE" in labels else [])
     ineligible = [str(x).upper()

@@ -246,6 +246,26 @@ def _lottery_admission_record(row, leg):
                 "lottery_booking_safety_only", "odds"):
         if key in leg:
             merged[key] = leg[key]
+    # Signed provenance is a row claim, never a leg copy.
+    # A synthetic leg carrying a copied stamp or a parity
+    # record naming signed provenance cannot survive beside
+    # an unsigned final row (lane 447, 25 Dec 2026). Beside
+    # a signed row, the leg parity record still judges by
+    # its stored provenance and event in leg_parity.
+    if leg_parity.arbiter_final(row):
+        merged["arbiter_final"] = True
+        if row.get("source") is not None:
+            merged["source"] = row.get("source")
+    else:
+        merged["arbiter_final"] = False
+        if merged.get("source") == "arbiter_final":
+            merged.pop("source", None)
+        if isinstance(merged.get("parity"), dict):
+            merged["parity"] = dict(merged["parity"])
+            merged["parity"]["verdict_arbiter_final"] = False
+    for key in ("eventId", "event_id"):
+        if row.get(key) not in (None, ""):
+            merged[key] = row[key]
     return merged
 
 

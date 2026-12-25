@@ -1102,5 +1102,296 @@ class TestStaleContractCommentsRemoved(unittest.TestCase):
                 self.assertFalse(phrase in fh.read(), name)
 
 
+class TestLane447SignedProvenanceRepair(unittest.TestCase):
+    """Unsigned cross-market legs keep the audit fence.
+
+    Lane 447, 25 December 2026: the candidate exact suite
+    failed the corners and clean-sheet cases because any
+    unsigned verdict in another market read as signed
+    cross-market. Parity reconstruction also invented signed
+    provenance and borrowed the leg event. These tests pin
+    the behaviour matrix across parity, admission, slip
+    gate, release gate, verifier merge and oracle views.
+    """
+
+    def synthetic(self, verdict, **kw):
+        leg = {
+            "eventId": verdict["eventId"],
+            "home": verdict.get("home"), "away": verdict.get("away"),
+            "market": "Clean Sheet", "specifier": "",
+            "outcome": "Home Yes", "odds": 1.9,
+            "confidence": 60.0, "c_hat": 60.0,
+            "implied_prob": 52.6,
+            "ev_value": round(60.0 * 1.9 - 100.0, 1),
+            "lb_ev": -0.05,
+            "sourced_from": "family_best_line",
+            "evidence_verdict": "NOT_SUPPORTED",
+            "is_alt": True, "alt_reason": "family best line",
+            "board_pick": {"market": verdict["market"],
+                           "specifier": verdict["specifier"],
+                           "outcome": verdict["outcome"]},
+            "slip_leg": {"market": "Clean Sheet", "specifier": "",
+                         "outcome": "Home Yes", "odds": 1.9},
+        }
+        leg.update(kw)
+        return leg
+
+    def unsigned_verdict(self):
+        return final_row(
+            arbiter_final=False, arbiter=None,
+            market="Over/Under", specifier="total=2.5",
+            outcome="Over 2.5", implied_prob=52.6)
+
+    def test_unsigned_cross_market_clean_sheet_and_corners_fence(self):
+        cfg = slip_builder.load_config(CONFIG)
+        verdict = self.unsigned_verdict()
+        for leg in (
+                self.synthetic(verdict),
+                self.synthetic(
+                    verdict, market="Away Team Total Corners",
+                    specifier="total=4.5", outcome="Over 4.5",
+                    market_family="corners")):
+            self.assertFalse(
+                leg_parity.cross_market_synthetic(leg, verdict))
+            ok, reasons = slip_builder.slip_admission(
+                leg, cfg, "steady_5", verdict=verdict)
+            self.assertFalse(ok, reasons)
+            self.assertIn("audit_not_supported", reasons)
+
+    def test_stamp_parity_stores_real_provenance_and_event(self):
+        verdict = self.unsigned_verdict()
+        leg = self.synthetic(verdict)
+        record = leg_parity.stamp_parity(leg, verdict)
+        self.assertFalse(record["ok"], record)
+        self.assertIn("evidence_floor", record["reasons"])
+        self.assertIs(record["verdict_arbiter_final"], False)
+        self.assertEqual(
+            record["verdict_event_id"], verdict["eventId"])
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.audit_block_reasons(leg))
+
+        signed = final_row(implied_prob=63.3)
+        signed_leg = self.synthetic(signed)
+        signed_record = leg_parity.stamp_parity(
+            signed_leg, signed)
+        self.assertTrue(signed_record["ok"], signed_record)
+        self.assertIs(
+            signed_record["verdict_arbiter_final"], True)
+        self.assertEqual(
+            signed_record["verdict_event_id"], signed["eventId"])
+        self.assertEqual(
+            leg_parity.audit_block_reasons(signed_leg), [])
+
+    def test_audit_readback_provenance_matrix(self):
+        verdict = final_row(implied_prob=63.3)
+        base_parity = {
+            "ok": True, "reasons": [],
+            "verdict_market": verdict["market"],
+            "verdict_specifier": verdict["specifier"],
+            "verdict_outcome": verdict["outcome"],
+            "verdict_event_id": verdict["eventId"],
+            "verdict_arbiter_final": True,
+        }
+        cases = [
+            ("missing provenance", {
+                k: v for k, v in base_parity.items()
+                if k != "verdict_arbiter_final"}, True),
+            ("explicit false", dict(
+                base_parity, verdict_arbiter_final=False), True),
+            ("unreadable provenance", dict(
+                base_parity, verdict_arbiter_final="true"), True),
+            ("signed event missing", dict(
+                base_parity, verdict_event_id=""), True),
+            ("signed event mismatch", dict(
+                base_parity, verdict_event_id="sr:match:other"),
+             True),
+            ("parity not ok", dict(base_parity, ok=False), True),
+            ("parity ok missing", {
+                k: v for k, v in base_parity.items()
+                if k != "ok"}, True),
+            ("signed cross market", dict(base_parity), False),
+        ]
+        for name, parity, fenced in cases:
+            with self.subTest(name=name):
+                leg = self.synthetic(
+                    verdict, arbiter_final=True, parity=parity)
+                reasons = leg_parity.audit_block_reasons(leg)
+                self.assertEqual(
+                    "audit_not_supported" in reasons, fenced,
+                    reasons)
+
+    def test_legacy_exact_own_stamp_and_explicit_false(self):
+        verdict = final_row(implied_prob=63.3)
+        legacy_parity = {
+            "ok": True, "reasons": [],
+            "verdict_market": verdict["market"],
+            "verdict_specifier": verdict["specifier"],
+            "verdict_outcome": verdict["outcome"],
+        }
+        exact = final_row(implied_prob=63.3, parity=legacy_parity)
+        self.assertTrue(leg_parity.exact_signed_leg(exact))
+        self.assertEqual(leg_parity.audit_block_reasons(exact), [])
+
+        synthetic = self.synthetic(
+            verdict, arbiter_final=True, parity=legacy_parity)
+        self.assertFalse(leg_parity.exact_signed_leg(synthetic))
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.audit_block_reasons(synthetic))
+
+        explicit_false = final_row(
+            implied_prob=63.3,
+            parity=dict(legacy_parity,
+                        verdict_event_id=verdict["eventId"],
+                        verdict_arbiter_final=False))
+        self.assertFalse(
+            leg_parity.exact_signed_leg(explicit_false))
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.audit_block_reasons(explicit_false))
+
+    def test_exact_beside_unsigned_verdict_needs_signed_verdict(self):
+        verdict = self.unsigned_verdict()
+        leg = dict(
+            verdict, arbiter_final=True,
+            market=verdict["market"],
+            specifier=verdict["specifier"],
+            outcome=verdict["outcome"])
+        self.assertFalse(
+            leg_parity.exact_signed_leg(leg, verdict))
+        cfg = slip_builder.load_config(CONFIG)
+        ok, reasons = slip_builder.slip_admission(
+            leg, cfg, "steady_5", verdict=verdict)
+        self.assertFalse(ok, reasons)
+        self.assertIn("audit_not_supported", reasons)
+
+    def test_thin_unsigned_parity_fences_signed_cross_thin_only(self):
+        verdict = final_row(implied_prob=63.3)
+        unsigned = self.synthetic(
+            verdict, thin_data=True,
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": verdict["market"],
+                "verdict_specifier": verdict["specifier"],
+                "verdict_outcome": verdict["outcome"],
+                "verdict_event_id": verdict["eventId"],
+                "verdict_arbiter_final": False})
+        reasons = leg_parity.admission_reasons(
+            "steady_5", unsigned)
+        self.assertIn("thin_data", reasons)
+        self.assertIn("audit_not_supported", reasons)
+
+        signed = self.synthetic(verdict, thin_data=True)
+        record = leg_parity.stamp_parity(signed, verdict)
+        self.assertTrue(record["ok"], record)
+        reasons = leg_parity.admission_reasons("steady_5", signed)
+        self.assertIn("thin_data", reasons)
+        self.assertNotIn("audit_not_supported", reasons)
+
+    def test_slip_gate_audit_fence_beyond_parity_ok(self):
+        import slip_gate
+        verdict = final_row(implied_prob=63.3)
+        leg = self.synthetic(
+            verdict, arbiter_final=True,
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": verdict["market"],
+                "verdict_specifier": verdict["specifier"],
+                "verdict_outcome": verdict["outcome"]})
+        record = slip_gate.validate_post_backfill(
+            "steady_5", [leg], requested=1, cfg={})
+        self.assertFalse(record["ok"], record)
+        self.assertIn(
+            "audit:", "; ".join(record["violations"]))
+        kept, removed, _record = slip_gate.enforce_post_backfill(
+            "steady_5", [leg], requested=1, cfg={})
+        self.assertEqual(kept, [])
+        self.assertEqual(
+            [reason for _leg, reason in removed],
+            ["audit_blocked"])
+
+    def test_release_gate_reads_parity_provenance(self):
+        verdict = final_row(implied_prob=63.3)
+        for provenance in (None, False):
+            parity = {
+                "ok": True, "reasons": [],
+                "verdict_market": verdict["market"],
+                "verdict_specifier": verdict["specifier"],
+                "verdict_outcome": verdict["outcome"],
+                "verdict_event_id": verdict["eventId"],
+            }
+            if provenance is not None:
+                parity["verdict_arbiter_final"] = provenance
+            leg = self.synthetic(
+                verdict, arbiter_final=True, parity=parity)
+            disp = release_gates.audit_disposition(leg)
+            self.assertEqual(disp["status"], "hard_block", disp)
+        signed = self.synthetic(verdict)
+        leg_parity.stamp_parity(signed, verdict)
+        signed["arbiter_final"] = True
+        disp = release_gates.audit_disposition(signed)
+        self.assertEqual(disp["status"], "ok", disp)
+        self.assertEqual(disp["reasons"], ["audit_not_supported"])
+
+    def test_verifier_lottery_merge_row_provenance_wins(self):
+        import arbiter_board_verifier
+        row = self.unsigned_verdict()
+        leg = self.synthetic(
+            row, arbiter_final=True,
+            speculative_labels=["booking_safety_only"],
+            parity={
+                "ok": True, "reasons": [],
+                "verdict_market": row["market"],
+                "verdict_specifier": row["specifier"],
+                "verdict_outcome": row["outcome"],
+                "verdict_event_id": row["eventId"],
+                "verdict_arbiter_final": True})
+        merged = arbiter_board_verifier._lottery_admission_record(
+            row, leg)
+        self.assertIs(merged["arbiter_final"], False)
+        self.assertIs(
+            merged["parity"]["verdict_arbiter_final"], False)
+        self.assertIn(
+            "audit_not_supported",
+            leg_parity.admission_reasons(
+                "lottery_ticket", merged))
+        self.assertFalse(leg_parity.slip_admission_ok(
+            "lottery_ticket", merged))
+
+    def test_oracle_views_unsigned_cross_market_drops(self):
+        verdict = final_row(
+            arbiter_final=False, arbiter=None,
+            implied_prob=63.3, gate_labels=[],
+            ranking_penalty_pts=0.0,
+            priced_legs=[{
+                "market": "Over/Under", "specifier": "total=1.5",
+                "outcome": "Over 1.5", "odds": 1.17,
+                "confidence": 80.0,
+                "evidence_verdict": "NOT_SUPPORTED"}])
+        views = oracle_views.build_oracle_views([verdict])
+        self.assertEqual(
+            views["oracle_ladder_over15"]["legs"], [])
+        self.assertEqual(views["oracle_stats_best"]["legs"], [])
+
+    def test_empty_parity_copied_stamp_named_limit_still_gated(self):
+        verdict = final_row(implied_prob=63.3)
+        leg = self.synthetic(
+            verdict, arbiter_final=True, parity={})
+        # Named limit: identity cannot be proven from the
+        # stamp alone, so admission reads exact. Parity is
+        # still required and the slip gate fences the empty
+        # record without ok.
+        self.assertTrue(leg_parity.exact_signed_leg(leg))
+        self.assertEqual(leg_parity.audit_block_reasons(leg), [])
+        self.assertTrue(leg_parity.parity_required(leg))
+        import slip_gate
+        kept, removed, _record = slip_gate.enforce_post_backfill(
+            "steady_5", [leg], requested=1, cfg={})
+        self.assertEqual(kept, [])
+        self.assertEqual(
+            [reason for _leg, reason in removed], ["parity_fail"])
+
+
 if __name__ == "__main__":
     unittest.main()
