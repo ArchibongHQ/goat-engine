@@ -1,0 +1,706 @@
+"""Synthetic fixture tests for the matrix binder version 3 validator.
+
+Lane 714. The baseline binder is synthetic only: sixteen rows proven,
+D17 and D19 proven narrow rechecked, D06 unproven beside a synthetic
+audit ruling shape, D18 unproven live pending. No real binder, no
+real Peter ruling, and no board claim is judged here. The ruling text
+is a synthetic shape used to prove field checks only.
+"""
+
+import copy
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import matrix_binder_validator as validator
+
+HEAD = "a" * 40
+TREE = "b" * 40
+GEN = "syn714-generation"
+FROZEN = "2026-12-25T21:30:00+01:00"
+CAPTURED = "2026-12-25T21:00:00+01:00"
+CLEAR_PATH = {
+    "D01": "split", "D02": "split", "D03": "held", "D04": "split",
+    "D05": "held", "D06": "split", "D07": "live", "D08": "held",
+    "D09": "controls", "D10": "held", "D11": "live", "D12": "controls",
+    "D13": "held", "D14": "controls", "D15": "live", "D16": "split",
+    "D17": "proven_narrow", "D18": "live", "D19": "proven_narrow",
+    "D20": "split",
+}
+# D09 and D14 cannot close in full under the lane 520 row policy, so
+# the synthetic baseline cannot honestly prove them. The baseline
+# therefore carries them ruled, and counts differ from lane 535 by
+# that named policy. See the packet.
+DERIVED_STATUS = {}
+DERIVED_DISPOSITION = {}
+for _n in range(1, 21):
+    _r = "D%02d" % _n
+    DERIVED_STATUS[_r] = "proven"
+    DERIVED_DISPOSITION[_r] = "proven"
+DERIVED_STATUS.update({
+    "D06": "unproven", "D09": "violated", "D14": "violated",
+    "D17": "proven_narrow", "D18": "unproven", "D19": "proven_narrow",
+})
+DERIVED_DISPOSITION.update({
+    "D06": "ruled_for_board", "D09": "ruled_for_board",
+    "D14": "ruled_for_board", "D17": "proven_narrow_rechecked",
+    "D18": "live_proof_pending_after_lift",
+    "D19": "proven_narrow_rechecked",
+})
+D06_ITEMS = [
+    ("D06-E01", "recheck", "status_move"),
+    ("D06-E02", "held", "status_move"),
+    ("D06-E03", "held", "status_move"),
+    ("D06-E04", "live", "status_move"),
+    ("D06-E05", "live", "proven_narrow"),
+    ("D06-E06", "live", "proven_narrow"),
+    ("D06-E07", "live", "proven_narrow"),
+    ("D06-E08", "recheck", "proven_narrow"),
+    ("D06-E09", "recheck", "proven_narrow"),
+    ("D06-E10", "live", "status_move"),
+    ("D06-E11", "live", "proven_narrow"),
+    ("D06-E12", "recheck", "status_move"),
+]
+
+
+def sha_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def ruling_text(row_id):
+    return (
+        "Synthetic shape only. I, Peter Archibong, rule row %s for the "
+        "2026-12-26 board, expiry first_generation_with_audit_due_row "
+        "or 2026-12-29T23:59:00+01:00, gap named in the binder."
+        % row_id
+    )
+
+
+class Builder:
+    def __init__(self, root):
+        self.run = Path(root) / "run"
+        self.repo = Path(root) / "repo"
+        self.run.mkdir(parents=True)
+        self.repo.mkdir(parents=True)
+        self.matrix = b'{"synthetic": true}\n'
+        (self.run / "matrix.json").write_bytes(self.matrix)
+        self.record_lines = []
+
+    def artefact(self, name, value):
+        data = json.dumps({"value": value}).encode()
+        (self.run / name).write_bytes(data)
+        return data
+
+    def evidence(self, row_id, evidence_id, kind, value=True,
+                 required=True, required_for=None, result=None):
+        name = "%s.json" % evidence_id.lower()
+        data = self.artefact(name, value)
+        if result is None:
+            result = "pass" if value is True else "fail"
+        return {
+            "evidence_id": evidence_id,
+            "source_kind": kind,
+            "required": required,
+            "required_for": required_for,
+            "artefact_root": "run_folder",
+            "artefact_path": name,
+            "artefact_sha256": sha_bytes(data),
+            "artefact_bytes": len(data),
+            "generation_id": GEN,
+            "head_commit": HEAD,
+            "field_path": "/value",
+            "extractor_id": None,
+            "observed_value": value,
+            "observed_value_sha256": None,
+            "expected_rule": "Synthetic field equals true.",
+            "expected_value": True,
+            "expected_value_sha256": None,
+            "result": result,
+            "reviewer_attested": True,
+            "captured_at_wat": CAPTURED,
+            "producer_role": "Evidence Producer Role",
+            "reviewer_role": "Evidence Reviewer Role",
+            "canonicalisation": None,
+        }
+
+    def ruling(self, row_id, d06=False):
+        text = ruling_text(row_id)
+        self.record_lines.append(text)
+        ruling = {
+            "row_id": row_id,
+            "exact_text": text,
+            "exact_text_sha256": sha_bytes(text.encode()),
+            "recorded_at_wat": "2026-12-25T21:10:00+01:00",
+            "decider": "Peter Archibong",
+            "scope": "2026-12-26 board only",
+            "expiry_wat": "2026-12-29T23:59:00+01:00",
+            "expiry_event": "first board after 2026-12-26",
+            "gap_named": "Synthetic gap for row %s." % row_id,
+            "record_path": "decision-record.txt",
+            "record_file_sha256": "0" * 64,
+            "readback_verified": True,
+            "related_narrowing_sha256": [],
+            "pre_ruling_freeze": None,
+            "adopted_narrowing": None,
+            "d06_ruling": None,
+        }
+        if d06:
+            ruling["expiry_wat"] = None
+            ruling["expiry_event"] = "first_generation_with_audit_due_row"
+            ruling["gap_named"] = (
+                "Audit absence only. Peter named the event only."
+            )
+            binding = {
+                "exact_text_sha256": ruling["exact_text_sha256"],
+                "gap_class": "audit_absence_only",
+                "uncovered_classes": ["agreement_audit_sample"],
+                "standard_applied": "option_c_present_class",
+                "standard_set_aside": None,
+            }
+            ruling["d06_ruling"] = {
+                "gap_class": "audit_absence_only",
+                "uncovered_classes": ["agreement_audit_sample"],
+                "downside": validator.AUDIT_DOWNSIDE,
+                "downside_by_class": None,
+                "what_ruling_does_not_do": (
+                    "This ruling does not prove a model ran, does not "
+                    "make degraded fallback judge approval, does not "
+                    "buy or prove Kimi, does not lift the halt, waives "
+                    "no other row, and grants no launch claim."
+                ),
+                "proof_owed_after_expiry": (
+                    "An audit-due row model-deciding in a judged "
+                    "generation with seed provenance, owned by the "
+                    "Issue 3 owner role and checked by a reviewer who "
+                    "did not write the proof record."
+                ),
+                "scope_matches_gap_class_attested": True,
+                "scope_attested_by_role": "Ruling Attester Role",
+                "scope_attested_at_wat": "2026-12-25T21:15:00+01:00",
+                "scope_attestation_binding_sha256": sha_bytes(
+                    validator.canonical_json(binding)
+                ),
+            }
+        return ruling
+
+    def row(self, row_id):
+        status = DERIVED_STATUS[row_id]
+        disposition = DERIVED_DISPOSITION[row_id]
+        if row_id == "D06":
+            evidence = [
+                self.evidence(
+                    row_id, eid, kind,
+                    value=(eid != "D06-E11"),
+                    required_for=req_for,
+                )
+                for eid, kind, req_for in D06_ITEMS
+            ]
+            ruling = self.ruling(row_id, d06=True)
+            remainder = (
+                "D06-E11 audit live coverage still owed: an audit-due "
+                "row model-deciding in a judged generation."
+            )
+            extension = {
+                "display_mark": "ruled",
+                "standard_applied": "option_c_present_class",
+                "standard_set_aside": None,
+                "overall_words": (
+                    "D06 ruled, evidence status unproven. Peter ruling "
+                    "recorded 2026-12-25T21:10:00+01:00, scope "
+                    "2026-12-26 board only, uncovered classes "
+                    "agreement_audit_sample, expiry "
+                    "first_generation_with_audit_due_row. Coverage "
+                    "line: audit present 0, covered 0, uncovered 1. "
+                    + validator.AUDIT_LINE_DENOMINATOR_ZERO
+                    + " Downside accepted: " + validator.AUDIT_DOWNSIDE
+                    + " This ruling does not prove a model ran, does "
+                    "not make degraded fallback judge approval, does "
+                    "not buy or prove Kimi, and does not lift the "
+                    "halt. Proof owed after expiry: audit-due row "
+                    "model-deciding, Issue 3 owner role. "
+                    + validator.B3_NOTE
+                ),
+            }
+        elif row_id in ("D09", "D14"):
+            evidence = [self.evidence(row_id, row_id + "-E01", "held",
+                                      value=False)]
+            ruling = self.ruling(row_id)
+            remainder = "Synthetic controls proof still owed for %s." % row_id
+            extension = None
+            if row_id == "D14":
+                ruling["pre_ruling_freeze"] = {
+                    "binder_sha256": "1" * 64,
+                    "row_record_sha256": "2" * 64,
+                    "remainder_sha256": sha_bytes(remainder.encode()),
+                }
+        elif row_id == "D18":
+            evidence = [self.evidence(row_id, "D18-E01", "live",
+                                      value=False)]
+            ruling = None
+            remainder = "Delivery receipts land after send on the board."
+            extension = None
+        elif row_id in ("D17", "D19"):
+            evidence = [self.evidence(row_id, row_id + "-E01", "recheck")]
+            ruling = None
+            remainder = None
+            extension = None
+        else:
+            kind = "held" if CLEAR_PATH[row_id] == "held" else "live"
+            if CLEAR_PATH[row_id] == "controls":
+                kind = "recheck"
+            evidence = [self.evidence(row_id, row_id + "-E01", kind)]
+            ruling = None
+            remainder = None
+            extension = None
+        before = "proven_narrow" if row_id in ("D17", "D19") else (
+            "violated" if status == "violated" or row_id == "D06"
+            else "unproven"
+        )
+        return {
+            "row_id": row_id,
+            "label_only": "Synthetic label %s" % row_id,
+            "label_is_directive": False,
+            "directive_source": {
+                "registry_ref": "syn714-registry-%s" % row_id,
+                "verbatim_status": "unknown",
+                "verbatim_text_sha256": None,
+            },
+            "status_before": before,
+            "status_after": status,
+            "clear_path": CLEAR_PATH[row_id],
+            "evidence": evidence,
+            "remainder": remainder,
+            "ruling": ruling,
+            "ship_disposition": disposition,
+            "decision_reason": "Synthetic reason for %s." % row_id,
+            "d06_extension": extension,
+            "row_record_sha256": "0" * 64,
+        }
+
+    def binder(self):
+        rows = [self.row("D%02d" % n) for n in range(1, 21)]
+        record = ("\n".join(self.record_lines) + "\n").encode()
+        (self.run / "decision-record.txt").write_bytes(record)
+        self.record = record
+        for row in rows:
+            if row["ruling"] is not None:
+                row["ruling"]["record_file_sha256"] = sha_bytes(record)
+        status_counts = {k: 0 for k in
+                         ("violated", "unproven", "proven_narrow", "proven")}
+        disp_counts = {k: 0 for k in (
+            "proven", "proven_narrow_rechecked", "ruled_for_board",
+            "live_proof_pending_after_lift", "blocking")}
+        for row in rows:
+            status_counts[DERIVED_STATUS[row["row_id"]]] += 1
+            disp_counts[DERIVED_DISPOSITION[row["row_id"]]] += 1
+        binder = {
+            "schema_version": "matrix-held-evidence-binder-3",
+            "board_date": "2026-12-26",
+            "generation_id": GEN,
+            "generation_kind": "live",
+            "frozen_at_wat": FROZEN,
+            "matrix_source": {
+                "path": "matrix.json",
+                "sha256": sha_bytes(self.matrix),
+            },
+            "head": {
+                "merged_commit": HEAD,
+                "tree_sha": TREE,
+                "origin_commit": HEAD,
+                "origin_readback_at_wat": "2026-12-25T21:20:00+01:00",
+                "live_sync_proof_sha256": "3" * 64,
+                "exact_suite_record_sha256": "4" * 64,
+            },
+            "artefact_inventory_sha256": "0" * 64,
+            "counts": {"status": status_counts,
+                       "disposition": disp_counts},
+            "rows": rows,
+            "supersedes_binder_sha256": None,
+            "created_by_role": "Binder Creator Role",
+            "reviewer_role": "Binder Reviewer Role",
+            "binder_sha256": "0" * 64,
+        }
+        # D14 pre-ruling freeze chain: prior binder with D14 unruled.
+        prior = copy.deepcopy(binder)
+        for row in prior["rows"]:
+            if row["row_id"] == "D14":
+                row["ruling"] = None
+                row["ship_disposition"] = "blocking"
+        prior["counts"]["disposition"].update(ruled_for_board=2,
+                                              blocking=1)
+        self.rehash(prior)
+        self.prior_bytes = json.dumps(prior).encode()
+        prior_d14 = next(r for r in prior["rows"]
+                         if r["row_id"] == "D14")
+        binder["supersedes_binder_sha256"] = prior["binder_sha256"]
+        d14 = next(r for r in rows if r["row_id"] == "D14")
+        d14["ruling"]["pre_ruling_freeze"] = {
+            "binder_sha256": prior["binder_sha256"],
+            "row_record_sha256": prior_d14["row_record_sha256"],
+            "remainder_sha256": sha_bytes(
+                prior_d14["remainder"].encode()),
+        }
+        d14["ruling"]["exact_text"] += (
+            " Pre-ruling row hash %s."
+            % prior_d14["row_record_sha256"])
+        d14["ruling"]["exact_text_sha256"] = sha_bytes(
+            d14["ruling"]["exact_text"].encode())
+        self.record_lines = [
+            d14["ruling"]["exact_text"] if "row D14" in line else line
+            for line in self.record_lines
+        ]
+        record = ("\n".join(self.record_lines) + "\n").encode()
+        (self.run / "decision-record.txt").write_bytes(record)
+        self.record = record
+        for row in rows:
+            if row["ruling"] is not None:
+                row["ruling"]["record_file_sha256"] = sha_bytes(record)
+        self.rehash(binder)
+        return binder
+
+    def rehash(self, binder):
+        entries = {}
+        for row in binder["rows"]:
+            for item in row["evidence"]:
+                key = (item["artefact_root"], item["artefact_path"])
+                entries[key] = {
+                    "artefact_root": item["artefact_root"],
+                    "artefact_path": item["artefact_path"],
+                    "artefact_bytes": item["artefact_bytes"],
+                    "artefact_sha256": item["artefact_sha256"],
+                }
+        entries[("run_folder", binder["matrix_source"]["path"])] = {
+            "artefact_root": "run_folder",
+            "artefact_path": binder["matrix_source"]["path"],
+            "artefact_bytes": len(self.matrix),
+            "artefact_sha256": binder["matrix_source"]["sha256"],
+        }
+        inventory = [entries[k] for k in sorted(entries)]
+        binder["artefact_inventory_sha256"] = sha_bytes(
+            validator.canonical_json(inventory)
+        )
+        for row in binder["rows"]:
+            body = {k: v for k, v in row.items()
+                    if k != "row_record_sha256"}
+            row["row_record_sha256"] = sha_bytes(
+                validator.canonical_json(body)
+            )
+        body = {k: v for k, v in binder.items() if k != "binder_sha256"}
+        binder["binder_sha256"] = sha_bytes(
+            validator.canonical_json(body)
+        )
+        return binder
+
+    def validate(self, binder, prior=None):
+        return validator.validate_binder(
+            json.dumps(binder).encode(),
+            {"run_folder": self.run, "repository": self.repo},
+            matrix_source_bytes=self.matrix,
+            decision_record_bytes=self.record,
+            prior_binder_bytes=prior if prior is not None else self.prior_bytes,
+            expected_board_date="2026-12-26",
+            mode="decision",
+        )
+
+
+def codes(verdict):
+    return sorted({f["code"] for f in verdict["failures"]})
+
+
+class CanonicalTests(unittest.TestCase):
+    def test_vectors(self):
+        self.assertEqual(validator.canonical_json({"b": 1, "a": 2}),
+                         b'{"a":2,"b":1}')
+        self.assertEqual(validator.canonical_json([3.4674696]),
+                         b"[3.4674696]")
+        self.assertEqual(validator.canonical_json([-0.0]), b"[0]")
+        self.assertEqual(validator.canonical_json([1e21]), b"[1e21]")
+        self.assertEqual(validator.canonical_json([0.00001]),
+                         b"[0.00001]")
+        self.assertEqual(validator.canonical_json([None, True]),
+                         b"[null,true]")
+
+
+class BinderTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mutated(self, fn, rehash=True):
+        binder = copy.deepcopy(self.binder)
+        fn(binder)
+        if rehash:
+            self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def row(self, binder, row_id):
+        return next(r for r in binder["rows"] if r["row_id"] == row_id)
+
+    def test_clean_synthetic_baseline(self):
+        verdict = self.builder.validate(self.binder)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertTrue(verdict["structure_valid"])
+        self.assertTrue(verdict["decision_ready"])
+        self.assertTrue(verdict["present_rulings"])
+        self.assertEqual(verdict["schema_version"],
+                         "matrix-binder-validator-3")
+        self.assertEqual(sum(verdict["status_counts"].values()), 20)
+        self.assertEqual(sum(verdict["disposition_counts"].values()), 20)
+        self.assertTrue(all(h["pass"] for h in verdict["hard_gate_rows"]))
+        d06 = next(r for r in verdict["row_verdicts"]
+                   if r["row_id"] == "D06")
+        self.assertEqual(d06["derived_status_after"], "unproven")
+        self.assertEqual(d06["derived_disposition"], "ruled_for_board")
+
+    def test_registry_counts(self):
+        generic = validator.GENERIC_MUTATION_CASES
+        d06 = validator.D06_MUTATION_CASES
+        self.assertEqual(len(generic), 53)  # 52 mutations plus clean control
+        self.assertEqual(len(d06), 17)
+        kinds = [c["kind"] for c in generic + d06]
+        self.assertEqual(kinds.count("refusal"), 65)
+        self.assertEqual(kinds.count("no_move"), 3)
+        self.assertEqual(kinds.count("control"), 2)
+        for case in generic + d06:
+            for code in case["codes"]:
+                self.assertIn(code, validator.CODE_REGISTRY)
+
+    def test_version_two_refused_before_rows(self):
+        verdict = self.mutated(
+            lambda b: b.update(
+                schema_version="matrix-held-evidence-binder-2"))
+        self.assertEqual(codes(verdict),
+                         ["schema_version_unsupported_for_decision"])
+        self.assertEqual(verdict["row_verdicts"], [])
+        self.assertFalse(verdict["present_rulings"])
+        self.assertTrue(all(not h["pass"]
+                            for h in verdict["hard_gate_rows"]))
+
+    def test_strict_parse_refusals(self):
+        roots = {"run_folder": self.builder.run,
+                 "repository": self.builder.repo}
+        for raw, code in [
+            (b'{"a":1,"a":2}', "duplicate_json_key"),
+            (b'{"a":NaN}', "non_finite_number"),
+            (b'{"a":1e999}', "non_finite_number"),
+            (b'\xef\xbb\xbf{"a":1}', "invalid_json"),
+            (b'{"a":1} trailing', "invalid_json"),
+        ]:
+            verdict = validator.validate_binder(raw, roots)
+            self.assertIn(code, codes(verdict), raw)
+            self.assertFalse(verdict["decision_ready"])
+
+    def test_row_shape_mutations(self):
+        cases = [
+            (lambda b: b["rows"].append(copy.deepcopy(b["rows"][0])),
+             "row_duplicate"),
+            (lambda b: b["rows"].pop(0), "row_missing"),
+            (lambda b: b["rows"].__setitem__(
+                slice(0, 2), [b["rows"][1], b["rows"][0]]),
+             "row_order_invalid"),
+            (lambda b: b.update(extra_field=1), "unknown_field"),
+            (lambda b: b["rows"][0].update(label_is_directive=True),
+             "field_type_invalid"),
+            (lambda b: b["rows"][0].pop("remainder"), "missing_field"),
+            (lambda b: b["rows"][0]["evidence"][0].update(
+                required="true"), "field_type_invalid"),
+            (lambda b: b["rows"][0]["evidence"][0].update(
+                result="missing"), "enum_value_invalid"),
+            (lambda b: b["rows"][0].update(clear_path="live"),
+             "field_type_invalid"),
+            (lambda b: self.row(b, "D01").update(
+                d06_extension={"x": 1}), "unknown_field"),
+        ]
+        for fn, code in cases:
+            verdict = self.mutated(fn)
+            self.assertIn(code, codes(verdict), code)
+            self.assertFalse(verdict["decision_ready"])
+
+    def test_counts_and_status_claims(self):
+        verdict = self.mutated(
+            lambda b: b["counts"]["status"].update(proven=20,
+                                                    unproven=0))
+        self.assertIn("counts_mismatch", codes(verdict))
+        verdict = self.mutated(
+            lambda b: self.row(b, "D06").update(status_after="proven"))
+        self.assertIn("status_moved_without_evidence", codes(verdict))
+        verdict = self.mutated(
+            lambda b: self.row(b, "D01").update(
+                ship_disposition="live_proof_pending_after_lift"))
+        self.assertIn("live_pending_not_allowed", codes(verdict))
+        verdict = self.mutated(
+            lambda b: self.row(b, "D03").update(
+                ruling=self.builder.ruling("D03")))
+        self.assertIn("ruling_on_hard_row", codes(verdict))
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_evidence_mutations(self):
+        def ev(b, row_id="D01"):
+            return self.row(b, row_id)["evidence"][0]
+        cases = [
+            (lambda b: ev(b).update(artefact_sha256="0" * 64),
+             "artefact_hash_mismatch"),
+            (lambda b: ev(b).update(expected_value=False),
+             "field_value_mismatch"),
+            (lambda b: ev(b).update(generation_id="other"),
+             "generation_mismatch"),
+            (lambda b: ev(b).update(head_commit="c" * 40),
+             "head_mismatch"),
+            (lambda b: ev(b).update(
+                generation_id="2026-12-25-main-134957-470e9ec4"),
+             "frozen_evidence_offered_as_tomorrow_proof"),
+            (lambda b: ev(b).update(artefact_path="../escape.json"),
+             "artefact_root_escape"),
+            (lambda b: ev(b).update(reviewer_role="Evidence Producer Role"),
+             "maker_equals_reviewer"),
+            (lambda b: ev(b).update(
+                captured_at_wat="2026-12-25T22:00:00+01:00"),
+             "capture_after_freeze"),
+            (lambda b: ev(b).update(source_kind="summary"),
+             "traceability_offered_as_proof"),
+            (lambda b: ev(b).update(
+                source_kind="candidate", required=True,
+                result="not_judged", reviewer_attested=False),
+             "traceability_marked_required"),
+            (lambda b: ev(b).update(result="not_judged"),
+             "required_not_judged"),
+            (lambda b: ev(b).update(
+                observed_value_sha256="0" * 64,
+                canonicalisation="canonical-json-1"),
+             "value_and_hash_both_present"),
+            (lambda b: ev(b).update(observed_value=None),
+             "value_and_hash_both_missing"),
+            (lambda b: ev(b).update(artefact_root="repository"),
+             "artefact_root_mismatch"),
+            (lambda b: ev(b).update(extractor_id="nope"),
+             "extractor_unsupported"),
+            (lambda b: ev(b).update(required_for="status_move"),
+             "unknown_field"),
+        ]
+        for fn, code in cases:
+            verdict = self.mutated(fn)
+            self.assertIn(code, codes(verdict), (code, verdict["failures"]))
+
+    def test_no_move_shapes(self):
+        def unattested(b):
+            self.row(b, "D01")["evidence"][0]["reviewer_attested"] = False
+        verdict = self.mutated(unattested)
+        self.assertIn("attestation_missing", codes(verdict))
+        d01 = next(r for r in verdict["row_verdicts"]
+                   if r["row_id"] == "D01")
+        self.assertNotEqual(d01["derived_status_after"], "proven")
+
+        def contradictory(b):
+            item = copy.deepcopy(self.row(b, "D01")["evidence"][0])
+            item.update(evidence_id="D01-E02", required=False,
+                        observed_value=False, result="fail")
+            self.row(b, "D01")["evidence"].append(item)
+        verdict = self.mutated(contradictory)
+        self.assertIn("contradictory_evidence_fail", codes(verdict))
+
+    def test_ruling_mutations(self):
+        def ruling(b, row_id="D09"):
+            return self.row(b, row_id)["ruling"]
+        cases = [
+            (lambda b: ruling(b).update(
+                exact_text_sha256="0" * 64), "ruling_text_hash_mismatch"),
+            (lambda b: ruling(b).update(
+                record_file_sha256="0" * 64),
+             "record_file_hash_mismatch"),
+            (lambda b: ruling(b).update(readback_verified=False),
+             "readback_not_verified"),
+            (lambda b: ruling(b).update(expiry_event=None),
+             "expiry_incomplete"),
+            (lambda b: ruling(b).update(scope="all boards forever"),
+             "ruling_scope_too_wide"),
+            (lambda b: ruling(b).update(decider="Someone Else"),
+             "ruling_object_invalid"),
+        ]
+        for fn, code in cases:
+            verdict = self.mutated(fn)
+            self.assertIn(code, codes(verdict), (code, verdict["failures"]))
+
+    def test_d06_mutations(self):
+        def d06(b):
+            return self.row(b, "D06")
+        cases = [
+            (lambda b: d06(b)["evidence"].pop(),
+             "d06_required_evidence_missing"),
+            (lambda b: d06(b)["ruling"]["d06_ruling"].update(
+                uncovered_classes=["disagreement",
+                                   "agreement_audit_sample"]),
+             "d06_uncovered_non_audit_ruled"),
+            (lambda b: d06(b)["ruling"]["d06_ruling"].update(
+                scope_matches_gap_class_attested=False),
+             "d06_ruling_scope_unattested"),
+            (lambda b: d06(b)["ruling"].update(
+                expiry_event="first board after 2026-12-26",
+                expiry_wat="2026-12-29T23:59:00+01:00"),
+             "d06_expiry_event_missing"),
+            (lambda b: d06(b)["d06_extension"].update(
+                overall_words="D06 ruled. " + validator.B3_NOTE),
+             "d06_overall_words_mismatch"),
+            (lambda b: d06(b)["d06_extension"].update(
+                overall_words=d06(b)["d06_extension"]
+                ["overall_words"].replace(validator.B3_NOTE, "")),
+             "d06_b3_note_missing"),
+            (lambda b: d06(b)["evidence"][10].update(
+                required_for=None), "missing_field"),
+            (lambda b: d06(b).update(
+                status_after="proven_narrow",
+                ship_disposition="proven_narrow_rechecked"),
+             "d06_proven_narrow_without_audit_live"),
+        ]
+        for fn, code in cases:
+            verdict = self.mutated(fn)
+            self.assertIn(code, codes(verdict), (code, verdict["failures"]))
+
+    def test_d06_all_pass_recheck_narrow(self):
+        binder = copy.deepcopy(self.binder)
+        d06 = self.row(binder, "D06")
+        item = d06["evidence"][10]
+        data = self.builder.artefact("d06-e11.json", True)
+        item.update(observed_value=True, result="pass",
+                    artefact_sha256=sha_bytes(data),
+                    artefact_bytes=len(data))
+        d06.update(status_after="proven_narrow",
+                   ship_disposition="blocking", ruling=None,
+                   remainder="Recheck freeze still owed for D06.")
+        d06["d06_extension"].update(
+            display_mark="proven_narrow",
+            overall_words=(
+                "D06 proven narrow on judged generation %s at merged "
+                "head %s. Audit covered live. Degraded rows carry "
+                "exact kinds and no approval wording. %s"
+                % (GEN, HEAD, validator.B3_NOTE)))
+        binder["counts"]["status"].update(unproven=1, proven_narrow=3)
+        binder["counts"]["disposition"].update(ruled_for_board=2,
+                                               blocking=1)
+        self.builder.rehash(binder)
+        verdict = self.builder.validate(binder)
+        row = next(r for r in verdict["row_verdicts"]
+                   if r["row_id"] == "D06")
+        self.assertEqual(row["derived_status_after"], "proven_narrow")
+        self.assertEqual(row["derived_disposition"], "blocking")
+        self.assertNotIn("d06_proven_narrow_without_audit_live",
+                         codes(verdict))
+
+    def test_hash_tamper_without_rehash(self):
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["label_only"] = "Tampered label"
+        verdict = self.builder.validate(binder)
+        self.assertIn("row_record_hash_mismatch", codes(verdict))
+        self.assertIn("binder_hash_mismatch", codes(verdict))
+
+
+if __name__ == "__main__":
+    unittest.main()
