@@ -186,12 +186,23 @@ class BoardVerifier(unittest.TestCase):
                    "thin_data": False, "data_tier": "full",
                    "chosen_engine": "oracle"}
                   for r in rows]
+        # Test-change-reason: lane 616 commit 4 exact gate,
+        # 25 Dec 2026. A clean board now carries every signed
+        # final as itself in a slip claim. The seven finals
+        # outside Steady Five reach Singles Basket separate
+        # one-leg codes, so exact coverage is twelve of
+        # twelve and no final is silently dropped.
         slips = {"categories": {
             "Steady Five": {"legs": [
                 {"event_id": r["eventId"],
                  "market": "Double Chance", "specifier": "",
                  "outcome": "Home or Away", "odds": 1.28}
                 for r in rows[:5]]},
+            "Singles Basket": {"legs": [
+                {"event_id": r["eventId"],
+                 "market": "Double Chance", "specifier": "",
+                 "outcome": "Home or Away", "odds": 1.28}
+                for r in rows[5:]]},
             "Empty Named": {"legs": [],
                             "empty_reason": "no qualifying legs"},
         }}
@@ -212,7 +223,9 @@ class BoardVerifier(unittest.TestCase):
             channel_text="The corrected board is ready. "
                          "Twelve fixtures are listed.")
         self.assertTrue(result["ok"], result["failures"])
-        self.assertEqual(result["unique_fixture_count"], 5)
+        self.assertEqual(result["unique_fixture_count"], 12)
+        self.assertEqual(
+            result["counts"]["exact_covered_finals"], 12)
         self.assertEqual(result["eligible_selection_count"], 12)
         self.assertTrue(all(
             result["exclusion_reasons"].values()))
@@ -370,6 +383,287 @@ class ChosenPickProof(unittest.TestCase):
         result = verifier.verify_board(
             rows, arbiter_record=record, slips=slips)
         self.assertIn("chosen_engine_missing", self.codes(result))
+
+
+class ExactFinalHardGate(unittest.TestCase):
+    """Lane 616 commit 4 probes P4.1 to P4.9.
+
+    Exact absence of a signed Arbiter final is a hard failure.
+    A same-fixture synthetic leg never cures it. Singles Basket
+    expands into separate one-leg code claims before identical
+    claim comparison, a basket set equal to a combined set is
+    disclosed overlap, and identical actual code claims under
+    two names still hard fail with no Enhanced exception.
+    """
+
+    def row(self, index, market="Double Chance", specifier="",
+            outcome="Home or Away", odds=1.28):
+        return {
+            "eventId": "sr:match:%d" % index,
+            "home": "Home %d" % index, "away": "Away %d" % index,
+            "verdict": "SELECTION", "market": market,
+            "specifier": specifier, "outcome": outcome,
+            "odds": odds, "data_score_published": 90.0,
+            "data_tier": "full", "thin_data": False,
+            "slip_eligible": True,
+            "arbiter": {"mode": "live", "chosen_engine": "oracle",
+                        "final_pick": {
+                            "event_id": "sr:match:%d" % index,
+                            "market": market,
+                            "specifier": specifier,
+                            "outcome": outcome, "odds": odds,
+                            "chosen_engine": "oracle"}},
+            "headline_market": market,
+            "headline_outcome": outcome,
+            "booking_trace": {"state": "in_slip_pool"},
+        }
+
+    def record(self, rows, finals=None):
+        if finals is None:
+            finals = [dict(r["arbiter"]["final_pick"],
+                           thin_data=False, data_tier="full")
+                      for r in rows]
+        return {"final_picks": finals,
+                "summary": {"producer_faults": 0,
+                            "factcheck_needed": 1,
+                            "factcheck_ran": 1,
+                            "factcheck_failed": 0},
+                "fixtures": [{"event_id": f["event_id"],
+                              "final_pick": f} for f in finals]}
+
+    def leg(self, row, **over):
+        base = {"event_id": row["eventId"],
+                "market": row["market"],
+                "specifier": row["specifier"],
+                "outcome": row["outcome"], "odds": row["odds"]}
+        base.update(over)
+        return base
+
+    def codes(self, result):
+        return [f["code"] for f in result["failures"]]
+
+    def exact_failures(self, result):
+        return [f for f in result["failures"]
+                if f["code"] == "exact_final_uncovered"]
+
+    def test_verifier_exact_absence_hard_fails_with_refusal_reasons(self):
+        rows = [self.row(0), self.row(1)]
+        slips = {"categories": {
+            "steady_5": {"legs": [self.leg(rows[0])]}},
+            "exact_final_coverage": {"exact_uncovered": [{
+                "event_id": "sr:match:1",
+                "reasons": ["stale_audit",
+                            "category_shape:leg_cap"],
+                "category_refusals": {
+                    "steady_5": ["category_shape:leg_cap"]}}]}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        failures = self.exact_failures(result)
+        self.assertEqual(len(failures), 1, result["failures"])
+        detail = failures[0]["detail"]
+        for named in ("sr:match:1", "Double Chance",
+                      "Home or Away", "stale_audit",
+                      "category_shape:leg_cap"):
+            self.assertIn(named, detail)
+        self.assertIn("no slip category", detail)
+        self.assertTrue(result["withheld"])
+        self.assertFalse(result["booking_allowed"])
+        counts = result["counts"]
+        self.assertEqual(counts["signed_finals"], 2)
+        self.assertEqual(counts["fixture_covered_finals"], 1)
+        self.assertEqual(counts["exact_covered_finals"], 1)
+        self.assertEqual(counts["synthetic_only_finals"], 0)
+        self.assertEqual(counts["exact_uncovered_finals"], 1)
+
+    def test_verifier_synthetic_fixture_leg_does_not_cure_exact_absence(self):
+        rows = [self.row(0)]
+        synthetic = self.leg(
+            rows[0], market="Over/Under", specifier="total=2.5",
+            outcome="Over 2.5", odds=2.10, confidence=61.0,
+            is_alt=True, alt_reason="family best line",
+            sourced_from="family_best_line:goals",
+            board_pick={"market": "Double Chance",
+                        "specifier": "",
+                        "outcome": "Home or Away"},
+            slip_leg={"market": "Over/Under",
+                      "specifier": "total=2.5",
+                      "outcome": "Over 2.5", "odds": 2.10})
+        slips = {"categories": {"goal_rush": {"legs": [synthetic]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        failures = self.exact_failures(result)
+        self.assertEqual(len(failures), 1, result["failures"])
+        self.assertIn("goal_rush", failures[0]["detail"])
+        self.assertIn("synthetic", failures[0]["detail"])
+        counts = result["counts"]
+        self.assertEqual(counts["fixture_covered_finals"], 1)
+        self.assertEqual(counts["exact_covered_finals"], 0)
+        self.assertEqual(counts["synthetic_only_finals"], 1)
+        self.assertEqual(counts["exact_uncovered_finals"], 1)
+        self.assertTrue(result["withheld"])
+
+    def test_verifier_recorded_lawful_exception_passes_exact_gate(self):
+        rows = [self.row(0)]
+        rows[0]["arbiter_exception"] = {
+            "code": "market_gone", "reason_code": "no_markets",
+            "eventId": "sr:match:0", "market": "Double Chance",
+            "specifier": "", "outcome": "Home or Away",
+            "checked_at": "2026-12-25T06:00:00+01:00",
+            "snapshot_id": "snapshot-1"}
+        slips = {"categories": {
+            "steady_5": {"legs": [],
+                         "empty_reason": "market gone"}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertEqual(self.exact_failures(result), [],
+                         result["failures"])
+        self.assertTrue(result["ok"], result["failures"])
+        counts = result["counts"]
+        self.assertEqual(counts["signed_finals"], 1)
+        self.assertEqual(counts["exact_covered_finals"], 0)
+        self.assertEqual(counts["exact_exception_finals"], 1)
+        self.assertEqual(counts["exact_uncovered_finals"], 0)
+        # A thin data label is not a lawful exact exception.
+        rows[0]["arbiter_exception"] = {
+            "code": "thin_data", "reason": "thin data",
+            "eventId": "sr:match:0", "market": "Double Chance",
+            "specifier": "", "outcome": "Home or Away"}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertEqual(len(self.exact_failures(result)), 1,
+                         result["failures"])
+        self.assertEqual(
+            result["counts"]["exact_exception_finals"], 0)
+
+    def test_singles_basket_expands_to_one_leg_claims(self):
+        rows = [self.row(0), self.row(1)]
+        slips = {"categories": {
+            "singles_basket": {"legs": [self.leg(rows[0]),
+                                        self.leg(rows[1])]},
+            "single_pick": {"legs": [self.leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertIn("identical_leg_sets_named_differently",
+                      self.codes(result))
+        details = " ".join(f["detail"]
+                           for f in result["failures"])
+        self.assertIn("identical actual code claim", details)
+        self.assertIn("separate one-leg code", details)
+        self.assertEqual(result["counts"]["actual_code_claims"], 3)
+        self.assertEqual(
+            result["counts"]["exact_covered_finals"], 2)
+        self.assertTrue(result["withheld"])
+
+    def test_singles_basket_equal_combined_set_is_disclosed_overlap(self):
+        rows = [self.row(0), self.row(1), self.row(2)]
+        legs = [self.leg(r) for r in rows]
+        slips = {"categories": {
+            "singles_basket": {"legs": list(legs)},
+            "long_50": {"legs": list(legs)}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertNotIn("identical_leg_sets_named_differently",
+                         self.codes(result))
+        self.assertTrue(result["ok"], result["failures"])
+        warnings = [w for w in result["warnings"]
+                    if w["code"]
+                    == "singles_basket_overlap_disclosed"]
+        self.assertEqual(len(warnings), 1, result["warnings"])
+        self.assertIn("separate one-leg codes",
+                      warnings[0]["detail"])
+        self.assertIn("one combined slip", warnings[0]["detail"])
+        self.assertIn("No identical code is sold",
+                      warnings[0]["detail"])
+        overlaps = result["singles_basket_overlaps"]
+        self.assertEqual(len(overlaps), 1)
+        self.assertEqual(overlaps[0]["combined_category"],
+                         "long_50")
+        self.assertEqual(overlaps[0]["leg_count"], 3)
+        self.assertEqual(result["counts"]["actual_code_claims"], 4)
+        self.assertEqual(result["identical_leg_set_groups"], [])
+
+    def test_identical_actual_code_claims_still_hard_fail(self):
+        rows = [self.row(0), self.row(1)]
+        legs = [self.leg(r) for r in rows]
+        slips = {"categories": {
+            "steady_5": {"legs": list(legs)},
+            "banker_treble": {"legs": list(legs)}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertIn("identical_leg_sets_named_differently",
+                      self.codes(result))
+        details = " ".join(f["detail"]
+                           for f in result["failures"])
+        self.assertIn("identical actual code claim", details)
+        self.assertEqual(result["counts"]["actual_code_claims"], 2)
+        self.assertEqual(
+            sorted(result["identical_leg_set_groups"][0]),
+            ["banker_treble", "steady_5"])
+        self.assertTrue(result["withheld"])
+        self.assertFalse(result["booking_allowed"])
+
+    def test_enhanced_identical_to_three_odds_gets_no_basket_exception(self):
+        rows = [self.row(i, market="Over/Under",
+                         specifier="total=1.5",
+                         outcome="Over 1.5", odds=1.40)
+                for i in range(2)]
+        legs = [self.leg(r) for r in rows]
+        slips = {"categories": {
+            "three_odds": {"legs": list(legs)},
+            "three_odds_enhanced": {"legs": list(legs)}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        self.assertIn("identical_leg_sets_named_differently",
+                      self.codes(result))
+        details = " ".join(f["detail"]
+                           for f in result["failures"])
+        self.assertIn("identical actual code claim", details)
+        self.assertIn("no Singles Basket exception", details)
+        self.assertEqual(result["singles_basket_overlaps"], [])
+        self.assertNotIn(
+            "singles_basket_overlap_disclosed",
+            [w["code"] for w in result["warnings"]])
+        self.assertTrue(result["withheld"])
+
+    def test_verifier_odds_mismatch_still_hard_fails(self):
+        rows = [self.row(0, odds=1.50)]
+        finals = [dict(rows[0]["arbiter"]["final_pick"], odds=1.28,
+                       thin_data=False, data_tier="full")]
+        slips = {"categories": {
+            "steady_5": {"legs": [self.leg(rows[0])]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows, finals),
+            slips=slips)
+        self.assertIn("booked_leg_odds_mismatch",
+                      self.codes(result))
+        details = " ".join(f["detail"]
+                           for f in result["failures"])
+        self.assertIn("signed final odds", details)
+        self.assertEqual(
+            result["counts"]["exact_covered_finals"], 1)
+        self.assertEqual(
+            result["counts"]["exact_uncovered_finals"], 0)
+        self.assertTrue(result["withheld"])
+
+    def test_overnight_booked_exception_does_not_widen(self):
+        rows = [self.row(0)]
+        carried = self.leg(
+            rows[0], market="Over/Under", specifier="total=2.5",
+            outcome="Over 2.5", odds=2.10,
+            early_pass_done=True)
+        slips = {"categories": {"overnight": {"legs": [carried]}}}
+        result = verifier.verify_board(
+            rows, arbiter_record=self.record(rows), slips=slips)
+        failures = self.exact_failures(result)
+        self.assertEqual(len(failures), 1, result["failures"])
+        self.assertIn("overnight", failures[0]["detail"])
+        self.assertIn("already-booked Overnight exception",
+                      failures[0]["detail"])
+        self.assertIn("does not cure", failures[0]["detail"])
+        counts = result["counts"]
+        self.assertEqual(counts["synthetic_only_finals"], 1)
+        self.assertEqual(counts["exact_covered_finals"], 0)
+        self.assertTrue(result["withheld"])
 
 
 if __name__ == "__main__":

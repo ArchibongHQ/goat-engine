@@ -612,13 +612,20 @@ class RepetitionScope(unittest.TestCase):
         # and the two leg sets differ, so no identical leg
         # set failure stands either. Twelve entries over
         # five unique fixtures is a ratio of 2.40, above the
-        # 2.00 warning ceiling.
+        # 2.00 warning ceiling. Test-change-reason: lane 616
+        # commit 4 exact gate, 25 Dec 2026. The seven signed
+        # finals outside the scoped core slips reach Singles
+        # Basket separate one-leg codes, which repetition
+        # scope already exempts, so the warning counts stand
+        # and no exact final is silently dropped.
         rows = [row(i) for i in range(12)]
         slips = {"categories": {
             "steady_5": {"legs": [leg(rows[i]) for i in
                                   (0, 1, 2, 3, 4, 0, 1)]},
             "banker_treble": {"legs": [leg(rows[i]) for i in
                                        (0, 1, 2, 3, 4)]},
+            "singles_basket": {"legs": [leg(r)
+                                        for r in rows[5:]]},
         }}
         result = verifier.verify_board(
             rows, arbiter_record=record(rows), slips=slips)
