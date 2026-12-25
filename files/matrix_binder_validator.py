@@ -684,6 +684,10 @@ class _Failures:
         self._seen = set()
 
     def add(self, code, row_id, field_path, observed=None):
+        # An unhashable row_id shape must never crash the failure
+        # set; it reads as no row, the row_unknown failure names it.
+        if not isinstance(row_id, str):
+            row_id = None
         key = (code, row_id, field_path)
         if key in self._seen:
             return
@@ -823,7 +827,13 @@ def _resolve_artefact(item, roots, row_id, path, failures):
     """Raw artefact bytes or None, with root containment enforced."""
     root_name = item.get("artefact_root")
     rel = item.get("artefact_path")
-    if not isinstance(root_name, str) or root_name not in roots \
+    # Roots are caller shape too: a non-record roots value or a
+    # non-path root value names field_type_invalid, never a
+    # TypeError out of Path construction.
+    if not isinstance(roots, dict) \
+            or not isinstance(root_name, str) \
+            or root_name not in roots \
+            or not isinstance(roots[root_name], (str, Path)) \
             or not _nonempty(rel):
         failures.add("field_type_invalid", row_id, path + "/artefact_path")
         return None
@@ -842,6 +852,10 @@ def _resolve_artefact(item, roots, row_id, path, failures):
         for other_name, other_root in roots.items():
             if other_name == root_name:
                 continue
+            if not isinstance(other_root, (str, Path)):
+                failures.add("field_type_invalid", row_id,
+                             path + "/artefact_root")
+                return None
             other = (Path(other_root).resolve() / rel_path).resolve()
             if other.is_file():
                 failures.add("artefact_root_mismatch", row_id,
@@ -857,8 +871,9 @@ def _extract(data, field_path, extractor_id, extractors, row_id,
              path, failures):
     """Extracted field value, or the _MISSING sentinel."""
     if extractor_id is not None:
-        fn = (extractors or {}).get(extractor_id) \
-            if isinstance(extractor_id, str) else None
+        fn = extractors.get(extractor_id) \
+            if isinstance(extractor_id, str) \
+            and isinstance(extractors, dict) else None
         if fn is None:
             failures.add("extractor_unsupported", row_id,
                          path + "/extractor_id")
@@ -2088,6 +2103,21 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
     summary. Returns the exact verdict object. Decision ready is
     not a lift and grants nothing."""
     failures = _Failures()
+    if not isinstance(binder_bytes, (bytes, bytearray)):
+        return _empty_verdict("field_type_invalid", None, _sha(b""))
+    binder_bytes = bytes(binder_bytes)
+    optional = []
+    for name, value in (
+            ("matrix_source_bytes", matrix_source_bytes),
+            ("decision_record_bytes", decision_record_bytes),
+            ("prior_binder_bytes", prior_binder_bytes)):
+        if value is not None and not isinstance(
+                value, (bytes, bytearray)):
+            failures.add("field_type_invalid", None, name)
+            value = None
+        optional.append(bytes(value) if value is not None else None)
+    (matrix_source_bytes, decision_record_bytes,
+     prior_binder_bytes) = optional
     try:
         binder = _strict_parse(binder_bytes)
     except _ParseRefusal as refusal:

@@ -643,5 +643,190 @@ class Lane828Tests(unittest.TestCase):
         self.assertIn("invalid_json", verdict["failure_codes"])
 
 
+class Lane842Tests(unittest.TestCase):
+    """Lane 837 residual lows: unhashable shapes, attestation."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fx = Fixture(self.tmp.name)
+        self.binder, self.raw, self.prov = producer.produce_candidate(
+            self.fx.spec())
+        self.roots = {"run_folder": self.fx.run,
+                      "repository": self.fx.repo}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def ruling_binder(self):
+        spec = self.fx.spec()
+        row = spec["rows"][8]
+        ruling = self.fx.ruling(
+            "D09", related_narrowing_sha256=["1" * 64])
+        record = (ruling["exact_text"] + "\n").encode()
+        ruling["record_file_sha256"] = sha(record)
+        row.update(status_after="violated", remainder="Synthetic gap.",
+                   ship_disposition="ruled_for_board", ruling=ruling)
+        binder, raw, _prov = producer.produce_candidate(spec)
+        return binder, raw, record
+
+    def test_recompute_unhashable_row_fields_named(self):
+        for field, value in (("status_after", ["proven"]),
+                             ("ship_disposition", {"x": 1})):
+            binder = copy.deepcopy(self.binder)
+            binder["rows"][0][field] = value
+            verdict = producer.recompute_binder(
+                json.dumps(binder).encode(), self.roots,
+                matrix_source_bytes=MATRIX)
+            self.assertFalse(verdict["counts_match"], field)
+            self.assertFalse(verdict["decision_ready"], field)
+            self.assertFalse(
+                verdict["decision_ready_grants_anything"], field)
+            self.assertIn("field_type_invalid",
+                          verdict["failure_codes"], field)
+
+    def test_validator_roots_values_named_no_traceback(self):
+        verdict = producer.recompute_binder(
+            self.raw,
+            {"run_folder": 123, "repository": self.fx.repo},
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["decision_ready"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["evidence"][0]["artefact_path"] = (
+            "missing.json")
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(),
+            {"run_folder": self.fx.run, "repository": 123},
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["decision_ready"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        verdict = validator.validate_binder(self.raw, ["run_folder"])
+        self.assertFalse(verdict["decision_ready"])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["evidence"][0]["extractor_id"] = "syn842"
+        verdict = validator.validate_binder(
+            json.dumps(binder).encode(), self.roots, extractors=[])
+        self.assertFalse(verdict["decision_ready"])
+        self.assertIn("extractor_unsupported",
+                      [f["code"] for f in verdict["failures"]])
+        binder = copy.deepcopy(self.binder)
+        binder["rows"][0]["row_id"] = ["D01"]
+        binder["rows"][0]["evidence"][0]["artefact_path"] = []
+        verdict = producer.recompute_binder(
+            json.dumps(binder).encode(), self.roots,
+            matrix_source_bytes=MATRIX)
+        self.assertFalse(verdict["decision_ready"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        for kwargs in ({"matrix_source_bytes": "not-bytes"},
+                       {"decision_record_bytes": "not-bytes"},
+                       {"prior_binder_bytes": "not-bytes"}):
+            verdict = validator.validate_binder(
+                self.raw, self.roots, **kwargs)
+            self.assertFalse(verdict["decision_ready"], kwargs)
+            self.assertIn("field_type_invalid",
+                          [f["code"] for f in verdict["failures"]],
+                          kwargs)
+        verdict = validator.validate_binder("not-bytes", self.roots)
+        self.assertFalse(verdict["decision_ready"])
+        self.assertIn("field_type_invalid",
+                      [f["code"] for f in verdict["failures"]])
+
+    def test_attestation_prior_rows_shape_never_empties(self):
+        binder, raw, record = self.ruling_binder()
+        prior = copy.deepcopy(binder)
+        first = copy.deepcopy(prior["rows"][8])
+        first["ruling"]["related_narrowing_sha256"] = [
+            "1" * 64, "2" * 64]
+        second = copy.deepcopy(prior["rows"][8])
+        second["ruling"]["related_narrowing_sha256"] = []
+        prior["rows"] = [first, second]
+        verdict = producer.evaluate_attestations(
+            raw, decision_record_bytes=record,
+            prior_binder_bytes=json.dumps(prior).encode())
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("prior_binder_unparseable",
+                      verdict["failure_codes"])
+        for rows in ([["not-a-record"]],
+                     [{"row_id": ["D09"], "ruling": None}],
+                     [{"row_id": "D09", "ruling": "not-a-record"}],
+                     [{"ruling": None}]):
+            prior = copy.deepcopy(binder)
+            prior["rows"] = rows
+            verdict = producer.evaluate_attestations(
+                raw, decision_record_bytes=record,
+                prior_binder_bytes=json.dumps(prior).encode())
+            self.assertFalse(verdict["attestation_ok"], rows)
+            self.assertIn("prior_binder_unparseable",
+                          verdict["failure_codes"], rows)
+
+    def test_attestation_roles_text_d06_shapes_named(self):
+        for field in ("producer_role", "reviewer_role"):
+            binder = copy.deepcopy(self.binder)
+            item = binder["rows"][0]["evidence"][0]
+            item[field] = ["role"]
+            item["reviewer_attested"] = False
+            verdict = producer.evaluate_attestations(
+                json.dumps(binder).encode())
+            self.assertFalse(verdict["attestation_ok"], field)
+            self.assertIn("field_type_invalid",
+                          verdict["failure_codes"], field)
+        binder, _raw, record = self.ruling_binder()
+        bad = copy.deepcopy(binder)
+        ruling = bad["rows"][8]["ruling"]
+        ruling["exact_text"] = ""
+        ruling["exact_text_sha256"] = sha(b"")
+        ruling["record_file_sha256"] = sha(record)
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode(), decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+        for d06 in ("not-a-record", None,
+                    {"scope_matches_gap_class_attested": False,
+                     "scope_attested_by_role": ""}):
+            bad = copy.deepcopy(binder)
+            bad["rows"][5]["ruling"] = {
+                "exact_text": "Synthetic D06 shape.",
+                "exact_text_sha256": sha(b"Synthetic D06 shape."),
+                "recorded_at_wat": "2026-12-25T22:10:00+01:00",
+                "readback_verified": True,
+                "related_narrowing_sha256": [],
+                "d06_ruling": d06,
+            }
+            verdict = producer.evaluate_attestations(
+                json.dumps(bad).encode())
+            self.assertFalse(verdict["attestation_ok"], d06)
+            self.assertTrue(
+                {"field_type_invalid",
+                 "d06_ruling_scope_unattested"}
+                & set(verdict["failure_codes"]), d06)
+        bad = copy.deepcopy(binder)
+        bad["rows"][8]["ruling"]["d06_ruling"] = {
+            "scope_matches_gap_class_attested": True}
+        verdict = producer.evaluate_attestations(
+            json.dumps(bad).encode(), decision_record_bytes=record)
+        self.assertFalse(verdict["attestation_ok"])
+        self.assertIn("field_type_invalid", verdict["failure_codes"])
+
+    def test_frozen_source_exact_bytes_shape_narrowed(self):
+        def refuse(spec):
+            with self.assertRaises(
+                    producer.ProducerRefusal) as caught:
+                producer.produce_candidate(spec)
+            return caught.exception.code
+        spec = self.fx.spec()
+        content = spec["frozen_status_source"]["content"]
+        spec["frozen_status_source"]["content"] = content.decode()
+        self.assertEqual(refuse(spec),
+                         "frozen_status_source_mismatch")
+        spec = self.fx.spec()
+        spec["frozen_status_source"]["extra"] = True
+        self.assertEqual(refuse(spec),
+                         "frozen_status_source_mismatch")
+        spec = self.fx.spec()
+        spec["frozen_status_source"]["path"] = "./frozen-status.json"
+        self.assertEqual(refuse(spec),
+                         "frozen_status_source_mismatch")
+
+
 if __name__ == "__main__":
     unittest.main()

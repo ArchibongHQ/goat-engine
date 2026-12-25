@@ -112,8 +112,8 @@ def _shape_ok(value, path=()):
 
     Records, lists, strings without lone surrogates, finite
     numbers, booleans, and null only, depth capped like the
-    validator parse. The frozen status source content is the one
-    bytes field and is judged by its own hash check.
+    validator parse. The frozen status source content is judged
+    by the provenance check, which requires exact bytes.
     """
     if path == ("frozen_status_source", "content"):
         return isinstance(value, (bytes, bytearray, str))
@@ -291,8 +291,10 @@ def produce_candidate(spec):
     binder hash, for the S3 freeze record beside the binder hash.
     Raises ProducerRefusal with a named code on any unbound shape.
     Derives no status, judges no real binder, and grants nothing.
-    The frozen status source content must be the exact frozen
-    artefact bytes in the shape {"status_before": {row: status}};
+    The frozen status source record carries exactly path, sha256,
+    bytes, and content, the path has no dot segment, and the
+    content must be the exact frozen artefact bytes, never text
+    re-encoded here, in the shape {"status_before": {row: status}};
     S3 sources that artefact and records its hash, never a silent
     transform of some other census format. Board date truth is
     owned by the validator expected date and the S3 caller.
@@ -346,16 +348,14 @@ def produce_candidate(spec):
     frozen_source = spec.get("frozen_status_source")
     source_map = None
     if isinstance(frozen_source, dict) \
+            and set(frozen_source) == {
+                "path", "sha256", "bytes", "content"} \
             and _nonempty(frozen_source.get("path")) \
             and not Path(frozen_source["path"]).is_absolute() \
-            and ".." not in Path(frozen_source["path"]).parts:
+            and ".." not in Path(frozen_source["path"]).parts \
+            and "." not in frozen_source["path"].split("/"):
         content = frozen_source.get("content")
-        if isinstance(content, str):
-            try:
-                content = content.encode("utf-8")
-            except UnicodeEncodeError:
-                content = None
-        elif isinstance(content, bytearray):
+        if isinstance(content, bytearray):
             content = bytes(content)
         elif not isinstance(content, bytes):
             content = None
@@ -710,17 +710,29 @@ def recompute_binder(binder_bytes, roots, matrix_source_bytes=None,
             failures.append("inventory_hash_mismatch")
         status_counts = {value: 0 for value in STATUS_VALUES}
         disposition_counts = {value: 0 for value in DISPOSITION_VALUES}
+        counts_shape_invalid = False
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            if row.get("status_after") in status_counts:
-                status_counts[row["status_after"]] += 1
-            if row.get("ship_disposition") in disposition_counts:
-                disposition_counts[row["ship_disposition"]] += 1
+            # Type guard before dict membership: an unhashable
+            # list or record status must name field_type_invalid,
+            # never raise TypeError out of the counts loop.
+            status = row.get("status_after")
+            if not isinstance(status, str):
+                counts_shape_invalid = True
+            elif status in status_counts:
+                status_counts[status] += 1
+            disposition = row.get("ship_disposition")
+            if not isinstance(disposition, str):
+                counts_shape_invalid = True
+            elif disposition in disposition_counts:
+                disposition_counts[disposition] += 1
+        if counts_shape_invalid:
+            failures.append("field_type_invalid")
         recorded = binder.get("counts")
         if not isinstance(recorded, dict):
             recorded = {}
-        counts_match = _counts_equal(
+        counts_match = not counts_shape_invalid and _counts_equal(
             recorded.get("status"), status_counts) and _counts_equal(
                 recorded.get("disposition"), disposition_counts)
         if not counts_match:
@@ -804,9 +816,14 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
     Invalid frozen, recorded, captured, and attested times name
     field_type_invalid instead of skipping their window. The D06
     attester must be a nonempty role separate from creator and
-    evidence producers. A supplied prior binder that does not
-    strict-parse names prior_binder_unparseable instead of
-    emptying append-only checking. Related narrowing hashes are
+    evidence producers, and every evidence producer and reviewer
+    role must be a nonempty string attested or not. Ruling exact
+    text must be nonempty, a D06 ruling must carry its D06 object
+    with scope attested, and a D06 object on another row refuses.
+    A supplied prior binder that does not strict-parse, or whose
+    rows are not records with a string row_id once each, names
+    prior_binder_unparseable instead of emptying or last-wins
+    shrinking append-only checking. Related narrowing hashes are
     append-only against that prior: a removed hash refuses, and
     a related hash alone never covers a row. Malformed shapes
     refuse by name, never by traceback. Exotic spelling residue
@@ -846,19 +863,32 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
                 failures.append("prior_binder_unparseable")
                 prior_rows = []
             for row in prior_rows:
-                if not isinstance(row, dict):
+                # Prior row shape is part of the append-only claim:
+                # a non-record row, a non-string row_id, a present
+                # non-record ruling, or a duplicate row_id must
+                # name prior_binder_unparseable, never skip or
+                # last-wins shrink the related set being checked.
+                if not isinstance(row, dict) \
+                        or not _nonempty(row.get("row_id")) \
+                        or row["row_id"] in prior_related:
+                    failures.append("prior_binder_unparseable")
                     continue
                 ruling = row.get("ruling")
+                if ruling is None:
+                    prior_related[row["row_id"]] = set()
+                    continue
                 if not isinstance(ruling, dict):
+                    failures.append("prior_binder_unparseable")
+                    prior_related[row["row_id"]] = set()
                     continue
                 related = ruling.get("related_narrowing_sha256")
                 if not isinstance(related, list) or any(
                         not _is_hash(item) for item in related):
                     failures.append(
                         "related_narrowing_not_append_only_set")
+                    prior_related[row["row_id"]] = set()
                     continue
-                if isinstance(row.get("row_id"), str):
-                    prior_related[row["row_id"]] = set(related)
+                prior_related[row["row_id"]] = set(related)
     rows = binder.get("rows")
     if not isinstance(rows, list):
         failures.append("field_type_invalid")
@@ -882,7 +912,11 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             producer_role = item.get("producer_role")
             if _nonempty(producer_role):
                 producers.add(producer_role)
-            elif item.get("reviewer_attested"):
+            else:
+                # Separation cannot be judged on a malformed role
+                # whether or not the item claims attestation.
+                failures.append("field_type_invalid")
+            if not _nonempty(item.get("reviewer_role")):
                 failures.append("field_type_invalid")
             if item.get("source_kind") in validator.TRACEABILITY_KINDS \
                     and item.get("reviewer_attested"):
@@ -908,9 +942,11 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
             "assent are owned by producer, attestation, and S3 "
             "record reading." % row_id)
         text = ruling.get("exact_text")
-        if not isinstance(text, str):
+        if not _nonempty(text):
+            # Empty text binds vacuously to every record; the
+            # producer and validator both require nonempty words.
             failures.append("field_type_invalid")
-            text = ""
+            text = text if isinstance(text, str) else ""
         try:
             text_bytes = text.encode("utf-8")
         except UnicodeEncodeError:
@@ -948,8 +984,19 @@ def evaluate_attestations(binder_bytes, decision_record_bytes=None,
                 "with discussion cost stated; homoglyph skeleton "
                 "not in bytes." % (row_id, ", ".join(residue)))
         d06 = ruling.get("d06_ruling")
-        if isinstance(d06, dict) \
-                and d06.get("scope_matches_gap_class_attested"):
+        if row_id == "D06" and d06 is None:
+            failures.append("field_type_invalid")
+        elif d06 is not None and row_id != "D06":
+            failures.append("field_type_invalid")
+        elif d06 is not None and not isinstance(d06, dict):
+            failures.append("field_type_invalid")
+        elif isinstance(d06, dict) and d06.get(
+                "scope_matches_gap_class_attested") is not True:
+            # A present D06 ruling with scope unattested, false,
+            # or malformed is inside the separation claim; the
+            # validator names the same code on its path.
+            failures.append("d06_ruling_scope_unattested")
+        elif isinstance(d06, dict):
             attester = d06.get("scope_attested_by_role")
             if not _nonempty(attester) or attester == creator \
                     or attester in producers:
