@@ -485,8 +485,9 @@ class ParserTotalsNeverCoerced(unittest.TestCase):
                             for r in reasons), reasons)
         record, reasons = self.parse(template(matches_sample="12"))
         self.assertIsNone(record)
-        self.assertTrue(any("below minimum" in r
-                            for r in reasons), reasons)
+        self.assertTrue(any(
+            "matches_sample not a finite number" in r
+            for r in reasons), reasons)
 
     def test_measured_side_never_coerced(self):
         for pair in ({"xgf": "1.6", "xga": "1.0"},
@@ -496,6 +497,132 @@ class ParserTotalsNeverCoerced(unittest.TestCase):
                 aimode_xg.measured_side(event, "home"), pair)
         event = {"xg": {"home": {"xgf": 1.6, "xga": 1.0}}}
         self.assertTrue(aimode_xg.measured_side(event, "home"))
+
+
+class ParserRateSpellings(unittest.TestCase):
+    """Lane744: duplicate rate spellings judged like totals.
+
+    Every stated rate spelling for and against is visible to
+    the parser and the canonical map. Equal duplicates
+    collapse, different duplicates conflict by name and never
+    first-wins, non-numeric stated rates refuse by name and
+    are never coerced or echoed, null beside numeric
+    conflicts, and a lone null rate stays lawful absence the
+    judged total may derive over.
+    """
+
+    def parse(self, row):
+        return aimode_xg.parse_answer(row, "Alpha FC")
+
+    def assertConflict(self, row):
+        record, reasons = self.parse(row)
+        self.assertIsNone(record, reasons)
+        self.assertTrue(any("xg_name_conflict" in r
+                            for r in reasons), reasons)
+        return reasons
+
+    def test_duplicate_different_rates_never_first_wins(self):
+        for over in ({"xgf_per_match": 1.9}, {"xg_for": 1.9},
+                     {"xgf": 1.9}, {"xga_per_match": 0.9},
+                     {"xg_against": 0.9}, {"xga": 0.9}):
+            self.assertConflict(template(**over))
+
+    def test_equal_rate_spellings_collapse(self):
+        record, reasons = self.parse(template(
+            xgf_per_match=1.6, xg_for=1.6, xgf=1.6,
+            xga_per_match=1.0, xg_against=1.0, xga=1.0))
+        self.assertEqual(reasons, [])
+        self.assertEqual((record["xgf"], record["xga"]),
+                         (1.6, 1.0))
+
+    def test_lone_alternate_rate_spelling_carries(self):
+        row = template()
+        del row["xg_for_per_match"], row["xg_against_per_match"]
+        del row["xg_for_total"], row["xg_against_total"]
+        row["xgf"] = 1.6
+        row["xg_against"] = 1.0
+        record, reasons = self.parse(row)
+        self.assertEqual(reasons, [])
+        self.assertEqual((record["xgf"], record["xga"]),
+                         (1.6, 1.0))
+
+    def test_string_rate_duplicate_refuses_never_echoed(self):
+        reasons = self.assertConflict(
+            template(xgf_per_match="9.99"))
+        self.assertTrue(any(
+            "xg_for_per_match not a finite number" in r
+            for r in reasons), reasons)
+        self.assertNotIn("9.99", " ".join(reasons))
+
+    def test_boolean_rate_crafted_refuses(self):
+        reasons = self.assertConflict(template(
+            xg_for_per_match=1.0, xg_for_total=12.0, xgf=True))
+        self.assertTrue(any(
+            "xg_for_per_match not a finite number" in r
+            for r in reasons), reasons)
+        row = template(xg_for_total=12.0)
+        del row["xg_for_per_match"]
+        row["xgf_per_match"] = True
+        record, reasons = self.parse(row)
+        self.assertIsNone(record)
+        self.assertTrue(any(
+            "xg_for_per_match not a finite number" in r
+            for r in reasons), reasons)
+
+    def test_non_numeric_rate_shapes_refuse_by_name(self):
+        for bad in ([1.6], {"rate": 1.6}, math.nan, math.inf,
+                    -math.inf):
+            row = template()
+            del row["xg_for_per_match"]
+            row["xgf"] = bad
+            record, reasons = self.parse(row)
+            self.assertIsNone(record, bad)
+            self.assertTrue(any(
+                "xg_for_per_match not a finite number" in r
+                for r in reasons), (bad, reasons))
+
+    def test_null_beside_numeric_rate_conflicts(self):
+        self.assertConflict(template(
+            xg_for_per_match=None, xgf_per_match=1.6))
+        self.assertConflict(template(xgf=None))
+        self.assertConflict(template(
+            xg_against_per_match=None, xga=1.0))
+
+    def test_lone_null_rate_derives_from_judged_total(self):
+        record, reasons = self.parse(template(
+            xg_for_per_match=None, xg_against_per_match=None))
+        self.assertEqual(reasons, [])
+        self.assertEqual((record["xgf"], record["xga"]),
+                         (1.6, 1.0))
+
+    def test_sample_spellings_conflict_judged(self):
+        self.assertConflict(template(matches=11))
+        self.assertConflict(template(n=11))
+        self.assertConflict(template(
+            matches_sample=None, matches=12))
+        reasons = self.assertConflict(template(matches="99"))
+        self.assertTrue(any(
+            "matches_sample not a finite number" in r
+            for r in reasons), reasons)
+        self.assertNotIn("99", " ".join(reasons))
+        record, reasons = self.parse(template(matches=12, n=12))
+        self.assertEqual(reasons, [])
+        self.assertEqual(record["n"], 12)
+
+    def test_boundary_rate_not_numeric_named(self):
+        for over, code in (
+                ({"xg_for": "1.6"}, "xg_for_not_numeric"),
+                ({"xg_for": True}, "xg_for_not_numeric"),
+                ({"xg_against": [1.0]},
+                 "xg_against_not_numeric"),
+                ({"matches": "12"}, "matches_not_numeric")):
+            payload, why = validate(canonical(**over))
+            self.assertIsNone(payload, over)
+            self.assertIn(code, why, over)
+        payload, why = validate(canonical(
+            xg_for=None, xgf=1.6))
+        self.assertIsNone(payload)
+        self.assertIn("xg_name_conflict", why)
 
 
 if __name__ == "__main__":
