@@ -102,7 +102,6 @@ class BoardVerifier(unittest.TestCase):
         codes = {f["code"] for f in result["failures"]}
         for expected in (
                 "slip_coverage_collapsed",
-                "slip_repetition_collapsed",
                 "final_thin_mismatch",
                 "headline_differs_from_final",
                 "written_headline_differs_from_final",
@@ -114,6 +113,14 @@ class BoardVerifier(unittest.TestCase):
         self.assertEqual(result["counts"]["unique_booked"], 6)
         self.assertEqual(result["counts"]["booked_entries"], 13)
         self.assertGreater(result["counts"]["repetition_ratio"], 2)
+        # Peter discarded the overlap cap as a fence on
+        # 24 December 2026: repetition above the ceiling is
+        # a named warning with a fix item, never a failure
+        # by itself. The coverage collapse above still
+        # withholds this board.
+        warning_codes = {w["code"] for w in result["warnings"]}
+        self.assertIn("slip_repetition_high", warning_codes)
+        self.assertNotIn("slip_repetition_collapsed", codes)
 
     def test_real_replacement_records_are_withheld(self):
         needed = ("verdicts_arbiter.json", "arbiter_record.json",

@@ -138,7 +138,7 @@ def test_clean_floor_and_lottery_label():
     # the clean floor as a fence. Below-floor legs are retained
     # on clean categories, singles and Lottery alike, stamped
     # below_clean_floor with a ranking penalty and labelled
-    # with the literal words negative lb_ev. The Lottery label
+    # with the literal words cautious value margin below. The Lottery label
     # itself stays.
     poor = [pick(i, lower_bound_ev=-0.30) for i in range(10)]
     built = slips_mod.build_slips(poor)
@@ -150,7 +150,7 @@ def test_clean_floor_and_lottery_label():
                    for leg in slip["legs"]), key
         assert all(leg["clean_floor_penalty_pts"] > 0
                    for leg in slip["legs"]), key
-        assert any("negative lb_ev" in note
+        assert any("cautious value margin below" in note
                    for note in slip["notes"]), key
     lottery = next(s for s in built if s["key"] == "lottery_ticket")
     assert lottery["labelled_lottery"] is True

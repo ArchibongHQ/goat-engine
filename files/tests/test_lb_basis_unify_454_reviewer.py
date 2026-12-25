@@ -45,7 +45,7 @@ class TestReviewerLbEdges(unittest.TestCase):
         # floor the leg is admitted with no penalty and no
         # below-floor stamp. One ten-thousandth below it the
         # leg is still admitted, now stamped below_clean_floor
-        # with a ranking penalty and a negative lb_ev label.
+        # with a ranking penalty and a cautious value margin below label.
         leg = _leg(lb_ev=lp.CLEAN_LB_FLOOR, lb_basis=lp.LB_BASIS)
         self.assertTrue(lp.clean_lb_ok("top_5", leg))
         self.assertFalse(lp.below_clean_floor(leg))
@@ -54,7 +54,7 @@ class TestReviewerLbEdges(unittest.TestCase):
         self.assertTrue(lp.clean_lb_ok("top_5", leg))
         self.assertTrue(lp.below_clean_floor(leg))
         self.assertGreater(lp.clean_floor_penalty_pts(leg), 0)
-        self.assertIn("negative lb_ev",
+        self.assertIn("cautious value margin below",
                       lp.lottery_label("top_5", [leg]))
 
 

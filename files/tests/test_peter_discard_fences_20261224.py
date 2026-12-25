@@ -55,7 +55,7 @@ class CleanFloorIsPenaltyNotFence(unittest.TestCase):
             leg_parity.clean_floor_penalty_pts(leg(lb_ev=-0.10)), 0.0)
         self.assertTrue(leg_parity.below_clean_floor(leg()))
         label = leg_parity.lottery_label("steady_5", [leg(), leg("e2", -0.1)])
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
         self.assertIn("1 of 2", label)
         lottery = leg_parity.lottery_label("lottery_ticket", [leg()])
         self.assertIn("Lottery ticket", lottery)

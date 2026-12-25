@@ -3,7 +3,7 @@
 Golden fixtures: Alvechurch (themed leg opposite verdict/story),
 Peterborough (DNB leg, no lb/cal fields, UNVERIFIABLE, bound odds
 shortened), Zaragoza (c_hat 0 backfill). Clean slips exclude
-negative lb_ev; Lottery keeps them labelled.
+cautious value margin below; Lottery keeps them labelled.
 """
 import os
 import sys
@@ -131,7 +131,7 @@ class TestCleanLbEv(unittest.TestCase):
                          ["a", "b", "c"])
         self.assertEqual(removed, [])
         self.assertIn("2 of 3", label)
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
 
     def test_lottery_keeps_labelled(self):
         # Option A fence: below-clean-floor leg b stays labelled;
@@ -140,10 +140,10 @@ class TestCleanLbEv(unittest.TestCase):
             "lottery_ticket", self._legs())
         self.assertEqual([l["eventId"] for l in kept], ["a", "b"])
         self.assertEqual([l["eventId"] for l in removed], ["c"])
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
         self.assertIn("Lottery", label)
 
-    # Peter, 15 Dec 2026: negative lb_ev is excluded from every
+    # Peter, 15 Dec 2026: cautious value margin below is excluded from every
     # clean slip; only the Lottery keeps it, labelled. The
     # already-booked Overnight record is the one other exception,
     # labelled, because its legs cannot be unbooked. Regression:
@@ -164,7 +164,7 @@ class TestCleanLbEv(unittest.TestCase):
                 self.assertEqual([l["eventId"] for l in kept],
                                  ["a", "b", "c"])
                 self.assertEqual(removed, [])
-                self.assertIn("negative lb_ev", label)
+                self.assertIn("cautious value margin below", label)
                 self.assertTrue(lp.clean_lb_ok(
                     category, {"lb_ev": -0.476}))
                 self.assertTrue(lp.below_clean_floor(
@@ -182,7 +182,7 @@ class TestCleanLbEv(unittest.TestCase):
             "overnight", self._legs())
         self.assertEqual(len(kept), 3)
         self.assertEqual(removed, [])
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
 
     def test_unknown_category_is_clean_not_label_only(self):
         # Test-change-reason: Peter 24 Dec 2026 discard
@@ -192,7 +192,7 @@ class TestCleanLbEv(unittest.TestCase):
         self.assertEqual([l["eventId"] for l in kept],
                          ["a", "b", "c"])
         self.assertEqual(removed, [])
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
 
     def test_category_sets_partition_the_approved_slips(self):
         import json
@@ -279,14 +279,14 @@ class TestCleanLbEv(unittest.TestCase):
                          ["a", "b", "c"])
         self.assertFalse(any(r == "negative_lb_ev"
                              for _l, r in removed))
-        self.assertIn("negative lb_ev",
+        self.assertIn("cautious value margin below",
                       rec.get("lottery_label") or "")
         kept, removed, rec = slip_gate.enforce_post_backfill(
             "lottery_ticket", self._legs(), 3, {})
         self.assertEqual(len(kept), 2)
         self.assertEqual([r for _l, r in removed],
                          ["lottery_fence"])
-        self.assertIn("negative lb_ev", rec.get("lottery_label") or "")
+        self.assertIn("cautious value margin below", rec.get("lottery_label") or "")
 
 
 class TestShippedAudit(unittest.TestCase):
@@ -314,7 +314,7 @@ class TestShippedAudit(unittest.TestCase):
         self.assertTrue(lp.audit_shipped_legs(clean, [v]))
         lot = [{"name": "Lottery ticket", "category": "lottery_ticket",
                 "legs": [l],
-                "notes": ["Lottery ticket: 1 leg(s) negative lb_ev, "
+                "notes": ["Lottery ticket: 1 leg(s) cautious value margin below, "
                           "labelled, no edge claimed"]}]
         self.assertEqual(lp.audit_shipped_legs(lot, [v]), [])
 
@@ -324,7 +324,7 @@ class TestShippedAudit(unittest.TestCase):
         # any category. An unlabelled one still fails, below.
         v = verdict()
         l = dict(v, lb_ev=-0.476, lb_chance=0.4721)
-        note = ["%s: 1 of 1 leg(s) negative lb_ev (or lb_ev "
+        note = ["%s: 1 of 1 leg(s) cautious value margin below (or cautious value margin "
                 "missing), labelled, no edge claimed"]
         for category in ("hundred_odds", "thousand_odds",
                          "twenty_thousand_odds", "three_odds",
@@ -542,7 +542,7 @@ class TestCleanLbFloor(unittest.TestCase):
         # Label counts only legs below the floor; the leg inside
         # the floor is not counted, whatever its point EV.
         self.assertIn("1 of 2", label)
-        self.assertIn("negative lb_ev", label)
+        self.assertIn("cautious value margin below", label)
 
 
 if __name__ == "__main__":

@@ -33,3 +33,11 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: security-enforcement-scan
+        name: Security Enforcement scan, warnings named, high findings refuse
+        entry: >-
+          sh -c 'python3 .security/security_enforcement.py scan . --tracked-only
+          --baseline .security/baseline.json; test $? -le 1'
+        language: system
+        pass_filenames: false
+        always_run: true

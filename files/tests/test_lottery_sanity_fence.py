@@ -248,7 +248,7 @@ class TestBuilderAdmission(unittest.TestCase):
             lottery.get("shortfall") or ""))
         # Label stays: kept legs fail the clean gate, so the face
         # label must be present.
-        self.assertIn("negative lb_ev", notes)
+        self.assertIn("cautious value margin below", notes)
         # Coherence quarantine: clean-sheet leg on no slip at all.
         for name, slip in built.items():
             self.assertNotIn(
@@ -358,7 +358,7 @@ class TestShippedAudit(unittest.TestCase):
         slips = [{"name": "lottery_ticket",
                   "category": "lottery_ticket",
                   "legs": [ajax],
-                  "notes": ["negative lb_ev labelled"]}]
+                  "notes": ["cautious value margin below labelled"]}]
         violations = parity.audit_shipped_legs(slips, [ajax])
         self.assertTrue(any("lottery fence" in v
                             for v in violations), violations)

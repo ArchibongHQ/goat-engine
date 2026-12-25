@@ -810,15 +810,16 @@ def lottery_label(category, legs):
     """Face label when a Lottery/record slip carries legs failing
     the clean gate. Counts only those legs: a leg inside the
     -0.218 floor is clean-eligible and is not counted as
-    negative lb_ev. The literal 'negative lb_ev' text stays:
-    the shipped audit (R31) checks the label carries it."""
+    negative lb_ev. The full-words cautious value margin text stays:
+    the shipped audit (R31) checks the label carries it,
+    and the board writing scan bans the shorthand form."""
     negative = [l for l in legs or [] if below_clean_floor(l)]
     if not negative:
         return None
     name = "Lottery ticket" if _cat(category) in LOTTERY_CATEGORIES \
         else str(category)
     return ("%s: %d of %d leg(s) below the former clean floor "
-            "(negative lb_ev below -0.218, or lb_ev missing), "
+            "(cautious value margin below minus 21.8 points per 100 staked, or cautious value margin missing), "
             "labelled with a ranking penalty, no edge claimed"
             % (name, len(negative), len(legs or [])))
 
@@ -937,9 +938,10 @@ def audit_shipped_legs(slips, verdicts):
         notes = " ".join(str(n) for n in slip.get("notes") or [])
         notes = (notes + " " + str(slip.get("note") or "")).strip()
         label = lottery_label(category, legs)
-        if label and "negative lb_ev" not in notes:
+        if label and "cautious value margin below" not in notes:
             violations.append(
-                "%s: negative lb_ev legs shipped without the "
+                "%s: legs below the former clean floor shipped "
+                "without the "
                 "below clean floor label" % name)
         for leg in legs:
             if not isinstance(leg, dict):

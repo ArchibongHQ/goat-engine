@@ -228,6 +228,46 @@ def _parse_kickoff(event, date):
         return None
 
 
+class _StageClock:
+    """Injected stage time that still advances.
+
+    Starts at the injected epoch, then moves with real elapsed
+    time, and a queue sleep advances it by the slept span instead
+    of waiting in real time. A frozen clock would hang both queue
+    executors: a failed query sets a retry time seconds ahead and
+    a captcha route cools down for fifteen minutes, and neither
+    wake time would ever arrive. Expiry stays governed by the
+    injected time, while retry and cooldown waits still finish.
+    """
+
+    def __init__(self, epoch):
+        self._epoch = float(epoch)
+        self._started = time.monotonic()
+        self._slept = 0.0
+
+    def __call__(self):
+        return (self._epoch + self._slept
+                + (time.monotonic() - self._started))
+
+    def sleep(self, seconds):
+        self._slept += max(0.0, float(seconds))
+
+
+def _clock_for(now):
+    """Epoch clock for queue executors from an injected stage time.
+
+    The stage time may be a datetime or an epoch number. None keeps
+    the real wall clock, which is the production default. An
+    injected time must govern task expiry in the queue executors
+    too, or a replay or test at a fixed time still expires tasks
+    by the wall clock.
+    """
+    if now is None:
+        return time.time
+    epoch = now.timestamp() if isinstance(now, datetime) else float(now)
+    return _StageClock(epoch)
+
+
 def _priority_key(event, date, severity=0, now=None):
     """Future kickoff first, then market count, then severity."""
     now = now or datetime.now(tz=timezone.utc)
@@ -447,7 +487,7 @@ def _guarded_route_ask(route_ask, state):
     return ask
 
 
-def run_query_queue(entries, ask_routes, workers=None):
+def run_query_queue(entries, ask_routes, workers=None, now=None):
     """Run ask routes over a full query queue through one scheduler.
 
     Lane F aimode_backfill_schedule.run_backfill is the only queue
@@ -493,6 +533,7 @@ def run_query_queue(entries, ask_routes, workers=None):
     routes = [sched.Route(name=name, pages=max(1, int(pages)))
               for name, _ask in routes_in]
     queried = [0]
+    clock = _clock_for(now)
 
     def ask(route_name, task):
         if _owner_dead(ask_by_route[route_name]):
@@ -510,7 +551,7 @@ def run_query_queue(entries, ask_routes, workers=None):
             return {"status": "usage_limit",
                     "error": "usage limit on route %s" % route_name,
                     "cooldown_until": schedule.usage_limit_reset_epoch(
-                        text, schedule.time.time())}
+                        text, clock())}
         if text is not None and schedule.is_blocked_answer(text):
             _close_dead_owner(ask_by_route[route_name])
             return {"status": "captcha", "error": "route blocked"}
@@ -532,7 +573,9 @@ def run_query_queue(entries, ask_routes, workers=None):
     sched.run_backfill(
         tasks, routes, ask, merge,
         lambda task: buckets[task.task_id],
-        load1=load1, sleep=lambda seconds: None,
+        load1=load1, clock=clock,
+        sleep=(clock.sleep if isinstance(clock, _StageClock)
+               else lambda seconds: None),
         max_rounds=len(tasks) * (len(routes) + 2) + 5)
     blocked = sorted(r.name for r in routes
                      if r.captcha_count or r.usage_limit_count)
@@ -1300,20 +1343,63 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
         group_routes = [route for route in routes
                         if route.name == "vm:%s" % kind]
         groups.append((kind, group_tasks, group_routes))
+    clock = _clock_for(now)
     child_timeout = None
     if deadline_epoch is not None:
-        child_timeout = max(1.0, deadline_epoch - time.time())
+        child_timeout = max(1.0, deadline_epoch - clock())
+        if isinstance(clock, _StageClock):
+            child_timeout = min(child_timeout, float(timeout_s))
     results = {}
+    group_clocks = []
+    route_copies = []
     shared_checkpoint = schedule.Checkpoint(checkpoint_path)
 
     def run_group(kind, group_tasks, group_routes):
+        group_clock = _clock_for(now)
+        group_clocks.append(group_clock)
+        supervisor_routes = routes
+        shard_routes = group_routes
+        checkpoint_routes = routes
+        if isinstance(group_clock, _StageClock):
+            # Route objects are shared between parallel groups,
+            # and a captcha stamps the cooldown on every route
+            # sharing the egress, using the stamping group clock.
+            # Under an injected stage clock that lets one group
+            # virtual timeline stamp the other group route far
+            # into its future and expire its task unretried. Each
+            # group therefore supervises its own route copies and
+            # the copies merge back below. On the production wall
+            # clock every group reads the same real time and the
+            # shared egress cooldown stays shared, as intended.
+            copies = {}
+            for route in group_routes:
+                copied = schedule.Route(
+                    route.name, healthy=route.healthy,
+                    pages=route.pages,
+                    cooldown_until=route.cooldown_until,
+                    captcha_count=route.captcha_count,
+                    usage_limit_count=route.usage_limit_count,
+                    answered_count=route.answered_count,
+                    egress=route.egress)
+                copies[id(route)] = copied
+                route_copies.append((route, copied, (
+                    route.captcha_count, route.usage_limit_count,
+                    route.answered_count)))
+            supervisor_routes = list(copies.values())
+            shard_routes = supervisor_routes
+            checkpoint_routes = [copies.get(id(route), route)
+                                 for route in routes]
         results[kind] = schedule.supervise_route_agents(
-            group_tasks, routes, launch, merge, bucket_for,
+            group_tasks, supervisor_routes, launch, merge,
+            bucket_for,
             load1=load1, checkpoint=shared_checkpoint,
             checkpoint_state=lambda: (
-                tasks, routes,
+                tasks, checkpoint_routes,
                 {"date": date, "supervisor_pid": os.getpid()}),
-            shard_routes=group_routes,
+            shard_routes=shard_routes, clock=group_clock,
+            sleep=(group_clock.sleep
+                   if isinstance(group_clock, _StageClock)
+                   else time.sleep),
             deadline_epoch=deadline_epoch,
             wait_until_epoch=deadline_epoch,
             child_timeout_s=child_timeout)
@@ -1324,6 +1410,17 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=len(groups)) as pool:
             list(pool.map(lambda group: run_group(*group), groups))
+    # Merge injected-clock route copies back into the shared route
+    # records, so the final checkpoint and cooldown report carry
+    # every group counts and the latest cooldown stamp.
+    for route, copied, base_counts in route_copies:
+        route.cooldown_until = max(route.cooldown_until,
+                                   copied.cooldown_until)
+        route.captcha_count += copied.captcha_count - base_counts[0]
+        route.usage_limit_count += (copied.usage_limit_count
+                                    - base_counts[1])
+        route.answered_count += copied.answered_count - base_counts[2]
+        route.healthy = route.healthy and copied.healthy
     for task in tasks:
         if task.answer is not None and task.status == "merged":
             task.status = "answered"
@@ -1355,8 +1452,11 @@ def supervise_live_query_queue(entries, run_dir, date, workers=None,
             "pending_queries": [task.query for task in tasks
                                 if task.status in ("pending",
                                                    "in_progress")],
-            "cooldown_routes": [route.name for route in routes
-                                if route.cooldown_until > time.time()],
+            "cooldown_routes": [
+                route.name for route in routes
+                if route.cooldown_until > max(
+                    [clock()] + [group_clock()
+                                 for group_clock in group_clocks])],
             "rejected_task_ids": sorted({
                 task_id for result in results.values()
                 for task_id in result.get("rejected_task_ids", [])}),
@@ -5318,7 +5418,8 @@ def run_backfill_stage(events, date: str, run_dir,
                    for entry in tier["entries"]]
     if cloud_ask is not None:
         cloud_queue = run_query_queue(
-            entries, [("cloud", cloud_ask)], workers=workers)
+            entries, [("cloud", cloud_ask)], workers=workers,
+            now=now)
         cloud_answers = cloud_queue["answers"]
 
     live_answers = {}

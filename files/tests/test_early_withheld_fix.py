@@ -55,7 +55,7 @@ class TestEarlyParity(unittest.TestCase):
         slip = merge_early.slip_doc(
             "Overnight", "Overnight", [merge_early.leg(v)])
         self.assertEqual(slip.get("category"), "overnight")
-        self.assertIn("negative lb_ev", " ".join(slip.get("notes") or []))
+        self.assertIn("cautious value margin below", " ".join(slip.get("notes") or []))
         self.assertEqual(leg_parity.audit_shipped_legs([slip], [v]), [])
 
     def test_nonsenior_clean_filter_drops_negative_lb(self):
@@ -63,7 +63,7 @@ class TestEarlyParity(unittest.TestCase):
         # discarded the clean floor as a fence. NONSENIOR keeps
         # the below-floor leg, stamped below_clean_floor with
         # its ranking penalty, and the slip face labels it
-        # with the literal words negative lb_ev and audits
+        # with the literal words cautious value margin below and audits
         # clean. Both Halves Under 1.5 No stays allowed; the
         # Yes shape stays banned elsewhere.
         legs = [merge_early.leg(_verdict())]
@@ -75,7 +75,7 @@ class TestEarlyParity(unittest.TestCase):
         v = _verdict()
         merge_early.VERDICTS_BY_ID = {v["eventId"]: v}
         slip = merge_early.slip_doc("NONSENIOR", "nonsenior", kept)
-        self.assertIn("negative lb_ev",
+        self.assertIn("cautious value margin below",
                       " ".join(slip.get("notes") or []))
         self.assertTrue(slip["legs"][0]["below_clean_floor"])
         self.assertEqual(

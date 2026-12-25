@@ -1616,7 +1616,39 @@ def _check_dc(x, tag, in_slip, report):
     pw, pd = _num(x.get("p_win")), _num(x.get("p_draw"))
     odds = _num(x.get("odds"))
     if pw is None or pd is None:
-        report(f"R25 {tag}: Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)", in_slip)
+        # The expected value of a Double Chance cover depends
+        # on the combined cover probability alone, never on
+        # the win and draw split inside it. An Arbiter final
+        # chosen from the Oracle pick carries that combined
+        # probability as the structured p_win_dc stamp, in
+        # percent, matching the claimed chance. That stamp
+        # verifies the edge claim exactly; inventing a split
+        # the evidence does not contain would prove nothing.
+        # A missing or mismatched stamp still fails closed.
+        cover_pct = _num(x.get("p_win_dc"))
+        claimed = _num(x.get("c_hat"))
+        if claimed is None:
+            claimed = _num(x.get("confidence"))
+        if (cover_pct is None or claimed is None
+                or not (0 < cover_pct < 100)
+                or abs(cover_pct - claimed) > 0.6):
+            report(f"R25 {tag}: Double Chance verdict lacks structured p_win/p_draw (cannot verify edge)", in_slip)
+            return
+        if odds is None:
+            report(f"R25 {tag}: Double Chance verdict has no numeric odds (cannot verify edge)", in_slip)
+            return
+        p = cover_pct / 100.0
+        fair = 1 / p
+        ev = p * (odds - fair) * 100
+        field = "ev_value" if x.get("ev_value") is not None else "raw_edge"
+        recorded = _num(x.get(field))
+        expected, basis = _ev_expected(x, ev, 0.0) \
+            if field == "ev_value" else (ev, "raw EV edge")
+        if recorded is None or abs(expected - recorded) > 1.5:
+            report(f"R25 {tag}: Double Chance {kind} {field} "
+                   f"{x.get(field)} != {basis} {expected:+.1f} "
+                   f"(P {p:.0%}, fair {fair:.2f} vs book {odds})",
+                   in_slip)
         return
     if not (0 < pw <= 1) or not (0 <= pd < 1) or pw + pd > 1:
         report(f"R25 {tag}: Double Chance probabilities out of range (p_win={pw}, p_draw={pd}; "

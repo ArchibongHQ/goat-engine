@@ -1694,8 +1694,9 @@ def card_text(v, booking_time=None):
         penalty_pts = 25.0 if lb is None else max(
             0.0, (-0.218 - lb) * 100.0)
     floor_note = (
-        " Below the former clean floor (negative lb_ev below "
-        "-0.218, or lb_ev missing), labelled with a ranking "
+        " Below the former clean floor (cautious value margin "
+        "below minus 21.8 points per 100 staked, or cautious "
+        "value margin missing), labelled with a ranking "
         "penalty of %.1f points, no edge claimed." % penalty_pts
         if below_floor else "")
     audit_note = ""

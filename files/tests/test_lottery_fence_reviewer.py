@@ -195,7 +195,7 @@ class TestBoundPriceJudgement(unittest.TestCase):
         # fence, and the repriced lb_ev breaks the former clean
         # floor. Validate no longer fails the slip for that:
         # the leg is retained, the gate record labels it with
-        # the literal words negative lb_ev at the bound price,
+        # the literal words cautious value margin below at the bound price,
         # and enforce stamps below_clean_floor with its ranking
         # penalty. The Lottery sanity fence is unchanged and
         # is judged by the neighbouring tests.
@@ -204,13 +204,13 @@ class TestBoundPriceJudgement(unittest.TestCase):
             "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
         self.assertTrue(record["ok"], record)
         self.assertEqual(record["violations"], [])
-        self.assertIn("negative lb_ev", record["lottery_label"])
+        self.assertIn("cautious value margin below", record["lottery_label"])
         kept, removed, gate = slip_gate.enforce_post_backfill(
             "steady_2", [(copy.deepcopy(v), sel(v, 1.60))], 1, CFG)
         self.assertEqual(len(kept), 1)
         self.assertEqual(removed, [])
         self.assertTrue(gate["ok"], gate)
-        self.assertIn("negative lb_ev", gate["lottery_label"])
+        self.assertIn("cautious value margin below", gate["lottery_label"])
         shipped = kept[0][0]
         self.assertTrue(shipped["below_clean_floor"])
         self.assertGreater(shipped["clean_floor_penalty_pts"], 0)
@@ -224,7 +224,7 @@ class TestBoundPriceJudgement(unittest.TestCase):
         slips = [{"name": "lottery_ticket",
                   "category": "lottery_ticket",
                   "legs": [shipped],
-                  "notes": ["negative lb_ev labelled"]}]
+                  "notes": ["cautious value margin below labelled"]}]
         violations = parity.audit_shipped_legs(slips, [v])
         self.assertTrue(any("lottery fence" in x
                             for x in violations), violations)

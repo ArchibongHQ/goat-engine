@@ -270,7 +270,7 @@ class TestDs19SlipContract(unittest.TestCase):
         # Test-change-reason: Peter 11:22 WAT 24 Dec 2026
         # discarded the clean floor as a fence, so the
         # below-floor leg now ships in the Singles Basket
-        # stamped and labelled negative lb_ev. The thin-data
+        # stamped and labelled cautious value margin below. The thin-data
         # fence was not discarded: that leg still drops and no
         # non-qualifying leg is substituted in.
         thin_pool = pool(2) + [leg(9, conf=90.0, thin_data=True),
@@ -284,9 +284,9 @@ class TestDs19SlipContract(unittest.TestCase):
         below = shipped[thin_pool[3]["eventId"]]
         assert below["legs"][0]["below_clean_floor"] is True
         assert below["legs"][0]["clean_floor_penalty_pts"] > 0
-        assert any("negative lb_ev" in note
+        assert any("cautious value margin below" in note
                    for note in below["notes"])
-        assert any("negative lb_ev" in note for note in
+        assert any("cautious value margin below" in note for note in
                    built["singles_basket"]["notes"])
 
 
@@ -332,7 +332,7 @@ class TestDs19SlipContract(unittest.TestCase):
         # but inside the Lottery sanity fence, the leg ships on
         # Lottery under its label and on a clean category too,
         # stamped below_clean_floor with its ranking penalty
-        # and labelled with the literal words negative lb_ev
+        # and labelled with the literal words cautious value margin below
         # at the bound price on both surfaces.
         lot = leg(0, conf=52.0, odds=1.80, lb_ev=-0.30,
                   story_exact_match=True)
@@ -343,7 +343,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["label_class"] == "lottery"
         assert out["legs"][0]["below_clean_floor"] is True
         assert out["legs"][0]["clean_floor_penalty_pts"] > 0
-        assert any("negative lb_ev" in note
+        assert any("cautious value margin below" in note
                    for note in out["notes"])
         clean = sc.reprice_slip("single_pick", [copy.deepcopy(lot)],
                                 {lot["eventId"]: 1.80},
@@ -352,7 +352,7 @@ class TestDs19SlipContract(unittest.TestCase):
         assert clean["dropped"] == []
         assert clean["legs"][0]["below_clean_floor"] is True
         assert clean["legs"][0]["clean_floor_penalty_pts"] > 0
-        assert any("negative lb_ev" in note
+        assert any("cautious value margin below" in note
                    for note in clean["notes"])
 
 

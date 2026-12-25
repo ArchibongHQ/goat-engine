@@ -355,9 +355,13 @@ def verify_board(rows, arbiter_record=None, slips=None,
     record = arbiter_record or {}
     categories = _categories(slips)
     failures = []
+    warnings = []
 
     def fail(code, detail):
         failures.append({"code": code, "detail": detail})
+
+    def warn(code, detail):
+        warnings.append({"code": code, "detail": detail})
 
     selections = [r for r in rows if r.get("verdict") == "SELECTION"]
     no_bets = [r for r in rows if r.get("verdict") != "SELECTION"]
@@ -435,14 +439,25 @@ def verify_board(rows, arbiter_record=None, slips=None,
              "filling before booking, never pad."
              % (unique_booked, coverage_base))
     if scoped_unique and ratio > REPETITION_RATIO_CEILING:
-        fail("slip_repetition_collapsed",
+        # Peter discarded the overlap cap as a fence on
+        # 24 December 2026, and the current directive says the
+        # old overlap cap does not block a board by itself.
+        # Repetition above the ceiling is therefore a named
+        # warning with a fix item, never a withheld board.
+        # A true coverage collapse still fails hard under the
+        # coverage floor above.
+        warn("slip_repetition_high",
              "Overlap bound slips carry %d entries over %d "
-             "unique fixtures, a repetition ratio of %.2f. "
-             "The same fixtures repeat instead of covering "
-             "the board. Optional, Lottery and Singles Basket "
-             "repetition is overlap exempt and is not counted "
-             "here."
-             % (len(scoped_entries), scoped_unique, ratio))
+             "unique fixtures, a repetition ratio of %.2f, "
+             "above the %.2f warning ceiling. The same "
+             "fixtures repeat instead of covering the board. "
+             "Optional, Lottery and Singles Basket repetition "
+             "is overlap exempt and is not counted here. Fix "
+             "item: widen core slip filling across the "
+             "eligible pool. This warning never withholds "
+             "the board by itself."
+             % (len(scoped_entries), scoped_unique, ratio,
+                REPETITION_RATIO_CEILING))
 
     for row in rows:
         name = "%s against %s" % (row.get("home"), row.get("away"))
@@ -921,6 +936,7 @@ def verify_board(rows, arbiter_record=None, slips=None,
         "withheld": bool(failures),
         "booking_allowed": not failures,
         "failures": failures,
+        "warnings": warnings,
         "counts": counts,
         "fix_dispatch": ("Dispatch a fix for every named failure, "
                          "then rebuild and verify again. Never "
