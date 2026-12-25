@@ -1708,6 +1708,39 @@ def _xg_validation_context(event, side):
     }
 
 
+def _xg_pack_query(team, fixture):
+    """Atomic exact expected-goals query for one team side.
+
+    Same template as the live route, so pack answers and route
+    answers carry identical proof fields for the validator.
+    """
+    import aimode_xg as _xg_query_lane
+    league = ""
+    if isinstance(fixture, dict):
+        league = str(fixture.get("league") or
+                     fixture.get("competition") or "").strip()
+    return _xg_query_lane.QUERY_TEMPLATE.format(
+        team=team, league=league or "their league")
+
+
+def _scope_league(team_scopes, team):
+    """League name from a team scope tuple, or None.
+
+    Scopes carry (competition, season) in the xG route; older
+    callers may pass a plain league string. Anything else is
+    unknown and the query falls back to a generic league phrase,
+    never an invented competition.
+    """
+    scope = (team_scopes or {}).get(team)
+    if isinstance(scope, str) and scope.strip():
+        return scope.strip()
+    if isinstance(scope, (list, tuple)) and scope:
+        first = scope[0]
+        if isinstance(first, str) and first.strip():
+            return first.strip()
+    return None
+
+
 def validated_xg_record(record, expected_team, kickoff=None,
                         competition=None, season=None,
                         existing=None, reference=None,
@@ -2092,7 +2125,19 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["deferred"] += 1
             stats["remaining_teams"].append(team)
             continue
-        query = xg_tool._QUERY_TMPL.format(team=team)
+        # Lane 215: the imported Oracle prose template asks for no
+        # team, competition, season, sample, source page or as-of,
+        # so every answer it produced quarantined for exactly those
+        # missing proof fields and zero sides consumed. The query
+        # GOAT sends is plumbing: use the atomic exact JSON template
+        # that demands every proof field the validator requires.
+        # Oracle code itself is untouched; its prose extractor stays
+        # a quarantined-candidate fallback only.
+        import aimode_xg as _xg_query_lane
+        _league = ((_scope_league(team_scopes, team))
+                   or "their league")
+        query = _xg_query_lane.QUERY_TEMPLATE.format(
+            team=team, league=_league)
         found = None
         # A quarantined candidate from one route is retained,
         # never terminal. Acquisition must not cap at the
@@ -3970,10 +4015,12 @@ def build_cloud_query_pack(events, date: str, run_dir,
         side = "home" if fixture.get("home") == team else "away"
         xg_entries.append(_pack_entry(
             rank, "xg_all_fixtures", fixture,
-            xg_tool._QUERY_TMPL.format(team=team),
+            _xg_pack_query(team, fixture),
             root / "xg" / "ai_mode_xg.json",
-            "Oracle expected-goals prose extractor, figures bounded "
-            "0 to 6; structured record always wins and is not queried",
+            "Atomic exact JSON query demanding team, competition, "
+            "season, sample, source page and as-of; prose answers "
+            "quarantine for requery and never consume; structured "
+            "record always wins and is not queried",
             side=side, team=team, severity=2,
             gap_reasons=["structured_xg_missing"]))
 
