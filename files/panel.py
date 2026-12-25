@@ -111,6 +111,25 @@ def _pick_claimed_state(pick):
     return obj, identity, engine, status, reason
 
 
+def _market_odds_state(odds):
+    """Classify a taken price for the market denominator.
+
+    Only a finite number strictly above 1, boolean excluded, is a
+    usable market price. None (absent or explicit) is missing.
+    Everything else stated, including zero, 1.0, below 1,
+    negative, boolean, string, and non-finite shapes, is invalid
+    and refused by name. This never raises and never coerces a
+    string price into a number.
+    """
+    if odds is None:
+        return "missing"
+    if isinstance(odds, bool) or not isinstance(odds, (int, float)):
+        return "invalid"
+    if not math.isfinite(odds) or odds <= 1.0:
+        return "invalid"
+    return "valid"
+
+
 def ledger_row_for_pick(pick):
     """One oracle_panel ledger row from one scoring pick row.
 
@@ -126,13 +145,19 @@ def ledger_row_for_pick(pick):
     clv = pick.get("clv") or {}
     obj, identity, engine, status, reason = _pick_claimed_state(pick)
     present = status == "present"
+    market_state = _market_odds_state(odds)
     return {
         "date": pick.get("date"),
         "eventId": pick.get("eventId"),
         "result": letter if letter in ("W", "L", "P", "V", "U") else None,
         "p": float(obj["probability_fraction"]) if present else None,
-        "fair": (1.0 / float(odds)) if odds else None,
+        # fair exists only for a valid taken price. A missing or
+        # invalid price prints fair None and its named state, so
+        # imported arithmetic can never score a nonsense market
+        # value and a string price can never raise here.
+        "fair": (1.0 / float(odds)) if market_state == "valid" else None,
         "odds": odds,
+        "market_odds_state": market_state,
         "pnl": grade.get("profit_units"),
         "closing_odds": clv.get("closing_odds") if clv.get("clv") == "available" else None,
         "clv": clv.get("clv_linear") if clv.get("clv") == "available" else None,
@@ -224,8 +249,13 @@ def calibration_block_for_picks(picks):
     The denominator is pre-counted before imported arithmetic
     runs, because that arithmetic drops unusable rows silently.
     Partial or stopped claimed state prints headline Brier and
-    log loss null. The present subset may print only in labelled
-    diagnostic fields beside its count and the denominator.
+    log loss null, and so does a partial market denominator: a
+    decisive present-claim row whose taken price is missing or
+    not a finite number above 1 nulls the headline by name with
+    market valid, missing, and invalid counts. The present and
+    valid-price subset may print only in labelled diagnostic
+    fields beside its own count and the denominator. A complete
+    denominator names itself complete with no subset mean.
     Empty denominator prints null, never zero. Imported Oracle
     arithmetic in oracle_panel.py is untouched.
     """
@@ -277,16 +307,63 @@ def calibration_block_for_picks(picks):
     present_rows = [r for r in rows
                     if r["claimed_denominator_included"]
                     and r["claimed_probability_status"] == "present"]
-    subset = op.calibration_block(present_rows) if present_rows else {
+    # The market price is part of the headline denominator, pre-
+    # counted over the decisive present-claim rows the headline
+    # would score. Imported arithmetic drops fair-None rows
+    # silently, so without this count one missing price in four
+    # printed a three-row subset as a complete headline over
+    # four. Equations: market valid + missing + invalid equals
+    # claimed present; claimed present + missing + invalid equals
+    # the claimed denominator, which is n. Excluded push, void,
+    # and half rows never enter either count.
+    market_valid = sum(1 for r in present_rows
+                       if r["market_odds_state"] == "valid")
+    market_missing = sum(1 for r in present_rows
+                         if r["market_odds_state"] == "missing")
+    market_invalid = sum(1 for r in present_rows
+                         if r["market_odds_state"] == "invalid")
+    if not present_rows:
+        market_status, market_reason = "not_applicable", None
+    elif market_valid == len(present_rows):
+        market_status, market_reason = "complete", None
+    else:
+        market_status = "partial"
+        market_reason = (
+            "market_odds_missing_or_invalid"
+            if market_missing and market_invalid
+            else "market_odds_missing" if market_missing
+            else "market_odds_invalid")
+    # The diagnostic subset is exactly the rows imported
+    # arithmetic can score: present claim and valid taken price.
+    # Its count is its own, never the claimed present count.
+    subset_rows = [r for r in present_rows
+                   if r["market_odds_state"] == "valid"]
+    subset = op.calibration_block(subset_rows) if subset_rows else {
         "brier_oracle": None, "brier_market": None,
         "brier_skill": None, "logloss_oracle": None,
         "logloss_market": None, "logloss_skill": None,
         "claimed_edge": None, "realised_edge": None,
         "edge_gap": None, "verdict": "no settled rows"}
-    if claimed["brier_status"] == "complete":
-        block = dict(subset)
+    headline_complete = (
+        claimed["brier_status"] == "complete"
+        and market_status == "complete")
+    # Outer statuses are truthful about the headline, not only
+    # about the claim: claimed complete beside a partial market
+    # denominator is partial. The nested claimed summary keeps
+    # its own claimed-only status.
+    outer_status = (
+        claimed["brier_status"]
+        if claimed["brier_status"] != "complete"
+        else "complete" if headline_complete else "partial")
+    block = dict(subset)
+    if headline_complete:
+        block["brier_present_subset_mean"] = None
+        block["logloss_present_subset_mean"] = None
+        block["brier_market_present_subset_mean"] = None
+        block["present_subset_n"] = 0
+        block["present_subset_label"] = (
+            "complete denominator, no subset mean")
     else:
-        block = dict(subset)
         for key in ("brier_oracle", "brier_market", "brier_skill",
                     "logloss_oracle", "logloss_market",
                     "logloss_skill", "claimed_edge", "realised_edge",
@@ -308,17 +385,21 @@ def calibration_block_for_picks(picks):
                 "logloss_oracle")
             block["brier_market_present_subset_mean"] = subset.get(
                 "brier_market")
-            block["present_subset_n"] = len(present_rows)
-            # The diagnostic label names the claimed state that
-            # nulled the headline. An empty denominator is not a
-            # partial subset, and a stopped state is not partial.
+            block["present_subset_n"] = len(subset_rows)
+            # The diagnostic label names the state that nulled
+            # the headline, claimed state first, then the market
+            # denominator. An empty denominator is not a partial
+            # subset, and a stopped state is not partial.
             block["present_subset_label"] = (
                 "empty denominator, no subset mean"
                 if claimed["brier_status"] == "not_applicable"
                 else "stopped claimed state, subset diagnostic "
                      "only, not headline"
                 if claimed["brier_status"] == "stopped"
-                else "partial subset diagnostic only, not headline")
+                else "partial subset diagnostic only, not headline"
+                if claimed["brier_status"] == "partial"
+                else "market odds incomplete, subset diagnostic "
+                     "only, not headline")
     block["n"] = claimed["denominator"]
     block["card_corroboration"] = card_corroboration
     block["claimed"] = claimed
@@ -328,8 +409,14 @@ def calibration_block_for_picks(picks):
     block["claimed_invalid"] = claimed["invalid"]
     block["claimed_excluded"] = claimed["excluded"]
     block["claimed_conflict_count"] = claimed["conflict_count"]
-    block["brier_status"] = claimed["brier_status"]
-    block["log_loss_status"] = claimed["log_loss_status"]
+    block["market_denominator"] = len(present_rows)
+    block["market_valid"] = market_valid
+    block["market_missing"] = market_missing
+    block["market_invalid"] = market_invalid
+    block["market_status"] = market_status
+    block["market_reason"] = market_reason
+    block["brier_status"] = outer_status
+    block["log_loss_status"] = outer_status
     block["thresholds"] = {"min_show_n": MIN_SHOW_N,
                            "min_reweight_n": MIN_REWEIGHT_N,
                            "note": "display only - nothing is re-weighted automatically; "
@@ -339,14 +426,18 @@ def calibration_block_for_picks(picks):
                                 "carries only its own odds")
     if block.get("verdict"):
         block["verdict"] = block["verdict"].replace("ORACLE", "GOAT AI")
-    if claimed["brier_status"] != "complete":
+    if outer_status != "complete":
         block["verdict"] = (
-            "claimed calibration %s: present %s of denominator %s, "
-            "missing %s, invalid %s, excluded %s. Headline Brier "
-            "and log loss are null, never a subset mean."
-            % (claimed["brier_status"], claimed["present"],
+            "calibration %s: claimed present %s of denominator %s, "
+            "missing %s, invalid %s, excluded %s; market odds "
+            "valid %s of present %s, missing %s, invalid %s. "
+            "Headline Brier and log loss are null, never a "
+            "subset mean."
+            % (outer_status, claimed["present"],
                claimed["denominator"], claimed["missing"],
-               claimed["invalid"], claimed["excluded"]))
+               claimed["invalid"], claimed["excluded"],
+               market_valid, len(present_rows), market_missing,
+               market_invalid))
     return block
 
 
