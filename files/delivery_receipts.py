@@ -512,6 +512,90 @@ def load_delivery_receipts_set(path_or_run_dir):
     return _validate_doc(merged, canonical)
 
 
+def cross_check_tombstones(receipts_doc, journal_docs):
+    """Receipts cancellations against journal tombstones.
+
+    Both directions, for the receipts generation: every
+    cancelled code in the receipts has a tombstone in the
+    checked journals, and every tombstone for that generation,
+    or with null generation, is named in the receipts cancelled
+    codes. An absent receipts generation checks every
+    tombstone, because absence blocks wider, never narrower.
+    Failures name the category where a journal proves it and
+    hash prefixes only; the raw code never appears. A
+    pre-repair cancellation recorded only in receipts fails
+    this check until a tombstone is written from proven
+    category, generation and leg set records. Nobody backfills
+    a tombstone by guessing those fields."""
+    receipts_doc = receipts_doc or {}
+    cancelled = list(receipts_doc.get("cancelled_codes") or [])
+    for row in receipts_doc.get("corrections") or []:
+        if isinstance(row, dict):
+            for code in row.get("cancelled_codes") or []:
+                if code not in cancelled:
+                    cancelled.append(code)
+    cancelled_hashes = {}
+    for code in cancelled:
+        try:
+            cancelled_hashes[booking_journal.code_hash(code)] = code
+        except ValueError:
+            cancelled_hashes[None] = code
+    tombstones = []
+    category_by_hash = {}
+    for doc in journal_docs or []:
+        if not isinstance(doc, dict):
+            continue
+        for entry in (doc.get("slips") or {}).values():
+            if isinstance(entry, dict) and entry.get("code"):
+                try:
+                    digest = booking_journal.code_hash(
+                        entry["code"])
+                except ValueError:
+                    continue
+                if entry.get("category"):
+                    category_by_hash[digest] = entry["category"]
+        for row in doc.get("cancelled_tombstones") or []:
+            if isinstance(row, dict):
+                tombstones.append(row)
+                if row.get("category"):
+                    category_by_hash[row.get("code_hash")] = \
+                        row["category"]
+    failures = []
+    tombstone_hashes = {row.get("code_hash")
+                        for row in tombstones}
+    for digest in cancelled_hashes:
+        if digest is None:
+            failures.append(
+                "receipts cancelled code is not a valid booking "
+                "code and has no tombstone")
+        elif digest not in tombstone_hashes:
+            category = category_by_hash.get(digest)
+            failures.append(
+                "cancelled code hash %s%s has no tombstone in "
+                "the checked journals; a pre-repair cancellation "
+                "fails this check until a tombstone is written "
+                "from proven records, never backfilled by "
+                "guessing" % (
+                    digest[:12],
+                    " category %s" % category if category else ""))
+    generation = receipts_doc.get("generation_id")
+    for row in tombstones:
+        row_generation = row.get("generation_id")
+        if generation and row_generation is not None \
+                and row_generation != generation:
+            continue
+        if row.get("code_hash") not in cancelled_hashes:
+            failures.append(
+                "tombstone category %s code hash %s leg set "
+                "hash %s generation %s is not named in the "
+                "receipts cancelled codes" % (
+                    row.get("category"),
+                    str(row.get("code_hash"))[:12],
+                    str(row.get("leg_set_hash"))[:12],
+                    row_generation or "null generation"))
+    return failures
+
+
 def empty_doc():
     return {"schema": SCHEMA, "correction_id": None,
             "prior_withheld_message_id": None,

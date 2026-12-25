@@ -1607,12 +1607,13 @@ def _main():
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")
         return 2
+    generation_id = None
     if args.book or args.dry_run:
         # Resolve one board generation before output folder,
         # journal, binding or minting. A mixed board must mint
         # nothing, never mint first and fail in the merge step.
         try:
-            _main_generation_id(args.run_dir)
+            generation_id = _main_generation_id(args.run_dir)
             _out_dir = args.out_dir or args.run_dir
             _journal = args.journal or \
                 _run_date.default_journal_path(args.run_dir)
@@ -1795,6 +1796,19 @@ def _main():
               f"(early_codes category "
               f"{(e or {}).get('category') or 'none'}) — not re-booked")
     if args.dry_run or not args.book:
+        # Cancelled-code tombstone warnings (lane727 c6): dry
+        # run binds nothing, so it warns by category and never
+        # claims a tombstoned category bookable. The journal
+        # load also validates tombstones and aborts on a
+        # corrupt one, fail closed.
+        _dry_journal = load_journal()
+        for _name in sorted(cats):
+            if booking_journal.category_tombstones(
+                    _dry_journal, _name):
+                print(f"WARNING: cancelled-code tombstone "
+                      f"recorded for category {_name}; booking "
+                      f"refuses if the bound leg set matches, "
+                      f"and this slip is not claimed bookable")
         # Read-only merge plan: what --book WOULD write. Nothing is
         # written here (no E3, no journal, no booking/codes files).
         print(f"outputs (date {DATE}):")
@@ -1947,6 +1961,15 @@ def _main():
         # form the file was keyed under.
         _jkey, _j = _lookup_by_canonical(
             journal["slips"], name, internal_by_name)
+        if _jkey is not None and _j.get("code"):
+            _tomb = booking_journal.tombstone_match(
+                journal, name, generation_id,
+                _j.get("leg_set_hash"),
+                recorded_code=_j.get("code"))
+            if _tomb is not None:
+                print(booking_journal.tombstone_refusal(
+                    _tomb, name, generation_id))
+                raise SystemExit(2)
         if _jkey is not None and _j.get("status") in (
                 "ambiguous", "intent", "pending"):
             log["slips"][name] = {
@@ -2182,6 +2205,21 @@ def _main():
                             "no code, never padded"}
                 return
         _require_contract().assert_slip_contract(_cat, kept_legs)
+        # Cancelled-code tombstone (lane727 c6): judged on the
+        # exact bound leg set that would mint, before the post,
+        # force included. Earlier slips in this run may already
+        # have minted; that multi-slip limit is named in the
+        # merge record, and the refusal stops every later slip
+        # and the end-of-run writes.
+        _tomb = booking_journal.tombstone_match(
+            journal, _cat, generation_id,
+            booking_journal.leg_set_hash(sels, category=_cat),
+            recorded_code=(_j or {}).get("code")
+            if _jkey is not None else None)
+        if _tomb is not None:
+            print(booking_journal.tombstone_refusal(
+                _tomb, _cat, generation_id))
+            raise SystemExit(2)
         try:
             code_info, resp = create_code(sels)
         except Exception as e:

@@ -441,7 +441,19 @@ def main():
     print(f"journal: {len(journal['slips'])} slip(s) already recorded")
     for name, _ in cats:
         if name in journal["slips"] and not args.force:
-            print(f"  skip (journaled): {name} -> {journal['slips'][name].get('code') or journal['slips'][name].get('status')}")
+            _entry = journal["slips"][name]
+            _shown = _entry.get("code")
+            if _shown and booking_journal.tombstone_match(
+                    journal, name, generation_id,
+                    _entry.get("leg_set_hash"),
+                    recorded_code=_shown) is not None:
+                _shown = "cancelled-code tombstone"
+            print(f"  skip (journaled): {name} -> {_shown or _entry.get('status')}")
+        if booking_journal.category_tombstones(journal, name):
+            print(f"  WARNING: cancelled-code tombstone "
+                  f"recorded for category {name}; booking "
+                  f"refuses if the bound leg set matches, "
+                  f"and this slip is not claimed bookable")
     if args.dry_run or not args.book:
         for name, s in cats:
             print(f"  {name}: {len(s['legs'])} legs, combined odds {s['combined_odds']}")
@@ -493,6 +505,26 @@ def main():
     for eid, (sel, reason) in bound.items():
         if sel is None:
             print(f"  leg skipped: {eid} — {reason}")
+
+    # Cancelled-code tombstones (lane727 c6): judged for every
+    # category on its bound leg set before the mint loop, so a
+    # match refuses the whole run before any code is minted or
+    # any file written, force included. A recorded code that
+    # was cancelled blocks beside its journal entry too.
+    for name, s in cats:
+        _sels = [bound[lg["eventId"]][0] for lg in s["legs"]
+                 if bound[lg["eventId"]][0] is not None]
+        _entry = journal["slips"].get(name) or {}
+        _leg_hash = (booking_journal.leg_set_hash(
+            _sels, category=name) if _sels
+            else _entry.get("leg_set_hash"))
+        _tomb = booking_journal.tombstone_match(
+            journal, name, generation_id, _leg_hash,
+            recorded_code=_entry.get("code"))
+        if _tomb is not None:
+            print(booking_journal.tombstone_refusal(
+                _tomb, name, generation_id))
+            return 2
 
     for name, s in cats:
         _journaled = journal["slips"].get(name) or {}

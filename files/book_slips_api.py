@@ -4263,6 +4263,13 @@ def main():
             print(_executing_detail)
             refuse_if_withheld(run_dir,
                                expected_head=_executing_head)
+        # Journal load before slips, listing and binding
+        # (lane727 c6): tombstone validation aborts a malformed
+        # tombstone before binding, and the loaded journal is
+        # the one the mint phase writes, never a second read.
+        # Dry run loads read-only and aborts on a corrupt
+        # journal too, fail closed.
+        journal = load_journal(journal_path)
         slips_doc, slips = load_slips(run_dir)
         slips = expand_singles_basket(slips)
         # D-21 (F-286): the booked display names come from the slips
@@ -4565,6 +4572,45 @@ def main():
             slips_by_name[_nm] = dict(
                 _slip, legs=[l for l, _s in
                              final_slip_legs.get(_nm, [])])
+        # Cancelled-code tombstones (lane727 c6): judged for
+        # every slip on its final bound leg set after the
+        # post-backfill gate and before the bind audit write,
+        # so a match refuses the whole run before any mint or
+        # new file, force included. A recorded code that was
+        # cancelled blocks beside its journal entry too.
+        # Overnight never mints here and stays with the early
+        # booker check. Dry run warns per matched slip below
+        # and never claims it bookable.
+        _tombstone_matches = {}
+        for _slip in slips:
+            _nm = _slip.get("name") or "?"
+            if _nm in NEVER_REBOOK:
+                continue
+            _category = internal_by_name.get(_nm, _nm)
+            _sels = [sel for _leg, sel in
+                     final_slip_legs.get(_nm, [])]
+            _jkey, _j = _lookup_by_canonical(
+                journal["slips"], _nm, internal_by_name)
+            _leg_hash = (booking_journal.leg_set_hash(
+                _sels, category=_category) if _sels
+                else (_j or {}).get("leg_set_hash")
+                if _jkey is not None else None)
+            _tomb = booking_journal.tombstone_match(
+                journal, _category, generation_id, _leg_hash,
+                recorded_code=(_j or {}).get("code")
+                if _jkey is not None else None)
+            if _tomb is not None:
+                _tombstone_matches[_nm] = (_category, _tomb)
+        if _tombstone_matches and args.book:
+            for _nm in sorted(_tombstone_matches):
+                _category, _tomb = _tombstone_matches[_nm]
+                print(booking_journal.tombstone_refusal(
+                    _tomb, _category, generation_id))
+            try:
+                _journal_lock.close()
+            except Exception:
+                pass
+            return 2
         _drop_summary = drop_summary(all_drop_instances)
         print(f"drops: {_drop_summary['unique_tuples']} unique "
               f"tuple(s) / {_drop_summary['instances']} instance(s) / "
@@ -4634,6 +4680,14 @@ def main():
                     print(f"{name}: SKIPPED (never_rebook; standing code "
                           f"{(e or {}).get('code') or 'none'})")
                     continue
+                if name in _tombstone_matches:
+                    _category, _tomb = _tombstone_matches[name]
+                    print("WARNING: %s This slip is not "
+                          "bookable." % (
+                              booking_journal.tombstone_refusal(
+                                  _tomb, _category,
+                                  generation_id)))
+                    continue
                 sels = [sel for _leg, sel in
                         final_slip_legs.get(name, [])]
                 _info = slip_backfill.get(name) or {}
@@ -4666,7 +4720,8 @@ def main():
             return 0
 
         # --book: mint codes sequentially, journal each immediately.
-        journal = load_journal(journal_path)
+        # The journal was loaded and tombstone-validated before
+        # binding above; this phase writes that same record.
         # F-244: a journal-skipped slip keeps its recorded booking. The
         # journal holds code/odds only, so the legs come from the
         # existing booking file; writing booked_legs [] would leave the

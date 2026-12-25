@@ -25,6 +25,7 @@ import sys
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 
 import booking_links
 
@@ -276,6 +277,220 @@ def validate_journal_entry(name, entry):
     return entry
 
 
+# Cancelled-code tombstones (lane727 c6). A cancelled code is
+# remembered by hash, category, generation and leg set hash, so
+# deleting the slip entry by hand can never re-mint the same leg
+# set. The raw code never appears in a tombstone, a refusal, a
+# log line or a packet: only hash prefixes are printed. A
+# tombstone with null generation blocks every generation, and an
+# unproven current generation blocks beside any tombstone for
+# the category and leg set. Absence always blocks wider, never
+# narrower. Hand-deleting the tombstone itself is caught only
+# while the delivery receipts still name the cancelled code and
+# the acceptance cross-check runs; deleting both rests on the
+# receipts history, and the merge record must say so.
+TOMBSTONE_FIELDS = frozenset((
+    "code_hash", "category", "generation_id", "leg_set_hash",
+    "cancelled_at_utc", "reason"))
+
+
+def code_hash(code):
+    """SHA-256 of the folded share code, never the code itself.
+
+    Folding is strip and upper, the same convention the
+    acceptance gate uses to compare codes. An invalid code
+    raises without echoing the value."""
+    folded = str(code or "").strip().upper()
+    try:
+        booking_links.validate_share_code(folded)
+    except ValueError:
+        raise ValueError("not a booking code") from None
+    return hashlib.sha256(folded.encode("utf-8")).hexdigest()
+
+
+def _validate_tombstone(row):
+    if not isinstance(row, dict):
+        raise ValueError("cancelled tombstone is not a record")
+    fields = set(row)
+    if fields != TOMBSTONE_FIELDS:
+        missing = sorted(TOMBSTONE_FIELDS - fields)
+        extra = sorted(fields - TOMBSTONE_FIELDS)
+        raise ValueError(
+            "cancelled tombstone fields are wrong: missing %s, "
+            "extra %s" % (", ".join(missing) or "none",
+                          ", ".join(extra) or "none"))
+    for field in ("code_hash", "leg_set_hash"):
+        value = row[field]
+        if not (isinstance(value, str)
+                and _HASH_RE.match(value)):
+            raise ValueError(
+                "cancelled tombstone %s is not a hash" % field)
+    if not isinstance(row["category"], str) \
+            or not row["category"].strip():
+        raise ValueError(
+            "cancelled tombstone category is not a name")
+    generation = row["generation_id"]
+    if generation is not None and (
+            not isinstance(generation, str)
+            or not generation.strip()):
+        raise ValueError(
+            "cancelled tombstone generation_id is not a name "
+            "or null")
+    stamp = row["cancelled_at_utc"]
+    parsed = None
+    if isinstance(stamp, str):
+        try:
+            parsed = datetime.fromisoformat(
+                stamp.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise ValueError(
+            "cancelled tombstone cancelled_at_utc is not a "
+            "timezone-aware time")
+    if not isinstance(row["reason"], str) \
+            or not row["reason"].strip():
+        raise ValueError(
+            "cancelled tombstone reason is not recorded")
+    return row
+
+
+def validate_tombstones(doc):
+    """Validate the tombstone list of one journal document.
+
+    A journal written before tombstones existed has no list and
+    validates as empty. No tombstone is ever backfilled by
+    guessing fields. A repeated code hash, identical or not,
+    is corruption and aborts naming the hash prefix only."""
+    rows = doc.get("cancelled_tombstones")
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise ValueError(
+            "journal cancelled_tombstones is not a list")
+    seen = set()
+    for row in rows:
+        _validate_tombstone(row)
+        if row["code_hash"] in seen:
+            raise ValueError(
+                "cancelled tombstone code hash %s is recorded "
+                "twice; the journal is corrupt"
+                % row["code_hash"][:12])
+        seen.add(row["code_hash"])
+    return rows
+
+
+def tombstone_match(journal, category, generation_id,
+                    leg_set_hash_value, recorded_code=None):
+    """The tombstone blocking this mint, or None.
+
+    A match is the same category and leg set hash with an equal
+    generation, a null tombstone generation, or an unproven
+    current generation. A recorded code whose hash is
+    tombstoned also blocks, wherever it is still present, so a
+    cancelled code is never claimed again from a journal entry.
+    Force never overrides a match; callers refuse by name."""
+    recorded_hash = None
+    if recorded_code:
+        try:
+            recorded_hash = code_hash(recorded_code)
+        except ValueError:
+            recorded_hash = None
+    for row in validate_tombstones(journal or {}):
+        if recorded_hash and row["code_hash"] == recorded_hash:
+            return row
+        if row["category"] != category:
+            continue
+        if not leg_set_hash_value \
+                or row["leg_set_hash"] != leg_set_hash_value:
+            continue
+        if row["generation_id"] is None or not generation_id \
+                or row["generation_id"] == generation_id:
+            return row
+    return None
+
+
+def category_tombstones(journal, category):
+    """Every tombstone for one category, for dry-run warnings
+    where no bound leg set exists yet to judge."""
+    return [row for row in validate_tombstones(journal or {})
+            if row["category"] == category]
+
+
+def tombstone_refusal(tombstone, category, generation_id):
+    """The refusal line every booker prints. Hash prefixes
+    only; the raw cancelled code never appears."""
+    if tombstone["generation_id"] is None:
+        scope = ("tombstone generation is null generation, "
+                 "which blocks every generation")
+    elif not generation_id:
+        scope = ("current generation is unproven, so the "
+                 "tombstone for generation %s blocks wider"
+                 % tombstone["generation_id"])
+    else:
+        scope = "generation %s" % generation_id
+    return (
+        "REFUSED: cancelled-code tombstone match for category "
+        "%s, %s; code hash %s, leg set hash %s. The same leg "
+        "set never re-mints after cancellation and force does "
+        "not override a tombstone. Nothing was booked, minted "
+        "or written." % (
+            category, scope, tombstone["code_hash"][:12],
+            tombstone["leg_set_hash"][:12]))
+
+
+def record_cancelled_tombstone(journal_path, code, category,
+                               generation_id, leg_set_hash_value,
+                               reason, cancelled_at_utc=None):
+    """Append one tombstone under the journal lock.
+
+    Append only: an existing tombstone is never edited or
+    removed. Re-recording the same code for the same category,
+    generation and leg set is a no-op returning the standing
+    record. The same code hash beside a different category,
+    generation or leg set refuses by field name and edits
+    nothing. A second code for the same leg set appends, so a
+    reissued code can also be cancelled. There is no
+    production caller yet: the cancellation action that calls
+    this writer is a named follow-on slot, and until it lands
+    the merge record claims the check, not the writing."""
+    row = _validate_tombstone({
+        "code_hash": code_hash(code),
+        "category": category,
+        "generation_id": generation_id,
+        "leg_set_hash": leg_set_hash_value,
+        "cancelled_at_utc": cancelled_at_utc or
+            datetime.now(timezone.utc).isoformat(),
+        "reason": reason})
+    lock_fh = acquire_journal_lock(journal_path)
+    try:
+        if os.path.exists(journal_path):
+            with open(journal_path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            validate_journal(doc)
+        else:
+            doc = {"slips": {}}
+        rows = doc.setdefault("cancelled_tombstones", [])
+        for existing in rows:
+            if existing["code_hash"] != row["code_hash"]:
+                continue
+            for field in ("category", "generation_id",
+                          "leg_set_hash"):
+                if existing[field] != row[field]:
+                    raise ValueError(
+                        "cancelled tombstone code hash %s is "
+                        "already recorded with a different %s; "
+                        "refusing to edit a tombstone"
+                        % (row["code_hash"][:12], field))
+            return existing
+        rows.append(row)
+        validate_journal(doc)
+        atomic_write_json(journal_path, doc)
+        return row
+    finally:
+        lock_fh.close()
+
+
 def validate_journal(doc):
     """Strict schema for a whole journal document."""
     if not isinstance(doc, dict) \
@@ -284,6 +499,7 @@ def validate_journal(doc):
     if doc.get("drops") is not None \
             and not isinstance(doc["drops"], list):
         raise ValueError("journal drops is not a list")
+    validate_tombstones(doc)
     for name, entry in doc["slips"].items():
         validate_journal_entry(name, entry)
     return doc
