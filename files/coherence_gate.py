@@ -573,18 +573,18 @@ def _claimed_state(v):
     identity = {
         "event_id": v.get("eventId") or v.get("event_id"),
         "market": v.get("market"),
-        "specifier": v.get("specifier") if v.get("specifier")
-        is not None else "",
         "outcome": v.get("outcome"),
     }
+    if isinstance(v, dict) and "specifier" in v:
+        identity["specifier"] = v.get("specifier")
     engine = v.get("chosen_engine")
     if engine is None and isinstance(v.get("arbiter"), dict):
         engine = v["arbiter"].get("chosen_engine")
-    if engine is None and isinstance(obj, dict):
-        engine = obj.get("chosen_engine")
     if not isinstance(obj, dict):
+        stale = v.get("claimed_probability_stale_reason") \
+            if isinstance(v, dict) else None
         return (None, identity, engine, "missing",
-                "claimed_probability_absent")
+                stale or "claimed_probability_absent")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj, identity, engine)
     return (obj, identity, engine, status, reason)
@@ -821,14 +821,26 @@ def normalise(v):
         v["goat_coherence_p_win_pct"] = v["p_win_pct"]
         v["goat_coherence_p_push_pct"] = v["p_push_pct"]
         v["goat_coherence_p_lose_pct"] = v["p_lose_pct"]
-        _claim_pct = _num(_claim_obj.get("confidence_pct"))
-        for _key in ("confidence", "confidence_calibrated", "c_hat",
-                     "p_win_pct"):
-            _prior = _num(_signed_mirrors.get(_key))
-            v[_key] = _claim_pct if _claim_pct is not None else _prior
-        v["confidence_source"] = "arbiter_signed_final"
-        v["confidence_scale"] = _claim_obj.get("scale")
-        v["signed_confidence_basis"] = _claim_obj.get("basis")
+        _claim_pct = _num(_claim_obj.get("confidence_pct")) \
+            if _claim_status == "present" else None
+        if _claim_status == "present" and _claim_pct is not None:
+            for _key in ("confidence", "confidence_calibrated",
+                         "c_hat", "p_win_pct"):
+                v[_key] = _claim_pct
+            v["confidence_source"] = "arbiter_signed_final"
+            v["confidence_scale"] = _claim_obj.get("scale")
+            v["signed_confidence_basis"] = _claim_obj.get("basis")
+        else:
+            # Invalid claim: mirrors print null with status and
+            # reason. The tampered or non-engine number never
+            # becomes confidence, c_hat, or signed source truth.
+            for _key in ("confidence", "confidence_calibrated",
+                         "c_hat", "p_win_pct"):
+                v[_key] = None
+            v["confidence_source"] = "claimed_probability_invalid"
+            v["confidence_scale"] = None
+            v["signed_confidence_basis"] = None
+            v.pop("claimed_probability_conflict", None)
         v["claimed_probability_status"] = _claim_status
         v["claimed_probability_reason"] = _claim_reason
         if _claim_pct is not None:
@@ -850,7 +862,8 @@ def normalise(v):
 PROBABILITY_TRUTH_VIOLATIONS = (
     "confidence_field_mismatch", "ev_basis_mismatch",
     "c_hat_zero_shipped", "confidence_fraction_scale_legacy",
-    "claimed_mirror_mismatch", "claimed_conflict_hidden")
+    "claimed_mirror_mismatch", "claimed_conflict_hidden",
+    "claimed_probability_invalid")
 CONFIDENCE_FIELD_TOLERANCE_PTS = 1.0
 EV_BASIS_TOLERANCE_PTS = 0.2
 
@@ -870,7 +883,15 @@ def probability_truth_violations(v):
         # Provenance split. Signed mirrors answer to the claimed
         # object. GOAT coherence fields answer to each other. A
         # disclosed conflict is data, a hidden one is a violation.
-        _claim_pct = _num(_claim_obj.get("confidence_pct"))
+        if _cstatus != "present":
+            out.append("claimed_probability_invalid")
+            if any(_num(v.get(_key)) is not None for _key in (
+                    "confidence", "confidence_calibrated", "c_hat",
+                    "p_win_pct")) and v.get(
+                    "confidence_source") == "arbiter_signed_final":
+                out.append("claimed_mirror_mismatch")
+        _claim_pct = _num(_claim_obj.get("confidence_pct")) \
+            if _cstatus == "present" else None
         if _claim_pct is not None:
             for _key in ("confidence", "confidence_calibrated",
                          "c_hat", "p_win_pct"):
