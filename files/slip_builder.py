@@ -5701,7 +5701,9 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
     (backtest.widened_gates) with the specified gates added after
     them, so a reference-gate failure keeps the reference reason:
     thin_data, early_pass, band (C admitted only to band_cap when
-    admit_band_c, else all C out), xg_reject, league_below_floor,
+    admit_band_c, else all C out), xg_reject (a league base rate
+    below the floor penalty-ranks with a printed label, lane 211,
+    and never fences),
     shape_fail, over15_unpriced (FT Over 1.5 unpriced in the
     inventory — plan §2.1.3 priced-inventory gate; a leg with no live
     Over 1.5 price cannot be booked, so it never reaches the pool) —
@@ -5743,7 +5745,23 @@ def _tier1_gates(r, build, thin, early, stakes_label, league_table,
     if r["xg_band"] == "reject":
         return False, "xg_reject"
     if r["league_status"] == "excluded_below_floor":
-        return False, "league_below_floor"
+        # Lane 211, 25 Dec 2026: a league base rate below the
+        # 70 percent floor penalty-ranks the leg and prints as a
+        # label. It never fences. Named Tier A and Tier B leagues
+        # are slip-builder priority only, every other league is
+        # neutral, and no league is demoted or excluded without
+        # goal-rich research and Peter approval. The fence
+        # excluded every Algeria Ligue 2 fixture today, including
+        # two green-evidence legs that complete the 3.00 band,
+        # and emptied 3 odds and the Free Trial code with it.
+        if not r.get("league_below_floor_label"):
+            r["league_below_floor_label"] = True
+            r["tier1_penalty_pts"] = (
+                r.get("tier1_penalty_pts") or 0.0) + 25.0
+            labels = r.get("tier1_labels")
+            if isinstance(labels, list) and \
+                    "league_below_floor" not in labels:
+                labels.append("league_below_floor")
     if not r["shape_pass"]:
         return False, "shape_fail"
     if r.get("ft_over15_odds") is None:
@@ -6441,7 +6459,9 @@ def _build_tier1_calibrated_pool(cat, verdicts, cfg, events=None,
     time (+30-min booking buffer), FT Over 1.5 offered (market 18)
     and priced, not thin-data, not youth/reserve/U21/U23/friendlies/
     no-data competitions, not leagues with a multi-season Over 1.5
-    base rate below 70% (>= 200 matches), not relegation six-pointers.
+    base rate below 70% penalty-ranked with a printed label and
+    never excluded (lane 211, 25 Dec 2026), not relegation
+    six-pointers.
     Dead rubbers are eligible with confirmed line-ups (without them
     they are demoted in ranking, not excluded). Supported = Over 2.5
     price Tier A (< 1.50), Tier B (1.50-1.69) or Tier C (1.70-2.10)
