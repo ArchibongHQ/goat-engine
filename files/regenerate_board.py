@@ -363,17 +363,52 @@ def iter_universe(run_dir):
     import slim_events
     events_path = os.path.join(run_dir, "events.json")
     verdicts_path = os.path.join(run_dir, "verdicts.json")
+    fixtures_path = os.path.join(run_dir, "fixtures.json")
+    # Lane 207, 25 Dec 2026: a universe refresh added three
+    # confirmed fixtures to fixtures.json after the morning
+    # freeze, while events.json still held the old fifty nine.
+    # The manifest froze from events.json and silently left the
+    # three new fixtures outside the regeneration. The fixture
+    # list is the universe record, so its rows join the stream
+    # first and win by event identifier, with the kickoff field
+    # normalised to kickoff_wat. Events rows not in the fixture
+    # list still stream, so nothing already known is dropped.
+    seen = set()
+    if os.path.exists(fixtures_path):
+        try:
+            with open(fixtures_path, encoding="utf-8") as fh:
+                fixture_rows = json.load(fh)
+        except Exception as exc:
+            raise RegenError(
+                "regeneration manifest cannot read the fixture "
+                f"universe from {fixtures_path}: "
+                f"{type(exc).__name__}: {exc}, so the manifest "
+                "step fails closed") from exc
+        for row in fixture_rows or []:
+            if isinstance(row, dict) and row.get("eventId"):
+                item = dict(row)
+                if not item.get("kickoff_wat") and item.get("ko"):
+                    item["kickoff_wat"] = str(item["ko"]).replace(
+                        " ", "T")
+                seen.add(item["eventId"])
+                yield item
     if os.path.exists(events_path):
         path, key = events_path, "events"
     elif os.path.exists(verdicts_path):
         path, key = verdicts_path, "verdicts"
+    elif seen:
+        return
     else:
         raise RegenError(
             "regeneration manifest cannot stream the fixture "
             f"universe: neither {events_path} nor {verdicts_path} "
             "exists, so the manifest step fails closed")
     try:
-        yield from slim_events.iter_json_items(path, key=key)
+        for item in slim_events.iter_json_items(path, key=key):
+            if isinstance(item, dict) and item.get(
+                    "eventId") in seen:
+                continue
+            yield item
     except RegenError:
         raise
     except Exception as exc:
