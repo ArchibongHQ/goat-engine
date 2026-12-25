@@ -1,0 +1,178 @@
+"""Skip successor proof, lane 1138, 26 December 2026 Nigerian time.
+
+The skip register is an artefact, not a gate. This checker is the
+successor shape: UNKNOWN is never truth, owner and evaluator stay
+separate, flag currency is read at the settled head, and both flag
+modes run on that one head. Synthetic and cached inputs only; no
+suite run, board, booking, or delivery is claimed here.
+"""
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import skip_successor  # noqa: E402
+
+HEAD = "a986eff4" + "0" * 32
+FLAGS = ["phase1", "phase2", "phase3", "phase4", "phase5",
+         "phase6", "phase7", "batch_corners"]
+
+
+def clean_record():
+    return {
+        "schema": "skip-successor-1",
+        "board_date": "2026-12-26",
+        "settled_head": HEAD,
+        "producer": "lane-register",
+        "owner": "lane-nightly-owner",
+        "evaluator": "lane-nightly-evaluator",
+        "expected_flags": list(FLAGS),
+        "rows": [
+            {"check_id": "check-alpha", "result": "skip",
+             "reason": "fixture absent on this machine",
+             "owner": "lane-owner-a", "evaluator": "lane-eval-a",
+             "expiry": "2027-01-26"},
+            {"check_id": "check-beta", "result": "pass",
+             "reason": "ran and passed",
+             "owner": "lane-owner-b", "evaluator": "lane-eval-b",
+             "expiry": "2027-01-26"},
+        ],
+        "flag_currency": {
+            "read_at_head": HEAD,
+            "flags": {name: True for name in FLAGS},
+        },
+        "modes": {
+            "flag_on": {"head": HEAD, "ran": 9555, "skipped": 33,
+                        "real_exit": 0, "wrapper_exit": 0,
+                        "strips": list(FLAGS)},
+            "flag_off": {"head": HEAD, "ran": 9555, "skipped": 33,
+                         "real_exit": 0, "wrapper_exit": 0,
+                         "strips": list(FLAGS)},
+        },
+    }
+
+
+def codes(record):
+    result = skip_successor.judge(record)
+    return result, [finding["code"] for finding in result["findings"]]
+
+
+class SkipSuccessorTest(unittest.TestCase):
+    def test_clean_baseline_passes_same_caller(self):
+        result, found = codes(clean_record())
+        self.assertEqual(found, [])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["counts"],
+                         {"total": 2, "pass": 1, "warn": 0, "skip": 1,
+                          "unknown": 0, "fail": 0})
+        self.assertFalse(result["grants"]["board"])
+        self.assertFalse(result["grants"]["booking"])
+        self.assertFalse(result["grants"]["delivery"])
+        self.assertFalse(result["grants"]["halt_lift"])
+
+    def test_unknown_rows_refuse_and_never_count_as_skip(self):
+        record = clean_record()
+        record["rows"] = [
+            {"check_id": "check-%02d" % index, "result": "unknown",
+             "reason": "owner and expiry not named",
+             "owner": "UNKNOWN", "evaluator": "lane-eval",
+             "expiry": "UNKNOWN"}
+            for index in range(65)]
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("unknown_unjudged", found)
+        self.assertIn("unknown_owner_or_expiry", found)
+        self.assertEqual(result["counts"]["unknown"], 65)
+        self.assertEqual(result["counts"]["skip"], 0)
+        self.assertEqual(result["counts"]["pass"], 0)
+
+    def test_real_register_rows_refuse_as_unknown(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "..",
+                            "docs", "qa-skip-register.md")
+        with open(path, encoding="utf-8") as handle:
+            rows = skip_successor.rows_from_register(handle.read())
+        self.assertGreaterEqual(len(rows), 65)
+        record = clean_record()
+        record["rows"] = rows
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("unknown_owner_or_expiry", found)
+        self.assertEqual(result["counts"]["pass"], 0)
+
+    def test_owner_equal_evaluator_refuses(self):
+        record = clean_record()
+        record["evaluator"] = record["owner"]
+        _, found = codes(record)
+        self.assertIn("owner_is_evaluator", found)
+
+    def test_producer_equal_evaluator_refuses(self):
+        record = clean_record()
+        record["evaluator"] = record["producer"]
+        _, found = codes(record)
+        self.assertIn("producer_is_evaluator", found)
+
+    def test_row_owner_equal_evaluator_refuses(self):
+        record = clean_record()
+        record["rows"][0]["evaluator"] = record["rows"][0]["owner"]
+        _, found = codes(record)
+        self.assertIn("row_owner_is_evaluator", found)
+
+    def test_flag_currency_at_older_head_refuses(self):
+        record = clean_record()
+        record["flag_currency"]["read_at_head"] = "cd02258a" + "0" * 32
+        _, found = codes(record)
+        self.assertIn("flag_currency_stale_head", found)
+
+    def test_flag_currency_missing_flag_refuses(self):
+        record = clean_record()
+        del record["flag_currency"]["flags"]["phase5"]
+        _, found = codes(record)
+        self.assertIn("flag_currency_set_mismatch", found)
+
+    def test_ninth_flag_after_the_fact_refuses(self):
+        record = clean_record()
+        record["flag_currency"]["flags"]["phase9"] = True
+        _, found = codes(record)
+        self.assertIn("flag_currency_set_mismatch", found)
+
+    def test_modes_on_different_heads_refuse(self):
+        record = clean_record()
+        record["modes"]["flag_off"]["head"] = "cd02258a" + "0" * 32
+        _, found = codes(record)
+        self.assertIn("mode_head_mismatch", found)
+
+    def test_mode_counts_differing_refuse(self):
+        record = clean_record()
+        record["modes"]["flag_off"]["skipped"] = 34
+        _, found = codes(record)
+        self.assertIn("mode_counts_differ", found)
+
+    def test_wrapper_zero_beside_real_failure_refuses(self):
+        record = clean_record()
+        record["modes"]["flag_on"]["real_exit"] = 1
+        _, found = codes(record)
+        self.assertIn("wrapper_masks_real_exit", found)
+
+    def test_expired_row_refuses_whole_record(self):
+        record = clean_record()
+        record["rows"][0]["expiry"] = "2026-12-25"
+        _, found = codes(record)
+        self.assertIn("row_expired", found)
+
+    def test_boolean_count_never_counts(self):
+        record = clean_record()
+        record["modes"]["flag_on"]["ran"] = True
+        _, found = codes(record)
+        self.assertIn("mode_count_not_exact_int", found)
+
+    def test_extra_field_refuses(self):
+        record = copy.deepcopy(clean_record())
+        record["permission"] = True
+        _, found = codes(record)
+        self.assertIn("record_fields_mismatch", found)
+
+
+if __name__ == "__main__":
+    unittest.main()
