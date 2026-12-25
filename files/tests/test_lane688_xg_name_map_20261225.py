@@ -381,5 +381,122 @@ class TotalsNonNumericStated(unittest.TestCase):
                       verdict["reasons"])
 
 
+class ParserTotalsNeverCoerced(unittest.TestCase):
+    """Lane737: the answer parser judges stated totals uncoerced.
+
+    The canonical map and validator already refuse non-numeric
+    totals by name. The parser must not coerce a string or
+    boolean total into a number before that boundary, and
+    duplicate-spelling totals in answer text must be visible
+    and conflict-judged the same way.
+    """
+
+    def parse(self, row):
+        return aimode_xg.parse_answer(row, "Alpha FC")
+
+    def test_string_canonical_total_refuses_by_name(self):
+        record, reasons = self.parse(template(xg_for_total="19.2"))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_for_total_not_numeric" in r
+                            for r in reasons), reasons)
+
+    def test_boolean_total_crafted_rate_refuses_by_name(self):
+        record, reasons = self.parse(template(
+            xg_for_per_match=0.083, xg_for_total=True))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_for_total_not_numeric" in r
+                            for r in reasons), reasons)
+
+    def test_non_numeric_total_shapes_refuse_by_name(self):
+        for bad in ([19.2], {"total": 19.2}, math.nan, math.inf,
+                    -math.inf):
+            record, reasons = self.parse(template(xg_for_total=bad))
+            self.assertIsNone(record, bad)
+            self.assertTrue(any("xg_for_total_not_numeric" in r
+                                for r in reasons), (bad, reasons))
+        record, reasons = self.parse(template(
+            xg_against_total="12.0"))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_against_total_not_numeric" in r
+                            for r in reasons), reasons)
+
+    def test_duplicate_spelling_total_visible_and_carried(self):
+        row = template()
+        del row["xg_for_total"]
+        row["xgf_total"] = 19.2
+        record, reasons = self.parse(row)
+        self.assertEqual(reasons, [])
+        self.assertEqual(record["xg_for_total"], 19.2)
+
+    def test_duplicate_spelling_totals_conflict_judged(self):
+        record, reasons = self.parse(template(xgf_total=25.0))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_name_conflict" in r
+                            for r in reasons), reasons)
+        record, reasons = self.parse(template(xgf_total=19.2))
+        self.assertEqual(reasons, [])
+        self.assertEqual(record["xg_for_total"], 19.2)
+
+    def test_non_numeric_beside_numeric_reports_both_names(self):
+        record, reasons = self.parse(template(xgf_total="19.2"))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_name_conflict" in r
+                            for r in reasons), reasons)
+        self.assertTrue(any("xg_for_total_not_numeric" in r
+                            for r in reasons), reasons)
+
+    def test_lone_duplicate_total_judged_against_rate(self):
+        row = template()
+        del row["xg_for_total"]
+        row["xg_for_season_total"] = 40.0
+        record, reasons = self.parse(row)
+        self.assertIsNone(record)
+        self.assertTrue(any("disagrees with rate" in r
+                            for r in reasons), reasons)
+
+    def test_lone_null_and_absent_totals_stay_lawful(self):
+        record, reasons = self.parse(template(
+            xg_for_total=None, xg_against_total=None))
+        self.assertEqual(reasons, [])
+        self.assertNotIn("xg_for_total", record)
+        self.assertNotIn("xg_against_total", record)
+        row = template()
+        del row["xg_for_total"], row["xg_against_total"]
+        record, reasons = self.parse(row)
+        self.assertEqual(reasons, [])
+        self.assertNotIn("xg_for_total", record)
+        record, reasons = self.parse(template(xgf_total=None))
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_name_conflict" in r
+                            for r in reasons), reasons)
+
+    def test_string_and_boolean_rates_never_coerced(self):
+        record, reasons = self.parse(template(
+            xg_for_per_match="1.6"))
+        self.assertIsNone(record)
+        self.assertTrue(any(
+            "xg_for_per_match not a finite number" in r
+            for r in reasons), reasons)
+        record, reasons = self.parse(template(
+            xg_for_per_match=True, xg_for_total=12.0))
+        self.assertIsNone(record)
+        self.assertTrue(any(
+            "xg_for_per_match not a finite number" in r
+                            for r in reasons), reasons)
+        record, reasons = self.parse(template(matches_sample="12"))
+        self.assertIsNone(record)
+        self.assertTrue(any("below minimum" in r
+                            for r in reasons), reasons)
+
+    def test_measured_side_never_coerced(self):
+        for pair in ({"xgf": "1.6", "xga": "1.0"},
+                     {"xgf": True, "xga": True}):
+            event = {"xg": {"home": pair}}
+            self.assertFalse(
+                aimode_xg.measured_side(event, "home"), pair)
+        event = {"xg": {"home": {"xgf": 1.6, "xga": 1.0}}}
+        self.assertTrue(aimode_xg.measured_side(event, "home"))
+
+
 if __name__ == "__main__":
     unittest.main()

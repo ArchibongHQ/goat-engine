@@ -724,11 +724,19 @@ _UNPARSED_PARSER_PATTERNS = tuple(re.compile(pattern) for pattern in (
     r"never enter as xg",
     r"wrong_team: answer named .+, listing says .+",
     r"xg_(?:for|against)_per_match missing",
+    r"xg_(?:for|against)_per_match not a finite number; "
+    r"never coerced",
     r"xg_(?:for|against)_per_match -?\d+\.\d{3} outside "
     r"plausible \d+\.\d{2} to \d+\.\d{2}",
     r"matches_sample .+ below minimum \d+",
     r"xg_(?:for|against)_total/sample -?\d+\.\d{3} "
     r"disagrees with rate -?\d+\.\d{3}",
+    r"xg_(?:for|against)_total_not_numeric: stated total is "
+    r"not a finite number; never coerced",
+    r"xg_name_conflict: stated total spellings disagree; "
+    r"never first-wins",
+    r"xg_name_conflict: basis fields state different metric "
+    r"kinds .+; never first-wins",
     r"no source url; unsourced figures never enter",
     r"competition missing",
     r"parser_exception:.+",
