@@ -1243,10 +1243,13 @@ def _continues(line):
 
 def _heredoc_delimiters(line):
     """Heredoc delimiters opened on one logical line, in order,
-    as (delimiter, strip_tabs) pairs. Quoted and unquoted
-    delimiters and the tab-stripping form count; a herestring
-    and a shift inside arithmetic do not. A delimiter shape
-    inside quotes or a comment opens nothing."""
+    as (delimiter, strip_tabs, quoted) triples. Quoted and
+    unquoted delimiters and the tab-stripping form count; a
+    herestring and a shift inside arithmetic do not. A
+    delimiter shape inside quotes or a comment opens nothing.
+    The quoted flag matters because shell expands substitution
+    inside an unquoted heredoc while writing the file, and
+    expands nothing inside a quoted one (lane753)."""
     found = []
     quote = None
     started = False
@@ -1305,7 +1308,7 @@ def _heredoc_delimiters(line):
             if mark in ("'", '"'):
                 close = line.find(mark, j + 1)
                 if close > j + 1:
-                    found.append((line[j + 1:close], strip_tabs))
+                    found.append((line[j + 1:close], strip_tabs, True))
                     i = close + 1
                     started = True
                     continue
@@ -1313,7 +1316,7 @@ def _heredoc_delimiters(line):
                 match = re.match(r"[A-Za-z_][A-Za-z0-9_.-]*",
                                  line[j:])
                 if match:
-                    found.append((match.group(0), strip_tabs))
+                    found.append((match.group(0), strip_tabs, False))
                     i = j + match.end()
                     started = True
                     continue
@@ -1323,6 +1326,59 @@ def _heredoc_delimiters(line):
         started = ch not in " \t;|&<>"
         i += 1
     return found
+
+
+def _heredoc_substitutions(line):
+    """Command substitutions shell expands in one unquoted
+    heredoc content line. Quotes inside heredoc content are
+    file text, not shell quoting, so a single-quoted
+    substitution still expands; only a backslash before the
+    marker stops it. Arithmetic expansion is not a command;
+    only a substitution nested inside it is pulled out.
+    Returns (inner texts, malformed) where malformed is an
+    unclosed substitution, which fails closed (lane753)."""
+    inners = []
+    malformed = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and line[i + 1:i + 2] in ("$", "`", "\\"):
+            i += 2
+            continue
+        if ch == "$" and line[i + 1:i + 2] == "(":
+            end = _matching_paren(line, i + 1)
+            if end is None:
+                malformed = True
+                inner = line[i + 2:]
+                i = len(line)
+            else:
+                inner = line[i + 2:end - 1]
+                i = end
+            if inner.startswith("(") and inner.endswith(")"):
+                nested, bad = _heredoc_substitutions(inner[1:-1])
+                inners.extend(nested)
+                malformed = malformed or bad
+            else:
+                inners.append(inner)
+            continue
+        if ch == "`":
+            j = i + 1
+            while j < len(line):
+                if line[j] == "\\":
+                    j += 1
+                elif line[j] == "`":
+                    break
+                j += 1
+            if j >= len(line):
+                malformed = True
+                inners.append(line[i + 1:])
+                i = len(line)
+            else:
+                inners.append(line[i + 1:j])
+                i = j + 1
+            continue
+        i += 1
+    return inners, malformed
 
 
 def scan_body_bytes(data):
@@ -1342,52 +1398,13 @@ def scan_body_bytes(data):
             hits.append(("F10", index + 1))
         return raw.decode("utf-8", errors="replace").rstrip("\r")
 
-    index = 0
-    while index < len(physical):
-        number = index + 1
-        line = physical_line(index)
-        if heredocs:
-            delimiter, strip_tabs, _opener = heredocs[0]
-            candidate = line.lstrip("\t") if strip_tabs else line
-            if candidate == delimiter:
-                heredocs.pop(0)
-            else:
-                # Heredoc content is file content, never commands:
-                # it cannot count as the strict invocation and
-                # copy or sync shapes inside it do not scan. The
-                # whole-body pattern shapes and a preflight.py
-                # mention still read, so content beside a real
-                # invocation hits as a mention under lane554 F6b
-                # and a strict line only in content leaves the
-                # occurrence count at zero (lane743).
-                for rule, pattern in _BODY_PATTERNS:
-                    if pattern.search(line):
-                        hits.append((rule, number))
-                if _PREFLIGHT_WORD.search(line):
-                    mention_lines.append(number)
-            index += 1
-            continue
-        # Join backslash continuations into one logical line
-        # before tokenising; hits report the first physical line.
-        while _continues(line) and index + 1 < len(physical):
-            index += 1
-            line = line.rstrip("\r")[:-1] + physical_line(index)
-        if _continues(line):
-            hits.append(("F10", number))
-        for rule, pattern in _BODY_PATTERNS:
-            if pattern.search(line):
-                hits.append((rule, number))
-        if re.search(r"preflight\.py", _comment_text(line), re.I):
-            mention_lines.append(number)
-        line_delimiters = [d for d, _t in _heredoc_delimiters(line)]
-        line_segments, malformed = _segments(line)
-        if malformed:
-            # An unbalanced quote or substitution, or nesting past
-            # the depth cap, is a malformed shape and fails closed
-            # under F10; the flat rescan in _segments still
-            # classifies any command it tried to swallow.
-            hits.append(("F10", number))
-        for tokens in line_segments:
+    def classify_segments(segments, number, line_delimiters):
+        """Classify simple commands on one line, or substitution
+        segments shell expands inside unquoted heredoc content.
+        One classifier for both, so a shape settles the same
+        way wherever it runs (lane753)."""
+        nonlocal strict_invocations
+        for tokens in segments:
             ci = _command_index(tokens)
             verb = _basename(tokens[ci]).lower() \
                 if ci < len(tokens) else ""
@@ -1430,13 +1447,16 @@ def scan_body_bytes(data):
                             hits.append(("F6", number))
                     else:
                         hits.append(("F6", number))
-                elif _PREFLIGHT_WORD.search(token):
+                elif name != "preflight.py" \
+                        and _PREFLIGHT_WORD.search(token):
                     # Lane554 F6b: a preflight.py word inside a
                     # prose sentence token, quoted or not, is a
                     # mention. An argument token is one shell word
-                    # with no spaces and settles above; a token
-                    # holding a sentence never counts as the
-                    # lawful invocation (lane743).
+                    # with no spaces and settles above, a copy
+                    # destination named preflight.py included: it
+                    # settles as F9 only, never an F6 mention
+                    # (lane753). A token holding a sentence never
+                    # counts as the lawful invocation (lane743).
                     mention_lines.append(number)
             # A heredoc delimiter token trails the command that
             # feeds it; it is not a copy destination, so the prep
@@ -1451,23 +1471,107 @@ def scan_body_bytes(data):
                 # the sync tool only, never a copy verb.
                 trigger = False
                 for token in tokens:
-                    for part in re.split(r"[/:]", _identity(token)):
-                        part = part.lower()
+                    parts = [part.lower() for part in
+                             re.split(r"[/:]", _identity(token))]
+                    for part in parts:
                         if part in ("live", "run-folder",
                                     "run_folder", "daily-runs") \
                                 or part.startswith("daily-runs"):
                             trigger = True
+                    # The live tree by its real path: the
+                    # pipeline goal directory followed by files,
+                    # in relative, home, and absolute spellings,
+                    # destination file under it included. The
+                    # word live alone is a spelling, not the
+                    # root (lane753). A destination named
+                    # preflight.py settles here as F9 only,
+                    # because the mention branch above stands
+                    # down for that argument token.
+                    if any(pair == ("daily-oracle-report-pipeline",
+                                    "files")
+                           for pair in zip(parts, parts[1:])):
+                        trigger = True
                 if any(_identity(a).lower() == "run"
                        and _identity(b).lower() == "folder"
                        for a, b in zip(tokens, tokens[1:])):
                     trigger = True
                 if trigger:
                     hits.append(("F9", number))
+
+    index = 0
+    while index < len(physical):
+        number = index + 1
+        line = physical_line(index)
+        if heredocs:
+            delimiter, strip_tabs, quoted, _opener = heredocs[0]
+            candidate = line.lstrip("\t") if strip_tabs else line
+            if candidate == delimiter:
+                heredocs.pop(0)
+            else:
+                # Heredoc content is file content, never commands:
+                # a plain copy or sync line inside it does not
+                # scan and a strict line only in content leaves
+                # the occurrence count at zero (lane743). One
+                # exception runs: shell expands substitution
+                # inside an unquoted heredoc while writing the
+                # file, so those segments classify at the
+                # content line through the same classifier, a
+                # strict invocation inside counting as it does
+                # elsewhere and check-only inside curing its
+                # sync. A quoted delimiter expands nothing
+                # (lane753). Whole-body pattern shapes still
+                # read, and a preflight.py word outside any
+                # substitution is a mention under lane554 F6b;
+                # a word inside a substitution settles in the
+                # classifier and is never counted twice.
+                for rule, pattern in _BODY_PATTERNS:
+                    if pattern.search(line):
+                        hits.append((rule, number))
+                inners = []
+                if not quoted:
+                    inners, malformed = _heredoc_substitutions(line)
+                    if malformed:
+                        hits.append(("F10", number))
+                    for inner in inners:
+                        sub, bad = _segments(inner, depth=1)
+                        if bad:
+                            hits.append(("F10", number))
+                        classify_segments(sub, number, [])
+                if len(_PREFLIGHT_WORD.findall(line)) > sum(
+                        len(_PREFLIGHT_WORD.findall(inner))
+                        for inner in inners):
+                    mention_lines.append(number)
+            index += 1
+            continue
+        # Join backslash continuations into one logical line
+        # before tokenising; hits report the first physical line.
+        while _continues(line) and index + 1 < len(physical):
+            index += 1
+            line = line.rstrip("\r")[:-1] + physical_line(index)
+        if _continues(line):
+            hits.append(("F10", number))
+        for rule, pattern in _BODY_PATTERNS:
+            if pattern.search(line):
+                hits.append((rule, number))
+        if re.search(r"preflight\.py", _comment_text(line), re.I):
+            mention_lines.append(number)
+        line_delimiters = [d for d, _t, _q
+                           in _heredoc_delimiters(line)]
+        line_segments, malformed = _segments(line)
+        if malformed:
+            # An unbalanced quote or substitution, or nesting past
+            # the depth cap, is a malformed shape and fails closed
+            # under F10; the flat rescan in _segments still
+            # classifies any command it tried to swallow.
+            hits.append(("F10", number))
+        classify_segments(line_segments, number,
+                          line_delimiters)
         heredocs.extend(
-            (delimiter, strip_tabs, number)
-            for delimiter, strip_tabs in _heredoc_delimiters(line))
+            (delimiter, strip_tabs, quoted, number)
+            for delimiter, strip_tabs, quoted
+            in _heredoc_delimiters(line))
         index += 1
-    for _delimiter, _strip_tabs, opener in heredocs:
+    for _delimiter, _strip_tabs, _quoted, opener in heredocs:
         # An unterminated heredoc swallows the rest of the body
         # as content; that malformed shape fails closed by name.
         hits.append(("F10", opener))
