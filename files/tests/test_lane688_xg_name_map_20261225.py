@@ -164,5 +164,105 @@ class NameMapBasis(unittest.TestCase):
         self.assertIn("metric_kind_missing", why)
 
 
+class ParserBasisAlignment(unittest.TestCase):
+    """Lane709: parser basis spellings match the boundary set."""
+
+    def test_every_boundary_measured_spelling_parses(self):
+        for basis in ("expected_goals", "expected_goal", "xg",
+                      "measured_xg", "measured_expected_goals",
+                      "measured xG", "Measured Expected Goals"):
+            record, reasons = aimode_xg.parse_answer(
+                template(xg_basis=basis), "Alpha FC")
+            self.assertEqual(reasons, [], basis)
+            self.assertEqual(record["metric_kind"], "measured_xg",
+                             basis)
+            payload, why = validate(record)
+            self.assertIsNotNone(payload, (basis, why))
+
+    def test_metric_kind_and_basis_fields_carry_proof(self):
+        for field in ("metric_kind", "basis"):
+            row = template()
+            del row["xg_basis"]
+            row[field] = "measured_xg"
+            record, reasons = aimode_xg.parse_answer(row, "Alpha FC")
+            self.assertEqual(reasons, [], field)
+            self.assertEqual(record["metric_kind"], "measured_xg",
+                             field)
+
+    def test_unknown_and_goals_basis_still_fail_closed(self):
+        record, reasons = aimode_xg.parse_answer(
+            template(xg_basis="shots_model"), "Alpha FC")
+        self.assertIsNone(record)
+        self.assertTrue(any("metric_kind_mismatch" in r
+                            for r in reasons), reasons)
+        for basis in ("goals_estimate", "goals_scored", "goals"):
+            record, reasons = aimode_xg.parse_answer(
+                template(xg_basis=basis), "Alpha FC")
+            self.assertIsNone(record, basis)
+            self.assertTrue(reasons, basis)
+
+    def test_conflicting_basis_fields_quarantine(self):
+        record, reasons = aimode_xg.parse_answer(
+            template(metric_kind="goals_estimate"), "Alpha FC")
+        self.assertIsNone(record)
+        self.assertTrue(any("xg_name_conflict" in r
+                            for r in reasons), reasons)
+
+    def test_missing_basis_stays_legacy_no_proof_invented(self):
+        row = template()
+        del row["xg_basis"]
+        record, reasons = aimode_xg.parse_answer(row, "Alpha FC")
+        self.assertEqual(reasons, [])
+        self.assertNotIn("metric_kind", record)
+        payload, why = validate(record)
+        self.assertIsNone(payload)
+        self.assertIn("metric_kind_missing", why)
+
+    def test_unavailable_spellings_named_unavailable(self):
+        for basis in ("unavailable", "not_available", "no_data",
+                      "not available"):
+            record, reasons = aimode_xg.parse_answer(
+                template(xg_basis=basis), "Alpha FC")
+            self.assertIsNone(record, basis)
+            self.assertTrue(reasons[0].startswith("unavailable"),
+                            (basis, reasons))
+
+
+class TotalsDuplicateSpellings(unittest.TestCase):
+    """Lane709: duplicate totals spellings are conflict-judged."""
+
+    def test_equal_totals_spellings_collapse(self):
+        payload, why = validate(template(
+            xgf_total=19.2, total_xg_for=19.2, xga_total=12,
+            total_xg_against=12.0))
+        self.assertIsNotNone(payload, why)
+        self.assertEqual(payload["xg_for_total"], 19.2)
+        self.assertEqual(payload["xg_against_total"], 12.0)
+
+    def test_different_totals_spellings_quarantine_by_name(self):
+        for over in ({"xgf_total": 20.0},
+                     {"total_xg_for": 18.0},
+                     {"xga_total": 13.0},
+                     {"total_xg_against": 11.0},
+                     {"xgf_total": True},
+                     {"xgf_total": "19.2"}):
+            payload, why = validate(template(**over))
+            self.assertIsNone(payload, over)
+            self.assertIn("xg_name_conflict", why, over)
+
+    def test_lone_totals_spelling_carried_and_judged(self):
+        row = template(xgf_total=19.2, xga_total=12.0)
+        del row["xg_for_total"], row["xg_against_total"]
+        payload, why = validate(row)
+        self.assertIsNotNone(payload, why)
+        self.assertEqual(payload["xg_for_total"], 19.2)
+        # Totals still agree with per-match rates: a lone spelling
+        # that disagrees quarantines under the totals check.
+        row["xgf_total"] = 40.0
+        payload, why = validate(row)
+        self.assertIsNone(payload)
+        self.assertIn("xg_for_total_inconsistent", why)
+
+
 if __name__ == "__main__":
     unittest.main()
