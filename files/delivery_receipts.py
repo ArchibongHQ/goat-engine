@@ -541,6 +541,7 @@ def cross_check_tombstones(receipts_doc, journal_docs):
         except ValueError:
             cancelled_hashes[None] = code
     tombstones = []
+    shape_failures = []
     category_by_hash = {}
     for doc in journal_docs or []:
         if not isinstance(doc, dict):
@@ -554,13 +555,20 @@ def cross_check_tombstones(receipts_doc, journal_docs):
                     continue
                 if entry.get("category"):
                     category_by_hash[digest] = entry["category"]
-        for row in doc.get("cancelled_tombstones") or []:
-            if isinstance(row, dict):
-                tombstones.append(row)
-                if row.get("category"):
-                    category_by_hash[row.get("code_hash")] = \
-                        row["category"]
-    failures = []
+        try:
+            rows = booking_journal.validate_tombstones(doc)
+        except ValueError as exc:
+            # A present non-list, null included, names a
+            # failure here instead of silently reading empty
+            # (lane751 low). The message carries shape only.
+            shape_failures.append(str(exc))
+            rows = []
+        for row in rows:
+            tombstones.append(row)
+            if row.get("category"):
+                category_by_hash[row.get("code_hash")] = \
+                    row["category"]
+    failures = list(shape_failures)
     tombstone_hashes = {row.get("code_hash")
                         for row in tombstones}
     for digest in cancelled_hashes:

@@ -961,6 +961,54 @@ class TombstoneCase(unittest.TestCase):
         self.assertEqual(self.mints["n"], 0)
         self.assert_inventory_unchanged(before, after)
 
+    def test_tombstone_non_list_shapes_abort_named(self):
+        # Lane755 low: null validated empty everywhere and the
+        # writer crashed uncaught. Absent still validates
+        # empty; every present non-list aborts naming the
+        # field and shape class, raw value never echoed.
+        self.assertEqual(
+            booking_journal.validate_tombstones({"slips": {}}),
+            [])
+        leg_hash = make_tombstone("three_odds")["leg_set_hash"]
+        shapes = (("null", None), ("string", "SECRETCODE1"),
+                  ("object", {}), ("number", 7),
+                  ("boolean", True))
+        for label, bad in shapes:
+            with self.subTest(shape=label):
+                doc = {"slips": {}, "cancelled_tombstones": bad}
+                with self.assertRaises(ValueError) as ctx:
+                    booking_journal.validate_journal(doc)
+                message = str(ctx.exception)
+                self.assertTrue("cancelled_tombstones" in message)
+                self.assertTrue(label in message)
+                self.assertFalse("SECRETCODE1" in message)
+                # Writer refuses by name, journal bytes intact.
+                run = self.run_dir()
+                path = os.path.join(run, "journal.json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh)
+                with open(path, "rb") as fh:
+                    before = fh.read()
+                with self.assertRaises(ValueError) as ctx:
+                    booking_journal.record_cancelled_tombstone(
+                        path, TOMB_CODE, "three_odds", TOMB_GEN,
+                        leg_hash, "cancelled; do not use",
+                        cancelled_at_utc="2026-12-26T01:00:00+00:00")
+                self.assertTrue(
+                    "cancelled_tombstones" in str(ctx.exception))
+                self.assertFalse(
+                    "SECRETCODE1" in str(ctx.exception))
+                with open(path, "rb") as fh:
+                    self.assertEqual(fh.read(), before)
+                # Receipts cross-check names it, never empty.
+                failures = delivery_receipts.cross_check_tombstones(
+                    {"generation_id": TOMB_GEN,
+                     "cancelled_codes": [], "corrections": [],
+                     "receipts": []}, [doc])
+                joined = " ".join(failures)
+                self.assertTrue("cancelled_tombstones" in joined)
+                self.assertFalse("SECRETCODE1" in joined)
+
     def test_tombstone_duplicate_identical_aborts(self):
         row = make_tombstone("three_odds")
         with self.assertRaises(ValueError) as ctx:
