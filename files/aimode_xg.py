@@ -177,6 +177,54 @@ def batch_plan(queue, agents=4):
     }
 
 
+# Basis spellings mirror the xg-name-map-1 boundary sets in
+# google_ai_mode.canonical_xg_names, so a lawful measured answer
+# is never wasted parser-side for stating measured_xg while the
+# boundary would have accepted it. Keep the two sets in step.
+_MEASURED_BASIS = {"expected_goals", "expected_goal", "xg",
+                   "measured_xg", "measured_expected_goals"}
+_GOALS_BASIS = {"goals_estimate", "goal_estimate", "goals",
+                "goals_scored", "goals_conceded"}
+_UNAVAILABLE_BASIS = {"unavailable", "not_available", "no_data"}
+
+
+def _basis_kind(value):
+    """Fold one basis spelling to its canonical kind, or a marker.
+
+    Returns measured_xg, goals_estimate, unavailable, the folded
+    unknown token, or None when no basis is stated. Same folding
+    as the boundary: case, spaces, and punctuation never matter.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    folded = re.sub(r"[^a-z0-9]+", "_",
+                    value.strip().lower()).strip("_")
+    if folded in _MEASURED_BASIS:
+        return "measured_xg"
+    if folded in _GOALS_BASIS:
+        return "goals_estimate"
+    if folded in _UNAVAILABLE_BASIS:
+        return "unavailable"
+    return folded
+
+
+def _stated_basis_kinds(obj):
+    """Canonical kinds stated across the three basis fields.
+
+    Mirrors the boundary reader: xg_basis and metric_kind count
+    any stated spelling, unknown included; the free-text basis
+    field counts only a recognised kind spelling, so a sentence
+    is left for the validator basis check, never read as a kind.
+    """
+    kinds = []
+    for field in ("xg_basis", "metric_kind", "basis"):
+        kind = _basis_kind(obj.get(field))
+        if kind is not None and (field != "basis" or kind in (
+                "measured_xg", "goals_estimate", "unavailable")):
+            kinds.append(kind)
+    return kinds
+
+
 def parse_answer(text, expected_team):
     """Validate one AI Mode answer. Returns (record, reasons).
 
@@ -199,7 +247,8 @@ def parse_answer(text, expected_team):
                 obj = None
     if not isinstance(obj, dict):
         return None, ["no JSON object in answer"]
-    if str(obj.get("xg_basis") or "").lower() == "unavailable":
+    basis_kinds = _stated_basis_kinds(obj)
+    if basis_kinds and set(basis_kinds) == {"unavailable"}:
         return None, ["unavailable: answer states no expected goals "
                       "data exists for this team"]
     # Identity quarantine: a source slug or page that does not
@@ -208,10 +257,24 @@ def parse_answer(text, expected_team):
     # is proven by a fresh answer.
     if obj.get("identity_flag"):
         return None, ["identity_quarantine: %s" % obj["identity_flag"]]
-    basis = str(obj.get("xg_basis") or "").lower()
-    if basis and basis not in ("expected_goals", "xg", "expected goals"):
-        reasons.append("xg_basis %r is not expected_goals; goals "
-                       "figures never enter as xG" % obj.get("xg_basis"))
+    # Unknown basis still fails closed by name, and conflicting
+    # basis fields quarantine instead of first field winning. No
+    # stated basis stays legacy: no proof is invented here, and
+    # the boundary names it metric_kind_missing downstream.
+    basis_kind = basis_kinds[0] if len(set(basis_kinds)) == 1 else None
+    if len(set(basis_kinds)) > 1:
+        reasons.append("xg_name_conflict: basis fields state "
+                       "different metric kinds %r; never first-wins"
+                       % sorted(set(basis_kinds)))
+    elif basis_kind == "goals_estimate":
+        reasons.append("goals_estimate_not_measured_xg: xg_basis %r "
+                       "is not expected_goals; goals figures never "
+                       "enter as xG" % obj.get("xg_basis"))
+    elif basis_kind is not None and basis_kind != "measured_xg":
+        reasons.append("metric_kind_mismatch: xg_basis %r is not "
+                       "expected_goals or any recognised measured "
+                       "spelling; goals figures never enter as xG"
+                       % obj.get("xg_basis"))
     named = obj.get("team") or ""
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"
@@ -279,7 +342,7 @@ def parse_answer(text, expected_team):
     # what they were accepted under and the validator totals check
     # is not skipped on the live route. An unstated basis stays
     # unstated; the plumbing boundary quarantines it by name.
-    if basis in ("expected_goals", "xg", "expected goals"):
+    if basis_kind == "measured_xg":
         record["metric_kind"] = "measured_xg"
     if total_f is not None:
         record["xg_for_total"] = total_f

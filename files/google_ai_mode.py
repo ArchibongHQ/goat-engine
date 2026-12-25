@@ -1748,6 +1748,11 @@ _XG_NAME_SPELLINGS = {
     "xg_for": ("xg_for_per_match", "xgf_per_match", "xg_for", "xgf"),
     "xg_against": ("xg_against_per_match", "xga_per_match",
                    "xg_against", "xga"),
+    "xg_for_total": ("xg_for_total", "xgf_total", "total_xg_for",
+                     "xg_for_season_total"),
+    "xg_against_total": ("xg_against_total", "xga_total",
+                         "total_xg_against",
+                         "xg_against_season_total"),
 }
 _XG_MEASURED_KINDS = {"expected_goals", "expected_goal", "xg",
                       "measured_xg", "measured_expected_goals"}
@@ -1803,8 +1808,10 @@ def canonical_xg_names(rec):
     cache, fallback and manifest rows all enter validated_xg_record,
     so mapping here binds the whole caller chain. Equal duplicate
     spellings collapse; different duplicates quarantine by name as
-    xg_name_conflict, never first-wins. Totals carry unchanged so
-    the validator still judges them. Missing basis quarantines
+    xg_name_conflict, never first-wins. Totals spellings are
+    conflict-judged the same way, and the collapsed total still
+    reaches the validator, which judges it against the per-match
+    rate and sample. Missing basis quarantines
     metric_kind_missing and unknown basis metric_kind_mismatch;
     legacy rows without metric proof flip on replay, named.
     Unavailable short-circuits and never becomes zero.
@@ -1823,8 +1830,6 @@ def canonical_xg_names(rec):
         else:
             mapped[canonical] = None
             reasons.append("xg_name_conflict")
-    for total in ("xg_for_total", "xg_against_total"):
-        mapped[total] = rec.get(total)
     kinds = []
     for name in ("xg_basis", "metric_kind", "basis"):
         token = _xg_kind_token(rec.get(name))
