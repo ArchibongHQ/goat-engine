@@ -279,6 +279,94 @@ class ProductionGateCallerTest(unittest.TestCase):
                 i["id"] == "manifest-stale"
                 for i in decision["blocking"]), decision)
 
+    def test_rewrite_after_manifest_refuses_until_rerun(self):
+        # Synthetic real path: fresh manifest delivers, a later
+        # slips rewrite (the booking rewrite shape) stales it
+        # and delivery refuses, and only a manifest rerun on
+        # the current slips clears the refusal.
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, "2026-12-25")
+            os.makedirs(run)
+            with open(os.path.join(run, "slips.json"), "w") as f:
+                json.dump(slips_doc(), f)
+            manifest = run_manifest.build_manifest(
+                run, [], slips_doc(), None)
+            run_manifest.write_manifest_atomic(
+                os.path.join(run, "manifest.json"), manifest)
+            fresh = withheld_page.delivery_decision(
+                [], checklist={"board_fingerprint": {}},
+                run_dir=run)
+            self.assertFalse(any(
+                i["id"] == "manifest-stale"
+                for i in fresh["blocking"]), fresh)
+            rewritten = slips_doc([dict(
+                slips_doc()["slips"][0]["legs"][0],
+                eventId="sr:match:2")])
+            with open(os.path.join(run, "slips.json"), "w") as f:
+                json.dump(rewritten, f)
+            stale = withheld_page.delivery_decision(
+                [], checklist={"board_fingerprint": {}},
+                run_dir=run)
+            self.assertTrue(stale["withhold"])
+            self.assertTrue(any(
+                i["id"] == "manifest-stale"
+                for i in stale["blocking"]), stale)
+            gate = comp.assess_release_composition(run)
+            self.assertFalse(gate["booking_allowed"])
+            self.assertTrue(any(
+                "manifest.json stale" in failure
+                for failure in gate["failures"]), gate)
+            rerun = run_manifest.build_manifest(
+                run, [], rewritten, None)
+            run_manifest.write_manifest_atomic(
+                os.path.join(run, "manifest.json"), rerun)
+            cleared = withheld_page.delivery_decision(
+                [], checklist={"board_fingerprint": {}},
+                run_dir=run)
+            self.assertFalse(any(
+                i["id"] == "manifest-stale"
+                for i in cleared["blocking"]), cleared)
+
+    def test_early_governing_set_has_no_manifest_producer(self):
+        # Named limit, lane 329: the early pass has no manifest
+        # producer, so no early manifest record governs. Early
+        # slips bind through the early board fingerprint on the
+        # checklist and Arbiter records instead. A stray main
+        # manifest.json is judged at the main gate, never as an
+        # early record.
+        self.assertNotIn("manifest.json",
+                         comp.EARLY_REQUIRED_RECORDS)
+        self.assertIn("manifest.json", comp.REQUIRED_RECORDS)
+        import board_generation
+        self.assertEqual(
+            board_generation.BOARD_FILES[True],
+            ("early_verdicts.json", "early_slips.json"))
+
+    def test_explicit_overrides_stamped_never_silent(self):
+        held = native.build_held_artefact(
+            [verdict(1)], generation_id="gen-1",
+            ruling=ruling(),
+            cfg={"min_played": 3, "band": {"lo": 1.10}})
+        self.assertEqual(
+            held["ruling_input"]["source"],
+            "recorded test ruling input")
+        self.assertEqual(held["cfg_override_keys"],
+                         ["band", "min_played"])
+        self.assertTrue(all(
+            e["ruling_source"] == "recorded test ruling input"
+            and e["cfg_override_keys"] == ["band", "min_played"]
+            for e in held["categories"]))
+        self.assertTrue(all(
+            not e["booked_surface"] for e in held["categories"]))
+        default = native.build_held_artefact(
+            [verdict(1)], generation_id="gen-1")
+        self.assertIsNone(default["ruling_input"])
+        self.assertEqual(default["cfg_override_keys"], [])
+        self.assertTrue(all(
+            e["ruling_source"] is None
+            and e["cfg_override_keys"] == []
+            for e in default["categories"]))
+
     def test_native_module_in_gate_manifest_and_caller(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json")) as f:
             gate = json.load(f)
