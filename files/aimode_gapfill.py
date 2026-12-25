@@ -864,7 +864,8 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
         enrich = event["enrichment"] = {}
     v = value if isinstance(value, dict) else {}
 
-    def _out(shape, consumed, joined=None, governing_reader=None):
+    def _out(shape, consumed, joined=None, governing_reader=None,
+             reader_conflict=None):
         if reader_out is not None:
             reader_out["reader_shape"] = shape
             reader_out["consumed"] = bool(consumed)
@@ -872,6 +873,9 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
                                         else joined)
             if governing_reader:
                 reader_out["governing_reader"] = governing_reader
+            if reader_conflict:
+                reader_out["structured_rate_conflict"] = \
+                    reader_conflict
 
     if field in RATE_FIELDS and side:
         stem = field[:-len("_for_against")]
@@ -988,15 +992,20 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
              else "written", True)
         return written
     if field in ("clean_sheets", "btts_rate") and side:
-        # Lane 354 Medium 2: a present structured rate in any
-        # reader location governs every reader. Scoring,
-        # enrichment and over-under must agree, so an accepted
-        # different figure writes no matches key, no enrichment
-        # mirror and no over-under split beside the governing
-        # structured rate, and earns no consumed or joined
-        # credit. The trace names the governing reader. Only
-        # when no structured rate governs do own or missing
-        # mirrors update together to the accepted figure.
+        # Lane 354 Medium 2 and lane 380 Medium 1: a present
+        # structured rate governs, so an accepted different
+        # figure writes no matches key, no enrichment mirror
+        # and no over-under split beside it, and earns no
+        # consumed or joined credit. An earlier own mirror
+        # holding a different rate is removed and named in
+        # written_to, so readers do not stay split between the
+        # old own figure and the governing structured figure.
+        # Structured locations that disagree with each other
+        # name the conflict and every location in the trace
+        # instead of claiming one governing reader, and own
+        # mirrors are removed there too. Only when no
+        # structured rate governs do own or missing mirrors
+        # update together to the accepted figure.
         rate_key = ("clean_sheet_rate" if field == "clean_sheets"
                     else "btts_rate")
         # Read governing locations without creating empty side
@@ -1017,13 +1026,33 @@ def _write_reader_shapes(event, stats, field, side, value, reader_out=None):
         locations.append(
             (enrich_side, "enrichment.%s.%s.%s"
              % (field, side, rate_key)))
-        structured = [(block, name) for block, name in locations
-                      if _num(block.get(rate_key)) is not None
-                      and 0 <= _num(block.get(rate_key)) <= 1
-                      and block.get("source") != SOURCE]
+        structured = []
+        for block, name in locations:
+            rate = _num(block.get(rate_key))
+            if rate is not None and 0 <= rate <= 1 \
+                    and block.get("source") != SOURCE:
+                structured.append((block, name, rate))
         if structured:
-            _out("already_present_structured", False, joined=False,
-                 governing_reader=structured[0][1])
+            conflict = len({rate for _block, _name, rate
+                            in structured}) > 1
+            governing_rate = None if conflict else structured[0][2]
+            for block, name in locations:
+                rate = _num(block.get(rate_key))
+                if block.get("source") == SOURCE \
+                        and rate is not None \
+                        and (conflict or rate != governing_rate):
+                    del block[rate_key]
+                    written.append(name + ":own_mirror_removed")
+            if conflict:
+                _out("structured_rate_conflict", False,
+                     joined=False,
+                     reader_conflict=[
+                         {"reader": name, "rate": rate}
+                         for _block, name, rate in structured])
+            else:
+                _out("already_present_structured", False,
+                     joined=False,
+                     governing_reader=structured[0][1])
             return written
         accepted_rate = _num(v.get(rate_key))
         if accepted_rate is None or not 0 <= accepted_rate <= 1:
@@ -1194,14 +1223,35 @@ def equal_copy_requery_record(event_id, field, side, payload,
     }
 
 
+def _entry_event_matches(entry, event):
+    """Lane 380 Low 2: a bound entry belongs to one fixture.
+
+    When the event carries an identifier, the entry identifier
+    must equal it. The value hash alone only proves the entry
+    is consistent with the fixture it names, so a bound entry
+    copied to another fixture with the same team names must
+    refuse here instead of consuming there."""
+    event_id = _d(event).get("eventId") or _d(event).get("event_id")
+    if event_id in (None, ""):
+        return True
+    if not isinstance(entry, dict):
+        return False
+    entry_id = entry.get("eventId") or entry.get("event_id")
+    return entry_id not in (None, "") \
+        and str(entry_id) == str(event_id)
+
+
 def equal_copy_binding_ok(entry, event, value=None):
     """True only for a bound repeated-equal record, lane 354.
 
     Flag true, first hash present, repeat hash matching the
     audit answer hash, exact record shape and a recomputed
     value hash must all hold. A self-asserted flag, a flag with
-    a first hash but no record, or a tampered value refuses."""
+    a first hash but no record, or a tampered value refuses.
+    Lane 380: the entry must also name this event."""
     if not isinstance(entry, dict):
+        return False
+    if not _entry_event_matches(entry, event):
         return False
     audit = entry.get("audit")
     if not isinstance(audit, dict):
@@ -1246,8 +1296,11 @@ def _derived_binding_ok(entry, event, value):
     and a recomputed value hash. Named cache trust boundary as
     in equal_copy_requery_record: judged rows are not persisted
     here, so this stops unbound and mismatched entries, never
-    proves rows were judged."""
+    proves rows were judged. Lane 380: the entry must also
+    name this event, as in equal_copy_binding_ok."""
     if not isinstance(entry, dict):
+        return False
+    if not _entry_event_matches(entry, event):
         return False
     field, side = entry.get("field"), entry.get("side")
     team = entry.get("team")
@@ -1537,6 +1590,9 @@ def apply_gapfill(event, entries, run_date=None):
         if reader_out.get("governing_reader"):
             row_trace["governing_reader"] = \
                 reader_out["governing_reader"]
+        if reader_out.get("structured_rate_conflict"):
+            row_trace["structured_rate_conflict"] = \
+                reader_out["structured_rate_conflict"]
         trace.append(row_trace)
     event["gapfill_trace"] = trace
     return trace
