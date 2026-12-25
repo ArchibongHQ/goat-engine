@@ -18,35 +18,112 @@ Peter as one decision packet per rule: keep, narrow, or remove, with
 the effect of each and a recommendation. The coordinator never
 clears a block by relabelling it.
 
-Annotation, on the rule line or within three lines above it:
+Annotation binds the next statement only, or the next named number
+of code lines when lines=N is stated. It never binds by distance
+across filler code, and every identifier in the list is judged
+before any warn or pass returns:
 
     # rule-map: D05 effect=finality
-    # rule-map: D09 effect=rank
+    # rule-map: D09 effect=rank lines=2
 
-A line that is not a rule declares itself with a checkable reason and
-is listed in the packet for review, never silently dropped:
+Detection is structural as well as verbal. Slice caps, numeric
+comparison fences whose block continues, breaks, returns, raises,
+drops or collects, comprehension filters, config numeric limits,
+quota, ban, reject, cutoff and the other rule words all judge.
+A condition with a rule word or numeric comparison is judged with
+its following block, so a fence split across two lines cannot hide.
+Ordinary maths, capture and aggregate names, printing and labelling
+do not judge. Docstring and comment prose in Python surfaces is
+skipped, while string exclusion reasons in code still judge.
+Prose files are not judged. Config files are.
 
-    # rule-map: none-not-a-rule effect=log reason=counts printed rows
+The registry input is the S1 validated directive registry adapted
+to entries carrying id, kind, date_wat and scope, plus exact_words
+for Peter rows and owner and review_date for lane choice and
+provisional rows. Kind is required and must be known. A duplicate
+identifier, an unknown registry shape, an empty registry, a Peter
+row without exact words, date or scope, and a future date all
+refuse. A hand-made row set is never an input. Removing a rule-map
+annotation in a diff rejudges the following rule statement, so
+provenance cannot be deleted while the rule stays.
 
-Run it on a diff before merge and on named code surfaces at ship:
+A line that is not a rule declares itself only with a checkable
+reason of at least three words and a named reviewer acceptance.
+Without the reviewer it blocks pending review. It is listed in the
+packet, never silently dropped:
+
+    # rule-map: none-not-a-rule effect=log reviewer=lane256 reason=counts printed rows only
+
+A lane choice effect vocabulary is closed: rank, ranking, log,
+logging, print, printing, label, labelling and labeling warn.
+Every other effect word, known or unknown, blocks for a lane
+choice. Warnings fail the merge gate by default. The allow-warn
+flag exists for census reporting only and the merge caller must
+never pass it.
+
+Run it on a diff before merge and on named code surfaces at ship.
+The registry is required in diff, base and path modes. An empty
+diff is named no change judged and refused unless the caller
+explicitly allows it for a branch with no commits. Missing or
+malformed files exit 2 with the path named, never a traceback:
 
     python3 files/orphan_rule_audit.py --registry <registry.json> \
         --diff <change.diff>
     python3 files/orphan_rule_audit.py --registry <registry.json> \
         --path files/slip_builder.py --path files/leg_parity.py
 
-The diff scan is the merge gate: only added lines are judged, so a
-lane answers for the rules it introduces. The named surface scan is
-a census of legacy rules still owing a mapping. On 25 December 2026
-it counted 557 unmapped rule bearing lines in the slip builder
-alone, docstring and constant lines included. That count is the annotation programme owed before
-the surface scan can gate shipping, and it is named here so nobody
-quotes the diff gate as whole tree proof.
+Pre-merge caller mode generates the diff itself from merge base to
+exact head, refuses when git cannot produce the diff, supplies the
+S1 validated registry, fails on warns, and prints the packet as
+the Peter decision packet, keep, narrow or remove per block with
+recommendation and downside named by the coordinator. Clearing a
+block takes a recorded Peter decision with exact words, date and
+scope, or removal. The local gate step to add in the serialised
+train, once the S1 registry has landed, is one run line in
+scripts/local-ci-gate.sh beside weaken-scan:
 
-Exit 1 means merge is blocked. The packet names each block with file,
-line, reason and the exact decision Peter owes. Clearing a block
-takes a recorded Peter decision in the decision log, or removal of
-the rule. Nothing else clears it.
+    run orphan-rule-audit python3 files/orphan_rule_audit.py \
+        --registry docs/directive-registry.json \
+        --base "$BASE" --head HEAD
+
+Until that step lands in the gate script and the S1 registry is on
+main, no production caller runs this checker. Checker built and
+caller mode built are not checker consumed, and cause 4 is not
+closed. Manifest truth follows the real caller: the module stays
+out of files/gate_modules_manifest.json while no pipeline or gate
+caller executes it. When the gate step lands executing it as a
+gate script, it joins core modules with a why sentence, expected
+52 core plus 341 import closure, 393 unique names, recounted by
+name from the integrated tree and never forced to the remembered
+total. If a core module imports it instead, it joins import
+closure with the importer named, 51 plus 342, same total,
+different truth.
+
+The diff scan is the proposed merge gate: added rule statements
+are judged, plus a following rule whose mapping was removed, so a
+lane answers for the rules it introduces and for provenance it
+deletes. Only the named replay test file and the audit module
+itself are skipped by path. Production helpers under a tests path
+and a copied module under another path still judge. The named
+surface scan is a census of legacy rules still owing a mapping.
+On 25 December 2026 the first count was 557 unmapped rule bearing
+lines in the slip builder alone, docstring lines included. After
+the lane 264 repair, prose skipping and structural detection
+recount the same main slip builder at 488 unmapped findings, all
+block, by scan_text with an empty registry. That count is the
+annotation programme owed before the surface scan can gate
+shipping, and it is named here so nobody quotes the diff gate as
+whole tree proof. The surface scan stays census only until the
+annotation programme maps or removes the legacy lines. It must
+not gate shipping at 488 unjudged lines.
+
+Exit 1 means merge is blocked, on a block or a warn. Exit 2 is a
+usage refusal: no registry, empty diff, missing or malformed
+file, invalid registry, or a diff the caller cannot produce. The
+packet names each block and warn with file, line, reason and the
+exact decision Peter owes. Clearing a block takes a recorded
+Peter decision in the decision log, or removal of the rule.
+Nothing else clears it.
 
 ## Decision log schema
 
@@ -54,15 +131,19 @@ One log, two kinds of entry, never mixed. Peter entries and lane
 choices sit in the same file with different kinds, so a reader can
 always tell whose word a rule rests on.
 
-Peter directive or Peter decision entry: id, kind, date_wat, scope,
+Peter directive or Peter decision entry: id, kind, date_wat as a
+real Nigerian date not in the future, a meaningful scope,
 exact_words, and superseded_by or supersedes where a later ruling
 replaces an earlier one. A summary never substitutes for exact
 words. An entry without exact words fails validation.
 
 Lane choice entry: id, kind lane_choice, date_wat, scope, owner,
-review_date. It must not claim rule authority. Validation rejects a
-lane choice with authorises_rule set, an unknown superseded target,
-and a superseded chain that cycles.
+review_date that has not passed. Provisional entries carry the
+same owner and review date. Neither may claim rule authority
+under authorises_rule, authorizes_rule, rule_authority or any
+other authority alias. Validation rejects an unknown superseded
+target, a self reference, a non-reciprocal chain in either
+direction, and a supersedes or superseded_by chain that cycles.
 
 Provisional entries may exist in the registry to name a value under
 test. A rule mapped to a provisional row blocks. Promotion of a
@@ -123,6 +204,13 @@ files/tests/test_orphan_rule_audit.py and must keep blocking:
 league below floor fence excluding Algeria Ligue 2 legs, audit
 NOT_SUPPORTED label fencing signed Arbiter finals, maximum two legs
 per league, captcha stop rule, funnel census provisional gate.
-Mapped Arbiter finality must keep passing. A change that lets any
-replay case pass without a recorded Peter decision is a regression,
-not a relaxation.
+Mapped Arbiter finality must keep passing. Lane 256 review probes
+stay in the gate beside them: slice cap, numeric ceiling with
+continue, quota and reject wording, config per-league limit,
+condition-only fence, annotation across filler code, lane choice
+hiding an unknown identifier, lane choice effect synonyms,
+none-not-a-rule without reviewer acceptance, registry row with no
+kind or proof, duplicate and unknown registry shape, removed
+mapping, decision log date and authority aliases, empty diff and
+missing registry. A change that lets any replay case pass without
+a recorded Peter decision is a regression, not a relaxation.

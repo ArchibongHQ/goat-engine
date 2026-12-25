@@ -4,6 +4,7 @@ Each bad snippet is the shape of a rule Peter never gave, found on
 25 Dec 2026. The audit is the permanent guard, so these cases stay
 in the gate as incident eval cases.
 """
+import json
 import os
 import sys
 import unittest
@@ -13,13 +14,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import orphan_rule_audit as audit  # noqa: E402
 
 REGISTRY = audit.load_registry({"entries": [
-    {"id": "D05", "kind": "peter_directive",
+    {"id": "D05", "kind": "peter_directive", "date_wat": "2026-12-24",
+     "scope": "Arbiter finality",
      "exact_words": "Arbiter signs, code books"},
-    {"id": "D09", "kind": "peter_directive",
+    {"id": "D09", "kind": "peter_directive", "date_wat": "2026-12-25",
+     "scope": "invented rules",
      "exact_words": "No invented caps or label fences"},
-    {"id": "LC1", "kind": "lane_choice", "owner": "lane 212",
-     "review_date": "2026-12-26"},
-    {"id": "PV1", "kind": "provisional"},
+    {"id": "LC1", "kind": "lane_choice", "date_wat": "2026-12-25",
+     "scope": "ranking only", "owner": "lane 212",
+     "review_date": "2027-06-30"},
+    {"id": "PV1", "kind": "provisional", "date_wat": "2026-12-25",
+     "scope": "funnel census", "owner": "lane 207",
+     "review_date": "2027-06-30"},
 ]})
 
 
@@ -99,8 +105,8 @@ class MappedRules(unittest.TestCase):
         self.assertTrue(found)
         findings = audit.scan_text(
             "files/x.py",
-            "# rule-map: none-not-a-rule effect=log "
-            "reason=counts printed rows\n"
+            "# rule-map: none-not-a-rule effect=log reviewer=lane256 "
+            "reason=counts printed rows only\n"
             "gate_count = len(gates)\n", REGISTRY)
         self.assertEqual([f["verdict"] for f in findings], ["warn"])
 
@@ -118,10 +124,13 @@ class DiffScan(unittest.TestCase):
         self.assertEqual(findings[0]["line"], 2)
         self.assertEqual(findings[0]["verdict"], "block")
 
-    def test_test_files_skipped_by_default(self):
-        diff = ("+++ b/files/tests/test_x.py\n@@ -0,0 +1 @@\n"
-                "+MAX_LEGS_PER_LEAGUE = 2\n")
+    def test_only_named_replay_file_skipped_by_default(self):
+        diff = ("+++ b/files/tests/test_orphan_rule_audit.py\n"
+                "@@ -0,0 +1 @@\n+MAX_LEGS_PER_LEAGUE = 2\n")
         self.assertEqual(audit.scan_diff(diff, REGISTRY), [])
+        other = ("+++ b/files/tests/test_x.py\n@@ -0,0 +1 @@\n"
+                 "+MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(audit.scan_diff(other, REGISTRY))
 
 
 class DecisionLogSchema(unittest.TestCase):
@@ -139,7 +148,9 @@ class DecisionLogSchema(unittest.TestCase):
              "date_wat": "2026-12-25", "scope": "ranking only",
              "owner": "lane 212", "review_date": "2026-12-26"},
         ]}
-        self.assertEqual(audit.validate_decision_log(log), [])
+        from datetime import date
+        self.assertEqual(audit.validate_decision_log(
+            log, today=date(2026, 12, 25)), [])
 
     def test_lane_choice_rule_authority_rejected(self):
         log = [{"id": "LC1", "kind": "lane_choice",
@@ -170,6 +181,312 @@ class DecisionLogSchema(unittest.TestCase):
         errors = audit.validate_decision_log(log)
         self.assertTrue(any("cycles" in e for e in errors))
         self.assertTrue(any("unknown entry" in e for e in errors))
+
+
+
+FULL_REGISTRY = audit.load_registry({"entries": [
+    {"id": "D05", "kind": "peter_directive", "date_wat": "2026-12-24",
+     "scope": "Arbiter finality", "exact_words": "Arbiter signs"},
+    {"id": "LC1", "kind": "lane_choice", "date_wat": "2026-12-25",
+     "scope": "ranking only", "owner": "lane 212",
+     "review_date": "2027-06-30"},
+    {"id": "PV1", "kind": "provisional", "date_wat": "2026-12-25",
+     "scope": "funnel census", "owner": "lane 207",
+     "review_date": "2027-06-30"},
+]})
+
+
+def full_blocks(text):
+    return [f for f in audit.scan_text("files/x.py", text, FULL_REGISTRY)
+            if f["verdict"] == "block"]
+
+
+class StructuralDetection(unittest.TestCase):
+    def test_slice_cap_blocks(self):
+        self.assertTrue(full_blocks("legs = legs[:2]\n"))
+
+    def test_numeric_ceiling_continue_blocks(self):
+        self.assertTrue(full_blocks(
+            "for leg in legs:\n"
+            "    if leg.odds > 2.10:\n"
+            "        continue\n"))
+
+    def test_quota_reject_and_config_limit_block(self):
+        self.assertTrue(full_blocks("if count >= quota: reject_leg(leg)\n"))
+        self.assertTrue(full_blocks("CONFIG = {'per_league': 2}\n"))
+        self.assertTrue(full_blocks("ban_list.append(team)\n"))
+        self.assertTrue(full_blocks(
+            "qualified = [leg for leg in legs if leg.odds <= 2.10]\n"))
+
+    def test_ordinary_maths_and_labelling_pass(self):
+        text = ("capture_odds = fetch()\n"
+                "aggregate = sum(scores)\n"
+                "ratio = wins / max(1, played)\n"
+                "if score > best:\n"
+                "    best = score\n"
+                "if total > 100:\n"
+                "    print(total)\n"
+                "if league_below_floor:\n"
+                "    print('below floor label')\n")
+        self.assertEqual(full_blocks(text), [])
+
+    def test_condition_only_fence_blocks(self):
+        found = full_blocks(
+            "for leg in legs:\n"
+            "    if league_below_floor:\n"
+            "        continue\n")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["line"], 2)
+
+
+class AnnotationBinding(unittest.TestCase):
+    def test_annotation_does_not_cover_filler_then_cap(self):
+        found = full_blocks(
+            "# rule-map: D05 effect=finality\n"
+            "x = 1\n"
+            "y = 2\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(found)
+
+    def test_named_lines_cover_named_count_only(self):
+        text = ("# rule-map: D05 effect=finality lines=2\n"
+                "signed = [r for r in rows if r['watchlist']]\n"
+                "assert not watchlist(signed)\n"
+                "MAX_LEGS_PER_LEAGUE = 2\n")
+        found = full_blocks(text)
+        self.assertEqual([f["line"] for f in found], [4])
+
+    def test_every_identifier_judged_before_warn(self):
+        found = full_blocks(
+            "# rule-map: LC1, D99 effect=rank\n"
+            "penalty = league_floor_penalty(leg)\n")
+        self.assertTrue(found)
+        self.assertEqual(found[0]["code"], "unknown_registry_id")
+
+    def test_lane_choice_effect_vocabulary_closed(self):
+        for effect in ("exclusion", "banana", "cap"):
+            found = full_blocks(
+                "# rule-map: LC1 effect=%s\n"
+                "MAX_LEGS_PER_LEAGUE = 2\n" % effect)
+            self.assertTrue(found, effect)
+        findings = audit.scan_text(
+            "files/x.py",
+            "# rule-map: LC1 effect=labelling\n"
+            "label = league_floor_label(leg)\n", FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in findings], ["warn"])
+
+    def test_none_not_a_rule_needs_reason_shape_and_reviewer(self):
+        self.assertTrue(full_blocks(
+            "# rule-map: none-not-a-rule effect=log reason=x\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n"))
+        self.assertTrue(full_blocks(
+            "# rule-map: none-not-a-rule effect=log "
+            "reason=counts printed rows only\n"
+            "gate_count = len(gates)\n"))
+        findings = audit.scan_text(
+            "files/x.py",
+            "# rule-map: none-not-a-rule effect=log reviewer=lane256 "
+            "reason=counts printed rows only\n"
+            "gate_count = len(gates)\n", FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in findings], ["warn"])
+
+
+class RegistryTrust(unittest.TestCase):
+    def test_row_without_kind_or_proof_refuses(self):
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [{"id": "FAKE"}]})
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [
+                {"id": "D1", "kind": "peter_directive"}]})
+
+    def test_duplicate_and_unknown_shape_refuse(self):
+        row = {"id": "D05", "kind": "peter_directive",
+               "date_wat": "2026-12-24", "scope": "Arbiter",
+               "exact_words": "final"}
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [row, dict(row)]})
+        with self.assertRaises(ValueError):
+            audit.load_registry({"surprise": [row]})
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": []})
+
+    def test_manual_registry_row_without_proof_blocks(self):
+        registry = {"FAKE": {"id": "FAKE", "kind": "peter_directive"}}
+        found = [f for f in audit.scan_text(
+            "files/x.py",
+            "# rule-map: FAKE effect=cap\nMAX_LEGS_PER_LEAGUE = 2\n",
+            registry) if f["verdict"] == "block"]
+        self.assertTrue(found)
+
+
+class DiffRepair(unittest.TestCase):
+    def test_removed_mapping_rejudges_following_rule(self):
+        diff = ("+++ b/files/x.py\n@@ -1,2 +1,1 @@\n"
+                "-# rule-map: D05 effect=cap\n"
+                " MAX_LEGS_PER_LEAGUE = 2\n")
+        found = [f for f in audit.scan_diff(diff, FULL_REGISTRY)
+                 if f["verdict"] == "block"]
+        self.assertTrue(found)
+
+    def test_only_named_replay_test_file_skipped(self):
+        replay = ("+++ b/files/tests/test_orphan_rule_audit.py\n"
+                  "@@ -0,0 +1 @@\n+MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertEqual(audit.scan_diff(replay, FULL_REGISTRY), [])
+        other = ("+++ b/files/tests/test_helper.py\n"
+                 "@@ -0,0 +1 @@\n+MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(audit.scan_diff(other, FULL_REGISTRY))
+        copied = ("+++ b/files/orphan_rule_audit.py\n"
+                  "@@ -0,0 +1 @@\n+MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertEqual(audit.scan_diff(copied, FULL_REGISTRY), [])
+        elsewhere = ("+++ b/tools/orphan_rule_audit.py\n"
+                     "@@ -0,0 +1 @@\n+MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(audit.scan_diff(elsewhere, FULL_REGISTRY))
+
+    def test_docstring_example_skipped_code_string_judged(self):
+        text = ('"""Example only.\n'
+                'gate_threshold = 0.95\n'
+                '"""\n'
+                "excluded.append('league_below_floor')\n")
+        found = full_blocks(text)
+        self.assertEqual([f["line"] for f in found], [4])
+
+
+class DecisionLogRepair(unittest.TestCase):
+    def test_dates_scope_alias_and_provisional_owner(self):
+        from datetime import date
+        log = [
+            {"id": "LC1", "kind": "lane_choice", "date_wat": "whenever",
+             "scope": "x", "owner": "lane 1",
+             "review_date": "2026-12-20", "authorizes_rule": True,
+             "rule_authority": True},
+            {"id": "PV1", "kind": "provisional",
+             "date_wat": "2026-12-25", "scope": "funnel census"},
+        ]
+        errors = audit.validate_decision_log(
+            log, today=date(2026, 12, 25))
+        joined = "\n".join(errors)
+        self.assertIn("date_wat", joined)
+        self.assertIn("scope", joined)
+        self.assertIn("review_date", joined)
+        self.assertIn("rule authority", joined)
+        self.assertIn("owner", joined)
+
+    def test_supersedes_cycle_and_reciprocity(self):
+        from datetime import date
+        log = [
+            {"id": "A", "kind": "peter_decision",
+             "date_wat": "2026-12-25", "scope": "Arbiter",
+             "exact_words": "a words", "supersedes": "B"},
+            {"id": "B", "kind": "peter_decision",
+             "date_wat": "2026-12-25", "scope": "Arbiter",
+             "exact_words": "b words", "supersedes": "A"},
+            {"id": "C", "kind": "peter_decision",
+             "date_wat": "2026-12-25", "scope": "Arbiter",
+             "exact_words": "c words", "superseded_by": "A"},
+        ]
+        errors = audit.validate_decision_log(
+            log, today=date(2026, 12, 25))
+        joined = "\n".join(errors)
+        self.assertIn("cycles", joined)
+        self.assertIn("reciprocal", joined)
+
+
+class CliRepair(unittest.TestCase):
+    def test_registry_required_and_empty_diff_refused(self):
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            diff = os.path.join(tmp, "empty.diff")
+            open(diff, "w").write("")
+            registry = os.path.join(tmp, "registry.json")
+            with open(registry, "w") as handle:
+                json.dump({"entries": [
+                    {"id": "D05", "kind": "peter_directive",
+                     "date_wat": "2026-12-24", "scope": "Arbiter",
+                     "exact_words": "final means final"}]}, handle)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(audit.main(["--diff", diff]), 2)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry, "--diff", diff])
+            self.assertEqual(code, 2)
+            self.assertIn("no change judged", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry, "--diff", diff,
+                     "--allow-empty-diff"])
+            self.assertEqual(code, 0)
+            self.assertIn("no change judged", out.getvalue())
+
+    def test_missing_and_malformed_files_exit_two_named(self):
+        import contextlib
+        import io
+        import tempfile
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = audit.main(
+                ["--registry", "/tmp/no-such-registry-264.json",
+                 "--diff", "/tmp/no-such-264.diff"])
+        self.assertEqual(code, 2)
+        self.assertIn("no-such-registry-264", out.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, "bad.json")
+            open(bad, "w").write("{not json")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", bad, "--path", __file__])
+            self.assertEqual(code, 2)
+            self.assertIn("bad.json", out.getvalue())
+
+    def test_warn_fails_by_default(self):
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = os.path.join(tmp, "registry.json")
+            with open(registry, "w") as handle:
+                json.dump({"entries": [
+                    {"id": "LC1", "kind": "lane_choice",
+                     "date_wat": "2026-12-25", "scope": "ranking only",
+                     "owner": "lane 212",
+                     "review_date": "2026-12-26"}]}, handle)
+            diff = os.path.join(tmp, "change.diff")
+            with open(diff, "w") as handle:
+                handle.write(
+                    "+++ b/files/x.py\n@@ -0,0 +2 @@\n"
+                    "+# rule-map: LC1 effect=rank\n"
+                    "+penalty = league_floor_penalty(leg)\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(audit.main(
+                    ["--registry", registry, "--diff", diff]), 1)
+
+class CallerShapes(unittest.TestCase):
+    def test_prose_files_not_judged_config_limits_judged(self):
+        docs = ("+++ b/docs/rules.md\n@@ -0,0 +1 @@\n"
+                "+Example: MAX_LEGS_PER_LEAGUE = 2 is a cap.\n")
+        self.assertEqual(audit.scan_diff(docs, FULL_REGISTRY), [])
+        config = ("+++ b/files/config.json\n@@ -0,0 +1 @@\n"
+                  '+{"per_league": 2}\n')
+        self.assertTrue(audit.scan_diff(config, FULL_REGISTRY))
+
+    def test_trailing_annotation_and_replaced_mapping(self):
+        findings = audit.scan_text(
+            "files/x.py",
+            "signed = [r for r in rows if r['watchlist']]  "
+            "# rule-map: D05 effect=finality\n", FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in findings], ["pass"])
+        diff = ("+++ b/files/x.py\n@@ -1,2 +1,2 @@\n"
+                "-# rule-map: D99 effect=cap\n"
+                "+# rule-map: D05 effect=cap\n"
+                " MAX_LEGS_PER_LEAGUE = 2\n")
+        findings = audit.scan_diff(diff, FULL_REGISTRY)
+        self.assertEqual([f["verdict"] for f in findings], ["pass"])
 
 
 if __name__ == "__main__":
