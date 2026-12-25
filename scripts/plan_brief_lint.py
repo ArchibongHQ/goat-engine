@@ -517,73 +517,165 @@ def _plain_field_problems(lines, lane):
                 f"{label.lower()} field must state real {label.lower()} "
                 "before work, not a placeholder or missing marker")
     load = _single_field(lines, "Load", problems)
-    if load is not None:
-        lowered = load.lower()
-        if not all(phrase in lowered for phrase in (
-                "load1", "below 8", "exact suite", "sole heavy",
-                "two workers")) or not _closed_vocabulary(
-                lowered, _LOAD_TOKENS):
-            problems.append(
-                "load field must state targeted work while load1 is "
-                "below 8 and the exact suite sole heavy with two "
-                "workers, in the closed load vocabulary with no "
-                "extra or contradicting words")
+    if load is not None and not _load_value_lawful(load):
+        problems.append(
+            "load field must state targeted work while load1 is "
+            "below 8 and the exact suite sole heavy with two "
+            "workers, built only from the closed load clauses "
+            "with no extra, reordered or contradicting words")
     halt = _single_field(lines, "Halt", problems)
-    if halt is not None:
-        lowered = halt.lower()
-        if not all(phrase in lowered for phrase in (
-                "halt stands", "codes zero", "no merge", "booking",
-                "delivery")) or not _closed_vocabulary(
-                lowered, _HALT_TOKENS):
-            problems.append(
-                "halt field must state halt stands, codes zero, and no "
-                "merge, booking or delivery, in the closed halt "
-                "vocabulary with no extra or contradicting words")
+    if halt is not None and not _halt_value_lawful(halt):
+        problems.append(
+            "halt field must state halt stands, codes zero, and no "
+            "merge, booking or delivery, built only from the "
+            "closed halt clauses with no extra, reordered or "
+            "contradicting words")
     return problems
 
 
-# Closed vocabularies for the Load and Halt values. Required exact
-# phrases alone never pass: every word token in the value must sit
-# in the closed set for that field, so allowed, permitted, approved,
-# may proceed, nonzero, ignore the ceiling and every other extra or
-# contradicting word refuses by name, whatever words intervene
-# between the required phrase and the contradiction. A lawful value
-# that needs a new word extends the set in code, in review, never by
-# brief wording alone.
-_LOAD_TOKENS = frozenset((
-    "targeted", "tests", "test", "work", "only", "while", "when",
-    "load1", "is", "below", "8", "exact", "suite", "sole", "heavy",
-    "with", "two", "workers", "worker", "run", "runs", "running",
-    "light", "lane", "lanes", "static", "review", "code",
-    "execution", "deferred", "named", "ceiling", "under", "and",
-    "or", "no", "other", "competing", "process", "processes",
-    "slot", "at", "merge", "time", "sole-heavy", "two-worker",
-    "below-eight", "eight",
+# Exact clause grammar for the Load and Halt values. Token
+# membership alone judged no word order, so codes not zero, not
+# halt, never halt and no ceiling passed beside the lawful phrases
+# using only allowed tokens, and a contradiction word in non-ASCII
+# letters produced no token at all. The value must now be built
+# from named lawful clauses in order: every comma or semicolon
+# clause must match a closed clause shape below, negation binds
+# only the action list it opens, a repeated negated action refuses,
+# and any non-ASCII letter refuses. Allowed, permitted, approved,
+# may proceed, nonzero, ignore the ceiling and every other extra,
+# reordered or contradicting clause refuses by field name, with no
+# token echoed. A lawful value that needs a new clause extends the
+# grammar in code, in review, never by brief wording alone.
+_HALT_ACTIONS = frozenset((
+    "merge", "booking", "delivery", "generation", "job change",
+    "job changes", "push", "live", "board", "sending", "deliver",
+    "book", "mint", "enable", "disable", "freeze", "ruling",
+    "claim", "reliance", "launch", "query", "grade", "tracker",
+    "write", "edit", "dispatch", "job", "jobs", "change",
+    "changes", "send", "enablement",
 ))
-_HALT_TOKENS = frozenset((
-    "halt", "stands", "codes", "zero", "no", "merge", "booking",
-    "delivery", "generation", "job", "jobs", "change", "changes",
-    "push", "pushed", "live", "board", "send", "sending", "sent",
-    "deliver", "delivered", "book", "booked", "mint", "minted",
-    "enable", "enabled", "disable", "disabled", "freeze", "frozen",
-    "ruling", "claim", "claimed", "reliance", "launch", "query",
-    "queried", "grade", "graded", "tracker", "write", "written",
-    "edit", "edited", "dispatch", "dispatched", "real", "synthetic",
-    "only", "matrix", "approval", "approvals", "foreign", "binder",
-    "finality", "separate", "pending", "reserved", "peter", "lift",
-    "required", "before", "any", "or", "and", "the", "a", "an",
-    "this", "that", "date", "tonight", "today", "tomorrow", "run",
-    "runs", "nothing", "none", "never", "not", "touch", "touched",
-    "untouched", "work", "lane", "lanes", "held", "proof", "slot",
-    "order", "scope", "exact", "words", "word", "in", "on", "for",
-    "to", "of", "with", "without", "under", "over", "per", "by",
+_HALT_CLAUSES = frozenset((
+    "halt stands",
+    "codes zero",
+    "matrix approvals foreign binder finality separate",
+    "matrix approvals foreign binder finality separate pending",
+    "matrix and approvals untouched",
+    "foreign binder paths untouched",
+    "finality separate",
+    "finality approval separate",
+    "finality approval pending",
+    "peter lift required",
+    "peter lift reserved",
+    "peter halt lift required",
+    "synthetic artefacts only",
+    "synthetic only",
+    "no real dispatch",
+))
+_LOAD_CLAUSES = frozenset((
+    "targeted tests only while load1 is below 8",
+    "targeted work only while load1 is below 8",
+    "targeted tests only while load1 below 8",
+    "targeted work only while load1 below 8",
+    "light lanes only while load1 is below 8",
+    "static review only while load1 is below 8",
+    "exact suite sole heavy with two workers",
+    "exact suite sole heavy two workers",
+    "exact suite sole-heavy with two workers",
+    "no other competing process",
+    "no other competing processes",
+    "execution deferred by name",
+    "targeted tests only",
+    "static review only",
 ))
 
 
-def _closed_vocabulary(lowered, tokens):
-    return all(token in tokens
-               for token in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*",
-                                       lowered))
+def _clauses(value):
+    if any(ord(char) > 127 and char.isalpha() for char in value):
+        return None
+    clauses = []
+    for part in re.split(r"[,;]", value.lower()):
+        clause = " ".join(part.split()).strip(" .")
+        if not clause:
+            return None
+        clauses.append(clause)
+    return clauses
+
+
+def _action_list(clause):
+    """Action names in one negated-list clause, or None.
+
+    A clause is a sequence of closed action names joined by and,
+    or, or a space. Word order is exact: a negator or any other
+    word inside the clause makes it no action list at all.
+    """
+    words = clause.split()
+    actions = []
+    index = 0
+    while index < len(words):
+        if words[index] in ("and", "or"):
+            if not actions:
+                return None
+            index += 1
+            if index >= len(words):
+                return None
+            continue
+        pair = " ".join(words[index:index + 2])
+        if pair in _HALT_ACTIONS:
+            actions.append(pair)
+            index += 2
+        elif words[index] in _HALT_ACTIONS:
+            actions.append(words[index])
+            index += 1
+        else:
+            return None
+    return actions or None
+
+
+def _halt_value_lawful(value):
+    clauses = _clauses(value)
+    if clauses is None:
+        return False
+    seen = set()
+    negated = []
+    list_open = False
+    for clause in clauses:
+        if clause in _HALT_CLAUSES:
+            if clause in seen:
+                return False
+            seen.add(clause)
+            list_open = False
+            continue
+        if clause.startswith("no "):
+            actions = _action_list(clause[3:])
+            if actions is None:
+                return False
+            negated.extend(actions)
+            list_open = True
+            continue
+        if list_open:
+            actions = _action_list(clause)
+            if actions is not None:
+                negated.extend(actions)
+                continue
+        return False
+    if len(negated) != len(set(negated)):
+        return False
+    return ("halt stands" in seen and "codes zero" in seen
+            and {"merge", "booking", "delivery"} <= set(negated))
+
+
+def _load_value_lawful(value):
+    clauses = _clauses(value)
+    if clauses is None:
+        return False
+    if len(clauses) != len(set(clauses)):
+        return False
+    if not all(clause in _LOAD_CLAUSES for clause in clauses):
+        return False
+    return (any("load1" in clause and "below 8" in clause
+                for clause in clauses)
+            and any(clause.startswith("exact suite sole")
+                    for clause in clauses))
 
 
 def _writing_problems(text, lines):
