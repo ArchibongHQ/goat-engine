@@ -1791,6 +1791,8 @@ def build(run_dir, now=None, future_only=True, checker=None,
         "fallback_causes":
             result["summary"]["judge_fallback_causes"],
         "judge_census": result["summary"].get("judge_census"),
+        "judge_present_class_census":
+            result["summary"].get("judge_present_class_census"),
     }
     applied = apply_to_verdicts(result, rows, now=now)
     slips_document = {}
@@ -3683,6 +3685,9 @@ def main(argv=None):
                           result["summary"]["judge_fallback_causes"],
                       "judge_census":
                           result["summary"].get("judge_census"),
+                      "judge_present_class_census":
+                          result["summary"].get(
+                              "judge_present_class_census"),
                       "factcheck_failed":
                           result["summary"]["factcheck_failed"],
                       "producer_faults": result["summary"]["producer_faults"],

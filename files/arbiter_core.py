@@ -8165,6 +8165,7 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
             records = list(pool.map(run_one, fixtures))
     producer_faults = sum(1 for r in records if r["producer_fault"])
     census = judge_census(records)
+    present_class = present_class_census(records)
     return {"mode": "live",
             "booking_allowed": producer_faults == 0,
             "withheld": producer_faults > 0,
@@ -8172,6 +8173,7 @@ def arbitrate_board(fixtures, checker=None, config=DEFAULT_CONFIG, routes=None):
             "chosen": sum(1 for r in records if r["chosen"]),
             "records": records,
             "judge_census": census,
+            "judge_present_class_census": present_class,
             "factcheck_needed": census["triggered"],
             "factcheck_ran": sum(1 for r in records
                                  if (r.get("factcheck") or {})
