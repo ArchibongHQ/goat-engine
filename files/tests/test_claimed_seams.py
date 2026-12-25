@@ -202,3 +202,57 @@ class TestScoringLedgerSeam(unittest.TestCase):
         self.assertEqual(summary["legacy_claimed_scale"], None)
         self.assertEqual(summary["legacy_claimed_scale_reason"],
                          "legacy_tracker_no_scale_or_source_field")
+
+
+import morning_scoring as morning_mod
+
+
+class TestMorningSeam(unittest.TestCase):
+    def test_claimed_block_provenance_not_pick_confidence(self):
+        block = morning_mod.claimed_block(
+            [pick(), pick(obj=None, eventId="sr:match:2",
+                          result="L")], 0.5)
+        self.assertEqual(block["tracker_version"], 2)
+        self.assertEqual(block["denominator"], 2)
+        self.assertEqual(block["present"], 1)
+        self.assertEqual(block["missing"], 1)
+        self.assertAlmostEqual(
+            block["mean_claimed_confidence_graded"], 60.0)
+        self.assertIsNone(block["gap_fraction"])
+        self.assertEqual(block["brier_status"], "partial")
+        self.assertIsNone(block["brier"])
+        self.assertEqual(block["scale"], "fraction_0_to_1")
+        self.assertEqual(block["basis"],
+                         "unconditional_win_probability")
+
+    def test_brier_block_partial_null_with_counts(self):
+        calibration = panel_mod.calibration_block_for_picks(
+            [pick(), pick(obj=None, eventId="sr:match:2")])
+        block = morning_mod.brier_block(calibration)
+        self.assertIsNone(block["model"])
+        self.assertEqual(block["brier_status"], "partial")
+        self.assertEqual(block["denominator"], 2)
+        self.assertEqual(block["present"], 1)
+
+    def test_build_day_record_v2_dry_in_memory(self):
+        scores = {"picks": [pick(in_slip=True)],
+                  "summary": {"overall": {"hit_rate": 1.0,
+                                          "profit_units": 0.8,
+                                          "roi": 0.8},
+                              "calibration":
+                              panel_mod.calibration_block_for_picks(
+                                  [pick()])},
+                  "slips": {}}
+        record = morning_mod.build_day_record(
+            "2026-12-26", "/nonexistent-run-dir", scores, None,
+            None, None, "test")
+        v2 = record["claimed_probability_v2"]
+        self.assertEqual(v2["tracker_version"], 2)
+        self.assertEqual(v2["denominator"], 1)
+        self.assertEqual(v2["present"], 1)
+        self.assertEqual(v2["brier_status"], "complete")
+        self.assertEqual(v2["legacy_claimed_scale"], None)
+        self.assertEqual(v2["legacy_claimed_scale_reason"],
+                         "legacy_tracker_no_scale_or_source_field")
+        self.assertEqual(
+            record["claimed_confidence_vs_hit_rate"]["present"], 1)
