@@ -215,14 +215,19 @@ class Builder:
                     "2026-12-26 board only, uncovered classes "
                     "agreement_audit_sample, expiry "
                     "first_generation_with_audit_due_row. Coverage "
-                    "line: audit present 0, covered 0, uncovered 1. "
+                    "line: present agreement_audit_sample (1), "
+                    "covered none (0), uncovered "
+                    "agreement_audit_sample (1). "
                     + validator.AUDIT_LINE_DENOMINATOR_ZERO
                     + " Downside accepted: " + validator.AUDIT_DOWNSIDE
                     + " This ruling does not prove a model ran, does "
                     "not make degraded fallback judge approval, does "
                     "not buy or prove Kimi, and does not lift the "
-                    "halt. Proof owed after expiry: audit-due row "
-                    "model-deciding, Issue 3 owner role. "
+                    "halt. Proof owed after expiry: An audit-due row "
+                    "model-deciding in a judged generation with seed "
+                    "provenance, owned by the Issue 3 owner role and "
+                    "checked by a reviewer who did not write the "
+                    "proof record. "
                     + validator.B3_NOTE
                 ),
             }
@@ -679,8 +684,18 @@ class BinderTests(unittest.TestCase):
             display_mark="proven_narrow",
             overall_words=(
                 "D06 proven narrow on judged generation %s at merged "
-                "head %s. Audit covered live. Degraded rows carry "
-                "exact kinds and no approval wording. %s"
+                "head %s. Routed 29, model fact checks ran 29, model "
+                "decided 29, degraded 0 with exact kinds none, "
+                "unavailable 0. Every class present is covered live "
+                "in this generation: disagreement 1 event-1; "
+                "agreement_audit_sample 1 event-2. Audit covered "
+                "live. Audit due 1, model-decided audit rows 1, "
+                "event identifiers event-2, seed provenance present "
+                "on each counted row. Degraded rows carry exact "
+                "kinds and no approval wording. This proves judge "
+                "invocation and degraded naming on this generation "
+                "only, not accuracy, quota, cost, Kimi, launch, "
+                "halt lift, or tomorrow go. %s"
                 % (GEN, HEAD, validator.B3_NOTE)))
         binder["counts"]["status"].update(unproven=1, proven_narrow=3)
         binder["counts"]["disposition"].update(ruled_for_board=2,
@@ -822,6 +837,67 @@ class Lane734D06GapTests(unittest.TestCase):
         verdict = self.builder.validate(binder)
         self.assertIn("d06_uncovered_non_audit_ruled", codes(verdict))
         self.assertFalse(verdict["decision_ready"])
+
+
+class Lane734OverallWordsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def words_mutated(self, fn):
+        binder = copy.deepcopy(self.binder)
+        row = next(r for r in binder["rows"] if r["row_id"] == "D06")
+        row["d06_extension"]["overall_words"] = fn(
+            row["d06_extension"]["overall_words"])
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def test_appended_overclaim_refused(self):
+        verdict = self.words_mutated(
+            lambda w: w + " Halt lifted, launch approved, all rows "
+                          "proven, booking allowed.")
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_prepended_sentence_refused(self):
+        verdict = self.words_mutated(
+            lambda w: "Judge proven. " + w)
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_wrong_coverage_counts_refused(self):
+        verdict = self.words_mutated(lambda w: w.replace(
+            "present agreement_audit_sample (1), covered none (0), "
+            "uncovered agreement_audit_sample (1)",
+            "present agreement_audit_sample (99), covered "
+            "agreement_audit_sample (99), uncovered none (0)"))
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_coverage_count_digit_altered_refused(self):
+        verdict = self.words_mutated(lambda w: w.replace(
+            "uncovered agreement_audit_sample (1)",
+            "uncovered agreement_audit_sample (2)"))
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+
+    def test_softened_audit_line_refused(self):
+        verdict = self.words_mutated(lambda w: w.replace(
+            validator.AUDIT_LINE_DENOMINATOR_ZERO,
+            "Audit covered live. Audit due 1, model-decided audit "
+            "rows 1, event identifiers event-2, seed provenance "
+            "present on each counted row."))
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_altered_downside_refused(self):
+        verdict = self.words_mutated(lambda w: w.replace(
+            "would first show on a live board",
+            "would probably show somewhere"))
+        self.assertIn("d06_overall_words_mismatch", codes(verdict))
 
 
 if __name__ == "__main__":

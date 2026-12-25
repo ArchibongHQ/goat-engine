@@ -1335,8 +1335,82 @@ def _derive_d06(row, evidence_results, ruling_valid, binder_kind,
     return status, disposition, mark
 
 
+_INT_SLOT = r"(0|[1-9][0-9]*)"
+_KINDS_SLOT = r"(none|unknown named|[a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)*)"
+_CLASSES_SLOT = (
+    r"(none|(?:conflicting_evidence|disagreement|low_margin|"
+    r"no_bet_against_pick|agreement_audit_sample)"
+    r"(?:, (?:conflicting_evidence|disagreement|low_margin|"
+    r"no_bet_against_pick|agreement_audit_sample))*)"
+)
+
+
+def _class_list(text):
+    if text == "none":
+        return []
+    values = text.split(", ")
+    if len(set(values)) != len(values):
+        return None
+    return values
+
+
+def _audit_line_family(text):
+    """Audit line family where the line is exact, else None.
+
+    Count brackets inside the line are producer claims shape
+    checked here; recomputing them from per-fixture rows is the
+    recompute evaluator work, named as a limit. The family must
+    still agree with the derived audit evidence state.
+    """
+    if text == AUDIT_LINE_DENOMINATOR_ZERO:
+        return "not_covered"
+    match = re.fullmatch(
+        r"Audit not covered live\. Strong agreements " + _INT_SLOT
+        + r", audit due 0, audit denominator " + _INT_SLOT
+        + r", sampled 0 at rate 0\.10\. Synthetic and held seed "
+          r"proof are mechanism evidence only\.", text)
+    if match:
+        return "not_covered" if match.group(1) == match.group(2) \
+            else None
+    match = re.fullmatch(
+        r"Audit covered live\. Audit due " + _INT_SLOT
+        + r", model-decided audit rows " + _INT_SLOT
+        + r", event identifiers ([A-Za-z0-9][A-Za-z0-9_-]*"
+          r"(?:, [A-Za-z0-9][A-Za-z0-9_-]*)*), seed provenance "
+          r"present on each counted row\.", text)
+    if match:
+        due, decided = int(match.group(1)), int(match.group(2))
+        ids = match.group(3).split(", ")
+        if due >= 1 and 1 <= decided <= due and len(ids) == decided:
+            return "covered"
+        return None
+    match = re.fullmatch(
+        r"Audit present and uncovered\. Audit due " + _INT_SLOT
+        + r", model-decided audit rows 0, degraded audit rows "
+        + _INT_SLOT + r" with exact kinds " + _KINDS_SLOT + r"\.",
+        text)
+    if match:
+        due, degraded = int(match.group(1)), int(match.group(2))
+        if due >= 1 and 1 <= degraded <= due \
+                and match.group(3) != "none":
+            return "present_uncovered"
+        return None
+    return None
+
+
 def _check_overall_words(row, envelope, derived_status, derived_mark,
-                         failures):
+                         evidence_results, failures):
+    """Exact lane 526 template for the derived mark.
+
+    The words must full-match the template rendering rebuilt from
+    row and envelope fields. Any appended, prepended, or altered
+    sentence refuses. Coverage counts recompute from the class
+    lists in the line and the uncovered list must equal the ruling
+    uncovered classes. Routed, decided, and degraded count
+    brackets have no binder field to recompute from, so they are
+    constrained integer and closed-vocabulary slots only; the
+    recompute evaluator owns their truth, named as a limit.
+    """
     extension = row.get("d06_extension")
     if not isinstance(extension, dict):
         return
@@ -1352,33 +1426,156 @@ def _check_overall_words(row, envelope, derived_status, derived_mark,
     head = ""
     if isinstance(envelope.get("head"), dict):
         head = envelope["head"].get("merged_commit") or ""
-    prefixes = {
-        "violated": "D06 violated.",
-        "unproven": "D06 unproven.",
-        "proven_narrow": (
-            "D06 proven narrow on judged generation %s at merged "
-            "head %s." % (generation, head)),
-        "ruled": "D06 ruled, evidence status %s." % derived_status,
-    }
-    ok = words.startswith(prefixes.get(derived_mark, ""))
-    if not any(line in words for line in AUDIT_LINE_PREFIXES):
-        ok = False
-    if derived_mark in ("violated", "unproven") and \
-            "Degraded fallback is not judge approval." not in words:
-        ok = False
-    if derived_mark == "ruled":
+    e11_accepted = evidence_results.get(
+        "D06-E11", {}).get("accepted", False)
+    audit_slot = r"(Audit .+?\.)"
+    ok = False
+    if derived_mark == "violated":
+        pattern = (
+            r"D06 violated\. Judged generation "
+            + re.escape(generation)
+            + r" routed " + _INT_SLOT
+            + r", model fact checks ran " + _INT_SLOT
+            + r", model decided " + _INT_SLOT
+            + r", degraded " + _INT_SLOT
+            + r" with exact kinds " + _KINDS_SLOT
+            + r", unavailable " + _INT_SLOT
+            + r"\. Classes present and uncovered: "
+            + _CLASSES_SLOT + r"\. " + audit_slot
+            + r" Degraded fallback is not judge approval\. "
+            + re.escape(B3_NOTE)
+        )
+        match = re.fullmatch(pattern, words)
+        if match and _class_list(match.group(7)) is not None:
+            family = _audit_line_family(match.group(8))
+            ok = family in ("not_covered", "present_uncovered") \
+                or (family == "covered" and e11_accepted)
+    elif derived_mark == "unproven":
+        failing = [eid for eid, _kind, _for in D06_REQUIRED
+                   if not evidence_results.get(eid, {}).get("accepted")]
+        missing = ", ".join(failing) if failing else "none"
+        held = "pass" if evidence_results.get(
+            "D06-E02", {}).get("accepted") else "missing named"
+        pattern = (
+            r"D06 unproven\. Mechanism merged and live synced at "
+            r"head " + re.escape(head)
+            + r", held census " + held
+            + r", proof-run model-decided rows " + _INT_SLOT
+            + r" covering " + _CLASSES_SLOT
+            + r"\. Judged generation " + re.escape(generation)
+            + r" routed " + _INT_SLOT
+            + r", model decided " + _INT_SLOT
+            + r", degraded " + _INT_SLOT
+            + r" with exact kinds " + _KINDS_SLOT
+            + r"\. Classes present and uncovered in the judged "
+              r"generation: " + _CLASSES_SLOT
+            + r"\. Missing for proven narrow: "
+            + re.escape(missing) + r"\. " + audit_slot
+            + r" Degraded fallback is not judge approval\. "
+            + re.escape(B3_NOTE)
+        )
+        match = re.fullmatch(pattern, words)
+        if match and _class_list(match.group(2)) is not None \
+                and _class_list(match.group(7)) is not None:
+            family = _audit_line_family(match.group(8))
+            ok = family in ("not_covered", "present_uncovered") \
+                or (family == "covered" and e11_accepted)
+    elif derived_mark == "proven_narrow":
+        coverage = (
+            r"((?:conflicting_evidence|disagreement|low_margin|"
+            r"no_bet_against_pick|agreement_audit_sample) "
+            + _INT_SLOT
+            + r" [A-Za-z0-9][A-Za-z0-9_-]*"
+              r"(?:, [A-Za-z0-9][A-Za-z0-9_-]*)*"
+              r"(?:; (?:conflicting_evidence|disagreement|"
+              r"low_margin|no_bet_against_pick|"
+              r"agreement_audit_sample) " + _INT_SLOT
+            + r" [A-Za-z0-9][A-Za-z0-9_-]*"
+              r"(?:, [A-Za-z0-9][A-Za-z0-9_-]*)*)*)"
+        )
+        pattern = (
+            r"D06 proven narrow on judged generation "
+            + re.escape(generation)
+            + r" at merged head " + re.escape(head)
+            + r"\. Routed " + _INT_SLOT
+            + r", model fact checks ran " + _INT_SLOT
+            + r", model decided " + _INT_SLOT
+            + r", degraded " + _INT_SLOT
+            + r" with exact kinds " + _KINDS_SLOT
+            + r", unavailable " + _INT_SLOT
+            + r"\. Every class present is covered live in this "
+              r"generation: " + coverage + r"\. " + audit_slot
+            + r" Degraded rows carry exact kinds and no approval "
+              r"wording\. This proves judge invocation and "
+              r"degraded naming on this generation only, not "
+              r"accuracy, quota, cost, Kimi, launch, halt lift, "
+              r"or tomorrow go\. " + re.escape(B3_NOTE)
+        )
+        match = re.fullmatch(pattern, words)
+        if match:
+            ok = _audit_line_family(
+                match.group(match.lastindex)) == "covered" \
+                and e11_accepted
+    elif derived_mark == "ruled":
         ruling = row.get("ruling") or {}
         d06_ruling = ruling.get("d06_ruling") or {}
-        if d06_ruling.get("gap_class") == "audit_absence_only" and \
-                AUDIT_DOWNSIDE not in words:
-            ok = False
-        if "does not prove a model ran" not in words or \
-                "does not lift the halt" not in words:
-            ok = False
-    if derived_mark == "proven_narrow" and \
-            "not accuracy, quota, cost, Kimi, launch, halt lift" \
-            not in words and "no approval wording" not in words:
-        ok = False
+        uncovered = d06_ruling.get("uncovered_classes") or []
+        by_class = d06_ruling.get("downside_by_class")
+        if isinstance(by_class, dict):
+            downside_render = "; ".join(
+                "%s: %s" % (cls, by_class.get(cls, ""))
+                for cls in uncovered) + "."
+        else:
+            downside_render = d06_ruling.get("downside") or ""
+        expiry = ruling.get("expiry_event") or ""
+        if ruling.get("expiry_wat") is not None:
+            expiry = "%s or %s" % (expiry, ruling["expiry_wat"])
+        pattern = (
+            r"D06 ruled, evidence status "
+            + re.escape(derived_status)
+            + r"\. Peter ruling recorded "
+            + re.escape(ruling.get("recorded_at_wat") or "")
+            + r", scope " + re.escape(ruling.get("scope") or "")
+            + r", uncovered classes "
+            + re.escape(", ".join(uncovered))
+            + r", expiry " + re.escape(expiry)
+            + r"\. Coverage line: present " + _CLASSES_SLOT
+            + r" \(" + _INT_SLOT + r"\), covered "
+            + _CLASSES_SLOT + r" \(" + _INT_SLOT
+            + r"\), uncovered " + _CLASSES_SLOT
+            + r" \(" + _INT_SLOT + r"\)\. " + audit_slot
+            + r" Downside accepted: "
+            + re.escape(downside_render)
+            + r" This ruling does not prove a model ran, does not "
+              r"make degraded fallback judge approval, does not "
+              r"buy or prove Kimi, and does not lift the halt\. "
+              r"Proof owed after expiry: "
+            + re.escape(d06_ruling.get("proof_owed_after_expiry")
+                        or "")
+            + r" " + re.escape(B3_NOTE)
+        )
+        match = re.fullmatch(pattern, words)
+        if match:
+            present = _class_list(match.group(1))
+            covered = _class_list(match.group(3))
+            uncovered_words = _class_list(match.group(5))
+            counts_ok = (
+                present is not None and covered is not None
+                and uncovered_words is not None
+                and int(match.group(2)) == len(present)
+                and int(match.group(4)) == len(covered)
+                and int(match.group(6)) == len(uncovered_words)
+                and uncovered_words == list(uncovered)
+                and set(present) == set(covered) | set(uncovered)
+                and not set(covered) & set(uncovered)
+            )
+            family = _audit_line_family(match.group(7))
+            if uncovered == ["agreement_audit_sample"]:
+                family_ok = family == "not_covered"
+            else:
+                family_ok = family in (
+                    "not_covered", "present_uncovered")
+            ok = counts_ok and family_ok and not e11_accepted
     if not ok:
         failures.add("d06_overall_words_mismatch", "D06", path)
 
@@ -1739,7 +1936,8 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
                 failures.add("disposition_mismatch", row_id,
                              path + "/d06_extension/display_mark",
                              observed=mark)
-            _check_overall_words(row, binder, status, mark, failures)
+            _check_overall_words(row, binder, status, mark,
+                             evidence_results, failures)
         else:
             status, disposition = _derive_generic(
                 row, evidence_results, ruling_valid, binder_kind,
