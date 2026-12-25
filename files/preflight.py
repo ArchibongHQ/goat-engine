@@ -1173,12 +1173,21 @@ def check_release_strict(repo_dir, live_dir, run_dir, expect_head):
 
 def _load_halt_check(live_dir):
     """The real halt gate beside the synced files. Import failure is
-    a named refusal, never a silent pass. Limit: this module
-    executes from the live directory before release digest equality
-    is proven, and preflight itself already executes from that
-    tree, so digest equality never precedes all live code
-    execution. A tampered halt gate still breaks digest equality
-    because it sits in the manifest name set."""
+    a named refusal, never a silent pass. Bootstrap limit, exact:
+    this module executes from the live directory before release
+    digest equality is proven, and preflight itself already
+    executes from that tree, so the trust root is write access to
+    the live tree, not the digest. A tampered halt gate that only
+    changes its own bytes breaks digest equality because it sits
+    in the manifest name set, but a tampered halt gate that also
+    rewrites the live release record digest, or copies itself into
+    the repo and run trees before the release check reads them,
+    can forge an equality pass, because execution precedes every
+    equality read. Enable therefore stays fenced on the Gate0
+    frozen record with recorded exceptions, reviewer whole-body
+    reading, coordinator sync from a clean final-head checkout,
+    and live tree write access control. Nobody may claim digest
+    equality precedes live code execution."""
     import importlib.util
     path = os.path.join(live_dir, "halt_gate.py")
     spec = importlib.util.spec_from_file_location(
