@@ -652,8 +652,26 @@ def check_manifest_against_run(manifest, run_dir):
             "manifest stale: bound generation %s but slips.json "
             "generation is %s" % (bound_gen, disk_gen))
     totals = manifest.get("totals") or {}
+    if not isinstance(totals, dict):
+        problems.append(
+            "manifest malformed: totals recorded %r is not an "
+            "object; rerun manifest, gate and checklist on the "
+            "current slips" % (totals,))
+        totals = {}
     recorded = totals.get("combined_odds_by_slip") or {}
+    if not isinstance(recorded, dict):
+        problems.append(
+            "manifest malformed: totals.combined_odds_by_slip "
+            "recorded %r is not an object; rerun manifest, gate "
+            "and checklist on the current slips" % (recorded,))
+        recorded = {}
     codes = manifest.get("codes") or {}
+    if not isinstance(codes, dict):
+        problems.append(
+            "manifest malformed: codes recorded %r is not an "
+            "object; rerun manifest, gate and checklist on the "
+            "current slips" % (codes,))
+        codes = {}
     slip_legs = _slips_by_name(slips_doc)
     bound_identities = binding.get("slip_leg_identities")
     if isinstance(bound_identities, dict):
@@ -689,8 +707,20 @@ def check_manifest_against_run(manifest, run_dir):
         got = recorded.get(name)
         if expected is None and got is None:
             continue
-        if (expected is None or got is None
-                or abs(float(got) - expected) > 0.011):
+        got_number = None
+        if isinstance(got, (int, float)) and not isinstance(got, bool):
+            got_number = float(got)
+        if got is not None and got_number is None:
+            # A malformed total refuses by name in every caller,
+            # booking composition and delivery alike (lane 361).
+            # It never raises out of the stale check.
+            problems.append(
+                "manifest malformed: %s combined odds recorded "
+                "%r is not a number; rerun manifest, gate and "
+                "checklist on the current slips" % (name, got))
+            continue
+        if (expected is None or got_number is None
+                or abs(got_number - expected) > 0.011):
             problems.append(
                 "manifest stale: %s combined odds recorded %r but "
                 "slips.json carries %d leg(s) combining to %r; "

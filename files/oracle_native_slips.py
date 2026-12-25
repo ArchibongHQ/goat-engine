@@ -33,6 +33,7 @@ those names. Nothing here books, sends or ships a board.
 """
 import math
 import os
+import re
 import sys
 
 FILES_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +45,7 @@ from tools import hfpts_slips_stats as _stats  # noqa: E402
 from tools import hfpts_slips_v6 as _v6  # noqa: E402
 from tools.hfpts_stats_story import (  # noqa: E402
     DEFAULT_BAND, DEFAULT_STATS, STORIES, in_band)
+from market_register import is_simulated_fixture  # noqa: E402
 
 # Display names as printed on the external Oracle board of
 # 25 Dec 2026, beside the imported kind keys.
@@ -105,44 +107,57 @@ def _num(value):
 
 
 def _norm(value):
-    return " ".join(str(value or "").strip().lower()
-                    .replace("_", " ").replace("-", " ")
-                    .replace("/", " ").split())
+    """Lowercase token form. Punctuation is a separator, never
+    part of a direction word, so "No (NG)", "No." and
+    "NG - No" judge as the same tokens as "No" and "NG".
+    A decimal line such as 1.5 keeps its dot."""
+    text = re.sub(r"[^a-z0-9.]+", " ",
+                   str(value or "").strip().lower())
+    return " ".join(token.strip(".") for token in text.split()
+                    if token.strip("."))
 
 
 def banned_direction(market, outcome, specifier=""):
     """GOAT hard rules judged on market, outcome and specifier.
 
-    The one named exception is scoped first: Both Halves Under
-    1.5 No is lawful, Yes is banned. Every other Under direction,
-    both-teams-to-score No in any spelling, exact zero goals,
-    Correct Score 0:0 and Win Either Half No are banned. The
-    market name alone never bans a lawful Over direction.
+    Punctuation variants judge by token set, lane 361: a banned
+    direction does not become lawful by adding brackets, a full
+    stop or a dash. The one named exception is scoped first:
+    Both Halves Under 1.5 No is lawful, Yes is banned, in any
+    punctuation. Every other Under direction, both-teams-to-
+    score No in any spelling, exact zero goals, Correct Score
+    0:0 and Win Either Half No are banned. The market name
+    alone never bans a lawful Over direction.
     """
     market_n = _norm(market)
     outcome_n = _norm(outcome)
     spec_n = _norm(specifier)
     text = " ".join(x for x in (market_n, outcome_n, spec_n) if x)
-    if "both halves under 1.5" in text:
-        return outcome_n == "yes" or outcome_n.endswith(" yes")
-    tokens = set(text.replace(":", " ").replace("/", " ").split())
-    outcome_tokens = set(
-        outcome_n.replace(":", " ").replace("/", " ").split())
-    if "under" in outcome_tokens or "under" in spec_n.split():
+    outcome_tokens = outcome_n.split()
+    outcome_set = set(outcome_tokens)
+    if "both halves under" in market_n:
+        line_15 = "1.5" in text.split() or (
+            "x 5" in market_n and "1.5" in spec_n.split())
+        if line_15:
+            return "yes" in outcome_set
+        return "yes" in outcome_set
+    if "under" in outcome_set or "under" in spec_n.split():
         return True
+    market_tokens = set(market_n.split())
     btts_market = (
-        "both teams to score" in market_n or "gg ng" in market_n
-        or market_n in ("gg", "ng", "btts"))
-    if btts_market and outcome_n in ("no", "ng", "gg no", "btts no"):
+        {"both", "teams", "score"} <= market_tokens
+        or "btts" in market_tokens
+        or {"gg", "ng"} <= market_tokens
+        or market_n in ("gg", "ng"))
+    if btts_market and outcome_set & {"no", "ng"}:
         return True
-    if outcome_n in ("no goal", "no goals", "0 goals", "zero goals"):
+    if outcome_tokens in (["no", "goal"], ["no", "goals"],
+                          ["0", "goals"], ["zero", "goals"]):
         return True
-    if "correct score" in market_n and outcome_n in (
-            "0 0", "0:0", "nil nil"):
+    if {"correct", "score"} <= market_tokens and outcome_tokens in (
+            ["0", "0"], ["nil", "nil"]):
         return True
-    if ("win either half" in market_n
-            or "either half" in market_n) and (
-            outcome_n == "no" or outcome_n.endswith(" no")):
+    if "either half" in market_n and "no" in outcome_set:
         return True
     return False
 
@@ -159,7 +174,9 @@ def _confidence_fraction(v):
         raw = _num(v.get("confidence"))
     if raw is None:
         return None, "unpriced or no confidence"
-    unit = _norm(v.get("confidence_unit") or v.get("confidence_units"))
+    unit_raw = str(v.get("confidence_unit")
+                   or v.get("confidence_units") or "").strip().lower()
+    unit = "%" if unit_raw == "%" else _norm(unit_raw)
     if unit in ("fraction", "probability", "proportion"):
         if 0.0 < raw <= 1.0:
             return raw, None
@@ -194,6 +211,13 @@ def chosen_from_arbiter_finals(verdicts):
         if not v.get("arbiter_final"):
             excluded.append({"fixture": name,
                              "reason": "not an Arbiter final"})
+            continue
+        if is_simulated_fixture(v):
+            excluded.append({
+                "fixture": name,
+                "reason": "simulated fixture banned "
+                          "(srl_simulated); simulated fixtures "
+                          "are never analysed, slipped or booked"})
             continue
         event_id = v.get("eventId") or v.get("event_id")
         if not str(event_id or "").strip():
@@ -252,8 +276,16 @@ def chosen_from_arbiter_finals(verdicts):
         played = v.get("played_min")
         if played is None:
             played = v.get("min_played")
-        played = int(played) if isinstance(played, (int, float)) \
-            and not isinstance(played, bool) else None
+        # A fractional played count is unproven, never truncated
+        # down to a passing integer (lane 361).
+        if isinstance(played, bool):
+            played = None
+        elif isinstance(played, int):
+            pass
+        elif isinstance(played, float) and played.is_integer():
+            played = int(played)
+        else:
+            played = None
         chosen.append({
             "eventId": str(event_id),
             "fixture": name,
@@ -271,7 +303,7 @@ def chosen_from_arbiter_finals(verdicts):
                 "absent; ranking falls back to mapped chance, "
                 "never invented story strength"),
             "played_min": played,
-            "senior": level == "Senior",
+            "senior": _norm(level) == "senior",
             "thin": bool(v.get("thin_data")),
             "book_as": {"market_name": market,
                         "specifier": specifier,
@@ -324,21 +356,83 @@ def _pool_exclusions(senior, cfg, band):
     return out
 
 
+def _proof_ok(value):
+    """Journal or reload proof: True, or a named evidence pointer."""
+    if value is True:
+        return True
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _proven_stories(ruling, live):
+    """Stories that may book: sourced ruling, live, and journal
+    plus reload proof recorded per family (decision A4). A live
+    list alone, an explicit live_stories input, or a ruling with
+    no source books nothing (lane 361)."""
+    source = ruling.get("source")
+    if not (isinstance(source, str) and source.strip()):
+        return set()
+    proof = ruling.get("family_proof")
+    if not isinstance(proof, dict):
+        return set()
+    proven = set()
+    for story in live:
+        entry = proof.get(story)
+        if not isinstance(entry, dict):
+            continue
+        journal = entry.get("journal", entry.get("journal_proof"))
+        reload_ = entry.get("reload", entry.get("reload_proof"))
+        if _proof_ok(journal) and _proof_ok(reload_):
+            proven.add(story)
+    return proven
+
+
+def _identity(legs):
+    return frozenset((str(leg["eventId"]), leg.get("key"))
+                     for leg in legs)
+
+
+def _suppress_identical(entry, other):
+    """Identical leg set under a second name ships once (A9)."""
+    if entry["legs"] and other["legs"] and \
+            _identity(entry["legs"]) == _identity(other["legs"]):
+        entry["empty_reason"] = (
+            "%d qualified leg(s) but 0 shipped: identical leg "
+            "set to %s, not booked separately"
+            % (len(entry["legs"]), other["category"]))
+        entry["legs"] = []
+        entry["combined_odds"] = None
+        entry["booked_surface"] = False
+        if "achieved_odds" in entry:
+            entry["achieved_odds"] = None
+        return True
+    return False
+
+
 def build_native_categories(chosen, live_stories=None, cfg=None,
                             legs_all=None, nonsenior_chosen=None,
                             ruling=None):
     """Invoke imported builders in board order. Returns entries.
 
-    Defaults fail closed and never pre-empt Peter rulings.
-    Without a recorded ruling input, live stories are the
-    imported empty set, story categories print unbooked,
-    nonsenior finals are named excluded, and no native entry is
-    a booked surface. A ruling is a dict naming live_stories,
-    nonsenior_booked and its source. Explicit live_stories is
-    treated as that recorded ruling input for compatibility.
-    Band and min-played come from imported configuration unless
-    cfg names a mapping decision. Thin finals never enter the
-    senior pool and are named in pool_exclusions.
+    Print population and booking permission are separate
+    (lane 361, decisions A4 to A7). Every native category
+    populates for print from all twelve story families, so the
+    held artefact reflects Stats Best, rungs, Top 20, odds
+    targets with achieved odds, Morning and Evening, story
+    families and the print-only Nonsenior legs even when no
+    ruling is recorded. That population is mapped Arbiter
+    confidence for population proof, stamped on every entry,
+    and is never a booking ruling.
+
+    Booking is narrower. A story entry books only when a
+    sourced ruling names the family live and records journal
+    plus reload proof for that family. Mapped non-story
+    entries never book from mapped confidence until the native
+    chosen population runs. Nonsenior never books under A5,
+    whatever a caller passes. The price benchmark never books.
+    Ladders need the analysed-leg population supplied or stay
+    named empty. Band and min-played come from imported
+    configuration unless cfg names a mapping decision, and
+    explicit overrides are stamped on every entry.
     """
     ruling = dict(ruling or {})
     if live_stories is not None and "live_stories" not in ruling:
@@ -346,11 +440,9 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         ruling.setdefault("source", "explicit live_stories input")
     live = [s for s in (ruling.get("live_stories") or [])
             if s in STORIES]
-    nonsenior_booked = ruling.get("nonsenior_booked") is True
+    proven = _proven_stories(ruling, live)
+    populate = list(STORIES)
     cfg = dict(cfg or {})
-    # Explicit caller overrides are stamped on every entry,
-    # never silent: a reader can always tell imported defaults
-    # from a caller-named ruling or mapping decision.
     cfg_override_keys = sorted(cfg)
     ruling_source = ruling.get("source")
     cfg.setdefault("min_played", DEFAULT_STATS["min_played"])
@@ -367,38 +459,41 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     entries = []
 
     best, reason = _stats.build_best(
-        senior, live, cfg=cfg, band=band)
-    best_entry = _entry("STATS_BEST", best, reason,
-                        booked=bool(live))
+        senior, populate, cfg=cfg, band=band)
+    best_entry = _entry("STATS_BEST", best, reason, booked=False)
     best_entry["pool_exclusions"] = exclusions
     entries.append(best_entry)
-    best_identity = frozenset(
-        (str(l["eventId"]), l.get("key")) for l in best)
     for kind, n in (("STATS_BEST_TOP5", 5), ("STATS_BEST_TOP10", 10)):
         rung = best[:n]
-        identity = frozenset(
-            (str(l["eventId"]), l.get("key")) for l in rung)
         population = ("sliced in plumbing from the imported "
                       "Stats Best ranking; not an imported "
                       "builder output")
-        if rung and identity == best_identity:
-            entries.append(_entry(
-                kind, [],
-                "%d qualified leg(s) but 0 shipped: identical "
-                "leg set to STATS_BEST, not booked separately"
-                % len(rung), booked=False, population=population))
-        else:
-            entries.append(_entry(
-                kind, rung,
-                "" if rung else
-                "Stats Best empty, rung empty with it",
-                booked=bool(live), population=population))
+        entry = _entry(
+            kind, rung,
+            "" if rung else "Stats Best empty, rung empty with it",
+            booked=False, population=population)
+        _suppress_identical(entry, best_entry)
+        entries.append(entry)
     for story in STORIES:
         legs, reason = _stats.build_story(
             senior, story, cfg=cfg, band=band)
-        entries.append(_entry(
-            "STATS_" + story, legs, reason,
-            booked=story in live))
+        entry = _entry("STATS_" + story, legs, reason,
+                       booked=story in proven)
+        if story in proven:
+            entry["booking_proof_reason"] = (
+                "sourced ruling names this family live with "
+                "journal and reload proof recorded for the family")
+        elif story in live:
+            entry["booking_proof_reason"] = (
+                "family named live but no journal and reload "
+                "proof recorded for the family; prints unbooked "
+                "under decision A4")
+        else:
+            entry["booking_proof_reason"] = (
+                "family not named live in a sourced ruling with "
+                "journal and reload proof; prints unbooked "
+                "under decision A4")
+        entries.append(entry)
     for kind in _stats.GOALS_LADDER_KINDS:
         if legs_all is None:
             entries.append(_entry(
@@ -409,38 +504,50 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
         else:
             legs, reason = _stats.build_market_ladder(
                 legs_all, kind, cfg=cfg, band=band)
-            entries.append(_entry(
-                kind, legs, reason, booked=bool(live)))
+            entries.append(_entry(kind, legs, reason, booked=False))
     pool = _stats.standing_pool(
-        senior, cfg=cfg, band=band, live=live)
+        senior, cfg=cfg, band=band, live=populate)
     legs, reason = _stats.build_top20(pool, cfg=cfg)
-    entries.append(_entry("STATS_TOP20", legs, reason,
-                          booked=bool(live)))
-    for kind in ("STATS_ODDS100", "STATS_ODDS1000"):
+    top20 = _entry("STATS_TOP20", legs, reason, booked=False)
+    _suppress_identical(top20, best_entry)
+    entries.append(top20)
+    target_entries = {}
+    for kind, target in (("STATS_ODDS100", 100),
+                         ("STATS_ODDS1000", 1000)):
         legs, reason = _stats.build_target_odds(pool, kind, cfg=cfg)
-        entries.append(_entry(kind, legs, reason,
-                              booked=bool(live)))
+        entry = _entry(kind, legs, reason, booked=False)
+        entry["target_odds"] = target
+        entry["achieved_odds"] = entry["combined_odds"]
+        entry["target_odds_explanation"] = (
+            "Target %d odds is the slip name. Achieved odds %s "
+            "are what the legs shown combine to. Neither number "
+            "is a promise." % (target, entry["achieved_odds"]))
+        target_entries[kind] = entry
+        entries.append(entry)
+    _suppress_identical(target_entries["STATS_ODDS1000"],
+                        target_entries["STATS_ODDS100"])
+    if not target_entries["STATS_ODDS1000"]["legs"]:
+        entry = target_entries["STATS_ODDS1000"]
+        entry["target_odds_explanation"] = (
+            "Target 1000 odds is the slip name. Achieved odds "
+            "are none because the leg set is identical to the "
+            "100 odds target and ships once. Neither number is "
+            "a promise.")
     kickoffs = sorted(c["ko"] for c in senior if c.get("ko"))
     median = kickoffs[len(kickoffs) // 2] if kickoffs else None
     for kind in ("MORNING_KO", "EVENING_KO"):
         legs, reason = _stats.build_ko(
-            senior, kind, median, live, cfg=cfg, band=band)
-        entries.append(_entry(kind, legs, reason,
-                              booked=bool(live)))
-    # Decision A5, adopted 25 Dec 2026 under Peter delegation:
-    # nonsenior prints only. Legs populate so the board record
-    # shows them, booked_surface stays false, and only a future
-    # recorded ruling input can book them.
+            senior, kind, median, populate, cfg=cfg, band=band)
+        entries.append(_entry(kind, legs, reason, booked=False))
+    # Decision A5: nonsenior prints only, never books, whatever
+    # ruling input a caller passes.
     legs, reason = _stats.build_nonsenior(
-        nonsenior, live, cfg=cfg, band=band)
-    ns_entry = _entry(
-        "NONSENIOR", legs, reason,
-        booked=bool(nonsenior_booked and live))
-    if legs and not ns_entry["booked_surface"]:
-        ns_entry["print_only_reason"] = (
-            "nonsenior native slip prints only and never books "
-            "under decision A5; a future recorded Peter ruling "
-            "is required before any nonsenior booking")
+        nonsenior, populate, cfg=cfg, band=band)
+    ns_entry = _entry("NONSENIOR", legs, reason, booked=False)
+    ns_entry["print_only_reason"] = (
+        "nonsenior native slip prints only and never books "
+        "under decision A5; a future recorded Peter ruling "
+        "is required before any nonsenior booking")
     if not legs and nonsenior_all:
         names = ", ".join(
             str(c.get("fixture") or c.get("eventId"))
@@ -459,8 +566,6 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
 
     # Identical leg set under two booked names is one product.
     # The unbooked benchmark is exempt because it never books.
-    # Rungs were already suppressed against Stats Best above and
-    # stay in this check against every other booked entry.
     exempt = {"TOP39_PRICE_ONLY"}
     seen = {}
     for entry in entries:
@@ -468,9 +573,7 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
             continue
         if not entry["booked_surface"]:
             continue
-        identity = frozenset(
-            (str(leg["eventId"]), leg.get("key"))
-            for leg in entry["legs"])
+        identity = _identity(entry["legs"])
         if identity in seen:
             entry["empty_reason"] = (
                 "%d qualified leg(s) but 0 shipped: identical leg "
@@ -502,6 +605,20 @@ def build_native_categories(chosen, live_stories=None, cfg=None,
     for entry in entries:
         entry["ruling_source"] = ruling_source
         entry["cfg_override_keys"] = list(cfg_override_keys)
+        entry["print_population"] = True
+        entry["print_population_reason"] = (
+            "print population from mapped Arbiter finals for "
+            "population proof; not a booking ruling and not "
+            "native stats chance")
+        entry.setdefault("booking_proof_reason", (
+            "mapped non-story entry never books from mapped "
+            "confidence until the native chosen population "
+            "runs; prints unbooked under decision A7"))
+    by_kind = {e["category"]: e for e in entries}
+    by_kind["NONSENIOR"]["booking_proof_reason"] = (
+        "nonsenior prints only and never books under decision A5")
+    by_kind["TOP39_PRICE_ONLY"]["booking_proof_reason"] = (
+        "price-only benchmark never books")
     return entries
 
 
@@ -520,46 +637,79 @@ def build_held_artefact(verdicts, generation_id=None, ruling=None,
         chosen, cfg=cfg, legs_all=legs_all, ruling=ruling)
     for entry in entries:
         entry["booked_surface"] = False
-    covered = {str(leg["eventId"]) for entry in entries
-               for leg in entry["legs"]}
+        entry["held_status"] = (
+            "held artefact prints only; booking needs its own "
+            "journal path and Peter lift")
+    # Coverage is judged per final identity, event plus booking
+    # key, never per event alone (lane 361). Duplicate finals
+    # collapse to one identity and are counted as duplicates.
+    # The price benchmark never counts as coverage: a final it
+    # alone carries is uncovered and labelled benchmark only,
+    # so pool-excluded finals cannot hide behind it.
+    identities = {}
+    for c in chosen:
+        identities.setdefault((str(c["eventId"]), c.get("key")), c)
+    covered_ids = set()
+    benchmark_ids = set()
+    for entry in entries:
+        target = (benchmark_ids
+                  if entry["category"] == "TOP39_PRICE_ONLY"
+                  else covered_ids)
+        for leg in entry["legs"]:
+            target.add((str(leg["eventId"]), leg.get("key")))
+    covered_ids &= set(identities)
+    benchmark_only_ids = (benchmark_ids & set(identities)) - covered_ids
     best = next((e for e in entries
                  if e["category"] == "STATS_BEST"), {})
     pool_named = {}
     for line in best.get("pool_exclusions") or []:
         pool_named[line.split(":", 1)[0]] = line
+    pool_excluded_ids = {
+        identity for identity, c in identities.items()
+        if (c.get("fixture") or c["eventId"]) in pool_named}
     uncovered = []
-    for c in chosen:
-        if str(c["eventId"]) in covered:
+    for identity, c in identities.items():
+        if identity in covered_ids:
             continue
         fixture = c.get("fixture") or c["eventId"]
+        parts = []
         if fixture in pool_named:
-            reason = pool_named[fixture]
-        elif not c.get("senior"):
-            reason = ("nonsenior final not carried by the "
-                      "print-only nonsenior category under "
-                      "decision A5")
-        elif not (ruling or {}).get("live_stories"):
-            reason = ("no live story ruling recorded; native "
-                      "categories print held and unbooked")
-        else:
-            reason = ("not carried by any native category under "
-                      "the imported band, min-played and live "
-                      "story rules")
+            parts.append(pool_named[fixture])
+        if identity in benchmark_only_ids:
+            parts.append(
+                "covered only by the unbooked price benchmark, "
+                "which never counts as native coverage")
+        if not parts and not c.get("senior"):
+            parts.append(
+                "nonsenior final not carried by the print-only "
+                "nonsenior category under decision A5")
+        if not parts:
+            parts.append(
+                "not carried by any native category under the "
+                "imported band, min-played and story rules")
         uncovered.append({"fixture": fixture,
                           "eventId": c["eventId"],
-                          "reason": reason})
+                          "key": c.get("key"),
+                          "reason": "; ".join(parts)})
     return {
         "generation_id": generation_id,
         "status": ("held native Oracle categories, printed not "
-                   "booked; Issue 1 remains open until Peter "
-                   "rulings, merged live wiring and a fresh "
-                   "board reflection close it"),
+                   "booked; print population is not a booking "
+                   "ruling; Issue 1 remains open until merged "
+                   "live wiring and a fresh board reflection "
+                   "close it"),
         "booked_surface": False,
         "ruling_input": ruling,
         "cfg_override_keys": sorted(cfg or {}),
         "categories": entries,
         "excluded_finals": excluded,
         "uncovered_finals": uncovered,
-        "finals_mapped": len(chosen),
-        "finals_covered": len(covered),
+        "finals_mapped": len(identities),
+        "finals_covered": len(covered_ids),
+        "finals_uncovered": len(uncovered),
+        "finals_pool_excluded": len(pool_excluded_ids),
+        "benchmark_only_finals": len(benchmark_only_ids),
+        "duplicate_final_identities": len(chosen) - len(identities),
+        "coverage_reconciles": (
+            len(identities) == len(covered_ids) + len(uncovered)),
     }

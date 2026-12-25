@@ -542,8 +542,15 @@ def _check_manifest(run_dir, doc, failures):
     booker calls, so the stale check lives here, not only in
     a command line mode nobody runs before booking.
     """
-    for problem in run_manifest.check_manifest_against_run(
-            doc, run_dir):
+    try:
+        problems = run_manifest.check_manifest_against_run(
+            doc, run_dir)
+    except Exception as exc:  # fail closed, named, never crash
+        problems = ["manifest malformed: stale check failed (%s); "
+                    "booking refused until manifest, gate and "
+                    "checklist rerun on the current slips"
+                    % type(exc).__name__]
+    for problem in problems:
         failures.append(
             "manifest.json stale beside slips.json: %s; the "
             "manifest is superseded until manifest, gate and "
