@@ -1337,8 +1337,16 @@ def grade_goat_pick(pick, result_row):
                 # outcome "Home". The opposite side word, a market
                 # with no side, and every other outcome word refuse
                 # below, because their proposition is not proven.
-                side = ("home" if market.startswith("Home")
-                        else "away" if market.startswith("Away")
+                # The side word must be a separate word, with a
+                # space after it, as in every proven producer shape
+                # ("Home Win Either Half", "Home To Win Either
+                # Half", "Home Team to Win Either Half"). A bare
+                # prefix would read a name that merely starts with
+                # the letters Home or Away, such as "Homestead Win
+                # Either Half", as naming that side and guess the
+                # booked proposition.
+                side = ("home" if market.startswith("Home ")
+                        else "away" if market.startswith("Away ")
                         else None)
                 if outcome in ("Yes", "No"):
                     yes = outcome == "Yes"
