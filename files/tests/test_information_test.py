@@ -141,9 +141,14 @@ class TestBoardPanel(unittest.TestCase):
             with open(os.path.join(d, "information_test.json"), "w") as f:
                 _json.dump(rep, f, default=str)
             panel = build_report._information_test_html(d)
-            self.assertIn("Information test (P0-2)", panel)
-            self.assertIn("top5", panel)
-            self.assertIn("obscure", panel)
+            # Test-change-reason (lane 114): the heading no
+            # longer carries the internal check code.
+            self.assertIn("Information test:", panel)
+            # Test-change-reason (lane 119): tier labels print
+            # in full words, never the recorded short form.
+            self.assertIn("top five leagues", panel)
+            self.assertIn("less covered leagues", panel)
+            self.assertNotIn("top5", panel)
 
 
 if __name__ == "__main__":

@@ -264,9 +264,17 @@ class CancelledUsageQaTest(unittest.TestCase):
                  "legs": copy.deepcopy(legs)}],
         }
         line = build_report._cancelled_codes_line(codes_doc)
-        self.assertIn("Cancelled codes, do not use: 3 odds OLD123", line)
+        # Test-change-reason (lane 119): every cancelled
+        # and reissued entry carries its own code label, so
+        # a code spelled like a shorthand word stays exact
+        # however far into the list it sits.
+        self.assertIn(
+            "Cancelled codes, do not use: 3 odds code: OLD123",
+            line)
         self.assertIn("Reissued and reload-verified separately", line)
-        self.assertIn("3 odds CODE00 (reissue of OLD123)", line)
+        self.assertIn(
+            "3 odds code: CODE00 (reissue of code: OLD123)",
+            line)
         self.assertNotIn("OLD123 (reissue", line)
 
         # The do-not-use line names codes only, never leg fields.

@@ -45,6 +45,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import delivery_ledger as dl
+import reader_wording
 
 ARTIFACT = "no_bet_split_report"
 BOARD_RECEIPT_ARTIFACTS = (dl.ARTIFACT_REPORT, dl.ARTIFACT_CODES_TEXT)
@@ -149,7 +150,7 @@ def build_report_text(board, board_date):
             "so there is nothing to list. This honest no splits "
             "message is sent so silence never reads as a missing "
             "report.")
-        return "\n\n".join(lines) + "\n", splits
+        return _clean_report_text(lines), splits
     lines.append(
         "The split count is %d, which is the number of fixtures "
         "where the two engines split in this way." % len(splits))
@@ -175,7 +176,15 @@ def build_report_text(board, board_date):
     lines.append(
         "Booking codes are not repeated here, because codes belong "
         "only in board delivery.")
-    return "\n\n".join(lines) + "\n", splits
+    return _clean_report_text(lines), splits
+
+
+def _clean_report_text(lines):
+    # Lane 119: the report is Telegram channel text carrying
+    # recorded reasons, so it cleans and scans whole here,
+    # before the journal fingerprint binds the exact text.
+    return reader_wording.clean_and_scan_channel(
+        "\n\n".join(lines) + "\n", "telegram")
 
 
 def report_hash(text):

@@ -159,7 +159,12 @@ class BoardAndSlipTest(unittest.TestCase):
         self.assertIn("Delta readings", html)
         # Test-change-reason: Peter 16 Dec 2026 09:23 WAT corners
         # ON and booked; honest label stays not promoted.
-        self.assertIn("corners flag ON, not promoted", html)
+        # Test-change-reason (lane 119): the corners flag
+        # state prints in lower case plain words with its
+        # reason, at the same strength.
+        self.assertIn(
+            "corners flag on and not promoted, because the "
+            "proof requirement is not met", html)
         # slip row with no joint_honesty gets it computed live
         legs = [dict(verdict("E%d" % i), confidence=80, odds=1.4)
                 for i in range(3)]

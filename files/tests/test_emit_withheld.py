@@ -74,7 +74,11 @@ class TestWithheldPageFixNote(unittest.TestCase):
             run_date="2026-12-02", run_dir_name="2026-12-02",
             artifact="report.html", failing=[_item("an-dnb", "FAIL")],
             fix_note="Custom ETA: fixed board by 07:00 WAT.")
-        self.assertIn("Custom ETA: fixed board by 07:00 WAT.", page)
+        # Test-change-reason (lane 114): the recorded fix
+        # note time prints Nigerian time in full words.
+        self.assertIn(
+            "Custom ETA: fixed board by 07:00 Nigerian time.",
+            page)
 
     def test_no_fix_note_when_nothing_withheld(self):
         page = build_withheld_html(
@@ -410,7 +414,9 @@ class TestEmitWithheldVerifierRecord(unittest.TestCase):
                          ["HARD_INTEGRITY_SYSTEMIC"])
         self.assertNotIn("78100636", json.dumps(ev))
         page = open(os.path.join(d, "withheld.html")).read()
-        self.assertIn("HARD_INTEGRITY_SYSTEMIC", page)
+        # Test-change-reason (lane 114): the classification
+        # label prints as separate full words on the page.
+        self.assertIn("HARD INTEGRITY SYSTEMIC", page)
         # Duplicate guard fails closed: a second emit of the same
         # failure is already recorded, so the sender must not
         # send the page again and no second ledger notice appears.
@@ -676,7 +682,7 @@ class TestEmitWithheldVerifierRecord(unittest.TestCase):
             "fixed": False, "fix_attempts": []})
         self.assertEqual(self._main(d), 0)
         page = open(os.path.join(d, "withheld.html")).read()
-        self.assertIn("HARD_INTEGRITY_SYSTEMIC", page)
+        self.assertIn("HARD INTEGRITY SYSTEMIC", page)
 
     def test_corrupt_verifier_missing_checklist_withholds(self):
         d = tempfile.mkdtemp(prefix="emit_withheld_corrupt_verifier_")

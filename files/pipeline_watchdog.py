@@ -45,6 +45,9 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import reader_wording
+
 # ---------------------------------------------------------------------------
 # Constants — follow the 01:00 daily-oracle-pipeline cron stage plan.
 # The table MUST match the schedule that is live. The 01:00 move landed
@@ -609,12 +612,25 @@ def semantic_check(run_dir, run_date, now_wat, alert_sender=None,
     elif failed:
         sender = alert_sender or _telegram_alert_sender(
             run_dir, run_date)
-        text = ("GOAT board watchdog alert %s WAT: %s. Failed: %s. "
-                "Runbook: %s"
+        text = ("GOAT board watchdog alert %s Nigerian time: "
+                "%s. Failed: %s. Runbook: %s"
                 % (record["checked_at_wat"], identity,
                    "; ".join("%s (%s)" % (c["name"], c["detail"])
                              for c in failed),
                    RUNBOOK_ROUTE))
+        # Lane 119: the alert is channel text, so recorded
+        # detail cleans and scans whole at this producer. A
+        # wording failure falls back to a generic alert, so
+        # the failure is never silenced by its own wording.
+        try:
+            text = reader_wording.clean_and_scan_channel(
+                text, "telegram")
+        except reader_wording.ReaderWordingError:
+            text = reader_wording.clean_and_scan_channel(
+                "GOAT board watchdog alert. One or more board "
+                "checks failed and the recorded detail could "
+                "not be printed in full words. Runbook: %s"
+                % RUNBOOK_ROUTE, "telegram")
         try:
             message_id = sender(text)
             record["alert_sent"] = {"channel": "telegram",

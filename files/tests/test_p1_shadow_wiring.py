@@ -128,8 +128,15 @@ class TestP1ShadowWiring(unittest.TestCase):
         import build_report
         html = build_report.p1_shadow_section(run_dir=self.dir)
         self.assertIn("872 picks over 9 days", html)
-        self.assertIn("identity_only", html)
-        self.assertIn("Corners flag stays OFF", html)
+        # Test-change-reason (lane 119): the calibration
+        # rung prints in full words in the producer panel.
+        self.assertIn("identity only", html)
+        self.assertNotIn("identity_only", html)
+        # Test-change-reason (lane 119): the flag state and
+        # the negative binomial corners model print in full
+        # words, restoring the model name lane 114 dropped.
+        self.assertIn("corners flag stays off", html)
+        self.assertIn("negative binomial corners model", html)
         self.assertEqual(build_report.p1_shadow_section(
             run_dir=tempfile.mkdtemp()), "")
 

@@ -117,10 +117,15 @@ class JobsCase(unittest.TestCase):
         specs = json.load(open(os.path.join(
             self.run, "whatsapp_job_specs.json"), encoding="utf-8"))
         text = specs["jobs"][0]["delivery_text"]
-        self.assertIn("Board for Thursday 10 Dec — 3 fixtures, 2 selections, 1 no-bets.", text)
+        # Test-change-reason (lane 119): WhatsApp delivery text
+        # cleans whole at the producer, so the banned dash
+        # prints as a plain hyphen and the expected goals slip
+        # name prints in full words. Exact codes and load
+        # links below stay byte for byte.
+        self.assertIn("Board for Thursday 10 Dec - 3 fixtures, 2 selections, 1 no-bets.", text)
         self.assertIn("- 3 odds: SportyBet code: J01G9U - Load: https://www.sportybet.com/ng/?shareCode=J01G9U - 5 legs @2.42", text)
         self.assertIn("- 100 odds: SportyBet code: TH43UT - Load: https://www.sportybet.com/ng/?shareCode=TH43UT - 11 legs @56.99", text)
-        self.assertIn("- xG 10: unbooked - no code (booking failed, not retried)", text)
+        self.assertIn("- expected goals 10: unbooked - no code (booking failed, not retried)", text)
         self.assertIn("Do not include the Feeling Lucky code",
                       specs["jobs"][0]["body"])
         self.assertIn("G.O.A.T. All Fixtures - Thursday - 10-12-2026.html",
