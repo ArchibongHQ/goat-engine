@@ -234,6 +234,81 @@ class TestMorningSeam(unittest.TestCase):
         self.assertEqual(block["denominator"], 2)
         self.assertEqual(block["present"], 1)
 
+    def test_morning_complete_label_not_diagnostic(self):
+        calibration = panel_mod.calibration_block_for_picks([pick()])
+        block = morning_mod.brier_block(calibration)
+        self.assertEqual(block["brier_status"], "complete")
+        self.assertIsNotNone(block["model"])
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertIsNone(block["brier_present_subset_mean"])
+        self.assertEqual(block["present_subset_label"],
+                         "complete denominator, no subset mean")
+        self.assertEqual(block["market_status"], "complete")
+        self.assertEqual(block["market_valid"], 1)
+
+    def test_morning_market_partial_nulls_and_names_counts(self):
+        ident2 = dict(IDENT, event_id="sr:match:2")
+        calibration = panel_mod.calibration_block_for_picks(
+            [pick(), pick(eventId="sr:match:2", odds=None,
+                          claimed_probability=claim(ident=ident2))])
+        self.assertEqual(calibration["claimed"]["brier_status"],
+                         "complete")
+        block = morning_mod.brier_block(calibration)
+        self.assertIsNone(block["model"])
+        self.assertIsNone(block["market"])
+        self.assertIsNone(block["skill"])
+        self.assertEqual(block["brier_status"], "partial")
+        self.assertEqual(block["log_loss_status"], "partial")
+        self.assertEqual(block["market_status"], "partial")
+        self.assertEqual(block["market_valid"], 1)
+        self.assertEqual(block["market_missing"], 1)
+        self.assertEqual(block["market_invalid"], 0)
+        self.assertEqual(block["present_subset_n"], 1)
+        self.assertIn("market odds incomplete",
+                      block["present_subset_label"])
+        self.assertIn("market odds valid 1 of present 2",
+                      block["note"])
+
+    def test_morning_legacy_complete_defaults_complete_label(self):
+        calibration = {"brier_oracle": 0.16, "brier_market": 0.20,
+                       "brier_skill": 0.04, "logloss_oracle": 0.5,
+                       "logloss_market": 0.6, "n": 1,
+                       "claimed": {"brier_status": "complete",
+                                   "log_loss_status": "complete",
+                                   "present": 1, "denominator": 1,
+                                   "missing": 0, "invalid": 0,
+                                   "excluded": 0, "conflict_count": 0,
+                                   "scale": "fraction_0_to_1"}}
+        block = morning_mod.brier_block(calibration)
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertEqual(block["present_subset_label"],
+                         "complete denominator, no subset mean")
+
+    def test_morning_outer_partial_renulls_unnulled_caller(self):
+        calibration = {"brier_oracle": 0.16, "brier_market": 0.20,
+                       "brier_skill": 0.04, "logloss_oracle": 0.5,
+                       "logloss_market": 0.6, "n": 2,
+                       "brier_status": "partial",
+                       "log_loss_status": "partial",
+                       "market_status": "partial",
+                       "market_valid": 1, "market_missing": 1,
+                       "market_invalid": 0,
+                       "brier_present_subset_mean": 0.16,
+                       "present_subset_n": 1,
+                       "present_subset_label":
+                           "market odds incomplete, subset "
+                           "diagnostic only, not headline",
+                       "claimed": {"brier_status": "complete",
+                                   "log_loss_status": "complete",
+                                   "present": 2, "denominator": 2,
+                                   "missing": 0, "invalid": 0,
+                                   "excluded": 0, "conflict_count": 0,
+                                   "scale": "fraction_0_to_1"}}
+        block = morning_mod.brier_block(calibration)
+        self.assertIsNone(block["model"])
+        self.assertIsNone(block["market"])
+        self.assertEqual(block["brier_status"], "partial")
+
     def test_build_day_record_v2_dry_in_memory(self):
         scores = {"picks": [pick(in_slip=True)],
                   "summary": {"overall": {"hit_rate": 1.0,

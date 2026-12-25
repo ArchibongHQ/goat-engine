@@ -260,6 +260,140 @@ class TestHeadlineClaimedDenominatorLane805(unittest.TestCase):
                          "empty denominator, no subset mean")
 
 
+class TestPanelMarketDenominatorLane816(unittest.TestCase):
+    """Market price is part of the headline denominator.
+
+    A decisive present-claim row without a finite taken price
+    above 1 must null the headline by name. The valid-price rows
+    may print only as a labelled diagnostic subset with its own
+    count, never as a complete headline over the full claimed
+    denominator. String odds refuse by name, never raise.
+    """
+
+    def _assert_headline_null(self, block):
+        h = block["headline"]
+        for key in ("logloss_ours", "logloss_market", "logloss_skill",
+                    "brier_ours", "brier_market", "brier_skill"):
+            self.assertIsNone(h[key], key)
+
+    def test_bad_odds_beside_complete_claimed_null_headline(self):
+        cases = [(None, "missing"), (0, "invalid"),
+                 (1.0, "invalid"), (0.95, "invalid"),
+                 (-2.0, "invalid"), (True, "invalid"),
+                 ("2.0", "invalid"), (float("inf"), "invalid"),
+                 (float("nan"), "invalid")]
+        for odds, state in cases:
+            with self.subTest(odds=repr(odds)):
+                picks = _picks()
+                picks[3]["odds"] = odds
+                block = panel.headline_metrics(picks)
+                self._assert_headline_null(block)
+                self.assertEqual(block["n"], 4)
+                self.assertEqual(block["claimed_denominator"], 4)
+                self.assertEqual(block["claimed_present"], 4)
+                self.assertEqual(block["claimed"]["brier_status"],
+                                 "complete")
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertEqual(block["log_loss_status"], "partial")
+                self.assertEqual(block["market_status"], "partial")
+                self.assertEqual(block["market_denominator"], 4)
+                self.assertEqual(block["market_valid"], 3)
+                self.assertEqual(block["market_missing"],
+                                 1 if state == "missing" else 0)
+                self.assertEqual(block["market_invalid"],
+                                 1 if state == "invalid" else 0)
+                self.assertEqual(
+                    block["market_valid"] + block["market_missing"]
+                    + block["market_invalid"],
+                    block["claimed_present"])
+                self.assertIn(state, block["market_reason"])
+                self.assertEqual(block["present_subset_n"], 3)
+                self.assertEqual(
+                    block["present_subset_label"],
+                    "market odds incomplete, subset diagnostic "
+                    "only, not headline")
+                self.assertIsNotNone(
+                    block["logloss_present_subset_mean"])
+                self.assertIsNotNone(
+                    block["brier_market_present_subset_mean"])
+                self.assertIn("market", block["verdict"])
+
+    def test_absent_odds_key_counts_missing(self):
+        picks = _picks()
+        del picks[0]["odds"]
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["market_missing"], 1)
+        self.assertEqual(block["market_invalid"], 0)
+        self.assertEqual(block["market_reason"],
+                         "market_odds_missing")
+
+    def test_no_valid_price_no_subset_mean(self):
+        picks = _picks()
+        for pick in picks:
+            pick["odds"] = None
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["market_valid"], 0)
+        self.assertEqual(block["market_missing"], 4)
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertIsNone(block["logloss_present_subset_mean"])
+        self.assertIsNone(block["brier_present_subset_mean"])
+        self.assertIsNone(block["brier_market_present_subset_mean"])
+
+    def test_string_odds_refused_by_name_never_raised(self):
+        pick = _picks()[0]
+        pick["odds"] = "1.5"
+        row = panel.ledger_row_for_pick(pick)
+        self.assertIsNone(row["fair"])
+        self.assertEqual(row["market_odds_state"], "invalid")
+        block = panel.calibration_block_for_picks([pick])
+        self.assertIsNone(block["brier_oracle"])
+        self.assertEqual(block["market_reason"],
+                         "market_odds_invalid")
+
+    def test_complete_block_names_complete_denominator(self):
+        block = panel.headline_metrics(_picks())
+        self.assertEqual(block["headline"]["logloss_ours"], 0.573654)
+        self.assertEqual(block["headline"]["logloss_market"], 0.491778)
+        self.assertEqual(block["market_status"], "complete")
+        self.assertEqual(block["market_valid"], 4)
+        self.assertEqual(block["market_missing"], 0)
+        self.assertEqual(block["market_invalid"], 0)
+        self.assertIsNone(block["market_reason"])
+        self.assertEqual(block["present_subset_n"], 0)
+        self.assertIsNone(block["logloss_present_subset_mean"])
+        self.assertIsNone(block["brier_present_subset_mean"])
+        self.assertEqual(block["present_subset_label"],
+                         "complete denominator, no subset mean")
+
+    def test_claimed_partial_and_market_bad_counts_reconcile(self):
+        picks = _picks()
+        del picks[3]["claimed_probability"]
+        picks[2]["odds"] = "1.3"
+        block = panel.headline_metrics(picks)
+        self._assert_headline_null(block)
+        self.assertEqual(block["claimed_denominator"], 4)
+        self.assertEqual(block["claimed_present"], 3)
+        self.assertEqual(block["claimed_missing"], 1)
+        self.assertEqual(block["market_denominator"], 3)
+        self.assertEqual(block["market_valid"], 2)
+        self.assertEqual(block["market_invalid"], 1)
+        self.assertEqual(block["present_subset_n"], 2)
+        self.assertEqual(block["present_subset_label"],
+                         "partial subset diagnostic only, not headline")
+
+    def test_push_bad_odds_excluded_from_market_denominator(self):
+        picks = _picks()
+        push = _claimed_pick(5, "P", 0.60, "not-a-price")
+        block = panel.headline_metrics(picks + [push])
+        self.assertEqual(block["headline"]["logloss_ours"], 0.573654)
+        self.assertEqual(block["brier_status"], "complete")
+        self.assertEqual(block["claimed_excluded"], 1)
+        self.assertEqual(block["market_valid"], 4)
+        self.assertEqual(block["market_invalid"], 0)
+
+
 class TestDiscriminationBacktest(unittest.TestCase):
     def test_insufficient_data_below_min_n(self):
         # Only 1 scored day exists: the backtest CANNOT run yet, and the
