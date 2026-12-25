@@ -828,3 +828,275 @@ class TestLane776StaleReasonClosedPair(unittest.TestCase):
         pair = cp.card_pair(row)
         self.assertEqual(pair["claimed_probability_reason"],
                          "claimed_probability_absent")
+
+
+class TestLane790FalsyStaleContradictory(unittest.TestCase):
+    """Falsy corrupt stale refuses; stale wins over a present claim.
+
+    Lane786 named both limits. False, zero, empty list, and empty
+    record are corrupt stale shapes, not no stale claim: every seam
+    prints the named refusal and the stamp copy cannot resurrect.
+    A present valid top claim, or a precarried exact leg claim,
+    beside a lawful or corrupt stale value is contradictory, since
+    the producer clears top, stamp, and final together; stale wins
+    and the claim prints missing, never present. Absent, null, and
+    empty string still mean no stale claim was made.
+    """
+
+    FALSY = (False, 0, [], {})
+    LAWFUL = "identity_changed_after_signing"
+    INVALID = "claimed_probability_stale_reason_invalid"
+
+    def _card_row(self, stale, obj=None):
+        row = {"event_id": "sr:match:1", "market": "Over/Under",
+               "specifier": "2.5", "outcome": "Over",
+               "chosen_engine": "goat",
+               "claimed_probability_stale_reason": stale}
+        if obj is not None:
+            row["claimed_probability"] = obj
+        return row
+
+    def _leg(self, obj=None):
+        leg = {"eventId": "sr:match:1", "market": "Over/Under",
+               "specifier": "2.5", "outcome": "Over", "odds": 1.9}
+        if obj is not None:
+            leg["claimed_probability"] = obj
+        return leg
+
+    def test_falsy_stale_refuses_named_every_seam(self):
+        for bad in self.FALSY:
+            pair = cp.card_pair(self._card_row(bad))
+            self.assertIsNone(pair["confidence_pct"])
+            self.assertIsNone(pair["confidence_fraction"])
+            self.assertEqual(pair["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(pair["claimed_probability_reason"],
+                             self.INVALID)
+            p = pick(obj=None,
+                     claimed_probability_stale_reason=bad)
+            row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+            self.assertIsNone(row["p"])
+            self.assertEqual(row["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(row["claimed_probability_reason"],
+                             self.INVALID)
+            rows = scoring_mod.to_ledger_rows(
+                "2026-12-26", [copy.deepcopy(p)], {})
+            self.assertIsNone(rows[0]["p_ship"])
+            self.assertEqual(rows[0]["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(rows[0]["claimed_probability_reason"],
+                             self.INVALID)
+            v = verdict(claimed_probability_stale_reason=bad)
+            del v["claimed_probability"]
+            _obj, _id, _eng, status, reason = cg._claimed_state(v)
+            self.assertIsNone(_obj)
+            self.assertEqual(status, "missing")
+            self.assertEqual(reason, self.INVALID)
+            leg = self._leg()
+            sb._carry_claimed_probability(
+                leg, {"claimed_probability_stale_reason": bad})
+            self.assertNotIn("claimed_probability", leg)
+            self.assertEqual(leg["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(leg["claimed_probability_reason"],
+                             self.INVALID)
+
+    def test_falsy_stale_blocks_stamp_resurrection(self):
+        for bad in self.FALSY:
+            p = pick(obj=None,
+                     claimed_probability_stale_reason=bad,
+                     arbiter={"chosen_engine": "goat",
+                              "claimed_probability": claim()})
+            row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+            self.assertIsNone(row["p"])
+            self.assertEqual(row["claimed_probability_reason"],
+                             self.INVALID)
+            rows = scoring_mod.to_ledger_rows(
+                "2026-12-26", [copy.deepcopy(p)], {})
+            self.assertIsNone(rows[0]["p_ship"])
+            self.assertEqual(rows[0]["claimed_probability_reason"],
+                             self.INVALID)
+            block = morning_mod.claimed_block(
+                [copy.deepcopy(p)], 1.0)
+            self.assertEqual(block["present"], 0)
+            self.assertEqual(block["missing"], 1)
+            self.assertEqual(
+                block["mean_claimed_confidence_all_n"], 0)
+            v = verdict(claimed_probability_stale_reason=bad,
+                        arbiter={"chosen_engine": "goat",
+                                 "claimed_probability": claim()})
+            del v["claimed_probability"]
+            _obj, _id, _eng, status, reason = cg._claimed_state(v)
+            self.assertIsNone(_obj)
+            self.assertEqual(status, "missing")
+            self.assertEqual(reason, self.INVALID)
+            leg = self._leg()
+            sb._carry_claimed_probability(leg, {
+                "claimed_probability_stale_reason": bad,
+                "arbiter": {"chosen_engine": "goat",
+                            "claimed_probability": claim()}})
+            self.assertNotIn("claimed_probability", leg)
+            self.assertEqual(leg["claimed_probability_reason"],
+                             self.INVALID)
+
+    def test_board_falsy_stale_blocks_stamp_and_names_refusal(self):
+        import board_presentation as bp
+        obj = claim(ident=dict(IDENT, specifier=""))
+        for bad in self.FALSY:
+            v = {"eventId": "sr:match:1", "market": "Over/Under",
+                 "specifier": "", "outcome": "Over", "odds": 1.8,
+                 "verdict": "SELECTION", "confidence": 99.0,
+                 "chosen_engine": "goat", "arbiter_final": True,
+                 "claimed_probability_stale_reason": bad,
+                 "arbiter": {"chosen_engine": "goat",
+                             "claimed_probability":
+                             copy.deepcopy(obj)}}
+            data = bp.board_data([v], "2026-12-26T01:00:00+01:00")
+            card = data["cards"][0]
+            self.assertIsNone(card["confidence_pct"])
+            self.assertEqual(card["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(card["claimed_probability_reason"],
+                             self.INVALID)
+
+    def test_present_top_claim_beside_stale_never_present(self):
+        for stale, reason in ((self.LAWFUL, self.LAWFUL),
+                              (False, self.INVALID),
+                              ("forged_reason_marker_790",
+                               self.INVALID)):
+            pair = cp.card_pair(self._card_row(stale, claim()))
+            self.assertIsNone(pair["confidence_pct"])
+            self.assertIsNone(pair["confidence_fraction"])
+            self.assertEqual(pair["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(pair["claimed_probability_reason"],
+                             reason)
+            self.assertIsNone(pair["claimed_probability_scale"])
+            self.assertIsNone(pair["claimed_probability_sha256"])
+            self.assertNotIn("marker_790", repr(pair))
+            p = pick(claimed_probability_stale_reason=stale)
+            row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+            self.assertIsNone(row["p"])
+            self.assertEqual(row["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(row["claimed_probability_reason"],
+                             reason)
+            self.assertIsNone(row["claimed_probability_scale"])
+            rows = scoring_mod.to_ledger_rows(
+                "2026-12-26", [copy.deepcopy(p)], {})
+            self.assertIsNone(rows[0]["p_ship"])
+            self.assertEqual(rows[0]["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(rows[0]["claimed_probability_reason"],
+                             reason)
+            self.assertIsNone(rows[0]["claimed_probability"])
+            block = morning_mod.claimed_block(
+                [copy.deepcopy(p)], 1.0)
+            self.assertEqual(block["present"], 0)
+            self.assertEqual(block["missing"], 1)
+            self.assertEqual(
+                block["mean_claimed_confidence_all_n"], 0)
+            v = verdict(claimed_probability_stale_reason=stale)
+            _obj, _id, _eng, status, got = cg._claimed_state(v)
+            self.assertIsNone(_obj)
+            self.assertEqual(status, "missing")
+            self.assertEqual(got, reason)
+
+    def test_precarried_exact_leg_beside_stale_pops_missing(self):
+        for stale, reason in ((self.LAWFUL, self.LAWFUL),
+                              (0, self.INVALID),
+                              ("forged_reason_marker_790",
+                               self.INVALID)):
+            leg = self._leg(claim())
+            sb._carry_claimed_probability(leg, {
+                "claimed_probability_stale_reason": stale,
+                "chosen_engine": "goat"})
+            self.assertNotIn("claimed_probability", leg)
+            self.assertEqual(leg["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(leg["claimed_probability_reason"],
+                             reason)
+            self.assertNotIn("marker_790", repr(leg))
+            # A verdict claim beside the stale value loses too.
+            leg2 = self._leg()
+            sb._carry_claimed_probability(leg2, {
+                "claimed_probability": claim(),
+                "claimed_probability_stale_reason": stale,
+                "chosen_engine": "goat"})
+            self.assertNotIn("claimed_probability", leg2)
+            self.assertEqual(leg2["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(leg2["claimed_probability_reason"],
+                             reason)
+            # A stale value carried on the leg itself wins too.
+            leg3 = self._leg(claim())
+            leg3["claimed_probability_stale_reason"] = stale
+            sb._carry_claimed_probability(leg3, {
+                "claimed_probability": claim(),
+                "chosen_engine": "goat"})
+            self.assertNotIn("claimed_probability", leg3)
+            self.assertEqual(leg3["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(leg3["claimed_probability_reason"],
+                             reason)
+
+    def test_coherence_normalise_clears_contradictory_claim(self):
+        for stale, reason in ((self.LAWFUL, self.LAWFUL),
+                              (False, self.INVALID),
+                              ([], self.INVALID)):
+            v = verdict(
+                claimed_probability_stale_reason=stale,
+                arbiter={"chosen_engine": "goat",
+                         "claimed_probability": claim(),
+                         "final_pick":
+                         {"claimed_probability": claim()}})
+            cg.normalise(v)
+            self.assertNotIn("claimed_probability", v)
+            self.assertNotIn("claimed_probability",
+                             v["arbiter"])
+            self.assertNotIn("claimed_probability",
+                             v["arbiter"]["final_pick"])
+            self.assertEqual(v["claimed_probability_status"],
+                             "missing")
+            self.assertEqual(v["claimed_probability_reason"],
+                             reason)
+            self.assertEqual(
+                v["arbiter"]["claimed_probability_reason"], reason)
+            self.assertNotEqual(v.get("confidence_source"),
+                                "arbiter_signed_final")
+            self.assertNotIn("claimed_probability_conflict", v)
+            _obj, _id, _eng, status, got = cg._claimed_state(v)
+            self.assertIsNone(_obj)
+            self.assertEqual(status, "missing")
+            self.assertEqual(got, reason)
+
+    def test_no_stale_claim_shapes_keep_present_and_absent(self):
+        for stale in (None, ""):
+            pair = cp.card_pair(self._card_row(stale, claim()))
+            self.assertEqual(pair["claimed_probability_status"],
+                             "present")
+            self.assertEqual(pair["confidence_pct"], 60.0)
+            p = pick(obj=None,
+                     claimed_probability_stale_reason=stale,
+                     arbiter={"chosen_engine": "goat",
+                              "claimed_probability": claim()})
+            row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+            self.assertEqual(row["p"], 0.6)
+            self.assertEqual(row["claimed_probability_status"],
+                             "present")
+            block = morning_mod.claimed_block(
+                [copy.deepcopy(p)], 1.0)
+            self.assertEqual(block["present"], 1)
+            leg = self._leg(claim())
+            sb._carry_claimed_probability(leg, {
+                "claimed_probability_stale_reason": stale,
+                "chosen_engine": "goat"})
+            self.assertEqual(leg["claimed_probability_status"],
+                             "present")
+        row = self._card_row(None, claim())
+        del row["claimed_probability_stale_reason"]
+        pair = cp.card_pair(row)
+        self.assertEqual(pair["claimed_probability_status"],
+                         "present")
+        self.assertEqual(pair["confidence_pct"], 60.0)
