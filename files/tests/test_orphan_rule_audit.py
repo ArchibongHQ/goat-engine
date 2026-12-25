@@ -1477,5 +1477,62 @@ class Lane754FailOpen(unittest.TestCase):
         self.assertEqual(full_blocks(lawful), [])
 
 
+class Lane754PlainData(unittest.TestCase):
+    """Merge-shaped plain data judges at flow, not by spelling.
+
+    A counts dict built by unpacking, union, augmented union,
+    dict call, or a helper return holds data and stays clean
+    until it flows into a flag write position, matching the
+    plain dict spelling. The same shapes into a hinted leg
+    target, and any flow into a leg, still block.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_counts_merge_spellings_stay_clean(self):
+        lawful = [
+            "counts = {**base, 'eligible': 0}\n",
+            "counts = base | {'eligible': 0}\n",
+            "counts = {}\ncounts |= {'eligible': 0}\n",
+            "counts = dict(base, eligible=0)\n",
+            "def patch():\n    return {'eligible': 0}\n"
+            "counts = patch()\n",
+            "counts = {'eligible': 0}\n",
+            "report = {**base, 'label': 'x'}\n",
+        ]
+        for text in lawful:
+            self.assertEqual(full_blocks(text), [], text)
+
+    def test_counts_block_on_flow_into_leg(self):
+        blocked = [
+            "counts = {**base, 'eligible': 0}\n"
+            "leg.update(counts)\n",
+            "counts = base | {'eligible': 0}\n"
+            "leg.update(counts)\n",
+            "counts = {}\ncounts |= {'eligible': 0}\n"
+            "leg.update(counts)\n",
+            "counts = dict(base, eligible=0)\n"
+            "leg.update(counts)\n",
+            "def patch():\n    return {'eligible': 0}\n"
+            "counts = patch()\n"
+            "leg.update(counts)\n",
+        ]
+        for text in blocked:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+
+    def test_hinted_target_merge_spellings_block(self):
+        blocked = [
+            "leg = {**base, 'eligible': False}\n",
+            "leg = base | {'eligible': False}\n",
+            "leg |= {'eligible': False}\n",
+            "leg = dict(base, eligible=False)\n",
+            "def patch():\n    return {'eligible': False}\n"
+            "leg = patch()\n",
+        ]
+        for text in blocked:
+            self.assertIn("unmapped_rule", self.codes(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()
