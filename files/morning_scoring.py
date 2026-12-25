@@ -72,6 +72,9 @@ TRACKER_JSON = os.path.join(GOAL, "hidden_files/calibration_tracker.json")
 TRACKER_DOC = os.path.join(FILES, "calibration_tracker.html")
 TARGET_DAYS = 30
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safety_gates  # noqa: E402 delivered board proof guard
+
 try:
     import calibration_sample as _cs
 except Exception:  # pragma: no cover - module ships beside this file
@@ -1153,6 +1156,19 @@ def main(argv=None):
         print(f"Nothing to score for {date_iso} — no board was built "
               f"(no verdicts.json in {run_dir}).")
         return 2
+
+    # Delivered board stop, in this program and not only in the
+    # scoring caller wrapper: a withheld, superseded or codeless
+    # board never enters headline scoring or the calibration
+    # tracker, whatever a stale gate pass recorded. Dry runs
+    # write nothing and stay ungated.
+    if not args.dry_run:
+        block = safety_gates.delivered_board_block(
+            run_dir, date_iso, require_reports=False)
+        if block:
+            print(f"Refusing to score {date_iso}: {block}",
+                  file=sys.stderr)
+            return 2
 
     fetch_note = None
     results_path = os.path.join(run_dir, "results.json")

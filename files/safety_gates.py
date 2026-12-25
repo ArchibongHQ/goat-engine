@@ -396,6 +396,137 @@ def withheld_event_state(run_dir, date):
         status, path)
 
 
+def authoritative_withheld_block(run_dir, date):
+    """Detail string when the board stands authoritatively withheld.
+
+    Two records can hold a board even when every machine gate from
+    an earlier generation recorded a pass: an open withheld event
+    (withheld_<date>.json with a blocking status, read through
+    withheld_event_state) and an explicit hard_blockers.json record
+    naming blockers that have no gate record of their own, such as
+    an owner ruling still pending. A stale release_gate.json pass
+    or validator log never overrides either record. An absent or
+    empty hard blockers record and a fixed withheld event clear.
+    A present but unreadable hard blockers record blocks, because
+    the board cannot be certified clear. Returns None when clear.
+    """
+    ws = withheld_event_state(run_dir, date)
+    if ws.blocking:
+        return ws.detail
+    path = os.path.join(run_dir, "hard_blockers.json")
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            record = json.load(fh)
+        entries = record.get("blockers") if isinstance(record, dict) \
+            else record
+        if not isinstance(entries, list):
+            raise ValueError("no blockers list")
+    except (OSError, ValueError) as exc:
+        return ("hard_blockers.json is present but unreadable (%s), "
+                "so the board cannot be certified clear of hard "
+                "blockers; refusing" % exc)
+    names = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            names.append(str(entry.get("id") or "hard-blocker"))
+        elif str(entry).strip():
+            names.append(str(entry).strip())
+    if names:
+        return ("hard_blockers.json records open hard blocker(s) %s; "
+                "the board stands withheld and a stale gate pass "
+                "does not override it" % ", ".join(names))
+    return None
+
+
+_DEAD_CODE_STATUSES = {"cancelled", "canceled", "superseded",
+                       "unbooked", "failed", "error", "void"}
+
+
+def _live_code(value):
+    """True when one codes entry proves a live booked code.
+
+    A plain string code counts. A record counts only when it
+    carries a code and its status is not a dead status, so a
+    cancelled, superseded or unbooked entry never proves a
+    delivered board.
+    """
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        if value.get("cancelled"):
+            return False
+        status = str(value.get("status") or "").strip().lower()
+        if status in _DEAD_CODE_STATUSES:
+            return False
+        return bool(str(value.get("code") or "").strip())
+    return False
+
+
+def _codes_present(run_dir, date):
+    """True when a codes file for this board date carries a live code.
+
+    The codes map, the slips list and the bare list shape all
+    count, dead statuses never count, a codes file dated for
+    another day never counts, and a corrupt main codes file
+    falls through to a valid early codes file instead of
+    refusing a lawful early only board.
+    """
+    for name in ("codes.json", "early_codes.json"):
+        path = os.path.join(run_dir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, list):
+            if any(_live_code(entry) for entry in doc):
+                return True
+            continue
+        if not isinstance(doc, dict):
+            continue
+        doc_date = str(doc.get("date") or "")[:10]
+        if doc_date and doc_date != date:
+            continue
+        codes = doc.get("codes")
+        if isinstance(codes, dict) and any(
+                _live_code(value) for value in codes.values()):
+            return True
+        slips = doc.get("slips")
+        if isinstance(slips, list) and any(
+                _live_code(entry) for entry in slips):
+            return True
+    return False
+
+
+def delivered_board_block(run_dir, date, require_reports=True):
+    """Detail string when no delivered board may be built on.
+
+    Feeling Lucky builds from the delivered board and morning
+    scoring scores the delivered board, so both need the same
+    proof the job bodies name: the board is not authoritatively
+    withheld, booked codes exist, and, for Feeling Lucky, the
+    report and all-fixtures files exist. A report beside a stale
+    gate pass with no codes is a prepared board, never a
+    delivered one. Returns None when the proof holds.
+    """
+    detail = authoritative_withheld_block(run_dir, date)
+    if detail:
+        return detail
+    if not _codes_present(run_dir, date):
+        return ("codes.json carries no booked code in %s, so no "
+                "delivered board is proven; refusing" % run_dir)
+    if require_reports:
+        for name in ("report.html", "all_fixtures_%s.html" % date):
+            if not os.path.isfile(os.path.join(run_dir, name)):
+                return ("%s is missing from %s, so both boards are "
+                        "not delivered; refusing" % (name, run_dir))
+    return None
+
+
 def check_verifier_verdict(run_dir, date):
     """G3: was the board withheld, or is its gate state unverifiable?
 

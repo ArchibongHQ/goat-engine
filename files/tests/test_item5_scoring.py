@@ -140,6 +140,10 @@ class TestScoringSynthetic(unittest.TestCase):
             json.dump(SYNTH_VERDICTS, f)
         with open(os.path.join(self.run_dir, "results.json"), "w") as f:
             json.dump(SYNTH_RESULTS, f)
+        # Delivered board proof: the writing scoring path refuses
+        # a codeless board since 25 Dec 2026.
+        with open(os.path.join(self.run_dir, "codes.json"), "w") as f:
+            json.dump({"codes": {"3 odds": "ABC123"}}, f)
 
     def tearDown(self):
         self.tmp.cleanup()

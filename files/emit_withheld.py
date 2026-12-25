@@ -819,8 +819,8 @@ def _print_no_code(run_date, verifier_name, summary):
           % (run_date, verifier_name, summary))
 
 
-def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
-             chat_id="chat"):
+def _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
+                   ledger_path=None, chat_id="chat"):
     verdict_file = "checklist.json"
     checklist_summary = None
     verifier = None
@@ -960,6 +960,17 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
                 return 2
             else:
                 failing = core
+    # Explicit hard blockers always emit, on every board shape.
+    # Before 25 Dec 2026 they were consulted only on the clean
+    # verifier empty slips path, so a non-empty board withheld on
+    # a pending owner ruling beside a clean checklist and a stale
+    # passed release gate produced no machine readable withheld
+    # event and the morning watcher had nothing to read.
+    explicit = _explicit_blockers(run_dir)
+    if explicit:
+        known = {it.get("id") for it in failing}
+        failing = failing + [b for b in explicit
+                             if b.get("id") not in known]
     if any(not _is_booking_pending(it) for it in failing):
         failing = [it for it in failing
                    if not _is_booking_pending(it)]
@@ -1171,6 +1182,90 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
              n_named, "" if n_named == 1 else "s"))
     return 0
 
+
+
+def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
+             chat_id="chat"):
+    """Emit the withheld event, explicit hard blockers included.
+
+    The gate flow returns an error before the explicit blocker
+    merge on three paths: a clean verifier with non empty slips
+    and no checklist, a missing checklist with no other
+    evidence, and a corrupt checklist. An explicit hard
+    blockers record must still produce the authoritative
+    withheld event and page on those paths, so the morning
+    watcher has a record to read and the board owner decision
+    is machine readable even when the checklist cannot speak.
+    """
+    code = _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
+                          ledger_path=ledger_path, chat_id=chat_id)
+    if code != 1:
+        return code
+    explicit = _explicit_blockers(run_dir)
+    if not explicit:
+        return code
+    event_file = _event_path(run_dir, run_date)
+    page_path = os.path.join(run_dir, "withheld.html")
+    if os.path.exists(event_file) and os.path.isfile(page_path):
+        try:
+            old = _load_event(event_file)
+            old_ids = sorted(str(it.get("id")) for it in
+                             old.get("failing_checks") or []
+                             if isinstance(it, dict))
+        except (ValueError, OSError):
+            old_ids = None
+        if old_ids == sorted(str(b.get("id")) for b in explicit) \
+                and not old.get("fixed"):
+            print("ALREADY EMITTED: %s board: this exact WITHHELD "
+                  "failure already has its event and page; do not "
+                  "send the page again. Event: %s"
+                  % (run_date, os.path.basename(event_file)),
+                  file=sys.stderr)
+            return 4
+    event = {
+        "run_date": run_date,
+        "run_id": os.path.basename(os.path.abspath(run_dir)),
+        "generated_at_utc": _now_iso(),
+        "status": "withheld",
+        "event_type": "WITHHELD",
+        "verdict_file": "hard_blockers.json",
+        "artifact": artifact,
+        "failing_checks": [
+            {"id": b.get("id"), "title": b.get("title"),
+             "rule": b.get("rule"),
+             "blocking": bool(b.get("blocking")),
+             "status": b.get("status"),
+             "evidence": b.get("evidence")} for b in explicit],
+        "checklist_summary": None,
+        "fix_attempts": [],
+        "fixed": False,
+        "fixed_at_utc": None,
+        "superseded_by": None,
+        "ledger_notice": None,
+    }
+    _atomic_write_json(event_file, event)
+    page_html = build_withheld_html(
+        run_date=run_date,
+        run_dir_name=os.path.basename(os.path.abspath(run_dir)),
+        artifact=artifact, failing=explicit, summary=None,
+        checklist_path="hard_blockers.json", fix_note=fix_note)
+    with open(page_path, "w", encoding="utf-8") as f:
+        f.write(page_html)
+    event["ledger_notice"] = _record_notice_best_effort(
+        ledger_path or dl.DEFAULT_LEDGER_PATH, run_date, event_file,
+        "WITHHELD page emitted for delivery (chat + Telegram when "
+        "wired)", chat_id=chat_id, source_file=page_path,
+        dedupe_content={"event_type": "WITHHELD",
+                        "artifact": artifact,
+                        "failing": [b.get("id") for b in explicit]})
+    _atomic_write_json(event_file, event)
+    print("WITHHELD \u2014 %s board: %d failing check%s"
+          % (run_date, len(explicit),
+             "" if len(explicit) == 1 else "s"))
+    for b in explicit:
+        print("  - %s: %s" % (b.get("id"), b.get("title")))
+    print("Event: %s" % os.path.basename(event_file))
+    return 0
 
 def cmd_resolve(run_dir, run_date, superseded_by):
     event_file = _event_path(run_dir, run_date)

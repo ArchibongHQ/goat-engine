@@ -73,6 +73,8 @@ for _d in reversed(_candidate_dirs()):
     sys.path.insert(0, _d)
 sys.path.insert(0, _HERE)
 import book_main_slips as bms  # noqa: E402
+import safety_gates  # noqa: E402 delivered board proof guard
+import run_date as _run_date  # noqa: E402 one calendar date from any run label
 
 SLIP_NAME = "feeling_lucky"
 RATE_LIMIT_WAIT_S = 180
@@ -146,6 +148,25 @@ def main():
     if not legs:
         print("NO SLIP: feeling_lucky.json has 0 legs — nothing to book")
         return 0
+    # Delivered board stop, in code and not only in the job body:
+    # minting needs a board that is not authoritatively withheld,
+    # carries booked codes, and delivered both report files. A
+    # prepared report beside a stale gate pass with no codes
+    # refuses. Dry runs mint nothing and stay ungated.
+    if not args.dry_run:
+        slip_date = str(slip.get("date") or "")[:10]
+        folder_date = _run_date.run_date(run_dir)
+        if slip_date and slip_date != folder_date:
+            print("REFUSED: feeling_lucky.json is dated %s but the "
+                  "run folder board date is %s; refusing to book "
+                  "Feeling Lucky from a stale slip"
+                  % (slip_date, folder_date))
+            return 2
+        block = safety_gates.delivered_board_block(run_dir, folder_date)
+        if block:
+            print("REFUSED: %s; refusing to book Feeling Lucky"
+                  % block)
+            return 2
 
     journal = _load_journal(journal_path)
     decision = journal_decision(
