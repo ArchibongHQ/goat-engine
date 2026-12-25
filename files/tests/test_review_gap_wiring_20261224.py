@@ -103,15 +103,44 @@ class GapWiring(unittest.TestCase):
         self.assertIn("keep",text)
 
     def test_gap_answers_production_apply_and_census(self):
+        # Production shape: profile-derived corners entries carry
+        # team, truth, and the derived binding, and the evidence
+        # manifest carries the matching accepted row. A bare
+        # truth block alone is self-asserted and the apply gate
+        # refuses it by name; that refusal is pinned in the
+        # lane806 corners contract tests, not weakened here.
         with tempfile.TemporaryDirectory() as d:
-            root=os.path.join(d,"google_ai_mode"); os.makedirs(root)
-            json.dump({"entries":[{"eventId":"e1","field":"corners_for_against","side":"home",
-                                   "value":{"for":6,"against":4,"matches":10},"status":"accepted",
-                                   "truth":{"confirmed":6,"conflict":0}},
-                                  {"eventId":"e1","field":"corners_for_against","side":"away",
-                                   "value":{"for":5,"against":7,"matches":10},"status":"accepted",
-                                   "truth":{"confirmed":6,"conflict":0}}]},
+            root=os.path.join(d,"google_ai_mode")
+            os.makedirs(os.path.join(root,"aimode"))
+            entries=[]; manifest=[]
+            for side,team,value in (
+                    ("home","Alpha",{"for":6,"against":4,"matches":10}),
+                    ("away","Beta",{"for":5,"against":7,"matches":10})):
+                truth={"confirmed":10,"conflict":0}
+                rows_hash="a"*64
+                value_hash=gam._canonical_hash({
+                    "eventId":"e1","field":"corners_for_against",
+                    "side":side,"team":team,"value":value,
+                    "truth":truth,"rows_hash":rows_hash})
+                entries.append({
+                    "eventId":"e1","field":"corners_for_against",
+                    "side":side,"team":team,"value":value,
+                    "status":"accepted","truth":truth,
+                    "derived":{"kind":"profile_truth_gate",
+                               "rows_hash":rows_hash,"confirmed":10,
+                               "conflict":0,"value_hash":value_hash}})
+                manifest.append({
+                    "eventId":"e1","field":"corners_for_against",
+                    "side":side,"team":team,"status":"accepted",
+                    "derived_kind":"profile_truth_gate",
+                    "rows_hash":rows_hash,"confirmed":10,
+                    "conflict":0,"value_hash":value_hash})
+            json.dump({"entries":entries},
                       open(os.path.join(root,"gapfill_answers.json"),"w"))
+            json.dump({"entries":manifest},
+                      open(os.path.join(
+                          root,"aimode",
+                          "evidence_manifest_2026-12-24.json"),"w"))
             out=gam.apply_backfill_to_events([ev()],"2026-12-24",d)
             row=out["events"][0]
             self.assertIn("corners",row["backfill_fields"])

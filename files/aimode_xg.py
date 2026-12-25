@@ -263,7 +263,18 @@ def parse_answer(text, expected_team):
     # sourced from an fc-masr page) never enters until identity
     # is proven by a fresh answer.
     if obj.get("identity_flag"):
-        return None, ["identity_quarantine: %s" % obj["identity_flag"]]
+        # Flag text is producer supplied and never echoes into
+        # a reason or cache entry. Shape and length class only.
+        _flag = obj["identity_flag"]
+        _shape = ("str_len_%s" % (
+            "1_50" if isinstance(_flag, str) and len(_flag) <= 50
+            else "51_500" if isinstance(_flag, str)
+            and len(_flag) <= 500 else "501_plus")
+            if isinstance(_flag, str) else
+            "bool" if isinstance(_flag, bool) else
+            "list" if isinstance(_flag, (list, tuple)) else
+            "record" if isinstance(_flag, dict) else "other")
+        return None, ["identity_quarantine: present_%s" % _shape]
     # Unknown basis still fails closed by name, and conflicting
     # basis fields quarantine instead of first field winning. No
     # stated basis stays legacy: no proof is invented here, and
@@ -271,17 +282,15 @@ def parse_answer(text, expected_team):
     basis_kind = basis_kinds[0] if len(set(basis_kinds)) == 1 else None
     if len(set(basis_kinds)) > 1:
         reasons.append("xg_name_conflict: basis fields state "
-                       "different metric kinds %r; never first-wins"
-                       % sorted(set(basis_kinds)))
+                       "different metric kinds; never first-wins")
     elif basis_kind == "goals_estimate":
-        reasons.append("goals_estimate_not_measured_xg: xg_basis %r "
+        reasons.append("goals_estimate_not_measured_xg: xg_basis "
                        "is not expected_goals; goals figures never "
-                       "enter as xG" % obj.get("xg_basis"))
+                       "enter as xG")
     elif basis_kind is not None and basis_kind != "measured_xg":
-        reasons.append("metric_kind_mismatch: xg_basis %r is not "
+        reasons.append("metric_kind_mismatch: xg_basis is not "
                        "expected_goals or any recognised measured "
-                       "spelling; goals figures never enter as xG"
-                       % obj.get("xg_basis"))
+                       "spelling; goals figures never enter as xG")
     named = obj.get("team") or ""
     if not _same_team(expected_team, named):
         reasons.append("wrong_team: answer named %r, listing says %r"

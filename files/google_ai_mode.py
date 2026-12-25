@@ -1965,6 +1965,43 @@ def canonical_xg_names(rec):
     return mapped, reasons, unavailable
 
 
+def _stated_text_shape(value):
+    """Closed shape and length class for stated free text.
+
+    Flag, note, and conflict text is producer supplied and may
+    carry anything, so reasons and cache entries name only the
+    shape and a length class, never the text itself.
+    """
+    if isinstance(value, str):
+        size = len(value)
+        band = ("0" if size == 0 else "1_50" if size <= 50
+                else "51_500" if size <= 500 else "501_plus")
+        return "str_len_%s" % band
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (list, tuple)):
+        return "list_len_%d" % min(len(value), 999)
+    if isinstance(value, dict):
+        return "record_keys_%d" % min(len(value), 999)
+    if isinstance(value, (int, float)):
+        return "number"
+    return "other"
+
+
+def _safe_quarantine_reason(reason):
+    """Keep closed reason codes, shape-name anything else.
+
+    Cached quarantine reasons are producer-adjacent text. A
+    short lowercase code or phrase travels; anything longer or
+    outside that alphabet is named by shape and length class
+    so a stored flag sentence cannot echo on replay.
+    """
+    text = str(reason or "")
+    if re.fullmatch(r"[a-z0-9_:\- ]{1,120}", text):
+        return text
+    return "quarantine_reason_present_%s" % _stated_text_shape(text)
+
+
 def validated_xg_record(record, expected_team, kickoff=None,
                         competition=None, season=None,
                         existing=None, reference=None,
@@ -1988,14 +2025,19 @@ def validated_xg_record(record, expected_team, kickoff=None,
     reasons = []
     for flag in ("identity_flag", "source_flag", "matches_flag",
                  "conflict", "xg_conflict"):
-        if rec.get(flag) or envelope.get(flag):
-            reasons.append("%s: %s" % (flag, rec.get(flag) or
-                                       envelope.get(flag)))
+        stated_flag = rec.get(flag) or envelope.get(flag)
+        if stated_flag:
+            # Flag text is producer supplied. The reason names
+            # the flag and a closed shape and length class,
+            # never the stated text, in records or cache.
+            reasons.append("%s:present_%s" % (
+                flag, _stated_text_shape(stated_flag)))
     if rec.get("status") == "quarantined" or \
             envelope.get("status") == "quarantined":
-        reasons.extend(rec.get("quarantine_reasons") or
-                       envelope.get("quarantine_reasons") or
-                       ["quarantined_in_cache"])
+        reasons.extend(_safe_quarantine_reason(reason) for reason in
+                       (rec.get("quarantine_reasons") or
+                        envelope.get("quarantine_reasons") or
+                        ["quarantined_in_cache"]))
     urls = []
     for _key in ("source_urls", "sources"):
         _value = rec.get(_key)
@@ -2065,21 +2107,76 @@ def validated_xg_record(record, expected_team, kickoff=None,
         "metric_kind": mapped["metric_kind"],
         "basis": rec.get("basis"),
     }
+    # Totals with a sample derive the per-match rate at this
+    # boundary, the same rule the answer parser applies, only
+    # when the rate was left unstated or lone null. A stated
+    # invalid or conflicting rate never derives over: its
+    # not-numeric or conflict reason is already named above
+    # and the rate stays missing for the validator.
+    _sample = mapped["matches"]
+    if isinstance(_sample, (int, float)) and \
+            not isinstance(_sample, bool) and _sample > 0:
+        for _rate, _total in (("xg_for", "xg_for_total"),
+                              ("xg_against", "xg_against_total")):
+            if candidate[_rate] is None and \
+                    mapped[_total] is not None and \
+                    "%s_not_numeric" % _rate not in map_reasons and \
+                    "%s_not_numeric" % _total not in map_reasons and \
+                    "xg_name_conflict" not in map_reasons:
+                candidate[_rate] = mapped[_total] / _sample
     expected_competition = expected_competition or competition
     expected_season = expected_season or season
     if not expected_competition:
         reasons.append("expected_competition_missing")
     if not expected_season:
         reasons.append("expected_season_missing")
-    _fetched_day = str(rec.get("fetched_at") or
-                       envelope.get("fetched_at") or "")[:10]
+    # Stated fetched_at is bounded. An unparseable stamp or a
+    # stamp after kickoff quarantines by name; retrieval in
+    # the future is not evidence, and the answered or
+    # generation clock reaches this gate as the kickoff bound
+    # every caller passes. Season inference below reads the
+    # same bounded day, never any fetched day however old.
+    _fetched_raw = rec.get("fetched_at") or \
+        envelope.get("fetched_at")
+    _fetched_day = str(_fetched_raw or "")[:10]
+    _fetched_date = None
+    if _fetched_raw:
+        try:
+            _fetched_date = datetime.strptime(
+                _fetched_day, "%Y-%m-%d").date()
+            if _fetched_date.strftime("%Y-%m-%d") != _fetched_day:
+                raise ValueError("fetched_day_rollover")
+        except ValueError:
+            _fetched_date = None
+            reasons.append("fetched_at_invalid")
+    _kickoff_date = None
+    if kickoff:
+        try:
+            _kickoff_date = datetime.strptime(
+                str(kickoff)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            _kickoff_date = None
+    if _fetched_date is not None and _kickoff_date is not None \
+            and _fetched_date > _kickoff_date:
+        reasons.append("fetched_at_after_kickoff")
+    _season_year = None
+    if expected_season:
+        _year_match = re.search(r"(19|20)\d{2}", str(expected_season))
+        if _year_match:
+            _season_year = int(_year_match.group(0))
     if not candidate.get("season") and expected_season and \
-            re.fullmatch(r"\d{4}-\d{2}-\d{2}", _fetched_day):
-        # Evidence retrieved on a named day from a club or league
-        # page shows the current season. Season unstated in that
-        # answer means the expected current season, never a prior
-        # season: a stated prior season still mismatches below,
-        # and a dateless record still quarantines season_missing.
+            _fetched_date is not None and \
+            (_kickoff_date is None or
+             _fetched_date <= _kickoff_date) and \
+            (_season_year is None or
+             _fetched_date.year >= _season_year):
+        # Evidence retrieved on a named day inside the expected
+        # season from a club or league page shows the current
+        # season. Season unstated in that answer means the
+        # expected current season, never a prior season: a
+        # stated prior season still mismatches below, an old
+        # fetched day infers nothing, and a dateless record
+        # still quarantines season_missing.
         candidate["season"] = expected_season
     if not candidate.get("season"):
         reasons.append("season_missing")
@@ -5061,7 +5158,21 @@ def apply_backfill_to_events(events, date: str, run_dir,
     # spelling land on their row. The old eventId spelling
     # raised KeyError and the truthiness row lookup turned 0
     # and false into an empty string that matched nothing.
+    # Attempted gap fields per row, judged or not. The apply
+    # contract stamps named defaults for an attempted row:
+    # backfill_fields always present as a list, and
+    # gapfill_rejected_fields naming every attempted field the
+    # gate refused. An unbound entry therefore reads as a
+    # named rejection with zero consumption, never as a
+    # missing key, and never as invented consumption proof.
+    attempted_by_id = {}
     for entry in (gap_answers.get("entries") or []):
+        if isinstance(entry, dict) and \
+                entry.get("field") in _gap_fields:
+            _attempt_id = _gapfill.event_identifier(entry)
+            if isinstance(_attempt_id, str):
+                attempted_by_id.setdefault(
+                    _attempt_id, set()).add(entry["field"])
         if _gap_entry_ok(entry):
             _entry_id = _gapfill.event_identifier(entry)
             if isinstance(_entry_id, str):
@@ -5080,7 +5191,13 @@ def apply_backfill_to_events(events, date: str, run_dir,
         _row_id = _gapfill.event_identifier(row)
         entries = (entries_by_id.get(_row_id)
                    if isinstance(_row_id, str) else None) or []
+        attempted = (attempted_by_id.get(_row_id)
+                     if isinstance(_row_id, str) else None) or set()
         if not entries:
+            if attempted:
+                if not isinstance(row.get("backfill_fields"), list):
+                    row["backfill_fields"] = []
+                row["gapfill_rejected_fields"] = sorted(attempted)
             continue
         trace = _gapfill.apply_gapfill(row, entries, run_date=date)
         joined_fields = {t["field"] for t in trace
@@ -5097,6 +5214,11 @@ def apply_backfill_to_events(events, date: str, run_dir,
                 consumed_sides[label] = \
                     consumed_sides.get(label, 0) + 1
         fields = row.setdefault("backfill_fields", [])
+        if not isinstance(fields, list):
+            fields = row["backfill_fields"] = []
+        _rejected = sorted(attempted - joined_fields)
+        if _rejected:
+            row["gapfill_rejected_fields"] = _rejected
         for field in sorted(joined_fields):
             label = field_label.get(field, field)
             if label not in fields:
@@ -5248,18 +5370,33 @@ def _manifest_binding(meta, *, event_id, team, side, field, raw, query=None):
 
 _XG_RATE_SPELLINGS = (_XG_NAME_SPELLINGS["xg_for"] +
                       _XG_NAME_SPELLINGS["xg_against"])
+_XG_TOTAL_SPELLINGS = (_XG_NAME_SPELLINGS["xg_for_total"] +
+                       _XG_NAME_SPELLINGS["xg_against_total"])
 _XG_GENERIC_SCOPES = {"side", "fixture", "all", "team", "match"}
+# Cache envelope audit keys beside the record. Any other
+# stated key beside an envelope record is producer data the
+# validator unwrap would ignore, so it quarantines by
+# identity instead of travelling unjudged.
+_XG_ENVELOPE_AUDIT_KEYS = {"record", "query", "fetched_at",
+                           "binding"}
 
 
 def _xg_row_stated(rec):
-    """True when any rate spelling states a non-null value.
+    """True when a row states rates, totals, or a wrapper.
 
     Presence judges every spelling, so a row stating only
     xg_for or xg_against_per_match is a candidate and a null
-    first spelling never hides a numeric alternate.
+    first spelling never hides a numeric alternate. Totals
+    spellings count too: a totals-only or lone-null row is a
+    candidate whose rates derive at the boundary, never a
+    silent drop. A record wrapper counts, so a wrapper with
+    no outer team or rates still emits a named identity
+    record instead of vanishing from the census.
     """
-    return isinstance(rec, dict) and any(
-        rec.get(name) is not None for name in _XG_RATE_SPELLINGS)
+    return isinstance(rec, dict) and (
+        any(rec.get(name) is not None
+            for name in _XG_RATE_SPELLINGS + _XG_TOTAL_SPELLINGS)
+        or isinstance(rec.get("record"), dict))
 
 
 def _xg_producer_row(team, value, answered, flag_value=None):
@@ -5447,16 +5584,32 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         for key, envelope in data.items():
             if isinstance(envelope, dict) and isinstance(
                     envelope.get("record"), dict):
+                if "_xg_" in key.lower() and _xg_row_stated(
+                        envelope) and _team_named_in_key(
+                        events, key):
+                    # The Q-key route below owns this unit and
+                    # emits it once with the route team bound.
+                    # Counting the envelope route too would
+                    # double the census unit as a duplicate.
+                    continue
                 rec = dict(envelope["record"])
-                if _xg_row_stated(envelope):
-                    # Spellings stated beside the envelope record
-                    # would be ignored by the unwrap; fail closed.
+                if any(name not in _XG_ENVELOPE_AUDIT_KEYS and
+                       value is not None
+                       for name, value in envelope.items()):
+                    # Totals, sample, season, competition,
+                    # metric, source, as-of, or any other data
+                    # stated beside the envelope record would
+                    # be ignored by the unwrap; the whole
+                    # envelope fails closed by identity, not
+                    # rate spellings only.
                     rec.setdefault(
                         "identity_flag",
                         "producer_record_wrapper_unjudged")
                 rec["_raw"] = envelope["record"]
                 if envelope.get("query"):
                     rec.setdefault("query", envelope["query"])
+                if envelope.get("binding"):
+                    rec.setdefault("binding", envelope["binding"])
                 rec.setdefault("fetched_at", str(
                     envelope.get("fetched_at") or answered)[:10])
                 xg_candidates.append(rec)
@@ -5490,8 +5643,8 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                     fixture.get("fixture"), "answered": 1,
                     "accepted": 0, "still_missing": 2,
                     "still_missing_reason":
-                    "duplicate_conflict_quarantined: %s"
-                    % fixture["xg_conflict"]})
+                    "duplicate_conflict_quarantined:present_%s"
+                    % _stated_text_shape(fixture["xg_conflict"])})
             if any(k in fixture for k in
                    ("referee", "home_out", "away_out", "absences")):
                 referee_rows.append((event, fixture, answered))
@@ -5625,16 +5778,31 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 "unit_id": data.get("query") or path.name,
                 "answered": 1, "accepted": 0, "still_missing": 1,
                 "still_missing_reason":
-                "quarantine_date_conflict: %s" % data.get("note")})
+                "quarantine_date_conflict:present_%s"
+                % _stated_text_shape(data.get("note"))})
     _tag_previous()
     records = list(file_records)
     manifest_entries = []
     # --- expected goals: dedupe, conflict quarantine, validate
     by_team = {}
-    for rec in xg_candidates:
+    for _candidate_index, rec in enumerate(xg_candidates):
         team = rec.get("team") or ""
+        if not team and isinstance(rec.get("record"), dict):
+            # A wrapper with no outer team is still one census
+            # unit. The inner team names the unit for grouping
+            # only; the identity flag already set on the row
+            # quarantines it at validation, and an unnamed
+            # wrapper groups alone so it emits a named identity
+            # record instead of dropping silently.
+            team = rec["record"].get("team") or ""
+            if team:
+                rec.setdefault("team", team)
         if team:
             by_team.setdefault(_fold_team(team), []).append(rec)
+        elif isinstance(rec.get("record"), dict):
+            by_team.setdefault(
+                "__unnamed_wrapper_%d" % _candidate_index,
+                []).append(rec)
     root = cache_root(run_dir)
     cache_path = root / "xg" / "ai_mode_xg.json"
     table = load_json(cache_path, {})
@@ -5649,20 +5817,55 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
         # conflict, and beside a stated pair it quarantines
         # here with the map reason names carried, no values.
         numeric = [r for r in group if _xg_row_stated(r)]
-        values = set()
+        # Duplicate judgement compares stated sides by numeric
+        # value, never by repr: integer 2 beside float 2.0 is
+        # the same figure. A partial candidate stating one
+        # side beside a full candidate agrees when its stated
+        # side matches and conflicts only when that side
+        # differs, so an agreeing partial never quarantines
+        # both into a sticky cache entry. An unjudged, flagged,
+        # or invalid-spelling candidate beside a stated pair
+        # still conflicts by name.
+        pairs = []
+        mapped_by_id = {}
         map_reason_names = []
+        duplicate_conflict = False
         for rec in numeric:
             mapped, map_reasons, _unavailable = \
                 canonical_xg_names(rec)
             for name in map_reasons:
                 if name not in map_reason_names:
                     map_reason_names.append(name)
-            if mapped["xg_for"] is not None or \
-                    mapped["xg_against"] is not None:
-                values.add((repr(mapped["xg_for"]),
-                            repr(mapped["xg_against"])))
-            elif map_reasons:
-                values.add(("unjudged",))
+            pair = tuple(
+                float(mapped[name]) if mapped[name] is not None
+                else None
+                for name in ("xg_for", "xg_against"))
+            mapped_by_id[id(rec)] = (mapped, pair, map_reasons)
+            if pair[0] is not None or pair[1] is not None:
+                pairs.append(pair)
+        for _side_index in (0, 1):
+            _stated_side = {pair[_side_index] for pair in pairs
+                            if pair[_side_index] is not None}
+            if len(_stated_side) > 1:
+                duplicate_conflict = True
+        if pairs and len(numeric) > 1:
+            for rec in numeric:
+                _mapped, _pair, _reasons = mapped_by_id[id(rec)]
+                _bad = any(
+                    reason == "xg_name_conflict" or
+                    reason.endswith("_not_numeric")
+                    for reason in _reasons)
+                _flagged = any(rec.get(flag) for flag in (
+                    "identity_flag", "source_flag", "matches_flag",
+                    "conflict", "xg_conflict"))
+                _unjudged = _pair == (None, None) and bool(_reasons)
+                if _bad or _flagged or _unjudged:
+                    # A lone candidate reaches validation and is
+                    # named there. Beside a stated pair it
+                    # conflicts, unless it is itself the only
+                    # stated pair and validation will name it.
+                    if len(pairs) > 1 or _pair == (None, None):
+                        duplicate_conflict = True
         team = (numeric or group)[0].get("team")
         matches = []
         for candidate_event in events or []:
@@ -5683,7 +5886,7 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                 if event else None,
                 "gap_before": 1, "queried": 1, "answered": 1,
                 "parsed": 1}
-        if len(values) > 1:
+        if duplicate_conflict:
             # Names and count only; conflicting values are
             # never echoed into the record or the cache.
             reason = ("conflicting_duplicate_answers_quarantined"
@@ -5705,13 +5908,34 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                                 "expected_goals_not_publicly_"
                                 "available_null_answer"))
             continue
-        # Prefer the candidate carrying source and sample metadata.
+        def _candidate_complete(rec):
+            _mapped, _pair, _reasons = mapped_by_id[id(rec)]
+            if _pair[0] is not None and _pair[1] is not None:
+                return True
+            _sample = _mapped["matches"]
+            if not isinstance(_sample, (int, float)) or \
+                    isinstance(_sample, bool) or _sample <= 0:
+                return False
+            return all(
+                _pair[index] is not None or
+                _mapped[total] is not None
+                for index, total in enumerate(
+                    ("xg_for_total", "xg_against_total")))
+        # Prefer a complete or totals-derivable candidate
+        # carrying source and sample metadata. An agreeing
+        # partial beside a complete candidate was judged at
+        # dedupe and does not enter the validation loop, where
+        # its missing side would quarantine the full figure.
         numeric.sort(key=lambda r: (
+            _candidate_complete(r),
             bool(r.get("source_urls") or r.get("source")),
             bool(r.get("competition")), bool(
                 r.get("n") or r.get("matches") or
                 r.get("matches_sample"))),
             reverse=True)
+        _complete_candidates = [r for r in numeric
+                                if _candidate_complete(r)]
+        validate_candidates = _complete_candidates or numeric
         if event is None:
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=
@@ -5732,10 +5956,11 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
                                 "conflicting_cache_quarantine_sticky"))
             continue
         payload, why, binding = None, [], None
+        _all_payload = None
         _provenance = {(r.get("competition"), r.get("season"),
                         repr(r.get("source_urls") or r.get("source")))
-                       for r in numeric}
-        for rec in numeric:
+                       for r in validate_candidates}
+        for rec in validate_candidates:
             raw = rec.get("_raw") or {k: v for k, v in rec.items()
                                       if not k.startswith("_")}
             binding, bind_error = _manifest_binding(
@@ -5796,14 +6021,12 @@ def ingest_evidence(events, date: str, run_dir, evidence_dir) -> dict:
             table[key] = {
                 "status": "quarantined", "quarantine_reasons": [reason],
                 "team": event.get(side),
-                "conflict": {
-                    "existing": {k: existing.get(k) for k in
-                                 ("xgf", "xga", "competition", "season",
-                                  "as_of", "source_urls", "binding")},
-                    "new": {k: payload.get(k) for k in
-                            ("xgf", "xga", "competition", "season",
-                             "as_of", "source_urls")},
-                    "new_binding": binding}}
+                # Names and count only. Conflicting value sets
+                # are never written into the cache conflict
+                # block, matching the duplicate quarantine.
+                "conflict_candidates": 2,
+                "conflict": {"existing_present": True,
+                             "new_present": True}}
             records.append(dict(base, accepted=0, still_missing=1,
                                 still_missing_reason=reason))
             if manifest_entries:
