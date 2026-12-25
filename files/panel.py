@@ -92,15 +92,13 @@ def _pick_claimed_state(pick):
     identity = {
         "event_id": pick.get("eventId") or pick.get("event_id"),
         "market": pick.get("market"),
-        "specifier": pick.get("specifier")
-        if pick.get("specifier") is not None else "",
         "outcome": pick.get("outcome"),
     }
+    if "specifier" in pick:
+        identity["specifier"] = pick.get("specifier")
     engine = pick.get("chosen_engine")
     if engine is None and isinstance(pick.get("arbiter"), dict):
         engine = pick["arbiter"].get("chosen_engine")
-    if engine is None and isinstance(obj, dict):
-        engine = obj.get("chosen_engine")
     status, reason = _claimed_probability.validate_claimed_probability(
         obj if isinstance(obj, dict) else None, identity, engine)
     return obj, identity, engine, status, reason
@@ -172,16 +170,42 @@ def _claimed_summary_for_picks(picks):
     try:
         return _claimed_probability.summarise_claimed(rows)
     except ValueError as exc:
-        # Duplicate identity stops the headline. Counts still
-        # print from the adapter rows, values stay null.
-        denominator = sum(1 for r in rows
-                          if r["result"] in ("won", "lost"))
-        return {"denominator": denominator, "present": 0,
-                "missing": 0, "invalid": denominator,
+        # Duplicate identity stops the headline. Counts say what
+        # was seen, recomputed row by row. No subset mean prints
+        # from an ambiguous join.
+        denominator = present = missing = invalid = conflicts = 0
+        for r in rows:
+            if r["result"] not in ("won", "lost"):
+                continue
+            denominator += 1
+            obj = r.get("claimed_probability")
+            status, _reason = (
+                _claimed_probability.validate_claimed_probability(
+                    obj if isinstance(obj, dict) else None, r,
+                    r.get("chosen_engine")))
+            if status == "present":
+                present += 1
+                verdict_pct = r.get("verdict_confidence_pct")
+                if isinstance(verdict_pct, (int, float)) and \
+                        _claimed_probability.conflict_disclosure(
+                            obj["confidence_pct"], verdict_pct)["conflict"]:
+                    conflicts += 1
+            elif status == "missing":
+                missing += 1
+            else:
+                invalid += 1
+        return {"denominator": denominator, "present": present,
+                "missing": missing, "invalid": invalid,
                 "excluded": len(rows) - denominator,
-                "conflict_count": 0, "scale": None,
+                "conflict_count": conflicts,
+                "scale": "fraction_0_to_1" if present else None,
                 "substitutes_refused": [],
-                "mean_claimed_fraction": None, "gap": None,
+                "mean_claimed_fraction": None,
+                "mean_claimed_present_subset_fraction": None,
+                "mean_claimed_present_subset_n": 0,
+                "mean_claimed_present_subset_label":
+                    "stopped duplicate identity, no subset mean",
+                "gap": None,
                 "brier": None, "brier_status": "stopped",
                 "log_loss": None, "log_loss_status": "stopped",
                 "stopped_reason": str(exc)}
@@ -200,6 +224,48 @@ def calibration_block_for_picks(picks):
     """
     picks = list(picks or [])
     claimed = _claimed_summary_for_picks(picks)
+    # Card corroboration is wired, not shadow proof. A printed
+    # card pair must match the signed claim. No card pair prints
+    # the named card_absent limit beside the headline.
+    _card_checked = _card_absent = 0
+    _card_status, _card_reason = "absent", "card_absent"
+    for _pick in picks:
+        if (_pick.get("grade") or {}).get("outcome") not in ("W", "L"):
+            continue
+        _obj, _identity, _engine, _status, _reason = \
+            _pick_claimed_state(_pick)
+        if _status != "present":
+            continue
+        _card = None
+        if "confidence_pct" in _pick or "confidence_fraction" in _pick:
+            _card = {"confidence_pct": _pick.get("confidence_pct"),
+                     "confidence_fraction":
+                         _pick.get("confidence_fraction")}
+        _cstatus, _creason = _claimed_probability.card_corroboration(
+            _obj, _card)
+        if _cstatus == "present":
+            _card_checked += 1
+        elif _cstatus == "absent":
+            _card_absent += 1
+        else:
+            _card_status, _card_reason = "invalid", _creason
+            break
+    else:
+        if _card_checked and not _card_absent:
+            _card_status, _card_reason = "present", None
+    card_corroboration = {
+        "status": _card_status, "reason": _card_reason,
+        "checked": _card_checked, "absent": _card_absent,
+        "limit": "card_absent" if _card_status == "absent" else None}
+    if _card_status == "invalid" and \
+            claimed.get("brier_status") == "complete":
+        claimed = dict(claimed)
+        claimed["brier"] = None
+        claimed["log_loss"] = None
+        claimed["gap"] = None
+        claimed["brier_status"] = "stopped"
+        claimed["log_loss_status"] = "stopped"
+        claimed["stopped_reason"] = _card_reason
     rows = [ledger_row_for_pick(p) for p in picks]
     present_rows = [r for r in rows
                     if r["claimed_denominator_included"]
@@ -220,15 +286,26 @@ def calibration_block_for_picks(picks):
                     "edge_gap"):
             if key in block:
                 block[key] = None
-        block["brier_present_subset_mean"] = subset.get("brier_oracle")
-        block["logloss_present_subset_mean"] = subset.get(
-            "logloss_oracle")
-        block["brier_market_present_subset_mean"] = subset.get(
-            "brier_market")
-        block["present_subset_n"] = len(present_rows)
-        block["present_subset_label"] = (
-            "partial subset diagnostic only, not headline")
+        if claimed.get("stopped_reason") == \
+                "claimed_probability_duplicate_identity":
+            block["brier_present_subset_mean"] = None
+            block["logloss_present_subset_mean"] = None
+            block["brier_market_present_subset_mean"] = None
+            block["present_subset_n"] = 0
+            block["present_subset_label"] = (
+                "stopped duplicate identity, no subset mean")
+        else:
+            block["brier_present_subset_mean"] = subset.get(
+                "brier_oracle")
+            block["logloss_present_subset_mean"] = subset.get(
+                "logloss_oracle")
+            block["brier_market_present_subset_mean"] = subset.get(
+                "brier_market")
+            block["present_subset_n"] = len(present_rows)
+            block["present_subset_label"] = (
+                "partial subset diagnostic only, not headline")
     block["n"] = claimed["denominator"]
+    block["card_corroboration"] = card_corroboration
     block["claimed"] = claimed
     block["claimed_denominator"] = claimed["denominator"]
     block["claimed_present"] = claimed["present"]
