@@ -323,20 +323,32 @@ def _parse_kickoff(text):
 
 
 def convert_dead_to_no_bet(verdicts, now=None,
-                           buffer_minutes=KICKOFF_BUFFER_MINUTES):
+                           buffer_minutes=KICKOFF_BUFFER_MINUTES,
+                           cutoff_now=None):
     """SELECTIONs kicked off / inside the booking buffer -> NO_BET.
 
     Fixture retained, selection removed, original pick kept under
-    gated_original_pick. Past kickoff codes kicked_off; a future
-    kickoff inside the buffer codes buffer (validator R21 fails a
-    future kicked_off); both carry bucket kicked_off. Returns the
-    converted eventIds. Idempotent. A buffer NO_BET whose kickoff
-    has since passed relabels kicked_off (20 Dec 2026: buffer
-    stamps from the 11:30 WAT kickoffs failed R21 as stale at
-    the afternoon checklist); other NO_BETs are untouched."""
+    gated_original_pick. Two clocks govern the conversion and
+    they must never be merged. The cutoff clock, cutoff_now,
+    is the stated regeneration time when one is named: a
+    kickoff at or before that time plus the buffer is
+    excluded. The wall clock, now, sets the label: past
+    kickoff codes kicked_off, a future kickoff inside the
+    cutoff codes buffer, because the validator fails a future
+    kicked_off and a fixture that has not kicked off must
+    never be described as though it has. On 25 Dec 2026 the
+    stated regeneration time was 12:15 Nigerian time and the
+    wall clock read 11:53, so the 12:00 fixture is buffer,
+    not kicked_off. Both codes carry bucket kicked_off.
+    Returns the converted eventIds. Idempotent. A buffer
+    NO_BET whose kickoff has since passed at the wall clock
+    relabels kicked_off; other NO_BETs are untouched."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
+    cutoff = cutoff_now or now
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=timezone.utc)
     converted = []
     for verdict in verdicts:
         if not isinstance(verdict, dict):
@@ -352,7 +364,7 @@ def convert_dead_to_no_bet(verdicts, now=None,
             continue
         if stale_buffer and kickoff > now:
             continue
-        if kickoff > now + timedelta(minutes=buffer_minutes):
+        if kickoff > cutoff + timedelta(minutes=buffer_minutes):
             continue
         code = "kicked_off" if kickoff <= now else "buffer"
         was_arbiter_final = _is_arbiter_final(verdict)
@@ -389,16 +401,33 @@ def convert_dead_to_no_bet(verdicts, now=None,
         verdict["specifier"] = ""
         verdict["no_bet_reason_code"] = code
         verdict["no_bet_bucket"] = "kicked_off"
+        # The named regeneration time travels on the row, so
+        # the validator and the checklist judge the buffer
+        # against the same cutoff that excluded the fixture,
+        # while the kicked off label stays judged against
+        # the wall clock.
+        verdict["excluded_at_regen_time_wat"] = (
+            cutoff.astimezone(
+                timezone(timedelta(hours=1))).isoformat())
+        verdict["excluded_wall_time_wat"] = (
+            now.astimezone(
+                timezone(timedelta(hours=1))).isoformat())
         if verdict.get("no_bet_root_cause") == "buffer":
             verdict["no_bet_root_cause"] = code
         verdict["no_bet_reason"] = (
-            "No bet (%s): kickoff %s is %s at revised-board "
-            "assembly; fixture retained, selection removed before "
-            "validator/self-check." % (
+            "No bet (%s): kickoff %s Nigerian time is %s; "
+            "the stated regeneration time is %s Nigerian "
+            "time and the wall clock is %s Nigerian time. "
+            "Fixture retained on the board as a named No bet "
+            "row, selection removed before booking." % (
                 code, verdict.get("kickoff_wat"),
-                "already passed" if code == "kicked_off"
-                else "inside the %d-minute booking buffer"
-                % buffer_minutes))
+                "already passed at the wall clock"
+                if code == "kicked_off"
+                else "inside the %d minute bookable buffer "
+                     "after the stated regeneration time"
+                     % buffer_minutes,
+                verdict["excluded_at_regen_time_wat"],
+                verdict["excluded_wall_time_wat"]))
         evaluated = verdict.get("evaluated_families") or {}
         if isinstance(evaluated, dict):
             for family in evaluated.values():
@@ -672,6 +701,17 @@ def _stamp_arbiter_refresh(verdict, built_odds, source):
             verdict.get("odds_retrieved_at"))
         cover["snapshot_id"] = verdict.get("odds_snapshot_id")
         cover["source"] = source
+        # The exact refresh reprices a signed final inside
+        # the same board generation. The cover stamp must
+        # bind that generation beside the refreshed odds and
+        # snapshot, never fall back to the interim snapshot
+        # only binding the row generation already superseded
+        # at promotion on 25 Dec 2026.
+        generation = str(
+            verdict.get("generation_id") or "").strip()
+        if generation:
+            cover["generation_id"] = generation
+            cover["binding"] = "board_generation_and_snapshot"
     if refreshed is not None:
         # Every Arbiter final odds claim moves to the refreshed
         # price: the opening sentence, the headline divergence
@@ -2035,8 +2075,26 @@ def main(argv=None, fetch_fn=None):
     dead_converted = []
     if not args.no_dead_conversion:
         now = _parse_kickoff(args.now) if args.now else None
+        # The regeneration driver states its regeneration
+        # time in the environment. That stated time is the
+        # exclusion cutoff only; the wall clock still decides
+        # kicked off against buffer. A pinned --now clock is
+        # both clocks, for a reproducible replay. A malformed
+        # stated time fails closed by name.
+        cutoff = now
+        if cutoff is None:
+            stated = os.environ.get("GOAT_REGEN_TIME_WAT")
+            if stated:
+                cutoff = _parse_kickoff(stated)
+                if cutoff is None:
+                    print("refresh_selection_odds: "
+                          "GOAT_REGEN_TIME_WAT is not a valid "
+                          "stated regeneration time: %r"
+                          % stated, file=sys.stderr)
+                    return 2
         dead_converted = convert_dead_to_no_bet(
-            verdicts, now=now, buffer_minutes=args.buffer_minutes)
+            verdicts, now=now, buffer_minutes=args.buffer_minutes,
+            cutoff_now=cutoff)
         if dead_converted:
             print("dead-leg conversion: %d kicked-off/buffer "
                   "selection(s) -> NO_BET (%s)"

@@ -263,7 +263,8 @@ class TestRegenDriverWiring(unittest.TestCase):
         # The book step carries the regen journal/out-dir. D-77: the
         # booker is book_slips_api.py, which has no --regen-time
         # argument (it reads slips.json directly; the driver already
-        # dropped pre-regen-time verdicts), so the driver must NOT
+        # retained pre-regen-time verdicts as named No bet rows),
+        # so the driver must NOT
         # pass --regen-time — assert its absence.
         book_calls = [cmd for name, cmd in calls if name == "book"]
         self.assertEqual(len(book_calls), 1)
@@ -279,12 +280,25 @@ class TestRegenDriverWiring(unittest.TestCase):
             self.regen_dir, "regen_manifest.json")))
         data = json.load(open(os.path.join(self.tmp, "verdicts.json")))
         self.assertEqual(len(data["strongest_5"]), 5)
-        # Post-merge gate dropped the six kicked-off verdicts
-        # and the two verdicts inside the thirty minute buffer.
-        self.assertEqual(len(data["verdicts"]), 176)
-        remaining = {v["eventId"] for v in data["verdicts"]}
-        self.assertNotIn("sr:match:76942650", remaining)
-        self.assertNotIn("sr:match:111111114717280", remaining)
+        # Test-change-reason: lane 191, 25 Dec 2026. The
+        # post-merge gate used to delete the six kicked-off
+        # verdicts and the two verdicts inside the thirty
+        # minute buffer, which left listed fixtures
+        # unaccounted in the checklist count and the
+        # all-fixtures report. Every listed fixture now
+        # stays on the board exactly once, and the eight
+        # excluded fixtures stand as named No bet rows that
+        # cannot reach a slip or a booking.
+        self.assertEqual(len(data["verdicts"]), 184)
+        by_id = {v["eventId"]: v for v in data["verdicts"]}
+        for event_id in ("sr:match:76942650",
+                         "sr:match:111111114717280"):
+            row = by_id[event_id]
+            self.assertEqual(row["verdict"], "NO_BET")
+            self.assertIn(row["no_bet_reason_code"],
+                          ("kicked_off", "buffer"))
+            self.assertFalse(row["slip_eligible"])
+            self.assertIsNone(row["market"])
         # The Arbiter producer step ran after the board gate and
         # before the final slip rebuild. In this wiring test the
         # step runner is faked, so promotion itself is proven by

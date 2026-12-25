@@ -137,7 +137,7 @@ and ineligible with no label/reason all FAIL — downgrading a gate
 finding must never let a labelled leg book.
 """
 import json, os, re, sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1935,7 +1935,7 @@ def _check_dc(x, tag, in_slip, report):
                f"(P {p:.0%}, fair {fair:.2f} vs book {odds})", in_slip)
 
 
-def _r21_cross_check(code, x, ev_by_id, tag, fail):
+def _r21_cross_check(code, x, ev_by_id, tag, fail, now=None):
     """Verify a structured no-bet reason against the event's packet.
 
     Only runs when the events file was supplied. A reason that contradicts
@@ -1969,16 +1969,41 @@ def _r21_cross_check(code, x, ev_by_id, tag, fail):
             return
         if kickoff.tzinfo is None:
             kickoff = kickoff.replace(tzinfo=WAT)
-        now = datetime.now(timezone.utc).astimezone(WAT)
-        if code == "kicked_off" and kickoff > now:
-            fail(f"R21 {tag}: no-bet reason is 'kicked_off' but the kickoff ({kw}) is in the future")
-        elif code == "buffer" and (kickoff - now).total_seconds() > 3600:
-            # Past kickoff is not stale: buffer was true at
-            # assembly and the fixture still cannot book
-            # (20 Dec 2026 afternoon checklist). Far-future
-            # buffer still fails: it was never in the buffer.
-            fail(f"R21 {tag}: no-bet reason is 'buffer' but the kickoff ({kw}) is more than "
-                 f"an hour from now")
+        # Two clocks, never merged. The wall clock decides
+        # kicked_off: a kickoff still in the future has not
+        # kicked off, whatever stated regeneration time
+        # excluded it. The named regeneration time on the
+        # row, or the stated regeneration time in the
+        # environment, decides buffer: kickoff at or before
+        # that time plus the thirty minute bookable buffer
+        # is a lawful buffer exclusion even when the wall
+        # clock reading at validation is earlier. A buffer
+        # claim outside both the named cutoff and the
+        # one hour wall clock tolerance still fails, because
+        # it was never in any buffer. Past kickoff is not
+        # stale: buffer was true at assembly and the fixture
+        # still cannot book.
+        wall = now or datetime.now(timezone.utc).astimezone(WAT)
+        if wall.tzinfo is None:
+            wall = wall.replace(tzinfo=WAT)
+        regen = None
+        stated = (x.get("excluded_at_regen_time_wat")
+                  or os.environ.get("GOAT_REGEN_TIME_WAT"))
+        if stated:
+            try:
+                regen = datetime.fromisoformat(
+                    str(stated).replace("Z", "+00:00"))
+            except ValueError:
+                regen = None
+            if regen is not None and regen.tzinfo is None:
+                regen = regen.replace(tzinfo=WAT)
+        if code == "kicked_off" and kickoff > wall:
+            fail(f"R21 {tag}: no-bet reason is 'kicked_off' but the kickoff ({kw}) is in the future at the wall clock ({wall.isoformat()} Nigerian time); a future kickoff inside the regeneration cutoff is buffer, never kicked_off")
+        elif code == "buffer" and kickoff > wall and not (
+                (kickoff - wall).total_seconds() <= 3600
+                or (regen is not None and kickoff <= regen
+                    + timedelta(minutes=30))):
+            fail(f"R21 {tag}: no-bet reason is 'buffer' but the kickoff ({kw}) is outside the thirty minute buffer after the named regeneration time ({stated}) and more than an hour from the wall clock")
 
 
 def _check_slip_leg(name, leg, byid, fail):

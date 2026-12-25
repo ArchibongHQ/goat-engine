@@ -78,11 +78,13 @@ Each pipeline step is a command template in STEPS; {run_dir}, {config},
 {manifest}, {date} are substituted. NOTE on the kickoff filter: the
 Bookie listing sweep is day-wide by API design (it cannot take a
 filtered event list), so the exclusion is enforced downstream of the
-sweep — at the post-merge gate (verdicts at/before regen time are dropped
-from the board and from every board list), at the verifier/report inputs,
-and at booking bind (live kickoff check). The manifest records exactly
-which fixtures the regeneration may touch; nothing excluded ever reaches
-the verifier, the report or a booking. A future acquire --events-file
+sweep, at the post-merge gate (verdicts inside the cutoff stay on
+the board as named No bet rows and leave every board list), at the
+verifier/report inputs, and at booking bind (live kickoff check).
+The manifest records exactly which fixtures the regeneration may
+touch and names every excluded fixture beside its board row;
+nothing excluded ever reaches a slip or a booking. A future
+acquire --events-file
 flag would enforce the filter upstream; that is out of NE11 scope. The verifier command is configurable
 (--verifier-cmd); the default runs the engine self-check (engine_selfcheck.py,
 PIPELINE_WIRING.md §1c) against the merged verdicts + built slips, with
@@ -371,7 +373,95 @@ def iter_universe(run_dir):
             "so the manifest step fails closed") from exc
 
 
-def build_manifest(run_dir, regen_time, out_dir=None):
+def _exclusion_code(kickoff, wall_now):
+    """Kicked off only when actually kicked off at the wall clock."""
+    return "kicked_off" if kickoff <= wall_now else "buffer"
+
+
+def retain_excluded_as_no_bet(verdicts, regen_time, wall_now=None):
+    """Keep excluded fixtures on the board as named No bet rows.
+
+    The stated regeneration time sets the exclusion cutoff,
+    kickoff at or before that time plus the thirty minute
+    bookable buffer. The wall clock sets the label: kicked_off
+    only when the kickoff has actually passed, buffer when it
+    is still in the future but inside the cutoff. Deleting
+    the row instead left fifty-nine listed fixtures and
+    fifty-eight board rows on 25 Dec 2026, with the excluded
+    fixture named nowhere the checklist or the all-fixtures
+    report could count. The original pick is kept under
+    gated_original_pick for audit and the shipped fields are
+    nulled, so nothing excluded can reach a slip or a booking.
+    Returns (rows, excluded_rows) with every input row kept
+    exactly once, in order.
+    """
+    wall = wall_now or wat_now()
+    if wall.tzinfo is None:
+        from zoneinfo import ZoneInfo
+        wall = wall.replace(tzinfo=ZoneInfo("Africa/Lagos"))
+    _included, excluded = slip_builder.split_by_kickoff(
+        list(verdicts or []), regen_time)
+    excluded_ids = {id(row) for row in excluded}
+    rows, excluded_rows = [], []
+    for verdict in verdicts or []:
+        if id(verdict) not in excluded_ids:
+            rows.append(verdict)
+            continue
+        row = dict(verdict)
+        kickoff = slip_builder.kickoff_dt(row)
+        if kickoff.tzinfo is None:
+            from zoneinfo import ZoneInfo
+            kickoff = kickoff.replace(
+                tzinfo=ZoneInfo("Africa/Lagos"))
+        code = _exclusion_code(kickoff, wall)
+        if row.get("verdict") == "SELECTION" or row.get("market"):
+            row["gated_original_pick"] = {
+                "market": row.get("market"),
+                "specifier": row.get("specifier") or "",
+                "outcome": row.get("outcome"),
+                "odds": row.get("odds"),
+                "bookAs": row.get("bookAs"),
+            }
+        row["verdict"] = "NO_BET"
+        for field in ("market", "outcome", "odds", "confidence",
+                      "c_hat", "ev_value", "raw_edge",
+                      "value_edge"):
+            row[field] = None
+        row["specifier"] = ""
+        row["arbiter_final"] = False
+        row["slip_eligible"] = False
+        row["slip_ineligible_reason"] = code
+        row["no_bet_reason_code"] = code
+        row["no_bet_bucket"] = "kicked_off"
+        row["excluded_at_regen_time_wat"] = (
+            regen_time.isoformat()
+            if hasattr(regen_time, "isoformat")
+            else str(regen_time))
+        row["excluded_wall_time_wat"] = wall.isoformat()
+        if code == "kicked_off":
+            row["no_bet_reason"] = (
+                "No bet (kicked_off): kickoff %s Nigerian time "
+                "has passed at the wall clock %s Nigerian "
+                "time, so this fixture is excluded from this "
+                "board by name and cannot be booked."
+                % (kickoff.isoformat(), wall.isoformat()))
+        else:
+            row["no_bet_reason"] = (
+                "No bet (buffer): kickoff %s Nigerian time is "
+                "inside the thirty minute bookable buffer "
+                "after the stated regeneration time %s "
+                "Nigerian time, so this fixture is excluded "
+                "from this board by name and cannot be booked."
+                % (kickoff.isoformat(),
+                   row["excluded_at_regen_time_wat"]))
+        row["rationale"] = row["no_bet_reason"]
+        rows.append(row)
+        excluded_rows.append(row)
+    return rows, excluded_rows
+
+
+def build_manifest(run_dir, regen_time, out_dir=None,
+                   wall_now=None):
     """Split the universe by kickoff vs regen time; write regen_manifest.json.
 
     Included: kickoff more than thirty minutes after regen_time, the
@@ -381,6 +471,8 @@ def build_manifest(run_dir, regen_time, out_dir=None):
     morning run folder.
     """
     included_ids, excluded_ids = [], []
+    excluded_fixtures = []
+    wall = wall_now or wat_now()
     total = 0
     for item in iter_universe(run_dir):
         total += 1
@@ -401,11 +493,32 @@ def build_manifest(run_dir, regen_time, out_dir=None):
                 "step fails closed") from exc
         (included_ids if included else excluded_ids).append(
             item["eventId"])
+        if not included:
+            # Every excluded fixture is named in the manifest
+            # with its kickoff in Nigerian time and the reason
+            # judged on the wall clock, beside the No bet row
+            # the board itself retains for it.
+            kickoff = slip_builder.kickoff_dt(item)
+            if kickoff.tzinfo is None:
+                from zoneinfo import ZoneInfo
+                kickoff = kickoff.replace(
+                    tzinfo=ZoneInfo("Africa/Lagos"))
+            excluded_fixtures.append({
+                "eventId": item["eventId"],
+                "home": item.get("home"),
+                "away": item.get("away"),
+                "kickoff_wat": kickoff.isoformat(),
+                "reason_code": _exclusion_code(kickoff, wall),
+                "regen_time_wat": regen_time.isoformat(),
+                "wall_time_wat": wall.isoformat(),
+            })
     manifest = {
         "regen_time_wat": regen_time.isoformat(),
+        "wall_time_wat": wall.isoformat(),
         "date": regen_time.strftime("%Y-%m-%d"),
         "included_event_ids": included_ids,
         "excluded_event_ids": excluded_ids,
+        "excluded_fixtures": excluded_fixtures,
         "included": len(included_ids),
         "excluded": len(excluded_ids),
         "total": total,
@@ -1284,21 +1397,26 @@ def _main(argv=None):
             continue
         run_step(name, cmd, run_dir, env_extra)
         if name == "analyse":
-            # Post-merge gate: drop any verdict kicked off or inside
-            # the thirty minute bookable buffer after the regen time.
-            # The board must never carry it into the verifier, the
-            # report or booking.
+            # Post-merge gate: a verdict kicked off or inside
+            # the thirty minute bookable buffer after the
+            # stated regeneration time stays on the board as a
+            # named No bet row. Deleting it left listed
+            # fixtures unaccounted in the checklist count and
+            # the all-fixtures report on 25 Dec 2026. The row
+            # can never reach a slip or a booking, and board
+            # lists still drop its event identifier below.
             data = json.load(open(verdicts_path, encoding="utf-8"))
-            kept, dropped = slip_builder.split_by_kickoff(
+            kept, dropped = retain_excluded_as_no_bet(
                 data["verdicts"], regen_time)
             if dropped:
-                print(f"[regen] post-merge gate: dropping "
-                      f"{len(dropped)} verdict(s) kicked off or inside "
+                print(f"[regen] post-merge gate: retaining "
+                      f"{len(dropped)} excluded verdict(s) as "
+                      f"named No bet rows, kicked off or inside "
                       f"the thirty minute bookable buffer: "
                       f"{[v['eventId'] for v in dropped]}")
                 data["verdicts"] = kept
                 # Board lists in the merge output reference eventIds; drop
-                # any that point at dropped fixtures.
+                # any that point at excluded fixtures.
                 dropped_ids = {v["eventId"] for v in dropped}
                 # Board-list keys come from the config, not a hardcoded
                 # list: every board_list category names its board_key.

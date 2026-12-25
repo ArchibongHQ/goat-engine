@@ -1037,18 +1037,69 @@ def _gate_now(now=None):
     return datetime.now(timezone.utc)
 
 
-def _kickoff_passed(v, now=None):
-    """True when kickoff_wat parses and is not in the future."""
+def _kickoff_dt(v):
     raw = v.get("kickoff_wat")
     if not raw:
-        return False
+        return None
     try:
-        kickoff = datetime.fromisoformat(str(raw))
+        kickoff = datetime.fromisoformat(
+            str(raw).replace("Z", "+00:00"))
     except ValueError:
-        return False
+        return None
     if kickoff.tzinfo is None:
         kickoff = kickoff.replace(
             tzinfo=timezone(timedelta(hours=1)))  # WAT
+    return kickoff
+
+
+def _wall_now():
+    return datetime.now(timezone(timedelta(hours=1)))
+
+
+def _exclusion_code(v, wall_now=None):
+    """Kicked off or buffer, judged on two separate clocks.
+
+    The stated regeneration time sets the exclusion cutoff,
+    kickoff at or before that time plus the thirty minute
+    bookable buffer. The wall clock sets the label: kicked
+    off only when the kickoff has actually passed, buffer
+    when it is still in the future but inside the cutoff.
+    Merging the clocks labelled a 12:00 Nigerian time
+    kickoff as kicked off at an 11:53 wall clock on
+    25 Dec 2026, because the stated regeneration time was
+    12:15. Returns None outside the cutoff.
+    """
+    kickoff = _kickoff_dt(v)
+    if kickoff is None:
+        return None
+    wall = wall_now or _wall_now()
+    if wall.tzinfo is None:
+        wall = wall.replace(
+            tzinfo=timezone(timedelta(hours=1)))
+    if kickoff <= wall:
+        return "kicked_off"
+    stated = v.get("excluded_at_regen_time_wat")
+    regen = None
+    if stated:
+        try:
+            regen = datetime.fromisoformat(
+                str(stated).replace("Z", "+00:00"))
+        except ValueError:
+            regen = None
+        if regen is not None and regen.tzinfo is None:
+            regen = regen.replace(
+                tzinfo=timezone(timedelta(hours=1)))
+    cutoff_base = regen or _gate_now()
+    if kickoff <= cutoff_base + timedelta(minutes=30):
+        return "buffer"
+    return None
+
+
+def _kickoff_passed(v, now=None):
+    """True when kickoff_wat parses and is not in the future."""
+    kickoff = _kickoff_dt(v)
+    if kickoff is None:
+        return False
     return kickoff <= _gate_now(now)
 
 
@@ -1059,7 +1110,13 @@ def _no_market_or_data(v, cand_record=None):
     if _is_srl(v):
         return "srl"
     if v.get("no_bet_reason_code") in ("kicked_off", "buffer"):
-        return "kicked_off"
+        # The label is judged on the wall clock against the
+        # named regeneration cutoff. A stated kicked off
+        # code on a future kickoff inside the cutoff is
+        # buffer. A code outside every cutoff stands as
+        # written so the validator fails it loudly instead
+        # of the gate quietly resurrecting the fixture.
+        return _exclusion_code(v) or v["no_bet_reason_code"]
     if v.get("no_bet_reason_code") == "no_markets" and (
             (isinstance(v.get("no_markets_proof"), dict)
              and v["no_markets_proof"].get("checked_at"))
@@ -1089,11 +1146,13 @@ def _no_market_or_data(v, cand_record=None):
     if _d42_true(v):
         return "nonsenior_thin"
     if _kickoff_passed(v):
-        # Kickoff already passed at gate time: kicked_off is the
-        # truthful exception (17 Dec Palmeiras kicked off 00:30
-        # WAT, main gate ran after; early nonsenior_thin no longer
-        # applied once published Data rose 35 -> 65).
-        return "kicked_off"
+        # Kickoff at or before the stated gate time is the
+        # truthful exception, labelled on the wall clock:
+        # kicked off only when it has actually passed,
+        # buffer when the stated regeneration time runs
+        # ahead of the wall clock and the kickoff is still
+        # in the future inside the cutoff.
+        return _exclusion_code(v) or "kicked_off"
     if not v.get("market") and not (
             isinstance(cand_record, dict)
             and (cand_record.get("cands") or cand_record.get("candidates"))) \
@@ -1132,6 +1191,12 @@ def _cplus_no_bet_code(v, cand_record, gate_code):
     (markets + data present: the fixture must carry a labelled
     selection, so an invalid code stays loud for the validator
     instead of being papered over with a false exception)."""
+    if gate_code in ("kicked_off", "buffer"):
+        # Two clocks: the named regeneration cutoff excludes,
+        # the wall clock labels. A future kickoff inside the
+        # cutoff is buffer even when an upstream step wrote
+        # kicked off from the stated regeneration time.
+        return _exclusion_code(v) or gate_code
     if gate_code in CPLUS_NO_BET_CODES and not (
             gate_code == "no_markets" and markets_offered(v) > 0
             and not (isinstance(v.get("no_markets_proof"), dict)
@@ -1140,8 +1205,6 @@ def _cplus_no_bet_code(v, cand_record, gate_code):
     exc = _no_market_or_data(v, cand_record)
     if exc is None:
         return None
-    if exc == "kicked_off" and v.get("no_bet_reason_code") == "buffer":
-        return "buffer"
     return exc
 
 
@@ -1859,7 +1922,8 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                 coherence_gate.normalise(v)
             violations = selection_violations(v)
             _exc = _no_market_or_data(v, cand_record)
-            if _exc in ("no_data", "srl", "kicked_off") and \
+            if _exc in ("no_data", "srl", "kicked_off",
+                        "buffer") and \
                     "data_thin" not in violations:
                 violations = violations + ["data_thin"]
             if violations and early_exempt and v.get("early_pass_done"):
@@ -2090,6 +2154,12 @@ def apply_board_gate(verdicts, candidates_by_id=None, events_by_id=None,
                         code = _exc_code
                         if code in BUCKETS:
                             bucket = code
+                        elif code == "buffer":
+                            # Buffer rows carry the kicked off
+                            # bucket everywhere else on the
+                            # board; the code keeps the truthful
+                            # wall clock label.
+                            bucket = "kicked_off"
                     _strip_pick(v)
                     v["no_bet_reason_code"] = code
                     v["no_bet_reason"] = None
