@@ -425,3 +425,136 @@ test('internal route throwing loader refuses board_malformed', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+// Lane870: client ok is bound to http 200, strict true, and a
+// boolean recorded. A refusal-status body asserting ok, a string
+// ok, or a non-boolean recorded must never read as record or exact
+// republication, because generation would proceed believing the
+// day recorded while the registry holds nothing.
+test('client ok binds http 200, strict true, boolean recorded',
+  async () => {
+    const code = synthetic();
+    const identity = buildBoardIdentity(coded('2026-12-26', code));
+    const run = (status, body) => publishBoardIdentity({ identity,
+      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      fetchImpl: async () => ({ status, json: async () => body }),
+      retries: 1, delayMs: 0 });
+
+    const refusedAssertingOk = await run(422, { ok: true,
+      recorded: false, status: 'coded',
+      reason: 'board_identity_mismatch', boardDate: '2026-12-26',
+      mismatch: true });
+    assert.deepEqual([refusedAssertingOk.ok,
+      refusedAssertingOk.recorded, refusedAssertingOk.reason,
+      refusedAssertingOk.httpStatus],
+    [false, false, 'board_identity_mismatch', 422]);
+
+    const stringOk = await run(200, { ok: 'yes', recorded: true,
+      status: 'coded', boardDate: '2026-12-26' });
+    assert.deepEqual([stringOk.ok, stringOk.reason],
+      [false, 'board_identity_refused']);
+
+    const stringRecorded = await run(200, { ok: true,
+      recorded: 'yes', status: 'coded', boardDate: '2026-12-26' });
+    assert.deepEqual([stringRecorded.ok, stringRecorded.recorded],
+      [false, false]);
+
+    // Exact republication stays ok: 200, strict true, recorded
+    // false. A fresh record stays ok the same way.
+    const republication = await run(200, { ok: true, recorded: false,
+      status: 'coded', reason: null, boardDate: '2026-12-26',
+      mismatch: false });
+    assert.deepEqual([republication.ok, republication.recorded,
+      republication.reason], [true, false, null]);
+    const fresh = await run(200, { ok: true, recorded: true,
+      status: 'withheld', reason: 'board_withheld',
+      boardDate: '2026-12-26', mismatch: false });
+    assert.deepEqual([fresh.ok, fresh.recorded, fresh.status,
+      fresh.reason], [true, true, 'withheld', 'board_withheld']);
+
+    // A server failure body claiming ok retries and ends not ok.
+    let calls = 0;
+    const failing = await publishBoardIdentity({ identity,
+      url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+      fetchImpl: async () => { calls += 1;
+        return { status: 503,
+          json: async () => ({ ok: true, recorded: true }) }; },
+      retries: 2, delayMs: 0 });
+    assert.deepEqual([failing.ok, failing.attempts, calls],
+      [false, 2, 2]);
+  });
+
+// Lane870: whitelisted fields carry closed vocabularies only. A
+// lowercase code-shaped token as status or reason, and an
+// impossible calendar boardDate, never survive into the printed
+// result; the named statuses and reasons the publish path emits
+// still do.
+test('client status, reason, boardDate are closed sets', async () => {
+  const code = synthetic();
+  const token = `x${code.toLowerCase()}`;
+  const identity = buildBoardIdentity(coded('2026-12-26', code));
+  const run = (status, body) => publishBoardIdentity({ identity,
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: async () => ({ status, json: async () => body }),
+    retries: 1, delayMs: 0 });
+
+  const poisoned = await run(422, { ok: false, recorded: false,
+    status: token, reason: token, boardDate: '9999-99-99',
+    mismatch: true, code });
+  assert.equal(JSON.stringify(poisoned).includes(token), false);
+  assert.equal(JSON.stringify(poisoned).includes(code), false);
+  assert.deepEqual([poisoned.ok, poisoned.status, poisoned.reason,
+    poisoned.boardDate, poisoned.mismatch],
+  [false, null, 'board_identity_refused', null, true]);
+
+  const impossible = await run(422, { ok: false, recorded: false,
+    status: 'identity_mismatch',
+    reason: 'board_identity_mismatch', boardDate: '2026-02-30',
+    mismatch: true });
+  assert.deepEqual([impossible.status, impossible.reason,
+    impossible.boardDate],
+  ['identity_mismatch', 'board_identity_mismatch', null]);
+
+  const leap = await run(200, { ok: true, recorded: true,
+    status: 'coded', reason: null, boardDate: '2028-02-29',
+    mismatch: false });
+  assert.deepEqual([leap.ok, leap.boardDate], [true, '2028-02-29']);
+
+  const malformed = await run(422, { ok: false, recorded: false,
+    status: 'malformed', reason: 'board_malformed',
+    boardDate: '2026-12-26', mismatch: false });
+  assert.deepEqual([malformed.status, malformed.reason],
+    ['malformed', 'board_malformed']);
+});
+
+// Lane870: non-scalar generation refuses locally. Object, array,
+// and boolean generation never stringify into an identity the
+// product would match against an identically malformed served
+// board; numeric generation keeps its string form, and a prebuilt
+// identity with non-string generation refuses before any request.
+test('non-scalar generation refuses locally', async () => {
+  assert.equal(buildBoardIdentity({ status: 'withheld',
+    date: '2026-12-26', generationId: { id: 1 }, slips: [] }), null);
+  assert.equal(buildBoardIdentity({ status: 'withheld',
+    date: '2026-12-26', generationId: ['gen'], slips: [] }), null);
+  assert.equal(buildBoardIdentity({ status: 'withheld',
+    date: '2026-12-26', generationId: true, slips: [] }), null);
+  const code = synthetic();
+  const codedObjectGen = coded('2026-12-26', code, { id: 1 });
+  assert.equal(buildBoardIdentity(codedObjectGen), null);
+  const numeric = buildBoardIdentity({ status: 'withheld',
+    date: '2026-12-26', generationId: 123, slips: [] });
+  assert.deepEqual([numeric.status, numeric.generationId],
+    ['withheld', '123']);
+
+  const identity = buildBoardIdentity(coded('2026-12-26', code));
+  let calls = 0;
+  const res = await publishBoardIdentity({
+    identity: { ...identity, generationId: { id: 1 } },
+    url: 'http://127.0.0.1/internal', secret: 's3cret-test',
+    fetchImpl: async () => { calls += 1;
+      return { status: 200, json: async () => ({ ok: true }) }; },
+    retries: 1, delayMs: 0 });
+  assert.deepEqual([res.ok, res.reason, res.attempts, calls],
+    [false, 'board_identity_malformed', 0, 0]);
+});
