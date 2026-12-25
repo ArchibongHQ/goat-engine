@@ -476,6 +476,112 @@ class TestMorningSeam(unittest.TestCase):
                 self.assertNotIn("beat", block["note"])
                 self.assertNotIn("log-loss 0.5", block["note"])
 
+    def test_morning_stopped_market_never_headline(self):
+        # Lane885: market_status stopped is accepted vocabulary
+        # and ranks stronger than partial, yet entry and forcing
+        # covered partial and not_applicable only, so the
+        # strongest stated market word printed a headline alone
+        # and beside claimed complete. A stated stopped market
+        # forces at least partial on every path.
+        base = {"brier_oracle": 0.5, "brier_market": 0.4,
+                "brier_skill": 0.1, "logloss_oracle": 0.5,
+                "logloss_market": 0.6, "n": 4,
+                "market_status": "stopped",
+                "market_denominator": 4, "market_valid": 3,
+                "market_missing": 1, "market_invalid": 0}
+        claimed = {"brier_status": "complete",
+                   "log_loss_status": "complete",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        for with_claimed in (False, True):
+            with self.subTest(with_claimed=with_claimed):
+                calibration = copy.deepcopy(base)
+                if with_claimed:
+                    calibration["claimed"] = copy.deepcopy(claimed)
+                block = morning_mod.brier_block(calibration)
+                self.assertIsNone(block["model"])
+                self.assertIsNone(block["market"])
+                self.assertIsNone(block["skill"])
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertEqual(block["log_loss_status"], "partial")
+                self.assertEqual(block["market_status"], "stopped")
+                self.assertNotIn("beat", block["note"])
+                self.assertNotIn("log-loss 0.5", block["note"])
+
+    def test_morning_complete_subset_label_spellings(self):
+        # Lane885: the complete-denominator subset label check
+        # was exact spelling only, so a capitalised or
+        # leading-space label at count 0 survived forced
+        # partial beside status partial. The label compares
+        # stripped and lowercased, like the status words.
+        claimed = {"brier_status": "complete",
+                   "log_loss_status": "complete",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        for label in ("Complete denominator, no subset mean",
+                      " complete denominator, no subset mean"):
+            with self.subTest(label=label):
+                calibration = {
+                    "brier_oracle": 0.5, "brier_market": 0.4,
+                    "brier_skill": 0.1, "logloss_oracle": 0.5,
+                    "logloss_market": 0.6, "n": 4,
+                    "market_status": "partial",
+                    "market_denominator": 4, "market_valid": 3,
+                    "market_missing": 1, "market_invalid": 0,
+                    "present_subset_n": 0,
+                    "present_subset_label": label,
+                    "claimed": copy.deepcopy(claimed)}
+                block = morning_mod.brier_block(calibration)
+                self.assertEqual(block["brier_status"], "partial")
+                self.assertIsNone(block["model"])
+                self.assertEqual(block["present_subset_n"], 3)
+                self.assertIn("market odds incomplete",
+                              block["present_subset_label"])
+
+    def test_morning_log_loss_line_gated_on_log_status(self):
+        # Lane885: the log-loss note line checked brier status
+        # only, so it printed beside log stopped or partial
+        # when brier was complete. The line prints only when
+        # log status is complete or absent beside complete
+        # brier; the brier headline itself still prints.
+        claimed = {"brier_status": "complete",
+                   "log_loss_status": "complete",
+                   "present": 4, "denominator": 4,
+                   "missing": 0, "invalid": 0,
+                   "excluded": 0, "conflict_count": 0,
+                   "scale": "fraction_0_to_1"}
+        base = {"brier_oracle": 0.5, "brier_market": 0.4,
+                "brier_skill": 0.1, "logloss_oracle": 0.5,
+                "logloss_market": 0.6, "n": 4,
+                "brier_status": "complete",
+                "log_loss_status": "complete",
+                "market_status": "complete",
+                "market_denominator": 4, "market_valid": 4,
+                "market_missing": 0, "market_invalid": 0}
+        for nested_log, outer_log in (("stopped", "complete"),
+                                      ("complete", "partial")):
+            with self.subTest(nested_log=nested_log,
+                              outer_log=outer_log):
+                calibration = copy.deepcopy(base)
+                calibration["log_loss_status"] = outer_log
+                calibration["claimed"] = dict(
+                    claimed, log_loss_status=nested_log)
+                block = morning_mod.brier_block(calibration)
+                self.assertEqual(block["brier_status"], "complete")
+                self.assertEqual(block["model"], 0.5)
+                self.assertIn(block["log_loss_status"],
+                              ("stopped", "partial"))
+                self.assertNotIn("log-loss 0.5", block["note"])
+        calibration = copy.deepcopy(base)
+        calibration["claimed"] = copy.deepcopy(claimed)
+        block = morning_mod.brier_block(calibration)
+        self.assertEqual(block["log_loss_status"], "complete")
+        self.assertIn("log-loss 0.5 vs market 0.6", block["note"])
+
     def test_huge_claimed_fraction_invalid_never_raised(self):
         # Lane845 audit: the claimed number guard converts to
         # float, so a huge integer fraction or percent must read
