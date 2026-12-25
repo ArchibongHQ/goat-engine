@@ -35,7 +35,10 @@ Settlement hit rate is won over won plus lost, void is not
 pending, and an empty decisive denominator is not applicable,
 never zero. Closing value is ln of booked odds times closing
 fair, booked price exact with built price beside it and never
-substituted; capture must be at or before kickoff from one
+substituted; closing occurrence identity carries a standing
+specifier string with or without a capture, refusing by name
+otherwise, matching settlement. Capture must be at or before
+kickoff from one
 snapshot with full outcomes, no late backfill, three outcomes
 de-vigged by Shin and any other complete outcome set by power,
 incomplete outcomes never renormalised. The eight-field closing
@@ -246,6 +249,14 @@ LIMITS = [
     "collapsed duplicate still counts in won or lost. Read "
     "canonical_unique for the unique count, never collapse as "
     "canonical result counts.",
+    "A closing duplicate with no capture beside a consumed "
+    "lawful duplicate judges clean in either order: journal "
+    "reload progression, one capture arriving later, and the "
+    "mean value is the consumed payload either way.",
+    "Tracker refusal is path and resolved-target based, not "
+    "inode based: a hard link under a plain name to a tracker "
+    "file is not detected. The synthetic-only gate bounds the "
+    "harm; no real ledger is graded here.",
 ]
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -733,14 +744,19 @@ def _judge_ledger_rows(rows, findings):
             present += 1
             present_rows.append(row)
             verdict_pct = row.get("verdict_confidence_pct")
-            if _is_number(verdict_pct):
+            if type(verdict_pct) in (int, float):
+                # Numeric verdict percent is cross-check evidence
+                # at any magnitude; huge, infinite, or not-a-number
+                # counts a conflict, never ignored. A non-numeric
+                # verdict percent is no cross-check, open row shape.
                 try:
                     difference = abs(
                         Decimal(str(verdict_pct))
                         - Decimal(str(obj["confidence_pct"])))
                 except (InvalidOperation, ValueError):
-                    difference = Decimal("0")
-                if difference > Decimal("0.05"):
+                    difference = Decimal("Infinity")
+                if not difference.is_finite() \
+                        or difference > Decimal("0.05"):
                     conflicts += 1
         elif status == "missing":
             missing += 1
@@ -1189,6 +1205,16 @@ def _closing_recompute(occ):
     return (fair, math.log(float(booked) * fair))
 
 
+def _canonical_number(value):
+    """Payload form for a stated number: numeric equality, so an
+    outcome price of 9 beside 9.0 is one payload. Shapes outside
+    the bounded number guard keep their exact repr and can only
+    conflict, never silently agree."""
+    if type(value) in (int, float) and _is_number(value):
+        return "0.0" if value == 0 else repr(float(value))
+    return repr(value)
+
+
 def _closing_payload(occ):
     """Whole closing payload that can enter the mean, canonical
     for duplicate agreement. Consumed is not payload: duplicate
@@ -1200,19 +1226,19 @@ def _closing_payload(occ):
     outcomes = closing.get("outcomes")
     if isinstance(outcomes, dict):
         outcomes_key = tuple(sorted(
-            (repr(name), repr(price))
+            (repr(name), _canonical_number(price))
             for name, price in outcomes.items()))
     else:
         outcomes_key = ("<outcomes-not-a-record>",
                         repr(outcomes))
     return (
-        repr(occ.get("booked_odds")),
+        _canonical_number(occ.get("booked_odds")),
         repr(closing.get("snapshot_id")),
         repr(closing.get("captured_at")),
         repr(closing.get("method")),
         outcomes_key,
-        repr(closing.get("fair")),
-        repr(closing.get("value_log")),
+        _canonical_number(closing.get("fair")),
+        _canonical_number(closing.get("value_log")),
     )
 
 
@@ -1233,17 +1259,14 @@ def _judge_closing(block, findings):
     by_key = {}
     for index, occ in enumerate(occurrences):
         if not isinstance(occ, dict) \
-                or not _identity_fields_valid({
-                    **occ,
-                    "specifier": occ.get("specifier")
-                    if isinstance(occ.get("specifier"), str)
-                    or occ.get("specifier") is not None else ""}):
+                or not _identity_fields_valid(occ):
             raise RefusalError([_error(
                 "record_schema_invalid",
                 "%s.journal_occurrences[%d]" % (path, index),
-                "closing occurrence identity fields are strings; "
-                "a missing specifier is named by the stamp "
-                "check below, never stamped null clean")])
+                "closing occurrence identity fields are strings "
+                "with specifier standing, capture or not, so "
+                "identity cannot drop a field to evade "
+                "canonical collapse")])
         key = _occurrence_key(occ)
         lawful, reason, fair, value = _closing_lawful(occ)
         closing = occ.get("closing") \
@@ -1263,7 +1286,6 @@ def _judge_closing(block, findings):
             }
             if not isinstance(stamp, dict) \
                     or set(stamp) != set(STAMP_FIELDS) \
-                    or occ.get("specifier") is None \
                     or any(stamp.get(field) != expected_stamp[field]
                            for field in STAMP_FIELDS):
                 findings.append(_error(

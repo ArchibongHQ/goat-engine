@@ -548,10 +548,12 @@ class Lane857LowTests(unittest.TestCase):
             result = evaluator.judge_record(record)
             self.assertEqual(result["verdict"], "findings", result)
             self.assertFalse(result["grading_allowed"])
+        # A numeric verdict percent is cross-check evidence at
+        # any magnitude: huge counts a conflict, never ignored.
         record = baseline()
         record["ledger_rows"][0]["verdict_confidence_pct"] = HUGE
         result = evaluator.judge_record(record)
-        self.assertEqual(result["verdict"], "clean", result)
+        self.assertIn("conflict_count_mismatch", codes(result))
 
     def test_unhashable_identity_shapes_refuse_by_name(self):
         for path in (
@@ -612,12 +614,14 @@ class Lane857LowTests(unittest.TestCase):
         self.assertIn("closing_duplicate_conflict", codes(result))
 
     def test_closing_missing_specifier_and_unlawful_value(self):
+        # Missing specifier refuses by name at the occurrence,
+        # matching settlement; the stamp expectation moved here.
         record = baseline()
         occ = record["closing"]["journal_occurrences"][0]
         del occ["specifier"]
         occ["closing"]["stamp"]["specifier"] = None
-        result = evaluator.judge_record(record)
-        self.assertIn("closing_stamp_mismatch", codes(result))
+        with self.assertRaises(evaluator.RefusalError):
+            evaluator.judge_record(record)
         record = baseline()
         closing = record["closing"]["journal_occurrences"][0][
             "closing"]
@@ -635,6 +639,63 @@ class Lane857LowTests(unittest.TestCase):
         record = baseline()
         record["closing"]["journal_occurrences"][1]["closing"][
             "consumed"] = False
+        result = evaluator.judge_record(record)
+        self.assertEqual(result["verdict"], "clean", result)
+
+    def test_closing_specifier_stands_without_capture(self):
+        # Missing or null specifier refuses on every closing
+        # occurrence, capture or not, so identity cannot drop a
+        # field to evade canonical collapse.
+        for mutate in ("missing", "null"):
+            record = baseline()
+            occ = record["closing"]["journal_occurrences"][3]
+            self.assertIsNone(occ["closing"])
+            if mutate == "missing":
+                del occ["specifier"]
+            else:
+                occ["specifier"] = None
+            with self.assertRaises(evaluator.RefusalError):
+                evaluator.judge_record(record)
+            # Duplicate evasion: consumed lawful row copied with
+            # specifier dropped and closing absent, stated counts
+            # adjusted to the inflated canonical set.
+            record = baseline()
+            dupe = copy.deepcopy(
+                record["closing"]["journal_occurrences"][0])
+            if mutate == "missing":
+                del dupe["specifier"]
+            else:
+                dupe["specifier"] = None
+            dupe["closing"] = None
+            record["closing"]["journal_occurrences"].append(dupe)
+            stated = record["closing"]["stated"]
+            stated.update({"booked_occurrences": 5,
+                           "canonical_unique": 4,
+                           "unresolved_due": 2})
+            with self.assertRaises(evaluator.RefusalError):
+                evaluator.judge_record(record)
+        # Empty-string specifier stands: it is a stated identity,
+        # as claimed identity allows, never a missing one.
+        record = baseline()
+        record["closing"]["journal_occurrences"][3][
+            "specifier"] = ""
+        result = evaluator.judge_record(record)
+        self.assertEqual(result["verdict"], "clean", result)
+        # Absent closing beside a consumed lawful duplicate is
+        # journal reload progression, clean in both orders; the
+        # mean value is the consumed payload either way.
+        for absent_index in (0, 1):
+            record = baseline()
+            record["closing"]["journal_occurrences"][
+                absent_index]["closing"] = None
+            result = evaluator.judge_record(record)
+            self.assertEqual(result["verdict"], "clean", result)
+        # Numeric payload equality: outcome price 9 beside 9.0
+        # across duplicates is one payload, not a conflict.
+        record = baseline()
+        occs = record["closing"]["journal_occurrences"]
+        occs[0]["closing"]["outcomes"]["exactly"] = 9
+        occs[1]["closing"]["outcomes"]["exactly"] = 9.0
         result = evaluator.judge_record(record)
         self.assertEqual(result["verdict"], "clean", result)
 
@@ -674,6 +735,13 @@ class Lane857LowTests(unittest.TestCase):
             os.symlink(inside, link)
             self.assertEqual(
                 evaluator.main([str(link), str(target)]), 2)
+            # Tracker refusal is path and resolved-target based,
+            # not inode based: a hard link under a plain name is
+            # the named limit in LIMITS, bounded by synthetic.
+            hard = root / "hard.json"
+            os.link(inside, hard)
+            self.assertEqual(
+                evaluator.main([str(hard), str(target)]), 0)
             self.assertEqual(
                 evaluator.main([str(source), str(target)]), 0)
 
