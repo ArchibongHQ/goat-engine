@@ -565,7 +565,9 @@ def _claimed_state(v):
     a different number under GOAT names and never repairs it.
     """
     obj = v.get("claimed_probability") if isinstance(v, dict) else None
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) and not (
+            isinstance(v, dict)
+            and v.get("claimed_probability_stale_reason")):
         stamp = v.get("arbiter") if isinstance(v, dict) else None
         if isinstance(stamp, dict) and isinstance(
                 stamp.get("claimed_probability"), dict):

@@ -389,6 +389,9 @@ class TestLane719CoherenceSigningProducer(unittest.TestCase):
         self.assertEqual(stamp["claimed_probability_status"], "invalid")
         self.assertEqual(stamp["claimed_probability_reason"],
                          "probability_source_not_engine_claim")
+        self.assertEqual(
+            stamp["final_pick"]["claimed_probability_status"],
+            "invalid")
         # Self-hashed garbage basis evidence fails closed, not audit.
         bad = claim(ident=dict(IDENT, event_id="sr:1",
                                specifier="total=1.5",
@@ -552,3 +555,40 @@ class TestLane719LedgerMorningBand(unittest.TestCase):
                          "invalid")
         self.assertEqual(block["brier_status"], "stopped")
         self.assertIsNone(block["brier_oracle"])
+
+
+class TestLane719StaleResidue(unittest.TestCase):
+    def test_stale_reason_blocks_stamp_resurrection_every_reader(self):
+        obj = claim(ident=dict(IDENT, specifier=""))
+        p = pick(obj=None, specifier="",
+                 claimed_probability_stale_reason=
+                 "identity_changed_after_signing",
+                 arbiter={"chosen_engine": "goat",
+                          "claimed_probability": copy.deepcopy(obj)})
+        row = panel_mod.ledger_row_for_pick(copy.deepcopy(p))
+        self.assertIsNone(row["p"])
+        self.assertEqual(row["claimed_probability_status"], "missing")
+        self.assertEqual(row["claimed_probability_reason"],
+                         "identity_changed_after_signing")
+        rows = scoring_mod.to_ledger_rows(
+            "2026-12-26", [copy.deepcopy(p)], {})
+        self.assertIsNone(rows[0]["p_ship"])
+        self.assertEqual(rows[0]["claimed_probability_reason"],
+                         "identity_changed_after_signing")
+        block = morning_mod.claimed_block([copy.deepcopy(p)], 1.0)
+        self.assertEqual(block["present"], 0)
+        self.assertEqual(block["missing"], 1)
+        v = verdict(specifier="",
+                    claimed_probability_stale_reason=
+                    "identity_changed_after_signing",
+                    arbiter={"chosen_engine": "goat",
+                             "claimed_probability": copy.deepcopy(obj)})
+        del v["claimed_probability"]
+        cg.normalise(v)
+        self.assertNotIn("claimed_probability", v)
+        leg = {"eventId": "sr:match:1", "market": "Over/Under",
+               "specifier": "", "outcome": "Over", "odds": 1.9}
+        sb._carry_claimed_probability(leg, v)
+        self.assertNotIn("claimed_probability", leg)
+        self.assertEqual(leg["claimed_probability_reason"],
+                         "identity_changed_after_signing")
