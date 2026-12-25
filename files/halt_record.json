@@ -222,7 +222,7 @@
     "run_folder_copy": "hash-checked against the pinned hash in checker code before any lift field is trusted, mismatch refuses",
     "sync_revert_protection": "sync copying an older record alone refuses on hash mismatch; reverting record and checker together is a visible repository revert and rollback must re-disable jobs first",
     "environment_or_caller_path_override": "none in production; alternate records reach only the test support module under tests, outside the synced manifest, never require_allowed or the command line; production clock is internal only with no caller time",
-    "evidence_content": "lift evidence artefacts are parsed JSON by kind with subject, verdict, named passing checks and decision provenance, bound to expected current repository head and board generation derived independently of the halt record"
+    "evidence_content": "lift evidence artefacts are parsed JSON by kind with subject, verdict, pinned check names and cross-bound fields; the checker verifies record integrity and consistency only, never independent evidence truth or Peter decision provenance, and expected head and generation come only from halt_expected_binding.json beside the checker, written by wiring, never the working folder, environment or ambient git search"
   },
   "lift_procedure": {
     "active_false_same_recorded_change": true,
