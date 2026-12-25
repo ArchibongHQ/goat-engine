@@ -256,8 +256,6 @@ class Builder:
             extension = None
         else:
             kind = "held" if CLEAR_PATH[row_id] == "held" else "live"
-            if CLEAR_PATH[row_id] == "controls":
-                kind = "recheck"
             evidence = [self.evidence(row_id, row_id + "-E01", kind)]
             ruling = None
             remainder = None
@@ -767,7 +765,7 @@ def set_d06_ruling(binder, builder, gap_class, uncovered, standard,
     if by_class is None:
         render = downside
     else:
-        render = "; ".join("%s: %s" % (cls, by_class[cls])
+        render = "; ".join("%s: %s" % (cls, by_class.get(cls, ""))
                            for cls in uncovered) + "."
     row["d06_extension"]["overall_words"] = ruled_words(ruling, render)
     builder.rehash(binder)
@@ -1102,6 +1100,182 @@ class Lane734ParseHardeningTests(unittest.TestCase):
             validator.canonical_json("\ud800")
         with self.assertRaises(ValueError):
             validator.canonical_json({"\ud800": 1})
+
+
+class Lane734SettlementTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.builder = Builder(self.tmp.name)
+        self.binder = self.builder.binder()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mutated(self, fn):
+        binder = copy.deepcopy(self.binder)
+        fn(binder)
+        self.builder.rehash(binder)
+        return self.builder.validate(binder)
+
+    def row(self, binder, row_id):
+        return next(r for r in binder["rows"] if r["row_id"] == row_id)
+
+    def derived(self, verdict, row_id):
+        return next(r for r in verdict["row_verdicts"]
+                    if r["row_id"] == row_id)
+
+    def test_recheck_evidence_in_held_binder_no_recheck_claim(self):
+        verdict = self.mutated(
+            lambda b: b.update(generation_kind="held"))
+        d17 = self.derived(verdict, "D17")
+        self.assertEqual(d17["derived_disposition"], "blocking")
+        self.assertNotEqual(d17["derived_disposition"],
+                            "proven_narrow_rechecked")
+
+    def test_recheck_evidence_live_binder_controls_row_blocked(self):
+        def mutate(b):
+            self.row(b, "D12")["evidence"][0]["source_kind"] = "recheck"
+        verdict = self.mutated(mutate)
+        self.assertNotEqual(
+            self.derived(verdict, "D12")["derived_status_after"],
+            "proven")
+        self.assertFalse(verdict["decision_ready"])
+
+    def test_d09_full_proof_still_needs_ruling_settlement(self):
+        def mutate(b):
+            row = self.row(b, "D09")
+            item = row["evidence"][0]
+            data = self.builder.artefact("d09-e01.json", True)
+            item.update(observed_value=True, result="pass",
+                        artefact_sha256=sha_bytes(data),
+                        artefact_bytes=len(data))
+            row.update(ruling=None, status_after="violated",
+                       ship_disposition="blocking",
+                       remainder="Controls proof recorded in full; "
+                                 "row policy settlement still owed.")
+            b["counts"]["disposition"].update(ruled_for_board=2,
+                                              blocking=1)
+        verdict = self.mutated(mutate)
+        self.assertEqual(verdict["failures"], [], verdict["failures"])
+        self.assertEqual(
+            self.derived(verdict, "D09")["derived_status_after"],
+            "violated")
+        self.assertFalse(verdict["decision_ready"])
+        self.assertTrue(verdict["present_rulings"])
+
+    def test_missing_artefact_code_namespaced(self):
+        def mutate(b):
+            self.row(b, "D01")["evidence"][0]["artefact_path"] = \
+                "no-such-artefact.json"
+        verdict = self.mutated(mutate)
+        self.assertIn("binder_artefact_missing", codes(verdict))
+        self.assertNotIn("artefact_missing", codes(verdict))
+
+    def test_d06_case4_expected_mismatch_exact_codes(self):
+        def mutate(b):
+            row = self.row(b, "D06")
+            row["evidence"][3]["observed_value"] = 0
+            row.update(
+                status_after="violated", ship_disposition="blocking",
+                remainder="D06-E04 proof run coverage and D06-E11 "
+                          "audit live coverage still owed.")
+            row["d06_extension"].update(
+                display_mark="violated",
+                overall_words=(
+                    "D06 violated. Judged generation %s routed 29, "
+                    "model fact checks ran 0, model decided 0, "
+                    "degraded 29 with exact kinds unknown named, "
+                    "unavailable 0. Classes present and uncovered: "
+                    "disagreement, agreement_audit_sample. %s "
+                    "Degraded fallback is not judge approval. %s"
+                    % (GEN, validator.AUDIT_LINE_DENOMINATOR_ZERO,
+                       validator.B3_NOTE)))
+            b["counts"]["status"].update(unproven=1, violated=3)
+            b["counts"]["disposition"].update(ruled_for_board=2,
+                                              blocking=1)
+        verdict = self.mutated(mutate)
+        self.assertEqual(codes(verdict), ["field_value_mismatch"])
+        self.assertEqual(
+            self.derived(verdict, "D06")["derived_status_after"],
+            "violated")
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_d06_case5_ruled_counted_proven_exact_codes(self):
+        def mutate(b):
+            b["counts"]["status"].update(proven=15, unproven=1)
+        verdict = self.mutated(mutate)
+        self.assertEqual(codes(verdict), ["counts_mismatch"])
+        failure = verdict["failures"][0]
+        self.assertIn("D06", failure["observed_value"])
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_d06_case8_evidence_and_list_unlawful_exact_codes(self):
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "audit_absence_only",
+            ["low_margin", "agreement_audit_sample"],
+            "option_c_present_class", None,
+            validator.AUDIT_DOWNSIDE, None)
+        row = self.row(binder, "D06")
+        row["ruling"]["expiry_wat"] = "2026-12-29T23:59:00+01:00"
+        row["ruling"]["expiry_event"] = "first board after 2026-12-26"
+        row.update(ship_disposition="blocking")
+        row["d06_extension"].update(
+            display_mark="unproven",
+            overall_words=(
+                "D06 unproven. Mechanism merged and live synced at "
+                "head %s, held census pass, proof-run model-decided "
+                "rows 3 covering disagreement, low_margin, "
+                "no_bet_against_pick. Judged generation %s routed "
+                "29, model decided 29, degraded 0 with exact kinds "
+                "none. Classes present and uncovered in the judged "
+                "generation: low_margin, agreement_audit_sample. "
+                "Missing for proven narrow: D06-E11. %s Degraded "
+                "fallback is not judge approval. %s"
+                % (HEAD, GEN, validator.AUDIT_LINE_DENOMINATOR_ZERO,
+                   validator.B3_NOTE)))
+        binder["counts"]["disposition"].update(ruled_for_board=2,
+                                               blocking=1)
+        self.builder.rehash(binder)
+        verdict = self.builder.validate(binder)
+        # Exact set: the wider gap fault, plus missing_field for
+        # the absent downside_by_class the wider shape requires.
+        self.assertEqual(codes(verdict),
+                         ["d06_uncovered_non_audit_ruled",
+                          "missing_field"])
+        self.assertFalse(verdict["present_rulings"])
+
+    def test_d06_case14_wider_missing_downside_exact_codes(self):
+        binder = set_d06_ruling(
+            copy.deepcopy(self.binder), self.builder,
+            "wider_than_audit_absence",
+            ["disagreement", "agreement_audit_sample"],
+            "peter_ruling_sets_standard_aside",
+            "Option C present-class coverage",
+            "Wider gap downside named per class.",
+            {"agreement_audit_sample": validator.AUDIT_DOWNSIDE})
+        row = self.row(binder, "D06")
+        row.update(ship_disposition="blocking")
+        row["d06_extension"].update(
+            display_mark="unproven",
+            overall_words=(
+                "D06 unproven. Mechanism merged and live synced at "
+                "head %s, held census pass, proof-run model-decided "
+                "rows 3 covering disagreement, low_margin, "
+                "no_bet_against_pick. Judged generation %s routed "
+                "29, model decided 29, degraded 0 with exact kinds "
+                "none. Classes present and uncovered in the judged "
+                "generation: disagreement, agreement_audit_sample. "
+                "Missing for proven narrow: D06-E11. %s Degraded "
+                "fallback is not judge approval. %s"
+                % (HEAD, GEN, validator.AUDIT_LINE_DENOMINATOR_ZERO,
+                   validator.B3_NOTE)))
+        binder["counts"]["disposition"].update(ruled_for_board=2,
+                                               blocking=1)
+        self.builder.rehash(binder)
+        verdict = self.builder.validate(binder)
+        self.assertEqual(codes(verdict), ["missing_field"])
+        self.assertFalse(verdict["present_rulings"])
 
 
 if __name__ == "__main__":

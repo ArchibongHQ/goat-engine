@@ -49,16 +49,39 @@ CLEAR_PATH = {
 }
 NARROW_ROWS = ("D06", "D08", "D17", "D19")
 TRACEABILITY_KINDS = ("candidate", "review", "narrowing", "summary")
-# Source kind eligibility by binder kind. A live decision binder
-# binds held census, live proof, and recheck verdict fields on one
-# generation and head; a held binder cannot pass live evidence; a
-# recheck binder binds every earlier kind again. This settlement is
-# named in the lane 714 packet for reviewer judgement.
-ELIGIBLE_KINDS = {
-    "held": ("held", "recheck"),
-    "live": ("held", "live", "recheck"),
-    "recheck": ("held", "live", "recheck"),
-}
+# Source kind eligibility settlement, lane 734. The written rule
+# in lane 520, 525, and 543 is matching kind only: held passes in
+# a held binder, live and recheck pass only in the matching kind.
+# That rule contradicts the binder itself, where the D06 twelve
+# mix held, live, and recheck kinds and must pass in one binder,
+# hard rows carry held evidence into the live decision binder,
+# and D17 and D19 narrow recheck items derive rechecked beside
+# the live board. The failing-closed narrowing of the broad lane
+# 714 table is therefore: matching kind passes; the D06 fixed
+# set kinds pass in every binder kind; held evidence passes in a
+# live binder, and in a recheck binder only for hard rows;
+# recheck evidence passes in a live binder only for D17 and D19;
+# live evidence passes only in a live binder outside the D06
+# fixed set. Consequence named: recheck evidence in a held
+# binder outside D06 never derives a recheck claim before any
+# recheck freeze, the lane 726 D17 shape. Schema text must adopt
+# this table or narrow it further before S3 wiring.
+def _kind_eligible(row_id, evidence_id, kind, binder_kind):
+    fixed = {eid: fixed_kind
+             for eid, fixed_kind, _for in D06_REQUIRED}
+    if row_id == "D06" and fixed.get(evidence_id) == kind:
+        return True
+    if kind == binder_kind:
+        return True
+    if kind == "held" and binder_kind == "live":
+        return True
+    if kind == "held" and binder_kind == "recheck" \
+            and row_id in HARD_ROWS:
+        return True
+    if kind == "recheck" and binder_kind == "live" \
+            and row_id in ("D17", "D19"):
+        return True
+    return False
 D06_REQUIRED = [
     ("D06-E01", "recheck", "status_move"),
     ("D06-E02", "held", "status_move"),
@@ -124,7 +147,7 @@ CODE_REGISTRY = {
     "inventory_hash_mismatch": "Artefact inventory hash recomputes from the canonical sorted entries.",
     "binder_hash_mismatch": "Binder hash recomputes over canonical JSON with the hash field removed.",
     "row_record_hash_mismatch": "Row record hash recomputes over canonical JSON with the hash field removed.",
-    "artefact_missing": "Named artefact exists as a regular file inside its named root.",
+    "binder_artefact_missing": "Named artefact exists as a regular file inside its named root.",
     "artefact_root_escape": "Artefact path is relative and its real path stays inside the named root.",
     "artefact_root_mismatch": "Artefact resolves in the root the item names, not the other root.",
     "artefact_hash_mismatch": "Artefact hash and byte count recompute from raw bytes.",
@@ -560,7 +583,7 @@ def _resolve_artefact(item, roots, row_id, path, failures):
                 failures.add("artefact_root_mismatch", row_id,
                              path + "/artefact_root")
                 return None
-        failures.add("artefact_missing", row_id,
+        failures.add("binder_artefact_missing", row_id,
                      path + "/artefact_path")
         return None
     return target.read_bytes()
@@ -650,7 +673,7 @@ def _check_evidence(row, envelope, roots, extractors, failures):
     results = {}
     seen_ids = set()
     frozen_at = _timestamp(envelope.get("frozen_at_wat"))
-    eligible = ELIGIBLE_KINDS.get(envelope.get("generation_kind"), ())
+    binder_kind = envelope.get("generation_kind")
     evidence = row.get("evidence")
     if not isinstance(evidence, list):
         failures.add("field_type_invalid", row_id,
@@ -815,7 +838,7 @@ def _check_evidence(row, envelope, roots, extractors, failures):
                 bound = False
         accepted = bool(
             mechanical and bound and attested and not traceability
-            and kind in eligible
+            and _kind_eligible(row_id, eid, kind, binder_kind)
             and item.get("producer_role") != item.get("reviewer_role")
             and captured is not None
             and (frozen_at is None or captured <= frozen_at)
@@ -1240,7 +1263,21 @@ def _check_ruling(row, envelope, record_bytes, prior_binder,
 
 
 def _can_close(row_id, binder_kind):
-    """Whether this row policy can derive proven in this binder."""
+    """Whether this row policy can derive proven in this binder.
+
+    D09 and D14 never close settlement, lane 734. Lane 520 and
+    525 carry the lane 506 policy that D09 and D14 cannot close
+    in full tonight. Lane 543 says the lane 535 baseline, proven
+    16 and ruled 1, stands, which cannot hold beside that policy.
+    This validator keeps the stricter row policy, failing closed:
+    full proof beside D09 or D14 still derives the prior status
+    and needs a ruling or stays blocking, so no version 3 binder
+    proves those rows. Schema text must settle which source
+    governs and when the policy expires before the S3 fixture
+    builder bakes either count set in. That settlement is owed
+    at S3 wiring and expires as a question there; loosening this
+    in code without the schema settlement is forbidden.
+    """
     if row_id in ("D09", "D14"):
         return False
     clear = CLEAR_PATH[row_id]
@@ -2125,6 +2162,15 @@ def validate_binder(binder_bytes, roots, matrix_source_bytes=None,
             != disposition)
         if counts.get("status") != status_counts or \
                 counts.get("disposition") != disposition_counts:
+            if not differing and isinstance(
+                    counts.get("status"), dict) and (
+                    counts["status"].get("proven", 0)
+                    > status_counts["proven"]):
+                # A ruled row counted as proven names the ruled
+                # rows, lane 535 case 5.
+                differing = sorted(
+                    row_id for row_id, (_s, d) in derived.items()
+                    if d == "ruled_for_board")
             failures.add("counts_mismatch", None, "counts",
                          observed=differing)
     for verdict_row in row_verdicts:
