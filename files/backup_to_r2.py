@@ -643,6 +643,70 @@ def compress_day_reuse(day, total, latest):
     return out, sz, sha
 
 
+DB_KEY = "goat-backup/goat_history.db.xz"
+
+
+def _db_source_sidecar_path():
+    return HIDDEN / "db_snapshot_source.json"
+
+
+def _write_db_source_sidecar(stat, snapshot_sha):
+    _db_source_sidecar_path().write_text(json.dumps({
+        "source_size": stat.st_size,
+        "source_mtime_ns": stat.st_mtime_ns,
+        "source_sha256": base.sha256_file(base.DB_PATH),
+        "snapshot_sha256": snapshot_sha}))
+
+
+def db_snapshot_skip(man, force=False):
+    """True when R2 already holds a snapshot of the current DB.
+
+    Rebuilding means VACUUM INTO plus xz over a multi-gigabyte
+    file. On 23 and 24 Dec 2026 that silent stage took about 31
+    and 20 minutes for a database unchanged since 20 Dec, with an
+    identical snapshot hash both days, and on 25 Dec it outlived
+    the worker limit and killed the run before the repo bundle
+    and final list. Skip when the source fingerprint matches the
+    sidecar recorded at the last verified upload. With no
+    sidecar, skip when the source file is older than the
+    verified manifest entry, because that upload already copied
+    the current source, and seed the sidecar from the source
+    hash. Any doubt rebuilds. --force always rebuilds.
+    """
+    entry = man.get(DB_KEY)
+    if force or not entry or not base.DB_PATH.exists():
+        return False
+    stat = base.DB_PATH.stat()
+    side = {}
+    try:
+        side = json.loads(_db_source_sidecar_path().read_text())
+    except (OSError, ValueError):
+        side = {}
+    if side.get("snapshot_sha256") == entry.get("sha256"):
+        if (side.get("source_size") == stat.st_size
+                and side.get("source_mtime_ns") == stat.st_mtime_ns):
+            log("skip db snapshot: source fingerprint matches "
+                "verified upload")
+            return True
+        if side.get("source_sha256") == base.sha256_file(
+                base.DB_PATH):
+            _write_db_source_sidecar(stat, entry["sha256"])
+            log("skip db snapshot: source hash matches verified "
+                "upload")
+            return True
+        return False
+    try:
+        uploaded = datetime.fromisoformat(entry["ts"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return False
+    if stat.st_mtime <= uploaded:
+        _write_db_source_sidecar(stat, entry["sha256"])
+        log("skip db snapshot: source unchanged since verified "
+            f"upload {entry['ts']}")
+        return True
+    return False
+
+
 def preflight():
     """Prove the connector path answers before any compression."""
     objects = list_r2()
@@ -899,22 +963,37 @@ def main():
         except Exception as e:
             log(f"FAIL {day}: {_safe_error(e)}")
             failed.append(day)
-    if not a.skip_db:
-        try:
-            out, sz, sha = base.build_db_snapshot("1")
-            log(f"db snapshot {sz} sha256={sha}")
-            upload_split(out, "goat-backup/goat_history.db.xz")
-            out.unlink(missing_ok=True)
-            uploaded.append("goat_history.db")
-        except Exception as e:
-            log(f"FAIL db: {_safe_error(e)}")
-            failed.append("db")
+    # Repo bundle before the DB snapshot: the snapshot is the
+    # slowest stage, so a worker limit killing it must not also
+    # lose the day's repo bundle (25 Dec 2026).
     try:
         if repo_bundle(a.repo, today_wat.isoformat()):
             uploaded.append("repo-bundle")
     except Exception as e:
         log(f"FAIL repo bundle: {_safe_error(e)}")
         failed.append("repo-bundle")
+    if not a.skip_db:
+        try:
+            if db_snapshot_skip(man, force=a.force):
+                pass
+            else:
+                before = base.DB_PATH.stat()
+                log(f"db snapshot building source_size="
+                    f"{before.st_size}")
+                started = time.monotonic()
+                out, sz, sha = base.build_db_snapshot("1")
+                log(f"db snapshot {sz} sha256={sha} "
+                    f"elapsed={round(time.monotonic() - started)}s")
+                upload_split(out, DB_KEY)
+                out.unlink(missing_ok=True)
+                after = base.DB_PATH.stat()
+                if (after.st_size, after.st_mtime_ns) == (
+                        before.st_size, before.st_mtime_ns):
+                    _write_db_source_sidecar(before, sha)
+                uploaded.append("goat_history.db")
+        except Exception as e:
+            log(f"FAIL db: {_safe_error(e)}")
+            failed.append("db")
     try:
         objects = list_r2()
         total = sum(o["size"] for o in objects)

@@ -223,7 +223,7 @@ def compress_day(day, level, dry_run):
         out.unlink()
     tar_cmd = ["tar", "--exclude=__pycache__", "--exclude=*.lock",
                "-cf", "-", "-C", str(RUNS_ROOT), day]
-    xz_cmd = ["xz", f"-{level}", "-c"]
+    xz_cmd = ["xz", f"-{level}", "-T2", "-c"]
     with open(out, "wb") as fout:
         tar = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE)
         xz = subprocess.Popen(xz_cmd, stdin=tar.stdout, stdout=fout)
@@ -260,7 +260,7 @@ def build_db_snapshot(level):
     if out.exists():
         out.unlink()
     with open(out, "wb") as fout:
-        xz = subprocess.Popen(["xz", f"-{level}", "-c", str(snap)],
+        xz = subprocess.Popen(["xz", f"-{level}", "-T2", "-c", str(snap)],
                               stdout=fout)
         xz.communicate()
     if xz.returncode != 0:

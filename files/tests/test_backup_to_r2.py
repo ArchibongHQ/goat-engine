@@ -710,6 +710,84 @@ class StagedReuse(unittest.TestCase):
             self.assertEqual(side["total"], 10)
 
 
+class DbSnapshotSkip(unittest.TestCase):
+    """An unchanged history DB must not be vacuumed and recompressed
+    every run: on 25 Dec 2026 that silent stage outlived the worker
+    limit and killed the run before the repo bundle and final list."""
+
+    def run_skip(self, td, entry_ts, mtime, sidecar=None, force=False):
+        td = Path(td)
+        db = td / "goat_history.db"
+        db.write_bytes(b"history")
+        os.utime(db, (mtime, mtime))
+        if sidecar is not None:
+            (td / "db_snapshot_source.json").write_text(
+                json.dumps(sidecar))
+        man = {}
+        if entry_ts is not None:
+            man = {"goat-backup/goat_history.db.xz": {
+                "key": "goat-backup/goat_history.db.xz",
+                "sha256": "s" * 64, "ts": entry_ts}}
+        with patched_paths(td), \
+                mock.patch.object(r2.base, "DB_PATH", db):
+            return r2.db_snapshot_skip(man, force=force), db
+
+    def test_source_older_than_verified_upload_skips_and_seeds(self):
+        with tempfile.TemporaryDirectory() as td:
+            skip, db = self.run_skip(
+                td, "2026-12-23T10:55:05+00:00", 1766000000)
+            self.assertTrue(skip)
+            side = json.loads(
+                (Path(td) / "db_snapshot_source.json").read_text())
+            self.assertEqual(side["snapshot_sha256"], "s" * 64)
+            self.assertEqual(side["source_size"], db.stat().st_size)
+            self.assertEqual(
+                side["source_sha256"],
+                hashlib.sha256(b"history").hexdigest())
+
+    def test_source_newer_than_upload_rebuilds(self):
+        with tempfile.TemporaryDirectory() as td:
+            skip, _ = self.run_skip(
+                td, "2026-12-23T10:55:05+00:00", 1799000000)
+            self.assertFalse(skip)
+
+    def test_sidecar_fingerprint_match_skips(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            db = td / "goat_history.db"
+            db.write_bytes(b"history")
+            st = db.stat()
+            sidecar = {
+                "source_size": st.st_size,
+                "source_mtime_ns": st.st_mtime_ns,
+                "source_sha256": hashlib.sha256(b"history").hexdigest(),
+                "snapshot_sha256": "s" * 64}
+            skip, _ = self.run_skip(
+                td, "2020-01-01T00:00:00+00:00", st.st_mtime,
+                sidecar=sidecar)
+            self.assertTrue(skip)
+
+    def test_sidecar_snapshot_mismatch_rebuilds_when_newer(self):
+        with tempfile.TemporaryDirectory() as td:
+            sidecar = {"source_size": 7, "source_mtime_ns": 1,
+                       "source_sha256": "x" * 64,
+                       "snapshot_sha256": "y" * 64}
+            skip, _ = self.run_skip(
+                td, "2026-12-23T10:55:05+00:00", 1799000000,
+                sidecar=sidecar)
+            self.assertFalse(skip)
+
+    def test_force_and_missing_entry_rebuild(self):
+        with tempfile.TemporaryDirectory() as td:
+            skip, _ = self.run_skip(
+                td, "2026-12-23T10:55:05+00:00", 1766000000,
+                force=True)
+            self.assertFalse(skip)
+        with tempfile.TemporaryDirectory() as td:
+            skip, _ = self.run_skip(td, None, 1766000000)
+            self.assertFalse(skip)
+
+
 class PreflightAndLock(unittest.TestCase):
     def main_patches(self, td, order, list_side=None):
         td = Path(td)
