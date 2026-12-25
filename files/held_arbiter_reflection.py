@@ -195,10 +195,29 @@ def _pinned_reexec(argv, repo_files, scratch):
         "PYTHONPATH": str(Path(repo_files).resolve()),
         PINNED_MARKER: "1",
     })
+    try:
+        previous_cwd = os.getcwd()
+    except OSError:
+        previous_cwd = None
     os.chdir(scratch)
-    os.execve(sys.executable,
-              [sys.executable, "-B", "-S", str(Path(__file__).resolve())] + list(argv),
-              env)
+    try:
+        os.execve(sys.executable,
+                  [sys.executable, "-B", "-S",
+                   str(Path(__file__).resolve())] + list(argv),
+                  env)
+    except BaseException:
+        # A failed exec must not strand the caller in the scratch
+        # folder. Lane728: a mocked execve in the held tests left
+        # the suite worker standing in a temp folder that fixture
+        # cleanup then deleted, and every later os.getcwd() in
+        # that worker raised FileNotFoundError.
+        if previous_cwd is not None:
+            os.chdir(previous_cwd)
+        raise
+    # execve only returns when it did not replace this process
+    # (a test double). Restore the caller directory either way.
+    if previous_cwd is not None:
+        os.chdir(previous_cwd)
     return True
 
 

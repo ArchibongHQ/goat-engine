@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,13 +23,38 @@ GENERATION = "2026-12-25-main-134957-470e9ec4"
 GEN_RECORD = "board_generation.json"
 
 
+def _outside_repo_temporary_directory():
+    """Fixture temp outside the repository, whatever TMPDIR says.
+
+    The suite points TMPDIR at files/tests/tmp inside the repo
+    (lane728 root cause three). A fixture folder there makes the
+    lawful binding test land held_input inside the repo path, and
+    the wrapper correctly refuses path_overlap. The refusal is
+    right; the fixture placement is the defect. Prefer the system
+    temp folder, fall back to a sibling of the repo checkout.
+    """
+    for base in (Path("/tmp"), REPO.parent):
+        try:
+            resolved = base.resolve()
+        except OSError:
+            continue
+        if resolved.is_dir() and resolved != REPO \
+                and REPO not in resolved.parents:
+            return tempfile.TemporaryDirectory(dir=str(resolved))
+    raise RuntimeError("no repo-external temp base available")
+
+
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
 class HeldFixture(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        try:
+            self._cwd_before = os.getcwd()
+        except OSError:
+            self._cwd_before = str(REPO)
+        self.tmp = _outside_repo_temporary_directory()
         root = Path(self.tmp.name)
         self.repo = root / "repo"
         self.held_input = root / "held_input"
@@ -48,6 +72,18 @@ class HeldFixture(unittest.TestCase):
             self.expected[name] = {"bytes": len(data), "sha256": _sha(data)}
         self.write_generation()
         self.addCleanup(self.tmp.cleanup)
+        # Cleanup order matters (lane728 root cause one): cleanups
+        # run last-added first, so the cwd restore registered after
+        # the temp cleanup runs before the temp folder is deleted.
+        # A test that chdirs into the fixture can then never leave
+        # the worker standing in a deleted directory.
+        self.addCleanup(self._restore_cwd)
+
+    def _restore_cwd(self):
+        try:
+            os.chdir(self._cwd_before)
+        except OSError:
+            os.chdir(REPO)
 
     def write_generation(self, hashes=None, generation=GENERATION):
         record = {
@@ -93,6 +129,20 @@ class TestHeldContainment(HeldFixture):
         self.assert_refusal(
             "path_overlap", held._resolve_contained_paths,
             self.canonical, self.held_input, self.held_output, self.canonical)
+
+    def test_held_fixture_temp_outside_repo_under_suite_tmpdir(self):
+        # Lane728 root cause three regression: suite TMPDIR inside
+        # the repo must not pull the fixture inside the repo, and
+        # a held_input genuinely inside the repo still refuses.
+        suite_tmp = REPO / "files" / "tests" / "tmp"
+        with mock.patch.dict(os.environ, {"TMPDIR": str(suite_tmp)}):
+            with _outside_repo_temporary_directory() as root:
+                self.assertNotIn(REPO, Path(root).resolve().parents)
+        self.assertNotIn(REPO, Path(self.tmp.name).resolve().parents)
+        fault = self.assert_refusal(
+            "path_overlap", held._resolve_contained_paths,
+            REPO, REPO / "files", self.held_output, self.canonical)
+        self.assertIn("held_input", fault.field)
 
     def test_held_symlink_escape_refuses(self):
         link = Path(self.tmp.name) / "input_link"
@@ -158,6 +208,7 @@ class TestHeldEnvironment(HeldFixture):
 
         scratch = self.held_output / "scratch"
         scratch.mkdir()
+        cwd_before = os.getcwd()
         with mock.patch.dict(os.environ,
                              {"GOAT_RUN_DIR": "/tmp/ambient",
                               "SECRET_SHAPED": "never-carried"}, clear=False):
@@ -167,6 +218,7 @@ class TestHeldEnvironment(HeldFixture):
                     held._pinned_reexec(
                         ["--held-input", str(self.held_input)],
                         REPO / "files", scratch)
+        self.assertEqual(os.getcwd(), cwd_before)
         env = captured["env"]
         self.assertEqual(env["TZ"], "Africa/Lagos")
         self.assertEqual(env["PYTHONHASHSEED"], "0")
@@ -182,6 +234,37 @@ class TestHeldEnvironment(HeldFixture):
         for forbidden in ("import slip_builder", "import arbiter_producer",
                           "import book_", "import delivery"):
             self.assertNotIn(forbidden, source)
+
+    def test_held_failed_exec_restores_cwd_poisoner_then_victim(self):
+        # Lane728 root cause one regression, same process order as
+        # the reshared suite worker: the poisoner runs first, its
+        # scratch is deleted by cleanup, then a victim that calls
+        # os.getcwd() must still work.
+        import shutil
+
+        import slip_builder
+        cwd_before = os.getcwd()
+        scratch = self.held_output / "scratch"
+        scratch.mkdir()
+
+        def fake_execve(path, argv, env):
+            raise RuntimeError("exec captured")
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(held.PINNED_MARKER, None)
+            os.environ.pop("GOAT_RUN_DIR", None)
+            with mock.patch.object(held.os, "execve", fake_execve):
+                with self.assertRaises(RuntimeError):
+                    held._pinned_reexec([], REPO / "files", scratch)
+            self.assertEqual(os.getcwd(), cwd_before)
+            shutil.rmtree(scratch)
+            self.assertEqual(os.getcwd(), cwd_before)
+            # Victim: pre-existing slip builder helper whose first
+            # act is os.getcwd() for the early Overnight legs. The
+            # defect was FileNotFoundError from getcwd, so any
+            # lawful return (None or carried legs) passes.
+            result = slip_builder._early_overnight_legs([])
+            self.assertIsInstance(result, (type(None), list))
 
 
 class TestHeldBinding(HeldFixture):
@@ -213,26 +296,86 @@ class TestHeldBinding(HeldFixture):
             "head_mismatch", held._bind_checkout_and_modules,
             self.repo, "0" * 40, tree)
 
+    def _bind_in_subprocess(self, head, tree, mode):
+        # Lane728 root cause two: judge the bind in a fresh
+        # subprocess whose import surface matches a real pinned
+        # run (Python path is repository files only), never in
+        # this host worker. A host worker may already carry
+        # scripts/rejected_grep, loaded by another test file from
+        # outside files, and judging host modules made this test
+        # fail under suite resharing. The production refusal is
+        # unchanged: the rogue mode still proves an outside module
+        # refuses by name inside the isolated process.
+        script = (
+            "import json, sys, types\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import held_arbiter_reflection as held\n"
+            "repo, head, tree, mode, rogue_dir = sys.argv[2:7]\n"
+            "try:\n"
+            "    if mode == 'rogue':\n"
+            "        rogue = types.ModuleType('rogue_held_module')\n"
+            "        rogue.__file__ = rogue_dir + '/rogue.py'\n"
+            "        sys.modules['rogue_held_module'] = rogue\n"
+            "        held._bind_checkout_and_modules(repo, head, tree)\n"
+            "    elif mode == 'drift':\n"
+            "        binding = held._bind_checkout_and_modules(\n"
+            "            repo, head, tree)\n"
+            "        drifted = dict(binding['modules'])\n"
+            "        drifted['held_arbiter_reflection'] = '0' * 64\n"
+            "        held._bind_checkout_and_modules(\n"
+            "            repo, head, tree, drifted)\n"
+            "    else:\n"
+            "        binding = held._bind_checkout_and_modules(\n"
+            "            repo, head, tree)\n"
+            "        print(json.dumps({'ok': True,\n"
+            "                          'modules': binding['modules']}))\n"
+            "        sys.exit(0)\n"
+            "    print(json.dumps({'ok': True, 'modules': {}}))\n"
+            "except held.HeldRefusal as fault:\n"
+            "    print(json.dumps({'ok': False, 'code': fault.code,\n"
+            "                      'field': fault.field}))\n"
+        )
+        env = {name: value for name, value in os.environ.items()
+               if name != held.PINNED_MARKER}
+        env["PYTHONPATH"] = str(REPO / "files")
+        done = subprocess.run(
+            [sys.executable, "-B", "-S", "-c", script,
+             str(REPO / "files"), str(REPO), head, tree, mode,
+             str(self.canonical)],
+            capture_output=True, text=True, timeout=180, env=env,
+            cwd=self.tmp.name)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
     def test_held_transitive_module_drift_refuses(self):
+        # Simulate the reshared suite worker: another test file
+        # has already loaded scripts/rejected_grep, which sits
+        # outside files, into this host process.
+        scripts = str(REPO / "scripts")
+        if scripts not in sys.path:
+            sys.path.insert(0, scripts)
+        import rejected_grep  # noqa: F401
+        self.assertIn("rejected_grep", sys.modules)
         head = subprocess.check_output(
             ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
         tree = subprocess.check_output(
             ["git", "-C", str(REPO), "rev-parse", "HEAD^{tree}"],
             text=True).strip()
-        binding = held._bind_checkout_and_modules(REPO, head, tree)
-        self.assertIn("held_arbiter_reflection", binding["modules"])
-        drifted = dict(binding["modules"])
-        drifted["held_arbiter_reflection"] = "0" * 64
-        fault = self.assert_refusal(
-            "module_drift", held._bind_checkout_and_modules,
-            REPO, head, tree, drifted)
-        self.assertIn("held_arbiter_reflection", fault.field)
-        rogue = types.ModuleType("rogue_held_module")
-        rogue.__file__ = str(self.canonical / "rogue.py")
-        with mock.patch.dict(sys.modules, {"rogue_held_module": rogue}):
-            self.assert_refusal(
-                "module_outside_repository", held._bind_checkout_and_modules,
-                REPO, head, tree)
+        plain = self._bind_in_subprocess(head, tree, "plain")
+        self.assertTrue(plain["ok"], plain)
+        self.assertIn("held_arbiter_reflection", plain["modules"])
+        self.assertNotIn("rejected_grep", plain["modules"])
+        drift = self._bind_in_subprocess(head, tree, "drift")
+        self.assertFalse(drift["ok"], drift)
+        self.assertEqual(drift["code"], "module_drift")
+        self.assertIn("held_arbiter_reflection", drift["field"])
+        rogue = self._bind_in_subprocess(head, tree, "rogue")
+        self.assertFalse(rogue["ok"], rogue)
+        self.assertEqual(rogue["code"], "module_outside_repository")
+        self.assertIn("rogue_held_module", rogue["field"])
+        self.assertEqual(held._hash_tree(self.canonical),
+                         self.canonical_before)
+        self.assertEqual(list(self.held_output.iterdir()), [])
 
     def test_held_lawful_binding_prints_codes_zero(self):
         inventory = held._inventory_exact_inputs(
