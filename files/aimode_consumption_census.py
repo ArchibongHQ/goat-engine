@@ -33,6 +33,7 @@ release gate can build the same census from the run folder.
 """
 import html
 import json
+import re
 
 __all__ = [
     "build_aimode_consumption_census",
@@ -703,6 +704,37 @@ _CLASS_REASON_WORDS = {
 }
 
 
+# Exact parser phrases from parse_answer in files/aimode_xg.py.
+# collect_xg in files/google_ai_mode.py stamps an answer that
+# fails parsing, yields no prose figures and carries no
+# unavailable wording as unparsed with these reasons, so the
+# unparsed class must accept each phrase exactly as the parser
+# prints it (lane 188 finding A). The patterns are anchored to
+# the full parser wording, so validator codes such as
+# sample_size_missing, competition_missing and bare wrong_team
+# still cannot classify an unparsed unit. The unavailable
+# parser phrase is absent on purpose: the producer routes it
+# to explicit unavailable, never to unparsed. The
+# parser_exception shape is the producer wrapper around a
+# parse_answer call that raised.
+_UNPARSED_PARSER_PATTERNS = tuple(re.compile(pattern) for pattern in (
+    r"no json object in answer",
+    r"identity_quarantine: .+",
+    r"xg_basis .+ is not expected_goals; goals figures "
+    r"never enter as xg",
+    r"wrong_team: answer named .+, listing says .+",
+    r"xg_(?:for|against)_per_match missing",
+    r"xg_(?:for|against)_per_match -?\d+\.\d{3} outside "
+    r"plausible \d+\.\d{2} to \d+\.\d{2}",
+    r"matches_sample .+ below minimum \d+",
+    r"xg_(?:for|against)_total/sample -?\d+\.\d{3} "
+    r"disagrees with rate -?\d+\.\d{3}",
+    r"no source url; unsourced figures never enter",
+    r"competition missing",
+    r"parser_exception:.+",
+))
+
+
 def _specific_reason(reason):
     """True for a named reason, false for a generic label."""
     text = str(reason or "").strip().lower()
@@ -716,9 +748,20 @@ def _specific_reason(reason):
 
 def _named_reason(reason, kind):
     """True when a reason names evidence for its own class."""
+    text = str(reason or "").strip().lower()
+    if not text or text in _GENERIC_REASONS:
+        return False
+    if any(marker in text for marker in _ANTI_EVIDENCE):
+        return False
+    if kind == "unparsed" and any(
+            pattern.fullmatch(text)
+            for pattern in _UNPARSED_PARSER_PATTERNS):
+        # An exact parser phrase is named evidence even when
+        # it is two plain words, such as competition missing,
+        # which the specific reason shape test would reject.
+        return True
     if not _specific_reason(reason):
         return False
-    text = str(reason).strip().lower()
     return any(word in text
                for word in _CLASS_REASON_WORDS[kind])
 

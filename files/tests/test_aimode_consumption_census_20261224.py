@@ -423,6 +423,123 @@ class CensusChainTest(unittest.TestCase):
         self.assertEqual(xg["defect_missing"], 2)
         self.assertFalse(census["passed"])
 
+    def test_sole_parser_phrase_classifies_unparsed_once(self):
+        # Lane 189, lane 188 finding A: collect_xg stamps a
+        # JSON answer that fails parse_answer, yields no prose
+        # figures and carries no unavailable wording as
+        # unparsed with the parser reasons. Every exact phrase
+        # parse_answer can return on that path must classify
+        # its unit once with defect zero. The unavailable
+        # phrase is not in this list because the producer
+        # routes it to explicit unavailable, never unparsed.
+        phrases = [
+            "no JSON object in answer",
+            "identity_quarantine: source slug names another team",
+            "xg_basis 'goals' is not expected_goals; goals "
+            "figures never enter as xG",
+            "wrong_team: answer named 'Beta FC', listing says "
+            "'Alpha FC'",
+            "xg_for_per_match missing",
+            "xg_against_per_match missing",
+            "xg_for_per_match 9.000 outside plausible 0.10 "
+            "to 4.50",
+            "xg_against_per_match 9.000 outside plausible "
+            "0.10 to 4.50",
+            "matches_sample None below minimum 5",
+            "matches_sample 2 below minimum 5",
+            "xg_for_total/sample 1.234 disagrees with rate "
+            "2.000",
+            "xg_against_total/sample 1.234 disagrees with "
+            "rate 2.000",
+            "no source url; unsourced figures never enter",
+            "competition missing",
+            "parser_exception:ValueError",
+        ]
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                census, xg = self._xg_field({"xg": {
+                    "teams": 1, "gap": 1, "queried": 1,
+                    "answered": 1, "parsed": 0, "accepted": 0,
+                    "matched": 0, "joined": 0, "consumed": 0,
+                    "unparsed": ["Alpha FC"],
+                    "unparsed_reasons": {"Alpha FC": [phrase]},
+                    "unparsed_count": 1,
+                }})
+                self.assertEqual(xg["unparsed_quarantined"], 1)
+                self.assertEqual(xg["lawful_quarantined"], 0)
+                self.assertEqual(xg["explicit_unavailable"], 0)
+                self.assertEqual(xg["defect_missing"], 0)
+                self.assertTrue(census["passed"], census["alarms"])
+
+    def test_validator_codes_and_generic_words_stay_defect(self):
+        # Class separation holds after lane 189: validator
+        # codes and generic class words never classify an
+        # unparsed unit, and a bare unparsed count with no
+        # per-unit reason is still a defect.
+        for reason in ("sample_size_missing",
+                       "competition_missing", "wrong_team",
+                       "source_url_missing", "unparsed",
+                       "parser"):
+            with self.subTest(reason=reason):
+                census, xg = self._xg_field({"xg": {
+                    "teams": 1, "gap": 1, "queried": 1,
+                    "answered": 1, "parsed": 0, "accepted": 0,
+                    "matched": 0, "joined": 0, "consumed": 0,
+                    "unparsed": ["Alpha FC"],
+                    "unparsed_reasons": {"Alpha FC": [reason]},
+                    "unparsed_count": 1,
+                }})
+                self.assertEqual(xg["unparsed_quarantined"], 0)
+                self.assertEqual(xg["defect_missing"], 1)
+                self.assertFalse(census["passed"])
+        census, xg = self._xg_field({"xg": {
+            "teams": 1, "gap": 1, "queried": 1, "answered": 1,
+            "parsed": 0, "accepted": 0, "matched": 0,
+            "joined": 0, "consumed": 0,
+            "unparsed_count": 1,
+        }})
+        self.assertEqual(xg["unparsed_quarantined"], 0)
+        self.assertEqual(xg["defect_missing"], 1)
+        self.assertFalse(census["passed"])
+
+    def test_real_rerun_shape_40_6_2_classifies_clean(self):
+        # Lane 188 producer rerun shape: forty-eight answered,
+        # forty lawful quarantined, six unparsed carrying the
+        # no JSON parser reason, two explicit unavailable.
+        quarantined = ["Team %02d FC" % i for i in range(40)]
+        unparsed = ["Unparsed %02d FC" % i for i in range(6)]
+        unavailable = ["Unavailable %02d FC" % i
+                       for i in range(2)]
+        census, xg = self._xg_field({"xg": {
+            "teams": 48, "gap": 48, "queried": 48,
+            "answered": 48, "parsed": 40, "accepted": 0,
+            "matched": 0, "joined": 0, "consumed": 0,
+            "quarantined": quarantined,
+            "quarantine_reasons": {
+                team: ["sample_size_missing"]
+                for team in quarantined},
+            "lawful_quarantined_count": 40,
+            "lawful_quarantined_reasons": {
+                team: ["sample_size_missing"]
+                for team in quarantined},
+            "unparsed": unparsed,
+            "unparsed_reasons": {
+                team: ["no JSON object in answer"]
+                for team in unparsed},
+            "unparsed_count": 6,
+            "explicit_unavailable": unavailable,
+            "explicit_unavailable_reasons": {
+                team: ["explicit_unavailable:"
+                       "not_publicly_available"]
+                for team in unavailable},
+            "explicit_unavailable_count": 2,
+        }})
+        self.assertEqual(xg["lawful_quarantined"], 40)
+        self.assertEqual(xg["unparsed_quarantined"], 6)
+        self.assertEqual(xg["explicit_unavailable"], 2)
+        self.assertEqual(xg["defect_missing"], 0)
+        self.assertTrue(census["passed"], census["alarms"])
+
     def test_explicit_unavailable_is_not_quarantine_or_defect(self):
         summary = {"xg": {
             "teams": 1, "gap": 1, "queried": 1,
