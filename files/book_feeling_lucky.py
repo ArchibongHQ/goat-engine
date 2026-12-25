@@ -378,6 +378,16 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
         print(blocking_refusal(entry))
         return 2
     if decision == "skip":
+        # A recorded code that was cancelled is never claimed
+        # again from the journal entry (lane727 c6).
+        _tomb = booking_journal.tombstone_match(
+            journal, SLIP_NAME, generation_id,
+            (entry or {}).get("leg_set_hash"),
+            recorded_code=(entry or {}).get("code"))
+        if _tomb is not None:
+            print(booking_journal.tombstone_refusal(
+                _tomb, SLIP_NAME, generation_id))
+            return 2
         if not args.dry_run:
             refusal = code_record_refusal(entry, code_path)
             if refusal:
@@ -404,6 +414,25 @@ def _finish_booking(args, run_dir, out_dir, journal_path,
     if not sels:
         print("NO CODE: 0 legs bound — refusing to create an empty code")
         return 1
+
+    # Cancelled-code tombstone (lane727 c6): judged on the
+    # bound leg set before the intent write and before any
+    # post, force included. Dry run prints the match as a
+    # warning, writes nothing, and never claims the slip
+    # bookable.
+    _tomb = booking_journal.tombstone_match(
+        journal, SLIP_NAME, generation_id,
+        booking_journal.leg_set_hash(sels, category=SLIP_NAME),
+        recorded_code=(entry or {}).get("code"))
+    if _tomb is not None:
+        _line = booking_journal.tombstone_refusal(
+            _tomb, SLIP_NAME, generation_id)
+        if args.dry_run:
+            print("DRY-RUN WARNING: %s This slip is not "
+                  "bookable." % _line)
+            return 0
+        print(_line)
+        return 2
 
     if args.dry_run:
         total = 1.0

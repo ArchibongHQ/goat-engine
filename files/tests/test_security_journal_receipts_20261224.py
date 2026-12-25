@@ -499,3 +499,585 @@ class ReviewerRoundTwoCase(unittest.TestCase):
                 json.dump(doc, f)
             with self.assertRaises(ValueError):
                 delivery_receipts.load_delivery_receipts(path)
+
+
+# Lane727 c6: cancelled-code tombstones. A cancelled leg set
+# never re-mints, force included, after the slip entry is
+# deleted by hand. Every booker, listing and journal here is a
+# fake or a disposable directory. Network fakes are installed
+# before the first probe and their counters asserted in every
+# run, so no probe can fetch a real listing.
+import contextlib
+import hashlib
+import io
+import types
+
+TOMB_GEN = "2026-12-26-main-010000-abcdef12"
+TOMB_CODE = "CANCELLED1"
+TOMB_CODE_HASH = hashlib.sha256(TOMB_CODE.encode()).hexdigest()
+
+
+def tomb_bound_sel(event="sr:match:1"):
+    return {"eventId": event, "marketId": 18, "outcomeId": 12,
+            "gameId": "g1", "specifier": "total=1.5", "odds": 1.5,
+            "_match": "Home v Away", "_market": "Over/Under",
+            "_market_id": 18, "_outcome": "Over 1.5",
+            "_outcome_id": 12, "_analysed_odds": 1.5,
+            "_kickoff_wat": "2026-12-26T20:00:00+01:00",
+            "home": "Home", "away": "Away"}
+
+
+def tomb_slip_leg(event="sr:match:1"):
+    return {"eventId": event, "home": "Home", "away": "Away",
+            "market": "Over/Under", "specifier": "total=1.5",
+            "outcome": "Over 1.5", "odds": 1.5,
+            "kickoff_wat": "2026-12-26T20:00:00+01:00"}
+
+
+def make_tombstone(category, event="sr:match:1",
+                   generation=TOMB_GEN, code=TOMB_CODE):
+    return {
+        "code_hash": hashlib.sha256(code.encode()).hexdigest(),
+        "category": category,
+        "generation_id": generation,
+        "leg_set_hash": booking_journal.leg_set_hash(
+            [tomb_bound_sel(event)], category=category),
+        "cancelled_at_utc": "2026-12-26T01:00:00+00:00",
+        "reason": "cancelled; do not use"}
+
+
+class TombstoneCase(unittest.TestCase):
+    def setUp(self):
+        import book_early_slips
+        import book_feeling_lucky
+        import book_main_slips
+        self.early = book_early_slips
+        self.feeling = book_feeling_lucky
+        self.bms = book_main_slips
+        self.network = {"n": 0}
+        self.mints = {"n": 0}
+
+        def no_network(*args, **kwargs):
+            self.network["n"] += 1
+            raise AssertionError("network fake called in probe")
+
+        # Fakes first, before any probe body runs.
+        for module in (BSA, self.bms, self.early):
+            for name in ("get_json", "post_json"):
+                if hasattr(module, name):
+                    self.patch(module, name, no_network)
+        self.patch(sys, "argv", list(sys.argv))
+
+    def patch(self, obj, name, value):
+        old = getattr(obj, name)
+        setattr(obj, name, value)
+        self.addCleanup(setattr, obj, name, old)
+        return value
+
+    def run_dir(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        run = os.path.join(td.name, "2026-12-26")
+        os.makedirs(run)
+        return run
+
+    def write_json(self, path, doc):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+
+    def inventory(self, folder):
+        out = {}
+        for root, _dirs, names in os.walk(folder):
+            for name in names:
+                path = os.path.join(root, name)
+                with open(path, "rb") as fh:
+                    out[os.path.relpath(path, folder)] = \
+                        hashlib.sha256(fh.read()).hexdigest()
+        return out
+
+    def assert_inventory_unchanged(self, before, after):
+        for path, digest in before.items():
+            self.assertEqual(after.get(path), digest,
+                             "changed file %s" % path)
+        for path in after:
+            if path not in before:
+                self.assertTrue(path.endswith(".lock"),
+                                "new file %s" % path)
+
+    def invoke(self, func):
+        buf = io.StringIO()
+        code = None
+        with contextlib.redirect_stdout(buf), \
+                contextlib.redirect_stderr(buf):
+            try:
+                code = func()
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 2
+                if isinstance(exc.code, str):
+                    buf.write(exc.code)
+        self.assertEqual(self.network["n"], 0,
+                         "network fake was called")
+        return code, buf.getvalue()
+
+    def assert_tombstone_refusal(self, result, category):
+        code, out, before, after, mint_delta = result
+        self.assertEqual(code, 2, out)
+        self.assertEqual(mint_delta, 0, out)
+        self.assertIn("tombstone", out.lower())
+        self.assertIn(category, out)
+        self.assertIn(TOMB_CODE_HASH[:12], out)
+        leg_hash = make_tombstone(category)["leg_set_hash"]
+        self.assertIn(leg_hash[:12], out)
+        self.assertNotIn(TOMB_CODE, out)
+        self.assert_inventory_unchanged(before, after)
+
+    def fake_create(self, sels, attempts=3):
+        self.mints["n"] += 1
+        return ({"code": "NEWCODE1",
+                 "loadUrl": "https://www.sportybet.com/ng/"
+                            "?shareCode=NEWCODE1",
+                 "ticket_legs": len(sels)},
+                {"bizCode": 10000})
+
+    def run_early(self, force=False, generation=TOMB_GEN,
+                  journal_doc=None, suite_ok=True):
+        run = self.run_dir()
+        self.write_json(os.path.join(run, "early_slips.json"),
+                        {"slips": [{"name": "early_slip",
+                                    "legs": [tomb_slip_leg()],
+                                    "combined_odds": 1.5}]})
+        journal = os.path.join(run, "early_booking_journal.json")
+        self.write_json(journal, journal_doc or {
+            "slips": {},
+            "cancelled_tombstones": [
+                make_tombstone("early_slip",
+                               generation=generation)]})
+        early = self.early
+        self.patch(early, "RUN", run)
+        self.patch(early, "DATE", "2026-12-26")
+        self.patch(early, "JOURNAL", journal)
+
+        def suite_gate(_run):
+            if not suite_ok:
+                print("suite gate STOP: red suite record")
+            return suite_ok
+        self.patch(early, "suite_gate_or_stop", suite_gate)
+        self.patch(early.board_generation, "resolve_generation",
+                   lambda *a, **k: TOMB_GEN)
+        self.patch(early.board_generation, "conflict_in_paths",
+                   lambda paths: None)
+        self.patch(early.safety_gates,
+                   "authoritative_withheld_block",
+                   lambda *a, **k: None)
+        self.patch(early, "executing_head",
+                   lambda: ("a" * 40, "executing head aaaa"))
+        self.patch(early, "assess_release_composition",
+                   lambda *a, **k: {"booking_allowed": True,
+                                    "failures": []})
+        self.patch(early, "bind_live",
+                   lambda leg, cache: (
+                       tomb_bound_sel(leg["eventId"]), None))
+
+        def post_share(payload, timeout=60):
+            self.mints["n"] += 1
+            return ({"code": "NEWCODE1",
+                     "loadUrl": "https://www.sportybet.com/ng/"
+                                "?shareCode=NEWCODE1",
+                     "ticket_legs": 1}, None)
+        self.patch(early, "post_share", post_share)
+        sys.argv = ["book_early_slips.py", "--book"] + \
+            (["--force"] if force else [])
+        before = self.inventory(run)
+        code, out = self.invoke(early.main)
+        return code, out, before, self.inventory(run)
+
+    def run_feeling(self, force=False, generation=TOMB_GEN,
+                    event="sr:match:1", journal_doc=None,
+                    code_doc=None):
+        run = self.run_dir()
+        self.write_json(os.path.join(run, "feeling_lucky.json"), {
+            "date": "2026-12-26",
+            "board_fingerprint": "a" * 64,
+            "legs": [tomb_slip_leg(event)]})
+        self.write_json(
+            os.path.join(run, "feeling_lucky_journal.json"),
+            journal_doc or {
+                "slips": {},
+                "cancelled_tombstones": [
+                    make_tombstone("feeling_lucky",
+                                   generation=generation)]})
+        if code_doc is not None:
+            self.write_json(
+                os.path.join(run, "feeling_lucky_code.json"),
+                code_doc)
+        feeling = self.feeling
+        self.patch(feeling, "suite_gate_or_stop", lambda run: True)
+        self.patch(feeling, "executing_head",
+                   lambda: ("a" * 40, "executing head aaaa"))
+        self.patch(feeling, "assess_release_composition",
+                   lambda *a, **k: {"booking_allowed": True,
+                                    "failures": []})
+        self.patch(feeling.board_generation, "resolve_generation",
+                   lambda *a, **k: TOMB_GEN)
+        self.patch(feeling.board_generation, "conflict_in_paths",
+                   lambda paths: None)
+        self.patch(feeling.safety_gates, "delivered_board_block",
+                   lambda *a, **k: None)
+        self.patch(feeling, "RATE_LIMIT_WAIT_S", 0)
+        self.patch(feeling.bms, "bind_live",
+                   lambda leg, cache: (
+                       tomb_bound_sel(leg["eventId"]), None))
+        self.patch(feeling.bms, "create_code", self.fake_create)
+        sys.argv = ["book_feeling_lucky.py", "--run-dir", run] + \
+            (["--force"] if force else [])
+        before = self.inventory(run)
+        code, out = self.invoke(feeling.main)
+        return code, out, before, self.inventory(run)
+
+    def run_main(self, force=False, generation=TOMB_GEN):
+        run = self.run_dir()
+        leg = tomb_slip_leg()
+        self.write_json(
+            os.path.join(run, "booking_2026-12-26_journal.json"),
+            {"slips": {},
+             "cancelled_tombstones": [
+                 make_tombstone("three_odds",
+                                generation=generation)]})
+        bms = self.bms
+        self.patch(bms, "suite_gate_or_stop", lambda run: True)
+        self.patch(bms.safety_gates,
+                   "authoritative_withheld_block",
+                   lambda *a, **k: None)
+        self.patch(bms, "executing_head",
+                   lambda: ("a" * 40, "executing head aaaa"))
+        self.patch(bms, "assess_release_composition",
+                   lambda *a, **k: {"booking_allowed": True,
+                                    "failures": []})
+        contract = types.SimpleNamespace(
+            enforce_slip_contract=lambda cat, legs, pool=None:
+                (legs, []),
+            assert_slip_contract=lambda *a: None,
+            _singles_index_of=lambda name: None,
+            stable_slip_id=lambda cat, idx: "slip-id",
+            p_category_for=lambda cat: cat,
+            verify_manifest=lambda manifest: True)
+        self.patch(bms, "_contract_mod", contract)
+        parity = types.SimpleNamespace(
+            normalize_category=lambda cat: cat,
+            bind_drift=lambda leg, odds: (None, 1.5, odds),
+            drift_flag=lambda *a, **k: None)
+        self.patch(bms, "_parity_mod", parity)
+        self.patch(bms, "_reprice_reason", lambda *a, **k: None)
+        self.patch(bms, "_main_generation_id", lambda run: TOMB_GEN)
+        self.patch(bms.board_generation, "conflict_in_paths",
+                   lambda paths: None)
+        self.patch(bms, "load_slips", lambda: {
+            "slips": [{"name": "3 odds", "category": "three_odds",
+                       "legs": [leg]}]})
+        self.patch(bms, "validate_new_board_categories",
+                   lambda *a, **k: None)
+        self.patch(bms, "load_verdicts", lambda: ([], {}))
+        self.patch(bms, "categories",
+                   lambda *a, **k: ({"three_odds": [leg]}, [],
+                                    [leg]))
+        self.patch(bms, "verify_against_slips",
+                   lambda *a, **k: (True, []))
+        self.patch(bms, "_load_early_codes",
+                   lambda: {"slips": []})
+        self.patch(bms, "_load_early_booking",
+                   lambda: {"slips": {}})
+        self.patch(bms, "bind_live",
+                   lambda leg, cache: (
+                       tomb_bound_sel(leg["eventId"]), None))
+        self.patch(bms, "kickoff_recheck", lambda sel: True)
+        self.patch(bms, "create_code", self.fake_create)
+        shadow = types.SimpleNamespace(
+            assert_no_shadow_in_slips=lambda *a, **k: None,
+            ShadowLegInSlipError=type("ShadowLegInSlipError",
+                                      (Exception,), {}))
+        old_shadow = sys.modules.get("shadow")
+        sys.modules["shadow"] = shadow
+        self.addCleanup(
+            lambda: sys.modules.__setitem__("shadow", old_shadow)
+            if old_shadow is not None
+            else sys.modules.pop("shadow", None))
+        sys.argv = ["book_main_slips.py", "--book", "--fallback",
+                    "--run-dir", run, "--out-dir", run] + \
+            (["--force"] if force else [])
+        before = self.inventory(run)
+        code, out = self.invoke(bms.main)
+        return code, out, before, self.inventory(run)
+
+    def run_pipeline(self, force=False, generation=TOMB_GEN):
+        run = self.run_dir()
+        leg = tomb_slip_leg()
+        slip = {"name": "3 odds", "category": "three_odds",
+                "legs": [leg]}
+        self.write_json(
+            os.path.join(run, "booking_2026-12-26_journal.json"),
+            {"slips": {},
+             "cancelled_tombstones": [
+                 make_tombstone("three_odds",
+                                generation=generation)]})
+        self.patch(BSA, "suite_gate_or_stop", lambda run: True)
+        self.patch(BSA.board_generation, "resolve_from_files",
+                   lambda *a, **k: TOMB_GEN)
+        self.patch(BSA.board_generation, "conflict_in_paths",
+                   lambda paths: None)
+        self.patch(BSA, "require_slip_gate", lambda: None)
+        self.patch(BSA, "executing_head",
+                   lambda: ("a" * 40, "executing head aaaa"))
+        self.patch(BSA, "refuse_if_withheld",
+                   lambda *a, **k: None)
+        self.patch(BSA, "load_slips",
+                   lambda run: ({"slips": [slip]}, [slip]))
+        self.patch(BSA, "_load_slips_config", lambda cfg: None)
+        self.patch(BSA, "booking_order_slips",
+                   lambda slips, cfg, doc: slips)
+        self.patch(BSA, "load_early_codes",
+                   lambda run: {"slips": []})
+        self.patch(BSA, "load_early_booking",
+                   lambda run: {"slips": {}})
+
+        def fetch_listing():
+            self.network["n"] += 0
+            return {}
+        self.patch(BSA, "fetch_listing", fetch_listing)
+        self.patch(BSA, "_build_reprice_ctx",
+                   lambda *a, **k: None)
+
+        class FakeFetcher:
+            def __init__(self, cache):
+                self.pacer = types.SimpleNamespace(interval=0)
+
+            def prefetch(self, eids, label="", deadline=None):
+                return {"fetched": 0, "cached": 0, "errors": 0,
+                        "elapsed": 0.0}
+        self.patch(BSA, "EventFetcher", FakeFetcher)
+        self.patch(BSA, "bind_leg",
+                   lambda leg, cache, listing, ctx, **kw:
+                       (tomb_bound_sel(leg["eventId"]), None, {}))
+        self.patch(BSA, "_reprice_reason", lambda *a, **k: None)
+        self.patch(BSA, "enforce_exact_legs",
+                   lambda name, cat, current, cfg: (current, []))
+        self.patch(BSA, "slip_target",
+                   lambda *a, **k: (1, None, None, 50, False,
+                                    "plain"))
+        self.patch(BSA, "backfill_after_gate",
+                   lambda *a, **k: [])
+        self.patch(BSA, "build_bind_audit", lambda *a, **k: {})
+        self.audit_writes = {"n": 0}
+
+        def write_audit(out_dir, date, mode, audit):
+            self.audit_writes["n"] += 1
+            return os.path.join(out_dir, "bind_audit.json")
+        self.patch(BSA, "write_bind_audit", write_audit)
+        self.patch(BSA, "create_code", self.fake_create)
+        self.patch(BSA, "verify_code",
+                   lambda *a, **k: (True, {}))
+        sys.argv = ["book_slips_api.py", "--book",
+                    "--run-dir", run] + \
+            (["--force"] if force else [])
+        before = self.inventory(run)
+        code, out = self.invoke(BSA.main)
+        return code, out, before, self.inventory(run)
+
+    def four_bookers(self, **kwargs):
+        out = []
+        for category, runner in (
+                ("early_slip", self.run_early),
+                ("feeling_lucky", self.run_feeling),
+                ("three_odds", self.run_main),
+                ("three_odds", self.run_pipeline)):
+            before_mints = self.mints["n"]
+            result = runner(**kwargs)
+            out.append((category, result + (
+                self.mints["n"] - before_mints,)))
+        return out
+
+    def test_tombstone_blocks_after_hand_deletion(self):
+        # Slip entry deleted by hand, code file and receipts
+        # absent, no rival skip cause: the tombstone alone stops
+        # every booker before any mint.
+        for category, result in self.four_bookers():
+            with self.subTest(category=category):
+                self.assert_tombstone_refusal(result, category)
+
+    def test_tombstone_blocks_under_force(self):
+        for category, result in self.four_bookers(force=True):
+            with self.subTest(category=category):
+                self.assert_tombstone_refusal(result, category)
+
+    def test_force_without_tombstone_unchanged(self):
+        entry = {"status": "booked", "code": "OLDCODE12",
+                 "generation_id": TOMB_GEN,
+                 "board_fingerprint": "a" * 64,
+                 "booked": 1, "totalOdds": 1.5}
+        code, out, _before, _after = self.run_feeling(
+            force=True,
+            journal_doc={"slips": {"feeling_lucky": entry}},
+            code_doc={"generation_id": TOMB_GEN,
+                      "board_fingerprint": "a" * 64})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.mints["n"], 1, out)
+
+    def test_tombstone_malformed_aborts(self):
+        base = make_tombstone("three_odds")
+        variants = []
+        for field, bad in (("code_hash", "xyz"),
+                           ("leg_set_hash", "xyz"),
+                           ("category", 7),
+                           ("generation_id", 7),
+                           ("cancelled_at_utc", "not-a-time"),
+                           ("reason", 7)):
+            row = dict(base, **{field: bad})
+            variants.append((field, row))
+        row = dict(base)
+        del row["reason"]
+        variants.append(("reason", row))
+        variants.append(("code", dict(base, code=TOMB_CODE)))
+        for field, row in variants:
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError) as ctx:
+                    booking_journal.validate_journal(
+                        {"slips": {},
+                         "cancelled_tombstones": [row]})
+                self.assertIn(field, str(ctx.exception))
+                self.assertNotIn(TOMB_CODE, str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.validate_journal(
+                {"slips": {}, "cancelled_tombstones": "nope"})
+        self.assertIn("cancelled_tombstones", str(ctx.exception))
+        # Gate order: a corrupt tombstone beside a red suite
+        # names the suite stop first and touches nothing.
+        bad = dict(base, code_hash="xyz")
+        code, out, before, after = self.run_early(
+            suite_ok=False,
+            journal_doc={"slips": {},
+                         "cancelled_tombstones": [bad]})
+        self.assertEqual(code, 2, out)
+        self.assertIn("suite", out.lower())
+        self.assertNotIn("tombstone", out.lower())
+        self.assertEqual(self.mints["n"], 0)
+        self.assert_inventory_unchanged(before, after)
+
+    def test_tombstone_duplicate_identical_aborts(self):
+        row = make_tombstone("three_odds")
+        with self.assertRaises(ValueError) as ctx:
+            booking_journal.validate_journal(
+                {"slips": {},
+                 "cancelled_tombstones": [row, dict(row)]})
+        self.assertIn(TOMB_CODE_HASH[:12], str(ctx.exception))
+        self.assertNotIn(TOMB_CODE, str(ctx.exception))
+
+    def test_tombstone_writer_append_only(self):
+        run = self.run_dir()
+        path = os.path.join(run, "journal.json")
+        leg_hash = make_tombstone("three_odds")["leg_set_hash"]
+        first = booking_journal.record_cancelled_tombstone(
+            path, TOMB_CODE, "three_odds", TOMB_GEN, leg_hash,
+            "cancelled; do not use",
+            cancelled_at_utc="2026-12-26T01:00:00+00:00")
+        self.assertEqual(first["code_hash"], TOMB_CODE_HASH)
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+        self.assertNotIn(TOMB_CODE, raw)
+        before = self.inventory(run)
+        again = booking_journal.record_cancelled_tombstone(
+            path, TOMB_CODE, "three_odds", TOMB_GEN, leg_hash,
+            "cancelled; do not use",
+            cancelled_at_utc="2026-12-26T01:00:00+00:00")
+        self.assertEqual(again, first)
+        self.assert_inventory_unchanged(before,
+                                        self.inventory(run))
+        booking_journal.record_cancelled_tombstone(
+            path, "OTHERCODE1", "three_odds", TOMB_GEN, leg_hash,
+            "reissued code also cancelled",
+            cancelled_at_utc="2026-12-26T02:00:00+00:00")
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        self.assertEqual(len(doc["cancelled_tombstones"]), 2)
+        self.assertEqual(doc["cancelled_tombstones"][0], first)
+
+    def test_tombstone_writer_conflict_refuses(self):
+        run = self.run_dir()
+        path = os.path.join(run, "journal.json")
+        leg_hash = make_tombstone("three_odds")["leg_set_hash"]
+        booking_journal.record_cancelled_tombstone(
+            path, TOMB_CODE, "three_odds", TOMB_GEN, leg_hash,
+            "cancelled; do not use",
+            cancelled_at_utc="2026-12-26T01:00:00+00:00")
+        before = self.inventory(run)
+        conflicts = (
+            ("category", ("steady_5", TOMB_GEN, leg_hash)),
+            ("generation_id",
+             ("three_odds", "2026-12-27-main-010000-abcdef12",
+              leg_hash)),
+            ("leg_set_hash", ("three_odds", TOMB_GEN, "b" * 64)))
+        for field, args in conflicts:
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError) as ctx:
+                    booking_journal.record_cancelled_tombstone(
+                        path, TOMB_CODE, args[0], args[1], args[2],
+                        "conflicting record")
+                self.assertIn(field, str(ctx.exception))
+                self.assertNotIn(TOMB_CODE, str(ctx.exception))
+                self.assert_inventory_unchanged(
+                    before, self.inventory(run))
+
+    def test_receipts_tombstone_cross_check(self):
+        receipts = {"generation_id": TOMB_GEN,
+                    "cancelled_codes": [TOMB_CODE],
+                    "corrections": [], "receipts": []}
+        failures = delivery_receipts.cross_check_tombstones(
+            receipts, [{"slips": {}}])
+        self.assertTrue(failures)
+        self.assertIn(TOMB_CODE_HASH[:12], " ".join(failures))
+        self.assertNotIn(TOMB_CODE, " ".join(failures))
+        # Category is named where a journal entry proves it.
+        journal = {"slips": {"3 odds": {
+            "code": TOMB_CODE, "category": "three_odds",
+            "booked": 1, "totalOdds": 1.5}}}
+        failures = delivery_receipts.cross_check_tombstones(
+            receipts, [journal])
+        self.assertIn("three_odds", " ".join(failures))
+        # Orphan tombstone: no receipts cancellation names it.
+        empty = {"generation_id": TOMB_GEN, "cancelled_codes": [],
+                 "corrections": [], "receipts": []}
+        failures = delivery_receipts.cross_check_tombstones(
+            empty, [{"slips": {},
+                     "cancelled_tombstones": [
+                         make_tombstone("three_odds")]}])
+        self.assertTrue(failures)
+        self.assertIn("three_odds", " ".join(failures))
+        self.assertIn(TOMB_CODE_HASH[:12], " ".join(failures))
+        self.assertNotIn(TOMB_CODE, " ".join(failures))
+        # Matching pair passes both directions.
+        failures = delivery_receipts.cross_check_tombstones(
+            receipts, [{"slips": {},
+                        "cancelled_tombstones": [
+                            make_tombstone("three_odds")]}])
+        self.assertEqual(failures, [])
+
+    def test_tombstone_different_leg_set_proceeds(self):
+        code, out, _before, _after = self.run_feeling(
+            event="sr:match:2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.mints["n"], 1, out)
+
+    def test_tombstone_null_generation_blocks(self):
+        for category, result in self.four_bookers(
+                force=True, generation=None):
+            with self.subTest(category=category):
+                self.assert_tombstone_refusal(result, category)
+                self.assertIn("null generation", result[1])
+
+    def test_journal_without_tombstones_validates(self):
+        doc = booking_journal.validate_journal({"slips": {}})
+        self.assertEqual(doc["slips"], {})
+        doc = booking_journal.validate_journal({"slips": {
+            "3 odds": {"code": "ABC123", "booked": 1,
+                       "totalOdds": 1.5, "verified": True}}})
+        self.assertEqual(doc["slips"]["3 odds"]["code"], "ABC123")
+        self.assertIsNone(booking_journal.tombstone_match(
+            {"slips": {}}, "three_odds", TOMB_GEN, "b" * 64))
