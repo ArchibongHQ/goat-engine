@@ -106,17 +106,27 @@ SLICE_CAP = re.compile(
     r"|\[\s*(?:" + _BOUND_EXPR + r"\s*:[^\]]*"
     r"|[^:\]]*:\s*" + _BOUND_EXPR + r")\s*\]"
     r"|islice\(.+,\s*(?:\d+\s*[-+*/]\s*\d+|\d+)\s*\)")
+# Count in name selection helpers. The count must end the name or
+# carry a selection noun, so top2_legs and take_3_legs judge
+# while lawful top2_report, first2chars and take2_minutes, where
+# the digit names a report, a width or a wait, do not.
+_COUNT_WORD = (r"(?:one|two|three|four|five|six|seven|eight|nine"
+               r"|ten|eleven|twelve|thirteen|fourteen|fifteen"
+               r"|sixteen|seventeen|eighteen|nineteen|twenty"
+               r"|dozen|\d+)")
+_COUNT_SUFFIX = (r"(?:_?(?:legs|picks|bets|selections|fixtures"
+                 r"|matches|teams|entries|rows|items|candidates))?"
+                 r"\s*\(")
+_SELECT_VERB = (r"(?:first|take|choose|best|pick|select|keep|top"
+                r"|head|grab|shortlist)")
 HELPER_CAP = re.compile(
     r"\b\w*(?:trim|truncate|cap|limit)_(?:to|at)_"
-    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|dozen|\d+)"
-    r"\w*\s*\("
-    r"|\bkeep_(?:one|two|three|four|five|six|seven|eight|nine|ten"
-    r"|dozen|\d+)\s*\("
-    r"|\b(?:first|take|choose|best|pick|select|keep|top|head)"
-    r"(?:_(?:top|best))?_(?:one|two|three|four|five|six|seven"
-    r"|eight|nine|ten|dozen|\d+)\w*\s*\("
-    r"|\b(?:top|first|best|pick|take|choose|select|keep)\d+\w*\s*\("
-    r"|\b(?:keep_best|keep_top|select_best|best_of|top_n|head"
+    + _COUNT_WORD + _COUNT_SUFFIX
+    + r"|\bkeep_" + _COUNT_WORD + _COUNT_SUFFIX
+    + r"|\b" + _SELECT_VERB + r"(?:_(?:top|best))?_"
+    + _COUNT_WORD + _COUNT_SUFFIX
+    + r"|\b" + _SELECT_VERB + r"\d+" + _COUNT_SUFFIX
+    + r"|\b(?:keep_best|keep_top|select_best|best_of|top_n|head"
     r"|first_n|take_first|trim|truncate|limit_to|cap_at|keep|take"
     r"|first|limit|cap)\w*\s*\(.*\,\s*\d+\s*\)",
     re.IGNORECASE)
@@ -147,7 +157,13 @@ FLAG_ASSIGN = re.compile(
     r"|^\s*[\w.]+\.update\s*\(\s*"
     r"(?:\w+\s*=\s*[^,()]+,\s*)*" + _FLAG_NAMES
     + r"\s*=\s*(?:True|False)\b"
-    r"|^\s*[\w.]+\.update\s*\(\s*\{\s*['\"]" + _FLAG_NAMES
+    # A flag key anywhere in the update dict judges, not only
+    # first: key order is ordinary code, so label first and
+    # eligible second is the same fence as eligible first.
+    r"|^\s*[\w.]+\.update\s*\(\s*\{"
+    r"(?:\s*['\"][\w-]+['\"]\s*:\s*"
+    r"(?:\[[^\]]*\]|\{[^}]*\}|\([^)]*\)|[^,{}]+),\s*)*"
+    r"\s*['\"]" + _FLAG_NAMES
     + r"['\"]\s*:\s*(?:True|False)\b")
 SET_DIFF_ASSIGN = re.compile(r"^\s*(\w+)\s*=\s*\1\s*-\s*[\{\[]")
 CONFIG_LIMIT = re.compile(
