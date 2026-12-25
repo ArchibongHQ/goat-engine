@@ -277,10 +277,13 @@ def brier_block(calibration):
 
     Partial or stopped claimed state prints headline model null
     with denominator, present, missing, invalid, excluded, and
-    conflict counts. A present subset mean never reads as the
-    headline. Legacy calibration without claimed provenance
-    keeps the old shape. The note mirrors existing tracker rows
-    so the loader log-loss parser keeps working.
+    conflict counts, and so does a partial market denominator
+    beside a complete claim. A present subset mean never reads
+    as the headline, and a complete denominator names itself
+    complete with no subset mean. Legacy calibration without
+    claimed provenance keeps the old shape. The note mirrors
+    existing tracker rows so the loader log-loss parser keeps
+    working.
     """
     if not calibration:
         return None
@@ -292,7 +295,15 @@ def brier_block(calibration):
     log_k = calibration.get("logloss_market")
     n = calibration.get("n")
     if claimed:
-        status = claimed.get("brier_status")
+        # The outer calibration status is the headline truth: it
+        # is partial when the market denominator is partial even
+        # beside a complete claim. The nested claimed status is
+        # claimed-only. Legacy blocks without an outer status
+        # fall back to the claimed status.
+        status = calibration.get("brier_status") or \
+            claimed.get("brier_status")
+        log_status = calibration.get("log_loss_status") or \
+            claimed.get("log_loss_status")
         note = ("claimed calibration %s (present %s of "
                 "denominator %s, missing %s, invalid %s, "
                 "excluded %s, conflicts %s)"
@@ -301,6 +312,14 @@ def brier_block(calibration):
                    claimed.get("missing"), claimed.get("invalid"),
                    claimed.get("excluded"),
                    claimed.get("conflict_count")))
+        if calibration.get("market_status") == "partial":
+            note += ("; market odds valid %s of present %s, "
+                     "missing %s, invalid %s"
+                     % (calibration.get("market_valid"),
+                        calibration.get("market_denominator",
+                                        claimed.get("present")),
+                        calibration.get("market_missing"),
+                        calibration.get("market_invalid")))
         if status == "complete" and log_m is not None \
                 and log_k is not None:
             note += f"; log-loss {log_m} vs market {log_k}"
@@ -310,7 +329,7 @@ def brier_block(calibration):
         return {"model": model, "market": market, "skill": skill,
                 "note": note, "tracker_version": 2,
                 "brier_status": status,
-                "log_loss_status": claimed.get("log_loss_status"),
+                "log_loss_status": log_status,
                 "denominator": claimed.get("denominator"),
                 "present": claimed.get("present"),
                 "missing": claimed.get("missing"),
@@ -321,13 +340,30 @@ def brier_block(calibration):
                 "basis": "unconditional_win_probability"
                 if claimed.get("present") else None,
                 "source": "claimed_probability_v1",
+                "market_denominator": calibration.get(
+                    "market_denominator"),
+                "market_valid": calibration.get("market_valid"),
+                "market_missing": calibration.get("market_missing"),
+                "market_invalid": calibration.get("market_invalid"),
+                "market_status": calibration.get("market_status"),
+                "market_reason": calibration.get("market_reason"),
                 "brier_present_subset_mean": calibration.get(
                     "brier_present_subset_mean"),
+                # A complete denominator has no subset: count
+                # zero and a complete label, never a diagnostic
+                # label beside the headline rows themselves.
+                # Legacy non-complete blocks keep the diagnostic
+                # default beside their present count.
                 "present_subset_n": calibration.get(
-                    "present_subset_n", claimed.get("present")),
+                    "present_subset_n",
+                    0 if status == "complete"
+                    else claimed.get("present")),
                 "present_subset_label": calibration.get(
                     "present_subset_label",
-                    "present subset diagnostic only, not headline")}
+                    "complete denominator, no subset mean"
+                    if status == "complete"
+                    else "present subset diagnostic only, "
+                         "not headline")}
     if model is None or market is None:
         return None
     if skill is not None and skill > 0:
