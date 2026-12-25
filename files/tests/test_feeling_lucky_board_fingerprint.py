@@ -7,12 +7,14 @@ fresh slip a replaced board requires. No sends, no booking here:
 booking decisions are tested as a pure function and the WhatsApp
 route only writes job files in a temp dir.
 """
+import hashlib
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.dirname(HERE)
@@ -23,6 +25,7 @@ import book_feeling_lucky as book  # noqa: E402
 import build_feeling_lucky as bfl  # noqa: E402
 import create_whatsapp_jobs as cw  # noqa: E402
 import send_feeling_lucky as sfl  # noqa: E402
+import suite_gate  # noqa: E402
 
 DATE = "2026-12-10"
 MSG = "Feeling Lucky message body\n"
@@ -242,6 +245,216 @@ class CronBodyTests(unittest.TestCase):
                              "same day", text.lower(), rel)
             checked += 1
         self.assertGreaterEqual(checked, 1)
+
+
+
+class FeelingSuiteGateCase(unittest.TestCase):
+    """Lane684 c2 probes: shared suite gate in Feeling Lucky.
+
+    Disposable run folder only. Composition is faked to pass
+    and the bookmaker create call is a counting fake, so the
+    suite gate is the only thing that can stop the mint. The
+    key regression is green record plus newer red log: on the
+    predecessor composition reads the record only, so the fake
+    mints. After the fix the gate refuses first.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.run = os.path.join(self.tmp.name, self.today)
+        os.makedirs(self.run)
+        self.fake_creates = []
+        self.composition_calls = []
+        self._saved = {}
+        for name in ("assess_release_composition",):
+            self._saved[name] = getattr(book, name)
+        self._saved_create = book.bms.create_code
+        self._saved_bind = book.bms.bind_live
+        self._saved_block = book.safety_gates.delivered_board_block
+        book.assess_release_composition = self._fake_composition
+        book.bms.create_code = self._fake_create
+        book.bms.bind_live = self._fake_bind
+        book.safety_gates.delivered_board_block = (
+            lambda run, date: None)
+        self.write_json("feeling_lucky.json", {
+            "date": self.today, "board_fingerprint": "a" * 64,
+            "legs": [{"eventId": "sr:match:1", "home": "A",
+                      "away": "B", "market": "Over 2.5",
+                      "outcome": "Yes", "specifier": "total=2.5",
+                      "odds": 2.0}]})
+
+    def tearDown(self):
+        for name, value in self._saved.items():
+            setattr(book, name, value)
+        book.bms.create_code = self._saved_create
+        book.bms.bind_live = self._saved_bind
+        book.safety_gates.delivered_board_block = self._saved_block
+        self.tmp.cleanup()
+
+    def _fake_composition(self, run_dir):
+        self.composition_calls.append(run_dir)
+        return {"booking_allowed": True, "failures": []}
+
+    def _fake_create(self, sels):
+        self.fake_creates.append(sels)
+        return ({"code": "FAKECODE1",
+                 "loadUrl": "https://x.invalid/FAKECODE1",
+                 "ticket_legs": len(sels)}, {})
+
+    def _fake_bind(self, leg, cache):
+        return ({"eventId": leg["eventId"], "marketId": 1,
+                 "outcomeId": 2, "specifier": "total=2.5",
+                 "odds": 2.0, "_match": "A v B",
+                 "_market": "Over 2.5", "_outcome": "Yes",
+                 "_analysed_odds": 2.0}, None)
+
+    def write_json(self, name, doc):
+        with open(os.path.join(self.run, name), "w",
+                  encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    def write_journal(self):
+        self.write_json("feeling_lucky_journal.json", {
+            "date": self.today, "slips": {"feeling_lucky": {
+                "code": "FAKECODE1", "booked": 1,
+                "totalOdds": 2.0,
+                "board_fingerprint": "a" * 64}}})
+
+    def write_record(self, **over):
+        now = datetime.now(timezone.utc)
+        rec = {"status": "PASS", "exit_code": 0,
+               "run_date": self.today, "suite_dir": FILES,
+               "log": "main_suite.log",
+               "ran_line": "Ran 10 tests in 1s",
+               "result_line": "OK (skipped=35)",
+               "log_completed_at_utc": now.isoformat(),
+               "recorded_at_utc": now.isoformat()}
+        rec.update(suite_gate.suite_provenance(FILES))
+        log_text = "Ran 10 tests in 1s\nOK (skipped=35)\n"
+        rec["suite_log_sha256"] = hashlib.sha256(
+            log_text.encode()).hexdigest()
+        rec.update(over)
+        self.write_json("suite_result.json", rec)
+        log_path = os.path.join(self.run, "main_suite.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write(log_text)
+        stamp = datetime.fromisoformat(
+            rec["log_completed_at_utc"]).timestamp()
+        os.utime(log_path, (stamp, stamp))
+
+    def inventory(self):
+        snap = {}
+        for name in sorted(os.listdir(self.run)):
+            path = os.path.join(self.run, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    snap[name] = hashlib.sha256(f.read()).hexdigest()
+        return snap
+
+    def run_book(self, *argv):
+        import contextlib
+        import io
+        out = io.StringIO()
+        old_argv = sys.argv
+        sys.argv = ["book_feeling_lucky.py", "--run-dir", self.run,
+                    *argv]
+        try:
+            with contextlib.redirect_stdout(out):
+                try:
+                    code = book.main()
+                except SystemExit as exc:
+                    code = exc.code
+        finally:
+            sys.argv = old_argv
+        return code, out.getvalue()
+
+    def assert_refused_clean(self, before, code, output, needle):
+        self.assertEqual(code, 2, output)
+        self.assertIn(needle, output)
+        self.assertEqual(self.fake_creates, [])
+        self.assertEqual(self.composition_calls, [])
+        self.assertEqual(self.inventory(), before)
+
+
+class TestFeelingSuiteGate(FeelingSuiteGateCase):
+    def test_feeling_lucky_red_log_after_green_record_refuses(self):
+        self.write_record()
+        log_path = os.path.join(self.run, "early_suite.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write("Ran 10 tests\nFAILED (failures=1)\n")
+        stamp = datetime.now(timezone.utc).timestamp() + 600
+        os.utime(log_path, (stamp, stamp))
+        before = self.inventory()
+        code, output = self.run_book()
+        self.assert_refused_clean(before, code, output,
+                                  "later red result")
+
+    def test_feeling_red_missing_stale_wrong_date_refuse(self):
+        old = (datetime.now(timezone.utc)
+               - timedelta(hours=13)).isoformat()
+        yesterday = (datetime.now(timezone.utc)
+                     - timedelta(days=1)).strftime("%Y-%m-%d")
+        cases = [
+            ("red", {"status": "FAIL", "exit_code": 1,
+                     "result_line": "FAILED (failures=1)"},
+             "red suite stops booking"),
+            ("missing", None, "never recorded"),
+            ("stale", {"recorded_at_utc": old,
+                       "log_completed_at_utc": old}, "stale"),
+            ("wrong-date", {"run_date": yesterday}, "leftover"),
+        ]
+        for label, over, needle in cases:
+            with self.subTest(label=label):
+                for name in ("suite_result.json", "main_suite.log",
+                             "feeling_lucky_journal.json",
+                             "feeling_lucky_code.json"):
+                    path = os.path.join(self.run, name)
+                    if os.path.exists(path):
+                        os.remove(path)
+                self.composition_calls = []
+                if over is not None:
+                    self.write_record(**over)
+                before = self.inventory()
+                code, output = self.run_book()
+                self.assert_refused_clean(before, code, output,
+                                          needle)
+
+    def test_feeling_gate_runs_before_journal_touch(self):
+        self.write_record(status="FAIL", exit_code=1,
+                          result_line="FAILED (failures=1)")
+        self.write_journal()
+        journal_path = os.path.join(
+            self.run, "feeling_lucky_journal.json")
+        stamp = datetime.now(timezone.utc).timestamp() - 3600
+        os.utime(journal_path, (stamp, stamp))
+        before = self.inventory()
+        code, output = self.run_book()
+        self.assert_refused_clean(before, code, output,
+                                  "red suite stops booking")
+        self.assertEqual(os.path.getmtime(journal_path), stamp)
+
+    def test_feeling_journaled_code_skips(self):
+        self.write_record()
+        self.write_journal()
+        before = self.inventory()
+        code, output = self.run_book()
+        self.assertEqual(code, 0, output)
+        self.assertIn("SKIPPED: already journaled", output)
+        self.assertEqual(self.fake_creates, [])
+        self.assertEqual(self.inventory(), before)
+
+    def test_feeling_dry_run_ungated(self):
+        self.write_record(status="FAIL", exit_code=1,
+                          result_line="FAILED (failures=1)")
+        self.write_journal()
+        before = self.inventory()
+        code, output = self.run_book("--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn("SKIPPED: already journaled", output)
+        self.assertNotIn("suite gate: STOP", output)
+        self.assertEqual(self.fake_creates, [])
+        self.assertEqual(self.inventory(), before)
 
 
 if __name__ == "__main__":
