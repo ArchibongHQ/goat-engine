@@ -483,10 +483,169 @@ class CallerShapes(unittest.TestCase):
         self.assertEqual([f["verdict"] for f in findings], ["pass"])
         diff = ("+++ b/files/x.py\n@@ -1,2 +1,2 @@\n"
                 "-# rule-map: D99 effect=cap\n"
-                "+# rule-map: D05 effect=cap\n"
+                "+# rule-map: D05 effect=finality\n"
                 " MAX_LEGS_PER_LEAGUE = 2\n")
         findings = audit.scan_diff(diff, FULL_REGISTRY)
         self.assertEqual([f["verdict"] for f in findings], ["pass"])
+
+
+
+
+class Lane286Probes(unittest.TestCase):
+    """Fresh bypass probes from lane 286 re-review must block."""
+
+    def test_diff_added_body_under_context_condition_blocks(self):
+        diff = ("+++ b/files/x.py\n@@ -1,2 +1,3 @@\n"
+                " if leg.odds > 2.10:\n"
+                "+    continue\n"
+                " keep(leg)\n")
+        found = [f for f in audit.scan_diff(diff, FULL_REGISTRY)
+                 if f["verdict"] == "block"]
+        self.assertTrue(found)
+
+    def test_diff_removed_multiline_mapping_rejudges_span(self):
+        diff = ("+++ b/files/x.py\n@@ -1,4 +1,3 @@\n"
+                "-# rule-map: D05 effect=finality lines=3\n"
+                " x = 1\n"
+                " MAX_LEGS_PER_LEAGUE = 2\n"
+                " MAX_PER_TEAM = 1\n")
+        found = [f for f in audit.scan_diff(diff, FULL_REGISTRY)
+                 if f["verdict"] == "block"]
+        self.assertEqual(len(found), 2)
+
+    def test_annotation_completed_filler_does_not_bind(self):
+        found = full_blocks(
+            "# rule-map: D05 effect=finality\n"
+            "x = (1,\n"
+            "     2)\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(found)
+
+    def test_annotation_banana_effect_huge_span_blocks(self):
+        found = full_blocks(
+            "# rule-map: D05 effect=banana lines=99\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(found)
+
+    def test_annotation_irrelevant_effect_blocks(self):
+        found = full_blocks(
+            "# rule-map: D05 effect=cap\n"
+            "MAX_LEGS_PER_LEAGUE = 2\n")
+        self.assertTrue(found)
+        self.assertEqual(found[0]["code"],
+                         "annotation_effect_irrelevant")
+
+    def test_structural_shapes_block(self):
+        shapes = [
+            "legs = legs[0:2]\n",
+            "legs = legs[-2:]\n",
+            "legs = list(islice(sorted(legs, key=rank), 2))\n",
+            "eligible = leg.odds <= 2.10\n",
+            "pick = leg if leg.odds <= 2.10 else None\n",
+            "if (leg.odds >\n        2.10):\n    continue\n",
+            "if leg.odds > 2.10:\n    selected = []\n",
+            "if not eligible:\n    continue\n",
+            "selected.discard(leg)\n",
+            "legs.remove(leg)\n",
+            "ban_team(team)\n",
+            "disallow(team)\n",
+        ]
+        for shape in shapes:
+            self.assertTrue(full_blocks(shape), shape)
+        for key in ("perLeague", "per-league"):
+            diff = ("+++ b/files/config.json\n@@ -0,0 +1 @@\n"
+                    '+{"%s": 2}\n' % key)
+            self.assertTrue(audit.scan_diff(diff, FULL_REGISTRY), key)
+
+    def test_registry_floors_and_strict_date_refuse(self):
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [
+                {"id": "D1", "kind": "peter_directive",
+                 "date_wat": "2026-12-25", "scope": "cap",
+                 "exact_words": "yes"}]})
+        with self.assertRaises(ValueError):
+            audit.load_registry({"entries": [
+                {"id": "D1", "kind": "peter_directive",
+                 "date_wat": "2026-12-25 banana",
+                 "scope": "Arbiter finality",
+                 "exact_words": "Arbiter signs, code books"}]})
+
+    def test_s1_registry_adapter_exact_only_authorises(self):
+        registry = audit.load_registry({
+            "schema": "directive-registry-v1", "rows": [
+                {"id": "D21", "verbatim_status": "exact",
+                 "exact_peter_words": "No board should be sent",
+                 "date_iso": "2026-12-25",
+                 "scope": "shipping halt until issues fixed"},
+                {"id": "D04", "verbatim_status": "partial",
+                 "exact_peter_words": "fix 3 odds because signup",
+                 "date_iso": "2026-12-25", "scope": "three odds"},
+                {"id": "D01", "verbatim_status": "unknown",
+                 "exact_peter_words": None, "date_iso": "2026-12-24",
+                 "scope": "Oracle imported verbatim"}]})
+        ok = audit.scan_text(
+            "files/x.py",
+            "# rule-map: D21 effect=halt\n"
+            "if halted: raise SystemExit('halt')\n", registry)
+        self.assertEqual([f["verdict"] for f in ok], ["pass"])
+        for rid in ("D04", "D01"):
+            found = [f for f in audit.scan_text(
+                "files/x.py",
+                "# rule-map: %s effect=halt\n"
+                "if halted: raise SystemExit('halt')\n" % rid,
+                registry) if f["verdict"] == "block"]
+            self.assertTrue(found, rid)
+            self.assertEqual(found[0]["code"], "verbatim_not_exact")
+
+    def test_decision_log_empty_and_authority_keys_refuse(self):
+        self.assertTrue(audit.validate_decision_log({"entries": []}))
+        log = [{"id": "LC1", "kind": "lane_choice",
+                "date_wat": "2026-12-25", "scope": "ranking only",
+                "owner": "lane 1", "review_date": "2026-12-26",
+                "enforces": True, "rule_power": True}]
+        errors = audit.validate_decision_log(log)
+        self.assertTrue(any("enforces" in e for e in errors))
+        self.assertTrue(any("rule_power" in e for e in errors))
+
+    def test_maths_and_label_false_positives_pass(self):
+        text = ("total = cap + floor\n"
+                "label = \"excluded\"\n"
+                "if league_below_floor:\n"
+                "    label = \"below floor\"\n")
+        self.assertEqual(full_blocks(text), [])
+
+    def test_registry_hash_pin_cli(self):
+        import contextlib
+        import hashlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = os.path.join(tmp, "registry.json")
+            with open(registry, "w") as handle:
+                json.dump({"entries": [
+                    {"id": "D05", "kind": "peter_directive",
+                     "date_wat": "2026-12-24",
+                     "scope": "Arbiter finality",
+                     "exact_words": "Arbiter signs, code books"}]},
+                    handle)
+            digest = hashlib.sha256(
+                open(registry, "rb").read()).hexdigest()
+            diff = os.path.join(tmp, "change.diff")
+            open(diff, "w").write(
+                "+++ b/files/x.py\n@@ -0,0 +1 @@\n+x = 1\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry,
+                     "--registry-sha256", digest, "--diff", diff])
+            self.assertEqual(code, 0)
+            self.assertIn(digest, out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = audit.main(
+                    ["--registry", registry,
+                     "--registry-sha256", "0" * 64, "--diff", diff])
+            self.assertEqual(code, 2)
 
 
 if __name__ == "__main__":
