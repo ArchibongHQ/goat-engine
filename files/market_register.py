@@ -189,7 +189,11 @@ def canonical_market_identity(market, specifier=""):
     spec = str(specifier or "").strip().lower()
     return (display_market_name(market, specifier).lower(), spec)
 
-_GG_MARKERS = ("gg/ng", "btts", "both teams to score", "both teams")
+# Markers are in normalised market form (lane 433): the GG arm
+# judges the same token form as every other register arm, so
+# "GG-NG", "GG NG" and a hyphenated or double-spaced
+# "Both Teams To Score" carry the marker the plain spellings do.
+_GG_MARKERS = ("gg ng", "btts", "both teams to score", "both teams")
 
 
 def is_gg_no(market, outcome, family=None):
@@ -198,20 +202,24 @@ def is_gg_no(market, outcome, family=None):
     exactly like Under, only GG-Yes whitelisted). GG-Yes is never
     banned by this check. Half GG/NG mixed outcomes (Yes/No,
     No/Yes) are not flagged; that decision is in the run rules."""
-    m = (market or "").strip().lower()
+    m = _normalised_market(market)
     o = (outcome or "").strip().lower()
     fam = (family or "").strip().lower()
     oc = _re.sub(r"[^a-z0-9]", "", o)
-    if fam in ("btts", "gg_ng", "both_teams_to_score") \
-            and oc in ("no", "n", "ng"):
+    tokens = _re.findall(r"[a-z0-9]+", o)
+    # Separator spellings judge as the code: "N/G" is NG. An
+    # annotated No side judges by its first token, so
+    # "No (GG No)" bans. Mixed "No/Yes" stays unflagged by
+    # the docstring decision above.
+    no_side = (oc in ("no", "n", "ng", "ggno", "bttsno")
+               or (tokens[:1] == ["no"] and tokens[1:2] != ["yes"])
+               or ("&" in o
+                   and oc.endswith(("no", "ggno", "bttsno"))))
+    if fam in ("btts", "gg_ng", "both_teams_to_score") and no_side:
         return True
     if not any(marker in m for marker in _GG_MARKERS):
         return False
-    # Separator spellings judge as the code: "N/G" is NG.
-    return (oc in ("no", "n", "ng", "ggno", "bttsno")
-            or oc.startswith("no(")
-            or ("&" in o
-                and oc.endswith(("no", "ggno", "bttsno"))))
+    return no_side
 
 
 LOW_GOAL_BOUNDS = ("0-1", "0-2", "0", "1-2")
@@ -277,15 +285,22 @@ def is_under_direction(market, outcome, family=None):
     # Yes banned, No allowed.
     market_tokens = set(re.findall(r"[a-z]+", m))
     outcome_tokens = set(re.findall(r"[a-z]+", o))
+    outcome_token_list = re.findall(r"[a-z0-9]+", o)
     if "under" in market_tokens and "over" not in market_tokens \
             and "both halves under" not in m \
             and "yes" in outcome_tokens:
         return True
     # Exact zero goals is the Under side in exact clothing:
     # Exact Goals "0", Multigoals "No goal" and Which Team
-    # To Score "None" all win only on no goals.
+    # To Score "None" all win only on no goals. The outcome
+    # judges by token form (lane 433), so "No-goal",
+    # "No goals" and a double-spaced "No  goal" ban like
+    # "No goal", while "No goal or 1 goal" names another
+    # count beside zero and stays lawful.
     if ("exact goals" in m or "multigoals" in m) \
-            and o in ("0", "no goal"):
+            and outcome_token_list in (
+                ["0"], ["no", "goal"], ["no", "goals"],
+                ["0", "goals"], ["zero", "goals"]):
         return True
     if "which team to score" in m and o == "none":
         return True
@@ -344,7 +359,9 @@ def is_under_direction(market, outcome, family=None):
     # count, including zero, is lawful.
     if ("exact goals" in m or "multigoals" in m
             or "goal range" in m) and (
-            o == "no goal"
+            outcome_token_list in (
+                ["no", "goal"], ["no", "goals"],
+                ["0", "goals"], ["zero", "goals"])
             or o.replace(" ", "") in LOW_GOAL_BOUNDS):
         return True
     if "excluded" in m and o.replace(" ", "").endswith("+"):
