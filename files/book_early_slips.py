@@ -353,6 +353,7 @@ def bind_live(leg, event_cache):
 # nothing books, which is the safe direction.
 import booking_journal  # noqa: E402 journal schema, hashes, atomic writes
 import booking_links  # noqa: E402 validated share code and load URL
+import safety_gates  # noqa: E402 authoritative withheld and hard blockers
 from suite_gate import (  # noqa: E402,F401
     SUITE_LOG_NAMES,
     SUITE_MAX_AGE,
@@ -416,6 +417,13 @@ def main():
 
     # Suite stop rule: refuse before any live binding or E3 call.
     if not suite_gate_or_stop(RUN):
+        return 2
+    # Authoritative withheld stop, same rule as the main bookers:
+    # an open withheld event or explicit hard blockers record
+    # refuses minting beside any stale gate pass.
+    block = safety_gates.authoritative_withheld_block(RUN, DATE)
+    if block:
+        print("REFUSED: %s; refusing to book" % block)
         return 2
 
     event_cache = {}

@@ -19,6 +19,9 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import safety_gates  # noqa: E402 authoritative withheld and codes proof
+
 WAT = timezone(timedelta(hours=1))
 CLOSING_ALARM_BELOW = 0.90  # D27A
 
@@ -185,6 +188,16 @@ def run_scoring(date, run_dir, runner=None, scoring_script=None):
             raise ScoringFault(
                 "scoring date %s does not match board date %s"
                 % (date, run_date))
+    # Delivered board stop: a withheld, superseded or codeless
+    # board never enters headline scoring, whatever a stale gate
+    # pass or validator log from its generation recorded. The
+    # report files are not required here; booked codes are the
+    # delivered proof scoring needs.
+    block = safety_gates.delivered_board_block(
+        run_dir, date, require_reports=False)
+    if block:
+        raise ScoringFault(
+            "scoring refused for %s: %s" % (date, block))
     picks = _selection_picks(_rows(
         _load_json(os.path.join(run_dir, "verdicts.json")),
         "verdicts.json"))

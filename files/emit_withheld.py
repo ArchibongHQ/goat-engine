@@ -934,6 +934,17 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
                 return 2
             else:
                 failing = core
+    # Explicit hard blockers always emit, on every board shape.
+    # Before 25 Dec 2026 they were consulted only on the clean
+    # verifier empty slips path, so a non-empty board withheld on
+    # a pending owner ruling beside a clean checklist and a stale
+    # passed release gate produced no machine readable withheld
+    # event and the morning watcher had nothing to read.
+    explicit = _explicit_blockers(run_dir)
+    if explicit:
+        known = {it.get("id") for it in failing}
+        failing = failing + [b for b in explicit
+                             if b.get("id") not in known]
     if any(not _is_booking_pending(it) for it in failing):
         failing = [it for it in failing
                    if not _is_booking_pending(it)]

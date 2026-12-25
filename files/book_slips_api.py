@@ -129,6 +129,7 @@ from market_register import is_gg_no, is_simulated_fixture  # noqa: E402
 import booking_journal  # journal schema, leg hashes, atomic writes
 import booking_links  # shared proven market aliases
 import run_date as _run_date  # one calendar date from any run label
+import safety_gates  # authoritative withheld event and hard blockers
 
 # Suite stop gate (23 Dec 2026), shared with the early and main
 # bookers: the same suite_gate.py check, so the 01:00 pipeline
@@ -3170,7 +3171,17 @@ def refuse_if_withheld(run_dir):
     release_gate.json that says passed. Absent, corrupt or
     failed gate record all refuse with exit 2, same shape as a
     corrupt journal. Dry runs mint nothing and are not gated
-    here; the minting path is."""
+    here; the minting path is. An open withheld event or an
+    explicit hard blockers record also refuses, and a stale
+    passed release gate from an earlier generation never
+    overrides either record (25 Dec 2026: the board stood
+    withheld on pending owner rulings while release_gate.json
+    still recorded the earlier pass)."""
+    block = safety_gates.authoritative_withheld_block(
+        run_dir, _run_date.run_date(run_dir))
+    if block:
+        print("FATAL: %s; refusing to book" % block)
+        raise SystemExit(2)
     if os.path.exists(os.path.join(run_dir,
                                    "withheld_release_gate.txt")):
         print("FATAL: withheld_release_gate.txt present, board "
@@ -3185,8 +3196,9 @@ def refuse_if_withheld(run_dir):
         print(f"FATAL: release_gate.json unreadable ({e}); "
               "refusing to book without a passed release gate")
         raise SystemExit(2)
-    if not isinstance(gate, dict) or gate.get("passed") is not True:
-        print("FATAL: release gate did not pass "
+    if not isinstance(gate, dict) or gate.get("passed") is not True \
+            or gate.get("withheld") is True:
+        print("FATAL: release gate did not pass cleanly "
               f"({gate_path}); refusing to book")
         raise SystemExit(2)
 

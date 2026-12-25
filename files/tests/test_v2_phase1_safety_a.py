@@ -101,6 +101,8 @@ class ScoringCallerTests(unittest.TestCase):
     def test_artifact_written_only_after_runner_success(self):
         self.write("manifest.json", {"run_date": "2026-12-18"})
         picks = [pick()]
+        self.write("codes.json", {"date": "2026-12-18", "codes":
+                                  {"3 odds": "ABC123"}})
         self.write("verdicts.json", picks)
         self.write("closing_prices.json",
                    [dict(picks[0], closing_odds=1.9)])
@@ -127,6 +129,8 @@ class ScoringCallerTests(unittest.TestCase):
         # not a duplicate. Closing prices are keyed by eventId
         # with market_id and odds.
         self.write("manifest.json", {"run_date": "2026-12-22"})
+        self.write("codes.json", {"date": "2026-12-22", "codes":
+                                  {"3 odds": "ABC123"}})
         sel = {"eventId": "sr:match:1", "market": "Home Team Or Over X.5",
                "market_id": "548", "specifier": "total=2.5",
                "outcome": "Yes"}

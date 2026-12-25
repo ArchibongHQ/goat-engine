@@ -90,6 +90,7 @@
     "slip_contract.py",
     "book_main_slips.py",
     "suite_gate.py",
+    "safety_gates.py",
     "one_engine.py",
     "selector_maths.py",
     "slim_events.py",

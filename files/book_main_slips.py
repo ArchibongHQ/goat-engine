@@ -126,6 +126,7 @@ import booking_links  # validated share code and load URL
 import slip_builder
 import empty_majority_gate as _empty_gate
 import run_date as _run_date  # one calendar date from any run label
+import safety_gates  # authoritative withheld event and hard blockers
 # Suite stop gate (23 Dec 2026), shared with the early booker: the
 # same suite_gate.py check, so the main pass cannot book on a red,
 # missing, corrupt, stale, future-dated, wrong-date, stale-tree or
@@ -1267,6 +1268,16 @@ def _main():
     # exactly as in the early booker.
     if args.book and not suite_gate_or_stop(args.run_dir):
         return 2
+    # Authoritative withheld stop: an open withheld event or an
+    # explicit hard blockers record refuses minting even beside a
+    # stale passed release gate or validator log from an earlier
+    # generation. Dry runs mint nothing and stay ungated.
+    if args.book:
+        block = safety_gates.authoritative_withheld_block(
+            args.run_dir, _run_date.run_date(args.run_dir))
+        if block:
+            print("REFUSED: %s; refusing to book" % block)
+            return 2
     if args.book and _contract_mod is None:
         print("REFUSED: slip_contract module absent, booking "
               "manifest cannot be hashed; sync modules first")
