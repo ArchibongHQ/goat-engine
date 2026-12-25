@@ -555,6 +555,11 @@ def _structural_flag_write(text):
 # Ordinary zip, setattr, alias and helper use outside those
 # positions stays clean, and plain dict data holding a flag
 # key stays clean until it flows into a flag write position.
+# Lane754 closes the lane748 fail-open spellings inside those
+# families: a subscript key built by concatenation or a call,
+# a runtime write through vars of a hinted receiver, a tracked
+# mapping mutated at runtime before it flows, and a renamed
+# container alias carrying the hint until reassigned.
 # Cross-file helpers, reflection beyond a folded getattr
 # name, branch-sensitive dataflow and loop-carried shapes
 # stay human review: statements walk in source order, both
@@ -592,11 +597,21 @@ def _pure_merge_name(name):
 _UNJUDGED = "unjudged_computed_rule"
 
 
+def _unwrap_vars(node):
+    """vars(obj) writes the object dict; judge the object."""
+    if isinstance(node, ast.Call) and isinstance(
+            node.func, ast.Name) and node.func.id == "vars" \
+            and len(node.args) == 1 and not node.keywords:
+        return node.args[0]
+    return node
+
+
 def _dotted(node):
     parts = []
     while isinstance(node, ast.Attribute):
         parts.append(node.attr)
         node = node.value
+    node = _unwrap_vars(node)
     if isinstance(node, ast.Subscript):
         return _dotted(node.value)
     if isinstance(node, ast.Name):
@@ -605,7 +620,20 @@ def _dotted(node):
     return ""
 
 
-def _container_hint(node, env):
+def _root_name(node):
+    node = _unwrap_vars(node)
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = _unwrap_vars(node.value)
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+_SINGULAR_SEGMENTS = _CONTAINER_SEGMENTS - {
+    "legs", "rows", "picks", "selections", "fixtures",
+    "candidates", "entries", "bets", "slips", "teams",
+    "matches", "finals"}
+
+
+def _segment_hint(node, segments_wanted):
     dotted = _dotted(node)
     if not dotted:
         return False
@@ -613,7 +641,24 @@ def _container_hint(node, env):
     for part in dotted.split("."):
         spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", part)
         segments.extend(s.lower() for s in spaced.split("_") if s)
-    return bool(_CONTAINER_SEGMENTS.intersection(segments))
+    return bool(segments_wanted.intersection(segments))
+
+
+def _alias_hint(node, env, position):
+    root = _root_name(node)
+    entry = (env or {}).get(root) if root else None
+    return bool(entry and entry[0] == "container"
+                and entry[1][position])
+
+
+def _container_hint(node, env):
+    return _alias_hint(node, env, 0) or _segment_hint(
+        node, _CONTAINER_SEGMENTS)
+
+
+def _singular_hint(node, env):
+    return _alias_hint(node, env, 1) or _segment_hint(
+        node, _SINGULAR_SEGMENTS)
 
 
 def _map_state(entries=None, unknown_keys=False, unknown_parts=()):
@@ -648,6 +693,24 @@ def _state_verdict(state, base_names=(), allow_unjudged=True):
            for part in state["unknown_parts"]):
         return _UNJUDGED
     return None
+
+
+def _copy_env(env):
+    """Scope copy with tracked mapping states copied too.
+
+    A mutation inside a function or class body must not rewrite
+    the tracked state the outer scope judges later flows by.
+    """
+    out = {}
+    for name, entry in env.items():
+        if entry and entry[0] == "mapping":
+            state = entry[1]
+            out[name] = ("mapping", _map_state(
+                state["entries"], state["unknown_keys"],
+                state["unknown_parts"]))
+        else:
+            out[name] = entry
+    return out
 
 
 class _ComputedJudge:
@@ -855,7 +918,7 @@ class _ComputedJudge:
         return returns
 
     def helper_env(self, node, fn, env, depth):
-        bound = dict(env)
+        bound = _copy_env(env)
         params = [arg.arg for arg in fn.args.posonlyargs]
         params += [arg.arg for arg in fn.args.args]
         for name, arg in zip(params, node.args):
@@ -1074,7 +1137,15 @@ class _ComputedJudge:
                 return entry
             if node.id == "setattr":
                 return ("builtin_setattr", None)
+            if _container_hint(node, env):
+                return ("container", (True,
+                                      _singular_hint(node, env)))
             return ("unknown", None)
+        if _unwrap_vars(node) is not node or isinstance(
+                node, (ast.Attribute, ast.Subscript)):
+            if _container_hint(node, env):
+                return ("container", (True,
+                                      _singular_hint(node, env)))
         if isinstance(node, ast.Call) and isinstance(
                 node.func, ast.Name) and node.func.id == "getattr" \
                 and len(node.args) >= 2:
@@ -1100,8 +1171,7 @@ class _ComputedJudge:
         return ("unknown", None)
 
     # -- call judging -----------------------------------------
-    def judge_update(self, node, args, keywords, env, hint,
-                     receiver_base, depth=0):
+    def _call_mapping_state(self, args, keywords, env, depth):
         args = [arg for arg in args
                 if not self._set_shaped(arg)]
         states = [self.eval_mapping(arg, env, depth)
@@ -1115,7 +1185,52 @@ class _ComputedJudge:
                 entries[keyword.arg] = self.value_state(
                     keyword.value, env, depth)
         states.append(_map_state(entries))
-        state = _merge_states(states)
+        return _merge_states(states)
+
+    def _mutate_tracked(self, receiver, method, node, env,
+                        depth=0):
+        """Merge a mutating call into tracked mapping state.
+
+        patch.update(extra) or a runtime setdefault key makes
+        the earlier tracked state stale; the merged unknown
+        parts and keys make a later flow into a leg block
+        unjudged. A known label mutation merges clean. State
+        mutates in place so a mapping alias shares it.
+        """
+        receiver = _unwrap_vars(receiver)
+        if not isinstance(receiver, ast.Name):
+            return
+        entry = env.get(receiver.id)
+        if not entry or entry[0] != "mapping":
+            return
+        state = entry[1]
+        if method == "update":
+            merged = self._call_mapping_state(
+                node.args, node.keywords, env, depth)
+            state["entries"].update(merged["entries"])
+            state["unknown_keys"] = (state["unknown_keys"]
+                                     or merged["unknown_keys"])
+            state["unknown_parts"].extend(
+                merged["unknown_parts"])
+        elif method == "setdefault" and node.args:
+            known, key = self.fold(node.args[0], env, depth)
+            if known and isinstance(key, str):
+                value = node.args[1] if len(node.args) > 1 \
+                    else None
+                state["entries"][key] = self.value_state(
+                    value, env, depth) if value is not None \
+                    else "literal"
+            elif known:
+                state["entries"][repr(key)] = "other"
+            else:
+                state["unknown_keys"] = True
+        elif method is None and node.args:
+            state["unknown_keys"] = True
+
+    def judge_update(self, node, args, keywords, env, hint,
+                     receiver_base, depth=0):
+        state = self._call_mapping_state(args, keywords, env,
+                                         depth)
         flag_present = any(key in _FLAG_NAME_SET
                            for key in state["entries"])
         self.note(node, _state_verdict(
@@ -1166,14 +1281,17 @@ class _ComputedJudge:
             return
         if isinstance(func, ast.Attribute) \
                 and func.attr in _MUTATING_METHODS:
-            hint = _container_hint(func.value, env)
-            base = _dotted(func.value).split(".")[0]
+            receiver = _unwrap_vars(func.value)
+            hint = _container_hint(receiver, env)
+            base = _dotted(receiver).split(".")[0]
             if func.attr == "update":
                 self.judge_update(node, node.args, node.keywords,
                                   env, hint, base, depth)
             else:
                 self.judge_setdefault(node, node.args, env, hint,
                                       depth)
+            self._mutate_tracked(receiver, func.attr, node, env,
+                                 depth)
             return
         if isinstance(func, ast.Call) and isinstance(
                 func.func, ast.Name) and func.func.id == "getattr" \
@@ -1192,6 +1310,9 @@ class _ComputedJudge:
                         for kw in node.keywords)
                     or node.args):
                 self.note(node, _UNJUDGED)
+            self._mutate_tracked(
+                func.args[0], method if known else None, node,
+                env, depth)
             return
         if isinstance(func, ast.Name):
             entry = env.get(func.id)
@@ -1209,6 +1330,10 @@ class _ComputedJudge:
                          for kw in node.keywords) or (
                         hint and node.args):
                     self.note(node, _UNJUDGED)
+                if receiver and "." not in receiver:
+                    self._mutate_tracked(
+                        ast.Name(id=receiver), method, node, env,
+                        depth)
                 return
             if func.id in ("dict", "zip", "list", "tuple", "set",
                            "str", "getattr", "setattr", "print"):
@@ -1249,21 +1374,38 @@ class _ComputedJudge:
                 self.judge_call(child, env, depth)
 
     # -- assignment judging -----------------------------------
-    @staticmethod
-    def _singular_hint(node, env):
-        dotted = _dotted(node)
-        if not dotted:
+    def _runtime_key_judged(self, node, env, depth=0):
+        """True when a runtime subscript key could name a flag.
+
+        A call, a concatenation or format carrying a string
+        part, and an ambiguous addition of two runtime values
+        could all build the flag name. Arithmetic carrying a
+        numeric literal is list indexing and stays clean.
+        """
+        if isinstance(node, ast.Call):
+            return True
+        if isinstance(node, ast.UnaryOp) and isinstance(
+                node.op, (ast.USub, ast.UAdd, ast.Invert)):
             return False
-        segments = []
-        for part in dotted.split("."):
-            spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", part)
-            segments.extend(s.lower()
-                            for s in spaced.split("_") if s)
-        singular = _CONTAINER_SEGMENTS - {
-            "legs", "rows", "picks", "selections", "fixtures",
-            "candidates", "entries", "bets", "slips", "teams",
-            "matches", "finals"}
-        return bool(singular.intersection(segments))
+        if isinstance(node, ast.BinOp):
+            known_left, left = self.fold(node.left, env, depth)
+            known_right, right = self.fold(node.right, env, depth)
+            if (known_left and isinstance(left, str)) or (
+                    known_right and isinstance(right, str)):
+                return True
+            if isinstance(node.op, (ast.Sub, ast.Div,
+                                    ast.FloorDiv, ast.Pow,
+                                    ast.BitOr, ast.BitAnd,
+                                    ast.BitXor, ast.LShift,
+                                    ast.RShift)):
+                return False
+            numeric = (known_left and isinstance(
+                left, (int, float))
+                and not isinstance(left, bool)) or (
+                known_right and isinstance(right, (int, float))
+                and not isinstance(right, bool))
+            return not numeric
+        return True
 
     def judge_target(self, target, value, env, depth=0):
         if isinstance(target, ast.Attribute) \
@@ -1286,19 +1428,34 @@ class _ComputedJudge:
         if isinstance(target, ast.Subscript):
             if isinstance(target.slice, ast.Slice):
                 return
+            receiver = _unwrap_vars(target.value)
             known, key = self.fold(target.slice, env, depth)
             if known and key in _FLAG_NAME_SET:
                 state = self.value_state(value, env, depth)
                 self.note(target, "unmapped_rule"
                           if state == "literal" else _UNJUDGED)
-            elif not known and self._singular_hint(
-                    target.value, env) and not isinstance(
-                    target.slice, (ast.Call, ast.BinOp)):
+            elif not known and _singular_hint(receiver, env) \
+                    and self._runtime_key_judged(
+                        target.slice, env, depth):
                 # A runtime string key into a singular rule
-                # container could name the flag. A list index
-                # call or arithmetic index, and a plural
-                # container keyed by name, are ordinary writes.
+                # container could name the flag, however the
+                # key is spelled: a name, a concatenation with
+                # a string part, a format call, or any call.
+                # An arithmetic index carrying a numeric
+                # literal, and a plural container keyed by
+                # name, are ordinary writes.
                 self.note(target, _UNJUDGED)
+            if isinstance(receiver, ast.Name):
+                entry = env.get(receiver.id)
+                if entry and entry[0] == "mapping":
+                    state = entry[1]
+                    if known and isinstance(key, str):
+                        state["entries"][key] = \
+                            self.value_state(value, env, depth)
+                    elif known:
+                        state["entries"][repr(key)] = "other"
+                    else:
+                        state["unknown_keys"] = True
             return
         if isinstance(target, ast.Starred):
             self.judge_target(target.value, None, env, depth)
@@ -1378,7 +1535,7 @@ class _ComputedJudge:
                              ast.AsyncFunctionDef)):
             for default in node.args.defaults:
                 self.walk_calls(default, env, depth)
-            bound = dict(env)
+            bound = _copy_env(env)
             params = [arg.arg for arg in node.args.posonlyargs]
             params += [arg.arg for arg in node.args.args]
             params += [arg.arg for arg in node.args.kwonlyargs]
@@ -1392,7 +1549,7 @@ class _ComputedJudge:
             env[node.name] = ("unknown", None)
             return
         if isinstance(node, ast.ClassDef):
-            self.walk_body(node.body, dict(env), depth)
+            self.walk_body(node.body, _copy_env(env), depth)
             env[node.name] = ("unknown", None)
             return
         if isinstance(node, ast.Assign):

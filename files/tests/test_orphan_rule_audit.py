@@ -1366,5 +1366,116 @@ class Lane740ComputedShapes(unittest.TestCase):
         self.assertEqual(full_blocks(text), [])
 
 
+class Lane754FailOpen(unittest.TestCase):
+    """Lane748 fail-open shapes judge like their literal spellings.
+
+    Subscript keys built by concatenation or a call, runtime
+    writes through vars, tracked mappings mutated at runtime,
+    and renamed containers surface unjudged instead of passing
+    clean. Arithmetic indexing, unhinted vars, known label
+    mutation, and unhinted config aliases stay clean.
+    """
+
+    def codes(self, text):
+        return [f["code"] for f in full_blocks(text)]
+
+    def test_subscript_concat_call_runtime_key_blocks(self):
+        folded = "suffix = 'ible'\nleg['elig' + suffix] = False\n"
+        self.assertIn("unmapped_rule", self.codes(folded), folded)
+        unjudged = [
+            "def apply(suffix):\n"
+            "    leg['elig' + suffix] = False\n",
+            "leg[make_key()] = False\n",
+            "def apply(suffix):\n"
+            "    leg['elig{}'.format(suffix)] = False\n",
+            "def apply(prefix, suffix):\n"
+            "    leg[prefix + suffix] = False\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("row[i + 1] = cand\n"
+                  "leg[i * 2] = cand\n"
+                  "leg[-1] = cand\n"
+                  "rows[name] = cand\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_vars_runtime_write_blocks_unhinted_clean(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    vars(leg).update(patch)\n",
+            "def apply(key):\n"
+            "    vars(leg)[key] = False\n",
+            "vars(leg).update(build_patch())\n",
+            "def apply(key):\n"
+            "    vars(leg).setdefault(key, False)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("def apply(obj, patch, key):\n"
+                  "    vars(obj).update(patch)\n"
+                  "    vars(obj)[key] = False\n"
+                  "vars(leg)['seen'] = True\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_tracked_mapping_runtime_mutation_blocks_flow(self):
+        unjudged = [
+            "patch = {'label': 'x'}\n"
+            "patch.update(extra)\n"
+            "leg.update(patch)\n",
+            "def apply(key):\n"
+            "    patch = {'label': 'x'}\n"
+            "    patch[key] = False\n"
+            "    leg.update(patch)\n",
+            "def apply(key):\n"
+            "    patch = {'label': 'x'}\n"
+            "    patch.setdefault(key, False)\n"
+            "    leg.update(patch)\n",
+            "patch = {'label': 'x'}\n"
+            "upd = patch.update\n"
+            "upd(extra)\n"
+            "leg.update(patch)\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        flagged = ("patch = {'label': 'x'}\n"
+                   "patch.update(eligible=False)\n")
+        self.assertIn("unmapped_rule", self.codes(flagged), flagged)
+        lawful = ("patch = {'label': 'x'}\n"
+                  "patch.update({'label': 'y'})\n"
+                  "leg.update(patch)\n"
+                  "other = {'label': 'x'}\n"
+                  "other['label'] = 'y'\n"
+                  "leg.update(other)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+    def test_renamed_container_carries_hint(self):
+        unjudged = [
+            "def apply(patch):\n"
+            "    thing = leg\n"
+            "    thing.update(patch)\n",
+            "def apply(patch):\n"
+            "    thing = leg\n"
+            "    other = thing\n"
+            "    other.update(patch)\n",
+            "def apply(key):\n"
+            "    thing = leg\n"
+            "    thing[key] = False\n",
+        ]
+        for text in unjudged:
+            self.assertIn("unjudged_computed_rule",
+                          self.codes(text), text)
+        lawful = ("def apply(settings):\n"
+                  "    thing = config\n"
+                  "    thing.update(settings)\n"
+                  "def reset(patch):\n"
+                  "    thing = leg\n"
+                  "    thing = config\n"
+                  "    thing.update(patch)\n")
+        self.assertEqual(full_blocks(lawful), [])
+
+
 if __name__ == "__main__":
     unittest.main()
