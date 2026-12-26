@@ -95,8 +95,8 @@ def build_b0():
                             "upper_pct": "73.300000"},
             "per_bin_min_resolved": 300, "clv_n": 2300,
             "clv_denominator": 2772, "mean_clv_pct": "1.250000",
-            "claim": "Synthetic claims bars pass. This fixture proves "
-                     "no real edge."},
+            "claim": "Every claims bar passes. No proven edge is "
+                     "claimed from this snapshot."},
         "denominators": denominators(),
         "claims_policy": {
             "hit_rate_bar": {"scored_days_min": 30,
@@ -105,7 +105,7 @@ def build_b0():
             "clv_bar": {"coverage_min_pct": "80.000000",
                         "close_source_required": True},
             "publishable": True,
-            "reason": "Every synthetic claims bar passes.",
+            "reason": "Every claims bar passes.",
             "close_source": "Synthetic Close Source"},
         "source": {
             "tracker_sha256": "a" * 64, "scores_sha256": "b" * 64,
@@ -140,7 +140,7 @@ def build_b1():
     c["claim"] = ("Confidence is interim judgement. No proven edge is "
                   "claimed from this snapshot.")
     b["claims_policy"]["publishable"] = False
-    b["claims_policy"]["reason"] = "Scored days bar is not met: 17 of 30."
+    b["claims_policy"]["reason"] = "Scored days bar is not met."
     b["claims_policy"]["close_source"] = None
     b["source"]["generation_ids"] = ["synthetic-generation-2026-12-15"]
     b["source"]["signing"]["signed_at_wat"] = "2026-12-18T06:05:00+01:00"
@@ -500,7 +500,7 @@ def _d10_bundle():
         b["calibration"]["mean_clv_pct"] = None
         b["claims_policy"]["publishable"] = False
         b["claims_policy"]["reason"] = (
-            "Closing-line coverage bar is not met: 0 of 0.")
+            "Closing-line coverage bar is not met.")
         b["calibration"]["claim"] = (
             "Confidence is interim judgement. No proven edge is "
             "claimed from this snapshot.")
@@ -763,12 +763,12 @@ def _c08_bundle():
                   "headline_picks": 15, "claimed_confidence_n": 0,
                   "claimed_confidence_denominator": 0,
                   "claimed_confidence_pct": None, "hit_rate_pct": None,
-                  "hit_rate_ci": None,
+                  "hit_rate_ci": None, "per_bin_min_resolved": 15,
                   "claim": "Confidence is interim judgement. No proven "
                            "edge is claimed from this snapshot."})
         b["claims_policy"]["publishable"] = False
         b["claims_policy"]["reason"] = (
-            "Confidence interval bar is not met: interval missing.")
+            "Per-bin resolved bar is not met.")
     return bundle_of(fn=fn)
 
 
@@ -830,7 +830,7 @@ def _c16_bundle():
         b["calibration"]["mean_clv_pct"] = None
         b["claims_policy"]["publishable"] = False
         b["claims_policy"]["reason"] = (
-            "Closing-line coverage bar is not met: exactly 80 percent.")
+            "Closing-line coverage bar is not met.")
         b["calibration"]["claim"] = (
             "Confidence is interim judgement. No proven edge is "
             "claimed from this snapshot.")
@@ -893,6 +893,132 @@ class ScoredRecordRegistryTest(unittest.TestCase):
             self.assertEqual(2, missing)
             self.assertEqual(before,
                              sorted(p.name for p in Path(tmp).iterdir()))
+
+
+class Lane1788ReviewFixTest(unittest.TestCase):
+    """Lane 691 findings, asserted outside the counted registry."""
+
+    def codes(self, result):
+        return [r["code"] for r in result.get("refusals", [])]
+
+    def test_publish_input_types_refuse_without_traceback_or_echo(self):
+        for over, field in [
+                ({"publish_date": 20261225}, "publish_date"),
+                ({"publish_date": "2026-02-30"}, "publish_date"),
+                ({"wording": 42}, "wording"),
+                ({"surface": ["x"]}, "surface"),
+                ({"hero_path": "yes"}, "hero_path"),
+                ({"fetch": "failed"}, "fetch"),
+                ({"fetch": {"state": 7}}, "fetch.state"),
+                ({"unknown_" + SECRET_MARKER: 1}, "input")]:
+            with self.subTest(field=field):
+                result = pub(B0, **over)
+                self.assertEqual(2, result["exit"], result)
+                self.assertIn(field,
+                              [r["field"] for r in result["refusals"]])
+                self.assertNotIn(SECRET_MARKER, sr.render_result(result))
+
+    def test_surface_input_types_refuse_without_traceback_or_echo(self):
+        for over, field in [
+                ({"surfaces": ["x"]}, "surfaces[0]"),
+                ({"surfaces": [{"name": "n", "counts": {"x": "1"}}]},
+                 "surfaces[0].counts"),
+                ({"brand_guide": {"anchors": [7]}},
+                 "brand_guide.anchors[0]"),
+                ({"ticker": {"rendered": "yes"}}, "ticker.rendered"),
+                ({"conversion": {"live_routes_proven_claimed": True}},
+                 "conversion.live_routes_proven_claimed"),
+                ({"rendered": {"phone_visible": [7]}},
+                 "rendered.phone_visible[0]"),
+                ({"freeze_record": {"byte_identity_rows": ["x"]}},
+                 "freeze_record.byte_identity_rows[0]"),
+                ({"latest_signable_scored_date": "not-a-date"},
+                 "latest_signable_scored_date")]:
+            with self.subTest(field=field):
+                result = surf(B0, **over)
+                self.assertEqual(2, result["exit"], result)
+                self.assertIn(field,
+                              [r["field"] for r in result["refusals"]])
+
+    def test_findings_never_echo_caller_text(self):
+        marker = SECRET_MARKER
+        results = [
+            surf(B0, conversion={
+                "text": "Best price " + marker,
+                "live_routes_proven_claimed": 0,
+                "public_proven_routes": 0}),
+            surf(B0, rendered={
+                "candidate_commit": "synthetic-candidate-commit",
+                "homepage_sha256": "c" * 64,
+                "phone_visible": ["Beta " + marker],
+                "desktop_accessible": [], "structured_data": [],
+                "script_strings": []}),
+            surf(B0, surfaces=[{"name": marker,
+                                "counts": {marker: 1}}]),
+            surf(B1, surfaces=[{"name": marker,
+                                "text": "Checked daily " + marker}]),
+            pub(B1, hero_path=True, surface=marker,
+                wording="Dated snapshot today " + marker),
+            surf(B0, freeze_record={
+                "bundle_sha256": B0["bundle_sha256"],
+                "byte_identity_rows": [{
+                    "file": marker, "repository_sha256": "d" * 64,
+                    "space_sha256": "e" * 64,
+                    "public_sha256": "d" * 64}]}),
+        ]
+        for result in results:
+            self.assertNotIn(marker, sr.render_result(result), result)
+
+    def test_exact_reason_and_claim_templates(self):
+        wrong_reason = mut(
+            ["claims_policy", "reason"],
+            "Scored days, per-bin, interval, coverage and close "
+            "source bars all named.", base=B1)
+        self.assertEqual(["publishable_reason_mismatch"],
+                         self.codes(wrong_reason))
+        bare = mut(["claims_policy", "reason"], "coverage", base=B1)
+        self.assertEqual(["publishable_reason_mismatch"],
+                         self.codes(bare))
+        guaranteed = mut(
+            ["calibration", "claim"],
+            "Guaranteed profit. Confidence is interim judgement. "
+            "No proven edge is claimed from this snapshot.", base=B1)
+        self.assertEqual(2, guaranteed["exit"], guaranteed)
+        self.assertEqual(["claim_template_mismatch"],
+                         self.codes(guaranteed))
+
+    def test_zero_decisive_never_publishable(self):
+        def zero(b, rate):
+            c = b["calibration"]
+            c.update({"decisive_picks": 0, "wins": 0, "losses": 0,
+                      "headline_picks": 0, "claimed_confidence_n": 0,
+                      "claimed_confidence_denominator": 0,
+                      "claimed_confidence_pct": None,
+                      "hit_rate_pct": rate,
+                      "hit_rate_ci": ({"lower_pct": "40.000000",
+                                       "upper_pct": "60.000000"}
+                                      if rate else None),
+                      "per_bin_min_resolved": 300,
+                      "claim": "Confidence is interim judgement. "
+                               "No proven edge is claimed from "
+                               "this snapshot."})
+            b["claims_policy"]["publishable"] = False
+            b["claims_policy"]["reason"] = (
+                "Per-bin resolved bar is not met.")
+        rated = mut_fn(lambda b: zero(b, "50.000000"))
+        self.assertEqual(2, rated["exit"], rated)
+        self.assertIn("hit_rate_without_decisive", self.codes(rated))
+        publishable, bar, _r, _c = sr.recompute_claims(
+            bundle_of(fn=lambda b: zero(b, None)))
+        self.assertFalse(publishable)
+        self.assertIn(bar, ("per_bin", "interval"))
+
+    def test_interval_must_contain_hit_rate(self):
+        result = mut(["calibration", "hit_rate_ci"],
+                     {"lower_pct": "80.000000",
+                      "upper_pct": "90.000000"})
+        self.assertEqual(["hit_rate_interval_excludes_rate"],
+                         self.codes(result))
 
 
 if __name__ == "__main__":
