@@ -227,6 +227,16 @@ def pipeline_env(run_dir, manifest_path, regen_time):
         "GOAT_REGEN_TIME_WAT": stamp,
     }
     env.update(GOVERNING_ROLLOUT_FLAGS)
+    # Lane 747: the judge dark-slot flag is deleted, never
+    # inherited. Census lane739 found it set nowhere searched,
+    # but run_step copies the full parent environment, so a
+    # stray parent value, padded or exact, would reach the
+    # producer and arm a dark Claude or Vercel judge route
+    # beside route, connector, and model settings. Arming a
+    # dark route requires deliberately placing the flag in the
+    # immediate checker environment; no pipeline path forwards
+    # it. Route, connector, and model names still forward.
+    env["GOAT_JUDGE_DARK_SLOT"] = None
     return env
 
 
@@ -310,7 +320,8 @@ def record_fresh_suite(run_dir, suite_dir=None, runner=None):
     env = {key: value for key, value in os.environ.items()
            if key not in ROLLOUT_FLAGS
            and key not in ("GOAT_RUN_DIR", "GOAT_REGEN_MANIFEST",
-                           "GOAT_REGEN_TIME_WAT")}
+                           "GOAT_REGEN_TIME_WAT",
+                           "GOAT_JUDGE_DARK_SLOT")}
     exit_code = (runner or _run_fresh_suite)(
         command, resolved, env, log_path)
     import suite_gate
@@ -1005,6 +1016,10 @@ def run_step(name, cmd, run_dir, env_extra=None, timeout_s=None):
             env.pop(key, None)
         else:
             env[key] = str(value)
+    # Lane 747 defence in depth: even a caller that bypasses
+    # pipeline_env, or an env_extra that tries to set it, cannot
+    # pass the judge dark-slot flag to any regeneration step.
+    env.pop("GOAT_JUDGE_DARK_SLOT", None)
     bound = _step_timeout_s(timeout_s, env)
     print(f"[regen] step {name}: {' '.join(cmd)} "
           f"(timeout {bound:g} seconds)")

@@ -3430,6 +3430,16 @@ def _judge_environ_from_args(args, environ=None):
     credential value.
     """
     judge_environ = dict(environ or {})
+    # Lane 747: never forward an inherited dark-slot flag to
+    # the checker. The producer main passes the full process
+    # environment here, so without this strip a stray parent
+    # value, padded or exact, would arm a dark Claude or
+    # Vercel route beside the forwarded route, connector, and
+    # model names. The fence in arbiter_judge is unchanged:
+    # arming still works only when the flag is deliberately
+    # placed in the immediate checker environment, the explicit
+    # test harness path, never by inheritance through here.
+    judge_environ.pop("GOAT_JUDGE_DARK_SLOT", None)
     pairs = (
         ("judge_route", "GOAT_JUDGE_ROUTE"),
         ("judge_gemini_connector", "GOAT_JUDGE_GEMINI_CONNECTOR"),
