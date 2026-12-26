@@ -4404,7 +4404,8 @@ def _arbiter_disclosure_line(verdicts, slips):
     known_causes = {
         "credential_route_not_configured",
         "credential_route_unavailable", "token_pass_not_purchased",
-        "judge_route_disabled", "judge_route_misconfigured",
+        "judge_route_disabled", "judge_route_dark_slot_required",
+        "judge_route_misconfigured",
         "authentication_failed", "rate_limited",
         "provider_unavailable", "provider_rejected_request",
         "timeout", "network_unavailable", "malformed_response",
@@ -4485,6 +4486,18 @@ def _arbiter_disclosure_line(verdicts, slips):
     _purchase_state = _arbiter_core.token_pass_purchase_state(
         stamps)
     kimi_decided = _purchase_state is True
+    # Mixed boards word Kimi by its own count only. Intended
+    # launch judge and actual deciding provider stay separate:
+    # a Gemini decided fixture beside a Kimi decided fixture
+    # must never read as Kimi deciding the judge fixtures as
+    # a whole.
+    _kimi_decided_count = sum(
+        1 for stamp in stamps
+        if _arbiter_core.token_pass_purchase_proofs(
+            [stamp])[0])
+    _judge_decided_count = sum(
+        1 for stamp in stamps
+        if cohort_of(stamp) == "judge")
     gemini_attempted = any(
         cohort_of(stamp) in (
             "judge", "deterministic_fallback_degraded")
@@ -4502,9 +4515,10 @@ def _arbiter_disclosure_line(verdicts, slips):
             "and degraded fallback is not judge approval")
     elif kimi_decided:
         token_pass_note = (
-            "Kimi through Token Pass Plus decided the judge "
-            "fixtures named above, and degraded fallback is not "
-            "judge approval")
+            "Kimi through Token Pass Plus decided %d of %d "
+            "judge fixtures counted above, and degraded "
+            "fallback is not judge approval"
+            % (_kimi_decided_count, _judge_decided_count))
     elif kimi_gate:
         token_pass_note = (
             "Kimi through Token Pass Plus is the intended launch "
