@@ -14,7 +14,8 @@ parser exactly, including its percent reading where 71 reads
 crashes on. Percent voting itself stays Peter's rule
 decision. A recorded score or recorded lean probability
 governs where present, and a malformed numeric field blocks
-the restored invented maximum.
+the restored invented maximum. Recorded counts rows once;
+recorded_readings keeps the per reading count beside it.
 
 This evaluator only names the shape. It changes no behaviour
 and grants nothing. Whether a bare lean word should earn no
@@ -129,6 +130,7 @@ def evaluate(rows):
     report = {"total": 0, "restored_invented_maximum": 0,
               "decision_invented_default": 0,
               "decision_overflow": 0, "recorded": 0,
+              "recorded_rows": 0, "recorded_readings": 0,
               "blocked_invalid_numeric": 0, "malformed": 0,
               "rows": [], "rule_decision": RULE,
               "grants": _grants()}
@@ -151,6 +153,7 @@ def evaluate(rows):
                  "decision_reading": "none",
                  "reading": "none"}
         recorded = None
+        row_recorded = False
         invalid = False
         for field in ("score", "lean_score"):
             candidate = value.get(field)
@@ -164,7 +167,8 @@ def evaluate(rows):
         if recorded is not None:
             entry["restored_raw_lean"] = recorded
             entry["reading"] = "recorded"
-            report["recorded"] += 1
+            report["recorded_readings"] += 1
+            row_recorded = True
         elif invalid:
             entry["reading"] = "blocked_invalid_numeric"
             report["blocked_invalid_numeric"] += 1
@@ -185,13 +189,17 @@ def evaluate(rows):
             if probability is not None:
                 entry["decision_probability"] = probability
                 entry["decision_reading"] = "recorded"
-                report["recorded"] += 1
+                report["recorded_readings"] += 1
+                row_recorded = True
                 if entry["reading"] == "none":
                     entry["reading"] = "recorded"
             else:
                 entry["decision_probability"] = 0.62
                 entry["decision_reading"] = "invented_default"
                 report["decision_invented_default"] += 1
+        if row_recorded:
+            report["recorded"] += 1
+            report["recorded_rows"] += 1
         report["rows"].append(entry)
     return report
 

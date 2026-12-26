@@ -83,6 +83,22 @@ class TestLeanWordHeld(unittest.TestCase):
         self.assertTrue(all(
             value is False for value in report["grants"].values()))
 
+    def test_recorded_counts_rows_not_readings(self):
+        report = held.evaluate([
+            {"family": "f", "value": {"lean": "home",
+                                      "score": 0.5,
+                                      "lean_probability": 0.71}},
+            {"family": "f", "value": {"lean": "home",
+                                      "score": 0.5}},
+            {"family": "f", "value": {"lean": "home",
+                                      "lean_probability": 0.71}},
+            {"family": "f", "value": {"lean": "home"}},
+        ])
+        # One row with both readings is one recorded row.
+        self.assertEqual(report["recorded"], 3)
+        self.assertEqual(report["recorded_readings"], 4)
+        self.assertEqual(report["recorded_rows"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
