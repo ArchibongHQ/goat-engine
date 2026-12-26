@@ -1367,5 +1367,93 @@ class RestoreDownload(unittest.TestCase):
         self.assertIn("env.BUCKET.get(key)", src)
         self.assertIn("x-upload-token", src)
 
+class RestoreDrillLocal(unittest.TestCase):
+    """Local restore drill: a downloaded archive drills with no
+    credential, no mint, no object list, and no manifest."""
+
+    def _archive(self, td, members):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            for name, kind, link, data in members:
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                info.linkname = link
+                info.size = len(data) if kind == tarfile.REGTYPE else 0
+                tf.addfile(info, io.BytesIO(data)
+                           if kind == tarfile.REGTYPE else None)
+        path = td / "drill.tar.xz"
+        path.write_bytes(buf.getvalue())
+        return path
+
+    def _good(self, td):
+        import tarfile
+        return self._archive(td, [
+            ("sub", tarfile.DIRTYPE, "", b""),
+            ("sub/inner.txt", tarfile.REGTYPE, "", b"hello drill\n"),
+        ])
+
+    def test_good_archive_extracts_without_credential(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with mock.patch.object(r2, "mint",
+                                   side_effect=AssertionError("mint")), \
+                 mock.patch.object(r2, "list_r2",
+                                   side_effect=AssertionError("list")):
+                rc = r2.restore_drill_local(archive, td / "out", sha)
+            self.assertEqual(rc, 0)
+            self.assertEqual((td / "out/sub/inner.txt").read_bytes(),
+                             b"hello drill\n")
+            self.assertTrue(archive.exists())
+
+    def test_sha_mismatch_refuses_nothing_extracted(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            rc = r2.restore_drill_local(archive, td / "out", "0" * 64)
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/sub/inner.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_hostile_member_refuses_archive_kept(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._archive(td, [
+                ("inner.txt", tarfile.REGTYPE, "", b"x"),
+                ("../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ])
+            rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertFalse((td / "out/inner.txt").exists())
+            self.assertFalse((td / "escape.txt").exists())
+            self.assertTrue(archive.exists())
+
+    def test_existing_target_refuses_nothing_overwritten(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            archive = self._good(td)
+            target = td / "out/sub/inner.txt"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"keep me\n")
+            rc = r2.restore_drill_local(archive, td / "out")
+            self.assertEqual(rc, 1)
+            self.assertEqual(target.read_bytes(), b"keep me\n")
+
+    def test_missing_and_wrong_name_refuse(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.assertEqual(
+                r2.restore_drill_local(td / "nope.tar.xz", td / "out"), 1)
+            plain = td / "plain.xz"
+            plain.write_bytes(b"x")
+            self.assertEqual(
+                r2.restore_drill_local(plain, td / "out"), 1)
+            archive = self._good(td)
+            self.assertEqual(
+                r2.restore_drill_local(archive, td / "out", "zz"), 1)
+
 if __name__ == "__main__":
     unittest.main()
