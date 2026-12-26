@@ -288,5 +288,9 @@ paths = [
   "docs/settlement-policy.md",
   "docs/servy-safety-live.md",
   "docs/v2-phase1-safety-a.md",
+  # Directive registry S1 (25 Dec 2026): new docs, zero banned
+  # patterns at landing, join the scan per the expansion rule.
+  "docs/DIRECTIVE-REGISTRY.md",
+  "docs/LANE-BRIEF-TEMPLATE.md",
 ]
 exclude = []
