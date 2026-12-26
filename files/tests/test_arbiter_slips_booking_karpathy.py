@@ -211,7 +211,8 @@ def test_withheld_and_stale_zero_codes():
         assert result["status"] == "refused" and result["codes"] == []
 
 
-def test_drift_drop_never_substitutes_loser():
+def test_adverse_drift_kept_flagged_never_substitutes_loser():
+    # Peter 24 Dec 2026: drift flags, never drops.
     final = pick(1, odds=2.0)
     loser = pick(2, odds=2.0, source="oracle")
     slip = {"key": "single_pick", "slip_key": "arbiter-v2:single_pick",
@@ -226,8 +227,8 @@ def test_drift_drop_never_substitutes_loser():
 
     result = booking.book_final_slips([slip], board(), lookup,
                                       lambda legs: "X", now=NOW)
-    assert result["codes"] == []
-    assert result["dropped"][0]["reason"] == "drift_drop"
+    assert result["codes"][0]["bound_odds"] == [1.40]
+    assert result["dropped"] == []
 
 
 def test_exactly_25_percent_drift_passes_flagged():

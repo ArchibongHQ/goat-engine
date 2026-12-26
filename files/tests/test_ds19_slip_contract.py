@@ -306,17 +306,16 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["legs"][0]["bound_odds"] == 1.40
 
 
-    def test_reprice_drops_outside_clean_band_and_drift_and_coherence(self):
-        # Bound price shortens so lb_ev falls below the clean floor.
+    def test_reprice_keeps_drifted_leg_and_drops_coherence(self):
+        # Peter 24 Dec 2026: shortened bound price ships labelled.
         short = leg(0, conf=60.0, odds=2.00, lb_ev=-0.10)
         out = sc.reprice_slip("single_pick", [short],
                               {short["eventId"]: 1.20},
                               booking_time=BOOKING)
-        assert out["legs"] == []
-        assert out["dropped"][0]["reason"] in (
-            "negative_lb_ev_bound", "bind_drift")
-        assert out["dropped"][0]["analysed_odds"] == 2.00
-        assert out["dropped"][0]["bound_odds"] == 1.20
+        assert len(out["legs"]) == 1
+        assert out["legs"][0]["analysed_odds"] == 2.00
+        assert out["legs"][0]["bound_odds"] == 1.20
+        assert out["legs"][0]["drift_flag"] == "adverse_bind_drift"
         # Coherence fence: confidence vs implied over 25 points.
         incoherent = leg(1, conf=90.0, implied_prob=60.0)
         out = sc.reprice_slip("single_pick", [incoherent],
@@ -395,13 +394,15 @@ class TestDs19SlipContract(unittest.TestCase):
         assert out["legs"][0]["drift_flag"] == "bind_drift_25pct"
         assert out["dropped"] == []
 
-    def test_adverse_drift_above_25_drops_even_if_band_passes(self):
+    def test_adverse_drift_above_25_kept_flagged(self):
+        # Peter 24 Dec 2026: drift flags, never drops.
         one = leg(0, conf=70.0, odds=2.00)
         out = sc.reprice_slip("single_pick", [one],
                               {one["eventId"]: 1.40},
                               booking_time=BOOKING)
-        assert out["legs"] == []
-        assert out["dropped"][0]["reason"] == "bind_drift"
+        assert len(out["legs"]) == 1
+        assert out["legs"][0]["drift_flag"] == "adverse_bind_drift"
+        assert out["dropped"] == []
 
     def test_favourable_drift_kept_flagged_if_band_passes(self):
         one = leg(0, conf=80.0, odds=1.50)

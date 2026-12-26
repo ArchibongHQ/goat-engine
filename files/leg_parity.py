@@ -1176,11 +1176,12 @@ def bind_drift(leg, bound_odds):
 
 
 def drift_flag(leg, bound_odds):
-    """Flag for a kept leg at the drift fence (D5, Peter approved 19 Dec 2026):
-    exactly 25.0 percent passes flagged; favourable drift above
-    25 percent (bound price longer than analysed) is kept flagged
-    when the category band passes. Adverse drift above 25 percent
-    drops, so it carries no kept-leg flag."""
+    """Flag name for drift at or above the flagging threshold.
+
+    Peter, 24 Dec 2026: drift alone never drops an open selected
+    market. The 0.25 threshold only names the flag: exactly
+    25.0 percent is bind_drift_25pct, longer bound price is
+    favourable, shorter bound price is adverse. All are kept."""
     drift, analysed, bound = bind_drift(leg, bound_odds)
     if drift is None:
         return None
@@ -1188,54 +1189,53 @@ def drift_flag(leg, bound_odds):
         return "bind_drift_25pct"
     if drift > BIND_DRIFT_MAX and bound > analysed:
         return "favourable_bind_drift"
+    if drift > BIND_DRIFT_MAX and bound < analysed:
+        return "adverse_bind_drift"
     return None
 
 
 def drift_admission_ok(category, leg, bound_odds):
-    """Bind drift fence (D5, Peter approved 19 Dec 2026): drift
-    at or under 25 percent passes, exactly 25.0 flagged. Adverse
-    drift above 25 percent (bound price shorter) drops, even when
-    the bound price would pass the category band. Favourable drift
-    above 25 percent (bound price longer) is kept flagged only
-    when the category band passes at the bound price. No
-    substitute outside the gates either way."""
+    """True when a bound price exists; drift magnitude never bars.
+
+    Peter, 24 Dec 2026: an open selected market books at the
+    current price however far it moved, with drift recorded and
+    flagged. Only a missing analysed or bound price fails here,
+    because there is no price to book at. Category is kept in
+    the signature for callers; it no longer changes the answer."""
     drift, analysed, bound = bind_drift(leg, bound_odds)
-    if drift is None:
-        # Missing analysed or bound price: drift is unjudgeable,
-        # so admission fails closed instead of booking blind.
-        return False
-    if drift <= BIND_DRIFT_MAX + 1e-9:
-        return True
-    if bound < analysed:
-        return False
-    probe = dict(leg or {})
-    ensure_lb_fields(probe, odds=bound)
-    return slip_admission_ok(category, probe, odds=bound)
+    return drift is not None
 
 
 def bound_admission_reason(category, leg, bound_odds):
     """Drop reason for a bound leg, or None when it may book.
 
-    One judgement for the original bind and backfill binds:
-    coherence quarantine, Lottery fence at the bound price,
-    bind drift whose bound-price re-evaluation fails, then the
-    clean gate at the bound price. lb_ev is repriced at the
-    bound price on a copy; the caller's leg is not mutated."""
+    One judgement for the original bind and backfill binds.
+    Drift magnitude is never a reason (Peter, 24 Dec 2026), and
+    admission is judged at the analysed price so a moved price
+    cannot rebuild the fence through band re-evaluation. A
+    missing bound price, audit bars, coherence quarantine, thin
+    data and the Lottery sanity fence at the bound price still refuse
+    by their own names."""
     if overnight_record_exempt(category, leg):
         return None
+    if _num(bound_odds) is None or _num((leg or {}).get("odds")) is None:
+        return "bound_odds_missing"
     audit_reasons = audit_block_reasons(leg, category)
     if audit_reasons:
         return audit_reasons[0]
     if _coherence_blocks(leg):
         return "coherence_quarantine"
-    if not drift_admission_ok(category, leg, bound_odds):
-        return "bind_drift"
     probe = dict(leg or {})
-    ensure_lb_fields(probe, odds=_num(bound_odds))
-    if slip_admission_ok(category, probe, odds=_num(bound_odds)):
-        return None
+    analysed = _num(probe.get("odds"))
     if _cat(category) in LOTTERY_CATEGORIES:
-        return "lottery_fence"
+        # Lottery sanity fence is separate from drift and still
+        # judges the bound price; drift alone never refuses.
+        ensure_lb_fields(probe, odds=_num(bound_odds))
+        if not lottery_fence(probe, odds=_num(bound_odds))[0]:
+            return "lottery_fence"
+        return None
+    if slip_admission_ok(category, probe, odds=analysed):
+        return None
     return "slip_admission_bound"
 
 

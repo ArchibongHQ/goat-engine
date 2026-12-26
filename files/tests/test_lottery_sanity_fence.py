@@ -9,9 +9,8 @@ below any useful band. The fence: Lottery admits only odds
 1.10-2.50, confidence at least 50% and lb_ev at least -0.35.
 Story disagreement is a speculative label, not a fence
 (Peter, 23 Dec 2026: fill forty eligible fixtures second,
-after 3 odds). Ships short, never pads, label stays. Bind drift over 25% either way
-drops with backfill unless the edge re-evaluated at the bound
-price passes the slip gate. Confidence versus de-vigged implied
+after 3 odds). Ships short, never pads, label stays. Bind drift over 25% either way is flagged and kept at the
+bound price (Peter, 24 Dec 2026), never a drop or backfill trigger. Confidence versus de-vigged implied
 over 25 points quarantines the leg from every slip that day.
 Boundaries are exact: 1.10, 2.50, 50%, -0.35, 25% drift and
 25-point coherence all admit; past them does not.
@@ -195,12 +194,14 @@ class TestBindDriftUnits(unittest.TestCase):
             self.assertTrue(parity.drift_admission_ok(
                 "steady_2", copy.deepcopy(v), bound), bound)
 
-    def test_past_25_percent_failing_reeval_rejected(self):
-        # Wisla shape: bound price kills the lower-bound edge.
+    def test_past_25_percent_adverse_kept_flagged(self):
+        # Peter 24 Dec 2026: Wisla shape kept, adverse flag named.
         v = leg("wisla", "Wisla", "Opponent", odds=3.10, conf=40.0,
                 implied=30.0, lb_ev=-0.10)
-        self.assertFalse(parity.drift_admission_ok(
+        self.assertTrue(parity.drift_admission_ok(
             "steady_2", v, 1.69))
+        self.assertEqual(parity.drift_flag(v, 1.69),
+                         "adverse_bind_drift")
 
     def test_past_25_percent_passing_reeval_admitted(self):
         # Drifted up: edge at the bound price still passes the
@@ -215,8 +216,9 @@ class TestBindDriftUnits(unittest.TestCase):
         # lb_ev repriced well above -0.35: admitted.
         self.assertTrue(parity.drift_admission_ok(
             "lottery_ticket", copy.deepcopy(v), 2.40))
-        # Bound 1.05 is past drift and below the fence band.
-        self.assertFalse(parity.drift_admission_ok(
+        # Bound 1.05: drift admission passes; Lottery fence is
+        # judged separately at the analysed price.
+        self.assertTrue(parity.drift_admission_ok(
             "lottery_ticket", copy.deepcopy(v), 1.05))
 
 
@@ -282,9 +284,9 @@ class TestSlipGateEnforce(unittest.TestCase):
                     conf=40.0, implied=30.0, lb_ev=-0.10)
         kept, removed, _r = slip_gate.enforce_post_backfill(
             "steady_2", [(wisla, sel(wisla, odds=1.69))], 1, CFG)
-        self.assertEqual(kept, [])
-        self.assertIn(removed[0][1],
-                      ("bind_drift", "negative_lb_ev"))
+        # Peter 24 Dec 2026: drifted leg kept, no drift removal.
+        self.assertEqual([l["eventId"] for l, _s in kept], ["wisla"])
+        self.assertNotIn("bind_drift", [r for _l, r in removed])
 
     def test_gate_validate_flags_fence(self):
         ajax = leg("ajax", "Ajax", "Opponent", odds=65.00,
@@ -299,7 +301,7 @@ class TestSlipGateEnforce(unittest.TestCase):
 
 
 class TestRefillDropAndBackfill(unittest.TestCase):
-    def test_drift_drop_backfills_and_records_reason(self):
+    def test_drifted_leg_kept_no_backfill_triggered(self):
         wisla = leg("wisla", "Wisla", "Opponent", odds=3.10,
                     conf=40.0, implied=30.0, lb_ev=-0.10)
         wisla["ranking_penalty_pts"] = 0.0
@@ -314,13 +316,12 @@ class TestRefillDropAndBackfill(unittest.TestCase):
         out = booker.refill_slip(
             [], [wisla, good], binder, want_legs=1, max_legs=1,
             category="steady_2", cfg=CFG)
+        # Drifted Wisla is kept first; no backfill is triggered.
         self.assertEqual([l["eventId"] for l, _s in out["legs"]],
-                         ["good"])
+                         ["wisla"])
         drops = [d for d in out["drops"]
                  if d["eventId"] == "wisla"]
-        self.assertTrue(drops, out["drops"])
-        self.assertIn(drops[0]["reason"],
-                      ("bind_drift", "negative_lb_ev_bound"))
+        self.assertEqual(drops, [], out["drops"])
         summary = booker.drop_summary(out["drops"])
         self.assertEqual(
             sum(summary["by_reason"].values()), len(out["drops"]))
