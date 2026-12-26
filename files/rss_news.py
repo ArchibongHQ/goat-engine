@@ -264,6 +264,10 @@ def _body_is_empty(body):
     changed = True
     while changed:
         changed = False
+        stripped = core.lstrip()
+        if stripped != core:
+            core = stripped
+            changed = True
         for bom in _BOMS:
             if core.startswith(bom):
                 core = core[len(bom):]
