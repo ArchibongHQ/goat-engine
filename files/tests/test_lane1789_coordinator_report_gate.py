@@ -96,6 +96,56 @@ class CoordinatorReportGateTest(unittest.TestCase):
         code, payload = self.run_gate(LAWFUL, {"facts": {"surprise": True}})
         self.assertEqual(2, code)
 
+    def test_duplicate_keys_refused_at_every_level(self):
+        cases = (
+            '{"facts": {}, "grants": {"booking": true, "booking": false}}',
+            '{"facts": {"live": false, "live": true}}',
+            '{"facts": {}, "facts": {"live": true}}',
+            '{"live": false, "live": true}',
+            '{"facts": {"merged_scope": {"a": 1, "a": 2}}}',
+        )
+        for raw in cases:
+            code, payload = self.run_gate(LAWFUL, raw)
+            self.assertEqual(2, code, raw)
+            self.assertIn("duplicate", payload["findings"][0]["detail"])
+            self.assertEqual(GRANTS, payload["grants"])
+
+    def test_unknown_key_echoes_length_only(self):
+        key = "k" * 60000
+        code, payload = self.run_gate(LAWFUL, {"facts": {key: True}})
+        self.assertEqual(2, code)
+        rendered = json.dumps(payload)
+        self.assertNotIn(key, rendered)
+        self.assertIn("60000", rendered)
+        self.assertLess(len(rendered), 1000)
+
+    def test_mistyped_fact_echoes_field_and_length_only(self):
+        value = "v" * 60000
+        code, payload = self.run_gate(LAWFUL, {"facts": {"live": value}})
+        self.assertEqual(2, code)
+        rendered = json.dumps(payload)
+        self.assertNotIn(value, rendered)
+        self.assertIn("live", rendered)
+        self.assertIn("60000", rendered)
+        self.assertLess(len(rendered), 1000)
+
+    def test_missing_exact_code_never_echoes_code(self):
+        code, payload = self.run_gate(LAWFUL, {"facts": {}},
+                                      extra=("--code", "ZZ99-SECRET1"))
+        self.assertEqual(1, code)
+        self.assertIn("EXACT_CODE_NOT_PRESERVED",
+                      [f["code"] for f in payload["findings"]])
+        self.assertNotIn("ZZ99-SECRET1", json.dumps(payload))
+
+    def test_nonstandard_json_constants_refused(self):
+        for raw in ('{"facts": {"expected_goals_consumed": NaN}}',
+                    '{"facts": {"expected_goals_consumed": Infinity}}',
+                    '{"facts": {"expected_goals_consumed": -Infinity}}',
+                    '{"facts": {"expected_goals_consumed": 1e999}}'):
+            code, payload = self.run_gate(LAWFUL, raw)
+            self.assertEqual(2, code, raw)
+            self.assertEqual(GRANTS, payload["grants"])
+
     def test_oversized_draft_is_invalid(self):
         code, payload = self.run_gate("x" * (gate.MAX_DRAFT_BYTES + 1),
                                       {"facts": {}})

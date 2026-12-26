@@ -15,6 +15,7 @@ repeatable --code arguments. Any true grant refuses.
 
 import argparse
 import json
+import math
 import sys
 
 from report_claim_linter import lint_coordinator_draft
@@ -51,15 +52,44 @@ def _read_bounded(path, limit, label):
     return raw.decode("utf-8")
 
 
+def _unknown_detail(label, unknown):
+    lengths = ", ".join(str(len(key)) for key in sorted(unknown))
+    return label + " refused (key lengths only: " + lengths + ")"
+
+
+def _no_duplicates(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key refused "
+                             "(key length " + str(len(key)) + ")")
+        result[key] = value
+    return result
+
+
+def _no_constant(name):
+    raise ValueError("nonstandard JSON constant refused: " + name)
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number refused "
+                         "(length " + str(len(text)) + ")")
+    return value
+
+
 def _parse_facts(raw):
-    data = json.loads(raw)
+    data = json.loads(raw, object_pairs_hook=_no_duplicates,
+                      parse_constant=_no_constant,
+                      parse_float=_finite_float)
     if not isinstance(data, dict):
         raise ValueError("facts JSON must be one object")
     if any(key in data for key in ("facts", "expected_codes", "grants")):
         unknown = set(data) - {"facts", "expected_codes", "grants"}
         if unknown:
-            raise ValueError("unknown facts wrapper keys: "
-                             + ", ".join(sorted(unknown)))
+            raise ValueError(_unknown_detail(
+                "unknown facts wrapper keys", unknown))
         facts = data.get("facts", {})
         codes = data.get("expected_codes", [])
         grants = data.get("grants", {})
@@ -69,7 +99,7 @@ def _parse_facts(raw):
         raise ValueError("facts must be one object")
     unknown = set(facts) - FACT_KEYS
     if unknown:
-        raise ValueError("unknown fact keys: " + ", ".join(sorted(unknown)))
+        raise ValueError(_unknown_detail("unknown fact keys", unknown))
     if not isinstance(codes, list) or not all(
             isinstance(code, str) for code in codes):
         raise ValueError("expected_codes must be a list of strings")
@@ -77,7 +107,7 @@ def _parse_facts(raw):
         raise ValueError("grants must be one object")
     unknown = set(grants) - set(GRANT_NAMES)
     if unknown:
-        raise ValueError("unknown grant names: " + ", ".join(sorted(unknown)))
+        raise ValueError(_unknown_detail("unknown grant names", unknown))
     for name, value in grants.items():
         if not isinstance(value, bool):
             raise ValueError("grant " + name + " must be true or false")
@@ -108,18 +138,52 @@ def run(argv=None):
             _read_bounded(args.facts, MAX_FACTS_BYTES, "facts"))
         codes = codes + list(args.code)
         _check_codes(codes)
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+    except OSError:
+        return _invalid("input file could not be read "
+                        "(path length only, value withheld)")
+    except UnicodeDecodeError:
+        return _invalid("input is not valid UTF-8 text")
+    except ValueError as error:
+        # Caller JSON errors are built above with lengths only. The
+        # JSON decoder message carries position only, never values.
         return _invalid(str(error))
     true_grants = [name for name in GRANT_NAMES if grants.get(name)]
     try:
         result = lint_coordinator_draft(draft, facts=facts,
                                         expected_codes=codes)
     except ValueError as error:
-        return _invalid(str(error))
+        # Checker detail can echo a mistyped fact value at full
+        # length. Name the known field and its value length only.
+        message = str(error)
+        for key in sorted(FACT_KEYS, key=len, reverse=True):
+            if "facts['" + key + "']" in message and key in facts:
+                value = facts[key]
+                length = len(value) if isinstance(
+                    value, (str, list, dict)) else len(repr(value))
+                return _invalid("facts field " + key + " is invalid "
+                                "(value length " + str(length) + ")")
+        return _invalid("facts record is invalid "
+                        "(detail withheld, lengths only)")
     # Draft sentences stay out of the answer, so an exact code in the
     # draft never echoes into a log through a finding.
-    findings = [{key: value for key, value in finding.items()
-                 if key != "sentence"} for finding in result["findings"]]
+    findings = []
+    for finding in result["findings"]:
+        clean = {key: value for key, value in finding.items()
+                 if key != "sentence"}
+        if clean.get("code") == "EXACT_CODE_NOT_PRESERVED":
+            # The checker detail prints the code itself. A code never
+            # echoes into a log through this caller: length only.
+            lengths = ", ".join(str(len(code)) for code in codes)
+            clean["detail"] = (
+                "An exact code does not appear byte for byte as a "
+                "whole token (code lengths only: " + lengths + "). "
+                "Codes are copied exactly, never retyped.")
+        detail = clean.get("detail")
+        if isinstance(detail, str) and len(detail) > 300:
+            clean["detail"] = ("Finding detail withheld at length "
+                               + str(len(detail))
+                               + " (length only, value withheld).")
+        findings.append(clean)
     for name in true_grants:
         findings.append({
             "code": "GRANT_TRUE",
