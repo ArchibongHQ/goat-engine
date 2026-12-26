@@ -31,6 +31,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import board_generation
+import booking_journal
 
 GENERATION_KEYS = ("generation_id", "board_generation_id",
                    "artefact_generation_id",
@@ -68,7 +69,7 @@ def _load(run_dir, name, failures):
     path = os.path.join(run_dir, name)
     try:
         with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
+            doc = booking_journal.strict_json_load(fh)
     except FileNotFoundError:
         failures.append(
             "%s is missing; the composition is incomplete and "
@@ -123,7 +124,7 @@ def _checklist_template(failures):
                         "run_checklist.json")
     try:
         with open(path, encoding="utf-8") as fh:
-            template = json.load(fh)
+            template = booking_journal.strict_json_load(fh)
         items = template["items"]
         result = {}
         for item in items:
@@ -659,8 +660,15 @@ def assess_release_composition(run_dir, expected_head=None,
             path = os.path.join(run_dir, name)
             try:
                 with open(path, encoding="utf-8") as fh:
-                    doc = json.load(fh)
-            except (OSError, ValueError):
+                    doc = booking_journal.strict_json_load(fh)
+            except (OSError, ValueError) as exc:
+                if "duplicate JSON key" in str(exc):
+                    failures.append(
+                        "%s is unreadable (%s); duplicate keys "
+                        "can hide an earlier generation stamp, "
+                        "so the record is superseded until a "
+                        "fresh same-generation record replaces it"
+                        % (name, exc))
                 continue  # fingerprint check already named it
             if isinstance(doc, dict):
                 identity, conflict = _generation_id(doc)
