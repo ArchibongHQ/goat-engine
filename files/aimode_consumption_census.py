@@ -244,15 +244,35 @@ _BREACH_CREDIT_KEYS = (
 )
 
 
-def _is_breach_record(record):
+def _breach_marker_state(record):
+    """Classify a row entry_breach marker.
+
+    Recognised breach: true, or the strings true, yes, 1.
+    Recognised absence: missing, false, none, or the strings
+    false, no, 0. Every other present shape, integer 1, a list,
+    a record, an empty string, or any other string, is malformed
+    breach evidence. Malformed evidence refuses by name and
+    earns no credit. It never reads as lawful silence.
+    """
+    if "entry_breach" not in record:
+        return "absent"
     marker = record.get("entry_breach")
-    marker_true = marker is True or (
-        isinstance(marker, str)
-        and marker.strip().casefold() in ("true", "yes", "1"))
+    if marker is True or (isinstance(marker, str) and marker
+                          .strip().casefold() in ("true", "yes", "1")):
+        return "breach"
+    if marker is False or marker is None or (
+            isinstance(marker, str)
+            and marker.strip().casefold() in ("false", "no", "0")):
+        return "absent"
+    return "malformed"
+
+
+def _is_breach_record(record):
     disposition = re.sub(
         r"[\s-]+", "_",
         str(record.get("disposition") or "").strip().casefold())
-    return bool(marker_true or disposition == _BREACH_DISPOSITION)
+    return bool(_breach_marker_state(record) in ("breach", "malformed")
+                or disposition == _BREACH_DISPOSITION)
 
 
 def _canonical_identifier(value):
@@ -267,6 +287,44 @@ def _breach_identifier(record):
         return None
     return _canonical_identifier(
         "%s:%s:%s" % (field, event_id, unit))
+
+
+_CLUB_SUFFIX_TOKENS = frozenset((
+    "fc", "afc", "sc", "cf", "fk", "sk", "bk", "if", "ff", "sv",
+    "tsv", "vfl", "vfb"))
+
+
+def _unit_variant_key(unit):
+    tokens = [token for token in
+              _canonical_identifier(unit).split("_") if token]
+    while len(tokens) > 1 and tokens[-1] in _CLUB_SUFFIX_TOKENS:
+        tokens.pop()
+    while len(tokens) > 1 and tokens[0] in _CLUB_SUFFIX_TOKENS:
+        tokens.pop(0)
+    return "_".join(tokens)
+
+
+def _variant_key(field, event_id, unit):
+    """Identity key tolerant of producer spelling variants.
+
+    Unit club suffixes and event identifier prefixes vary between
+    producer streams, so Breach and Breach FC on sr:breach and
+    breach are one unit beside a breach cohort. Seniority
+    markers such as u21 or b are never stripped, so a senior
+    breach row never swallows a youth or reserve row.
+    """
+    if not event_id or not unit:
+        return None
+    event_tail = _canonical_identifier(event_id).rsplit(":", 1)[-1]
+    return (_canonical_identifier(field), event_tail,
+            _unit_variant_key(unit))
+
+
+def _identifier_variant_key(identifier):
+    parts = str(identifier).split(":")
+    if len(parts) < 3:
+        return None
+    return _variant_key(parts[0], ":".join(parts[1:-1]), parts[-1])
 
 
 def _identifier_list(value):
@@ -296,7 +354,21 @@ def _summary_breach(summary):
         if not isinstance(container, dict):
             continue
         breach = container.get("entry_breach")
+        if breach is None or breach is False:
+            continue
         if not isinstance(breach, dict):
+            # Malformed summary breach evidence: integer, true, a
+            # string, or a list of identifiers where a record
+            # belongs. It refuses by name in the evaluator.
+            # Identifier strings inside it still name the cohort,
+            # so those rows earn no credit while it refuses.
+            merged["_malformed"] = True
+            named = _identifier_list(breach)
+            if named:
+                existing = merged.get("identifiers")
+                merged["identifiers"] = (
+                    existing + named
+                    if isinstance(existing, list) else named)
             continue
         for key, value in breach.items():
             if key in ("identifiers", "cohort_identifiers",
@@ -358,6 +430,17 @@ def evaluate_aimode_entry_breach(
         fail("BE1_conflicting_summary_breach",
              "Breach summary evidence conflicts on: %s."
              % ", ".join(breach_summary["_conflicts"]))
+    if breach_summary.get("_malformed"):
+        fail("BE1_malformed_breach_evidence",
+             "Summary entry_breach evidence is not a record, so "
+             "the breach cohort cannot be trusted and no credit "
+             "is granted beside it.")
+    if any(_breach_marker_state(record) == "malformed"
+           for record in breach_records):
+        fail("BE1_malformed_breach_evidence",
+             "A breach row entry_breach marker is in a malformed "
+             "shape, so the row earns no credit and the cohort "
+             "cannot be trusted.")
 
     record_ids = []
     for record in breach_records:
@@ -439,12 +522,14 @@ def evaluate_aimode_entry_breach(
         fail("BE2_timeline_missing",
              "Breach evidence has no parseable seal and start "
              "time with timezone offsets.")
-    elif timeline_evidenced and started_at > seal_at and not (
+    elif timeline_evidenced and started_at >= seal_at and not (
             void_at and started_at >= void_at):
         fail("BE2_timeline_not_breach",
-             "The start time is after the seal and before any "
-             "proved void or expiry time, so the breach timeline "
-             "does not recompute.")
+             "The start time is at or after the seal and before "
+             "any proved void or expiry time, so the breach "
+             "timeline does not recompute. Equal seal and start "
+             "timestamps fail, because a query at the seal "
+             "instant is not proved after the seal.")
 
     for record in breach_records:
         disposition = re.sub(
@@ -644,20 +729,24 @@ def format_aimode_entry_breach_block(census):
     identifiers = _identifier_list(
         verdict.get("breach_identifiers"))
     identifier_text = ", ".join(identifiers) if identifiers else "none"
+    # Recompute, never trust a supplied verdict. Breach count
+    # comes from the identifiers, passed comes from findings,
+    # and breach joined, consumed, and affected are invariants
+    # of this design, so they print zero always.
+    findings_value = verdict.get("findings")
+    recomputed_passed = (isinstance(findings_value, list)
+                         and not findings_value)
     lines = [
         "Entry breach block: consumed %d beside breach %d, "
-        "never netted. Breach joined %d, breach consumed %d, "
-        "breach affected %d. Structured beside breach %d. "
+        "never netted. Breach joined 0, breach consumed 0, "
+        "breach affected 0. Structured beside breach %d. "
         "Breach identifiers: %s. Evaluator %s. "
         "closes Issue 5 false; ship permission false."
         % (_count(verdict.get("consumed_count")),
-           _count(verdict.get("breach_count")),
-           _count(verdict.get("breach_joined")),
-           _count(verdict.get("breach_consumed")),
-           _count(verdict.get("breach_affected")),
+           len(set(identifiers)),
            _count(verdict.get("structured_beside_breach")),
            identifier_text,
-           "passed" if verdict.get("passed") else "failed"),
+           "passed" if recomputed_passed else "failed"),
     ]
     findings = verdict.get("findings")
     if isinstance(findings, list):
@@ -1452,6 +1541,17 @@ def build_aimode_consumption_census(records=None, verdicts=None,
                 or breach_summary.get("cohort_identifiers")
                 or breach_summary.get("cohort")))
         if identifier}
+    breach_variant_keys = {
+        key for key in (
+            [_variant_key(
+                _field_name(r.get("field") or r.get("name")),
+                _event_id(r),
+                _unit_id(r, _field_name(r.get("field")
+                                        or r.get("name"))))
+             for r in breach_rows]
+            + [_identifier_variant_key(identifier)
+               for identifier in breach_ids])
+        if key}
     duplicate_rows = []
     structured_beside_breach = 0
     seen_duplicate_rows = set()
@@ -1461,7 +1561,12 @@ def build_aimode_consumption_census(records=None, verdicts=None,
             continue
         identifier = _breach_identifier(record)
         suffix = identifier.split(":", 1)[-1] if identifier else None
-        if identifier in breach_ids or suffix in breach_ids:
+        field = _field_name(record.get("field")
+                            or record.get("name"))
+        variant = _variant_key(field, _event_id(record),
+                               _unit_id(record, field))
+        if identifier in breach_ids or suffix in breach_ids \
+                or variant in breach_variant_keys:
             fingerprint = _record_fingerprint(record)
             if fingerprint in seen_duplicate_rows:
                 continue
