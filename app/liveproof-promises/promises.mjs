@@ -406,7 +406,7 @@ export function dailyReport(bundle, tier, opts = {}) { // 13, 16, 22 share the t
     return { tier, preview: true, pick: null, categories: [],
       slips: revealed ? [revealed] : [],
       label: revealed
-        ? "Your one Free Trial code is the 3 odds slip code. It is shown one time only."
+        ? "Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day."
         : "No 3 odds slip code is shown here. The one time reveal is recorded on the account." };
   }
   const clean = sanitizeCategories(bundle.categories ?? []);

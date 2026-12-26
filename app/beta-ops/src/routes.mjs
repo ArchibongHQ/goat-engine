@@ -15,7 +15,7 @@ export const ROUTES = [
   { method: "POST", path: "/webhooks/bachs", auth: "webhook", tier: null, summary: "Signed webhook, only path that grants entitlement", idempotent: true },
   { method: "GET", path: "/reports/today", auth: "user", tier: "jjc", summary: "Daily report fenced by tier", idempotent: true },
   { method: "GET", path: "/slips/today", auth: "user", tier: "obong-owo", summary: "Slip categories with codes and copy payload", idempotent: true },
-  { method: "GET", path: "/trial/pick", auth: "user", tier: null, summary: "Free Trial pick plus report preview", idempotent: true },
+  { method: "GET", path: "/trial/pick", auth: "user", tier: null, summary: "Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.", idempotent: true },
   { method: "POST", path: "/chat", auth: "user", tier: "jjc", summary: "Assistant query, billing and quota checked before model", idempotent: false },
   { method: "POST", path: "/conversion/attempt", auth: "user", tier: "odogwu", summary: "Convert booking code, quota charged on any attempt (Q34)", idempotent: false },
   { method: "GET", path: "/conversion/attempts", auth: "user", tier: null, summary: "Own conversion audit records (Q34)", idempotent: true },

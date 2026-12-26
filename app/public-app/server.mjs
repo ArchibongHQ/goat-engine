@@ -548,7 +548,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         || path === '/api/trial/preview/confirm'
         || path === '/api/trial/conversion-preview') && req.method === 'POST') {
         return json(res, 410, { ok: false, error: 'trial_preview_removed',
-          note: 'Free Trial value is the 3 odds slip code, shown one time only. There is no trial preview. Paid plans convert codes for real.' });
+          note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. There is no trial preview. Paid plans convert codes for real.' });
       }
       // B53 lifecycle alerts: own consent, pending reminders and
       // mock outbox only. Identity from the session; expiry from
@@ -689,8 +689,8 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
       // as Bearer after Google, Apple, Facebook, X, phone or username
       // sign-in. Password and email code sign-in stay off. The JWT is
       // verified against Clerk JWKS (vendors.auth.clerkVerifyJwt),
-      // first sight provisions the app user plus the 1 day Free Trial
-      // (the 3 odds code one time only, no chat), and the reply carries
+      // first sight provisions the app user plus the Free Trial
+      // (one coded 3 odds opportunity total, no chat), and the reply carries
       // token every other route already accepts. Paid entitlement is
       // never granted here, whatever tier the claim carries.
       if (path === '/api/auth/clerk-config' && req.method === 'GET')
@@ -714,7 +714,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         return json(res, r.provisioned ? 201 : 200, { ...r,
           entitlement: payments.entitlementFor(r.user.id),
           trial: product.trialStatus(r.user.id).trial,
-          note: 'Free Trial: 1 day, the 3 odds slip code one time only, no chat. Paid tiers come from checkout and the signed payment webhook only.' });
+          note: 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. No chat. Paid tiers come from checkout and the signed payment webhook only.' });
       }
       if (path === '/api/auth/logout' && req.method === 'POST') return json(res, 200, auth.logout(bearer(req)));
       if (path === '/api/auth/legal-accept' && req.method === 'POST') {
@@ -972,7 +972,7 @@ export function createApp({ now = () => new Date(), dbPath = process.env.GOAT_LO
         if (!user.legalAccepted) return json(res, 403, { error: 'legal_acceptance_required', legalVersion: LEGAL_VERSION });
         const entitlement = payments.entitlementFor(user.id);
         if (!entitlement) return json(res, 403, { error: 'paid_plan_required',
-          label: 'Ticket tools need a paid plan. Free Trial value is the 3 odds slip code, shown one time only.' });
+          label: 'Ticket tools need a paid plan. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.' });
         if (path === '/api/ticket/fixtures' && req.method === 'GET')
           return json(res, 200, ticketTools.fixtures(url.searchParams.get('q') || '', entitlement.tier));
         if (path === '/api/ticket/bundle-contract' && req.method === 'GET')
