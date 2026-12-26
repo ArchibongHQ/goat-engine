@@ -161,14 +161,16 @@ def pack_sha256(pack):
     """Hash of the pack body, excluding its own hash field.
 
     This catches a pack edited after build. It is not a signature:
-    anyone can recompute it. The gate wiring therefore also supplies
-    the expected pack hash from outside agent-writable files, or the
-    full independent set: heads, matrix hash, artefact paths,
-    recorded owners, coordinator identities, generation state,
-    summary hash and matrix metadata. Check and verify-ack refuse
-    pack_binding_missing without one shape. That binding is what makes
-    the pack trustworthy; the embedded hash alone proves only that
-    nobody edited it carelessly.
+    anyone can recompute it. The gate wiring therefore supplies the
+    expected pack hash recorded outside agent-writable files at
+    build time. That recorded hash is the one binding shape. An
+    earlier independent set of expected heads, paths, owners and
+    metadata was dropped in the lane 320 repair: it never bound pack
+    generation time, registry identity or artefact hashes, so a
+    rehashed doctored pack passed it. Check and verify-ack refuse
+    pack_binding_missing without a well-shaped expected pack hash.
+    The recorded hash is what makes the pack trustworthy; the
+    embedded hash alone proves only that nobody edited it carelessly.
     """
     body = {k: v for k, v in pack.items() if k != "pack_sha256"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"),
@@ -176,9 +178,16 @@ def pack_sha256(pack):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def summary_sha256(text):
-    """Hash of the summary text alone, for coordinator binding."""
-    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+PACK_HASH_SHAPE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _binding_hash(value):
+    """The expected pack hash, or None when the shape is junk. An
+    empty string, list, false, zero, short or uppercase value is no
+    binding at all, never a supplied one."""
+    if isinstance(value, str) and PACK_HASH_SHAPE.match(value):
+        return value
+    return None
 
 
 def _str_set(value):
@@ -194,19 +203,35 @@ def _str_set(value):
     return set(items)
 
 
-PLACEHOLDER_OWNERS = re.compile(
-    r"^(x+|tbd|unknown|none|n/?a|placeholder|unassigned|owner|lane|"
-    r"someone|anyone|team|tbc|pending)$", re.IGNORECASE)
+PLACEHOLDER_OWNER_START = re.compile(
+    r"^(x+|tbd|tbc|unknown|none|n/?a|placeholder|unassigned|"
+    r"someone|anyone|pending|to confirm|to be decided)\b",
+    re.IGNORECASE)
+PLACEHOLDER_OWNER_WHOLE = re.compile(
+    r"^(owner|lane|team)$", re.IGNORECASE)
+LANE_ONLY_OWNER = re.compile(r"^lane\s*\d+$", re.IGNORECASE)
 
 
 def _answerable_owner(owner):
     """An owner who can be held to the deferral after a lane closes.
-    Placeholder shapes refuse even when a matrix row or a doctored
-    pack records them."""
+    A placeholder word at the start is still a placeholder, so
+    TBD (Peter) and unknown owner refuse. A lane reference alone,
+    such as lane 999, names nobody once the lane closes and refuses
+    unless a person or standing role is also named, as in catalogue
+    owner or a real name. Placeholder shapes refuse even when a
+    matrix row or a doctored pack records them."""
     if not isinstance(owner, str):
         return False
     text = owner.strip()
-    return len(text) >= 3 and not PLACEHOLDER_OWNERS.match(text)
+    if len(text) < 3:
+        return False
+    if PLACEHOLDER_OWNER_START.match(text):
+        return False
+    if PLACEHOLDER_OWNER_WHOLE.match(text):
+        return False
+    if LANE_ONLY_OWNER.match(text):
+        return False
+    return True
 
 
 def build_pack(matrix_path, artefact_paths=(), heads=None,
@@ -220,8 +245,9 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
     recorded_owners names owners the coordinator has recorded for
     deferrals, beside each row's own owner. recorded_coordinators
     names coordinator identities allowed to countersign a defer-all
-    plan. Both lists ride inside the pack hash, and the wiring
-    contract supplies them again independently at check time.
+    plan. Both lists ride inside the pack hash, so the expected pack
+    hash recorded outside agent-writable files binds them; editing
+    either list and rehashing fails that recorded hash.
     """
     matrix, matrix_rows = _load_rows(matrix_path)
     _refuse_duplicates(matrix_rows, matrix_path)
@@ -305,14 +331,7 @@ def _required_ids(pack):
 
 
 def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
-                expected_heads=None, expected_matrix_sha256=None,
-                expected_artefact_paths=None,
-                expected_recorded_owners=None,
-                expected_coordinator_identities=None,
-                expected_pack_sha256=None,
-                expected_generation_state=None,
-                expected_summary_sha256=None,
-                expected_matrix_metadata=None):
+                expected_pack_sha256=None):
     """A stale or doctored pack authorises nothing.
 
     Returns (findings, derived_rows). Derived rows are re-derived
@@ -341,77 +360,24 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             "pack_hash_mismatch",
             "Pack contents changed after build. The embedded hash "
             "does not match the pack body. Rebuild the pack."))
-    independent = {
-        "expected heads": expected_heads,
-        "expected matrix sha256": expected_matrix_sha256,
-        "expected artefact paths": expected_artefact_paths,
-        "expected recorded owners": expected_recorded_owners,
-        "expected coordinator identities":
-            expected_coordinator_identities,
-        "expected generation state": expected_generation_state,
-        "expected summary sha256": expected_summary_sha256,
-        "expected matrix metadata": expected_matrix_metadata,
-    }
-    missing_binding = [name for name, value in independent.items()
-                       if value is None]
-    if not expected_pack_sha256 and missing_binding:
+    binding_hash = _binding_hash(expected_pack_sha256)
+    if binding_hash is None:
         findings.append(_finding(
             "pack_binding_missing",
             "No coordinator binding supplied. Supply the expected "
-            "pack hash recorded outside agent-writable files, or "
-            "the full independent set; missing: %s. Empty lists "
-            "and empty objects count when stated explicitly, "
-            "omission does not. Without a binding anyone can edit "
-            "and rehash the pack and pass."
-            % ", ".join(missing_binding)))
-    if expected_generation_state is not None and (
-            pack.get("generation_state") != expected_generation_state):
-        findings.append(_finding(
-            "pack_binding_mismatch",
-            "Pack generation state does not match the coordinator-"
-            "supplied generation state."))
-    summary_obj = pack.get("summary")
-    summary_text = summary_obj.get("text", "") \
-        if isinstance(summary_obj, dict) else ""
-    if expected_summary_sha256 is not None and (
-            summary_sha256(summary_text) != expected_summary_sha256):
-        findings.append(_finding(
-            "pack_binding_mismatch",
-            "Pack summary text does not match the coordinator-"
-            "supplied summary hash."))
-    matrix_obj = pack.get("matrix")
-    matrix_meta = {}
-    if isinstance(matrix_obj, dict):
-        matrix_meta = {key: matrix_obj.get(key) for key in
-                       ("generation_checked", "gate_rule",
-                        "status_counts")}
-    if expected_matrix_metadata is not None and (
-            matrix_meta != expected_matrix_metadata):
-        findings.append(_finding(
-            "pack_binding_mismatch",
-            "Pack matrix metadata (generation checked, gate rule, "
-            "status counts) does not match the coordinator-supplied "
-            "matrix metadata."))
-    if expected_pack_sha256 and expected_pack_sha256 != computed_hash:
+            "pack hash recorded outside agent-writable files at "
+            "build time, as 64 lowercase hex characters. An empty, "
+            "short, uppercase or non-text value is no binding. "
+            "Without the recorded hash anyone can edit and rehash "
+            "the pack and pass, including refreshing its generation "
+            "time, enriching registry words or updating artefact "
+            "hashes after changing the bytes."))
+    elif binding_hash != computed_hash:
         findings.append(_finding(
             "pack_hash_mismatch",
             "Pack hash does not match the coordinator-supplied "
             "expected pack hash recorded outside agent-writable "
             "files. This is not the pack the coordinator froze."))
-    if expected_recorded_owners is not None and (
-            _str_set(pack.get("recorded_owners") or [])
-            != _str_set(expected_recorded_owners)):
-        findings.append(_finding(
-            "pack_binding_mismatch",
-            "Pack recorded owners do not match the coordinator-"
-            "supplied recorded owners."))
-    if expected_coordinator_identities is not None and (
-            _str_set(pack.get("recorded_coordinators") or [])
-            != _str_set(expected_coordinator_identities)):
-        findings.append(_finding(
-            "pack_binding_mismatch",
-            "Pack recorded coordinators do not match the "
-            "coordinator-supplied identities."))
     summary = pack.get("summary")
     if not isinstance(summary, dict) or summary.get("authoritative") is not False:
         findings.append(_finding(
@@ -456,13 +422,7 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
         seen.add(row["id"])
     matrix = pack.get("matrix") if isinstance(pack.get("matrix"), dict) else {}
     matrix_ok = False
-    if expected_matrix_sha256 and (
-            matrix.get("sha256") != expected_matrix_sha256):
-        findings.append(_finding(
-            "matrix_stale",
-            "Pack matrix hash does not match the expected matrix "
-            "hash. The pack judged different bytes."))
-    elif matrix.get("path"):
+    if matrix.get("path"):
         if not isinstance(matrix["path"], str) or not os.path.isfile(
                 matrix["path"]):
             findings.append(_finding(
@@ -563,40 +523,11 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                 "before continuing; neither overwrites the other "
                 "silently." % conflict.get("row_id"),
                 conflict.get("row_id")))
-    if expected_artefact_paths is not None:
-        pack_paths = {a.get("path") for a in pack.get("artefacts") or []
-                      if isinstance(a, dict)
-                      and isinstance(a.get("path"), str)}
-        expected_paths = _str_set(expected_artefact_paths)
-        if expected_paths is None:
-            findings.append(_finding(
-                "pack_binding_mismatch",
-                "Coordinator-expected artefact paths are not a "
-                "list of path strings."))
-            expected_paths = set()
-        for path in sorted(expected_paths - pack_paths):
-            findings.append(_finding(
-                "artefact_missing",
-                "Coordinator-expected artefact %s is absent from "
-                "the pack. An emptied artefacts list checks nothing."
-                % path))
-        for path in sorted(pack_paths - expected_paths):
-            findings.append(_finding(
-                "pack_binding_mismatch",
-                "Pack artefact %s was not coordinator-expected."
-                % path))
-    heads = pack.get("heads") if isinstance(pack.get("heads"), dict) else {}
-    if expected_heads is not None and heads != expected_heads:
-        findings.append(_finding(
-            "head_mismatch",
-            "Pack heads %r do not match coordinator-expected heads "
-            "%r exactly. The plan would continue from a different "
-            "tree." % (heads, expected_heads)))
     return findings, derived_rows
 
 
 
-def _check_artefacts(pack, checked, expected_artefact_paths=None):
+def _check_artefacts(pack, checked):
     """Artefact freshness is byte checking, not string matching.
 
     The current file is hashed in both check and acknowledgement
@@ -665,25 +596,20 @@ def _check_artefacts(pack, checked, expected_artefact_paths=None):
 
 
 
-def _deferral_problems(pack, entry, row, expected_recorded_owners=None):
+def _deferral_problems(pack, entry, row):
     """A real deferral names a recorded owner, what it waits on, and
     when it is reviewed. Placeholder owner or reason is a dropped
     directive. Owner shape: the derived row's own owner, or an owner
-    the coordinator recorded. When the coordinator supplies recorded
-    owners independently, that list rules and the pack copy is only
-    compared against it. Reason shape only: a named dependency or
+    the coordinator recorded in the pack, which the recorded pack
+    hash binds. A placeholder row owner from the matrix does not
+    join the recorded set. Reason shape only: a named dependency or
     proof in a phrase. It never proves the dependency is real.
     """
     problems = []
     owner = entry.get("owner") or ""
-    if expected_recorded_owners is not None:
-        # Coordinator-supplied owners rule alone. A placeholder row
-        # owner from the matrix does not join the recorded set.
-        recorded = _str_set(expected_recorded_owners) or set()
-    else:
-        recorded = _str_set(pack.get("recorded_owners") or []) or set()
-        if row and _answerable_owner(row.get("owner")):
-            recorded.add(row["owner"])
+    recorded = _str_set(pack.get("recorded_owners") or []) or set()
+    if row and _answerable_owner(row.get("owner")):
+        recorded.add(row["owner"])
     if not _answerable_owner(owner) or owner not in recorded:
         problems.append("owner %r is not an answerable recorded "
                         "owner; placeholder owners refuse" % (owner,))
@@ -726,40 +652,23 @@ def _item_strings(value):
 
 def check_plan(pack, plan, now=None,
                max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
-               expected_heads=None, expected_matrix_sha256=None,
-               expected_artefact_paths=None,
-               expected_recorded_owners=None,
-               expected_coordinator_identities=None,
-               expected_pack_sha256=None,
-               expected_generation_state=None,
-               expected_summary_sha256=None,
-               expected_matrix_metadata=None):
+               expected_pack_sha256=None):
     """Diff a continuation plan against the pack. Drift fails by name.
 
-    Coordinator binding is mandatory: the expected pack hash
-    recorded outside agent-writable files, or the full independent
-    set (heads, matrix hash, artefact paths, recorded owners,
-    coordinator identities, generation state, summary hash, matrix
-    metadata), with empty lists and objects stated explicitly when
-    empty. Without one shape the check refuses
-    pack_binding_missing, because anyone can edit and rehash a pack.
-    Restriction tracing proves a row was named, never that the row
-    is relevant; relevance stays human review. Numeric-only and
-    plain-quantity caps are S4 structural territory until that
-    detector is wired; this word scan does not claim them.
+    Coordinator binding is mandatory and has one shape: the
+    expected pack hash recorded outside agent-writable files at
+    build time. Without a well-shaped recorded hash the check
+    refuses pack_binding_missing, because anyone can edit and
+    rehash a pack. Restriction tracing proves a row was named,
+    never that the row is relevant; relevance stays human review.
+    Numeric-only and plain-quantity caps are S4 structural
+    territory until that detector is wired; this word scan does
+    not claim them.
     """
     now = now or datetime.now(LAGOS)
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
-        expected_heads=expected_heads,
-        expected_matrix_sha256=expected_matrix_sha256,
-        expected_artefact_paths=expected_artefact_paths,
-        expected_recorded_owners=expected_recorded_owners,
-        expected_coordinator_identities=expected_coordinator_identities,
-        expected_pack_sha256=expected_pack_sha256,
-        expected_generation_state=expected_generation_state,
-        expected_summary_sha256=expected_summary_sha256,
-        expected_matrix_metadata=expected_matrix_metadata)
+        expected_pack_sha256=expected_pack_sha256)
     if not isinstance(pack, dict):
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
@@ -824,8 +733,7 @@ def check_plan(pack, plan, now=None,
                 % row_id, row_id))
             continue
         problems = _deferral_problems(
-            pack, entry, rows_by_id[row_id],
-            expected_recorded_owners=expected_recorded_owners)
+            pack, entry, rows_by_id[row_id])
         if problems:
             findings.append(_finding(
                 "deferral_incomplete",
@@ -849,17 +757,13 @@ def check_plan(pack, plan, now=None,
                 % row_id, row_id))
     if required and not (required & cited) and required <= set(deferred):
         countersign = plan.get("deferral_countersign")
-        if expected_coordinator_identities is not None:
-            coordinators = _str_set(
-                expected_coordinator_identities) or set()
-        else:
-            coordinators = _str_set(
-                pack.get("recorded_coordinators") or []) or set()
+        coordinators = _str_set(
+            pack.get("recorded_coordinators") or []) or set()
         problems = []
         if not isinstance(countersign, dict):
             problems.append("no countersign object")
             countersign = {}
-        if not isinstance(countersign.get("by"), str) or \
+        if not _answerable_owner(countersign.get("by")) or \
                 countersign.get("by") not in coordinators:
             problems.append(
                 "countersign identity %r is not a recorded "
@@ -923,8 +827,7 @@ def check_plan(pack, plan, now=None,
                 "Trace it to a registry row to pass; there is no "
                 "waiver." % text))
     findings.extend(_check_artefacts(
-        pack, plan.get("artefact_fields_checked"),
-        expected_artefact_paths=expected_artefact_paths))
+        pack, plan.get("artefact_fields_checked")))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
@@ -971,20 +874,13 @@ def make_acknowledgement(pack, agent):
 
 def verify_acknowledgement(pack, ack, now=None,
                            max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
-                           expected_heads=None,
-                           expected_matrix_sha256=None,
-                           expected_artefact_paths=None,
-                           expected_recorded_owners=None,
-                           expected_coordinator_identities=None,
                            expected_pack_sha256=None,
-                           expected_agent=None,
-                           expected_generation_state=None,
-                           expected_summary_sha256=None,
-                           expected_matrix_metadata=None):
+                           expected_agent=None):
     """Verify the acknowledgement against the pack, field by field.
 
-    Coordinator binding is mandatory, same two shapes as check_plan,
-    and expected_agent is required: the dispatched lane identity.
+    Coordinator binding is mandatory, the one recorded pack hash
+    shape as check_plan, and expected_agent is required: the
+    dispatched lane identity.
     Limit, stated plainly: an acknowledgement proves the agent
     copied the pack fields, not that it read or understood the rows.
     The drift check on the continuation plan is the real control.
@@ -992,15 +888,7 @@ def verify_acknowledgement(pack, ack, now=None,
     now = now or datetime.now(LAGOS)
     findings, derived_rows = _check_pack(
         pack, now=now, max_age_hours=max_age_hours,
-        expected_heads=expected_heads,
-        expected_matrix_sha256=expected_matrix_sha256,
-        expected_artefact_paths=expected_artefact_paths,
-        expected_recorded_owners=expected_recorded_owners,
-        expected_coordinator_identities=expected_coordinator_identities,
-        expected_pack_sha256=expected_pack_sha256,
-        expected_generation_state=expected_generation_state,
-        expected_summary_sha256=expected_summary_sha256,
-        expected_matrix_metadata=expected_matrix_metadata)
+        expected_pack_sha256=expected_pack_sha256)
     if not isinstance(pack, dict):
         return {"ok": False, "findings": findings,
                 "checked_at_wat": _now_wat()}
@@ -1085,39 +973,22 @@ def verify_acknowledgement(pack, ack, now=None,
             "Acknowledgement time is before the pack was generated. "
             "Nobody reads a pack before it exists."))
     findings.extend(_check_artefacts(
-        pack, ack.get("artefact_fields_checked"),
-        expected_artefact_paths=expected_artefact_paths))
+        pack, ack.get("artefact_fields_checked")))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
 
 def _add_binding_args(cmd):
-    """Coordinator binding arguments. One shape is required at check
-    time: --expected-pack-sha256, or the full independent set.
-    Repeatable flags default to None so omission is distinguishable
-    from an explicit empty set, which --expected-binding-json states
-    with empty lists and objects."""
-    cmd.add_argument("--expected-head", action="append", default=None,
-                     help="name=hash, repeatable")
-    cmd.add_argument("--expected-matrix-sha256")
-    cmd.add_argument("--expected-artefact", action="append",
-                     default=None,
-                     help="coordinator-expected artefact path, "
-                          "repeatable")
-    cmd.add_argument("--expected-recorded-owner", action="append",
-                     default=None)
-    cmd.add_argument("--expected-coordinator", action="append",
-                     default=None)
+    """The one coordinator binding argument. The expected pack hash
+    was recorded outside agent-writable files at build time. There
+    is no independent-set alternative: that shape never bound pack
+    generation time, registry identity or artefact hashes, so the
+    lane 320 repair removed it. Old independent flags are now
+    unrecognized arguments and fail at the command line."""
     cmd.add_argument("--expected-pack-sha256",
                      help="pack hash recorded outside "
-                          "agent-writable files")
-    cmd.add_argument("--expected-binding-json",
-                     help="full independent binding as JSON with keys "
-                          "heads, matrix_sha256, artefact_paths, "
-                          "recorded_owners, coordinator_identities, "
-                          "generation_state, summary_sha256, "
-                          "matrix_metadata; empty lists and objects "
-                          "are explicit stated values")
+                          "agent-writable files at build time, "
+                          "64 lowercase hex characters")
 
 
 def main(argv=None):
@@ -1199,43 +1070,11 @@ def _run(args):
     target = args.plan if args.command == "check" else args.ack
     with open(target) as fh:
         payload = json.load(fh)
-    binding = {}
-    if args.expected_binding_json:
-        binding = json.loads(args.expected_binding_json)
-        if not isinstance(binding, dict):
-            raise ValueError(
-                "malformed_input --expected-binding-json is not an "
-                "object")
-    expected_heads = None
-    if args.expected_head is not None:
-        expected_heads = dict(pair.split("=", 1)
-                              for pair in args.expected_head)
-    elif "heads" in binding:
-        expected_heads = binding["heads"]
     checker = check_plan if args.command == "check" \
         else verify_acknowledgement
     kwargs = dict(
         max_age_hours=args.max_age_hours,
-        expected_heads=expected_heads,
-        expected_matrix_sha256=(args.expected_matrix_sha256
-                                if args.expected_matrix_sha256
-                                is not None
-                                else binding.get("matrix_sha256")),
-        expected_artefact_paths=(args.expected_artefact
-                                 if args.expected_artefact is not None
-                                 else binding.get("artefact_paths")),
-        expected_recorded_owners=(
-            args.expected_recorded_owner
-            if args.expected_recorded_owner is not None
-            else binding.get("recorded_owners")),
-        expected_coordinator_identities=(
-            args.expected_coordinator
-            if args.expected_coordinator is not None
-            else binding.get("coordinator_identities")),
-        expected_pack_sha256=args.expected_pack_sha256,
-        expected_generation_state=binding.get("generation_state"),
-        expected_summary_sha256=binding.get("summary_sha256"),
-        expected_matrix_metadata=binding.get("matrix_metadata"))
+        expected_pack_sha256=args.expected_pack_sha256)
     if args.command == "verify-ack":
         kwargs["expected_agent"] = args.expected_agent
     result = checker(pack, payload, **kwargs)

@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -62,7 +63,7 @@ class RehydrationTest(unittest.TestCase):
             generation_state={"generation_id": MATRIX["generation_checked"],
                               "codes": 0, "delivered": False},
             summary_text="Compacted summary. Oracle slips roughly handled.",
-            recorded_owners=["lane 212"],
+            recorded_owners=["catalogue owner"],
             recorded_coordinators=["coordinator"],
         )
 
@@ -124,7 +125,7 @@ class RehydrationTest(unittest.TestCase):
         plan = {
             "basis": "registry",
             "cited_row_ids": ["D09"],
-            "deferred_rows": [{"row_id": "D02", "owner": "lane 212",
+            "deferred_rows": [{"row_id": "D02", "owner": "catalogue owner",
                                "reason": "Blocked on the catalogue "
                                          "gate landing.",
                                "review_point": "2027-01-05"}],
@@ -216,10 +217,10 @@ class Lane246IncidentTest(RehydrationTest):
         plan = {
             "basis": "registry", "cited_row_ids": [],
             "deferred_rows": [
-                {"row_id": "D02", "owner": "lane 212",
+                {"row_id": "D02", "owner": "catalogue owner",
                  "reason": "Blocked on the catalogue gate landing.",
                  "review_point": "2027-01-05"},
-                {"row_id": "D09", "owner": "lane 212",
+                {"row_id": "D09", "owner": "catalogue owner",
                  "reason": "Waiting on the fence audit dependency.",
                  "review_point": "2027-01-05"}],
             "deferral_countersign": {"by": "coordinator",
@@ -280,14 +281,15 @@ class Lane246IncidentTest(RehydrationTest):
                 (lambda p: p.update(schema="other-v9"), "pack_schema"),
                 (lambda p: p["matrix"].update(sha256="deadbeef"),
                  "matrix_stale"),
+                # Lane 320 migration: heads are bound by the recorded
+                # pack hash now, not an independent expected-heads
+                # value, so doctored heads refuse pack_hash_mismatch.
                 (lambda p: p.update(heads={"local_main": "deadbeef"}),
-                 "head_mismatch")):
+                 "pack_hash_mismatch")):
             pack = json.loads(json.dumps(self.pack))
             mutate(pack)
             result = check_plan(
                 pack, plan,
-                expected_heads={"local_main": "2337c32b",
-                                "origin_main": "9dd66964"},
                 expected_pack_sha256=self.pack["pack_sha256"])
             self.assertIn(code, {f["code"] for f in result["findings"]},
                           code)
@@ -382,7 +384,7 @@ class Lane270IncidentTest(unittest.TestCase):
             artefact_paths=[self.artefact],
             heads={"local_main": "2337c32b"},
             generation_state={"codes": 0},
-            recorded_owners=["lane 212"],
+            recorded_owners=["catalogue owner"],
             recorded_coordinators=["coordinator lane 278"],
         )
         self.checked = [{"path": self.artefact,
@@ -433,15 +435,16 @@ class Lane270IncidentTest(unittest.TestCase):
                                    "reason": "Blocked on the catalogue gate.",
                                    "review_point": "2027-01-05"}],
                 "items": [], "artefact_fields_checked": []}
+        # Lane 320 migration: the recorded pack hash binds owners,
+        # artefacts and heads together. Doctored heads and the
+        # emptied artefacts list refuse by pack_hash_mismatch; the
+        # artefact_missing code came from the dropped independent
+        # expected-paths value and is not claimed here.
         result = check_plan(
             pack, plan,
-            expected_heads={"local_main": "2337c32b"},
-            expected_artefact_paths=[self.artefact],
-            expected_recorded_owners=["lane 212"],
             expected_pack_sha256=self.pack["pack_sha256"])
         self.assertFalse(result["ok"])
-        self.assertTrue({"pack_hash_mismatch", "head_mismatch",
-                         "artefact_missing", "deferral_incomplete"}
+        self.assertTrue({"pack_hash_mismatch", "deferral_incomplete"}
                         <= self.codes(result))
 
     def test_registry_unknown_never_overwrites_real_matrix_quote(self):
@@ -478,10 +481,10 @@ class Lane270IncidentTest(unittest.TestCase):
 
     def test_countersign_identity_and_time_are_bound(self):
         deferred = [
-            {"row_id": "D02", "owner": "lane 212",
+            {"row_id": "D02", "owner": "catalogue owner",
              "reason": "Blocked on the catalogue gate landing.",
              "review_point": "2027-01-05"},
-            {"row_id": "D09", "owner": "lane 212",
+            {"row_id": "D09", "owner": "catalogue owner",
              "reason": "Waiting on the fence audit dependency proof.",
              "review_point": "2027-01-05"}]
         for countersign in ({"by": "x",
@@ -494,7 +497,6 @@ class Lane270IncidentTest(unittest.TestCase):
                     "items": [], "artefact_fields_checked": self.checked}
             result = check_plan(
                 self.pack, plan,
-                expected_coordinator_identities=["coordinator lane 278"],
                 expected_pack_sha256=self.pack["pack_sha256"])
             self.assertIn("deferral_countersign_missing",
                           self.codes(result), countersign)
@@ -524,7 +526,7 @@ class Lane270IncidentTest(unittest.TestCase):
     def test_deferral_reason_shape_needs_named_dependency(self):
         for reason in ("waiting", "after", "pending"):
             plan = {"basis": "registry", "cited_row_ids": ["D09"],
-                    "deferred_rows": [{"row_id": "D02", "owner": "lane 212",
+                    "deferred_rows": [{"row_id": "D02", "owner": "catalogue owner",
                                        "reason": reason,
                                        "review_point": "2027-01-05"}],
                     "items": [], "artefact_fields_checked": self.checked}
@@ -535,9 +537,13 @@ class Lane270IncidentTest(unittest.TestCase):
 
 
 class Lane289IncidentTest(unittest.TestCase):
-    """Coordinator binding is mandatory. A rehashed doctored pack with
-    no binding, or with an independent set that leaves generation,
-    summary or matrix metadata unbound, must refuse by name."""
+    """Coordinator binding is mandatory and has one shape: the
+    expected pack hash recorded outside agent-writable files. A
+    rehashed doctored pack with no binding, a junk binding, or the
+    original recorded hash must refuse by name. Lane 320 dropped
+    the independent binding set after lane 313 showed it never bound
+    pack time, registry identity or artefact hashes; these tests
+    migrated from that shape with every refusal kept."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -555,7 +561,7 @@ class Lane289IncidentTest(unittest.TestCase):
             generation_state={"generation_id": MATRIX["generation_checked"],
                               "codes": 0, "delivered": False},
             summary_text="Compacted summary text.",
-            recorded_owners=["lane 212"],
+            recorded_owners=["catalogue owner"],
             recorded_coordinators=["coordinator"],
         )
         self.checked = [{"path": self.artefact,
@@ -566,22 +572,6 @@ class Lane289IncidentTest(unittest.TestCase):
     def codes(self, result):
         return {f["code"] for f in result["findings"]}
 
-    def independent(self):
-        return dict(
-            expected_heads=dict(self.pack["heads"]),
-            expected_matrix_sha256=self.pack["matrix"]["sha256"],
-            expected_artefact_paths=[self.artefact],
-            expected_recorded_owners=["lane 212"],
-            expected_coordinator_identities=["coordinator"],
-            expected_generation_state=dict(self.pack["generation_state"]),
-            expected_summary_sha256=hashlib.sha256(
-                self.pack["summary"]["text"].encode()).hexdigest(),
-            expected_matrix_metadata={
-                "generation_checked": MATRIX["generation_checked"],
-                "gate_rule": MATRIX["gate_rule"],
-                "status_counts": {}},
-        )
-
     def rehashed(self, mutate):
         pack = json.loads(json.dumps(self.pack))
         mutate(pack)
@@ -590,7 +580,7 @@ class Lane289IncidentTest(unittest.TestCase):
 
     def test_no_binding_rehashed_doctored_pack_refuses(self):
         variants = [
-            lambda p: p.update(recorded_owners=["lane 212", "x"]),
+            lambda p: p.update(recorded_owners=["catalogue owner", "x"]),
             lambda p: p.update(artefacts=[]),
             lambda p: p.update(heads={"local_main": "deadbeef"}),
             lambda p: p.update(generation_state={
@@ -609,7 +599,7 @@ class Lane289IncidentTest(unittest.TestCase):
             self.assertFalse(result["ok"], mutate)
             self.assertIn("pack_binding_missing", self.codes(result))
         deferred = [
-            {"row_id": r, "owner": "lane 212",
+            {"row_id": r, "owner": "catalogue owner",
              "reason": "Blocked on the catalogue gate landing.",
              "review_point": "2027-01-05"} for r in ("D02", "D09")]
         pack = self.rehashed(
@@ -622,9 +612,10 @@ class Lane289IncidentTest(unittest.TestCase):
         result = check_plan(pack, plan)
         self.assertIn("pack_binding_missing", self.codes(result))
 
-    def test_independent_set_binds_generation_summary_matrix_metadata(self):
+    def test_recorded_hash_binds_generation_summary_matrix_metadata(self):
         self.assertEqual(
-            check_plan(self.pack, self.plan, **self.independent())
+            check_plan(self.pack, self.plan,
+                       expected_pack_sha256=self.pack["pack_sha256"])
             ["findings"], [])
         variants = [
             lambda p: p.update(generation_state={
@@ -636,15 +627,17 @@ class Lane289IncidentTest(unittest.TestCase):
         ]
         for mutate in variants:
             pack = self.rehashed(mutate)
-            result = check_plan(pack, self.plan, **self.independent())
+            result = check_plan(
+                pack, self.plan,
+                expected_pack_sha256=self.pack["pack_sha256"])
             self.assertFalse(result["ok"], mutate)
-            self.assertIn("pack_binding_mismatch", self.codes(result))
-        partial = self.independent()
-        del partial["expected_generation_state"]
-        result = check_plan(self.pack, self.plan, **partial)
-        self.assertIn("pack_binding_missing", self.codes(result))
+            self.assertIn("pack_hash_mismatch", self.codes(result))
+        # The dropped independent shape is gone from the API: passing
+        # an old expected value is a type error, never a binding.
+        with self.assertRaises(TypeError):
+            check_plan(self.pack, self.plan, expected_heads={})
 
-    def test_empty_independent_sets_are_explicit_binding(self):
+    def test_empty_pack_passes_with_its_recorded_hash(self):
         pack = build_pack(matrix_path=self.matrix_path,
                           artefact_paths=[], heads={},
                           generation_state={}, summary_text="",
@@ -652,15 +645,7 @@ class Lane289IncidentTest(unittest.TestCase):
         plan = {"basis": "registry", "cited_row_ids": ["D02", "D09"],
                 "items": [], "artefact_fields_checked": []}
         result = check_plan(
-            pack, plan, expected_heads={},
-            expected_matrix_sha256=pack["matrix"]["sha256"],
-            expected_artefact_paths=[], expected_recorded_owners=[],
-            expected_coordinator_identities=[],
-            expected_generation_state={},
-            expected_summary_sha256=hashlib.sha256(b"").hexdigest(),
-            expected_matrix_metadata={
-                "generation_checked": MATRIX["generation_checked"],
-                "gate_rule": MATRIX["gate_rule"], "status_counts": {}})
+            pack, plan, expected_pack_sha256=pack["pack_sha256"])
         self.assertEqual(result["findings"], [])
 
     def test_verify_ack_requires_binding_and_expected_agent(self):
@@ -680,7 +665,7 @@ class Lane289IncidentTest(unittest.TestCase):
     def test_malformed_shapes_refuse_by_name_not_crash(self):
         binding = {"expected_pack_sha256": self.pack["pack_sha256"]}
         plan = dict(self.plan, deferred_rows=[
-            {"row_id": ["D02"], "owner": "lane 212",
+            {"row_id": ["D02"], "owner": "catalogue owner",
              "reason": "Blocked on the gate landing.",
              "review_point": "2027-01-05"}])
         self.assertIn("malformed_plan",
@@ -732,23 +717,18 @@ class Lane289IncidentTest(unittest.TestCase):
             code = main(["check", "--pack", pack_path, "--plan", plan_path])
         self.assertEqual(code, 2)
         self.assertIn("pack_binding_missing", out.getvalue())
-        binding = {
-            "heads": self.pack["heads"],
-            "matrix_sha256": self.pack["matrix"]["sha256"],
-            "artefact_paths": [self.artefact],
-            "recorded_owners": ["lane 212"],
-            "coordinator_identities": ["coordinator"],
-            "generation_state": self.pack["generation_state"],
-            "summary_sha256": hashlib.sha256(
-                self.pack["summary"]["text"].encode()).hexdigest(),
-            "matrix_metadata": {
-                "generation_checked": MATRIX["generation_checked"],
-                "gate_rule": MATRIX["gate_rule"], "status_counts": {}}}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = main(["check", "--pack", pack_path, "--plan", plan_path,
-                         "--expected-binding-json", json.dumps(binding)])
+                         "--expected-pack-sha256",
+                         self.pack["pack_sha256"]])
         self.assertEqual(code, 0, out.getvalue())
+        # The dropped independent binding flag is unrecognized now.
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                main(["check", "--pack", pack_path, "--plan", plan_path,
+                      "--expected-binding-json", "{}"])
+        self.assertEqual(caught.exception.code, 2)
         ack_path = os.path.join(self.tmp.name, "ack.json")
         with open(ack_path, "w") as fh:
             json.dump(make_acknowledgement(self.pack, "lane 302"), fh)
@@ -766,24 +746,22 @@ class Lane289IncidentTest(unittest.TestCase):
             json.dump(matrix, fh)
         pack = build_pack(matrix_path=mpath,
                           artefact_paths=[self.artefact],
-                          recorded_owners=["lane 212"],
+                          recorded_owners=["catalogue owner"],
                           recorded_coordinators=["coordinator"])
         checked = [{"path": self.artefact,
                     "sha256": pack["artefacts"][0]["sha256"]}]
-        for extra in ({"expected_recorded_owners": ["lane 212"]}, {}):
-            plan = {"basis": "registry", "cited_row_ids": ["D09"],
-                    "deferred_rows": [{
-                        "row_id": "D02", "owner": "x",
-                        "reason": "Blocked on the catalogue gate landing.",
-                        "review_point": "2027-01-05"}],
-                    "items": [], "artefact_fields_checked": checked}
-            result = check_plan(
-                pack, plan,
-                expected_pack_sha256=pack["pack_sha256"], **extra)
-            self.assertIn("deferral_incomplete", self.codes(result), extra)
         plan = {"basis": "registry", "cited_row_ids": ["D09"],
                 "deferred_rows": [{
-                    "row_id": "D02", "owner": "lane 212",
+                    "row_id": "D02", "owner": "x",
+                    "reason": "Blocked on the catalogue gate landing.",
+                    "review_point": "2027-01-05"}],
+                "items": [], "artefact_fields_checked": checked}
+        result = check_plan(
+            pack, plan, expected_pack_sha256=pack["pack_sha256"])
+        self.assertIn("deferral_incomplete", self.codes(result))
+        plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                "deferred_rows": [{
+                    "row_id": "D02", "owner": "catalogue owner",
                     "reason": "Blocked on the catalogue gate landing.",
                     "review_point": "2027-01-10garbage"}],
                 "items": [], "artefact_fields_checked": checked}
@@ -809,3 +787,135 @@ class Lane289IncidentTest(unittest.TestCase):
                                        "text": "Write the census."}])
         self.assertNotIn("orphan_rule",
                          self.codes(check_plan(self.pack, plan, **binding)))
+
+
+class Lane313IncidentTest(Lane289IncidentTest):
+    """Lane 313 probes. The independent binding set let a rehashed
+    doctored pack pass by refreshing its timestamp, enriching
+    registry words, or updating artefact hashes after changing the
+    bytes. The one recorded pack hash refuses each shape. Binding
+    junk is no binding. Placeholder owners refuse even recorded."""
+
+    def test_refreshed_stale_pack_refuses_against_recorded_hash(self):
+        generated = datetime.fromisoformat(self.pack["generated_at_wat"])
+        now = generated + timedelta(hours=30)
+        stale = check_plan(
+            self.pack, self.plan, now=now,
+            expected_pack_sha256=self.pack["pack_sha256"])
+        self.assertIn("pack_stale", self.codes(stale))
+        fresh = (now - timedelta(hours=1)).isoformat()
+        pack = self.rehashed(
+            lambda p: p.update(generated_at_wat=fresh))
+        result = check_plan(
+            pack, self.plan, now=now,
+            expected_pack_sha256=self.pack["pack_sha256"])
+        self.assertFalse(result["ok"])
+        self.assertIn("pack_hash_mismatch", self.codes(result))
+        result = check_plan(pack, self.plan, now=now)
+        self.assertIn("pack_binding_missing", self.codes(result))
+
+    def test_registry_invented_enrichment_refuses(self):
+        registry_path = os.path.join(self.tmp.name, "registry.json")
+        with open(registry_path, "w") as fh:
+            json.dump({"rows": [{"id": "D02", "exact_peter_words":
+                                 "Invented exact words."}]}, fh)
+        with open(registry_path, "rb") as fh:
+            registry_hash = hashlib.sha256(fh.read()).hexdigest()
+
+        def enrich(pack):
+            pack["registry"] = {"path": registry_path,
+                                "sha256": registry_hash}
+            for row in pack["registry_rows"]:
+                if row["id"] == "D02":
+                    row["exact_peter_words"] = "Invented exact words."
+        pack = self.rehashed(enrich)
+        result = check_plan(
+            pack, self.plan,
+            expected_pack_sha256=self.pack["pack_sha256"])
+        self.assertFalse(result["ok"])
+        self.assertIn("pack_hash_mismatch", self.codes(result))
+        result = check_plan(pack, self.plan)
+        self.assertIn("pack_binding_missing", self.codes(result))
+
+    def test_artefact_bytes_and_updated_pack_hash_refuse(self):
+        with open(self.artefact, "w") as fh:
+            fh.write('{"categories": 21, "codes": 99}')
+        with open(self.artefact, "rb") as fh:
+            new_hash = hashlib.sha256(fh.read()).hexdigest()
+        pack = self.rehashed(
+            lambda p: p["artefacts"][0].update(sha256=new_hash))
+        plan = dict(self.plan, artefact_fields_checked=[
+            {"path": self.artefact, "sha256": new_hash}])
+        result = check_plan(
+            pack, plan,
+            expected_pack_sha256=self.pack["pack_sha256"])
+        self.assertFalse(result["ok"])
+        self.assertIn("pack_hash_mismatch", self.codes(result))
+        result = check_plan(pack, plan)
+        self.assertIn("pack_binding_missing", self.codes(result))
+
+    def test_binding_junk_shapes_are_no_binding(self):
+        ack = make_acknowledgement(self.pack, agent="lane 320")
+        for junk in ("", [], False, 0, "banana", "A" * 64,
+                     "a" * 63, "g" * 64, None):
+            result = check_plan(self.pack, self.plan,
+                                expected_pack_sha256=junk)
+            self.assertIn("pack_binding_missing", self.codes(result),
+                          repr(junk))
+            result = verify_acknowledgement(
+                self.pack, ack, expected_agent="lane 320",
+                expected_pack_sha256=junk)
+            self.assertIn("pack_binding_missing", self.codes(result),
+                          repr(junk))
+
+    def test_placeholder_owners_refuse_even_when_recorded(self):
+        for owner in ("lane 999", "TBD (Peter)", "unknown owner",
+                      "pending review", "lane"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertIn("deferral_incomplete", self.codes(result),
+                          owner)
+        for owner in ("catalogue owner", "Peter Archibong"):
+            pack = build_pack(
+                matrix_path=self.matrix_path, artefact_paths=[],
+                recorded_owners=[owner],
+                recorded_coordinators=["coordinator"])
+            plan = {"basis": "registry", "cited_row_ids": ["D09"],
+                    "deferred_rows": [{
+                        "row_id": "D02", "owner": owner,
+                        "reason": "Blocked on the catalogue gate landing.",
+                        "review_point": "2027-01-05"}],
+                    "items": [], "artefact_fields_checked": []}
+            result = check_plan(
+                pack, plan, expected_pack_sha256=pack["pack_sha256"])
+            self.assertEqual(result["findings"], [], owner)
+
+    def test_countersign_placeholder_identity_refuses(self):
+        pack = build_pack(
+            matrix_path=self.matrix_path,
+            artefact_paths=[self.artefact],
+            recorded_owners=["catalogue owner"],
+            recorded_coordinators=["x"])
+        deferred = [
+            {"row_id": row, "owner": "catalogue owner",
+             "reason": "Blocked on the catalogue gate landing.",
+             "review_point": "2027-01-05"} for row in ("D02", "D09")]
+        plan = {"basis": "registry", "cited_row_ids": [],
+                "deferred_rows": deferred,
+                "deferral_countersign": {
+                    "by": "x", "at_wat": pack["generated_at_wat"]},
+                "items": [], "artefact_fields_checked": self.checked}
+        result = check_plan(
+            pack, plan, expected_pack_sha256=pack["pack_sha256"])
+        self.assertIn("deferral_countersign_missing",
+                      self.codes(result))
