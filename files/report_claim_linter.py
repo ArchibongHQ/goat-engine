@@ -50,6 +50,7 @@ booking codes and load links stay byte for byte as written.
 
 import argparse
 import json
+import math
 import re
 import sys
 
@@ -629,9 +630,12 @@ def _validate_facts(facts):
                 "by name, never read as no truth")
     if "expected_goals_consumed" in facts:
         value = facts["expected_goals_consumed"]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or (isinstance(value, float)
+                    and not math.isfinite(value)) or value < 0:
             raise ValueError(
-                "facts['expected_goals_consumed'] must be a number, got "
+                "facts['expected_goals_consumed'] must be a finite number "
+                "at or above zero, got "
                 + repr(value) + "; a mistyped fact is refused by name")
     for key in ("merged_scope", "oracle_views"):
         if key in facts and facts[key] is not None \
