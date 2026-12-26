@@ -112,6 +112,19 @@ class HeadHealthTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("reason=not_regular_file", result.stdout)
 
+    def test_symlink_parent_directory_stops(self):
+        outside = self.root / "outside_engine"
+        outside.mkdir()
+        (outside / "beta.py").write_bytes(b"beta\n")
+        (self.files / "engine" / "beta.py").unlink()
+        (self.files / "engine").rmdir()
+        os.symlink(outside, self.files / "engine")
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("reason=not_regular_file", result.stdout)
+        self.assertIn("engine/beta.py", result.stdout)
+        self.assertEqual(len(result.stdout.strip().splitlines()), 1)
+
     def test_bad_expected_values_stop(self):
         result = self.run_cli(head="short")
         self.assertEqual(result.returncode, 1)
