@@ -7864,9 +7864,25 @@ def present_class_census(records):
     Decided means coherent judge cohort with an A_stands or
     B_stands verdict. Abstain is not decided, degraded fallback
     is not decided, and degraded fallback is not judge approval.
-    Unknown stamps inflate no class. Conflicting evidence riding
-    alone is counted and named, never silently treated as the
-    frozen pool shape where it never appears alone.
+    Unknown stamps inflate no class. Unknown rows and producer
+    fault rows block proof and ruling cover, because a class
+    carried only by an incoherent row would otherwise read
+    absent and pass unseen. Routed identity is part of proof:
+    duplicate, missing, and non-string event identifiers on
+    coherent live rows count identity unknown, block proof, and
+    earn no decided coverage. Present class counts dedupe a
+    duplicate string event; decided counts and carrier lists
+    use identity-valid rows only and dedupe by event.
+    Conflicting evidence riding alone is counted and named,
+    never silently treated as the frozen pool shape where it
+    never appears alone.
+
+    The proof field is named non-audit because audit present
+    and uncovered can sit beside true non-audit proof while
+    the whole gap stays wider and never ruling coverable.
+    Audit-only coverage names non-audit coverage vacuous. The
+    caller must supply every board record; a routed subset
+    cannot prove classes or identities it omitted.
 
     Shape limit, named plainly: stamps are judged for coherence,
     not authorship. A forged coherent stamp counts here, so this
@@ -7888,36 +7904,75 @@ def present_class_census(records):
         records = []
     classified = [(index, r, coherent_judge_cohort(r))
                   for index, r in enumerate(records)]
-    routed = [(i, r) for i, r, cohort in classified
-              if cohort in ("judge",
-                            "deterministic_fallback_degraded")]
-    live = [r for _i, r, cohort in classified if cohort in (
-        "judge", "deterministic_fallback_degraded", "no_trigger")]
+    routed_entries = [
+        (i, r, cohort) for i, r, cohort in classified
+        if cohort in ("judge", "deterministic_fallback_degraded")]
+    live_entries = [
+        (i, r, cohort) for i, r, cohort in classified
+        if cohort in ("judge", "deterministic_fallback_degraded",
+                      "no_trigger")]
+    cohort_unknown = sum(
+        1 for _i, _r, cohort in classified if cohort is None)
+    producer_fault = sum(
+        1 for _i, _r, cohort in classified
+        if cohort == "producer_fault")
 
-    def decided(index, record, cohort):
+    # Identity gate over coherent live rows. A duplicate string
+    # event cannot split classes across two rows, and a missing
+    # or non-string event cannot become distinct fixtures by
+    # row position. Every row in a duplicate group and every
+    # invalid identity row counts identity unknown. Producer
+    # fault rows already block proof on their own count, and
+    # cohort unknown rows already block on cohort unknown.
+    event_rows = {}
+    invalid_event_indices = set()
+    for index, record, _cohort in live_entries:
+        event = record.get("event_id")
+        if isinstance(event, str) and event:
+            event_rows.setdefault(event, []).append(index)
+        else:
+            invalid_event_indices.add(index)
+    duplicate_event_ids = sorted(
+        event for event, indices in event_rows.items()
+        if len(indices) > 1)
+    duplicate_event_indices = {
+        index for event in duplicate_event_ids
+        for index in event_rows[event]}
+    identity_fault_indices = (
+        duplicate_event_indices | invalid_event_indices)
+    routed_valid_entries = [
+        entry for entry in routed_entries
+        if entry[0] not in identity_fault_indices]
+    live_valid = [r for i, r, _cohort in live_entries
+                  if i not in identity_fault_indices]
+    unknown = cohort_unknown + len(identity_fault_indices)
+
+    def decided(record, cohort):
         return cohort == "judge" and record.get("judge_verdict") in (
             "A_stands", "B_stands")
 
-    def fixture_key(index, record):
+    def present_key(index, record):
         event = record.get("event_id")
         if isinstance(event, str) and event:
-            return event
-        return "row-%d" % index
+            return ("event", event)
+        return ("row", index)
 
     classes = {}
     for name in JUDGE_TRIGGERS:
-        present = [(i, r, cohort) for i, r, cohort in classified
-                   if cohort in ("judge",
-                                 "deterministic_fallback_degraded")
-                   and name in (r.get("judge_triggers") or [])]
-        decided_rows = [(i, r) for i, r, cohort in present
-                        if decided(i, r, cohort)]
+        present = [(i, r, cohort) for i, r, cohort in routed_entries
+                   if name in (r.get("judge_triggers") or [])]
+        present_count = len({
+            present_key(i, r) for i, r, _cohort in present})
+        decided_event_ids = sorted({
+            r["event_id"] for _i, r, cohort in routed_valid_entries
+            if name in (r.get("judge_triggers") or [])
+            and decided(r, cohort)})
         classes[name] = {
-            "present": len(present),
-            "decided": len(decided_rows),
-            "decided_event_ids": sorted(
-                fixture_key(i, r) for i, r in decided_rows),
-            "uncovered": bool(present) and not decided_rows,
+            "present": present_count,
+            "decided": len(decided_event_ids),
+            "decided_event_ids": decided_event_ids,
+            "uncovered": bool(present_count)
+            and not decided_event_ids,
         }
     present_classes = [name for name in JUDGE_TRIGGERS
                        if classes[name]["present"]]
@@ -7927,8 +7982,8 @@ def present_class_census(records):
                  if name != "agreement_audit_sample"
                  and classes[name]["uncovered"]]
     distinct_decided = len({
-        fixture_key(i, r) for i, r, cohort in classified
-        if decided(i, r, cohort)})
+        r["event_id"] for _i, r, cohort in routed_valid_entries
+        if decided(r, cohort)})
     minimum_three_met = distinct_decided >= 3
     audit_present = classes["agreement_audit_sample"]["present"] > 0
     audit_covered = classes["agreement_audit_sample"]["decided"] > 0
@@ -7937,44 +7992,59 @@ def present_class_census(records):
         uncovered_names.append("agreement_audit_sample")
     if present_classes and not minimum_three_met:
         uncovered_names.append("minimum_three_distinct_decided")
+    if unknown:
+        uncovered_names.append("unknown_rows_present")
+    if producer_fault:
+        uncovered_names.append("producer_fault_rows_present")
+    if duplicate_event_indices:
+        uncovered_names.append("duplicate_event_rows_present")
+    if invalid_event_indices:
+        uncovered_names.append("invalid_event_id_rows_present")
     proof_met = bool(present_classes) and not uncovered \
-        and minimum_three_met
-    if not present_classes:
-        gap_class = "no_present_classes"
-    elif proof_met and audit_present and audit_covered:
+        and minimum_three_met and unknown == 0 \
+        and producer_fault == 0
+    if proof_met and audit_present and audit_covered:
         gap_class = "none_audit_covered"
     elif proof_met and not audit_present:
         gap_class = "audit_absence_only"
+    elif not present_classes and unknown == 0 \
+            and producer_fault == 0:
+        gap_class = "no_present_classes"
     else:
         gap_class = "wider_uncovered"
     verdicts = {"A_stands": 0, "B_stands": 0, "abstain": 0,
                 "other_or_missing": 0}
-    for _i, record in routed:
+    for _i, record, _cohort in routed_valid_entries:
         verdict = record.get("judge_verdict")
         verdicts[verdict if verdict in verdicts
                  else "other_or_missing"] += 1
-    strong = [r for r in live if r.get("strong_agreement") is True
+    strong = [r for r in live_valid
+              if r.get("strong_agreement") is True
               and agreement_fact(r)]
-    audit_due = [r for r in live
+    audit_due = [r for r in live_valid
                  if r.get("agreement_audit_due") is True]
     conflict = "conflicting_or_unverifiable_evidence"
     return {
-        "schema": "arbiter-judge-present-class-census-v1",
-        "routed": len(routed),
-        "model_decided": sum(
-            1 for i, r, cohort in classified if decided(i, r, cohort)),
+        "schema": "arbiter-judge-present-class-census-v2",
+        "records": len(records),
+        "routed": len(routed_entries),
+        "routed_identity_valid": len(routed_valid_entries),
+        "model_decided": distinct_decided,
         "degraded": sum(
             1 for _i, _r, cohort in classified
             if cohort == "deterministic_fallback_degraded"),
-        "unknown": sum(1 for _i, _r, cohort in classified
-                       if cohort is None),
-        "producer_fault": sum(
-            1 for _i, _r, cohort in classified
-            if cohort == "producer_fault"),
+        "unknown": unknown,
+        "cohort_unknown": cohort_unknown,
+        "identity_unknown_rows": len(identity_fault_indices),
+        "duplicate_event_rows": len(duplicate_event_indices),
+        "duplicate_event_ids": duplicate_event_ids,
+        "invalid_event_id_rows": len(invalid_event_indices),
+        "producer_fault": producer_fault,
         "no_trigger": sum(1 for _i, _r, cohort in classified
                           if cohort == "no_trigger"),
         "verdicts": verdicts,
-        "agreements": sum(1 for r in live if agreement_fact(r)),
+        "agreements": sum(
+            1 for r in live_valid if agreement_fact(r)),
         "strong_agreements": len(strong),
         "audit_due": len(audit_due),
         "audit_denominator": len(strong),
@@ -7987,14 +8057,22 @@ def present_class_census(records):
         "uncovered_names": uncovered_names,
         "distinct_decided_fixtures": distinct_decided,
         "minimum_three_met": minimum_three_met,
-        "present_class_proof_met": proof_met,
+        "non_audit_present_class_proof_met": proof_met,
+        "non_audit_coverage_vacuous": not any(
+            name != "agreement_audit_sample"
+            for name in present_classes),
         "audit_present": audit_present,
         "audit_covered": audit_covered,
+        "audit_proof_state": (
+            "present_covered" if audit_present and audit_covered
+            else "present_uncovered" if audit_present
+            else "absent"),
+        "caller_record_scope_required": "every_board_record",
         "gap_class": gap_class,
         "ruling_coverable": gap_class == "audit_absence_only",
-        "conflict_alone_fixtures": sum(
-            1 for _i, r in routed
-            if list(r.get("judge_triggers") or []) == [conflict]),
+        "conflict_alone_fixtures": len({
+            present_key(i, r) for i, r, _cohort in routed_entries
+            if list(r.get("judge_triggers") or []) == [conflict]}),
         "degraded_wording": (
             "Degraded deterministic fallback is not judge "
             "approval."),

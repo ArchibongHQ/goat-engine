@@ -44,6 +44,55 @@ def fallback_row(event, triggers, verdict="A_stands"):
         "judge_model_decided": False, "judge_verdict": verdict}
 
 
+def decided_rows():
+    return [
+        judge_row("sr:p-odds",
+                  ["odds_anomaly", "disagreement", "low_margin",
+                   CONFLICT]),
+        judge_row("sr:p-nobet", ["no_bet_vs_pick", CONFLICT],
+                  "B_stands"),
+        judge_row("sr:p-margin",
+                  ["low_margin", "disagreement", CONFLICT]),
+        judge_row("sr:p-disagree", ["disagreement", CONFLICT],
+                  "B_stands"),
+    ]
+
+
+def producer_fault_row(event="sr:producer-fault"):
+    return {
+        "event_id": event, "producer_fault": True,
+        "decision_cohort": "producer_fault",
+        "judge_route": "none_producer_fault",
+        "judge_route_attempted": None, "judge_provider": None,
+        "judge_model": None, "judge_degraded": False,
+        "judge_error_kind": None, "judge_fallback_cause": None,
+        "judge_triggers": [], "model_fact_check_ran": False,
+        "judge_model_attempted": False,
+        "judge_model_response_received": False,
+        "judge_model_decided": False, "judge_verdict": None}
+
+
+def no_trigger_row(event="sr:no-trigger"):
+    return {
+        "event_id": event, "decision_cohort": "no_trigger",
+        "judge_route": "deterministic_fast_path",
+        "judge_route_attempted": None, "judge_provider": None,
+        "judge_model": "deterministic-evidence-checker-v1",
+        "judge_degraded": False, "judge_error_kind": None,
+        "judge_fallback_cause": None, "judge_triggers": [],
+        "model_fact_check_ran": False,
+        "judge_model_attempted": False,
+        "judge_model_response_received": False,
+        "judge_model_decided": False, "judge_verdict": None}
+
+
+def audit_decided_row(event):
+    row = judge_row(event, ["agreement_audit_sample"])
+    row.update(agreement_case=True, strong_agreement=True,
+               agreement_audit_due=True)
+    return row
+
+
 def frozen_rows():
     """Frozen 25 December shape: 29 routed, all degraded.
 
@@ -99,7 +148,16 @@ class FrozenShapeTests(unittest.TestCase):
         self.assertEqual(census["absent_classes"],
                          ["agreement_audit_sample"])
         self.assertEqual(census["conflict_alone_fixtures"], 0)
-        self.assertFalse(census["present_class_proof_met"])
+        self.assertEqual(census["cohort_unknown"], 0)
+        self.assertEqual(census["identity_unknown_rows"], 0)
+        self.assertEqual(census["duplicate_event_rows"], 0)
+        self.assertEqual(census["duplicate_event_ids"], [])
+        self.assertEqual(census["invalid_event_id_rows"], 0)
+        self.assertEqual(census["audit_proof_state"], "absent")
+        self.assertFalse(census["non_audit_coverage_vacuous"])
+        self.assertEqual(census["caller_record_scope_required"],
+                         "every_board_record")
+        self.assertFalse(census["non_audit_present_class_proof_met"])
         self.assertFalse(census["minimum_three_met"])
         self.assertEqual(census["distinct_decided_fixtures"], 0)
         # Every present non-audit class uncovered: wider than the
@@ -130,7 +188,7 @@ class PresentProofTests(unittest.TestCase):
 
     def test_each_present_class_decided_minimum_three(self):
         census = arb.present_class_census(self.decided_rows())
-        self.assertTrue(census["present_class_proof_met"])
+        self.assertTrue(census["non_audit_present_class_proof_met"])
         self.assertTrue(census["minimum_three_met"])
         self.assertEqual(census["distinct_decided_fixtures"], 4)
         self.assertEqual(census["uncovered_present_classes"], [])
@@ -145,6 +203,10 @@ class PresentProofTests(unittest.TestCase):
         # invented by the census.
         self.assertEqual(census["gap_class"], "audit_absence_only")
         self.assertTrue(census["ruling_coverable"])
+        self.assertEqual(census["unknown"], 0)
+        self.assertEqual(census["producer_fault"], 0)
+        self.assertEqual(census["audit_proof_state"], "absent")
+        self.assertFalse(census["non_audit_coverage_vacuous"])
 
     def test_overlap_below_minimum_three_is_wider(self):
         rows = [judge_row("sr:only-1",
@@ -154,7 +216,7 @@ class PresentProofTests(unittest.TestCase):
         census = arb.present_class_census(rows)
         self.assertEqual(census["uncovered_present_classes"], [])
         self.assertFalse(census["minimum_three_met"])
-        self.assertFalse(census["present_class_proof_met"])
+        self.assertFalse(census["non_audit_present_class_proof_met"])
         self.assertEqual(census["gap_class"], "wider_uncovered")
         self.assertFalse(census["ruling_coverable"])
         self.assertIn("minimum_three_distinct_decided",
@@ -194,6 +256,13 @@ class PresentProofTests(unittest.TestCase):
         census = arb.present_class_census(rows + [audit])
         self.assertTrue(census["audit_present"])
         self.assertFalse(census["audit_covered"])
+        # The renamed field covers non-audit classes only. Audit
+        # present and uncovered still makes the whole gap wider.
+        self.assertTrue(
+            census["non_audit_present_class_proof_met"])
+        self.assertEqual(census["audit_proof_state"],
+                         "present_uncovered")
+        self.assertFalse(census["non_audit_coverage_vacuous"])
         self.assertEqual(census["gap_class"], "wider_uncovered")
         self.assertFalse(census["ruling_coverable"])
         self.assertIn("agreement_audit_sample",
@@ -206,6 +275,8 @@ class PresentProofTests(unittest.TestCase):
                      agreement_audit_due=True)
         census = arb.present_class_census(rows + [audit])
         self.assertTrue(census["audit_covered"])
+        self.assertEqual(census["audit_proof_state"],
+                         "present_covered")
         self.assertEqual(census["audit_denominator"], 1)
         self.assertEqual(census["audit_rate"], 1.0)
         self.assertEqual(census["gap_class"], "none_audit_covered")
@@ -219,11 +290,213 @@ class PresentProofTests(unittest.TestCase):
         rows.append(fallback_row("sr:alone", [CONFLICT]))
         census = arb.present_class_census(rows)
         self.assertEqual(census["unknown"], 1)
+        self.assertEqual(census["cohort_unknown"], 1)
+        self.assertEqual(census["identity_unknown_rows"], 0)
         self.assertEqual(census["conflict_alone_fixtures"], 1)
-        # The unknown row inflates no class count.
+        # The unknown row inflates no class count, and it blocks
+        # proof even though every coherent present class is
+        # covered by the primaries.
         self.assertEqual(
             census["classes"]["disagreement"]["present"], 3)
+        self.assertFalse(
+            census["non_audit_present_class_proof_met"])
+        self.assertEqual(census["gap_class"], "wider_uncovered")
+        self.assertFalse(census["ruling_coverable"])
+        self.assertIn("unknown_rows_present",
+                      census["uncovered_names"])
         self.assertTrue(census["stamp_shape_only"])
+
+
+class UnknownAndIdentityGateTests(unittest.TestCase):
+    def assert_blocked(self, census, name):
+        self.assertFalse(
+            census["non_audit_present_class_proof_met"])
+        self.assertEqual(census["gap_class"], "wider_uncovered")
+        self.assertFalse(census["ruling_coverable"])
+        self.assertIn(name, census["uncovered_names"])
+
+    def test_unknown_only_odds_class_blocks_proof(self):
+        rows = decided_rows()[1:]
+        rows.append({"event_id": "sr:bad-odds",
+                     "decision_cohort": "judge",
+                     "judge_triggers": ["odds_anomaly"]})
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed"], 3)
+        self.assertEqual(census["unknown"], 1)
+        self.assertEqual(census["cohort_unknown"], 1)
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["present"], 0)
+        self.assertIn("odds_anomaly", census["absent_classes"])
+        self.assertEqual(census["distinct_decided_fixtures"], 3)
+        self.assert_blocked(census, "unknown_rows_present")
+
+    def test_incoherent_degraded_odds_row_blocks_proof(self):
+        rows = decided_rows()[1:]
+        bad = judge_row("sr:bad-degraded", ["odds_anomaly"])
+        bad.update(judge_degraded=True,
+                   judge_error_kind="unavailable",
+                   judge_fallback_cause="unavailable")
+        census = arb.present_class_census(rows + [bad])
+        self.assertEqual(census["unknown"], 1)
+        self.assertEqual(census["cohort_unknown"], 1)
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["present"], 0)
+        self.assert_blocked(census, "unknown_rows_present")
+
+    def test_unknown_trigger_beside_primaries_blocks_proof(self):
+        rows = decided_rows()
+        rows.append(judge_row("sr:unknown-trigger",
+                              ["mystery_trigger"]))
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["unknown"], 1)
+        self.assertEqual(census["distinct_decided_fixtures"], 4)
+        self.assert_blocked(census, "unknown_rows_present")
+
+    def test_producer_fault_blocks_proof_and_ruling(self):
+        census = arb.present_class_census(
+            decided_rows() + [producer_fault_row()])
+        self.assertEqual(census["unknown"], 0)
+        self.assertEqual(census["producer_fault"], 1)
+        self.assertEqual(census["distinct_decided_fixtures"], 4)
+        self.assert_blocked(
+            census, "producer_fault_rows_present")
+
+    def test_duplicate_event_split_classes_cannot_cover_both(self):
+        rows = [
+            judge_row("sr:dup", ["odds_anomaly", CONFLICT]),
+            judge_row("sr:dup", ["no_bet_vs_pick", CONFLICT]),
+            judge_row("sr:margin",
+                      ["low_margin", "disagreement", CONFLICT]),
+            judge_row("sr:disagree", ["disagreement", CONFLICT]),
+        ]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["records"], 4)
+        self.assertEqual(census["routed"], 4)
+        self.assertEqual(census["routed_identity_valid"], 2)
+        self.assertEqual(census["unknown"], 2)
+        self.assertEqual(census["cohort_unknown"], 0)
+        self.assertEqual(census["identity_unknown_rows"], 2)
+        self.assertEqual(census["duplicate_event_rows"], 2)
+        self.assertEqual(census["duplicate_event_ids"], ["sr:dup"])
+        self.assertEqual(census["invalid_event_id_rows"], 0)
+        # Present classes still name what the coherent routed
+        # rows carried, deduped by event where identity is a
+        # string. Decided coverage excludes both duplicate rows.
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["present"], 1)
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["decided"], 0)
+        self.assertEqual(
+            census["classes"]["no_bet_vs_pick"]["present"], 1)
+        self.assertEqual(
+            census["classes"]["no_bet_vs_pick"]["decided"], 0)
+        self.assertEqual(census["classes"][CONFLICT]["present"], 3)
+        self.assertEqual(census["classes"][CONFLICT]["decided"], 2)
+        self.assertEqual(
+            census["classes"][CONFLICT]["decided_event_ids"],
+            ["sr:disagree", "sr:margin"])
+        self.assertEqual(census["model_decided"], 2)
+        self.assertEqual(census["distinct_decided_fixtures"], 2)
+        self.assertIn("odds_anomaly",
+                      census["uncovered_present_classes"])
+        self.assertIn("no_bet_vs_pick",
+                      census["uncovered_present_classes"])
+        self.assert_blocked(
+            census, "duplicate_event_rows_present")
+        self.assertIn("unknown_rows_present",
+                      census["uncovered_names"])
+
+    def test_duplicate_same_event_same_class_does_not_inflate(self):
+        rows = [judge_row("sr:same", ["disagreement", CONFLICT])
+                for _ in range(3)]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed"], 3)
+        self.assertEqual(census["routed_identity_valid"], 0)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["duplicate_event_rows"], 3)
+        self.assertEqual(census["classes"]["disagreement"]
+                         ["present"], 1)
+        self.assertEqual(census["classes"]["disagreement"]
+                         ["decided"], 0)
+        self.assertEqual(census["classes"][CONFLICT]["present"], 1)
+        self.assertEqual(census["classes"][CONFLICT]["decided"], 0)
+        self.assertEqual(
+            census["classes"][CONFLICT]["decided_event_ids"], [])
+        self.assertEqual(census["model_decided"], 0)
+        self.assertEqual(census["distinct_decided_fixtures"], 0)
+        self.assert_blocked(
+            census, "duplicate_event_rows_present")
+
+    def test_integer_event_id_rows_are_not_distinct_fixtures(self):
+        rows = [
+            judge_row(7, ["odds_anomaly", CONFLICT]),
+            judge_row(7, ["no_bet_vs_pick", CONFLICT]),
+            judge_row(7, ["low_margin", "disagreement", CONFLICT]),
+        ]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed"], 3)
+        self.assertEqual(census["routed_identity_valid"], 0)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["identity_unknown_rows"], 3)
+        self.assertEqual(census["invalid_event_id_rows"], 3)
+        self.assertEqual(census["duplicate_event_rows"], 0)
+        self.assertEqual(census["model_decided"], 0)
+        self.assertEqual(census["distinct_decided_fixtures"], 0)
+        for name in ("odds_anomaly", "no_bet_vs_pick",
+                     "low_margin", "disagreement", CONFLICT):
+            self.assertEqual(census["classes"][name]["decided"], 0)
+            self.assertEqual(
+                census["classes"][name]["decided_event_ids"], [])
+        self.assert_blocked(
+            census, "invalid_event_id_rows_present")
+
+    def test_missing_event_id_rows_block_without_row_fallback(self):
+        rows = decided_rows()
+        for row in rows[:3]:
+            del row["event_id"]
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["routed_identity_valid"], 1)
+        self.assertEqual(census["unknown"], 3)
+        self.assertEqual(census["invalid_event_id_rows"], 3)
+        self.assertEqual(census["model_decided"], 1)
+        self.assertEqual(census["distinct_decided_fixtures"], 1)
+        carriers = []
+        for row in census["classes"].values():
+            carriers.extend(row["decided_event_ids"])
+        self.assertNotIn("row-0", carriers)
+        self.assertNotIn("row-1", carriers)
+        self.assertNotIn("row-2", carriers)
+        self.assert_blocked(
+            census, "invalid_event_id_rows_present")
+
+    def test_duplicate_with_no_trigger_row_blocks_routed_row(self):
+        rows = decided_rows()
+        rows.append(no_trigger_row("sr:p-odds"))
+        census = arb.present_class_census(rows)
+        self.assertEqual(census["duplicate_event_rows"], 2)
+        self.assertEqual(census["duplicate_event_ids"],
+                         ["sr:p-odds"])
+        self.assertEqual(census["unknown"], 2)
+        self.assertEqual(
+            census["classes"]["odds_anomaly"]["decided"], 0)
+        self.assert_blocked(
+            census, "duplicate_event_rows_present")
+
+    def test_audit_only_coverage_is_named_vacuous(self):
+        rows = [audit_decided_row("sr:audit-%d" % index)
+                for index in range(3)]
+        census = arb.present_class_census(rows)
+        self.assertTrue(
+            census["non_audit_present_class_proof_met"])
+        self.assertTrue(census["non_audit_coverage_vacuous"])
+        self.assertEqual(census["audit_proof_state"],
+                         "present_covered")
+        self.assertEqual(census["present_classes"],
+                         ["agreement_audit_sample"])
+        self.assertEqual(census["gap_class"], "none_audit_covered")
+        self.assertFalse(census["ruling_coverable"])
+        self.assertEqual(census["caller_record_scope_required"],
+                         "every_board_record")
 
 
 if __name__ == "__main__":
