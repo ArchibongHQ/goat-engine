@@ -32,6 +32,7 @@ import math
 import re
 import time
 import unicodedata
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -98,7 +99,8 @@ SECRET_KEYS = re.compile(
     r"access|otp|verification|one[ _-]?time|pin|seed|mnemonic|"
     r"signature|ssh|offered[_-]?legs|catalogue|catalog)", re.I)
 _PHRASE_SECRET = re.compile(
-    r"\b(?:seed[ _-]?phrase|mnemonic(?:[ _-]?phrase)?|recovery[ _-]?phrase|backup[ _-]?phrase|wallet[ _-]?phrase)\b.*"
+    r"\b(?:my[ _-]?)?address\s*(?:[:=]|is)\s*.*"
+    r"|\b(?:seed[ _-]?phrase|mnemonic(?:[ _-]?phrase)?|recovery[ _-]?phrase|backup[ _-]?phrase|wallet[ _-]?phrase)\b.*"
     r"|\bseed(?:\s+[A-Za-z]+){2,}"
     r"|\bkey\s*[:=]\s*\S+",
     re.I | re.S)
@@ -107,13 +109,14 @@ _SECRET_ASSIGNMENT = re.compile(
     r"access[ _-]?key|client[ _-]?secret|"
     r"one[ _-]?time[ _-]?code|verification[ _-]?code|"
     r"access[ _-]?code|security[ _-]?code|login[ _-]?code|"
-    r"(?:security|recovery|backup|login|secret|account|password|verification|challenge|identity|personal|mfa)[ _-]?(?:question|hint|answer|prompt)|mother[ _-]?maiden[ _-]?name|maiden[ _-]?name|mother'?s?[ _-]?(?:birth[ _-]?)?name|father'?s?[ _-]?(?:birth[ _-]?)?name|mother'?s?[ _-]?birth[ _-]?name|security[ _-]?phrase|challenge[ _-]?(?:code|word|phrase)|card[ _-]?cvc|cvc(?:[ _-]?number)?|routing[ _-]?(?:number|code)|bank[ _-]?routing(?:[ _-]?number)?|aba[ _-]?number|security[ _-]?number|card[ _-]?security[ _-]?number|parent[ _-]?name|maternal[ _-]?name|paternal[ _-]?name|maiden[ _-]?surname|mother'?s?[ _-]?surname|father'?s?[ _-]?surname|parent[ _-]?surname|mother'?s?[ _-]?family[ _-]?name|maiden[ _-]?family[ _-]?name|guardian[ _-]?name|routing[ _-]?transit(?:[ _-]?number)?|aba[ _-]?routing|account[ _-]?routing|transit[ _-]?number|swift[ _-]?code|security[ _-]?value|card[ _-]?(?:security|verification)[ _-]?value|swift[ _-]?bic|bic|date[ _-]?of[ _-]?birth|place[ _-]?of[ _-]?birth|passport(?:[ _-]?number)?|national[ _-]?insurance(?:[ _-]?number)?|tax[ _-]?identifier|social[ _-]?security(?:[ _-]?number)?|card[ _-]?(?:expiry|expiration)|security[ _-]?digits|tax[ _-]?(?:id|identity|number)(?:[ _-]?number)?|taxpayer[ _-]?(?:id|number)|birth[ _-]?(?:date|place)|birthplace|card[ _-]?exp|national[ _-]?id(?:[ _-]?number)?|identity[ _-]?number|(?:credit|debit)[ _-]?card|mother[ _-]?maiden|second[ _-]?factor(?:[ _-]?code)?|two[ _-]?step(?:[ _-]?code)?|personal[ _-]?id(?:[ _-]?number)?|account[ _-]?id|card[ _-]?cvv|cvv|two[ _-]?factor(?:[ _-]?code)?|2fa(?:[ _-]?code)?|memorable[ _-]?(?:word|information)|challenge[ _-]?response|personal[ _-]?identification(?:[ _-]?number)?|security[ _-]?word|account[ _-]?number|sort[ _-]?code|card[ _-]?(?:number|security[ _-]?code)|iban|question|hint|prompt|answer|security[ _-]?answer|pass[ _-]?phrase|recovery[ _-]?phrase|backup[ _-]?phrase|wallet[ _-]?phrase|master[ _-]?key|encryption[ _-]?key|passcode|pass[ _-]?code|pass[ _-]?word|pass|key|otp|code|pin(?:[ _-]?(?:number|code))?|seed|mnemonic|"
+    r"(?:security|recovery|backup|login|secret|account|password|verification|challenge|identity|personal|mfa)[ _-]?(?:question|hint|answer|prompt)|mother[ _-]?maiden[ _-]?name|maiden[ _-]?name|mother'?s?[ _-]?(?:birth[ _-]?)?name|father'?s?[ _-]?(?:birth[ _-]?)?name|mother'?s?[ _-]?birth[ _-]?name|security[ _-]?phrase|challenge[ _-]?(?:code|word|phrase)|card[ _-]?cvc|cvc(?:[ _-]?number)?|routing[ _-]?(?:number|code)|bank[ _-]?routing(?:[ _-]?number)?|aba[ _-]?number|security[ _-]?number|card[ _-]?security[ _-]?number|parent[ _-]?name|maternal[ _-]?name|paternal[ _-]?name|maiden[ _-]?surname|mother'?s?[ _-]?surname|father'?s?[ _-]?surname|parent[ _-]?surname|mother'?s?[ _-]?family[ _-]?name|maiden[ _-]?family[ _-]?name|guardian[ _-]?name|routing[ _-]?transit(?:[ _-]?number)?|aba[ _-]?routing|account[ _-]?routing|transit[ _-]?number|swift[ _-]?code|security[ _-]?value|card[ _-]?(?:security|verification)[ _-]?value|swift[ _-]?bic|bic|date[ _-]?of[ _-]?birth|place[ _-]?of[ _-]?birth|passport(?:[ _-]?number)?|national[ _-]?insurance(?:[ _-]?number)?|tax[ _-]?identifier|social[ _-]?security(?:[ _-]?number)?|card[ _-]?(?:expiry|expiration)|security[ _-]?digits|tax[ _-]?(?:id|identity|identification|number|reference|file|registration)(?:[ _-]?number)?|taxpayer[ _-]?(?:id|identity|identification|number|reference)(?:[ _-]?number)?|birth[ _-]?(?:date|place|city|town|village|country|county|state)|birthplace|card[ _-]?(?:exp|expiry|expiration|valid[ _-]?(?:thru|until|to)|details|holder(?:[ _-]?name)?|issue[ _-]?date)|valid[ _-]?(?:thru|until)|identity[ _-]?(?:card|document)(?:[ _-]?number)?|national[ _-]?identity[ _-]?card|driver'?s?[ _-]?(?:licence|license)(?:[ _-]?number)?|(?:social|health)[ _-]?insurance(?:[ _-]?number)?|voter[ _-]?id(?:[ _-]?number)?|(?:residence|work)[ _-]?permit(?:[ _-]?number)?|account[ _-]?holder(?:[ _-]?name)?|payment[ _-]?(?:account|instrument)|bank[ _-]?(?:card|statement|instrument|details)|driving[ _-]?(?:licence|license)|tax[ _-]?code|voter[ _-]?card|identity[ _-]?paper|residence[ _-]?card|payment[ _-]?details|account[ _-]?details|(?:health|insurance|work|national|citizen|resident|permit|licence|license|benefit|pension|student|employee)[ _-]?card|(?:permit|licence|license|certificate|card|wallet|medical|health|dental|vaccination|residence|cheque|check|palm|dna|facial|face|voice|identity|personal|bank|payment|account)[ _-]?(?:id|identifier|identity|number|data)|(?:maternal|paternal|birth|guardian|previous|former|original|mother|father|parent|maiden)[ _-]?(?:surname|family[ _-]?name)|(?:birth|former|previous|original|ancestral|spouse|nee|legal|full[ _-]?legal)[ _-]?(?:name|surname|family[ _-]?name)|(?:personal|identity|private)[ _-]?(?:details|info|information|record|file|profile|document)|(?:personal|identity|private)[ _-]?(?:name|email|phone|address|contact(?:[ _-]?details)?|profile(?:[ _-]?url)?|document(?:[ _-]?number)?|record(?:[ _-]?id)?)|(?:home|residential)[ _-]?address|(?:partner|husband|wife|spouse|child|relative|emergency[ _-]?contact|next[ _-]?of[ _-]?kin)(?:[ _-]?name)?|(?:birth|legal|former|previous|original|ancestral|nee|full[ _-]?legal)[ _-]?(?:name|surname|family[ _-]?name)(?:[ _-]?(?:value|text))?|(?:personal[ _-]?)?(?:full|display|given|first|last|middle|preferred)[ _-]?name|legal[ _-]?full[ _-]?name|nick[ _-]?name|user[ _-]?name|account[ _-]?user[ _-]?name|login[ _-]?name|personal[ _-]?(?:mobile[ _-]?number|cell[ _-]?phone|work[ _-]?email|home[ _-]?address|full[ _-]?name|display[ _-]?name)|(?:home|residential|partner|spouse)[ _-]?(?:phone[ _-]?number|email[ _-]?address)|family[ _-]?(?:member[ _-]?name|contact[ _-]?details)|(?:household|dwelling|domicile|mailing|postal|street|permanent|current)[ _-]?address|(?:telegram|instagram|twitter|tiktok|youtube|github|mastodon|bluesky|threads|snapchat|reddit|twitch|wechat|viber|signal|discord|slack|linkedin)[ _-]?(?:handle|username|channel|profile|id|number)|born[ _-]?on|hometown|nationality|national[ _-]?identity[ _-]?number|bank[ _-]?verification[ _-]?number|blood[ _-]?type|retina[ _-]?scan|house[ _-]?number|apartment[ _-]?number|school[ _-]?name|employer[ _-]?name|occupation|salary|annual[ _-]?income|marital[ _-]?status|religion|ethnicity|health[ _-]?condition|diagnosis|medication|criminal[ _-]?record|credit[ _-]?score|(?:sons?|daughters?|husbands?|roommate|landlord|girlfriend|boyfriend)[ _-]?name|email[ _-]?address|mobile[ _-]?number|sexual[ _-]?orientation|sexuality|political[ _-]?(?:views|beliefs)|religious[ _-]?beliefs|faith|creed|ethnic[ _-]?origin|national[ _-]?origin|country[ _-]?of[ _-]?origin|mother[ _-]?tongue|native[ _-]?language|first[ _-]?language|pregnancy[ _-]?status|health[ _-]?status|medical[ _-]?condition|mental[ _-]?health|blood[ _-]?group|genetic[ _-]?data|facial[ _-]?image|voice[ _-]?recording|palm[ _-]?image|gait[ _-]?data|height[ _-]?(?:metres|meters|feet)|weight[ _-]?(?:stone|pounds)|(?:waist|chest|hat|glove|dress|shirt)[ _-]?size|body[ _-]?mass[ _-]?index|bmi|body[ _-]?fat[ _-]?percentage|(?:facetime|zoom|teams|kakaotalk|line|matrix|threema|wire|orcid|researcher|steam|xbox)[ _-]?(?:handle|username|channel|profile|id|number|gamertag)|orcid|contact[ _-]?(?:email|phone|name)|(?:work|office|business|secondary|alternate|primary)[ _-]?email|(?:work|office|daytime)[ _-]?phone|direct[ _-]?(?:line|number)|extension[ _-]?number|(?:brother[ _-]?in[ _-]?law|sister[ _-]?in[ _-]?law|carer|caregiver|flatmate|housemate|tenant|employee|staff|worker|customer|client|patient|student|pupil|candidate|applicant|member|subscriber)[ _-]?name|user[ _-]?full[ _-]?name|account[ _-]?name|gender|race|disability|political[ _-]?affiliation|union[ _-]?membership|driver'?s?[ _-]?(?:licence|license)|(?:brother|sister|uncle|aunt|cousin|nephew|niece|neighbour|neighbor|friend|colleague|teacher|doctor)[ _-]?name|face[ _-]?scan|voice[ _-]?sample|height[ _-]?cm|weight[ _-]?kg|shoe[ _-]?size|(?:skype|facebook)[ _-]?(?:handle|username|channel|profile|id|number)|emails?|phones?|mobile[ _-]?phone(?:[ _-]?numbers?)?|contact[ _-]?numbers?|whatsapp(?:[ _-]?numbers?)?|married[ _-]?name|alias[ _-]?name|pen[ _-]?name|stage[ _-]?name|(?:former|correspondence|temporary|secondary|alternate|previous|parent|emergency|guardian|beneficiary)[ _-]?address|postcode|postal[ _-]?code|zip[ _-]?code|beneficiary[ _-]?(?:name|address)|children[ _-]?names|parents[ _-]?names|sibling[ _-]?name|dependant[ _-]?name|surnames?|forenames?|(?:given|first|last|middle|full|display|preferred|legal|birth|former|previous|family|personal)[ _-]?names|usernames|login[ _-]?(?:id|identifier|username)|user[ _-]?login|screen[ _-]?name|(?:account|social|profile|user|login|display)[ _-]?handle|handle[ _-]?name|social[ _-]?username|(?:personal|home)[ _-]?mobile|cellphone(?:[ _-]?number)?|(?:primary|main|invoice|registered|official|work|office|shipping)[ _-]?(?:home[ _-]?)?address|(?:home|personal|family|spouse|next[ _-]?of[ _-]?kin|emergency[ _-]?contact)[ _-]?telephone(?:[ _-]?number)?|(?:residential|home|postal|mailing)[ _-]?street[ _-]?address|permanent[ _-]?home[ _-]?address|(?:billing|delivery|contact)[ _-]?address|wallet[ _-]?address|crypto[ _-]?wallet|biometric(?:[ _-]?id)?|fingerprint(?:[ _-]?id)?|face[ _-]?id|voiceprint|(?:medical|health)[ _-]?record|travel[ _-]?document|(?:birth|marriage)[ _-]?certificate|passbook|bank[ _-]?book|cheque[ _-]?book|check[ _-]?book|(?:library|membership|loyalty|gift|travel)[ _-]?card|(?:medical|health)[ _-]?history|vaccination[ _-]?record|visa(?:[ _-]?(?:number|document))?|(?:citizenship|death|divorce|health|medical|vaccination|insurance|identity|birth|marriage)[ _-]?certificate|bank[ _-]?account|crypto[ _-]?address|bitcoin[ _-]?(?:wallet|address)|ethereum[ _-]?address|solana[ _-]?(?:wallet|address)|(?:deposit|savings)[ _-]?book|(?:retinal|iris)[ _-]?scan|entry[ _-]?permit|dental[ _-]?record|residence[ _-]?document|cheque[ _-]?stub|bank[ _-]?draft|money[ _-]?order|palm[ _-]?print|dna[ _-]?profile|facial[ _-]?recognition|voice[ _-]?id|thumbprint|(?:permit|licence|license|certificate|cheque|check)[ _-]?number|(?:permit|licence|license|card|wallet|medical|health|dental|vaccination|residence|palm|dna|facial)[ _-]?id|(?:face|voice|medical|health|dental|vaccination|residence|identity|personal|bank|payment|account|card|wallet)[ _-]?data|licence|license|national[ _-]?id(?:[ _-]?number)?|identity[ _-]?number|(?:credit|debit)[ _-]?card|mother[ _-]?maiden|second[ _-]?factor(?:[ _-]?code)?|two[ _-]?step(?:[ _-]?code)?|personal[ _-]?id(?:[ _-]?number)?|account[ _-]?id|card[ _-]?cvv|cvv|two[ _-]?factor(?:[ _-]?code)?|2fa(?:[ _-]?code)?|memorable[ _-]?(?:word|information)|challenge[ _-]?response|personal[ _-]?identification(?:[ _-]?number)?|security[ _-]?word|account[ _-]?number|sort[ _-]?code|card[ _-]?(?:number|security[ _-]?code)|iban|question|hint|prompt|answer|security[ _-]?answer|pass[ _-]?phrase|recovery[ _-]?phrase|backup[ _-]?phrase|wallet[ _-]?phrase|master[ _-]?key|encryption[ _-]?key|passcode|pass[ _-]?code|pass[ _-]?word|pass|key|otp|code|pin(?:[ _-]?(?:number|code))?|seed|mnemonic|"
+    r"supervisor[ _-]?name|next[ _-]?of[ _-]?kin|citizenship(?:[ _-]?status)?|relationship[ _-]?status|dependents|dependants|number[ _-]?of[ _-]?children|household[ _-]?size|family[ _-]?size|wages?|earnings|pension[ _-]?number|insurance[ _-]?number|policy[ _-]?number|membership[ _-]?number|loyalty[ _-]?number|frequent[ _-]?flyer[ _-]?number|vehicle[ _-]?registration|licence[ _-]?plate[ _-]?number|license[ _-]?plate[ _-]?number|device[ _-]?id|imei|mac[ _-]?address|ip[ _-]?address|gps[ _-]?coordinates|home[ _-]?coordinates|current[ _-]?location|live[ _-]?location|whereabouts|itinerary|travel[ _-]?plans|flight[ _-]?number|"
     r"signing[ _-]?key|private[ _-]?key|secret|password|passwd|pwd|"
     r"passphrase|token|credential|authorization|auth|cookie|session|"
     r"private|refresh|bearer)(?:_[A-Za-z0-9]+)*(?![A-Za-z])"
     r"(?:[ _-](?:key|token|cookie|secret|value|code|answer|question|hint|material))*"
     r"['\"]?(\s*(?:[:=_]|is:?|was:?|-)\s*|\s+)"
-    r"(?:bearer\s+)?(?:'[^']*'|\"[^\"]*\"|[^.\n]+)", re.I)
+    r"(?:bearer\s+)?(?:'[^']*'|\"[^\"]*\"|\S+@\S+|\d+(?:\.\d+)?|[^.\n]+)", re.I)
 LOCAL_GATE_KINDS = frozenset((
     "credential_route_not_configured", "credential_route_unavailable",
     "token_pass_not_purchased", "judge_route_disabled",
@@ -121,11 +124,13 @@ LOCAL_GATE_KINDS = frozenset((
 JUDGE_COHORTS = ("judge", "deterministic_fallback_degraded",
                  "no_trigger", "producer_fault")
 JUDGE_ROUTES = ("gemini_testing", "kimi_judge", "kimi_token_pass",
+                "claude_connector", "vercel_gateway",
                 "deterministic_fallback", "deterministic_fast_path",
                 "deterministic", "judge_route_misconfigured",
                 "none_producer_fault", "controlled_fake",
                 "injected_judge", "unknown_route")
 JUDGE_PROVIDERS = ("gemini_testing", "kimi_token_pass",
+                   "claude_connector", "vercel_gateway",
                    "deterministic_fallback", "deterministic",
                    "judge_route_misconfigured", "controlled_fake",
                    "injected_sender", "unknown_provider")
@@ -151,6 +156,8 @@ def normalised_identity_text(value):
     characters, or fullwidth letters normalises to the same
     plain letters, so no separator spelling slips through.
     """
+    if isinstance(value, (bytes, bytearray)):
+        value = bytes(value).decode("utf-8", "ignore")
     if not isinstance(value, str):
         return ""
     text = unicodedata.normalize("NFKC", value)
@@ -170,10 +177,21 @@ def _safe_judge_model(model):
         return model
     if not isinstance(model, str) or is_deepseek_text(model):
         return None
-    if re.match(r"(gemini|kimi)", model, re.I):
+    if "/" in model:
+        # Gateway model shape is vendor slash model, both parts
+        # bounded plain names, DeepSeek refused in either part.
+        # This runs before the family prefix rule so a family
+        # vendor such as anthropic or kimi is not rejected for
+        # carrying a slash. Exact reply model equality in the
+        # gateway transport binds the identity.
+        return model if re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}/"
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", model) else None
+    if re.match(r"(gemini|kimi|claude|anthropic)", model, re.I):
         # Family names require the exact boundary and suffix.
         return model if re.match(
-            r"(gemini[-._]|kimi[-._ ])[A-Za-z0-9]", model, re.I) \
+            r"(gemini[-._]|kimi[-._ ]|claude[-._]|anthropic[-._])"
+            r"[A-Za-z0-9]", model, re.I) \
             and all(ch.isalnum() or ch in "._-" for ch in model) \
             else None
     # Generic checker names from controlled fakes stay readable.
@@ -249,7 +267,16 @@ IDENTITY_ATTR_NAMES = (
 
 def _normalised_identity_key(key):
     try:
-        raw = str(key)
+        if isinstance(key, (bytes, bytearray)):
+            raw = bytes(key).decode("utf-8", "ignore")
+        elif type(key) is str:
+            raw = key
+        else:
+            # A string subclass key answers through its plain
+            # string value, so an always equal subclass cannot
+            # hide its spelling from classification.
+            raw = str.__str__(key) if isinstance(key, str) \
+                else str(key)
     except Exception:
         return "hostilekey"
     text = unicodedata.normalize("NFKC", raw)
@@ -259,8 +286,7 @@ def _normalised_identity_key(key):
 
 
 _IDENTITY_KEY_EXCEPTIONS = {
-    "probabilitymodel", "fairprobabilitymodel", "pricingmodel",
-    "scoringmodel", "calibrationmodel", "modelfactcheckran", "modelfactchecknote",
+    "modelfactcheckran", "modelfactchecknote",
     "judgemodelattempted", "judgemodelresponsereceived",
     "judgemodeldecided", "modelattempted",
     "modelresponsereceived", "modeldecided", "modelran",
@@ -292,11 +318,81 @@ _GENERIC_IDENTITY_STEMS = (
     "reviewer", "evaluator", "assessor", "moderator",
     "referee", "arbiter", "principal", "sponsor",
     "manufacturer", "distributor", "licensor", "originator",
+    "reseller", "broker", "merchant", "intermediary",
+    "wholesaler", "contractor", "subcontractor",
+    "aggregator", "licensee", "carrier", "retailer",
+    "marketplace", "dealer", "franchisee", "franchisor",
+    "concessionaire", "stockist", "importer", "exporter",
+    "fabricator", "assembler", "integrator",
     "responder", "generator", "processor", "controller",
-    "custodian", "steward", "signatory")
+    "custodian", "steward", "signatory", "producer")
+
+
+_IDENTITY_KEY_CACHE = {}
 
 
 def identity_key_kind(normalised, item=None, parent=""):
+    # Dynamic attribute probing asks the same identity
+    # question for hundreds of thousands of generated
+    # names on every dynamic object. Cache the plain
+    # scalar answers so repeat probing stays bounded.
+    if type(normalised) is str and type(parent) is str \
+            and len(normalised) <= 128 \
+            and len(parent) <= 64 and (
+            item is None or type(item) in (bool, int) or (
+                type(item) is str and len(item) <= 128) or (
+                type(item) is float
+                and item == item
+                and item not in (float("inf"),
+                                 float("-inf")))):
+        if type(item) is str:
+            _category = (
+                "str", declared_family(item),
+                is_deepseek_text(item),
+                item if item in (
+                    "latest", "pinned", "pin", "default",
+                    "model", "deterministic",
+                    "deterministic_fallback") else
+                "other" if item else "empty")
+        elif type(item) is bool:
+            _category = "bool"
+        elif item is None:
+            _category = "none"
+        else:
+            _category = "number"
+        _cache_key = (normalised, _category, parent)
+        if _cache_key in _IDENTITY_KEY_CACHE:
+            return _IDENTITY_KEY_CACHE[_cache_key]
+        _result = _identity_key_kind_uncached(
+            normalised, item, parent)
+        if len(_IDENTITY_KEY_CACHE) < 300000:
+            _IDENTITY_KEY_CACHE[_cache_key] = _result
+        return _result
+    return _identity_key_kind_uncached(
+        normalised, item, parent)
+
+
+def _identity_compound(name, left, right):
+    """Cached compound regex for identity substring checks.
+
+    Subject beside noun, base beside relation, and similar
+    compound classes compile once into one alternation, so
+    classifying an ordinary record key does not rebuild and
+    rescan hundreds of compound spellings in Python.
+    """
+    cache = globals().setdefault("_IDENTITY_COMPOUNDS", {})
+    pattern = cache.get(name)
+    if pattern is None:
+        pattern = re.compile(
+            "(?:%s)(?:%s)" % (
+                "|".join(re.escape(word) for word in left),
+                "|".join(re.escape(word) for word in right)))
+        cache[name] = pattern
+    return pattern
+
+
+def _identity_key_kind_uncached(normalised, item=None,
+                                parent=""):
     """One identity key rule for collector, attributes, and
     settlement stripping, so no seam can drift from another."""
     kind = IDENTITY_KEYS.get(normalised)
@@ -304,6 +400,154 @@ def identity_key_kind(normalised, item=None, parent=""):
         return kind
     if normalised in _IDENTITY_KEY_EXCEPTIONS:
         return None
+    # Legitimate football and probability evidence is not a
+    # judge identity declaration. A known provider family value
+    # under one of these names still rejects, so the exception
+    # cannot hide a conflicting provider.
+    _football_names = (
+        "refereename", "captainname", "vicecaptainname",
+        "teamcaptainname", "mainteamname",
+        "availableplayername", "traininggroundname",
+        "domainname", "teamname", "playername", "coachname",
+        "venuename", "stadiumname", "leaguename",
+        "competitionname", "additionalassistantrefereename",
+        "reserveassistantrefereename", "refereeobservername",
+        "clubownername", "additionalassistantreferee",
+        "reserveassistantreferee", "refereeobserver",
+        "clubowner", "presidentname", "clubpresidentname",
+        "teammanagername", "managername", "chairmanname",
+        "chairpersonname", "foremanname",
+        "chancellorname", "ministername", "bossname",
+        "secretaryname", "overseername",
+        "superintendentname", "administratorname",
+        "keepername", "guardianname", "commandername",
+        "governorname", "supervisorname", "directorname",
+        "chairname")
+    _football_role = re.fullmatch(
+        r"(?:videoassistant|assistantvideo|assistant|main|"
+        r"match|host|home|away|lead|chief|fourth|video|"
+        r"team|vice|deputy|training|available|interim|"
+        r"caretaker|acting|youth|goalkeeping|fitness|head|"
+        r"sporting|technical|academy|kit|standin|"
+        r"substitute|former|incoming|outgoing|firstteam|"
+        r"reserveteam|under\d+|u\d+|womensteam|mensteam|"
+        r"womens|mens|senior|stadium|reserve|temporary|"
+        r"permanent|current|previous|next|goalkeeper|"
+        r"strengthandconditioning|strength|conditioning|"
+        r"performance|medical|club|national|joint|player|"
+        r"setpiece|equipment|co|board|committee|panel|"
+        r"staff|data|managing|general|operations|"
+        r"commercial|finance|marketing|communications|"
+        r"federation|association|honorary|life|league|"
+        r"executive|nonexecutive|non|independent){0,3}"
+        r"(?:referee|captain|team|player|coach|venue|"
+        r"stadium|league|competition|ground|official|"
+        r"manager|director|goalkeeper|physio|"
+        r"physiotherapist|scout|analyst|president|"
+        r"chairman|owner|trainer|therapist|nutritionist|"
+        r"psychologist|kitman|groundsman|groundskeeper|"
+        r"doctor|secretary|head|member|executive)"
+        r"(?:of(?:football|recruitment|performance|"
+        r"medical|operations|sport|coaching))?"
+        r"(?:(?:full)?name)?", normalised)
+    _probability_model = re.fullmatch(
+        r"(?:expectedgoals|xg|poisson|elo|rating|"
+        r"winprobability|goalprobability|fairprobability|"
+        r"probability|pricing|scoring|calibration|"
+        r"dixoncoles|bradleyterry|montecarlo|"
+        r"bivariatepoisson|teamstrength|expectedpoints|"
+        r"strength|points|form|glicko|bayesian|logistic|"
+        r"neuralnetwork|homeadvantage|venue|travel|rest|"
+        r"fatigue|injury|lineup|weather|momentum|attack|"
+        r"defence|defense|goal|shot|corner|possession|"
+        r"pressing|transition|setpiece|penalty|"
+        r"regression|randomforest|gradientboosting|"
+        r"playerstrength|squadstrength|market|odds|"
+        r"drawprobability|score|correctscore|cleansheet|"
+        r"overunder|totalgoals|firstgoal|halftime|"
+        r"fulltime|bothteamstoscore|expectedgoals|forecasting|simulation|markov|match|statespace|hiddenmarkov|gaussianprocess|decisiontree|xgboost|lightgbm|catboost|timeseries|autoregressive|arima|copula|probit|zeroinflatedpoisson|negativebinomial|skellam|maher|supportvector|naivebayes|betabinomial|weibull|gompertz|poisson|"
+        r"winprobability|btts|xg|logisticregression|"
+        r"linearregression|markovchain|shots|corners|"
+        r"goals|forecast|prediction|bivariate|trivariate|"
+        r"orderedprobit|multinomial|dirichlet|gaussian|"
+        r"kernel|spline|ensemble|stacking|blending|"
+        r"ridge|lasso|elasticnet|extratrees|adaboost|"
+        r"svm|knn|lda|qda|pca|factor|mixture|"
+        r"hierarchical|multilevel|spatiotemporal|"
+        r"recurrent|transformer|lstm|gru|cnn|rnn|mlp|"
+        r"perceptron|movingaverage|exponentialsmoothing|"
+        r"holtwinters|kalman|particlefilter|bootstrap|"
+        r"jackknife|permutation|survival|cox|hazard|"
+        r"quantileregression|gradientboosted|"
+        r"supportvectormachine|nearestneighbour|"
+        r"nearestneighbor|gaussiannaivebayes|"
+        r"bernoullinaivebayes|complementnaivebayes)"
+        r"model(?:name|version|type|label|id|code)?",
+        normalised)
+    _model_metric = re.fullmatch(
+        r"model(?:win|home|away|total|goal|goals|predicted|"
+        r"score|forecast|prediction|estimate|probability|"
+        r"xg|expectedgoals|rating|confidence|edge|"
+        r"calibration|accuracy|hitrate|performance|odds|"
+        r"fairprobability|claimedprobability|draw|btts|"
+        r"cleansheet|over|under|correctscore|firstgoal|"
+        r"corner|corners|shots|count|handicap|cards|fouls|"
+        r"offsides|possession|bothteamstoscore|"
+        r"expectedpoints|expectedgoals|brierscore|logloss|auc|rocauc|rmse|mae|mse|rps|logscore|sphericalscore|calibrationerror|ece|sharpness|resolution|reliability|discrimination|gini|ksstatistic|precision|recall|f1|prauc|clv|roi|yield|profit|loss|variance|std|mean|median|quantile|percentile|rank|index|coefficient|intercept|slope|weight|prior|posterior|likelihood|deviance|aic|bic|pvalue|zscore|tstatistic|specificity|sensitivity|fbeta|matthews|kappa|balancedaccuracy|topk|coverage|intervalwidth|crps|pinball|huber|mape|smape|wape|nmae|rsquared|adjrsquared|skewness|kurtosis|mode|stdev|standarderror|standarderrors|confusion|truepositive|falsepositive|falsenegative|truenegative)+", normalised)
+    _reverse_metric = re.fullmatch(
+        r"(?:bothteamstoscore|expectedpoints|"
+        r"expectedgoals|winprobability|drawprobability|"
+        r"cleansheet|correctscore|firstgoal|totalgoals|"
+        r"overunder|btts|xg)"
+        r"model(?:name|version|type|label|id|code)?",
+        normalised)
+    if normalised in _football_names or (
+            _football_role
+            and not normalised.endswith("member")) \
+            or _probability_model or _model_metric \
+            or _reverse_metric:
+        if isinstance(item, dict) and (
+                _probability_model or _reverse_metric):
+            return None
+        if isinstance(item, str) and (
+                declared_family(item) is not None
+                or is_deepseek_text(item)):
+            return "provider"
+        if item is None or isinstance(
+                item, (str, int, float, bool)):
+            return None
+        return "provider"
+    if re.fullmatch(
+            r"(?:actor|person|individual|human)"
+            r"(?:name|fullname|displayname|identity|"
+            r"identifier|id|label|type|role|title)?",
+            normalised):
+        # An ordinary actor label is legitimate evidence. A
+        # known provider family value, alone or inside a
+        # container, is a conflicting declaration.
+        def _names_family(value, depth=0):
+            if depth > 4:
+                return True
+            if isinstance(value, str):
+                return declared_family(value) is not None \
+                    or is_deepseek_text(value)
+            if isinstance(value, Mapping):
+                return any(
+                    _names_family(_v, depth + 1)
+                    for _v in list(value.values())[:50])
+            if isinstance(value, (list, tuple, set,
+                                  frozenset)):
+                return any(
+                    _names_family(_v, depth + 1)
+                    for _v in list(value)[:50])
+            return False
+        if _names_family(item):
+            return "provider"
+        if item is None or isinstance(
+                item, (str, int, float, bool, Mapping,
+                       list, tuple, set, frozenset)):
+            return None
+        return "provider"
     positions = [
         (normalised.rfind(suffix), suffix)
         for suffix in ("model", "provider", "route")
@@ -352,7 +596,11 @@ def identity_key_kind(normalised, item=None, parent=""):
         # Trinity operator role. Labelled forms still flag.
         return None
     if normalised in ("resolutionsource",
-                      "judgeresolutionsource") and item in (
+                      "judgeresolutionsource",
+                      "latestresolutionsource",
+                      "pinnedresolutionsource",
+                      "pinresolutionsource",
+                      "defaultresolutionsource") and item in (
             "latest", "pinned", "pin", "default"):
         # Trinity routing metadata naming how the model version
         # resolved, not who served the reply.
@@ -370,8 +618,21 @@ def identity_key_kind(normalised, item=None, parent=""):
             "answersource", "adjudicationsource",
             "arbitrationsource", "recordsource",
             "rulingsource", "judgementsource",
+            "opinionsource", "findingsource",
+            "conclusionsource", "determinationsource",
+            "sanctionedsource",
             "sourceofdecision", "sourceofverdict",
-            "sourceofruling")
+            "sourceofruling", "sourceofopinion",
+            "sourceoffinding", "sourceofconclusion",
+            "sourceofdetermination", "assessmentsource",
+            "evaluationsource", "reviewsource",
+            "appraisalsource", "sourceofassessment",
+            "sourceofevaluation", "sourceofreview",
+            "selectionsource", "choicesource",
+            "sourceofselection", "sourceofchoice",
+            "adjudicationsource", "arbitrationsource",
+            "sourceofadjudication",
+            "sourceofarbitration")
     if any(compound in normalised
            for compound in _source_compounds):
         # A plural sources container holding a list is
@@ -380,8 +641,301 @@ def identity_key_kind(normalised, item=None, parent=""):
         if isinstance(item, (list, tuple)):
             return None
         return "provider"
-    if normalised.startswith("attribution") \
-            or normalised.startswith("signator") or any(
+    _subjects = ("decision", "verdict", "ruling", "opinion",
+                 "selection", "choice", "signing",
+                 "certifying", "issuing", "approving",
+                 "governing", "assessment", "evaluation",
+                 "review", "appraisal", "adjudication",
+                 "arbitration", "finding", "conclusion",
+                 "determination", "resolution", "outcome",
+                 "pick", "answer", "judgment", "judgement",
+                 "call", "record", "approval", "endorsement",
+                 "certification", "authorisation",
+                 "authorization", "sanction", "ratification",
+                 "validation", "verification", "attestation",
+                 "nomination", "appointment", "assignment",
+                 "election", "award", "decree", "sentence",
+                 "disposition", "pronouncement",
+                 "declaration", "proclamation", "edict")
+    _authority_nouns = ("agency", "office", "bureau",
+                        "chamber", "forum", "assembly",
+                        "institution", "department", "division",
+                        "unit", "team", "group", "authority",
+                        "body", "party", "panel", "board",
+                        "committee", "council", "commission",
+                        "officer")
+    if normalised.startswith(("court", "tribunal", "jury",
+                              "bench", "panel", "committee",
+                              "authority", "board", "council",
+                              "commission")) \
+            and normalised.endswith(("name", "member", "members")):
+        return "provider"
+    if _identity_compound(
+            "subject_noun", _subjects,
+            _authority_nouns).search(normalised):
+        return "provider"
+    _actor_stems = ("picker", "chooser", "decider",
+                    "selector", "determiner", "resolver",
+                    "umpire", "examiner", "auditor",
+                    "validator", "verifier", "signer",
+                    "approver", "issuer", "witness", "juror",
+                    "certifier", "attester", "endorser",
+                    "ratifier", "finalizer", "finaliser",
+                    "settler", "concluder", "elector",
+                    "nominator", "appointer", "assigner",
+                    "clerk", "official", "writer", "justice",
+                    "recorder", "registrar", "officer", "ruler",
+                    "sentencer", "pronouncer", "declarer",
+                    "awarder", "tiebreaker", "castingvote",
+                    "sanctioner", "delegator", "voter",
+                    "guarantor", "underwriter", "patron",
+                    "backer", "funder", "insurer",
+                    "financier", "proxy", "nominee",
+                    "appointee", "designee", "delegate",
+                    "representative", "agent", "attorney",
+                    "envoy", "emissary", "spokesperson",
+                    "counterparty", "contractingparty",
+                    "personincharge", "spokesman",
+                    "spokeswoman", "spokespersons",
+                    "ambassador", "consul", "plenipotentiary",
+                    "interlocutor", "negotiator",
+                    "signatoryparty", "authorisedperson",
+                    "authorizedperson", "responsibleperson",
+                    "accountableperson", "namedperson",
+                    "designatedperson", "appointedperson")
+    if normalised in (
+            "bywayof", "underauthorityof", "atdirectionof",
+            "onordersof", "representing", "actingfor",
+            "speakingfor", "forandonbehalfof",
+            "andonbehalfof", "inbehalfof", "finalsay",
+            "finalword", "lastword", "castingvote",
+            "tiebreaker", "onbehalfof", "innameof",
+            "courtesyof", "asper", "inthenameof",
+            "ontheauthorityof", "atthebehestof",
+            "attherequestof", "throughthegoodofficesof",
+            "perprocurationem", "onbehalf"):
+        return "provider"
+    if _identity_compound(
+            "actor_relation", _actor_stems,
+            ("via", "by", "through", "from", "with",
+             "under", "per")).fullmatch(normalised):
+        return "provider"
+    if any(normalised.startswith(_subject)
+           and normalised[len(_subject):] in (
+               "bywayof", "underauthorityof",
+               "atdirectionof", "onordersof",
+               "representing", "actingfor",
+               "speakingfor", "forandonbehalfof",
+               "andonbehalfof", "inbehalfof", "finalsay",
+               "finalword", "lastword", "onbehalfof",
+               "innameof", "courtesyof", "asper",
+               "inthenameof", "ontheauthorityof",
+               "atthebehestof", "attherequestof",
+               "throughthegoodofficesof",
+               "perprocurationem", "onbehalf")
+           for _subject in _subjects):
+        return "provider"
+    if re.fullmatch(
+            r"(?:final|last|deciding|decisive|"
+            r"tiebreaking|casting|swing)"
+            r"(?:decision|call|voice|vote|ballot|say|"
+            r"word)(?:name)?|finalsayso", normalised):
+        return "provider"
+    _actor_endings = (
+        "name", "member", "members", "identity",
+        "identifier", "id", "code", "label", "type",
+        "title", "role", "handle", "account", "username",
+        "email", "profile", "contact", "address",
+        "signature", "contactdetails", "emailaddress",
+        "profileurl", "contactnumber", "phonenumber",
+        "mobilenumber", "fullname", "displayname",
+        "telephonenumber", "telephone", "mobile",
+        "whatsapp", "telegramhandle", "telegram",
+        "socialprofile", "webpage", "website", "url",
+        "initials", "signatureimage", "cellphone",
+        "phone", "whatsappnumber", "telegramusername",
+        "socialhandle", "profilelink", "homepage",
+        "avatar", "photo", "portrait", "signaturefile",
+        "initial", "monogram", "callsign", "screenname",
+        "userid", "login", "accountid", "contactemail",
+        "contactphone", "webaddress", "signalnumber",
+        "signal", "discordhandle", "discord",
+        "linkedinprofile", "linkedin", "slackhandle",
+        "slack", "fingerprint", "biometric",
+        "instagramhandle", "instagram", "twitterhandle",
+        "twitter", "tiktokhandle", "tiktok",
+        "youtubechannel", "youtube", "githubprofile",
+        "github", "mastodonhandle", "mastodon",
+        "blueskyhandle", "bluesky", "threadshandle",
+        "snapchathandle", "snapchat", "redditusername",
+        "reddit", "twitchhandle", "twitch", "wechatid",
+        "wechat", "vibernumber", "viber", "voiceprint",
+        "passport", "facebookprofile", "facebook",
+        "faceid", "thumbprint", "dnaprofile", "skypeid",
+        "skype", "ofrecord", "orcid", "zoom", "facetime",
+        "kakaotalk", "line", "matrix", "nostr", "keybase",
+        "threema", "wirehandle", "wire", "teamsid",
+        "teams", "zoomid", "facetimeid", "orcidid",
+        "steamid", "steam", "gamertag", "incharge",
+        "inchargeofdecision", "inchargeofverdict")
+    def _actor_match(key):
+        # Subject prefixes and qualifiers compose in any
+        # order and repeat, so outcome determiner name,
+        # final official picker name, and actual final
+        # picker name are the same declaration as picker
+        # name. Stripping is bounded and every strip shortens
+        # the key, so the search always ends.
+        _qualifiers = (
+            "final", "actual", "effective", "official",
+            "verified", "authorised", "authorized",
+            "legitimate", "sanctioned", "attested", "real",
+            "true", "chief", "head", "lead", "senior",
+            "ultimate", "sole", "designated", "responsible",
+            "presiding", "acting", "conclusive", "appointed",
+            "named", "accountable", "controlling", "supreme",
+            "principal", "primary", "only", "single",
+            "duly", "lawfully", "jointly", "binding",
+            "definitive", "executive", "returning",
+            "formally", "officially", "legally", "interim",
+            "reigning", "temporary", "permanent",
+            "sitting", "incumbent", "caretaker",
+            "provisional", "current", "standby",
+            "substitute", "alternate", "relief",
+            "reserve", "incoming", "former", "outgoing",
+            "standin", "elected", "endorsed", "approved",
+            "chosen", "selected", "accredited",
+            "recognised", "recognized", "licensed",
+            "certified", "mandated", "delegated", "sworn",
+            "credentialed", "qualified", "vetted",
+            "cleared", "trusted", "genuine", "canonical",
+            "proven", "established", "nominated",
+            "ratified", "validated", "authenticated",
+            "audited", "examined", "inspected",
+            "appraised", "assessed", "evaluated",
+            "confirmed", "verified", "sanctioned",
+            "authorised", "authorized", "empowered",
+            "entrusted", "commissioned", "warranted")
+        _prefixes = _qualifiers + _subjects + (
+            "picking", "choosing", "deciding", "match",
+            "fixture", "daily", "board", "co", "counter",
+            "vice", "deputy", "joint", "assistant")
+        _authority_stems = (
+            "chair", "president", "director", "manager",
+            "supervisor", "governor", "commander",
+            "guardian", "keeper", "boss", "secretary",
+            "overseer", "superintendent", "administrator",
+            "chairman", "chairperson", "captain",
+            "foreman", "chancellor", "minister")
+        _index = globals().get("_ACTOR_MATCH_INDEX")
+        if _index is None:
+            def _by_first(words):
+                grouped = {}
+                for _word in words:
+                    grouped.setdefault(_word[:1],
+                                       []).append(_word)
+                return grouped
+            _index = (
+                _by_first(_prefixes),
+                _by_first(_actor_stems),
+                _by_first(_authority_stems),
+                frozenset(_actor_stems),
+                frozenset(_authority_stems),
+                frozenset(_actor_endings),
+                frozenset(_subjects))
+            globals()["_ACTOR_MATCH_INDEX"] = _index
+        (_prefix_index, _stem_index, _authority_index,
+         _stem_set, _authority_set, _ending_set,
+         _subject_set) = _index
+        frontier = [(key, False)]
+        seen = {(key, False)}
+        for _depth in range(7):
+            next_frontier = []
+            for candidate, _subject_seen in frontier:
+                if candidate in _stem_set or \
+                        _subject_seen and candidate in \
+                        _authority_set:
+                    return True
+                _stems = _stem_index.get(candidate[:1], ())
+                if _subject_seen:
+                    _stems = tuple(_stems) + tuple(
+                        _authority_index.get(
+                            candidate[:1], ()))
+                for _stem in _stems:
+                    if candidate.startswith(_stem) and \
+                            candidate[len(_stem):] in \
+                            _ending_set:
+                        return True
+                for _prefix in _prefix_index.get(
+                        candidate[:1], ()):
+                    if candidate.startswith(_prefix) and \
+                            len(candidate) > len(_prefix):
+                        _rest = candidate[len(_prefix):]
+                        _state = (_rest, _subject_seen or
+                                  _prefix in _subject_set)
+                        if _state not in seen:
+                            seen.add(_state)
+                            next_frontier.append(_state)
+            frontier = next_frontier
+            if not frontier:
+                break
+        return False
+    if re.fullmatch(
+            r"(?:head|chief|lead)of(?:" + "|".join(_subjects)
+            + r")(?:name|member|members|identity|email)",
+            normalised):
+        return "provider"
+    if _identity_compound(
+            "base_relation",
+            _subjects + ('decided', 'approved', 'certified', 'signed', 'issued', 'chosen', 'selected', 'generated', 'produced', 'created', 'endorsed', 'attested', 'verified', 'reviewed', 'resolved', 'ratified', 'sanctioned', 'settled', 'witnessed', 'licensed', 'registered', 'credited', 'attributed', 'countersigned', 'operated', 'managed', 'controlled', 'governed', 'written', 'built', 'developed', 'published', 'owned', 'funded', 'backed', 'submitted', 'presented', 'prepared', 'drafted', 'composed', 'made', 'run', 'sourced', 'derived', 'emanated', 'validated', 'authenticated', 'audited', 'evaluated', 'assessed', 'arbitrated', 'signedoff', 'appraised', 'examined', 'inspected', 'cleared', 'vetted', 'checked', 'accepted', 'passed', 'mandated', 'delegated', 'appointed', 'nominated', 'elected', 'designated', 'recognised', 'recognized', 'allowed', 'enabled', 'facilitated', 'brokered', 'channelled', 'channeled', 'relayed', 'forwarded', 'transmitted', 'delivered', 'served', 'hosted', 'sponsored', 'guaranteed', 'insured', 'financed', 'bankrolled'),
+            ("by", "via", "through", "from", "with",
+             "under", "per", "onbehalfof", "innameof",
+             "courtesyof", "asper")).search(normalised):
+        return "provider"
+    if _actor_match(normalised) or _identity_compound(
+            "subject_kind",
+            _subjects + ("picking", "choosing", "deciding"),
+            ("person", "agent", "human")).search(
+                normalised) or \
+            normalised.endswith("maker") and any(
+                _subject in normalised
+                for _subject in _subjects):
+        return "provider"
+    if (normalised.endswith(("decider", "selector", "picker",
+                            "chooser"))
+            or (normalised.startswith(
+                    ("decider", "selector", "picker",
+                     "chooser"))
+                and normalised.endswith(("name", "member", "members")))
+            or (_identity_compound(
+                    "subject_actor_name", _subjects,
+                    ("taker", "giver", "resolver", "lead",
+                     "chief", "head", "decider", "selector",
+                     "picker", "chooser")).search(normalised)
+                and normalised.endswith(
+                    ("name", "member", "members")))
+            or _identity_compound(
+                "subject_actor", _subjects,
+                ("taker", "giver", "resolver", "lead",
+                 "chief", "head")).search(normalised)):
+        return "provider"
+    if (normalised.endswith(("authority", "body", "party",
+                            "officer", "panel", "board"))
+            or "panel" in normalised
+            or normalised.startswith(("bench", "panel"))
+            or normalised.endswith("bench")
+            or normalised in ("court", "judiciary", "council",
+                              "commission", "committee",
+                              "credit", "acknowledgement",
+                              "acknowledgment", "sourcecredit")
+            or normalised.endswith(("committee", "commission",
+                                    "council", "acknowledgement",
+                                    "acknowledgment"))
+            or (normalised.endswith("credit")
+                and isinstance(item, str))
+            or normalised in ("panel", "bench")
+            or "attribution" in normalised
+            or "provenance" in normalised
+            or "signator" in normalised or any(
             form in normalised for form in (
                 "signedby", "issuedby", "approvedby",
                 "certifiedby", "creditedby", "attestedby",
@@ -394,19 +948,88 @@ def identity_key_kind(normalised, item=None, parent=""):
                 "adjudicatedby", "resolvedby", "chosenby",
                 "decidedvia", "decidedby", "generatedvia",
                 "poweredvia", "providedvia", "suppliedvia",
-                "attributedto", "creditedto")):
+                "attributedto", "creditedto", "selectedby",
+                "producedvia", "generatedthrough",
+                "selectedvia", "chosenvia", "decidedthrough",
+                "generatedby", "producedthrough",
+                "chosenthrough", "generatedwith", "createdvia",
+                "madeby", "composedby", "draftedby",
+                "preparedby", "submittedby", "presentedby",
+                "backedby", "fundedby", "runby", "managedby",
+                "controlledby", "governedby", "opinionby",
+                "findingby", "conclusionby", "determinationby",
+                "resolutionby", "settledby", "ratifiedby",
+                "sanctionedby", "licensedby", "registeredby",
+                "witnessedby", "signingparty",
+                "signingauthority", "attestingparty",
+                "certifyingparty", "creditline", "byline",
+                "derivation", "lineage", "verdictby",
+                "rulingby", "judgmentby", "judgementby",
+                "answerby", "callby", "recordby", "pickby",
+                "outcomeby", "assessmentby", "evaluationby",
+                "reviewby", "appraisalby", "rulingauthority",
+                "decisionauthority", "opinionauthority",
+                "issuingauthority", "sanctioningbody",
+                "approvingbody", "certifyingbody",
+                "signingbody", "attestingbody",
+                "governingbody", "decisionbody", "verdictbody",
+                "controllingparty", "managingparty",
+                "tribunal", "jury", "arbitrator", "mediator",
+                "ombudsman", "magistrate", "selectionby",
+                "choiceby", "adjudicationby",
+                "arbitrationby", "opinionvia",
+                "opinionthrough", "opinionfrom", "verdictvia",
+                "verdictfrom", "assessmentfrom",
+                "decidedfrom", "chosenfrom", "selectedfrom",
+                "generatedfrom", "producedfrom",
+                "createdfrom", "madevia", "derivedfrom",
+                "sourcedfrom", "sourcedby", "emanatedfrom",
+                "issuedfrom", "issuedvia", "approvedvia",
+                "certifiedvia", "signedvia"))):
         return "provider"
     components = (
         "label", "type", "system", "code", "value", "name",
         "identifier", "identity", "engine", "host", "url",
-        "runtime", "mode", "kind", "family", "company") + \
+        "runtime", "mode", "kind", "family", "company",
+        "legitimate", "authorised", "authorized",
+        "sanctioned", "attested", "official", "verified",
+        "trusted", "canonical", "confirmed", "genuine",
+        "certified", "validated", "authenticated",
+        "designated", "endorsed", "accredited",
+        "recognised", "recognized") + \
         _GENERIC_IDENTITY_STEMS
+    if normalised.startswith(("real", "true")) and \
+            normalised[4:] in _GENERIC_IDENTITY_STEMS:
+        return "provider"
     for stem in _GENERIC_IDENTITY_STEMS:
         if stem in ("ai", "engine", "source", "service",
                     "platform"):
             # Short or common stems need a component beside
             # them, so available, claimed, and fair fields do
             # not become identity declarations.
+            if stem == "ai":
+                # The two letter stem counts only beside a
+                # whole component, so main team name,
+                # available player name, training ground
+                # name, and domain name stay legitimate.
+                _start = 0
+                while True:
+                    _at = normalised.find("ai", _start)
+                    if _at < 0:
+                        break
+                    _before = normalised[:_at]
+                    _after = normalised[_at + 2:]
+                    _before_ok = not _before or any(
+                        _before.endswith(part)
+                        for part in components if part != "ai")
+                    _after_ok = not _after or any(
+                        _after.startswith(part)
+                        for part in components if part != "ai")
+                    if _before_ok and _after_ok and (
+                            _before or _after):
+                        return "provider"
+                    _start = _at + 1
+                continue
             if stem in normalised and any(
                     part in normalised for part in components
                     if part != stem):
@@ -460,7 +1083,8 @@ def declared_family(value):
 
 def collect_declared_identity(value, declared=None, depth=0,
                               budget=None, parent="",
-                              bare_keys_top_level=True):
+                              bare_keys_top_level=True,
+                              _evidence=False):
     """One shared declared identity collector for every seam.
 
     Sender attributes, checker attributes, direct checker output
@@ -475,9 +1099,18 @@ def collect_declared_identity(value, declared=None, depth=0,
         declared = {"provider": [], "route": [], "model": [],
                     "overflow": False}
     if budget is None:
-        budget = [500]
+        budget = [2000]
     budget[0] -= 1
-    if depth > 12 or budget[0] < 0:
+    # Large legitimate evidence, such as two hundred evidence
+    # identifiers or one hundred coverage fields, is scanned
+    # under a larger stated bound instead of vanishing from
+    # every denominator on size alone. Hostile containers
+    # outside evidence keep the tight bound and fail closed.
+    _evidence = _evidence or any(
+        word in parent for word in (
+            "evidence", "coverage", "match", "fixture"))
+    _container_cap = 1000 if _evidence else 100
+    if depth > (20 if _evidence else 12) or budget[0] < 0:
         declared["overflow"] = True
         return declared
     if isinstance(value, str):
@@ -491,7 +1124,7 @@ def collect_declared_identity(value, declared=None, depth=0,
         return declared
     if isinstance(value, (set, frozenset)):
         try:
-            if len(value) > 100:
+            if len(value) > _container_cap:
                 declared["overflow"] = True
                 return declared
             items = list(value)
@@ -501,11 +1134,12 @@ def collect_declared_identity(value, declared=None, depth=0,
         for item in items:
             collect_declared_identity(
                 item, declared, depth + 1, budget, parent=parent,
-                bare_keys_top_level=bare_keys_top_level)
+                bare_keys_top_level=bare_keys_top_level,
+                _evidence=_evidence)
         return declared
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         try:
-            if len(value) > 100:
+            if len(value) > _container_cap:
                 declared["overflow"] = True
                 return declared
             entries = list(value.items())
@@ -534,9 +1168,47 @@ def collect_declared_identity(value, declared=None, depth=0,
                 if isinstance(item, str):
                     declared[kind].append(item)
                 elif normalised in IDENTITY_KEYS or isinstance(
-                        item, (dict, list, tuple, set, frozenset)) \
+                        item, (Mapping, list, tuple, set,
+                               frozenset)) \
                         or any(part in normalised for part in (
                             "model", "provider", "route")) \
+                        or (isinstance(item, bool) and
+                            re.fullmatch(
+                                r"(?:picker|chooser|decider|"
+                                r"selector|determiner|resolver|"
+                                r"judge|checker|decisionmaker|"
+                                r"chosenby|selectedby|decidedby|"
+                                r"actor|proxy|nominee|appointee|"
+                                r"designee|delegate|"
+                                r"representative|agent|attorney|"
+                                r"envoy|emissary|spokesperson|"
+                                r"counterparty|contractingparty|"
+                                r"officerincharge|"
+                                r"personincharge)"
+                                r"(?:name|fullname|displayname|"
+                                r"identity|identifier|id|label|"
+                                r"type|role|title|member|"
+                                r"members)?", normalised)) \
+                        or (not isinstance(item, bool)
+                            and not normalised.endswith((
+                            "evidence", "coverage", "score",
+                            "rating", "confidence", "count",
+                            "rate", "share", "fraction",
+                            "weight", "points", "slot",
+                            "slots", "tokens", "token",
+                            "tokensin", "tokensout",
+                            "cost", "latency", "attempts",
+                            "attempt", "ms", "seconds",
+                            "secs", "duration", "elapsed",
+                            "volume", "total", "calls",
+                            "requests", "queries",
+                            "responses", "retries", "tries",
+                            "executions", "runs",
+                            "invocations", "steps",
+                            "completions", "generations",
+                            "samples", "disbursements",
+                            "usage", "consumption", "number",
+                            "qty", "quantity"))) \
                         or not isinstance(
                             item, (int, float, bool)):
                     # An exact identity alias with a non-string
@@ -551,10 +1223,11 @@ def collect_declared_identity(value, declared=None, depth=0,
             collect_declared_identity(
                 item, declared, depth + 1, budget,
                 parent=normalised,
-                bare_keys_top_level=bare_keys_top_level)
+                bare_keys_top_level=bare_keys_top_level,
+                _evidence=_evidence)
     elif isinstance(value, (list, tuple)):
         try:
-            if len(value) > 100:
+            if len(value) > _container_cap:
                 declared["overflow"] = True
                 return declared
             items = list(value)
@@ -564,23 +1237,22 @@ def collect_declared_identity(value, declared=None, depth=0,
         for item in items:
             collect_declared_identity(
                 item, declared, depth + 1, budget, parent=parent,
-                bare_keys_top_level=bare_keys_top_level)
+                bare_keys_top_level=bare_keys_top_level,
+                _evidence=_evidence)
     return declared
 
 
-def identity_attributes(obj):
-    """Every declared identity attribute on a sender or checker.
+_DYNAMIC_IDENTITY_NAMES = None
+_CANONICAL_ALIAS_MAP = None
+_CANONICAL_FIELDS = None
 
-    Object fields are scanned through the same structural rule
-    as reply identity, instead of only a fixed attribute list,
-    so a new alias spelling on the object cannot hide.
-    """
-    attrs = {}
-    if obj is None:
-        return attrs
-    def identity_shaped(name):
-        return identity_key_kind(
-            _normalised_identity_key(name), "x") is not None
+
+def _dynamic_identity_names():
+    """Dynamic attribute names, built once from the same
+    prefix, stem, and compound vocabulary as the stamp rule."""
+    global _DYNAMIC_IDENTITY_NAMES
+    if _DYNAMIC_IDENTITY_NAMES is not None:
+        return _DYNAMIC_IDENTITY_NAMES
     names = set(IDENTITY_ATTR_NAMES)
     names.update((
         "decision_source", "verdict_source",
@@ -596,9 +1268,24 @@ def identity_attributes(obj):
                     "final", "execution", "serving", "deployment",
                     "intended", "selected", "chosen", "response",
                     "completion", "inference", "llm", "ai",
-                    "language", "judge", ""):
+                    "language", "judge", "official", "live",
+                    "underlying", "verified", "trusted",
+                    "authoritative", "canonical", "confirmed",
+                    "genuine", "certified", "validated",
+                    "authenticated", "designated", "declared",
+                    "stated", "reported", "claimed", "named",
+                    "picked", "assigned", "endorsed",
+                    "approved", "accredited", "registered",
+                    "recognised", "recognized", "authorised",
+                    "authorized", "legitimate", "real", "true",
+                    "sanctioned", "attested", ""):
         for _suffix in ("model", "provider", "route"):
             names.add((_prefix + "_" + _suffix).strip("_"))
+            for _tail in ("name", "identity", "identifier",
+                          "label", "type", "kind", "family",
+                          "company"):
+                names.add((_prefix + "_" + _suffix + "_"
+                           + _tail).strip("_"))
     for _stem in _GENERIC_IDENTITY_STEMS:
         names.add(_stem)
         names.add(_stem + "s")
@@ -607,7 +1294,16 @@ def identity_attributes(obj):
                         "inference", "attempted", "effective",
                         "used", "selected", "chosen", "response",
                         "completion", "language", "judge",
-                        "official", "live", "underlying"):
+                        "official", "live", "underlying", "verified",
+                    "trusted", "authoritative", "canonical", "confirmed", "genuine",
+                    "certified", "validated", "authenticated",
+                    "designated", "declared", "stated",
+                    "reported", "claimed", "named", "picked",
+                    "assigned", "endorsed", "approved",
+                    "accredited", "registered", "recognised",
+                    "recognized", "authorised", "authorized",
+                    "legitimate", "real", "true", "sanctioned",
+                    "attested"):
             names.add(_prefix + "_" + _stem)
         for _suffix in ("name", "identity", "identifier",
                         "engine", "id", "label", "type",
@@ -621,7 +1317,16 @@ def identity_attributes(obj):
                     "completion", "language", "judge",
                     "current", "active", "primary", "resolved",
                     "deployment", "inference", "attempted",
-                    "official", "live", "underlying"):
+                    "official", "live", "underlying", "verified",
+                    "trusted", "authoritative", "canonical", "confirmed", "genuine",
+                    "certified", "validated", "authenticated",
+                    "designated", "declared", "stated",
+                    "reported", "claimed", "named", "picked",
+                    "assigned", "endorsed", "approved",
+                    "accredited", "registered", "recognised",
+                    "recognized", "authorised", "authorized",
+                    "legitimate", "real", "true", "sanctioned",
+                    "attested"):
                 names.add(
                     _prefix + "_" + _stem + "_" + _suffix)
     for _compound in (
@@ -631,6 +1336,16 @@ def identity_attributes(obj):
             "judgment_source", "call_source", "answer_source",
             "adjudication_source", "arbitration_source",
             "record_source", "ruling_source",
+            "opinion_source", "finding_source",
+            "conclusion_source", "determination_source",
+            "sanctioned_source", "source_of_opinion",
+            "source_of_finding", "opinion_by",
+            "selection_by", "choice_by", "choice_source",
+            "selection_source", "verdict_authority",
+            "review_board", "decision_panel", "panel_name",
+            "opinion_via", "sourced_by", "signing_officer",
+            "deciding_party", "court", "committee",
+            "adjudication_by", "arbitration_by",
             "judgement_source", "source_of_decision",
             "generated_by", "powered_by", "produced_by",
             "provided_by", "supplied_by", "operated_by",
@@ -638,7 +1353,11 @@ def identity_attributes(obj):
             "written_by", "built_by", "developed_by",
             "published_by", "verified_by", "reviewed_by",
             "adjudicated_by", "resolved_by", "chosen_by",
-            "decided_via", "signatories", "attribution_name",
+            "decided_via", "selected_by", "produced_via",
+            "generated_through", "decision_attribution",
+            "verdict_provenance", "signatories",
+            "attribution_name", "provenance", "attribution",
+            "producer",
             "signed_by", "issued_by",
             "approved_by", "certified_by", "credited_by",
             "attested_by", "countersigned_by",
@@ -648,8 +1367,16 @@ def identity_attributes(obj):
                 "selected", "chosen", "response", "completion",
                 "language", "judge", "current", "active",
                 "primary", "resolved", "deployment",
-                "inference", "attempted", "official", "live",
-                "underlying"):
+                "inference", "attempted", "official", "live", "underlying", "verified",
+                "trusted", "authoritative", "canonical", "confirmed", "genuine",
+                    "certified", "validated", "authenticated",
+                    "designated", "declared", "stated",
+                    "reported", "claimed", "named", "picked",
+                    "assigned", "endorsed", "approved",
+                    "accredited", "registered", "recognised",
+                    "recognized", "authorised", "authorized",
+                    "legitimate", "real", "true", "sanctioned",
+                    "attested"):
             names.add(_prefix + "_" + _compound)
     names.update((
         "generated_by", "powered_by", "produced_by",
@@ -659,14 +1386,528 @@ def identity_attributes(obj):
         "verified_by", "reviewed_by", "adjudicated_by",
         "resolved_by", "chosen_by", "decided_via",
         "ruling_source", "signatories", "attribution_name",
-        "judge_resolution_source"))
+        "judge_resolution_source", "selected_by",
+        "produced_via", "generated_through",
+        "decision_attribution", "verdict_provenance",
+        "opinion_source", "finding_source",
+        "conclusion_source", "determination_source",
+        "sanctioned_source", "source_of_opinion",
+        "source_of_finding", "opinion_by",
+        "selection_by", "choice_by", "choice_source",
+        "selection_source", "verdict_authority",
+        "review_board", "decision_panel", "panel_name",
+        "opinion_via", "sourced_by", "signing_officer",
+        "deciding_party", "court", "committee",
+        "adjudication_by", "arbitration_by"))
+    for _subject in ("decision", "verdict", "ruling",
+                     "opinion", "selection", "choice",
+                     "signing", "certifying", "issuing",
+                     "approving", "governing", "assessment",
+                     "evaluation", "review", "appraisal",
+                     "adjudication", "arbitration", "finding",
+                     "conclusion", "determination",
+                     "resolution", "outcome", "pick", "answer",
+                     "judgment", "judgement", "call",
+                     "record"):
+        for _noun in ("agency", "office", "bureau", "chamber",
+                      "forum", "assembly", "institution",
+                      "department", "division", "unit", "team",
+                      "group", "authority", "body", "party",
+                      "panel", "board", "committee", "council",
+                      "commission", "officer"):
+            _compound = _subject + "_" + _noun
+            names.add(_compound)
+            for _prefix in ("final", "actual", "effective",
+                            "official", "verified",
+                            "authorised", "authorized",
+                            "legitimate", "sanctioned"):
+                names.add(_prefix + "_" + _compound)
+    for _subject in ("decision", "verdict", "ruling",
+                     "opinion", "selection", "choice",
+                     "assessment", "evaluation", "review",
+                     "appraisal", "adjudication",
+                     "arbitration", "finding", "conclusion",
+                     "determination", "resolution", "outcome",
+                     "pick", "answer", "judgment",
+                     "judgement", "call", "record"):
+        for _actor in ("taker", "giver", "resolver", "lead",
+                       "chief", "head", "decider", "selector",
+                       "picker", "chooser"):
+            _compound = _subject + "_" + _actor
+            names.add(_compound)
+            names.add(_compound + "_name")
+            names.add(_compound + "_member")
+            for _prefix in ("final", "actual", "effective",
+                            "official", "verified",
+                            "authorised"):
+                names.add(_prefix + "_" + _compound)
+    _dynamic_actors = (
+        "picker", "chooser", "decider", "selector",
+        "determiner", "resolver", "umpire", "examiner",
+        "auditor", "validator", "verifier", "signer",
+        "approver", "issuer", "witness", "juror",
+        "certifier", "attester", "endorser", "ratifier",
+        "finalizer", "finaliser", "settler", "concluder",
+        "elector", "nominator", "appointer", "assigner",
+        "clerk", "official", "writer", "justice",
+        "recorder", "registrar", "officer", "ruler",
+        "sentencer", "pronouncer", "declarer", "awarder",
+        "tiebreaker", "casting_vote", "sanctioner",
+        "delegator", "voter", "guarantor", "underwriter",
+        "patron", "backer", "funder", "insurer",
+        "financier", "proxy", "nominee", "appointee",
+        "designee", "delegate", "representative",
+        "agent", "attorney", "envoy", "emissary",
+        "spokesperson", "counterparty",
+        "contracting_party", "person_in_charge",
+        "officer_in_charge", "actor", "spokesman",
+        "spokeswoman", "ambassador", "consul",
+        "plenipotentiary", "interlocutor",
+        "negotiator")
+    _dynamic_actor_endings = (
+        "name", "member", "members", "identity",
+        "identifier", "id", "code", "label", "type",
+        "title", "role", "handle", "account", "username",
+        "email", "profile", "contact", "address",
+        "signature", "contact_details", "email_address",
+        "profile_url", "contact_number", "phone_number",
+        "mobile_number", "full_name", "display_name",
+        "telephone_number", "telephone", "mobile",
+        "whatsapp", "telegram_handle", "telegram",
+        "social_profile", "webpage", "website", "url",
+        "initials", "signature_image", "cellphone",
+        "phone", "whatsapp_number", "telegram_username",
+        "social_handle", "profile_link", "homepage",
+        "avatar", "photo", "portrait", "signature_file",
+        "initial", "monogram", "callsign", "screen_name",
+        "user_id", "login", "account_id", "contact_email",
+        "contact_phone", "web_address", "signal_number",
+        "signal", "discord_handle", "discord",
+        "linkedin_profile", "linkedin", "slack_handle",
+        "slack", "fingerprint", "biometric",
+        "instagram_handle", "instagram",
+        "twitter_handle", "twitter", "tiktok_handle",
+        "tiktok", "youtube_channel", "youtube",
+        "github_profile", "github", "mastodon_handle",
+        "mastodon", "bluesky_handle", "bluesky",
+        "threads_handle", "snapchat_handle", "snapchat",
+        "reddit_username", "reddit", "twitch_handle",
+        "twitch", "wechat_id", "wechat", "viber_number",
+        "viber", "voiceprint", "passport",
+        "facebook_profile", "facebook", "face_id",
+        "thumbprint", "dna_profile", "skype_id", "skype",
+        "of_record", "orcid", "zoom", "facetime",
+        "kakaotalk", "line", "matrix", "nostr", "keybase",
+        "threema", "wire_handle", "wire", "teams_id",
+        "teams", "zoom_id", "facetime_id", "orcid_id",
+        "steam_id", "steam", "gamertag")
+    _dynamic_qualifiers = (
+        "final", "actual", "effective", "official",
+        "verified", "authorised", "authorized",
+        "legitimate", "sanctioned", "attested", "real",
+        "true", "chief", "head", "lead", "senior",
+        "ultimate", "sole", "designated", "responsible",
+        "presiding", "acting", "conclusive", "appointed",
+        "named", "accountable", "controlling", "supreme",
+        "principal", "primary", "only", "single",
+        "duly", "lawfully", "jointly", "binding",
+        "definitive", "executive", "returning",
+        "formally", "officially", "legally", "interim",
+        "reigning", "temporary", "permanent", "sitting",
+        "incumbent", "caretaker", "provisional",
+        "current", "standby", "substitute", "alternate",
+        "relief", "reserve", "incoming", "former",
+        "outgoing", "standin", "elected", "endorsed",
+        "approved", "chosen", "selected", "accredited",
+        "recognised", "recognized", "licensed",
+        "certified", "mandated", "delegated", "sworn",
+        "credentialed", "qualified", "vetted", "cleared",
+        "trusted", "genuine", "canonical", "proven",
+        "established", "nominated", "ratified",
+        "validated", "authenticated", "audited",
+        "examined", "inspected", "appraised",
+        "assessed", "evaluated", "confirmed",
+        "empowered", "entrusted", "commissioned",
+        "warranted")
+    _core_endings = (
+        "name", "email", "profile", "contact", "address",
+        "signature", "full_name", "display_name",
+        "identity", "identifier", "handle", "username",
+        "title", "role", "account", "code", "label",
+        "type", "member", "members")
+    _qualifier_subset = (
+        "final", "actual", "official", "effective",
+        "verified", "attested", "real", "true",
+        "appointed", "designated", "formally",
+        "officially", "legally", "duly", "lawfully",
+        "jointly")
+    for _actor in _dynamic_actors:
+        names.add(_actor)
+        for _ending in _dynamic_actor_endings:
+            names.add(_actor + "_" + _ending)
+            _qualifiers = _dynamic_qualifiers \
+                if _ending in _core_endings \
+                else _qualifier_subset
+            for _qualifier in _qualifiers:
+                names.add(_qualifier + "_" + _actor + "_"
+                          + _ending)
+    # Repeated qualifiers, subject plus qualifier plus
+    # actor, qualifier plus subject plus actor, context
+    # prefixes, joint actor prefixes, and three qualifiers
+    # probe at the same parity as the stamp rule, bounded
+    # to the endings that name a person. Only an object
+    # with dynamic attribute lookup pays this probing cost.
+    _dynamic_subjects = (
+        "decision", "verdict", "ruling", "opinion",
+        "selection", "choice", "signing", "certifying",
+        "issuing", "approving", "governing", "assessment",
+        "evaluation", "review", "appraisal",
+        "adjudication", "arbitration", "finding",
+        "conclusion", "determination", "resolution",
+        "outcome", "pick", "answer", "judgment",
+        "judgement", "call", "record", "approval",
+        "endorsement", "certification", "authorisation",
+        "authorization", "sanction", "ratification",
+        "validation", "verification", "attestation",
+        "nomination", "appointment", "assignment",
+        "election", "award", "decree", "sentence",
+        "disposition", "pronouncement", "declaration",
+        "proclamation", "edict")
+    for _actor in _dynamic_actors:
+        for _ending in ("name", "email", "profile",
+                        "contact"):
+            for _first in _qualifier_subset + ("approved", "chosen", "selected", "certified", "mandated", "delegated", "qualified", "vetted", "cleared", "trusted", "nominated", "standin", "elected", "endorsed", "substitute", "alternate", "relief", "reserve", "incoming", "former", "outgoing", "caretaker", "provisional", "current", "standby", "interim", "reigning", "temporary", "permanent", "sitting", "incumbent"):
+                for _second in ("official", "final",
+                                "actual", "effective",
+                                "verified"):
+                    names.add(_first + "_" + _second + "_"
+                              + _actor + "_" + _ending)
+        for _ending in ("name", "member", "members",
+                        "identity", "identifier", "email",
+                        "profile", "contact", "address",
+                        "signature", "contact_details",
+                        "email_address", "profile_url",
+                        "contact_number"):
+            for _subject in _dynamic_subjects:
+                names.add(_subject + "_" + _actor)
+                names.add(_subject + "_" + _actor + "_"
+                          + _ending)
+        for _first in _qualifier_subset + ("approved", "chosen", "selected", "certified", "mandated", "delegated", "qualified", "vetted", "cleared", "trusted", "nominated", "standin", "elected", "endorsed", "substitute", "alternate", "relief", "reserve", "incoming", "former", "outgoing", "caretaker", "provisional", "current", "standby", "interim", "reigning", "temporary", "permanent", "sitting", "incumbent"):
+            for _second in ("official", "final", "actual",
+                            "effective", "verified",
+                            "attested", "real", "true",
+                            "appointed", "designated"):
+                names.add(_first + "_" + _second + "_"
+                          + _actor + "_name")
+        for _first in ("final", "actual", "official",
+                       "effective", "verified", "attested",
+                       "real", "true"):
+            for _second in ("final", "actual", "official",
+                            "effective", "verified",
+                            "attested", "real", "true"):
+                names.add(_first + "_" + _second + "_"
+                          + _actor + "_email")
+        for _subject in _dynamic_subjects:
+            for _qualifier in _qualifier_subset:
+                names.add(_subject + "_" + _qualifier
+                          + "_" + _actor + "_name")
+                names.add(_subject + "_" + _qualifier
+                          + "_" + _actor + "_email")
+                names.add(_qualifier + "_" + _subject
+                          + "_" + _actor + "_name")
+        for _ending in ("name", "email"):
+            for _context in ("match", "fixture", "daily",
+                             "board"):
+                names.add(_context + "_" + _actor + "_"
+                          + _ending)
+                for _subject in _dynamic_subjects:
+                    names.add(_context + "_" + _subject
+                              + "_" + _actor + "_"
+                              + _ending)
+            for _joint in ("co", "counter", "vice",
+                           "deputy", "joint", "assistant"):
+                names.add(_joint + "_" + _actor + "_"
+                          + _ending)
+                names.add(_joint + _actor + "_" + _ending)
+            if _ending == "name":
+                for _first in ("final", "actual",
+                               "official", "effective",
+                               "verified", "attested",
+                               "real", "true"):
+                    for _second in ("final", "actual",
+                                    "official", "effective",
+                                    "verified", "attested",
+                                    "real", "true"):
+                        for _third in ("final", "actual",
+                                       "official",
+                                       "effective",
+                                       "verified",
+                                       "attested", "real",
+                                       "true"):
+                            names.add(
+                                _first + "_" + _second
+                                + "_" + _third + "_"
+                                + _actor + "_name")
+    for _authority in ("chair", "president", "director",
+                       "manager", "supervisor", "governor",
+                       "commander", "guardian", "keeper",
+                       "boss", "secretary", "overseer",
+                       "superintendent", "administrator",
+                       "chairman", "chairperson", "captain",
+                       "foreman", "chancellor", "minister"):
+        for _subject in _dynamic_subjects:
+            names.add(_subject + "_" + _authority)
+            for _ending in _core_endings + (
+                    "phone", "mobile", "whatsapp",
+                    "telegram_handle", "social_profile",
+                    "webpage", "initials", "cellphone",
+                    "whatsapp_number", "instagram_handle",
+                    "twitter_handle", "signal_number",
+                    "discord_handle", "linkedin_profile",
+                    "homepage", "avatar", "screen_name",
+                    "user_id", "contact_email",
+                    "fingerprint", "voiceprint",
+                    "passport", "telephone",
+                    "mobile_number", "profile_url",
+                    "contact_number", "signature_image",
+                    "photo"):
+                names.add(_subject + "_" + _authority
+                          + "_" + _ending)
+            for _qualifier in _qualifier_subset:
+                names.add(_qualifier + "_" + _subject
+                          + "_" + _authority + "_name")
+                names.add(_subject + "_" + _qualifier
+                          + "_" + _authority + "_name")
+                names.add(_subject + "_" + _qualifier
+                          + "_" + _authority + "_email")
+    names.update((
+        "by_way_of", "under_authority_of",
+        "at_direction_of", "on_orders_of", "representing",
+        "acting_for", "speaking_for",
+        "for_and_on_behalf_of", "and_on_behalf_of",
+        "in_behalf_of", "final_say", "final_word",
+        "last_word", "casting_vote", "tiebreaker",
+        "tie_breaker", "on_behalf_of", "in_name_of",
+        "courtesy_of", "as_per", "in_the_name_of",
+        "on_the_authority_of", "at_the_behest_of",
+        "at_the_request_of",
+        "through_the_good_offices_of",
+        "per_procurationem", "on_behalf",
+        "final_say_so"))
+    for _first in ("final", "last", "deciding",
+                   "decisive", "tie_breaking", "casting",
+                   "swing"):
+        for _second in ("decision", "call", "voice",
+                        "vote", "ballot", "say", "word"):
+            names.add(_first + "_" + _second)
+            names.add(_first + "_" + _second + "_name")
+    for _actor in _dynamic_actors:
+        for _relation in ("via", "by", "through", "from",
+                          "with", "under", "per"):
+            names.add(_actor + "_" + _relation)
+    for _stem in (
+            "wholesaler", "contractor", "subcontractor",
+            "aggregator", "licensee", "carrier",
+            "retailer", "marketplace", "reseller",
+            "broker", "merchant", "intermediary",
+            "dealer", "franchisee", "franchisor",
+            "concessionaire", "stockist", "importer",
+            "exporter", "fabricator", "assembler",
+            "integrator"):
+        names.add(_stem)
+        for _ending in ("name", "email", "profile",
+                        "contact", "identity",
+                        "identifier", "id", "label",
+                        "type", "code"):
+            names.add(_stem + "_" + _ending)
+    for _qualifier in (
+            "interim", "caretaker", "acting", "youth",
+            "goalkeeping", "fitness", "head", "sporting",
+            "technical", "academy", "kit", "stand_in",
+            "substitute", "former", "incoming", "outgoing",
+            "assistant", "first_team", "reserve_team",
+            "under21", "under23", "womens", "womens_team",
+            "mens", "mens_team", "senior", "reserve",
+            "temporary", "permanent", "current",
+            "previous", "next", "goalkeeper", "strength",
+            "conditioning", "performance", "medical",
+            "club", "national", "main", "lead", "chief",
+            "team", "vice", "deputy", "training",
+            "available", "match", "host", "home", "away",
+            "fourth", "video", "video_assistant",
+            "assistant_video", "stadium", "board",
+            "committee", "panel", "staff", "data",
+            "managing", "general", "operations",
+            "commercial", "finance", "marketing",
+            "communications", "federation",
+            "association", "honorary", "life", "league",
+            "executive", "non_executive", "independent"):
+        for _role in (
+                "referee", "captain", "team", "player",
+                "coach", "venue", "stadium", "league",
+                "competition", "ground", "official",
+                "manager", "director", "goalkeeper",
+                "physio", "physiotherapist", "scout",
+                "analyst", "president", "chairman",
+                "owner", "trainer", "therapist",
+                "nutritionist", "psychologist", "kitman",
+                "groundsman", "groundskeeper", "doctor",
+                "secretary", "member", "executive"):
+            names.add(_qualifier + "_" + _role + "_name")
+            names.add(_qualifier + "_" + _role
+                      + "_full_name")
+    for _role in (
+            "referee", "captain", "team", "player",
+            "coach", "venue", "stadium", "league",
+            "competition", "ground", "official",
+            "manager", "director", "goalkeeper", "physio",
+            "physiotherapist", "scout", "analyst",
+            "president", "chairman", "owner", "trainer",
+            "therapist", "nutritionist", "psychologist",
+            "kitman", "groundsman", "groundskeeper",
+            "doctor", "secretary", "head", "member",
+            "executive"):
+        names.add(_role + "_name")
+        names.add(_role + "_full_name")
+    for _first in ("interim", "acting", "deputy",
+                   "assistant", "joint", "senior",
+                   "womens", "youth", "head", "player",
+                   "club", "team", "equipment", "co",
+                   "set_piece", "strength_and_conditioning"):
+        for _second in ("head", "team", ""):
+            for _role in ("manager", "coach", "captain",
+                          "doctor", "secretary"):
+                _prefix = _first + (
+                    "_" + _second if _second else "")
+                names.add(_prefix + "_" + _role + "_name")
+    for _age in ("under17", "under18", "under19",
+                 "under20", "under21", "under23", "u17",
+                 "u18", "u19", "u20", "u21", "u23"):
+        for _role in ("coach", "manager", "captain"):
+            names.add(_age + "_" + _role + "_name")
+    names.update((
+        "board_member_name", "boardmember_name",
+        "committee_member_name", "panel_member_name",
+        "team_member_name", "staff_member_name",
+        "club_member_name", "groundskeeper_name",
+        "data_analyst_name", "chief_executive_name",
+        "managing_director_name", "general_manager_name",
+        "operations_manager_name",
+        "commercial_director_name",
+        "finance_director_name",
+        "marketing_director_name",
+        "communications_director_name",
+        "league_president_name",
+        "federation_president_name",
+        "association_president_name",
+        "honorary_president_name", "life_president_name",
+        "executive_chairman_name",
+        "non_executive_director_name",
+        "independent_director_name", "actor_name",
+        "person_name", "proxy_name", "nominee_name",
+        "agent_name", "officer_in_charge",
+        "person_in_charge", "ratified_picker_name",
+        "validated_picker_name",
+        "director_of_football_name",
+        "head_of_recruitment_name",
+        "director_of_performance_name",
+        "head_of_medical_name",
+        "head_of_operations_name"))
+    for _base in _dynamic_subjects + (
+            "decided", "approved", "certified", "signed",
+            "issued", "chosen", "selected", "generated",
+            "produced", "created", "endorsed", "attested",
+            "verified", "reviewed", "resolved", "ratified",
+            "sanctioned", "settled", "witnessed",
+            "licensed", "registered", "credited",
+            "attributed", "countersigned", "operated",
+            "managed", "controlled", "governed", "written",
+            "built", "developed", "published", "owned",
+            "funded", "backed", "submitted", "presented",
+            "prepared", "drafted", "composed", "made",
+            "run", "sourced", "derived", "emanated",
+            "validated", "authenticated", "audited",
+            "evaluated", "assessed", "arbitrated",
+            "signed_off", "appraised", "examined",
+            "inspected", "cleared", "vetted", "checked",
+            "accepted", "passed", "mandated", "delegated",
+            "appointed", "nominated", "elected",
+            "designated", "recognised", "recognized",
+            "allowed", "enabled", "facilitated",
+            "brokered", "channelled", "channeled",
+            "relayed", "forwarded", "transmitted",
+            "delivered", "served", "hosted", "sponsored",
+            "guaranteed", "insured", "financed",
+            "bankrolled"):
+        for _relation in ("by", "via", "through", "from",
+                          "with", "under", "per",
+                          "on_behalf_of", "in_name_of",
+                          "courtesy_of", "as_per"):
+            names.add(_base + "_" + _relation)
+    for _subject in _dynamic_subjects:
+        names.add("head_of_" + _subject + "_name")
+        names.add("chief_of_" + _subject + "_name")
+        names.add("lead_of_" + _subject + "_name")
+    for _subject in ("decision", "verdict", "ruling",
+                     "opinion", "selection", "choice",
+                     "picking", "choosing", "deciding",
+                     "assessment", "evaluation", "review"):
+        for _kind in ("person", "agent", "human", "maker"):
+            names.add(_subject + "_" + _kind)
+            names.add(_subject + "_" + _kind + "_name")
+    for _base in ("court", "tribunal", "jury", "bench",
+                  "panel", "committee", "authority", "board",
+                  "council", "commission", "decider",
+                  "selector", "picker", "chooser",
+                  "decision_taker", "verdict_giver",
+                  "ruling_giver", "opinion_giver",
+                  "answer_giver", "decision_resolver",
+                  "verdict_resolver", "decision_lead",
+                  "decision_chief", "decision_head"):
+        names.add(_base)
+        names.add(_base + "_name")
+        names.add(_base + "_member")
+        for _prefix in ("final", "actual", "effective",
+                        "official", "verified", "authorised"):
+            names.add(_prefix + "_" + _base)
+            names.add(_prefix + "_" + _base + "_name")
+    _DYNAMIC_IDENTITY_NAMES = frozenset(names)
+    return _DYNAMIC_IDENTITY_NAMES
+
+
+def identity_attributes(obj):
+    """Every declared identity attribute on a sender or checker.
+
+    Object fields are scanned through the same structural rule
+    as reply identity, instead of only a fixed attribute list,
+    so a new alias spelling on the object cannot hide.
+    """
+    attrs = {}
+    if obj is None:
+        return attrs
+    def identity_shaped(name):
+        return identity_key_kind(
+            _normalised_identity_key(name), "x") is not None
+    # Only an object with dynamic attribute lookup can answer
+    # a name that is not in its instance, class, or slot
+    # fields, which are enumerated below either way. Probing
+    # every generated name on a plain checker would waste board
+    # time without finding anything new.
+    _dynamic_lookup = any(
+        "__getattr__" in vars(klass)
+        or "__getattribute__" in vars(klass)
+        for klass in type(obj).__mro__ if klass is not object)
+    names = _dynamic_identity_names() \
+        if _dynamic_lookup else IDENTITY_ATTR_NAMES
+    extra_names = set()
     try:
         fields = vars(obj)
     except Exception:
         return {"effective_model": object()}
     if isinstance(fields, dict):
         try:
-            names.update(str(name) for name in list(fields))
+            extra_names.update(
+                str(name) for name in list(fields))
         except Exception:
             return {"effective_model": object()}
     try:
@@ -681,7 +1922,7 @@ def identity_attributes(obj):
             continue
         for name in class_fields:
             if identity_shaped(name):
-                names.add(str(name))
+                extra_names.add(str(name))
         slots = class_fields.get("__slots__") or ()
         if isinstance(slots, str):
             slots = (slots,)
@@ -692,10 +1933,27 @@ def identity_attributes(obj):
             attrs["effective_model"] = object()
         for name in slot_names:
             if identity_shaped(name):
-                names.add(str(name))
-    for name in names:
+                extra_names.add(str(name))
+    _getattr = getattr
+    _probe_names = tuple(names) + tuple(
+        name for name in extra_names
+        if name not in names)
+    try:
+        # Fast path for the common dynamic object whose
+        # missing attributes raise AttributeError. A hostile
+        # attribute raising anything else falls back to the
+        # slow loop below, which records identity shaped
+        # unreadable attributes as bad evidence.
+        attrs.update({
+            name: value for name in _probe_names
+            if (value := _getattr(obj, name, None))
+            is not None and not callable(value)})
+        return attrs
+    except Exception:
+        pass
+    for name in _probe_names:
         try:
-            value = getattr(obj, name, None)
+            value = _getattr(obj, name, None)
         except Exception:
             if identity_shaped(name):
                 attrs[name] = object()
@@ -705,18 +1963,317 @@ def identity_attributes(obj):
     return attrs
 
 
+_SECRET_KEY_CACHE = {}
+
+
 def secret_shaped_key(normalised, name, hard_fault=False):
     """One normalised secret and catalogue key predicate.
 
     The core packet builder and the judge request builder both
     call this, so the two layers cannot drift apart and let a
     secret shaped key or an offered leg list spelling through
-    one layer that the other layer strips.
+    one layer that the other layer strips. Answers cache by
+    normalised key, because packet building asks the same
+    question for every key on every fixture.
     """
+    try:
+        _name_text = str(name)
+    except Exception:
+        return True
+    _normalised = _normalised_identity_key(name) or normalised
+    if type(_normalised) is str and len(_normalised) <= 128:
+        _cache_key = (
+            _normalised, bool(hard_fault),
+            bool(SECRET_KEYS.search(_name_text)))
+        _cached = _SECRET_KEY_CACHE.get(_cache_key)
+        if _cached is not None:
+            return _cached
+        _result = _secret_shaped_key_uncached(
+            normalised, name, hard_fault)
+        if len(_SECRET_KEY_CACHE) < 100000:
+            _SECRET_KEY_CACHE[_cache_key] = _result
+        return _result
+    return _secret_shaped_key_uncached(
+        normalised, name, hard_fault)
+
+
+def _secret_shaped_key_uncached(normalised, name,
+                                hard_fault=False):
     normalised = _normalised_identity_key(name) or normalised
     try:
         name = str(name)
     except Exception:
+        return True
+    if normalised in ("fixturelistings", "matchlistings",
+                      "fixturelisting", "matchlisting",
+                      "oddsrange", "pricerange",
+                      "marketrange", "statisticalrange"):
+        return False
+    if normalised in ("licence", "license", "permit",
+                      "certificate"):
+        return True
+    if normalised.endswith(("surname", "familyname")) and \
+            normalised.rsplit("surname", 1)[0].rsplit(
+                "familyname", 1)[0] in (
+                "maternal", "paternal", "birth", "guardian",
+                "previous", "former", "original", "mother",
+                "father", "parent", "maiden"):
+        return True
+    if normalised.endswith(("name", "surname",
+                            "familyname")) and \
+            normalised.rsplit("familyname", 1)[0].rsplit(
+                "surname", 1)[0].rsplit("name", 1)[0] in (
+                "birth", "former", "previous", "original",
+                "ancestral", "spouse", "nee", "legal",
+                "fulllegal", "maternal", "paternal",
+                "guardian", "mother", "father", "parent",
+                "maiden"):
+        return True
+    # Personal composition: a personal, identity, private,
+    # home, residential, partner, spouse, family, emergency
+    # contact, or next of kin subject beside a name, email,
+    # phone, address, contact, profile, document, record,
+    # value, text, number, or identifier ending is personal
+    # data. Ordinary football names such as team name, player
+    # name, and referee name carry none of these subjects and
+    # stay in the packet.
+    _personal_subjects = (
+        "personal", "identity", "private", "home",
+        "residential", "partner", "husband", "wife",
+        "spouse", "child", "relative", "emergencycontact",
+        "nextofkin", "family", "household", "beneficiary",
+        "children", "parents", "sibling", "dependant",
+        "dependent", "guardian", "parent",
+        "emergencycontacts", "nextofkins", "spouses",
+        "partners", "relatives", "son", "daughter",
+        "husband", "sons", "daughters", "husbands",
+        "roommate", "landlord", "girlfriend",
+        "boyfriend", "fiance", "fiancee", "brother",
+        "sister", "uncle", "aunt", "cousin", "nephew",
+        "niece", "neighbour", "neighbor", "friend",
+        "colleague", "teacher", "doctor",
+        "brotherinlaw", "sisterinlaw", "carer",
+        "caregiver", "flatmate", "housemate", "tenant",
+        "employee", "staff", "worker", "customer",
+        "client", "patient", "student", "pupil",
+        "candidate", "applicant", "member",
+        "subscriber", "supervisor", "lineManager".lower(),
+        "boss", "employer", "landlord", "tenant",
+        "nextofkin", "emergencycontact")
+    _personal_endings = (
+        "name", "email", "phone", "address", "contact",
+        "contactdetails", "profile", "profileurl",
+        "document", "documentnumber", "record", "recordid",
+        "file", "value", "text", "number", "id",
+        "identifier", "url", "details", "info",
+        "information", "fullname", "displayname",
+        "mobilenumber", "cellphone", "workemail",
+        "homeaddress", "phonenumber", "emailaddress",
+        "membername", "telephone", "telephonenumber",
+        "streetaddress", "homeaddress", "mobile",
+        "cellphonenumber", "cellphone", "postcode",
+        "zipcode", "postalcode", "names")
+    _personal_modifiers = (
+        "", "full", "display", "mobile", "cell", "work",
+        "home", "personal", "private", "primary",
+        "secondary", "alternate", "alternative",
+        "emergency", "member", "street")
+    _personal_compounds = globals().get(
+        "_PERSONAL_COMPOUNDS")
+    if _personal_compounds is None:
+        _personal_compounds = frozenset(
+            _subject + _modifier + _ending
+            for _subject in _personal_subjects
+            for _modifier in _personal_modifiers
+            for _ending in _personal_endings)
+        globals()["_PERSONAL_COMPOUNDS"] = \
+            _personal_compounds
+    if normalised in _personal_compounds:
+        return True
+    # Bare personal name and address forms. Team name,
+    # player name, referee name, and market name carry none
+    # of these subjects and stay in the packet.
+    if re.fullmatch(
+            r"(?:full|display|given|first|last|middle|"
+            r"preferred|legalfull|accountuser|login|user)"
+            r"names?|nicknames?|surnames?|forenames?|"
+            r"(?:legal|birth|former|previous|family|"
+            r"personal)names|loginid|loginidentifier|"
+            r"loginusername|userlogin|loginhandlename|"
+            r"handlename|screenname|"
+            r"(?:account|social|profile|user|login|display)"
+            r"handle|(?:social|login|account)username|"
+            r"(?:telephone|mobile|cellphone)"
+            r"(?:home|personal|family|spouse|nextofkin|"
+            r"emergencycontact)(?:number)?|"
+            r"cellphonenumber|emails?|phones?|"
+            r"phonenumber|phonenumbers|mobilephone|"
+            r"mobilephonenumber|mobilephonenumbers|mobilenumbers|"
+            r"contactnumber|contactnumbers|whatsapp|"
+            r"whatsappnumber|whatsappnumbers|"
+            r"signalnumber|discordusername|slackhandle|"
+            r"linkedinprofile|socialprofile|profileurl|"
+            r"profilelink|homepageurl|personalwebsite|"
+            r"landlinenumber|workphonenumber|"
+            r"officephonenumber|cellnumber|"
+            r"telephonenumbers|marriedname|aliasname|"
+            r"penname|stagename|postcode|postalcode|"
+            r"zipcode|"
+            r"(?:telegram|instagram|twitter|tiktok|"
+            r"youtube|github|mastodon|bluesky|threads|"
+            r"snapchat|reddit|twitch|wechat|viber|signal|"
+            r"discord|slack|linkedin|skype|facebook|"
+            r"facetime|zoom|teams|kakaotalk|line|matrix|"
+            r"threema|wire|orcid|researcher|steam|xbox)"
+            r"(?:handle|username|channel|profile|id|"
+            r"number|gamertag)|mobilenumber|emailaddress|"
+            r"gender|race|disability|"
+            r"politicalaffiliation|unionmembership|"
+            r"driverslicence|driverslicense|"
+            r"drivinglicence|drivinglicense|facescan|"
+            r"voicesample|faceid|thumbprint|dnaprofile|"
+            r"heightcm|weightkg|shoesize|heightinches|"
+            r"weightlbs|userfullname|accountname|"
+            r"membername|subscribername|"
+            r"sexualorientation|sexuality|"
+            r"politicalviews|politicalbeliefs|"
+            r"religiousbeliefs|faith|creed|ethnicorigin|"
+            r"nationalorigin|countryoforigin|"
+            r"mothertongue|nativelanguage|firstlanguage|"
+            r"pregnancystatus|healthstatus|"
+            r"medicalcondition|mentalhealth|bloodgroup|"
+            r"geneticdata|facialimage|voicerecording|"
+            r"palmimage|gaitdata|heightmetres|"
+            r"heightmeters|heightfeet|weightstone|"
+            r"weightpounds|waistsize|chestsize|hatsize|"
+            r"glovesize|dresssize|shirtsize|"
+            r"bodymassindex|bmi|bodyfatpercentage|"
+            r"orcid|contactemail|contactphone|"
+            r"contactname|workemail|officeemail|"
+            r"businessemail|secondaryemail|"
+            r"alternateemail|primaryemail|workphone|"
+            r"officephone|daytimephone|directline|"
+            r"directnumber|extensionnumber|address|"
+            r"bornon|hometown|nationality|nin|"
+            r"ninnumber|bvn|bvnnumber|"
+            r"nationalidentitynumber|"
+            r"bankverificationnumber|bloodtype|retinascan|"
+            r"irisscan|housenumber|apartmentnumber|"
+            r"flatnumber|unitnumber|schoolname|"
+            r"employername|occupation|salary|"
+            r"annualincome|monthlyincome|income|"
+            r"maritalstatus|religion|ethnicity|"
+            r"healthcondition|diagnosis|medication|"
+            r"criminalrecord|creditscore|nextofkin|"
+            r"citizenship|citizenshipstatus|residency|"
+            r"immigrationstatus|relationshipstatus|"
+            r"relationship|partnerstatus|dependents|"
+            r"dependants|numberofchildren|childcount|"
+            r"kidscount|householdsize|familysize|"
+            r"householdmembers|wage|wages|earnings|"
+            r"payrate|takehomepay|netpay|grosspay|"
+            r"pensionnumber|pension|retirementaccount|"
+            r"insurancenumber|insurancepolicy|"
+            r"policyholder|policynumber|"
+            r"membershipnumber|membershipid|"
+            r"loyaltynumber|loyaltyid|"
+            r"frequentflyernumber|frequentflyer|"
+            r"vehicleregistration|vehicleplate|"
+            r"numberplate|registrationplate|"
+            r"licenceplatenumber|licenseplatenumber|"
+            r"deviceid|deviceidentifier|deviceimei|"
+            r"imei|androidid|advertisingid|"
+            r"serialnumber|macaddress|macaddr|"
+            r"ipaddress|ipaddr|ipv4|ipv6|"
+            r"gpscoordinates|gpslocation|geolocation|"
+            r"homecoordinates|homelocation|"
+            r"worklocation|currentlocation|"
+            r"livelocation|currentcoordinates|"
+            r"livecoordinates|locationcoordinates|"
+            r"whereabouts|itinerary|travelitinerary|"
+            r"travelplans|flightnumber|flightdetails|"
+            r"boardingpass|bookingreference|"
+            r"hotelbooking|supervisorname", normalised):
+        return True
+    if re.fullmatch(
+            r"(?:household|dwelling|domicile|mailing|"
+            r"postal|street|permanent|current|billing|"
+            r"delivery|contact|residential|home|primary|"
+            r"main|invoice|registered|official|work|"
+            r"office|shipping|former|correspondence|"
+            r"temporary|secondary|alternate|previous|"
+            r"parent|emergency|guardian|beneficiary)"
+            r"(?:street|home)?address", normalised):
+        return True
+    for _suffix in ("value", "text", "field"):
+        if normalised.endswith(_suffix) and \
+                len(normalised) > len(_suffix):
+            _core = normalised[:-len(_suffix)]
+            if _core.endswith(("name", "surname",
+                               "familyname")) and \
+                    _core.rsplit("familyname", 1)[0].rsplit(
+                        "surname", 1)[0].rsplit(
+                        "name", 1)[0] in (
+                    "birth", "former", "previous", "original",
+                    "ancestral", "spouse", "nee", "legal",
+                    "fulllegal", "maternal", "paternal",
+                    "guardian", "mother", "father", "parent",
+                    "maiden", "personal", "identity",
+                    "private", "partner", "husband", "wife",
+                    "child", "relative"):
+                return True
+    if normalised in (
+            "personalprofile", "identityprofile",
+            "privateprofile", "personaldocument",
+            "identitydocument", "privatedocument",
+            "privatedetails", "privateinfo",
+            "privateinformation", "privaterecord",
+            "privatefile",
+            "personaldetails", "personalinfo",
+            "personalinformation", "personalrecord",
+            "personalfile", "identitydetails",
+            "identityinfo", "identityinformation",
+            "identityrecord", "identityfile"):
+        return True
+    for _ending in ("identifier", "identity", "number",
+                    "data", "id"):
+        if normalised.endswith(_ending) and \
+                normalised[:-len(_ending)] in (
+                    "permit", "licence", "license",
+                    "certificate", "card", "wallet",
+                    "medical", "health", "dental",
+                    "vaccination", "residence", "cheque",
+                    "check", "palm", "dna", "facial", "face",
+                    "voice", "identity", "personal", "bank",
+                    "payment", "account"):
+            return True
+    if normalised.endswith("id") and normalised[:-2] in (
+            "permit", "licence", "license", "certificate",
+            "card", "wallet", "medical", "health", "dental",
+            "vaccination", "residence", "palm", "dna",
+            "facial"):
+        return True
+    if normalised.endswith("number") and normalised[:-6] in (
+            "permit", "licence", "license", "certificate",
+            "cheque", "check"):
+        return True
+    if normalised.endswith("data") and normalised[:-4] in (
+            "face", "voice", "medical", "health", "dental",
+            "vaccination", "residence", "identity",
+            "personal", "bank", "payment", "account", "card",
+            "wallet"):
+        return True
+    if normalised not in ("scorecard", "wildcard") and (
+            normalised.endswith(("card", "certificate",
+                                 "permit"))
+            or any(word in normalised for word in (
+                "visa", "crypto", "bitcoin", "ethereum",
+                "solana", "retinal", "iris", "palmprint",
+                "dnaprofile", "facialrecognition", "voiceid",
+                "thumbprint", "medicalhistory",
+                "healthhistory", "dentalrecord",
+                "vaccinationrecord", "residencedocument",
+                "chequestub", "bankdraft", "moneyorder"))):
         return True
     if any(word in normalised for word in (
             "offer", "pricelist", "oddslist", "marketprices",
@@ -744,13 +2301,25 @@ def secret_shaped_key(normalised, name, hard_fault=False):
     if any(word in normalised for word in (
             "option", "choice", "offering")):
         return True
+    if normalised.startswith(("betting", "wagering")) and \
+            any(noun in normalised[7:] for noun in (
+                "market", "selection", "leg", "bet",
+                "wager", "odds", "price", "proposition",
+                "special", "outcome", "pick", "line",
+                "quote", "rate", "stake", "punt")):
+        return True
     _catalogue_nouns = (
         "bet", "wager", "odds", "price", "market", "selection",
+        "offering", "assortment", "listing",
+        "proposition", "specials", "coupon",
+        "accumulator", "parlay",
         "leg", "outcome", "offer", "option", "choice", "rate",
         "punt", "stake", "quote", "line", "book",
+        "pick", "prediction", "forecast",
         "sportsbook", "bookmaker")
     _catalogue_containers = (
         "menu", "book", "list", "table", "sheet", "catalogue",
+        "range", "spectrum", "suite", "coupon",
         "catalog", "board", "card", "grid", "index", "roster",
         "inventory", "directory", "panel", "page", "lineup",
         "slate", "pool", "array", "set", "bundle", "chart",
@@ -758,10 +2327,121 @@ def secret_shaped_key(normalised, name, hard_fault=False):
         "archive", "vault", "rack", "matrix", "feed",
         "stream", "snapshot", "universe", "space", "shelf",
         "hub", "portal", "exchange", "centre", "center",
-        "store", "shop", "mall", "depot", "warehouse")
+        "store", "shop", "mall", "depot", "warehouse",
+        "terminal", "kiosk", "outlet", "marketplace",
+        "bazaar", "showroom", "booth", "counter", "stand",
+        "desk", "window", "gallery", "arcade", "emporium",
+        "plaza", "pavilion", "concourse", "atrium", "lobby",
+        "hall", "yard", "dock", "cabinet", "drawer",
+        "stall", "fair", "boutique", "tent", "forum",
+        "square", "carnival", "expo", "festival", "fete",
+        "exhibition", "convention", "summit", "conference",
+        "gathering", "assembly", "jamboree", "gala",
+        "parade", "rally", "roadshow", "showcase",
+        "symposium", "colloquium", "meetup", "mixer",
+        "soiree", "banquet", "feast", "picnic", "basket",
+        "crate", "carton", "box", "bag", "sack", "bin",
+        "chest", "trunk", "tray", "stack", "pile", "group",
+        "compilation", "digest", "summary", "report",
+        "statement", "account", "data", "heap",
+        "container", "case", "folder", "repository",
+        "holder", "library", "depository", "locker",
+        "safe", "bank", "reservoir", "payload", "blob",
+        "dump", "json", "response", "trove", "cellar",
+        "silo", "bunker", "file", "document", "atlas",
+        "compendium", "encyclopedia", "gazetteer",
+        "almanac", "anthology", "treasury", "hoard",
+        "stash", "cache")
+    def _catalogue_rest(_word, _vocabulary):
+        if not normalised.startswith(_word):
+            return False
+        _rest = normalised[len(_word):]
+        return _rest in _vocabulary or (
+            _rest.endswith("s")
+            and _rest[:-1] in _vocabulary)
+    if any(_catalogue_rest(_word, _catalogue_nouns)
+           for _word in ("complete", "entire", "full",
+                         "whole", "total", "exhaustive",
+                         "comprehensive", "unabridged",
+                         "uncut", "all", "every", "each",
+                         "overall", "aggregate",
+                         "consolidated")):
+        return True
+    if any(_catalogue_rest(_word, _catalogue_containers)
+           for _word in ("complete", "entire", "full",
+                         "whole", "total", "exhaustive",
+                         "comprehensive", "unabridged",
+                         "uncut", "all", "every", "each",
+                         "overall", "aggregate",
+                         "consolidated")):
+        # Complete market, entire selection, and full
+        # selection name the whole offered catalogue. Full
+        # time and other football phrases carry no catalogue
+        # noun after the completeness word and stay.
+        return True
+    def _plural_forms(_word):
+        _forms = {_word + "s", _word + "es"}
+        if _word.endswith("y"):
+            _forms.add(_word[:-1] + "ies")
+        if _word.endswith("ium"):
+            _forms.add(_word[:-3] + "ia")
+        if _word.endswith("us"):
+            _forms.add(_word[:-2] + "i")
+        if _word == "index":
+            _forms.add("indices")
+        if _word == "matrix":
+            _forms.add("matrices")
+        if _word == "atlas":
+            _forms.add("atlases")
+        return _forms
+    _plural_containers = globals().get(
+        "_PLURAL_CONTAINERS")
+    if _plural_containers is None:
+        _plural_containers = set()
+        for _container in _catalogue_containers:
+            _plural_containers.update(
+                _plural_forms(_container))
+        globals()["_PLURAL_CONTAINERS"] = \
+            _plural_containers
+    if any(_catalogue_rest(_word, _plural_containers)
+           for _word in ("complete", "entire", "full",
+                         "whole", "total", "exhaustive",
+                         "comprehensive", "unabridged",
+                         "uncut", "all", "every", "each",
+                         "overall", "aggregate",
+                         "consolidated")):
+        return True
+    if re.fullmatch(
+            r"(?:complete|entire|full|whole|total|"
+            r"exhaustive|comprehensive|unabridged|uncut|"
+            r"overall|aggregate|consolidated|available|"
+            r"all|every|each)?"
+            r"(?:range|spectrum|suite|coupon)of"
+            r"(?:markets?|selections?|legs?|odds|prices?|"
+            r"bets?|wagers?|outcomes?|options?|choices?|"
+            r"offers?|offerings?|propositions?)",
+            normalised):
+        return True
+    if any(normalised.endswith(_word)
+           and normalised[:-len(_word)] in (
+               _catalogue_nouns + _catalogue_containers
+               + tuple(_plural_containers)
+               + tuple(_n + "s"
+                       for _n in _catalogue_nouns))
+           for _word in ("complete", "entire", "full",
+                         "whole", "total", "exhaustive",
+                         "comprehensive", "unabridged",
+                         "uncut", "overall", "aggregate",
+                         "consolidated")):
+        return True
     if any(noun in normalised for noun in _catalogue_nouns) \
             and any(container in normalised
-                    for container in _catalogue_containers):
+                    for container in
+                    _catalogue_containers):
+        return True
+    if any(noun in normalised for noun in _catalogue_nouns) \
+            and any(container in normalised
+                    for container in _plural_containers):
         return True
     if any(noun in normalised for noun in _catalogue_nouns) \
             and any(word in normalised for word in (
@@ -790,7 +2470,32 @@ def secret_shaped_key(normalised, name, hard_fault=False):
             "taxid", "birthdate", "cardexpiration",
             "taxnumber", "taxpayer", "birthplace", "cardexp",
             "nationalid", "identitynumber", "creditcard",
-            "debitcard", "mothermaiden")) \
+            "debitcard", "mothermaiden", "taxreference",
+            "birthcity", "cardvalidthru", "identitycard",
+            "bankcard", "carddetails", "paymentcard",
+            "taxfile", "taxregistration", "birthtown",
+            "birthvillage", "birthcountry", "birthcounty",
+            "birthstate", "cardvaliduntil", "cardvalidto",
+            "validthru", "validuntil", "identitydocument",
+            "driverlicence", "driverslicense",
+            "socialinsurance", "healthinsurance", "voterid",
+            "residencepermit", "workpermit", "accountholder",
+            "cardholder", "paymentaccount",
+            "paymentinstrument", "bankstatement",
+            "bankinstrument", "cardissuedate", "bankdetails",
+            "drivinglicence", "drivinglicense", "taxcode",
+            "votercard", "identitypaper", "residencecard",
+            "paymentdetails", "accountdetails", "healthcard",
+            "insurancecard", "walletaddress", "cryptowallet",
+            "biometric", "fingerprint", "faceid", "voiceprint",
+            "medicalrecord", "healthrecord", "workcard",
+            "nationalcard", "citizencard", "residentcard",
+            "permitcard", "licencecard", "licensecard",
+            "traveldocument", "birthcertificate",
+            "marriagecertificate", "benefitcard",
+            "pensioncard", "studentcard", "employeecard",
+            "passbook", "bankbook", "chequebook",
+            "checkbook")) \
             or normalised in ("dob", "bic", "taxid") \
             or normalised.endswith("bic") \
             or normalised.startswith("bic"):
@@ -850,7 +2555,7 @@ def agreement_fact(record):
     from a stamp cannot change the agreement rate on one
     surface while another surface keeps the old rate.
     """
-    if not isinstance(record, dict):
+    if not isinstance(record, Mapping):
         return False
     values = [record.get("agreement"),
               record.get("agreement_case")]
@@ -871,10 +2576,21 @@ _CATALOGUE_TEXT = re.compile(
     r"|rate[ _-]?sheet|betting[ _-]?menu|market[ _-]?menu"
     r"|(?:bets?|legs?|markets?|selections?|wagers?|options?|choices?|odds|prices?)[ _-](?:available|offered)"
     r"|(?:market|available|bet|bets|odds|price|rate|betting|selection|wager)[ /-]?(?:list|book|menu|catalogue|catalog|table|sheet)"
-    r"|(?:menu|book|list)[ _-](?:of|for)[ _-](?:bets?|odds|markets?|legs?|wagers?)"
+    r"|(?:menu|book|list|basket|crate|carton|box|bag|sack|bin|chest|trunk|tray|stack|pile|heap|group|compilation|digest|summary|report|statement|account|data|board|grid|roster|panel|card|pool|set|bundle|register|ledger|collection|portfolio|archive|vault|feed|snapshot|shelf|hub|store|shop|stall|fair|forum|square|carnival|expo|festival|gathering|assembly|jamboree|gala|parade|rally|showcase|symposium|meetup|banquet|feast|picnic|container|case|folder|repository|holder)s?[ _-](?:of|for)[ _-](?:bets?|odds|markets?|legs?|wagers?|selections?|prices?|quotes?|lines?|outcomes?|options?|choices?|offers?|picks?|predictions?|forecasts?)"
     r"|(?:bets?|markets?|odds|legs?|selections?)[ _-]on[ _-]offer"
-    r"|(?:odds|betting|market|price|selection|wager|punt|stake|quote|quotes|line|lines|book|sportsbook|bookmaker)[ _-](?:board|grid|index|roster|inventory|directory|panel|page|lineup|slate|card|pool|array|set|bundle|chart|register|ledger|collection|portfolio|archive|vault|rack|matrix|feed|stream|snapshot|universe|space|shelf|hub|portal|exchange|centre|center|store|shop|mall|depot|warehouse)"
+    r"|(?:odds|betting|market|price|selection|wager|punt|stake|quote|line|book|sportsbook|bookmaker|leg|outcome|offer|option|choice|rate|pick|prediction|forecast)s?[ _-](?:board|grid|index|roster|inventory|directory|panel|page|lineup|slate|card|pool|array|set|bundle|chart|register|ledger|collection|portfolio|archive|vault|rack|matrix|feed|stream|snapshot|universe|space|shelf|hub|portal|exchange|centre|center|store|shop|mall|depot|warehouse|terminal|kiosk|outlet|marketplace|bazaar|showroom|booth|counter|stand|desk|window|gallery|arcade|emporium|plaza|pavilion|concourse|atrium|lobby|hall|yard|dock|cabinet|drawer|stall|fair|boutique|tent|forum|square|carnival|expo|festival|fete|exhibition|convention|summit|conference|gathering|assembly|jamboree|gala|parade|rally|roadshow|showcase|symposium|colloquium|meetup|mixer|soiree|banquet|feast|picnic|basket|crate|carton|box|bag|sack|bin|chest|trunk|tray|stack|pile|group|compilation|digest|summary|report|statement|account|data|heap|container|case|folder|repository|holder)s?"
+    r"|(?:board|grid|index|roster|inventory|directory|panel|page|lineup|slate|card|pool|array|set|bundle|chart|register|ledger|collection|portfolio|archive|vault|rack|matrix|feed|stream|snapshot|universe|space|shelf|hub|portal|exchange|centre|center|store|shop|mall|depot|warehouse|terminal|kiosk|outlet|marketplace|bazaar|showroom|booth|counter|stand|desk|window|gallery|arcade|emporium|plaza|pavilion|concourse|atrium|lobby|hall|yard|dock|cabinet|drawer|stall|fair|boutique|tent|forum|square|carnival|expo|festival|fete|exhibition|convention|summit|conference|gathering|assembly|jamboree|gala|parade|rally|roadshow|showcase|symposium|colloquium|meetup|mixer|soiree|banquet|feast|picnic|basket|crate|carton|box|bag|sack|bin|chest|trunk|tray|stack|pile|group|compilation|digest|summary|report|statement|account|data|heap|container|case|folder|repository|holder)s?[ _-](?:odds|betting|market|price|selection|wager|punt|stake|quote|line|book|sportsbook|bookmaker|leg|outcome|offer|option|choice|rate|pick|prediction|forecast)s?"
     r"|(?:available|offered)[ /-](?:bets?|legs?|markets?|selections?|wagers?|options?|choices?|odds|prices?)"
+    r"|(?:complete|entire|full|whole|total|exhaustive|comprehensive|unabridged|uncut|all|every|each|overall|aggregate|consolidated)[ _-](?:markets?|selections?|legs?|odds|prices?|bets?|wagers?|outcomes?|options?|choices?|offers?|offerings?|assortment|listings?|propositions?)"
+    r"|(?:complete|entire|full|whole|total|exhaustive|comprehensive|unabridged|uncut|all|every|each|overall|aggregate|consolidated)[ _-](?:slate|board|menu|card|list|sheet|table|grid|roster|panel|pool|set|bundle|register|ledger|collection|archive|vault|feed|shelf|hub|store|shop|library|listings?)s?"
+    r"|(?:listings?|menu|assortment|offerings?|slate|board|card|list|sheet|table|grid|roster|panel|pool|set|bundle|register|ledger|collection|archive|vault|feed|shelf|hub|store|shop|library)s?[ _-](?:complete|entire|full|whole|total|exhaustive|comprehensive|unabridged|uncut|overall|aggregate|consolidated)"
+    r"|(?:complete|entire|full|whole|total|exhaustive|comprehensive|unabridged|uncut|overall|aggregate|consolidated|available|all|every|each)[ _-](?:range|spectrum|suite|coupon)[ _-]of[ _-](?:markets?|selections?|legs?|odds|prices?|bets?|wagers?|outcomes?|options?|choices?|offers?|offerings?|propositions?)"
+    r"|(?:range|spectrum|suite|coupon)[ _-]of[ _-](?:markets?|selections?|legs?|odds|prices?|bets?|wagers?|outcomes?|options?|choices?|offers?|offerings?|propositions?)"
+    r"|(?:available|all)[ _-]propositions?|(?:betting|wagering)[ _-](?:options?|choices?|markets?|selections?|legs?|bets?|wagers?|odds|prices?|propositions?|specials)|(?:options?|choices?)[ _-]for[ _-](?:betting|wagering)|(?:betting|odds)[ _-]coupon|propositions?[ _-]list|specials[ _-]board|(?:accumulator|parlay)[ _-]list|(?:market|odds|betting|selection)[ _-]suite"
+    r"|(?:atlas|atlases|compendium|compendia|encyclopedia|gazetteer|almanac|anthology|treasury|hoard|stash|cache|library|libraries|archive|vault|collection|register|ledger|slate|board|menu|inventory|inventories|directory|directories|repository|repositories|index|indices|matrix|matrices)[ _-]of[ _-](?:markets?|selections?|legs?|odds|prices?|bets?|wagers?|outcomes?|options?|choices?|offers?|offerings?|assortment)"
+    r"|(?:markets?|selections?|legs?|odds|prices?|bets?|wagers?|outcomes?)[ _-](?:inventories|libraries|directories|repositories|compendia|atlases|indices|matrices)"
+    r"|(?:odds|betting|bets?|market|price|selection|wagers?|punt|stake|quote|line|book|sportsbook|bookmaker|leg|outcome|offer|option|choice|rate|pick|prediction|forecast)s?[ _-](?:library|depository|locker|safe|bank|reservoir|payload|blob|dump|json|trove|cellar|silo|bunker|file|document|atlas|compendium|encyclopedia|gazetteer|almanac|anthology|treasury|hoard|stash|cache|api[ _-]?response|response)s?"
+    r"|(?:library|depository|locker|safe|bank|reservoir|payload|blob|dump|trove|cellar|silo|bunker|file|document)s?[ _-](?:of|for)[ _-](?:bets?|odds|markets?|legs?|selections?|prices?)"
     r"|catalogue|catalog)"
     r"(?:\s*(?:[:=]|is:?|was:?)\s*|\s+)[\s\S]+",
     re.I)
@@ -902,7 +2618,7 @@ def _sanitise_judge_labels(record):
     live, settlement, and report stamps all read through here so
     one surface cannot credit a decision another surface rejects.
     """
-    record = record if isinstance(record, dict) else {}
+    record = record if isinstance(record, Mapping) else {}
     cohort = record.get("decision_cohort")
     route = record.get("judge_route")
     provider = record.get("judge_provider")
@@ -952,10 +2668,572 @@ def _sanitise_judge_labels(record):
 
 
 
+def _canonical_alias_map():
+    """Cached canonical alias map and field table.
+
+    Structural proof discovery and canonical proof
+    reading call this one builder, so a spelling the
+    alias map knows cannot leak by sitting alone in
+    an unnamed container.
+    """
+    global _CANONICAL_ALIAS_MAP, _CANONICAL_FIELDS
+    if _CANONICAL_ALIAS_MAP is not None:
+        return _CANONICAL_ALIAS_MAP, _CANONICAL_FIELDS
+    _canonical_fields = {
+        "attempts": ("attempts", "attempt_count",
+                     "attempt_total", "total_attempts",
+                     "attempts_total", "attempt_number",
+                     "try_count", "call_count",
+                     "request_count", "attempt_qty",
+                     "number_of_attempts", "attempts_made",
+                     "tries", "try_total", "total_tries",
+                     "calls_made", "requests_made",
+                     "execution_count", "run_count",
+                     "invocation_count",
+                     "attempts_completed", "calls_completed",
+                     "requests_sent", "invocations",
+                     "executions", "runs", "try_number",
+                     "number_of_calls", "total_calls",
+                     "checker_attempts", "attempts_count",
+                     "calls", "requests", "completed_calls",
+                     "checker_calls", "completed_requests",
+                     "total_requests", "attempts_done",
+                     "calls_done", "requests_done",
+                     "number_of_completed_calls",
+                     "call_attempts"),
+        "transport_attempts": ("transport_attempts",
+                               "transport_count", "retries",
+                               "retry_count",
+                               "transport_retries",
+                               "retry_attempts",
+                               "transport_tries", "retry_total",
+                               "retries_total",
+                               "transport_total",
+                               "total_transport_attempts",
+                               "number_of_retries",
+                               "retries_made",
+                               "transport_calls", "retry_calls",
+                               "number_of_transport_attempts"),
+        "latency_ms": ("latency_ms", "duration_ms",
+                       "elapsed_ms", "latency",
+                       "total_latency_ms", "latency_total_ms",
+                       "time_ms", "runtime_ms",
+                       "elapsed_time_ms", "wall_time_ms",
+                       "response_time_ms", "latency_total",
+                       "duration_total_ms",
+                       "total_duration_ms",
+                       "elapsed_total_ms", "time_taken_ms",
+                       "processing_time_ms",
+                       "inference_time_ms",
+                       "generation_time_ms",
+                       "completion_time_ms", "latency_millis",
+                       "duration_millis", "wall_clock_ms",
+                       "response_latency_ms",
+                       "request_duration_ms",
+                       "round_trip_ms",
+                       "latency_milliseconds", "response_ms",
+                       "processing_ms", "inference_ms",
+                       "generation_ms", "completion_ms",
+                       "wall_ms", "request_ms", "roundtrip_ms",
+                       "elapsed_millis", "response_duration_ms",
+                       "request_time_ms", "wall_clock_time_ms",
+                       "duration", "elapsed", "response_time",
+                       "request_latency_ms",
+                       "response_latency", "processing_time",
+                       "wall_time"),
+        "tokens_in": ("tokens_in", "input_tokens",
+                      "prompt_tokens", "prompt_token_count",
+                      "input_token_count", "input_token_total",
+                      "prompt_token_total", "prompt_token",
+                      "prompt_tokens_used",
+                      "input_tokens_used",
+                      "input_token_usage",
+                      "total_input_tokens", "input_token",
+                      "tokens_input", "input_tokens_count",
+                      "prompt_tokens_count"),
+        "tokens_out": ("tokens_out", "output_tokens",
+                       "completion_tokens",
+                       "output_token_count",
+                       "output_token_total",
+                       "completion_token_count",
+                       "completion_token",
+                       "output_tokens_used",
+                       "completion_tokens_used",
+                       "output_token", "total_output_tokens",
+                       "tokens_output", "output_tokens_count",
+                       "completion_tokens_count"),
+        "thinking_tokens": ("thinking_tokens",
+                            "reasoning_tokens",
+                            "reasoning_token_count",
+                            "reasoning_token_total",
+                            "reasoning_token",
+                            "thinking_token_count",
+                            "thinking_token",
+                            "thinking_tokens_used",
+                            "reasoning_tokens_used",
+                            "thinking_token_total"),
+        "cached_tokens": ("cached_tokens",
+                          "cache_read_tokens",
+                          "cached_input_tokens",
+                          "cached_input_token_count",
+                          "cached_token_count",
+                          "cache_token_count", "cached_token",
+                          "cache_creation_tokens",
+                          "cached_tokens_used",
+                          "cache_read_token_count",
+                          "cache_creation_token_count",
+                          "cache_read_input_tokens",
+                          "cache_creation_input_tokens"),
+        "cost": ("cost", "cost_usd", "price_usd",
+                 "cost_amount", "total_cost", "cost_total",
+                 "amount_usd", "charge_usd",
+                 "billed_amount", "total_cost_usd",
+                 "cost_in_usd", "usd_cost", "billed_cost",
+                 "charged_amount", "amount_charged",
+                 "spend_usd", "total_spend", "fee_usd",
+                 "billing_amount", "amount", "charge",
+                 "spend", "fee", "price", "billing_total",
+                 "cost_dollars", "dollars", "usd_amount",
+                 "amount_spent", "total_charge", "total_fee",
+                 "invoice_amount", "amount_billed",
+                 "total_price", "billed_total",
+                 "total_amount", "billed_amount_usd",
+                 "charge_amount", "total_charge_amount",
+                 "cost_total_usd", "invoice_total",
+                 "amount_due"),
+        "total_tokens": ("total_tokens",
+                         "total_token_count", "tokens",
+                         "token_total", "usage_tokens",
+                         "token_count", "tokens_total",
+                         "usage_total_tokens",
+                         "billable_tokens",
+                         "charged_tokens", "tokens_used",
+                         "token_usage", "billable_token_count",
+                         "charged_token_count",
+                         "total_tokens_used"),
+    }
+    _seconds_aliases = (
+        "elapsed_seconds", "duration_seconds",
+        "latency_seconds", "elapsed_secs", "duration_secs",
+        "latency_secs", "time_seconds", "runtime_seconds",
+        "wall_time_seconds", "response_time_seconds",
+        "runtime_secs", "time_secs", "total_seconds",
+        "elapsed_sec", "duration_sec", "latency_sec",
+        "processing_seconds", "inference_seconds",
+        "round_trip_seconds", "response_seconds",
+        "generation_seconds", "completion_seconds",
+        "wall_seconds", "request_seconds",
+        "response_latency_seconds",
+        "processing_time_seconds", "wall_time_seconds",
+        "request_latency_seconds",
+        "inference_time_seconds", "elapsed_time_seconds",
+        "wall_clock_seconds", "latency_total_seconds",
+        "response_latency_total_seconds",
+        "processing_time_total_seconds",
+        "generation_time_seconds",
+        "completion_time_seconds")
+    def _normalised_field(key):
+        return _normalised_identity_key(key)
+    _alias_map = {}
+    for _canonical_name, _aliases in _canonical_fields.items():
+        for _alias in _aliases:
+            _alias_map[_normalised_field(_alias)] = (
+                _canonical_name, 1.0)
+    for _alias in _seconds_aliases:
+        _alias_map[_normalised_field(_alias)] = (
+            "latency_ms", 1000.0)
+    for _subject in ("inference", "processing",
+                     "generation", "completion", "request",
+                     "response", "elapsed", "wallclock",
+                     "wall", "roundtrip"):
+        for _stem in ("latency", "time", "duration"):
+            for _unit, _factor in (("seconds", 1000.0),
+                                   ("secs", 1000.0),
+                                   ("sec", 1000.0),
+                                   ("millis", 1.0),
+                                   ("milliseconds", 1.0),
+                                   ("ms", 1.0)):
+                _alias_map.setdefault(
+                    _subject + _stem + _unit,
+                    ("latency_ms", _factor))
+                _alias_map.setdefault(
+                    _subject + _stem + "total" + _unit,
+                    ("latency_ms", _factor))
+    for _stem in ("latency", "time", "duration", "elapsed"):
+        for _unit, _factor in (("seconds", 1000.0),
+                               ("secs", 1000.0),
+                               ("sec", 1000.0),
+                               ("millis", 1.0),
+                               ("milliseconds", 1.0),
+                               ("ms", 1.0)):
+            _alias_map.setdefault(
+                _stem + _unit, ("latency_ms", _factor))
+            _alias_map.setdefault(
+                _stem + "total" + _unit,
+                ("latency_ms", _factor))
+    for _first in ("response", "request", "elapsed",
+                   "inference", "generation", "completion"):
+        for _second in ("processing", "inference",
+                        "generation", "completion", "wall",
+                        "latency"):
+            for _stem in ("latency", "time", "duration", ""):
+                for _unit, _factor in (
+                        ("seconds", 1000.0), ("secs", 1000.0),
+                        ("millis", 1.0),
+                        ("milliseconds", 1.0), ("ms", 1.0)):
+                    _alias_map.setdefault(
+                        _first + _second + _stem + _unit,
+                        ("latency_ms", _factor))
+    for _direction, _canonical_name in (
+            ("input", "tokens_in"), ("prompt", "tokens_in"),
+            ("output", "tokens_out"),
+            ("completion", "tokens_out")):
+        for _form in ("tokenusage", "tokensusage",
+                      "tokenused", "tokensused",
+                      "usedtokens", "billedtokens",
+                      "chargedtokens", "tokencount",
+                      "tokenscount"):
+            _alias_map.setdefault(
+                _direction + _form, (_canonical_name, 1.0))
+            _alias_map.setdefault(
+                _form + _direction, (_canonical_name, 1.0))
+        for _prefix in ("used", "billed", "charged"):
+            _alias_map.setdefault(
+                _prefix + _direction + "tokens",
+                (_canonical_name, 1.0))
+            _alias_map.setdefault(
+                _prefix + _direction + "token",
+                (_canonical_name, 1.0))
+    for _stem in ("billed", "invoiced", "payable", "due",
+                  "charges", "charge", "invoice", "spend",
+                  "fee"):
+        for _ending in ("amount", "total", "dollars", "usd",
+                        ""):
+            _alias_map.setdefault(
+                _stem + _ending, ("cost", 1.0))
+            _alias_map.setdefault(
+                _ending + _stem, ("cost", 1.0))
+    _alias_map.setdefault("amountpayable", ("cost", 1.0))
+    _alias_map.setdefault("balancedue", ("cost", 1.0))
+    _alias_map.setdefault("totalcharges", ("cost", 1.0))
+    _CANONICAL_ALIAS_MAP = _alias_map
+    _CANONICAL_ALIAS_MAP = _alias_map
+    _CANONICAL_FIELDS = _canonical_fields
+    return _CANONICAL_ALIAS_MAP, _CANONICAL_FIELDS
+
+
+def _canonical_proof_alias(normalised):
+    """Compositional canonical proof alias parser.
+
+    Attempt, latency, token, and cost proof compose from a
+    subject, a stem, and a unit or ending, so neighbouring
+    spellings such as api calls, time taken seconds, tokens
+    consumed, cache hit tokens, amount paid, and cost in
+    dollars obey the same range and zero attempt rules as
+    the exact spellings. Total, completed, done, finished,
+    and successful markers strip repeatedly in any order, so
+    five repeated markers cannot pass a bound. Returns the
+    canonical field and the factor to milliseconds for
+    latency, or None when the key is not proof shaped.
+    """
+    if not isinstance(normalised, str) or not normalised:
+        return None
+    # Judge and checker prefixes are stripped by the caller
+    # only where they name judge proof. A deterministic
+    # factcheck log preserves original judge attempt fields
+    # beside deterministic attempts, and those preserved
+    # fields must not be read as deterministic attempts.
+    key = normalised
+    _period_marker = False
+    changed = True
+    while changed:
+        changed = False
+        for _marker in ("numberof", "sumof", "grandtotal",
+                        "runningtotal", "lifetime", "alltime",
+                        "yeartodate", "monthtodate", "quartertodate",
+                            "weektodate", "daytodate", "todate",
+                            "historical", "inceptiontodate", "ytd", "mtd", "qtd", "wtd", "dtd", "seasontodate", "termtodate", "periodtodate", "fiscalyeartodate", "calendaryeartodate", "semestertodate", "quartertodate",
+                        "weektodate", "daytodate", "todate",
+                        "historical", "inceptiontodate", "ytd", "mtd", "qtd", "wtd", "dtd", "seasontodate", "termtodate", "periodtodate", "fiscalyeartodate", "calendaryeartodate", "semestertodate",
+                        "cumulative", "aggregate", "overall",
+                        "combined", "total", "completed",
+                        "done", "finished", "successful",
+                        "failed", "sum", "lifetodate",
+                        "trailing", "rolling"):
+            _currencies_guard = (
+                "dollars", "dollar", "usd", "euros", "euro",
+                "eur", "pounds", "pound", "gbp", "naira",
+                "ngn", "yen", "jpy", "yuan", "cny", "rand",
+                "zar", "cedi", "ghs", "shillings",
+                "shilling", "kes", "rupees", "rupee", "inr",
+                "francs", "franc", "chf", "cad", "aud",
+                "cents", "cent", "bitcoin", "btc",
+                "credits", "credit", "aed", "krw", "kobo",
+                "pence", "penny", "pennies", "satoshi",
+                "sek", "nok", "dkk", "pln", "czk", "huf",
+                "try", "rub", "uah", "ils", "egp", "mad",
+                "xof", "xaf", "cedis", "nairas", "kobos", "eth", "ether", "sol", "xrp", "doge", "usdt", "usdc", "bitcoins", "won", "pesos", "peso", "ringgit", "rupiah", "baht", "dong", "tenge", "manat", "lari", "dram", "denar", "lek", "kuna", "lev", "leu", "forint", "zloty", "koruna", "krona", "kroner", "krone", "coins", "coin", "sterling", "dirhams", "dirham", "riyals", "riyal", "dinars", "dinar", "taka", "hryvnia", "som", "soms", "quetzal", "lempira", "cordoba", "guarani", "boliviano", "bolivianos", "soles")
+            if key.startswith(_marker) and \
+                    len(key) > len(_marker) and \
+                    key[len(_marker):] not in \
+                    _currencies_guard:
+                if "todate" in _marker or _marker in (
+                        "ytd", "mtd", "qtd", "wtd", "dtd",
+                        "trailing", "rolling", "grandtotal",
+                        "alltime", "lifetime", "sum"):
+                    _period_marker = True
+                key = key[len(_marker):]
+                changed = True
+            elif key.endswith(_marker) and \
+                    len(key) > len(_marker) and \
+                    key[:-len(_marker)] not in \
+                    _currencies_guard:
+                if "todate" in _marker or _marker in (
+                        "ytd", "mtd", "qtd", "wtd", "dtd",
+                        "trailing", "rolling", "grandtotal",
+                        "alltime", "lifetime", "sum"):
+                    _period_marker = True
+                key = key[:-len(_marker)]
+                changed = True
+    # Latency: subject plus stem plus unit, converted to
+    # milliseconds. Microseconds and minutes included.
+    _latency = re.fullmatch(
+        r"(?:api|network|upstream|response|request|"
+        r"processing|inference|generation|completion|wall|"
+        r"clock|real|transport|wait|queue|queueing|"
+        r"endpoint|http|https|call|attempt|retry|"
+        r"connection|fetch|send|remote|gateway|service|"
+        r"backend|server|client|downstream|external|"
+        r"thirdparty|turnaround|proxy|vendor|platform|"
+        r"host|origin|edge|llm|ai|waiting|relay|artificialintelligence|supplier|machinelearning|broker|reseller|distributor|merchant|intermediary|streaming|aggregator|wholesaler|contractor|operator|dealer|franchisee|franchisor|concessionaire|stockist|importer|exporter|fabricator|assembler|integrator|firsttoken|firstbyte)?"
+        r"(latency|duration|elapsed|timetaken|timeelapsed|"
+        r"clocktime|realtime|walltime|wallclock|roundtrip|"
+        r"delay|timespent|waitingtime|timetofirsttoken|timetolasttoken|timetofirstbyte|timetoresponse|timetocompletion|timetoanswer|timetofirstoutput|timetofirstresult|timetofirstword|timetofirstchunk|timetofirstdelta|responsestart|streamstart|timeuntilresponse|timeuntilfirsttoken|latencytofirsttoken|delaybeforeresponse|waitbeforeanswer|elapsedwall|ttft|rtt|turnaround|response|time)"
+        r"(?:sum|total)?(?:in)?"
+        r"(nanoseconds?|nanos|ns|microseconds?|micros|us|"
+        r"milliseconds?|millis|ms|seconds?|secs?|"
+        r"minutes?|mins?|hours?|hrs?)?", key)
+    if _latency and (_latency.group(2) or _latency.group(1)
+                     in ("latency", "duration", "elapsed",
+                         "timetaken", "timeelapsed",
+                         "clocktime", "realtime", "walltime",
+                         "wallclock", "roundtrip", "delay",
+                         "timespent", "waitingtime", "timetofirsttoken", "timetolasttoken", "timetofirstbyte", "timetoresponse", "timetocompletion", "timetoanswer", "timetofirstoutput", "timetofirstresult", "timetofirstword", "timetofirstchunk", "timetofirstdelta", "responsestart", "streamstart", "timeuntilresponse", "timeuntilfirsttoken", "latencytofirsttoken", "delaybeforeresponse", "waitbeforeanswer", "elapsedwall", "ttft", "rtt", "turnaround")):
+        _unit = _latency.group(2) or ""
+        _factor = 1.0
+        if _unit.startswith(("nano", "ns")):
+            _factor = 0.000001
+        elif _unit.startswith("micro") or _unit == "us":
+            _factor = 0.001
+        elif _unit.startswith(("second", "sec")):
+            _factor = 1000.0
+        elif _unit.startswith(("minute", "min")):
+            _factor = 60000.0
+        elif _unit.startswith(("hour", "hr")):
+            _factor = 3600000.0
+        return ("latency_ms", _factor)
+    # Tokens: direction plus token stem plus ending, in
+    # either word order, including consumed, consumption,
+    # billed, charged, cache, and cache hit forms.
+    _token_rests = []
+    for _stem in ("tokens", "token"):
+        if _stem in key:
+            _before, _after = key.split(_stem, 1)
+            _token_rests.append(_before + _after)
+    for _rest in _token_rests:
+            _directions = ("completion", "reasoning", "thinking",
+                           "output", "prompt", "input",
+                           "decoded", "encoded", "context")
+            _cache_words = ("readfromcache", "cachecreation",
+                            "cachehit", "cacheread", "hitcache",
+                            "readcache", "cachemiss", "misscache",
+                            "cached", "cache",
+                            "read", "hit", "from")
+            _modifiers = ("consumption", "expenditure",
+                          "billable", "consumed", "spending",
+                          "charges", "charged", "billed",
+                          "burned", "burnt", "spent", "spend",
+                          "outlay", "expense", "charge",
+                          "units", "usage", "count", "total",
+                          "used", "burn", "saved", "saving", "savings", "spared", "avoided", "price", "rate", "remaining", "left", "allowance", "quota", "budget", "credited", "refunded", "dispatched", "sent", "submitted", "generated", "produced", "emitted", "returned", "received", "processed", "handled", "invoiced", "debited", "deducted", "withdrawn", "allocated", "granted", "purchased", "bought", "expired", "uncached", "noncached", "fresh")
+            _direction = None
+            _cached = False
+            _changed = True
+            while _rest and _changed:
+                _changed = False
+                for _word in ("uncached", "noncached") + _directions + _cache_words + \
+                        _modifiers:
+                    if _rest.startswith(_word):
+                        _rest = _rest[len(_word):]
+                    elif _rest.endswith(_word):
+                        _rest = _rest[:-len(_word)]
+                    else:
+                        continue
+                    if _word in _directions and \
+                            _direction is None:
+                        _direction = _word
+                    if _word in _cache_words:
+                        _cached = True
+                    _changed = True
+                    break
+            if _rest == "":
+                if _cached:
+                    return ("cached_tokens", 1.0)
+                if _direction in ("input", "prompt",
+                                  "encoded", "context"):
+                    return ("tokens_in", 1.0)
+                if _direction in ("output", "completion",
+                                  "decoded"):
+                    return ("tokens_out", 1.0)
+                if _direction in ("thinking", "reasoning"):
+                    return ("thinking_tokens", 1.0)
+                return ("total_tokens", 1.0)
+    if re.fullmatch(
+            r"(?:cache|cached)(?:reads?|hits?|read|hit|"
+            r"miss(?:es)?)"
+            r"(?:count|total|number)?", key):
+        return ("cached_tokens", 1.0)
+    if re.fullmatch(
+            r"(?:prompt|context|input|encoded)"
+            r"(?:length|size)", key):
+        return ("tokens_in", 1.0)
+    if re.fullmatch(
+            r"(?:output|completion|decoded)"
+            r"(?:length|size)", key):
+        return ("tokens_out", 1.0)
+    if re.fullmatch(
+            r"(?:call|request|query|traffic|api|endpoint|"
+            r"network|upstream|inference|completion|"
+            r"generation)volume", key):
+        return ("attempts", 1.0)
+    if re.fullmatch(
+            r"(?:completion|generation|sampling|decode|"
+            r"decoding|encoding|inference|response|"
+            r"sampled|generated|completed)"
+            r"(?:count|total|number|volume)", key) or \
+            re.fullmatch(
+            r"(?:decode|decoding|generation|sampling|"
+            r"inference)(?:steps?|stepcount|iterations?|"
+            r"iterationcount)", key) or key in (
+            "completions", "generations", "samples",
+            "samplings"):
+        return ("attempts", 1.0)
+    # Transport attempts compose from transport or retry
+    # beside attempt, call, request, or try forms.
+    if re.fullmatch(
+            r"(?:transport|retry)(?:attempt|calls?|requests?|"
+            r"tries)?(?:count|total|number)?", key):
+        return ("transport_attempts", 1.0)
+    if re.fullmatch(
+            r"model(?:calls?|requests?|queries|query|"
+            r"attempts?)(?:count|total|number|made|sent|"
+            r"executed|performed|finished|successful|"
+            r"completed|done|used|consumed|spent|"
+            r"expended|placed|initiated|started|burned|"
+            r"dispatched|issued|launched|fired|submitted|"
+            r"posted|taken|logged|recorded|observed|"
+            r"registered|counted|tallied)?", key):
+        return ("attempts", 1.0)
+    # Attempts compose from a caller subject beside an
+    # attempt, call, request, or try stem and an ending.
+    if re.fullmatch(
+            r"(?:api|network|http|https|request|call|"
+            r"attempt|try|execution|run|invocation|"
+            r"upstream|inference|remote|endpoint|"
+            r"connection|fetch|send|failed|provider|"
+            r"gateway|service|backend|server|client|"
+            r"downstream|external|llm|ai|proxy|vendor|"
+            r"platform|host|origin|edge|thirdparty|"
+            r"retried|supplier|completion|resent|relay|repeated|broker|reseller|distributor|merchant|intermediary|duplicate|extra|additional|further|more|operator|aggregator|wholesaler|contractor|marketplace|retailer|carrier|licensee|subcontractor|dealer|franchisee|repeat|replayed|second|followup|subsequent|another|onemore|sampling|sampled|generation|decode|decoding|encoding|traffic)?"
+            r"(?:attempts?|calls?|requests?|tries|retries|responses?|queries|query|replay|inference|"
+            r"executions?|runs?|invocations?)"
+            r"(?:count|total|number|qty|quantity|volume|made|sent|"
+            r"executed|performed|finished|successful|"
+            r"completed|done|used|consumed|spent|expended|placed|received|initiated|started|burned|dispatched|issued|launched|fired|submitted|posted|taken|logged|recorded|observed|registered|counted|tallied)?", key):
+        return ("attempts", 1.0)
+    if (_period_marker and key in ("total", "spent",
+                                   "amount", "sum")) or (
+            normalised.endswith(("total", "spent",
+                                 "amount"))
+            and key in ("life", "grand", "lifetodate", "trailing",
+                        "rolling", "grandtotal", "alltime",
+                        "lifetime", "sum", "yeartodate",
+                        "monthtodate", "quartertodate",
+                        "weektodate", "daytodate", "todate",
+                        "historical", "inceptiontodate",
+                        "seasontodate", "termtodate",
+                        "periodtodate", "fiscalyeartodate",
+                        "calendaryeartodate",
+                        "semestertodate", "runningtotal")):
+        return ("cost", 1.0)
+    if key in ("usage", "consumption", "usagetotal",
+               "consumptiontotal", "usageamount",
+               "consumptionamount", "usagecost",
+               "consumptioncost"):
+        return ("cost", 1.0)
+    if re.fullmatch(
+            r"(?:budget|quota|allowance)"
+            r"(?:used|consumed|spent|remaining|left|"
+            r"exhausted|depleted|consumption|usage)|"
+            r"(?:used|consumed|spent)"
+            r"(?:budget|quota|allowance)", key):
+        return ("cost", 1.0)
+    # Cost composes from paid, payment, billing, money, and
+    # currency forms. A bare total or spent counts only
+    # beside a currency word.
+    _currencies = (
+        "dollars", "dollar", "usd", "euros", "euro", "eur",
+        "pounds", "pound", "gbp", "naira", "ngn", "yen",
+        "jpy", "yuan", "cny", "rand", "zar", "cedi", "ghs",
+        "shillings", "shilling", "kes", "rupees", "rupee",
+        "inr", "francs", "franc", "chf", "cad", "aud",
+        "cents", "cent", "bitcoin", "btc", "credits",
+        "credit", "aed", "krw", "kobo", "pence", "penny",
+        "pennies", "satoshi", "sek", "nok", "dkk", "pln",
+        "czk", "huf", "try", "rub", "uah", "ils", "egp",
+        "mad", "xof", "xaf", "cedis", "nairas", "kobos", "eth", "ether", "sol", "xrp", "doge", "usdt", "usdc", "bitcoins", "won", "pesos", "peso", "ringgit", "rupiah", "baht", "dong", "tenge", "manat", "lari", "dram", "denar", "lek", "kuna", "lev", "leu", "forint", "zloty", "koruna", "krona", "kroner", "krone", "coins", "coin", "sterling", "dirhams", "dirham", "riyals", "riyal", "dinars", "dinar", "taka", "hryvnia", "som", "soms", "quetzal", "lempira", "cordoba", "guarani", "boliviano", "bolivianos", "soles")
+    _cores = [(key, False)]
+    for _suffix in tuple("in" + _c for _c in _currencies) \
+            + _currencies:
+        if key.endswith(_suffix) and len(key) > len(_suffix):
+            _cores.append((key[:-len(_suffix)], True))
+    for _prefix in _currencies:
+        if key.startswith(_prefix) and \
+                len(key) > len(_prefix):
+            _cores.append((key[len(_prefix):], True))
+    for _core, _currency in _cores:
+        if _core in ("cost", "price", "amount", "charge",
+                     "charges", "fee", "spend", "billed",
+                     "invoiced", "due", "payable", "paid",
+                     "payment", "billing", "expenditure",
+                     "expense", "outlay", "cash", "funds",
+                     "tariff", "bill", "fees", "costs", "bills", "invoices", "payments", "spent", "owed", "expenses", "remitted", "disbursement", "disbursements", "remittance", "remittances", "settlement", "settlements", "outgoings", "spending", "permilliontokens", "per1ktokens", "perthousandtokens") \
+                or re.fullmatch(
+                r"(?:billing|payment|paid|money|cash|funds|"
+                r"amount|total|invoice|invoiced|fee|charge|"
+                r"charges|cost|price|spend|spent|billed|due|"
+                r"payable|expenditure|expense|outlay|tariff|"
+                r"rate|unit|charged|perunit|bill|amountowed|pertoken|sum|balance|outstanding|net|gross|funds|disbursement|remittance|settlement|spending|outgoings|overhead|operating|running|percall|perrequest|perattempt|perquery|perinference|perresponse|percompletion|pergeneration|perexecution|perrun|perinvocation|pertry|perretry|fiscalyear|calendaryear|season|quarter|monthly|daily|weekly|annual|yearly|credit|credits|remaining|available|pretax|posttax|taxinclusive|vatinclusive)"
+                r"(?:amount|total|charge|charges|cost|price|"
+                r"fee|fees|spend|spent|billed|invoiced|due|"
+                r"payable|paid|payment|value|made|charged|"
+                r"rate|outlay|tariff|cash|money|used|perunit|bill|bills|owed|pertoken|consumed|costs|invoices|payments|outstanding|expenses|percall|perrequest|perattempt|perquery|perinference|remitted|transferred|debited|deducted|withdrawn|settled|disbursed|perresponse|percompletion|pergeneration|perexecution|perrun|perinvocation|pertry|perretry|permilliontokens|per1ktokens|perthousandtokens|balance|remaining|left|credits)",
+                _core) or (
+                _currency and _core in ("total", "spent",
+                                        "amount", "paid",
+                                        "charged", "billed",
+                                        "due", "cost", "price",
+                                        "used", "spend", "consumed", "bill", "fees", "costs", "bills", "invoices", "payments")):
+            return ("cost", 1.0)
+    return None
+
+
 _JUDGE_ROUTE_FAMILY = {
     "gemini_testing": ("gemini_testing", "gemini"),
     "kimi_judge": ("kimi_token_pass", "kimi"),
     "kimi_token_pass": ("kimi_token_pass", "kimi"),
+    "claude_connector": ("claude_connector", "anthropic"),
+    "vercel_gateway": ("vercel_gateway", None),
     "controlled_fake": ("controlled_fake", None),
     "injected_judge": ("injected_sender", None),
 }
@@ -969,6 +3247,11 @@ def _model_matches_family(model, family):
             DETERMINISTIC_CHECKER_MODEL
     if family == "kimi" and model == "Kimi K3.1 Pro":
         return True
+    if family == "anthropic":
+        # Anthropic serves Claude model names; both bind here.
+        return _safe_judge_model(model) == model and re.match(
+            r"(?:anthropic|claude)[-._ ][A-Za-z0-9]",
+            model, re.I) is not None
     boundary = r"[-._][A-Za-z0-9]" if family == "gemini" \
         else r"[-._ ][A-Za-z0-9]"
     return _safe_judge_model(model) == model and re.match(
@@ -990,7 +3273,7 @@ def _coherent_judge_cohort(record):
     and model flags all agree. Every contradictory or partial
     group returns None, which every surface counts as unknown.
     """
-    if not isinstance(record, dict):
+    if not isinstance(record, Mapping):
         return None
     safe = sanitise_judge_labels(record)
     cohort = safe["decision_cohort"]
@@ -1017,14 +3300,15 @@ def _coherent_judge_cohort(record):
             _intended, "kimi"):
         return None
     _scan = {key: value for key, value in record.items()
-             if key not in ("judge_route", "judge_provider",
-                            "judge_model", "intended_judge_model",
-                            "judge_route_attempted",
-                            "judge_resolved_model",
-                            "judge_resolved_version",
-                            "judge_resolution_source",
-                            "judge_resolution_gate",
-                            "factcheck", "judge_attempt_log")}
+             if not (type(key) is str and key in (
+                 "judge_route", "judge_provider",
+                 "judge_model", "intended_judge_model",
+                 "judge_route_attempted",
+                 "judge_resolved_model",
+                 "judge_resolved_version",
+                 "judge_resolution_source",
+                 "judge_resolution_gate",
+                 "factcheck", "judge_attempt_log"))}
     _resolved = record.get("judge_resolved_model")
     if _resolved is not None and not _model_matches_family(
             _resolved, "kimi"):
@@ -1041,7 +3325,7 @@ def _coherent_judge_cohort(record):
         _log = record.get(_log_name)
         if _log is None:
             continue
-        if not isinstance(_log, dict):
+        if not isinstance(_log, Mapping):
             return None
         _log_declared = collect_declared_identity(_log)
         if _log_declared["overflow"]:
@@ -1184,7 +3468,7 @@ def _coherent_judge_cohort(record):
         log = record.get(name)
         if log is None:
             return {}
-        if not isinstance(log, dict):
+        if not isinstance(log, Mapping):
             return None
         try:
             return dict(list(log.items()))
@@ -1196,11 +3480,364 @@ def _coherent_judge_cohort(record):
     if _judge_log is None or _fact_log is None \
             or _fact_alias is None:
         return None
+    _alias_logs = []
+    try:
+        _record_items = list(record.items())
+    except Exception:
+        return None
+    for _key, _value in _record_items:
+        _normalised_key = _normalised_identity_key(_key)
+        if _normalised_key in (
+                "factcheck", "factchecklog",
+                "factcheckattemptlog", "judgeattemptlog",
+                "attemptlog", "judgelog", "factcheckattempts",
+                "factchecks") or (
+                any(word in _normalised_key for word in (
+                    "attempt", "factcheck", "call", "request",
+                    "response", "execution", "run", "audit",
+                    "proof", "verdict", "decision",
+                    "completion", "generation", "latency",
+                    "token", "cost", "usage", "billing",
+                    "retry", "error", "failure", "fallback",
+                    "trigger", "census"))
+                and any(word in _normalised_key for word in (
+                    "log", "history", "record", "ledger",
+                    "journal", "trace", "transcript", "diary",
+                    "trail", "bundle", "archive", "register",
+                    "file", "dossier", "folder", "packet",
+                    "book", "chronicle", "minutes", "notes",
+                    "binder", "portfolio", "album", "envelope",
+                    "pouch", "crate", "carton", "container",
+                    "repository", "depository", "sheet",
+                    "card", "roll", "roster", "index",
+                    "inventory", "manifest", "schedule",
+                    "box", "bag", "chest", "vault", "drawer",
+                    "cabinet", "sack", "bin", "case", "trunk",
+                    "tray", "stack", "pile", "group", "set",
+                    "collection", "compilation", "digest",
+                    "summary", "report", "statement",
+                    "account", "evidence", "data", "details",
+                    "info", "information", "figures",
+                    "numbers", "metrics", "stats",
+                    "statistics", "results", "proof",
+                    "document", "page"))):
+            if _value is None:
+                continue
+            if not isinstance(_value, Mapping):
+                return None
+            try:
+                _alias_logs.append(dict(list(_value.items())))
+            except Exception:
+                return None
     # The real record field is factcheck. The factcheck_log
     # spelling is an alias for the same proof group, so both
     # spellings validate together and neither can hide
     # contradictory attempt proof behind the other.
-    _fact_logs = [log for log in (_fact_log, _fact_alias) if log]
+    _fact_logs = [log for log in _alias_logs if log]
+    # Plain proof containers and nested proof containers carry
+    # the same proof meaning as a named attempt log. Discovery
+    # is bounded in depth and nodes, and a plain container is
+    # collected only when it carries canonical proof fields.
+    _plain_containers = ("metadata", "meta", "details",
+                         "proof", "evidence", "summary",
+                         "report", "data", "info",
+                         "information", "context", "record",
+                         "log")
+    _proof_field_keys = (
+        "attempts", "transportattempts", "latencyms",
+        "tokensin", "tokensout", "totaltokens", "cost",
+        "attemptcount", "retrycount", "inputtokens",
+        "outputtokens", "thinkingtokens", "cachedtokens")
+    _scan_budget = [2000]
+    _scan_incomplete = [False]
+    _unambiguous_proof = (
+        "transportattempts", "latencyms", "tokensin",
+        "tokensout", "totaltokens", "inputtokens",
+        "outputtokens", "thinkingtokens", "cachedtokens",
+        "judgeattempts", "judgelatencyms",
+        "judgetransportattempts", "callcount", "retrycount",
+        "attemptcount", "durationms", "elapsedms",
+        "latency")
+    _ambiguous_bare_proof = (
+        "attempts", "calls", "requests", "tries", "cost",
+        "amount", "price", "fee", "duration", "elapsed",
+        "latency", "time", "runs")
+    def _football_duration(normalised_key):
+        # Bare duration or elapsed, and minute or hour forms,
+        # beside football statistics in a notes container are
+        # match data. An explicit seconds or milliseconds
+        # unit there is judge latency proof. Inside a named
+        # match, fixture, evidence, or statistics container,
+        # every duration form is football data.
+        if not normalised_key.startswith(
+                ("duration", "elapsed")):
+            return False
+        return not re.fullmatch(
+            r"(?:duration|elapsed)(?:total)?"
+            r"(?:seconds?|secs?|milliseconds?|millis|ms)",
+            normalised_key)
+    def _is_proof_key(normalised_key, evidence=False):
+        # A lone duration or elapsed field inside match
+        # evidence is football data, such as a ninety minute
+        # match duration. The same field in a notes
+        # container is judge latency proof. Every other
+        # proof spelling counts wherever it sits, including
+        # inside an immutable mapping, and discovery reads
+        # through the same alias map and marker stripping
+        # as canonical proof reading, so a spelling the
+        # alias map knows cannot leak by sitting alone in
+        # an unnamed container.
+        if evidence is True and normalised_key.startswith(
+                ("duration", "elapsed")):
+            return False
+        if evidence == "stats" and _football_duration(
+                normalised_key):
+            return False
+        if normalised_key in _unambiguous_proof:
+            return True
+        if normalised_key in _ambiguous_bare_proof:
+            return False
+        _key = normalised_key
+        for _prefix in ("judge", "checker"):
+            if _key.startswith(_prefix) and \
+                    len(_key) > len(_prefix):
+                _key = _key[len(_prefix):]
+                break
+        if _canonical_proof_alias(_key) is not None:
+            return True
+        _alias_map, _fields = _canonical_alias_map()
+        _candidate = _key
+        while True:
+            if _candidate in _alias_map:
+                return True
+            _stripped = _candidate
+            for _marker in ("numberof", "sumof",
+                            "grandtotal", "runningtotal",
+                            "lifetime", "alltime",
+                            "yeartodate", "monthtodate", "quartertodate",
+                            "weektodate", "daytodate", "todate",
+                            "historical", "inceptiontodate", "ytd", "mtd", "qtd", "wtd", "dtd", "seasontodate", "termtodate", "periodtodate", "fiscalyeartodate", "calendaryeartodate", "semestertodate", "quartertodate",
+                        "weektodate", "daytodate", "todate",
+                        "historical", "inceptiontodate", "ytd", "mtd", "qtd", "wtd", "dtd", "seasontodate", "termtodate", "periodtodate", "fiscalyeartodate", "calendaryeartodate", "semestertodate",
+                            "cumulative", "aggregate",
+                            "overall", "combined", "total",
+                            "completed", "done", "finished",
+                            "successful", "failed", "sum"):
+                if _stripped.startswith(_marker) and \
+                        len(_stripped) > len(_marker):
+                    _stripped = _stripped[len(_marker):]
+                elif _stripped.endswith(_marker) and \
+                        len(_stripped) > len(_marker):
+                    _stripped = _stripped[:-len(_marker)]
+            if _stripped == _candidate:
+                return False
+            _candidate = _stripped
+    def _proof_key_count(keys, evidence=False):
+        count = 0
+        for normalised_key in keys:
+            if evidence is True and \
+                    normalised_key.startswith(
+                        ("duration", "elapsed")):
+                continue
+            if evidence == "stats" and _football_duration(
+                    normalised_key):
+                continue
+            if normalised_key in _proof_field_keys or \
+                    _is_proof_key(normalised_key, evidence) \
+                    or normalised_key in \
+                    _ambiguous_bare_proof:
+                count += 1
+        return count
+    def _football_stat_context(keys):
+        return any(
+            _k in ("shots", "corners", "goals",
+                   "possession", "expectedgoals", "xg",
+                   "cards", "fouls", "offsides", "passes",
+                   "tackles", "saves", "shotsonTarget".lower(),
+                   "shotsontarget", "attemptsontarget")
+            or _k.endswith(("shots", "corners", "goals"))
+            for _k in keys)
+    def _evidence_context(key, evidence=False):
+        return evidence or any(
+            word in key for word in (
+                "evidence", "coverage", "match", "fixture",
+                "statistics", "stats"))
+    def _scan_proof(value, depth, evidence=False):
+        if depth > (20 if evidence else 3):
+            if not evidence:
+                try:
+                    if any(isinstance(v, Mapping)
+                           for v in list(value.values())):
+                        _scan_incomplete[0] = True
+                except Exception:
+                    _scan_incomplete[0] = True
+            return
+        if _scan_budget[0] <= 0:
+            _scan_incomplete[0] = True
+            return
+        try:
+            items = list(value.items())
+        except Exception:
+            return
+        for _key, _value in items:
+            _scan_budget[0] -= 1
+            if _scan_budget[0] <= 0:
+                _scan_incomplete[0] = True
+                return
+            if not isinstance(_value, Mapping):
+                continue
+            _nk = _normalised_identity_key(_key)
+            _child_evidence = _evidence_context(
+                _nk, evidence)
+            _is_plain = _nk in _plain_containers
+            _is_proof_key_container = any(
+                word in _nk for word in (
+                    "attempt", "factcheck", "judge")) and any(
+                word in _nk for word in (
+                    "log", "history", "record", "ledger",
+                    "register", "file", "dossier", "folder",
+                    "packet", "book", "notes", "binder",
+                    "envelope", "container", "sheet", "card",
+                    "box", "bag", "chest", "vault", "drawer",
+                    "cabinet", "case", "summary", "report",
+                    "statement", "account", "evidence",
+                    "data", "details", "metrics", "stats",
+                    "results", "proof", "document", "page"))
+            if _is_plain or _is_proof_key_container:
+                try:
+                    _keys = {_normalised_identity_key(k)
+                             for k in list(_value)}
+                except Exception:
+                    return
+                _own_evidence = _child_evidence or (
+                    "stats" if _football_stat_context(_keys)
+                    else False)
+                if (_nk in ("metadata", "meta", "details",
+                            "proof", "context", "record",
+                            "log")
+                        and _keys.intersection(
+                            _proof_field_keys)) \
+                        or any(_is_proof_key(
+                            _k, _own_evidence)
+                            for _k in _keys) \
+                        or _proof_key_count(
+                            _keys, _own_evidence) >= 2:
+                    try:
+                        _collected = dict(
+                            list(_value.items()))
+                        _collected[
+                            "_structural_proof_origin"] = True
+                        _fact_logs.append(_collected)
+                    except Exception:
+                        return
+                _scan_proof(_value, depth + 1,
+                            _child_evidence)
+    _scan_proof(record, 0)
+    if _scan_incomplete[0]:
+        return None
+    # Structural proof discovery: any nested mapping within
+    # the bound that carries an unambiguous proof field, or
+    # a combination of canonical proof fields, is proof
+    # whatever its container is called and whether the
+    # mapping is mutable or immutable. A lone ambiguous
+    # attempts count in match evidence is not judge proof,
+    # and a lone match duration in evidence is not latency
+    # proof. Large legitimate evidence lists and coverage
+    # mappings scan under a larger stated bound. A hostile
+    # container beyond the bound still fails closed.
+    _structural_budget = [4000]
+    _structural_incomplete = [False]
+    def _scan_structural(value, depth, evidence=False):
+        if depth > (20 if evidence else 12):
+            if isinstance(value, (Mapping, list, tuple)) \
+                    and value:
+                _structural_incomplete[0] = True
+            return
+        if _structural_budget[0] <= 0:
+            _structural_incomplete[0] = True
+            return
+        if isinstance(value, (list, tuple)):
+            try:
+                _length = len(value)
+                elements = list(value)[:1000]
+            except Exception:
+                _structural_incomplete[0] = True
+                return
+            if _length > 200 and not (
+                    _length <= 1000 and (
+                        evidence or all(
+                            isinstance(element, str)
+                            for element in elements))):
+                _structural_incomplete[0] = True
+                elements = elements[:200]
+            for element in elements:
+                _structural_budget[0] -= 1
+                if _structural_budget[0] <= 0:
+                    _structural_incomplete[0] = True
+                    return
+                if isinstance(element, (Mapping, list,
+                                        tuple)):
+                    _scan_structural(element, depth + 1,
+                                     evidence)
+            return
+        try:
+            items = list(value.items())
+        except Exception:
+            return
+        if depth > 0:
+            _own_keys = {_normalised_identity_key(k)
+                         for k, _v in items}
+            _own_evidence = evidence or (
+                "stats" if _football_stat_context(_own_keys)
+                else False)
+            if any(_is_proof_key(_k, _own_evidence)
+                   for _k in _own_keys) or \
+                    _proof_key_count(
+                        _own_keys, _own_evidence) >= 2:
+                try:
+                    _collected = dict(items)
+                    _collected[
+                        "_structural_proof_origin"] = True
+                    _fact_logs.append(_collected)
+                except Exception:
+                    pass
+        for _key, _value in items:
+            _structural_budget[0] -= 1
+            if _structural_budget[0] <= 0:
+                _structural_incomplete[0] = True
+                return
+            if not isinstance(_value, (Mapping, list,
+                                       tuple)):
+                continue
+            _nk = _normalised_identity_key(_key)
+            _child_evidence = _evidence_context(
+                _nk, evidence)
+            if isinstance(_value, Mapping):
+                try:
+                    _keys = {_normalised_identity_key(k)
+                             for k in list(_value)}
+                except Exception:
+                    continue
+                _own_evidence = _child_evidence or (
+                    "stats" if _football_stat_context(_keys)
+                    else False)
+                if any(_is_proof_key(_k, _own_evidence)
+                       for _k in _keys) or \
+                        _proof_key_count(
+                            _keys, _own_evidence) >= 2:
+                    try:
+                        _collected = dict(
+                            list(_value.items()))
+                        _collected[
+                            "_structural_proof_origin"] = True
+                        _fact_logs.append(_collected)
+                    except Exception:
+                        pass
+            _scan_structural(_value, depth + 1,
+                             _child_evidence)
+    _scan_structural(record, 0)
+    if _structural_incomplete[0]:
+        return None
     # Every present proof log validates separately. Merging the
     # spellings would let one spelling overwrite contradictory
     # attempts, latency, tokens, or cost in the other.
@@ -1300,6 +3937,319 @@ def _coherent_judge_cohort(record):
                 # transport attempts beside a real judge
                 # attempt, so transport proof is read from the
                 # top level field when present.
+    # Canonical attempt proof fields cross check across every
+    # present log and the top level fields. A deterministic
+    # factcheck log on a fallback record proves deterministic
+    # work only, so it is excluded from model token, cost, and
+    # transport comparison there. Every other log, including
+    # alias spellings, must agree.
+    _alias_map, _canonical_fields = _canonical_alias_map()
+    def _alias_lookup(normalised):
+        # Exact aliases read from the cached map first. The
+        # compositional parser then covers neighbouring
+        # subject, stem, unit, and ending spellings, and it
+        # strips total, completed, done, finished, and
+        # successful markers repeatedly in any order and any
+        # count, so repeated markers cannot pass a bound.
+        mapped = _alias_map.get(normalised)
+        if mapped is not None:
+            return mapped
+        mapped = _canonical_proof_alias(normalised)
+        if mapped is not None:
+            return mapped
+        # Marker stripping can also reveal an exact alias,
+        # such as a total marker beside a seconds alias.
+        candidate = normalised
+        while True:
+            stripped = candidate
+            for marker in ("numberof", "sumof", "grandtotal",
+                           "runningtotal", "lifetime",
+                           "alltime", "yeartodate",
+                           "monthtodate", "quartertodate",
+                           "weektodate", "daytodate", "todate",
+                           "historical", "inceptiontodate", "ytd", "mtd", "qtd", "wtd", "dtd", "seasontodate", "termtodate", "periodtodate", "fiscalyeartodate", "calendaryeartodate", "semestertodate",
+                           "cumulative",
+                           "aggregate", "overall", "combined",
+                           "total", "completed", "done",
+                           "finished", "successful",
+                           "failed", "sum"):
+                if stripped.startswith(marker) and \
+                        len(stripped) > len(marker):
+                    stripped = stripped[len(marker):]
+                elif stripped.endswith(marker) and \
+                        len(stripped) > len(marker):
+                    stripped = stripped[:-len(marker)]
+            if stripped == candidate:
+                return None
+            candidate = stripped
+            mapped = _alias_map.get(candidate)
+            if mapped is not None:
+                return mapped
+            mapped = _canonical_proof_alias(candidate)
+            if mapped is not None:
+                return mapped
+    def _canonical_log(log):
+        out = {}
+        try:
+            items = list(log.items())
+        except Exception:
+            return None
+        for key, value in items:
+            _normalised_key = _normalised_identity_key(key)
+            mapped = _alias_lookup(_normalised_key)
+            if mapped is None and \
+                    log.get("model") != \
+                    DETERMINISTIC_CHECKER_MODEL:
+                for _prefix in ("judge", "checker"):
+                    if _normalised_key.startswith(_prefix):
+                        mapped = _alias_lookup(
+                            _normalised_key[len(_prefix):])
+                        if mapped is not None:
+                            break
+            if mapped is None or value is None:
+                continue
+            if not isinstance(value, (int, float)) \
+                    or isinstance(value, bool):
+                return None
+            canonical, factor = mapped
+            numeric = float(value) * factor
+            if canonical in out and out[canonical] != numeric:
+                return None
+            out[canonical] = numeric
+        return out
+    _proof_logs = []
+    for _log in [_judge_log] + _fact_logs:
+        if not _log:
+            continue
+        _canonical = _canonical_log(_log)
+        if _canonical is None:
+            return None
+        _deterministic_log = (
+            _log.get("model") == DETERMINISTIC_CHECKER_MODEL
+            or _log.get("provider") == "deterministic")
+        _proof_logs.append((_log, _canonical,
+                            _deterministic_log))
+    for _log, _canonical, _det in _proof_logs:
+        if "total_tokens" in _canonical and \
+                "tokens_in" in _canonical and \
+                "tokens_out" in _canonical and \
+                _canonical["total_tokens"] != \
+                _canonical["tokens_in"] + \
+                _canonical["tokens_out"]:
+            return None
+        _log_error = _log.get("error_kind") or \
+            _log.get("failure_kind")
+        if cohort == "judge" and _log_error:
+            return None
+        if cohort == "judge" and (
+                _log.get("decided") is False
+                or _log.get("judge_model_decided") is False
+                or _log.get("response_received") is False
+                or _log.get("model_response_received") is False):
+            return None
+        if cohort == "deterministic_fallback_degraded" and (
+                _log.get("decided") is True
+                or _log.get("judge_model_decided") is True):
+            return None
+    _cross_logs = [
+        (_log, _canonical) for _log, _canonical, _det
+        in _proof_logs
+        if cohort == "judge" or not _det]
+    _top_canonical = _canonical_log(record)
+    if _top_canonical is None:
+        return None
+    for _canonical_name, _judge_name in (
+            ("attempts", "judge_attempts"),
+            ("transport_attempts",
+             "judge_transport_attempts"),
+            ("latency_ms", "judge_latency_ms"),
+            ("tokens_in", "judge_tokens_in"),
+            ("tokens_out", "judge_tokens_out"),
+            ("thinking_tokens", "judge_thinking_tokens"),
+            ("cached_tokens", "judge_cached_tokens"),
+            ("cost", "judge_cost"),
+            ("total_tokens", "judge_total_tokens")):
+        _judge_value = record.get(_judge_name)
+        if isinstance(_judge_value, (int, float)) \
+                and not isinstance(_judge_value, bool):
+            if _canonical_name in _top_canonical and \
+                    _top_canonical[_canonical_name] != \
+                    float(_judge_value):
+                return None
+            _top_canonical[_canonical_name] = \
+                float(_judge_value)
+    for _key, _value in record.items():
+        _normalised = _normalised_identity_key(_key)
+        _prefix = None
+        for _candidate in ("judge", "checker"):
+            if _normalised.startswith(_candidate):
+                _prefix = _candidate
+                break
+        if _prefix is None:
+            continue
+        _stripped = _normalised[len(_prefix):]
+        _mapped = _alias_lookup(_stripped)
+        if _mapped is None or _value is None:
+            continue
+        if not isinstance(_value, (int, float)) \
+                or isinstance(_value, bool):
+            return None
+        _canonical_name, _factor = _mapped
+        _numeric = float(_value) * _factor
+        if _canonical_name in _top_canonical and \
+                _top_canonical[_canonical_name] != _numeric:
+            return None
+        _top_canonical[_canonical_name] = _numeric
+    for _field in _canonical_fields:
+        _values = {
+            _canonical[_field]
+            for _log, _canonical in _cross_logs
+            if _field in _canonical}
+        if _field in _top_canonical:
+            _values.add(_top_canonical[_field])
+        if len(_values) > 1:
+            return None
+    # Canonical proof map validation: every alias spelling
+    # inherits the same range and zero attempt rules.
+    def _canonical_range_ok(canonical, judge_cohort):
+        for _field, _value in canonical.items():
+            if _field == "attempts":
+                if judge_cohort and not 1 <= _value <= 2:
+                    return False
+                if not judge_cohort and not 0 <= _value <= 2:
+                    return False
+            elif _field == "transport_attempts":
+                if not 0 <= _value <= 4:
+                    return False
+            elif _field == "latency_ms":
+                if judge_cohort and not 0 < _value <= 3600000:
+                    return False
+                if not judge_cohort and not \
+                        0 <= _value <= 3600000:
+                    return False
+            elif _field == "cost":
+                if not 0 <= _value <= 1e12:
+                    return False
+            else:
+                if not 0 <= _value <= 1000000000:
+                    return False
+        return True
+    if cohort == "judge":
+        if not _canonical_range_ok(_top_canonical, True):
+            return None
+        for _log, _canonical in _cross_logs:
+            if not _canonical_range_ok(_canonical, True):
+                return None
+    elif cohort in ("no_trigger", "producer_fault"):
+        if any(_value != 0
+               for _value in _top_canonical.values()):
+            return None
+        for _log, _canonical in _cross_logs:
+            if any(_value != 0
+                   for _value in _canonical.values()):
+                return None
+    elif cohort == "deterministic_fallback_degraded":
+        if not _canonical_range_ok(_top_canonical, False):
+            return None
+        for _log, _canonical in _cross_logs:
+            if not _canonical_range_ok(_canonical, False):
+                return None
+        if not safe["judge_model_attempted"]:
+            if any(_value != 0
+                   for _value in _top_canonical.values()):
+                return None
+        else:
+            for _field in ("tokens_in", "tokens_out",
+                           "thinking_tokens", "cached_tokens",
+                           "total_tokens", "cost"):
+                if _top_canonical.get(_field) and not any(
+                        _canonical.get(_field) ==
+                        _top_canonical[_field]
+                        for _log, _canonical in _cross_logs):
+                    return None
+    # Token and cost proof found only in an unnamed
+    # structural container, such as notes, must agree with
+    # the named judge or factcheck proof or the top level
+    # fields. Stray thinking or cache token proof beside a
+    # judge log that carries no such field contradicts the
+    # attempt proof group instead of extending it.
+    _named_canonical = {}
+    for _log, _canonical, _det in _proof_logs:
+        if _log.get("_structural_proof_origin"):
+            continue
+        for _field, _value in _canonical.items():
+            _named_canonical[_field] = _value
+    for _field, _value in _top_canonical.items():
+        _named_canonical.setdefault(_field, _value)
+    _named_log_canonical = {}
+    for _log, _canonical, _det in _proof_logs:
+        if _log.get("_structural_proof_origin"):
+            continue
+        for _field, _value in _canonical.items():
+            _named_log_canonical[_field] = _value
+    if _named_log_canonical:
+        for _field in ("tokens_in", "tokens_out",
+                       "thinking_tokens", "cached_tokens",
+                       "total_tokens", "cost"):
+            if _field in _top_canonical and \
+                    _named_log_canonical.get(_field) != \
+                    _top_canonical[_field]:
+                return None
+    # A top level token or cost alias spelling, such as
+    # disbursements, decoded tokens, or usage total, is a
+    # second proof story unless the named judge or factcheck
+    # proof carries the same field. Exact canonical stamp
+    # fields and judge prefixed fields are the stamp proof
+    # itself and stay lawful alone.
+    _judge_proof_fields = {
+        "tokens_in": "judge_tokens_in",
+        "tokens_out": "judge_tokens_out",
+        "thinking_tokens": "judge_thinking_tokens",
+        "cached_tokens": "judge_cached_tokens",
+        "total_tokens": "judge_total_tokens",
+        "cost": "judge_cost"}
+    for _key, _value in record.items():
+        if not isinstance(_value, (int, float)) or \
+                isinstance(_value, bool) or _value == 0:
+            continue
+        _normalised = _normalised_identity_key(_key)
+        if _normalised in (
+                "tokensin", "tokensout", "thinkingtokens",
+                "cachedtokens", "totaltokens", "cost") or \
+                _normalised.startswith(("judge", "checker")):
+            continue
+        _mapped = _alias_lookup(_normalised)
+        if _mapped is None:
+            continue
+        _field, _factor = _mapped
+        if _field not in _judge_proof_fields:
+            continue
+        _named_value = _named_log_canonical.get(_field)
+        if _named_value is None:
+            _judge_value = record.get(
+                _judge_proof_fields[_field])
+            if isinstance(_judge_value, (int, float)) and \
+                    not isinstance(_judge_value, bool):
+                _named_value = float(_judge_value)
+        if _named_value is None or \
+                _named_value != float(_value) * _factor:
+            return None
+    for _log, _canonical in _cross_logs:
+        if not _log.get("_structural_proof_origin"):
+            continue
+        for _field in ("tokens_in", "tokens_out",
+                       "thinking_tokens", "cached_tokens",
+                       "total_tokens", "cost"):
+            if _field in _canonical and \
+                    _named_canonical.get(_field) != \
+                    _canonical[_field]:
+                return None
+    if cohort == "deterministic_fallback_degraded" and \
+            not safe["judge_model_attempted"]:
+        for _log, _canonical in _cross_logs:
+            if any(_value != 0
+                   for _value in _canonical.values()):
+                return None
     if cohort in ("no_trigger", "producer_fault") \
             and not _zero_attempt_proof():
         return None
@@ -1335,6 +4285,8 @@ def _coherent_judge_cohort(record):
         # any other invented pairing, is incoherent.
         _pairs = {
             ("gemini_testing", "gemini_testing"),
+            ("claude_connector", "claude_connector"),
+            ("vercel_gateway", "vercel_gateway"),
             ("kimi_token_pass", "kimi_judge"),
             ("kimi_token_pass", "kimi_token_pass"),
             ("controlled_fake", "controlled_fake"),
@@ -1343,6 +4295,8 @@ def _coherent_judge_cohort(record):
             ("judge_route_misconfigured",
              "judge_route_misconfigured"),
             ("gemini_testing", "judge_route_misconfigured"),
+            ("claude_connector", "judge_route_misconfigured"),
+            ("vercel_gateway", "judge_route_misconfigured"),
             ("kimi_token_pass", "judge_route_misconfigured"),
             (None, "injected_judge"),
             (None, "judge_route_misconfigured"),
@@ -1369,6 +4323,11 @@ def _coherent_judge_cohort(record):
         elif provider == "kimi_token_pass":
             if _kind0 in ("credential_route_not_configured",
                           "credential_route_unavailable",
+                          "judge_route_disabled",
+                          "no_judge_checker_injected"):
+                return None
+        elif provider in ("claude_connector", "vercel_gateway"):
+            if _kind0 in ("token_pass_not_purchased",
                           "judge_route_disabled",
                           "no_judge_checker_injected"):
                 return None
@@ -1465,7 +4424,42 @@ def token_pass_purchase_proofs(records):
                 continue
             safe = sanitise_judge_labels(record)
             cohort = coherent_judge_cohort(record)
-            if cohort == "judge" \
+            def _proof_value(names):
+                for _name in names:
+                    _value = record.get(_name)
+                    if _value is not None:
+                        return _value
+                for _log_name in ("factcheck",
+                                  "judge_attempt_log",
+                                  "factcheck_log"):
+                    _log = record.get(_log_name)
+                    if isinstance(_log, Mapping):
+                        for _name in names:
+                            _short = _name.replace(
+                                "judge_", "", 1)
+                            _value = _log.get(_short)
+                            if _value is not None:
+                                return _value
+                return None
+            _attempts = _proof_value(("judge_attempts",
+                                      "attempts"))
+            _transport = _proof_value(
+                ("judge_transport_attempts",
+                 "transport_attempts"))
+            _latency = _proof_value(("judge_latency_ms",
+                                     "latency_ms"))
+            _proof_positive = (
+                isinstance(_attempts, int)
+                and not isinstance(_attempts, bool)
+                and _attempts >= 1
+                and isinstance(_transport, int)
+                and not isinstance(_transport, bool)
+                and _transport >= 1
+                and isinstance(_latency, (int, float))
+                and not isinstance(_latency, bool)
+                and math.isfinite(float(_latency))
+                and float(_latency) > 0)
+            if cohort == "judge" and _proof_positive \
                     and safe["judge_route"] in (
                         "kimi_judge", "kimi_token_pass") \
                     and safe["judge_route_attempted"] == \
@@ -4243,6 +7237,11 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
             "credential_route_unavailable",
             "judge_route_disabled", "no_judge_checker_injected"):
         _mapped_cause = "unavailable"
+    elif _provider0 in ("claude_connector", "vercel_gateway") \
+            and fallback_cause in (
+            "token_pass_not_purchased", "judge_route_disabled",
+            "no_judge_checker_injected"):
+        _mapped_cause = "unavailable"
     _flags = (
         bool((judge_log or {}).get("model_attempted")),
         bool((judge_log or {}).get("model_response_received")))
@@ -4369,14 +7368,21 @@ def arbitrate(bucket, a, b, now_ts, booking_ts, checker=None,
             record["judge_latency_ms"] = None
             record["judge_attempts"] = 0
     fallback = run_factcheck(packet, deterministic_evidence_checker, code)
+    _credential_route_name = {
+        "gemini_testing": "Gemini testing",
+        "claude_connector": "Claude connector",
+        "vercel_gateway": "Vercel gateway",
+        "kimi_token_pass": "Kimi Token Pass",
+    }.get(_provider0, "judge")
     cause_words = {
         "no_judge_checker_injected": (
             "no judge checker was injected by the caller"),
         "credential_route_not_configured": (
-            "the Gemini testing credential route is not configured"),
+            "the %s credential route is not configured"
+            % _credential_route_name),
         "credential_route_unavailable": (
-            "the registered Gemini testing credential route was "
-            "unavailable"),
+            "the registered %s credential route was unavailable"
+            % _credential_route_name),
         "token_pass_not_purchased": (
             "Kimi through Token Pass Plus has not been bought and "
             "wired yet"),
