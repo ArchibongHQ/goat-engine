@@ -806,7 +806,10 @@ def _entry_gap_task(entry):
         kickoff_utc=entry.get("kickoff_utc"),
         market_count=int(entry.get("marketCount") or
                          entry.get("market_count") or 0),
-        severity=int(entry.get("severity") or 1))
+        # Priority can go negative for a past-kickoff fixture;
+        # the checkpoint severity bound is 0 to 1000, so clamp
+        # here instead of crashing the live queue write.
+        severity=max(0, min(1000, int(entry.get("severity") or 1))))
 
 
 def write_route_agent_checkpoint(path, entries, routes=None,
@@ -4664,7 +4667,7 @@ def build_cloud_query_pack(events, date: str, run_dir,
                      e.get("enrichment") or {}
                      for e in events or [] if isinstance(e, dict)}
     _rate_gaps = [g for g in _rate_gapfill.detect_gaps(
-        list(originals.values()), _enrich_by_id, {})
+        list(originals.values()), _enrich_by_id, {}, now=now)
         if g["field"] in _rate_gapfill.RATE_FIELDS]
     _eligible_ids = {f["eventId"] for f in eligible_shaped}
     rate_entries = []
@@ -4785,7 +4788,8 @@ def collect_rate_fields(events, date: str, run_dir, ask_routes=None,
     rows = [e for e in events or [] if isinstance(e, dict)]
     enrich_by_id = {str(e.get("eventId") or e.get("event_id") or ""):
                     e.get("enrichment") or {} for e in rows}
-    gaps = [g for g in _gapfill.detect_gaps(rows, enrich_by_id, {})
+    gaps = [g for g in _gapfill.detect_gaps(rows, enrich_by_id, {},
+                                             now=now)
             if g["field"] in _gapfill.RATE_FIELDS]
     queue = _gapfill.build_queue(gaps)
     by_id = {str(e.get("eventId") or e.get("event_id") or ""): e
@@ -7653,7 +7657,7 @@ def run_backfill_stage(events, date: str, run_dir,
     import aimode_gapfill as _gapfill
     _enrich_by_id = {str(e.get("eventId") or ""): e.get("enrichment") or {}
                      for e in events or [] if isinstance(e, dict)}
-    _gaps = _gapfill.detect_gaps(events, _enrich_by_id, {})
+    _gaps = _gapfill.detect_gaps(events, _enrich_by_id, {}, now=now)
     _queue = _gapfill.build_queue(_gaps)
     _batches = _gapfill.plan_batches(_queue)
     write_json_atomic(
