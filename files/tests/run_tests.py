@@ -47,8 +47,8 @@ flag-ON behaviour stays covered by the tests that pin it.
 """
 import contextlib
 import glob
-import math
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -190,9 +190,21 @@ def _durations():
 
 
 def _slow_modules():
-    """Registered slow modules, each with owner and reason."""
-    rows = _load_json(os.path.join(HERE, "slow_tests.json"), [])
-    return validate_slow_registry(rows if isinstance(rows, list) else [])
+    """Registered slow modules, each with owner and reason.
+
+    The registry is a recorded decision, not a cache, so a
+    corrupt or non-list file refuses the run instead of silently
+    dropping the owner rule.
+    """
+    path = os.path.join(HERE, "slow_tests.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError("slow registry unreadable: %s" % exc)
+    if not isinstance(rows, list):
+        raise ValueError("slow registry is not a list")
+    return validate_slow_registry(rows)
 
 
 def shard_modules(modules, jobs):
@@ -406,8 +418,8 @@ def main():
             totals["skipped"] += payload["skipped"]
             totals["unexpectedSuccesses"] += payload.get(
                 "unexpectedSuccesses") or []
-            # Cache per-module share of worker time for the next
-            # plan. Safe cache only: timings, never results, and
+            # Cache measured per-module elapsed seconds for the
+            # next plan. Safe cache only: timings, never results, and
             # a corrupt cache falls back to test-count weight.
             for mod, seconds in (payload.get("durations") or {}).items():
                 if isinstance(seconds, (int, float)) and seconds > 0:

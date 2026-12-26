@@ -41,6 +41,19 @@ class ShardModulesTest(unittest.TestCase):
                 os.environ["GOAT_SUITE_JOBS"] = old
 
 
+class SlowRegistryTest(unittest.TestCase):
+    def test_corrupt_registry_refuses(self):
+        # A broken registry must not silently drop the owner rule.
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "slow_tests.json"), "w") as fh:
+                fh.write("{not json")
+            with mock.patch.object(run_tests, "HERE", tmp):
+                with self.assertRaises(ValueError):
+                    run_tests._slow_modules()
+
+
 class WorkerLogDirTest(unittest.TestCase):
     def test_each_run_gets_its_own_log_dir(self):
         import shutil

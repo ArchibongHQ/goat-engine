@@ -60,8 +60,8 @@ def plan_shards(modules, jobs, durations=None, fallback=None, slow=()):
 def validate_slow_registry(rows):
     """Return slow module names, refusing unnamed entries.
 
-    A slow test is separated only with a named owner and reason,
-    so separation is a recorded decision, never silent drift.
+    A slow module is scheduled first only with a named owner and
+    reason, so the registry is a recorded decision, never drift.
     Raises ValueError on any row missing module, owner or reason.
     """
     names = []
