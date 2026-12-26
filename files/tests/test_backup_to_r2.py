@@ -1057,6 +1057,74 @@ class RestoreDownload(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertNotIn("unencrypted", (td / "log").read_text())
 
+    def _archive_with_members(self, members):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+            for name, kind, linkname, data in members:
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                info.linkname = linkname
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data) if data else None)
+        blob = buf.getvalue()
+        half = len(blob) // 2
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob[:half],
+                  "goat-backup/runs/x.tar.xz.part001": blob[half:]}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        return chunks, entry
+
+    def test_hostile_members_refused_cleanly_no_partial(self):
+        import tarfile
+        good = ("inner.txt", tarfile.REGTYPE, "", b"hello restore\n")
+        hostile = [
+            ("../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ("a/../../escape.txt", tarfile.REGTYPE, "", b"x"),
+            ("/abs.txt", tarfile.REGTYPE, "", b"x"),
+            ("link", tarfile.SYMTYPE, "/etc/passwd", b""),
+            ("link", tarfile.SYMTYPE, "../outside", b""),
+            ("hard", tarfile.LNKTYPE, "../outside", b""),
+            ("dev", tarfile.CHRTYPE, "", b""),
+            ("fifo", tarfile.FIFOTYPE, "", b""),
+        ]
+        for member in hostile:
+            with self.subTest(member=member[0], kind=member[1]):
+                chunks, entry = self._archive_with_members(
+                    [good, member])
+                with tempfile.TemporaryDirectory() as td:
+                    td = Path(td)
+                    rc = self._run_restore(td, chunks, entry)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("hostile archive member",
+                                  (td / "log").read_text())
+                    # No partial extraction, nothing outside, and
+                    # the joined archive does not claim success.
+                    self.assertFalse((td / "out" / "inner.txt").exists())
+                    self.assertFalse((td / "escape.txt").exists())
+                    self.assertFalse((td / "out" / "x.tar.xz").exists())
+                    self.assertFalse((td / "out" / "link").exists())
+                    self.assertFalse((td / "out" / "hard").exists())
+
+    def test_unreadable_archive_refused_cleanly(self):
+        blob = b"not a tar archive at all"
+        chunks = {"goat-backup/runs/x.tar.xz.part000": blob}
+        entry = {"key": "goat-backup/runs/x.tar.xz", "size": len(blob),
+                 "sha256": hashlib.sha256(blob).hexdigest(),
+                 "parts": [{"key": k, "size": len(v),
+                            "sha256": hashlib.sha256(v).hexdigest(),
+                            "etag": "e"} for k, v in chunks.items()]}
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc = self._run_restore(td, chunks, entry)
+            self.assertEqual(rc, 1)
+            self.assertIn("unreadable archive",
+                          (td / "log").read_text())
+            self.assertFalse((td / "out" / "x.tar.xz").exists())
+
     def test_worker_source_has_authed_download_route(self):
         src = (Path(FILES) / "backup_worker.js").read_text()
         self.assertIn('req.method === "GET"', src)
