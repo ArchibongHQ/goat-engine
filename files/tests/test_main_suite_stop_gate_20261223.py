@@ -350,8 +350,8 @@ class EarlyGateOrderCase(unittest.TestCase):
         book_early_slips.post_share = self._fake_post
         book_early_slips.bind_live = self._fake_bind
         book_early_slips.assess_release_composition = (
-            lambda run, early=False: {"booking_allowed": True,
-                                      "failures": []})
+            lambda run, early=False, expected_head=None:
+            {"booking_allowed": True, "failures": []})
         book_early_slips.safety_gates.authoritative_withheld_block = (
             lambda run, date: None)
         self.write_json("early_slips.json", {"slips": [
