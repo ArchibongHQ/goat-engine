@@ -1272,6 +1272,8 @@ def cmd_emit(run_dir, run_date, artifact, fix_note, ledger_path=None,
     watcher has a record to read and the board owner decision
     is machine readable even when the checklist cannot speak.
     """
+    from halt_gate import require_withheld_notice_allowed
+    require_withheld_notice_allowed()
     code = _cmd_emit_gate(run_dir, run_date, artifact, fix_note,
                           ledger_path=ledger_path, chat_id=chat_id)
     if code != 1:

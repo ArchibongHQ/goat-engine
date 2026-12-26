@@ -154,6 +154,8 @@ def run_live_measurement_sidecars(run_dir, date):
 
 
 def main():
+    from halt_gate import require_generation_allowed
+    require_generation_allowed()
     problems, corrections = [], []
     want = []
     for i in range(1, 7):

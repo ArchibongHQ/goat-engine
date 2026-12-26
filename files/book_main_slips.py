@@ -2442,6 +2442,8 @@ def main():
     including SystemExit, so the pin scopes to this run only.
     Booking behaviour inside the run is unchanged.
     """
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     honesty = slip_builder._HONESTY_AVAILABLE
     ranker = slip_builder.RANKERS.get("edge_winsorized")
     try:

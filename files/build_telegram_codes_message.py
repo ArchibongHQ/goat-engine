@@ -887,6 +887,8 @@ def build(run_dir, date, old_code_specs=None, now=None):
 
 
 def main(argv):
+    from halt_gate import require_delivery_allowed
+    require_delivery_allowed()
     parser = argparse.ArgumentParser(
         description="Build telegram_codes_message.txt for a GOAT AI run "
                     "folder (staged E4 patch 02).")

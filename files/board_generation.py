@@ -181,6 +181,8 @@ def promote_generation(run_dir, early=False, run_date=None,
     or manifest identity exists, promotion creates the identity at
     the one point where the final board is decided.
     """
+    from halt_gate import require_generation_allowed
+    require_generation_allowed()
     conflict = find_generation_conflict(source_doc)
     if conflict:
         raise GenerationConflict(

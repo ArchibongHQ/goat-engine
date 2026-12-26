@@ -712,6 +712,8 @@ def _early_gate_record(eligible_count):
 
 
 def main():
+    from halt_gate import require_early_generation_allowed
+    require_early_generation_allowed()
     global VERDICTS_BY_ID
     mode = sys.argv[1] if len(sys.argv) > 1 else "merge"
     if mode == "merge":

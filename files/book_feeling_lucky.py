@@ -137,6 +137,8 @@ def archive_superseded(journal, new_fingerprint):
 
 
 def main():
+    from halt_gate import require_feeling_lucky_allowed
+    require_feeling_lucky_allowed()
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", default=None)
     ap.add_argument("--out-dir", default=None)

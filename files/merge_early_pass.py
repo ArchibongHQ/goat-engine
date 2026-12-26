@@ -135,6 +135,8 @@ def readd_early_fixtures(kept, work_dir, run_date):
 
     Returns ``(kept, report)`` where report carries the counts.
     """
+    from halt_gate import require_early_generation_allowed
+    require_early_generation_allowed()
     report = {"early_events_found": False, "n_early_total": 0,
               "n_early_readded": 0, "n_early_already_present": 0,
               "n_early_done_true": 0, "n_early_done_false": 0,
@@ -247,6 +249,8 @@ def stamp_fixtures_early_flags(work_dir):
     (returns 0); corrupt input raises, never silently unstamped.
     Returns the number of fixtures stamped done.
     """
+    from halt_gate import require_early_generation_allowed
+    require_early_generation_allowed()
     fixtures_path = os.path.join(work_dir, "fixtures.json")
     early_path = os.path.join(work_dir, "early_events.json")
     if not (os.path.exists(fixtures_path) and os.path.exists(early_path)):

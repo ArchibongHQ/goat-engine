@@ -767,6 +767,8 @@ def is_exact_watchdog_alert(artifact, filename):
 
 
 def cmd_send_text(args):
+    from halt_gate import require_telegram_delivery_allowed
+    require_telegram_delivery_allowed()
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     artifact = resolve_artifact(getattr(args, "artifact", None),
@@ -923,6 +925,8 @@ def cmd_send_text(args):
 
 
 def cmd_send_document(args):
+    from halt_gate import require_telegram_delivery_allowed
+    require_telegram_delivery_allowed()
     chat_id = load_chat_id(args.chat_id)
     run_date = args.run_date or today_wat()
     # Local validation BEFORE the ledger intent (see cmd_send_text):

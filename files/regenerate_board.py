@@ -1457,6 +1457,8 @@ def default_verifier_cmd(run_dir, verdicts, slips, date):
 
 
 def main(argv=None):
+    from halt_gate import require_generation_allowed
+    require_generation_allowed()
     try:
         return _main(argv)
     except RegenError as e:

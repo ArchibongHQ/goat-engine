@@ -704,11 +704,14 @@ class Lane287RepairTest(unittest.TestCase):
         self.assertTrue(manifest["import_closure_why"].startswith(
             "Every file above except the named companion "
             "exception halt_gate.py and halt_record.json"))
-        self.assertIn("Named companion exception",
-                      manifest["import_closure_why"])
         self.assertIn("halt_expected_binding.json is generated "
                       "by wiring", manifest["import_closure_why"])
-        self.assertIn("neither is imported by a core module today",
+        # Lane 2623 wiring: the checker is now imported inside
+        # every shipping entry, so the companion exception wording
+        # is replaced by the wiring truth.
+        self.assertIn("Halt wiring (26 Dec 2026 lane 2623)",
+                      manifest["import_closure_why"])
+        self.assertIn("imported inside every shipping entry",
                       manifest["import_closure_why"])
 
 

@@ -45,6 +45,8 @@ def atomic_write(path, obj):
 
 
 def main():
+    from halt_gate import require_early_generation_allowed
+    require_early_generation_allowed()
     v_path = os.path.join(RUN, "early_verdicts.json")
     s_path = os.path.join(RUN, "early_slips.json")
     # --- preserve the staged originals (first run only) ---

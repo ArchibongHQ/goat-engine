@@ -35,6 +35,8 @@ import re
 
 
 def main():
+    from halt_gate import require_telegram_delivery_allowed
+    require_telegram_delivery_allowed()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("command", choices=["send-text"])
     ap.add_argument("--chat-id", required=True)

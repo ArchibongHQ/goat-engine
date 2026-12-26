@@ -374,6 +374,8 @@ class LiveTransport:
         actually sent (Bot API 10.5; E4 patch 01) — so it is treated
         as AMBIGUOUS by the caller, never as delivered.
         """
+        from halt_gate import require_telegram_delivery_allowed
+        require_telegram_delivery_allowed()
         st = self._load()
         allowance = st.setup_allowance_seconds()
         result = st.api_post_json(
@@ -428,6 +430,8 @@ class LedgerBackedSender:
         Returns (message_ids, ledger_status). Raises on failure after
         recording the outcome; a 0/None message_id records AMBIGUOUS.
         """
+        from halt_gate import require_telegram_delivery_allowed
+        require_telegram_delivery_allowed()
         dl = self._load_ledger_mod()
         chunks = split_text(text)
         # D-30 content proof: the byte length + SHA-256 of exactly what
@@ -815,6 +819,8 @@ def _fixture_query_from(text):
 def _run_recodes_subprocess(ctx, run_dir, date, slip_key, reason):
     """The staged E8 call contract: one slip, --book, --only, with a
     reason quoting Peter's instruction. Returns (exit_code, report)."""
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     cmd = [sys.executable, ctx.recodes_path,
            "--date", date, "--run-dir", run_dir,
            "--reason", reason, "--book", "--only", slip_key]

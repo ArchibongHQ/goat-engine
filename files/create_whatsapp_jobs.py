@@ -739,6 +739,8 @@ def create_feeling_lucky_only(args):
     creates only the Feeling Lucky job, self-recording in the
     delivery ledger, and merges its spec into
     whatsapp_job_specs.json without dropping the board specs."""
+    from halt_gate import require_feeling_lucky_allowed
+    require_feeling_lucky_allowed()
     run_dir = args.run_dir
     date_str = args.date or os.path.basename(os.path.normpath(run_dir))
     try:
@@ -813,6 +815,8 @@ def write_main_chat_package(run_dir, date_str, corrected,
     main_chat_board_delivery.txt by hand; on 13 Dec nobody did, so
     validate_delivery_plan failed the deliver stage even though the
     board was presented in chat."""
+    from halt_gate import require_main_chat_delivery_allowed
+    require_main_chat_delivery_allowed()
     n_fx, n_sel, n_nb = counts(run_dir)
     lines = slip_lines(run_dir, date_str)
     label = day_label(date_str)
@@ -934,6 +938,8 @@ def checklist_delivery_decision(run_dir):
 
 
 def create(args):
+    from halt_gate import require_whatsapp_delivery_allowed
+    require_whatsapp_delivery_allowed()
     run_dir = args.run_dir
     date_str = args.date or os.path.basename(os.path.normpath(run_dir))
     try:

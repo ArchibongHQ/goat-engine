@@ -683,6 +683,8 @@ def run_early_artifacts(run_dir, date):
 
 
 def main(argv=None):
+    from halt_gate import require_report_publication_allowed
+    require_report_publication_allowed()
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--run-dir", required=True)

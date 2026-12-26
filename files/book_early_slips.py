@@ -373,6 +373,8 @@ SUITE_LOG_NAME = "early_suite.log"
 
 
 def main():
+    from halt_gate import require_early_booking_allowed
+    require_early_booking_allowed()
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--book", action="store_true")

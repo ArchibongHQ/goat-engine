@@ -204,6 +204,8 @@ def reconcile_booking(run_dir, date=None):
     mismatch is returned as a problem. Delivered codes never change
     meaning here; the booking record is brought to delivered truth.
     """
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     date = _date(run_dir, date)
     mismatches = _codes_booking_mismatches(run_dir, date)
     booking_path = os.path.join(run_dir, "booking_%s.json" % date)
@@ -447,6 +449,8 @@ def refresh(run_dir, date=None, runner=None):
 
 def ensure_current(run_dir, date=None, runner=None):
     """Delivery-gate entry: refresh stale proof once, else withhold."""
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     problems = verify(run_dir, date)
     if not problems:
         return []

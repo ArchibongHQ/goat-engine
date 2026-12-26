@@ -1231,6 +1231,8 @@ def write_determinism_manifest(run_dir, date, generated_at, written,
 
 # --------------------------------------------------------------------- main
 def main(argv=None):
+    from halt_gate import require_generation_allowed
+    require_generation_allowed()
     ap = argparse.ArgumentParser(
         description="Build the GOAT AI All-Fixtures HTML file (v1).")
     ap.add_argument("--run-dir", default=".",

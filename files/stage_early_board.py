@@ -73,6 +73,8 @@ def no_bet_families():
 
 
 def main():
+    from halt_gate import require_early_generation_allowed
+    require_early_generation_allowed()
     analysis = load(os.path.join(RUN, "early_analysis.json"))
     verdicts = analysis["verdicts"] if isinstance(analysis, dict) else analysis
     events = load(os.path.join(RUN, "early_events.json"))

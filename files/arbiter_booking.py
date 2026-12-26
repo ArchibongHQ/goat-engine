@@ -47,6 +47,8 @@ def book_final_slips(slips, board, live_lookup, mint_code, now=None,
     mint_code(legs) returns one load code string. Both are seams
     so tests never touch a bookmaker.
     """
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     cfg = cfg or load_config()
     booking_cfg = cfg["booking"]
     now = _parse_time(now) if now else datetime.now(timezone.utc)
@@ -256,6 +258,8 @@ def book_signed_manifest(record, slips, final_picks, board, live_lookup,
     investigated. The mint and reload seams belong to deterministic
     code. No model receives them.
     """
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     manifest_hash = record.get("slip_manifest_hash")
     if manifest_hash in journal:
         return {"status": "duplicate_booking_refused", "codes": [],

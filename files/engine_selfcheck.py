@@ -665,6 +665,8 @@ def promote_and_gate(run_dir, date, prefix=""):
     changed a selection. Fail-closed: a gate error or a failed
     slips rebuild quarantines slips.json and raises, so no caller
     can book the ungated swapped board."""
+    from halt_gate import require_generation_allowed
+    require_generation_allowed()
     from engine import goal_verifier as _gv
     result = _gv.promote_swapped_board(run_dir, date, prefix=prefix)
     if prefix == "early_":

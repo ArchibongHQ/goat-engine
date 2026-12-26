@@ -4032,6 +4032,8 @@ def write_bind_audit(out_dir, date, mode, audit):
 
 
 def main():
+    from halt_gate import require_booking_allowed
+    require_booking_allowed()
     ap = argparse.ArgumentParser(
         description="Book slips on Bookie Nigeria via the API "
                     "(E3 share codes). Codes only — never log in, "

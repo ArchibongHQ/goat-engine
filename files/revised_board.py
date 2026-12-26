@@ -87,6 +87,8 @@ def revised_note(date_label, pairs):
     The cancelled codes stay named for safety, with no load link,
     but they no longer form one dense paragraph before the summary.
     """
+    from halt_gate import require_delivery_allowed
+    require_delivery_allowed()
     require_old_codes(pairs)
     grouped = []
     for index in range(0, len(pairs), 2):
