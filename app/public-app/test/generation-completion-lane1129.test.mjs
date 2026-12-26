@@ -61,7 +61,7 @@ test('sign, publish, pointer in date order, exact duplicate once',
       ['2026-12-25', '2026-12-26', '2026-12-27']);
   });
 
-test('record failure moves pointer, blocks reveal only, stops later',
+test('record failure moves pointer, alarms record failure, stops later',
   async () => {
     const events = [];
     const result = await completeGeneration({

@@ -499,9 +499,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // only. Returns true on identity mismatch: same generation bound
   // to different leg or code hashes. A replacement generation on
   // the same date is a new row on the same coded day, not mismatch.
-  // Source is closed: producer_publication from the publication seam,
-  // claim_self_record from user start or claim paths. Legacy rows
-  // without source read unknown and are never rewritten.
+  // Source is closed: producer_publication means the publication
+  // seam recorded the row, which includes the serving view entry,
+  // so it is not proof the producer published. claim_self_record
+  // means user start or claim recorded it. Legacy rows without
+  // source are unknown by convention and are never rewritten.
   const recordObservation = (data, obs, source = 'claim_self_record') => {
     if (!obs.boardDate) return false;
     // A mismatched board records nothing: recording it as an
@@ -576,8 +578,9 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
   // fails closed by name; the caller keeps the board readable.
   // Claim self-record still records the coded day and reveals
   // once, so generationRecordFailed alarms the fault without
-  // claiming the reveal is blocked. Downside: a registry outage and a day missed before
-  // any later day is recorded can still arrive late in order,
+  // claiming the reveal is blocked. Downside: after a registry
+  // outage, a missed day can still arrive late in order before
+  // any later day is recorded,
   // because order is the only proof this seam holds. The producer
   // publication step remains the real fix for missed days.
   // Lane759 date guard: a board dated after Lagos today refuses

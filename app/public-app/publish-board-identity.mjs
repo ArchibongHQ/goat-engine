@@ -6,7 +6,9 @@
 // whole board never cross the wire. The app validates the identity
 // against its own loaded signed board and records the day in date
 // order; exact republication is idempotent, so bounded retry is
-// safe. Failure is named as generationRecordFailed: the producer record did not land and must alarm, while claim self-record still records the coded day and reveals once;
+// safe. Failure is named as generationRecordFailed: the producer record
+// did not land and must alarm, while claim self-record still records
+// the coded day and reveals once;
 // the board stays readable and paid tiers are unaffected.
 // Downside named plainly: a new authenticated surface, a shared
 // secret that belongs in the secure vault and reaches this client
@@ -249,7 +251,8 @@ export async function publishBoardIdentity({ identity, url, secret,
 // is stripped before any request and only identity crosses the
 // wire. A record failure still moves the pointer, because the
 // board itself serves and generationRecordFailed alarms the
-// fault while claim self-record still reveals once; later dates stop, so a retry publishes the failed
+// fault while claim self-record still reveals once; later dates stop,
+// so a retry publishes the failed
 // day before any later day can poison the recorded order. A
 // signing failure publishes nothing and moves no pointer.
 export async function completeGeneration({ boards, signBundle,

@@ -100,7 +100,7 @@ test('exact republication recorded false still proves by ok and reason',
     assert.equal(result.generationProof, true);
   });
 
-test('record failure moves pointer and blocks reveal only', async () => {
+test('record failure moves pointer and alarms record failure', async () => {
     const events = [];
     const result = await runGenerationCompletion({
       boardsPath: inputFile([
