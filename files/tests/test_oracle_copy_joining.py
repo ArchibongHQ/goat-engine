@@ -71,5 +71,99 @@ class CopiedOutputDecisionTest(unittest.TestCase):
         self.assertEqual(records, {})
 
 
+class GoogleAiModeSummaryBridgeTest(unittest.TestCase):
+    """The summary shape google_ai_mode.py writes must reach the
+    reader. Accepted validated fields become one record per exact
+    fixture. Odds and expected goals values refuse at this bridge
+    so nothing is counted twice. Zero accepted stays missing."""
+
+    EVENTS = [{"eventId": "sr:match:1", "home": "Home",
+               "away": "Away"}]
+    AT = "2026-12-26T01:20:00+01:00"
+
+    def _read(self, payload):
+        refusals = []
+        with tempfile.TemporaryDirectory() as work:
+            with open(os.path.join(work, "google_ai_mode.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            records = oracle_copy_joining.records_from_copied_outputs(
+                work, self.EVENTS, self.AT, refusals=refusals)
+        return records, refusals
+
+    def _summary(self, rows, date="2026-12-26"):
+        return {"date": date,
+                "generatedAt": "2026-12-26T00:20:00Z",
+                "consumption_records": rows}
+
+    def test_accepted_summary_rows_reach_reader(self):
+        records, refusals = self._read(self._summary([
+            {"eventId": "sr:match:1", "field": "recent_results",
+             "unit_id": "Home", "accepted": 1, "answered": 1,
+             "parsed": 1},
+            {"eventId": "sr:match:1", "field": "injuries",
+             "unit_id": "Away", "accepted": 2, "answered": 2,
+             "parsed": 2}]))
+        self.assertEqual(refusals, [])
+        rows = records["google_ai_mode"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["eventId"], "sr:match:1")
+        fields = [f["field"] for f in rows[0]["value"]["fields"]]
+        self.assertEqual(fields, ["recent_results", "injuries"])
+        # Provenance retained for audit, no tag in consumption.
+        self.assertIn("google_ai_mode.json", rows[0]["source"])
+        self.assertNotIn("google_ai", json.dumps(rows[0]["value"]))
+        self.assertNotIn("score", rows[0]["value"])
+        self.assertNotIn("lean", rows[0]["value"])
+
+    def test_zero_accepted_is_honest_missing(self):
+        records, refusals = self._read(self._summary([
+            {"eventId": "sr:match:1", "field": "recent_results",
+             "unit_id": "Home", "accepted": 0}]))
+        self.assertEqual(records, {})
+        self.assertEqual(refusals, [])
+
+    def test_expected_goals_and_odds_refuse_by_name(self):
+        records, refusals = self._read(self._summary([
+            {"eventId": "sr:match:1", "field": "expected_goals",
+             "unit_id": "Home", "accepted": 1},
+            {"eventId": "sr:match:1", "field": "odds",
+             "unit_id": "Home", "accepted": 1}]))
+        self.assertEqual(records, {})
+        self.assertTrue(any("expected_goals" in r for r in refusals))
+        self.assertTrue(any("odds" in r for r in refusals))
+
+    def test_stale_summary_refuses_by_name(self):
+        records, refusals = self._read(self._summary(
+            [{"eventId": "sr:match:1", "field": "injuries",
+              "unit_id": "Home", "accepted": 1}],
+            date="2026-12-25"))
+        self.assertEqual(records, {})
+        self.assertTrue(any("stale" in r for r in refusals))
+
+    def test_malformed_rows_refuse_by_name(self):
+        records, refusals = self._read(self._summary([
+            {"field": "injuries", "accepted": 1},
+            {"eventId": "sr:match:1", "field": "injuries",
+             "accepted": "yes"},
+            "not-a-row",
+            {"eventId": "sr:match:999", "field": "injuries",
+             "unit_id": "Home", "accepted": 1}]))
+        self.assertEqual(records, {})
+        self.assertGreaterEqual(len(refusals), 3)
+
+    def test_legacy_map_odds_value_refuses_by_name(self):
+        records, refusals = self._read(
+            {"sr:match:1": {"odds": 2.5, "field": "injuries"}})
+        self.assertEqual(records, {})
+        self.assertTrue(any("odds" in r for r in refusals))
+
+    def test_malformed_summary_refuses_by_name(self):
+        records, refusals = self._read(
+            {"date": "2026-12-26", "consumption_records": "nope"})
+        self.assertEqual(records, {})
+        self.assertTrue(any("malformed" in r for r in refusals))
+
+
 if __name__ == "__main__":
     unittest.main()

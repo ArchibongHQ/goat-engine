@@ -125,15 +125,117 @@ def verify_copied_files(base=None):
     return faults
 
 
-def records_from_copied_outputs(work_dir, events, retrieved_at):
+# Fields that must never cross the Google AI Mode bridge. Expected
+# goals reach analysis through their own validated path and odds
+# through bookmaker prices, so carrying either here would count the
+# same evidence twice.
+_BRIDGE_REFUSED_FIELDS = ("expected_goals", "xg", "odds", "price",
+                          "prices", "fair_probs", "probability")
+
+
+def _google_ai_mode_summary_rows(payload, by_id, retrieved_at,
+                                 refusals):
+    """Records from the run summary google_ai_mode.py writes.
+
+    The writer lands a summary object, not a map from event
+    identifier to value, so the generic reader yielded zero records
+    from it. This bridge reads its consumption_records: one record
+    per exact SportyBet Nigeria fixture carrying the accepted
+    validated fields, provenance retained in the record source for
+    audit. No tag and no penalty ride in the value, and no score or
+    lean is invented, so presence is truthful context and nothing
+    moves a pick on a count alone. Zero accepted yields no record,
+    so the family reads honestly missing. Malformed and stale
+    shapes refuse by name into refusals.
+    """
+    if not isinstance(payload, dict) or not isinstance(
+            payload.get("consumption_records"), list):
+        refusals.append(
+            "google_ai_mode summary malformed: consumption_records "
+            "is not a list")
+        return []
+    summary_date = str(payload.get("date") or "")
+    retrieved_date = str(retrieved_at or "")[:10]
+    if summary_date != retrieved_date:
+        refusals.append(
+            "google_ai_mode summary stale: date %s beside retrieved "
+            "%s" % (summary_date or "missing",
+                    retrieved_date or "missing"))
+        return []
+    grouped = {}
+    for row in payload["consumption_records"]:
+        if not isinstance(row, dict):
+            refusals.append(
+                "google_ai_mode summary malformed: consumption row "
+                "is not an object")
+            continue
+        event_id = row.get("eventId")
+        field = str(row.get("field") or "")
+        accepted = row.get("accepted")
+        if not event_id or not field:
+            refusals.append(
+                "google_ai_mode summary malformed: consumption row "
+                "missing event identifier or field")
+            continue
+        if isinstance(accepted, bool) or not isinstance(
+                accepted, int):
+            refusals.append(
+                "google_ai_mode summary malformed: accepted count "
+                "for %s is not a whole number" % field)
+            continue
+        if accepted <= 0:
+            continue
+        if field in _BRIDGE_REFUSED_FIELDS:
+            refusals.append(
+                "google_ai_mode bridge refused field %s: it reaches "
+                "analysis through its own path, never counted twice"
+                % field)
+            continue
+        event = by_id.get(event_id)
+        if event is None:
+            refusals.append(
+                "google_ai_mode bridge refused event %s: outside "
+                "the SportyBet Nigeria fixture universe" % event_id)
+            continue
+        grouped.setdefault(event_id, []).append({
+            "field": field,
+            "unit_id": row.get("unit_id"),
+            "accepted": accepted,
+            "answered": row.get("answered"),
+            "parsed": row.get("parsed")})
+    rows = []
+    for event_id, fields in grouped.items():
+        event = by_id[event_id]
+        rows.append({
+            "eventId": event_id,
+            "home": event.get("home"),
+            "away": event.get("away"),
+            "retrieved_at": retrieved_at,
+            "source": ("copied Oracle code output, "
+                       "google_ai_mode.json summary dated %s, "
+                       "generated %s"
+                       % (summary_date,
+                          payload.get("generatedAt") or "unknown")),
+            "terms_risk": TERMS_RISKS["google_ai_mode"],
+            "value": {"fields": fields}})
+    return rows
+
+
+def records_from_copied_outputs(work_dir, events, retrieved_at,
+                                refusals=None):
     """Decision records from output files the copied tools wrote.
 
     Each output file maps a Sportradar event identifier to the value
-    record the copied tool produced. Records for fixtures outside
-    the SportyBet Nigeria event list are dropped, because SportyBet
+    record the copied tool produced, except google_ai_mode.json,
+    which the writer lands as a run summary and which the summary
+    bridge above converts. Records for fixtures outside the
+    SportyBet Nigeria event list are dropped, because SportyBet
     Nigeria is the only fixture universe. A missing output file
-    yields no record for that family and changes nothing.
+    yields no record for that family and changes nothing. Named
+    refusals are appended to refusals when the caller passes a list.
     """
+    if refusals is None:
+        refusals = []
     by_id = {event.get("eventId"): event for event in events or []}
     records = {}
     for family, filename in OUTPUT_FILES.items():
@@ -144,6 +246,17 @@ def records_from_copied_outputs(work_dir, events, retrieved_at):
             with open(path, encoding="utf-8") as handle:
                 payload = json.load(handle)
         except Exception:
+            if family == "google_ai_mode":
+                refusals.append(
+                    "google_ai_mode summary malformed: file cannot "
+                    "be read as JSON")
+            continue
+        if family == "google_ai_mode" and isinstance(
+                payload, dict) and "consumption_records" in payload:
+            rows = _google_ai_mode_summary_rows(
+                payload, by_id, retrieved_at, refusals)
+            if rows:
+                records[family] = rows
             continue
         rows = []
         items = payload.items() if isinstance(payload, dict) else []
@@ -151,6 +264,15 @@ def records_from_copied_outputs(work_dir, events, retrieved_at):
             event = by_id.get(event_id)
             if event is None or not isinstance(value, dict):
                 continue
+            if family == "google_ai_mode":
+                refused = [k for k in _BRIDGE_REFUSED_FIELDS
+                           if k in value]
+                if refused:
+                    refusals.append(
+                        "google_ai_mode bridge refused field %s: "
+                        "it reaches analysis through its own path, "
+                        "never counted twice" % refused[0])
+                    continue
             rows.append({
                 "eventId": event_id,
                 "home": event.get("home"),
