@@ -142,7 +142,58 @@ KNOWN_TRIGGERS = frozenset((
     "conflicting_or_unverifiable_evidence", "odds_anomaly",
     "agreement_audit_sample"))
 MODEL_FAMILIES = {"gemini_testing": "gemini",
-                  "kimi_token_pass": "kimi", "kimi_judge": "kimi"}
+                  "kimi_token_pass": "kimi", "kimi_judge": "kimi",
+                  "claude_connector": "anthropic"}
+_CLAUDE_HOST = "api.anthropic.com"
+_GATEWAY_HOST = "ai-gateway.vercel.sh"
+_GATEWAY_MODEL_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+_JUDGE_AUTHORITY = (
+    "deterministic conductor keeps authority; the judge only "
+    "fact-checks candidate A against candidate B and never "
+    "invents a third pick, swaps a market or books")
+# Agnostic adapter registry. One row per lawful judge route. State
+# is honest at code level: a route that needs a purchase or a
+# registered connector the operator has not named fails with an
+# exact kind and the Arbiter fallback is recorded degraded. Adding
+# a future provider means one transport class plus one row here;
+# the Arbiter record, census and degraded naming do not change.
+ADAPTER_REGISTRY = {
+    "gemini_testing": {
+        "provider": "gemini_testing", "family": "gemini",
+        "state": "testing_until_launch",
+        "connector_env": "GOAT_JUDGE_GEMINI_CONNECTOR",
+        "model_env": "GOAT_JUDGE_GEMINI_MODEL",
+        "authority": _JUDGE_AUTHORITY},
+    "kimi_token_pass": {
+        "provider": "kimi_token_pass", "family": "kimi",
+        "state": "not_purchased",
+        "connector_env": None, "model_env": None,
+        "intended_model": "Kimi K3.1 Pro",
+        "authority": _JUDGE_AUTHORITY},
+    "claude_connector": {
+        "provider": "claude_connector", "family": "anthropic",
+        "state": "registered_connector_required",
+        "connector_env": "GOAT_JUDGE_CLAUDE_CONNECTOR",
+        "model_env": "GOAT_JUDGE_CLAUDE_MODEL",
+        "authority": _JUDGE_AUTHORITY},
+    "vercel_gateway": {
+        "provider": "vercel_gateway", "family": None,
+        "state": "not_purchased_or_not_configured",
+        "connector_env": "GOAT_JUDGE_GATEWAY_CONNECTOR",
+        "model_env": "GOAT_JUDGE_GATEWAY_MODEL",
+        "authority": _JUDGE_AUTHORITY},
+    "deterministic": {
+        "provider": "deterministic", "family": None,
+        "state": "disabled",
+        "connector_env": None, "model_env": None,
+        "authority": _JUDGE_AUTHORITY},
+    "no_model": {
+        "provider": "deterministic", "family": None,
+        "state": "disabled",
+        "connector_env": None, "model_env": None,
+        "authority": _JUDGE_AUTHORITY},
+}
 
 
 def _is_deepseek_text(value):
@@ -171,6 +222,11 @@ def _model_in_family(model, family, intended_model=None):
         pass
     boundary = r"[-._][A-Za-z0-9]" if family == "gemini" \
         else r"[-._ ][A-Za-z0-9]"
+    if family == "anthropic":
+        # Anthropic serves Claude model names. Both names bind to
+        # the same family, with the same exact boundary rule.
+        return re.match(r"(?:anthropic|claude)" + boundary,
+                        model, re.I) is not None
     return re.match(family + boundary, model, re.I) is not None
 
 
@@ -627,6 +683,244 @@ class GeminiTestingTransport:
         }
 
 
+def _judge_prompt(request):
+    return (
+        "Fact check candidates A and B in the JSON request. "
+        "Reply with one JSON object matching response_schema. "
+        "Use only packet evidence. Never invent a third pick.\n"
+        + json.dumps(request, sort_keys=True, separators=(",", ":")))
+
+
+class _HttpJudgeTransport:
+    """Shared HTTPS sender for agnostic judge adapters.
+
+    The credential applier attaches a Secure Vault surrogate for a
+    registered connector. This class never receives, records or
+    logs the real secret, refuses redirects on the authenticated
+    request, bounds the reply body, and maps every provider
+    failure onto the exact judge error taxonomy. Subclasses fix
+    the host, path, request body and reply parsing, so operator
+    configuration can never redirect the call to another host.
+    """
+
+    provider = "unknown_provider"
+    route = "unknown_route"
+    host = ""
+    path = ""
+
+    def __init__(self, model, credential_applier=None, opener=None,
+                 timeout_s=75.0):
+        self.model = str(model or "")
+        self.credential_applier = credential_applier
+        self.opener = opener
+        self.timeout_s = float(timeout_s)
+        if not math.isfinite(self.timeout_s) or self.timeout_s <= 0:
+            raise ValueError("judge timeout must be positive")
+
+    def _headers(self):
+        return {}
+
+    def _body(self, request):
+        raise NotImplementedError
+
+    def _parse(self, payload):
+        raise NotImplementedError
+
+    def __call__(self, request):
+        if self.credential_applier is None:
+            raise JudgeUnavailable("credential_route_not_configured")
+        http_request = urllib.request.Request(
+            "https://%s%s" % (self.host, self.path),
+            data=json.dumps(self._body(request)).encode("utf-8"),
+            method="POST")
+        http_request.add_header("Content-Type", "application/json")
+        for name, value in self._headers().items():
+            http_request.add_header(name, value)
+        try:
+            self.credential_applier(http_request)
+        except JudgeUnavailable:
+            raise
+        except Exception:
+            raise JudgeUnavailable("credential_route_unavailable")
+        opener = self.opener or urllib.request.build_opener(
+            _NoRedirect()).open
+        try:
+            with opener(http_request,
+                        timeout=self.timeout_s) as response:
+                raw = response.read(1024 * 1024)
+        except JudgeUnavailable:
+            raise
+        except urllib.error.HTTPError as error:
+            status = int(error.code or 0)
+            if status in (401, 403):
+                raise JudgeUnavailable("authentication_failed")
+            if status == 404:
+                raise JudgeUnavailable("model_not_found")
+            if status == 429:
+                retry_after = None
+                try:
+                    retry_after = float(
+                        error.headers.get("Retry-After"))
+                except (AttributeError, TypeError, ValueError):
+                    retry_after = None
+                raise JudgeUnavailable(
+                    "rate_limited", retryable=True,
+                    retry_after_s=(min(30.0, max(0.0, retry_after))
+                                   if retry_after is not None
+                                   and math.isfinite(retry_after)
+                                   else None))
+            if status >= 500:
+                raise JudgeUnavailable(
+                    "provider_unavailable", retryable=True)
+            raise JudgeUnavailable("provider_rejected_request")
+        except (TimeoutError, urllib.error.URLError) as error:
+            reason = getattr(error, "reason", error)
+            if isinstance(reason, TimeoutError) or "timed out" in str(
+                    reason).lower():
+                raise JudgeUnavailable("timeout", retryable=False)
+            raise JudgeUnavailable(
+                "network_unavailable", retryable=True)
+        except OSError:
+            raise JudgeUnavailable(
+                "network_unavailable", retryable=True)
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (AttributeError, UnicodeDecodeError, ValueError):
+            raise JudgeUnavailable("malformed_response")
+        if not isinstance(payload, dict):
+            raise JudgeUnavailable("malformed_response")
+        reply = self._parse(payload)
+        reply["provider"] = self.provider
+        reply["route"] = self.route
+        return reply
+
+
+def _token_count(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return int(value)
+
+
+class ClaudeConnectorTransport(_HttpJudgeTransport):
+    """Claude judge sender through a registered connector route."""
+
+    provider = "claude_connector"
+    route = "claude_connector"
+    host = _CLAUDE_HOST
+    path = "/v1/messages"
+
+    def __init__(self, model, credential_applier=None, opener=None,
+                 timeout_s=75.0):
+        if not _MODEL_RE.match(str(model or "")) \
+                or not _model_in_family(str(model), "claude"):
+            raise ValueError("invalid Claude model name")
+        super().__init__(model, credential_applier, opener, timeout_s)
+
+    def _headers(self):
+        return {"anthropic-version": "2023-06-01"}
+
+    def _body(self, request):
+        return {
+            "model": self.model,
+            "max_tokens": 800,
+            "temperature": 0,
+            "messages": [{"role": "user",
+                          "content": _judge_prompt(request)}],
+        }
+
+    def _parse(self, payload):
+        if payload.get("stop_reason") == "max_tokens":
+            raise JudgeUnavailable("response_truncated")
+        if payload.get("stop_reason") == "refusal":
+            raise JudgeUnavailable("prompt_blocked")
+        model = payload.get("model")
+        if not _model_in_family(model, "claude"):
+            raise JudgeUnavailable("malformed_response")
+        text = "".join(
+            block.get("text", "") for block in payload.get("content")
+            or [] if isinstance(block, dict)
+            and block.get("type") == "text")
+        if not text.strip():
+            raise JudgeUnavailable("malformed_response")
+        usage = payload.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        return {
+            "text": text,
+            "model": model,
+            "usage": {
+                "tokens_in": _token_count(usage.get("input_tokens")),
+                "tokens_out": _token_count(usage.get("output_tokens")),
+                "thinking_tokens": None,
+                "cached_tokens": _token_count(
+                    usage.get("cache_read_input_tokens")),
+            },
+        }
+
+
+class VercelGatewayTransport(_HttpJudgeTransport):
+    """Vercel AI Gateway judge sender, OpenAI shaped reply.
+
+    The gateway can serve many model families, so the reply model
+    must equal the operator configured model exactly. A different
+    model answering is a malformed response, never a relabel.
+    DeepSeek models are refused at configuration time.
+    """
+
+    provider = "vercel_gateway"
+    route = "vercel_gateway"
+    host = _GATEWAY_HOST
+    path = "/v1/chat/completions"
+
+    def __init__(self, model, credential_applier=None, opener=None,
+                 timeout_s=75.0):
+        if not _GATEWAY_MODEL_RE.match(str(model or "")) \
+                or _is_deepseek_text(str(model)):
+            raise ValueError("invalid gateway model name")
+        super().__init__(model, credential_applier, opener, timeout_s)
+
+    def _body(self, request):
+        return {
+            "model": self.model,
+            "temperature": 0,
+            "max_tokens": 800,
+            "messages": [{"role": "user",
+                          "content": _judge_prompt(request)}],
+        }
+
+    def _parse(self, payload):
+        if payload.get("model") != self.model:
+            raise JudgeUnavailable("malformed_response")
+        try:
+            choice = payload["choices"][0]
+            text = choice["message"]["content"]
+            finish = str(choice.get("finish_reason") or "")
+        except (KeyError, IndexError, TypeError, AttributeError):
+            raise JudgeUnavailable("malformed_response")
+        if finish == "length":
+            raise JudgeUnavailable("response_truncated")
+        if finish == "content_filter":
+            raise JudgeUnavailable("prompt_blocked")
+        if not isinstance(text, str) or not text.strip():
+            raise JudgeUnavailable("malformed_response")
+        usage = payload.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        return {
+            "text": text,
+            "model": payload.get("model"),
+            "usage": {
+                "tokens_in": _token_count(usage.get("prompt_tokens")),
+                "tokens_out": _token_count(
+                    usage.get("completion_tokens")),
+                "thinking_tokens": None,
+                "cached_tokens": None,
+            },
+        }
+
+
 _CONNECTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _CREDENTIAL_HELPER_DIR = "/opt/muse/skills/custom-connector-setup/bin"
 _credential_helper_lock = threading.Lock()
@@ -644,7 +938,8 @@ def _load_credential_helper():
         return _credential_helper
 
 
-def dynamic_credential_applier(connector_name, environ=None):
+def dynamic_credential_applier(connector_name, environ=None,
+                               allowed_hosts=None):
     """Return an applier using the approved credential helper.
 
     The connector name is operator configuration, not a secret. The
@@ -664,7 +959,8 @@ def dynamic_credential_applier(connector_name, environ=None):
             raise JudgeUnavailable("credential_route_unavailable")
         try:
             add_surrogate(
-                request, connector_name, allowed_hosts=[_GEMINI_HOST])
+                request, connector_name,
+                allowed_hosts=list(allowed_hosts or [_GEMINI_HOST]))
         except Exception:
             raise JudgeUnavailable("credential_route_unavailable")
 
@@ -1047,12 +1343,56 @@ def _unavailable_sender(kind):
     return sender
 
 
+def _adapter_checker(environ, route, transport_class, host,
+                     connector_env, model_env, model_ok):
+    """Build one agnostic adapter route from operator configuration.
+
+    Configuration carries connector and model names only, never a
+    secret. Missing connector or model is an exact named kind, so
+    an unpurchased or unconnected route degrades honestly instead
+    of silently falling back under a judge label.
+    """
+    try:
+        timeout_s = float(environ.get("GOAT_JUDGE_TIMEOUT_S") or 75)
+    except (TypeError, ValueError, OverflowError):
+        timeout_s = 0
+    if not math.isfinite(timeout_s) or timeout_s <= 0 \
+            or timeout_s > 180:
+        return _sender_checker(
+            _unavailable_sender("judge_route_misconfigured"),
+            route, route, None, max_transport_attempts=1)
+    connector = str(environ.get(connector_env) or "").strip()
+    model = str(environ.get(model_env) or "").strip()
+    if not connector or not model:
+        return _sender_checker(
+            _unavailable_sender("credential_route_not_configured"),
+            route, route, model if model_ok(model) else None,
+            max_transport_attempts=1)
+    if not model_ok(model):
+        return _sender_checker(
+            _unavailable_sender("judge_route_misconfigured"),
+            route, route, None, max_transport_attempts=1)
+    try:
+        sender = transport_class(
+            model=model,
+            credential_applier=dynamic_credential_applier(
+                connector, environ=environ, allowed_hosts=[host]),
+            timeout_s=timeout_s)
+    except ValueError:
+        return _sender_checker(
+            _unavailable_sender("judge_route_misconfigured"),
+            route, route, None, max_transport_attempts=1)
+    return make_judge_checker(
+        sender=sender, provider=route, route_name=route,
+        intended_model=model)
+
+
 def default_judge_checker(environ=None):
     """The checker the live producer entrypoint always injects.
 
     Environment names carry route configuration only, never secrets:
-    GOAT_JUDGE_ROUTE is gemini_testing, kimi_token_pass, or
-    deterministic. GOAT_JUDGE_GEMINI_CONNECTOR names the registered
+    GOAT_JUDGE_ROUTE is gemini_testing, kimi_token_pass,
+    claude_connector, vercel_gateway, deterministic, or no_model. GOAT_JUDGE_GEMINI_CONNECTOR names the registered
     connector. GOAT_JUDGE_GEMINI_MODEL names the testing model.
     GOAT_JUDGE_TIMEOUT_S bounds one provider call.
     """
@@ -1064,11 +1404,23 @@ def default_judge_checker(environ=None):
             _unavailable_sender("token_pass_not_purchased"),
             "kimi_token_pass", "kimi_judge", "Kimi K3.1 Pro",
             max_transport_attempts=1)
-    if route == "deterministic":
+    if route in ("deterministic", "no_model"):
         return _sender_checker(
             _unavailable_sender("judge_route_disabled"),
             "deterministic", "deterministic_fallback",
-            "Kimi K3.1 Pro", max_transport_attempts=1)
+            None, max_transport_attempts=1)
+    if route == "claude_connector":
+        return _adapter_checker(
+            environ, route, ClaudeConnectorTransport, _CLAUDE_HOST,
+            "GOAT_JUDGE_CLAUDE_CONNECTOR", "GOAT_JUDGE_CLAUDE_MODEL",
+            lambda model: bool(_MODEL_RE.match(model or ""))
+            and _model_in_family(model, "claude"))
+    if route == "vercel_gateway":
+        return _adapter_checker(
+            environ, route, VercelGatewayTransport, _GATEWAY_HOST,
+            "GOAT_JUDGE_GATEWAY_CONNECTOR", "GOAT_JUDGE_GATEWAY_MODEL",
+            lambda model: bool(_GATEWAY_MODEL_RE.match(model or ""))
+            and not _is_deepseek_text(model or ""))
     if route == "gemini_testing":
         try:
             timeout_s = float(environ.get("GOAT_JUDGE_TIMEOUT_S") or 75)
@@ -1080,7 +1432,7 @@ def default_judge_checker(environ=None):
                 _unavailable_sender("judge_route_misconfigured"),
                 "judge_route_misconfigured",
                 "judge_route_misconfigured",
-                "Kimi K3.1 Pro", max_transport_attempts=1)
+                None, max_transport_attempts=1)
         connector = str(
             environ.get("GOAT_JUDGE_GEMINI_CONNECTOR") or "").strip()
         model = str(environ.get("GOAT_JUDGE_GEMINI_MODEL")
@@ -1088,7 +1440,7 @@ def default_judge_checker(environ=None):
         if not connector:
             safe_model = (model if _MODEL_RE.match(model)
                           and _model_in_family(model, "gemini")
-                          else "misconfigured_model")
+                          else None)
             return _sender_checker(
                 _unavailable_sender("credential_route_not_configured"),
                 "gemini_testing", "gemini_testing", safe_model,
@@ -1097,8 +1449,7 @@ def default_judge_checker(environ=None):
                 or not _model_in_family(model, "gemini"):
             return _sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
-                "gemini_testing", "gemini_testing",
-                "misconfigured_model",
+                "gemini_testing", "gemini_testing", None,
                 max_transport_attempts=1)
         try:
             sender = GeminiTestingTransport(
@@ -1111,8 +1462,7 @@ def default_judge_checker(environ=None):
         except ValueError:
             return _sender_checker(
                 _unavailable_sender("judge_route_misconfigured"),
-                "gemini_testing", "gemini_testing",
-                "misconfigured_model",
+                "gemini_testing", "gemini_testing", None,
                 max_transport_attempts=1)
         return make_judge_checker(
             sender=sender, provider="gemini_testing",
@@ -1120,4 +1470,4 @@ def default_judge_checker(environ=None):
     return _sender_checker(
         _unavailable_sender("judge_route_misconfigured"),
         "judge_route_misconfigured", "judge_route_misconfigured",
-        "Kimi K3.1 Pro", max_transport_attempts=1)
+        None, max_transport_attempts=1)

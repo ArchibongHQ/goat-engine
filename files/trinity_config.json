@@ -31,13 +31,16 @@
   "transport": "mocked_until_token_pass_purchase_approved_at_wiring_time"
  },
  "judge_connector_env": "GOAT_JUDGE_GEMINI_CONNECTOR",
- "judge_control_path_note": "Descriptive record only. Environment and command line values are the only judge route controls. Gemini is the authorised testing route until Kimi through Token Pass Plus is bought and wired. No DeepSeek fallback.",
+ "judge_control_path_note": "Descriptive record only. Environment and command line values are the only judge route controls. Gemini is the authorised testing route until Kimi through Token Pass Plus is bought and wired. Claude and Vercel gateway adapters are built and fail with an exact named kind until Peter approves the exact connect or buy step and the operator names a registered connector and model. No DeepSeek fallback. Deterministic fallback is degraded and never judge approval.",
  "judge_deepseek_fallback": false,
  "judge_intended_launch_model": "Kimi K3.1 Pro",
  "judge_route_options": [
   "gemini_testing",
   "kimi_token_pass",
-  "deterministic"
+  "claude_connector",
+  "vercel_gateway",
+  "deterministic",
+  "no_model"
  ],
  "latest_model_rule": "Every route resolves the latest available model in its family at call time from available_models plus the models table. A new version on a board route must pass the evaluation regression gate before board traffic, with automatic rollback to the previous version on failure. The owner may pin a route briefly for incident control, audited, and the latest default returns when the pin expires.",
  "live_transport_enabled": false,
