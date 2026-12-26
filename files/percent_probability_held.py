@@ -44,23 +44,50 @@ def _shape(value):
     return "refused"
 
 
+ECHO_BOUND = 200
+
+
+def _echo(record, name, value):
+    if isinstance(value, str):
+        if len(value) > ECHO_BOUND:
+            record[name] = value[:ECHO_BOUND]
+            record[name + "_full_length"] = len(value)
+        else:
+            record[name] = value
+    elif value is None:
+        record[name] = None
+    else:
+        record[name] = ""
+        try:
+            record[name + "_full_length"] = len(value)
+        except TypeError:
+            record[name + "_full_length"] = 0
+
+
 def census_probability_shapes(rows):
     out = []
     counts = {}
-    for row in rows or []:
+    refused = None
+    if isinstance(rows, str):
+        refused = "rows_string"
+    elif not isinstance(rows, list):
+        refused = "rows_not_list"
+    for row in rows if refused is None else []:
         row = row if isinstance(row, dict) else {}
         value = row.get("value")
         shape = _shape(value)
         parsed = _prob(value) if shape != "refused" else None
         counts[shape] = counts.get(shape, 0) + 1
-        out.append({
-            "family": row.get("family"),
-            "field": row.get("field"),
+        record = {}
+        _echo(record, "family", row.get("family"))
+        _echo(record, "field", row.get("field"))
+        record.update({
             "shape": shape,
             "parsed": parsed,
             "would_vote": parsed is not None,
         })
-    return {
+        out.append(record)
+    report = {
         "rows": out,
         "counts": counts,
         "rule_decision": (
@@ -78,8 +105,32 @@ def census_probability_shapes(rows):
             "closes_issue": False,
         },
     }
+    if refused is not None:
+        report["input_refused"] = refused
+    return report
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("refused: usage percent_probability_held.py <rows.json>",
+              file=sys.stderr)
+        return 2
+    try:
+        with open(argv[1], encoding="utf-8") as handle:
+            rows = json.load(handle)
+    except (OSError, UnicodeDecodeError):
+        print("refused: unreadable_input", file=sys.stderr)
+        return 2
+    except json.JSONDecodeError:
+        print("refused: invalid_json", file=sys.stderr)
+        return 2
+    report = census_probability_shapes(rows)
+    if "input_refused" in report:
+        print("refused: " + report["input_refused"], file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    rows = json.load(open(sys.argv[1])) if len(sys.argv) > 1 else []
-    print(json.dumps(census_probability_shapes(rows), indent=2))
+    sys.exit(main(sys.argv))
