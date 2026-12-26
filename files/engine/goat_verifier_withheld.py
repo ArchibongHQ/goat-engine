@@ -116,6 +116,36 @@ def self_check_page(html):
     return problems
 
 
+def validate_withheld_run_dir(run_dir, date):
+    """Return the canonical run folder, or refuse before any write.
+
+    The folder must already exist as a directory. The event file and
+    its temporary sibling must not be symbolic links, so a planted
+    link cannot redirect the write outside the run folder.
+    """
+    if not isinstance(run_dir, (str, os.PathLike)):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    raw = os.fspath(run_dir)
+    if isinstance(raw, bytes) or not raw or "\x00" in raw:
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    resolved = os.path.realpath(raw)
+    if not os.path.isdir(resolved):
+        raise ValueError(
+            "withheld run folder must be an existing directory")
+    name = "withheld_%s.json" % date
+    for candidate in (os.path.join(resolved, name),
+                      os.path.join(resolved, name + ".tmp")):
+        if os.path.islink(candidate):
+            raise ValueError(
+                "withheld run folder event path must not be a link")
+        if os.path.commonpath([resolved, candidate]) != resolved:
+            raise ValueError(
+                "withheld run folder event path escapes the folder")
+    return resolved
+
+
 def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
                          event_type="WITHHELD"):
     """Write withheld_<date>.json (the watcher's trigger). Atomic write.
@@ -128,6 +158,7 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
         raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
     if parsed.isoformat() != str(date):
         raise ValueError("withheld run_date must be a real YYYY-MM-DD date")
+    run_dir = validate_withheld_run_dir(run_dir, date)
     event = {
         "date": date,
         "run_date": date,
@@ -142,7 +173,11 @@ def write_withheld_event(run_dir, date, run_id, failing_codes, verdict_path,
     }
     path = os.path.join(run_dir, "withheld_%s.json" % date)
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    with os.fdopen(os.open(tmp, flags, 0o666), "w",
+                   encoding="utf-8") as handle:
         json.dump(event, handle, indent=1, sort_keys=True)
     os.replace(tmp, path)
     return path
