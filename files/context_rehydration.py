@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 LAGOS = ZoneInfo("Africa/Lagos")
-SCHEMA = "context-rehydration-pack-v1"
+SCHEMA = "context-rehydration-pack-v2"
 SUMMARY_LABEL = (
     "Interpretation only. This summary is not authoritative. "
     "Registry rows and artefact hashes in this pack rule."
@@ -40,15 +40,19 @@ SUMMARY_LABEL = (
 # the invented-rule class: caps, filters, demotions, watchlists, gates.
 RESTRICTION_WORDS = re.compile(
     r"\b(cap|limit|filter|exclude|exclusion|demot\w*|watchlist|fence|"
-    r"block|ban|threshold|ceiling|floor|maximum|max|never|only)\b"
+    r"block|ban|threshold|ceiling|floor|maximum|max|never|only|"
+    r"drop|skip|quota|restrict\w*|trim|shrink|omit|remove)\b"
     r"|\b(at most|no more than|at least)\b",
     re.IGNORECASE,
 )
 KNOWN_STATUSES = ("violated", "unproven", "proven")
 # A deferral reason must name what it waits on. "Later" is a dropped
 # directive wearing a reason costume.
+# Shape only: the reason must name a dependency or proof in a phrase,
+# not one waiting word. This never proves the dependency is real; the
+# recorded owner and review point carry that accountability.
 DEFERRAL_REASON_WORDS = re.compile(
-    r"\b(blocked|waiting|dependency|gate|after|until|pending|"
+    r"\b(blocked on|waiting on|depends on|dependency|gate|"
     r"landing|landed|review|decision|ruling|proof|merge)\b",
     re.IGNORECASE,
 )
@@ -68,12 +72,22 @@ def _sha256_file(path):
     return digest.hexdigest()
 
 
+
 def _load_rows(path):
     with open(path) as fh:
         data = json.load(fh)
     rows = data.get("rows") if isinstance(data, dict) else data
     if not isinstance(rows, list) or not rows:
-        raise ValueError("no rows in %s" % path)
+        raise ValueError("malformed_row no rows list in %s" % path)
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(
+                "malformed_row row %s in %s is not an object"
+                % (index, path))
+        if not isinstance(row.get("id"), str) or not row["id"].strip():
+            raise ValueError(
+                "malformed_row row %s in %s has no usable id"
+                % (index, path))
     return data, rows
 
 
@@ -92,25 +106,15 @@ def _is_unknown_verbatim(text):
     return not text or UNKNOWN_VERBATIM in str(text).lower()
 
 
-def build_pack(matrix_path, artefact_paths=(), heads=None,
-               generation_state=None, summary_text="",
-               registry_path=None, recorded_owners=()):
-    """Freeze what a compacted agent must reread before continuing.
+def _derive_rows(matrix_rows, registry_rows):
+    """Rows from matrix bytes, enriched by registry bytes.
 
-    A missing artefact refuses the build. A pack that hashes nothing
-    proves nothing, and null matching null in the check was a bypass.
-    recorded_owners names owners the coordinator has recorded for
-    deferrals, beside each row's own owner.
+    Exact words are never silently overwritten in either direction.
+    A real registry quote enriches an unknown matrix side. An unknown
+    registry marker never replaces a real matrix quote. Any real
+    disagreement, and unknown registry over real matrix, is a named
+    conflict kept visible until a human settles it.
     """
-    matrix, matrix_rows = _load_rows(matrix_path)
-    _refuse_duplicates(matrix_rows, matrix_path)
-    registry_rows = []
-    registry_record = None
-    if registry_path:
-        _, registry_rows = _load_rows(registry_path)
-        _refuse_duplicates(registry_rows, registry_path)
-        registry_record = {"path": registry_path,
-                           "sha256": _sha256_file(registry_path)}
     by_id = {}
     for row in matrix_rows:
         by_id[row["id"]] = {
@@ -123,28 +127,75 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         }
     registry_conflicts = []
     for row in registry_rows:
-        # A dedicated registry, when it lands, carries the exact quote.
-        # It enriches the matrix row. It never deletes a matrix row,
-        # and it never silently overwrites exact words: two different
-        # real quotes for one row are a named conflict, kept visible
-        # until a human settles which record is Peter's words.
         entry = by_id.setdefault(row["id"], {"id": row["id"],
                                              "status": "unproven"})
         for field in ("directive", "exact_peter_words", "date_source",
                       "scope", "superseded_by"):
             if not row.get(field):
                 continue
-            if (field == "exact_peter_words"
-                    and not _is_unknown_verbatim(entry.get(field))
-                    and not _is_unknown_verbatim(row[field])
-                    and entry[field] != row[field]):
-                registry_conflicts.append({
-                    "row_id": row["id"], "field": field,
-                    "matrix_value": entry[field],
-                    "registry_value": row[field]})
-                continue
+            if field == "exact_peter_words":
+                matrix_unknown = _is_unknown_verbatim(entry.get(field))
+                registry_unknown = _is_unknown_verbatim(row[field])
+                if not matrix_unknown and registry_unknown:
+                    registry_conflicts.append({
+                        "row_id": row["id"], "field": field,
+                        "matrix_value": entry[field],
+                        "registry_value": row[field]})
+                    continue
+                if (not matrix_unknown and not registry_unknown
+                        and entry[field] != row[field]):
+                    registry_conflicts.append({
+                        "row_id": row["id"], "field": field,
+                        "matrix_value": entry[field],
+                        "registry_value": row[field]})
+                    continue
+                if not matrix_unknown:
+                    continue
             entry[field] = row[field]
-    rows = [by_id[key] for key in sorted(by_id)]
+    return [by_id[key] for key in sorted(by_id)], registry_conflicts
+
+
+def pack_sha256(pack):
+    """Hash of the pack body, excluding its own hash field.
+
+    This catches a pack edited after build. It is not a signature:
+    anyone can recompute it. The gate wiring therefore also supplies
+    the expected pack hash from outside agent-writable files, or the
+    independent expected heads, matrix hash, artefact paths and
+    recorded owners. One of those coordinator bindings is what makes
+    the pack trustworthy; the embedded hash alone proves only that
+    nobody edited it carelessly.
+    """
+    body = {k: v for k, v in pack.items() if k != "pack_sha256"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_pack(matrix_path, artefact_paths=(), heads=None,
+               generation_state=None, summary_text="",
+               registry_path=None, recorded_owners=(),
+               recorded_coordinators=()):
+    """Freeze what a compacted agent must reread before continuing.
+
+    A missing artefact refuses the build. A pack that hashes nothing
+    proves nothing, and null matching null in the check was a bypass.
+    recorded_owners names owners the coordinator has recorded for
+    deferrals, beside each row's own owner. recorded_coordinators
+    names coordinator identities allowed to countersign a defer-all
+    plan. Both lists ride inside the pack hash, and the wiring
+    contract supplies them again independently at check time.
+    """
+    matrix, matrix_rows = _load_rows(matrix_path)
+    _refuse_duplicates(matrix_rows, matrix_path)
+    registry_rows = []
+    registry_record = None
+    if registry_path:
+        _, registry_rows = _load_rows(registry_path)
+        _refuse_duplicates(registry_rows, registry_path)
+        registry_record = {"path": registry_path,
+                           "sha256": _sha256_file(registry_path)}
+    rows, registry_conflicts = _derive_rows(matrix_rows, registry_rows)
     artefacts = []
     for path in artefact_paths:
         if not os.path.isfile(path):
@@ -157,7 +208,7 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
             "bytes": os.path.getsize(path),
             "sha256": _sha256_file(path),
         })
-    return {
+    pack = {
         "schema": SCHEMA,
         "generated_at_wat": _now_wat(),
         "summary": {"text": summary_text, "authoritative": False,
@@ -172,6 +223,7 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         "registry": registry_record,
         "registry_conflicts": registry_conflicts,
         "recorded_owners": sorted(set(recorded_owners)),
+        "recorded_coordinators": sorted(set(recorded_coordinators)),
         "registry_rows": rows,
         # Unknown status is required, fail-closed. Only a row proven
         # in so many words leaves the required set; a typo cannot
@@ -182,6 +234,8 @@ def build_pack(matrix_path, artefact_paths=(), heads=None,
         "heads": heads or {},
         "generation_state": generation_state or {},
     }
+    pack["pack_sha256"] = pack_sha256(pack)
+    return pack
 
 
 def _finding(code, message, row_id=None):
@@ -210,22 +264,68 @@ def _required_ids(pack):
     return computed | set(pack.get("required_row_ids") or [])
 
 
+
 def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
-                expected_heads=None, expected_matrix_sha256=None):
-    """A stale or doctored pack authorises nothing."""
+                expected_heads=None, expected_matrix_sha256=None,
+                expected_artefact_paths=None,
+                expected_recorded_owners=None,
+                expected_coordinator_identities=None,
+                expected_pack_sha256=None):
+    """A stale or doctored pack authorises nothing.
+
+    Returns (findings, derived_rows). Derived rows are re-derived
+    from the verified matrix and registry files, never trusted from
+    the pack copy, so editing pack rows to proven cannot empty the
+    required set while the matrix hash still verifies.
+    """
     findings = []
+    if not isinstance(pack, dict):
+        return [_finding("malformed_pack",
+                         "Pack is not an object. Rebuild it.")], None
+    now = now or datetime.now(LAGOS)
     if pack.get("schema") != SCHEMA:
         findings.append(_finding(
             "pack_schema",
             "Pack schema is %r, not %s. Rebuild the pack with the "
             "current checker." % (pack.get("schema"), SCHEMA)))
-    if pack.get("summary", {}).get("authoritative") is not False:
+    computed_hash = pack_sha256(pack)
+    if not pack.get("pack_sha256"):
+        findings.append(_finding(
+            "pack_hash_missing",
+            "Pack carries no pack hash. Rebuild it; an unbound pack "
+            "can be edited field by field."))
+    elif pack.get("pack_sha256") != computed_hash:
+        findings.append(_finding(
+            "pack_hash_mismatch",
+            "Pack contents changed after build. The embedded hash "
+            "does not match the pack body. Rebuild the pack."))
+    if expected_pack_sha256 and expected_pack_sha256 != computed_hash:
+        findings.append(_finding(
+            "pack_hash_mismatch",
+            "Pack hash does not match the coordinator-supplied "
+            "expected pack hash recorded outside agent-writable "
+            "files. This is not the pack the coordinator froze."))
+    if expected_recorded_owners is not None and (
+            set(pack.get("recorded_owners") or [])
+            != set(expected_recorded_owners)):
+        findings.append(_finding(
+            "pack_binding_mismatch",
+            "Pack recorded owners do not match the coordinator-"
+            "supplied recorded owners."))
+    if expected_coordinator_identities is not None and (
+            set(pack.get("recorded_coordinators") or [])
+            != set(expected_coordinator_identities)):
+        findings.append(_finding(
+            "pack_binding_mismatch",
+            "Pack recorded coordinators do not match the "
+            "coordinator-supplied identities."))
+    summary = pack.get("summary")
+    if not isinstance(summary, dict) or summary.get("authoritative") is not False:
         findings.append(_finding(
             "summary_basis",
             "Pack summary is not marked non-authoritative. A summary "
             "is an interpretation and cannot authorise continuation."))
     generated = _parse_wat(pack.get("generated_at_wat"))
-    now = now or datetime.now(LAGOS)
     if generated is None:
         findings.append(_finding(
             "pack_stale",
@@ -243,22 +343,26 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
             "limit. The coordinator rebuilds the pack at every "
             "compaction handoff and generation change."
             % (pack.get("generated_at_wat"), max_age_hours)))
+    pack_rows = pack.get("registry_rows")
+    if not isinstance(pack_rows, list):
+        findings.append(_finding(
+            "malformed_pack", "Pack registry_rows is not a list."))
+        pack_rows = []
     seen = set()
-    for row in pack.get("registry_rows", []):
-        if row.get("id") in seen:
+    for row in pack_rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            findings.append(_finding(
+                "malformed_pack",
+                "Pack carries a registry row with no usable id."))
+            continue
+        if row["id"] in seen:
             findings.append(_finding(
                 "duplicate_row",
                 "Pack carries row %s twice. One row id, one truth."
-                % row.get("id"), row.get("id")))
-        seen.add(row.get("id"))
-    for conflict in pack.get("registry_conflicts") or []:
-        findings.append(_finding(
-            "registry_conflict",
-            "Registry and matrix carry different exact words for "
-            "row %s. Settle which record is Peter's words before "
-            "continuing; neither overwrites the other silently."
-            % conflict.get("row_id"), conflict.get("row_id")))
-    matrix = pack.get("matrix", {})
+                % row["id"], row["id"]))
+        seen.add(row["id"])
+    matrix = pack.get("matrix") if isinstance(pack.get("matrix"), dict) else {}
+    matrix_ok = False
     if expected_matrix_sha256 and (
             matrix.get("sha256") != expected_matrix_sha256):
         findings.append(_finding(
@@ -277,35 +381,152 @@ def _check_pack(pack, now=None, max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                 "Matrix file %s changed after the pack was built. "
                 "Rebuild the pack from current bytes."
                 % matrix["path"]))
+        else:
+            matrix_ok = True
     else:
         findings.append(_finding(
             "matrix_stale", "Pack names no matrix file to verify."))
     registry = pack.get("registry")
+    registry_ok = True
     if registry:
-        if not os.path.isfile(registry.get("path", "")):
+        if not isinstance(registry, dict) or not os.path.isfile(
+                registry.get("path", "")):
+            registry_ok = False
             findings.append(_finding(
                 "registry_conflict",
                 "Registry file %s in the pack no longer exists. "
-                "Rebuild the pack." % registry.get("path")))
+                "Rebuild the pack."
+                % (registry.get("path") if isinstance(registry, dict)
+                   else registry)))
         elif _sha256_file(registry["path"]) != registry.get("sha256"):
+            registry_ok = False
             findings.append(_finding(
                 "registry_conflict",
                 "Registry file %s changed after the pack was built. "
                 "Rebuild the pack." % registry["path"]))
+    derived_rows = None
+    if matrix_ok and registry_ok:
+        try:
+            _, matrix_rows = _load_rows(matrix["path"])
+            _refuse_duplicates(matrix_rows, matrix["path"])
+            registry_rows = []
+            if registry:
+                _, registry_rows = _load_rows(registry["path"])
+                _refuse_duplicates(registry_rows, registry["path"])
+            derived_rows, derived_conflicts = _derive_rows(
+                matrix_rows, registry_rows)
+        except (OSError, ValueError) as exc:
+            findings.append(_finding(
+                "pack_row_mismatch",
+                "Matrix or registry rows cannot be re-derived from "
+                "the verified files: %s" % exc))
+            derived_rows = None
+    if derived_rows is not None:
+        derived_by_id = {r["id"]: r for r in derived_rows}
+        pack_by_id = {r["id"]: r for r in pack_rows
+                      if isinstance(r, dict)
+                      and isinstance(r.get("id"), str)}
+        for row_id in sorted(set(derived_by_id) | set(pack_by_id)):
+            derived = derived_by_id.get(row_id)
+            packed = pack_by_id.get(row_id)
+            if derived is None or packed is None:
+                findings.append(_finding(
+                    "pack_row_mismatch",
+                    "Pack row %s does not match the rows re-derived "
+                    "from the verified matrix and registry files."
+                    % row_id, row_id))
+                continue
+            for field in ("directive", "exact_peter_words",
+                          "date_source", "status", "owner", "scope",
+                          "superseded_by"):
+                if packed.get(field, "") != derived.get(field, ""):
+                    findings.append(_finding(
+                        "pack_row_mismatch",
+                        "Pack row %s field %s is %r, but the verified "
+                        "matrix and registry files derive %r. The "
+                        "pack copy was edited after build."
+                        % (row_id, field, packed.get(field, ""),
+                           derived.get(field, "")), row_id))
+        derived_required = {r["id"] for r in derived_rows
+                            if r.get("status") != "proven"}
+        if set(pack.get("required_row_ids") or []) != derived_required:
+            findings.append(_finding(
+                "pack_row_mismatch",
+                "Pack required_row_ids do not match the required "
+                "set re-derived from verified row status."))
+        if (pack.get("registry_conflicts") or []) != derived_conflicts:
+            findings.append(_finding(
+                "registry_conflict",
+                "Pack registry conflicts do not match the conflicts "
+                "re-derived from the verified files."))
+        for conflict in derived_conflicts:
+            findings.append(_finding(
+                "registry_conflict",
+                "Registry and matrix carry different exact words "
+                "for row %s. Settle which record is Peter's words "
+                "before continuing; neither overwrites the other "
+                "silently." % conflict.get("row_id"),
+                conflict.get("row_id")))
+    if expected_artefact_paths is not None:
+        pack_paths = {a.get("path") for a in pack.get("artefacts") or []
+                      if isinstance(a, dict)}
+        for path in sorted(set(expected_artefact_paths) - pack_paths):
+            findings.append(_finding(
+                "artefact_missing",
+                "Coordinator-expected artefact %s is absent from "
+                "the pack. An emptied artefacts list checks nothing."
+                % path))
+        for path in sorted(pack_paths - set(expected_artefact_paths)):
+            findings.append(_finding(
+                "pack_binding_mismatch",
+                "Pack artefact %s was not coordinator-expected."
+                % path))
+    heads = pack.get("heads") if isinstance(pack.get("heads"), dict) else {}
     for name, head in (expected_heads or {}).items():
-        if pack.get("heads", {}).get(name) != head:
+        if heads.get(name) != head:
             findings.append(_finding(
                 "head_mismatch",
                 "Pack head %s is %r, expected %r. The plan would "
                 "continue from a different tree."
-                % (name, pack.get("heads", {}).get(name), head)))
-    return findings
+                % (name, heads.get(name), head)))
+    return findings, derived_rows
 
 
-def _check_artefacts(pack, checked):
+
+def _check_artefacts(pack, checked, expected_artefact_paths=None):
+    """Artefact freshness is byte checking, not string matching.
+
+    The current file is hashed in both check and acknowledgement
+    paths. Changed bytes refuse artefact_stale even when the plan
+    repeats the pack hash; a gone file refuses artefact_missing.
+    """
     findings = []
-    checked_by_path = {c.get("path"): c.get("sha256") for c in checked or []}
-    for artefact in pack.get("artefacts", []):
+    if checked is not None and not isinstance(checked, list):
+        return [_finding(
+            "malformed_plan",
+            "Artefact fields checked is not a list of path and "
+            "hash records.")]
+    checked_by_path = {}
+    for entry in checked or []:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            findings.append(_finding(
+                "malformed_plan",
+                "Artefact check entry has no path. Name the file "
+                "and hash actually read."))
+            continue
+        checked_by_path[entry["path"]] = entry.get("sha256")
+    pack_artefacts = pack.get("artefacts")
+    if not isinstance(pack_artefacts, list):
+        findings.append(_finding(
+            "malformed_pack", "Pack artefacts is not a list."))
+        pack_artefacts = []
+    for artefact in pack_artefacts:
+        if not isinstance(artefact, dict) or not artefact.get("path"):
+            findings.append(_finding(
+                "artefact_missing",
+                "Pack carries an artefact with no path. Rebuild "
+                "the pack over named bytes."))
+            continue
         path = artefact["path"]
         if not artefact.get("exists") or not artefact.get("sha256"):
             findings.append(_finding(
@@ -313,6 +534,17 @@ def _check_artefacts(pack, checked):
                 "Artefact %s is missing in the pack, with no hash. "
                 "Null matching null proves nothing; rebuild the pack "
                 "over bytes that exist." % path))
+        elif not os.path.isfile(path):
+            findings.append(_finding(
+                "artefact_missing",
+                "Artefact %s no longer exists on disk. The pack "
+                "froze bytes that are gone; rebuild it." % path))
+        elif _sha256_file(path) != artefact.get("sha256"):
+            findings.append(_finding(
+                "artefact_stale",
+                "Artefact %s changed on disk after the pack was "
+                "built. Current bytes do not match the pack hash, "
+                "whatever hash the plan repeats." % path))
         elif path not in checked_by_path:
             findings.append(_finding(
                 "artefact_not_checked",
@@ -327,21 +559,30 @@ def _check_artefacts(pack, checked):
     return findings
 
 
-def _deferral_problems(pack, entry, row):
+
+def _deferral_problems(pack, entry, row, expected_recorded_owners=None):
     """A real deferral names a recorded owner, what it waits on, and
     when it is reviewed. Placeholder owner or reason is a dropped
-    directive. Owner shape: the row's own owner, or an owner the
-    coordinator recorded in the pack."""
+    directive. Owner shape: the derived row's own owner, or an owner
+    the coordinator recorded. When the coordinator supplies recorded
+    owners independently, that list rules and the pack copy is only
+    compared against it. Reason shape only: a named dependency or
+    proof in a phrase. It never proves the dependency is real.
+    """
     problems = []
     owner = entry.get("owner") or ""
-    recorded = set(pack.get("recorded_owners") or [])
+    if expected_recorded_owners is not None:
+        recorded = set(expected_recorded_owners)
+    else:
+        recorded = set(pack.get("recorded_owners") or [])
     if row and row.get("owner"):
         recorded.add(row["owner"])
     if not owner or owner not in recorded:
         problems.append("owner %r is not the row owner or a "
                         "coordinator-recorded owner" % owner)
     reason = entry.get("reason") or ""
-    if not DEFERRAL_REASON_WORDS.search(reason):
+    if (len(str(reason).split()) < 3
+            or not DEFERRAL_REASON_WORDS.search(str(reason))):
         problems.append("reason names no dependency, gate, decision "
                         "or proof it waits on")
     review = entry.get("review_point") or entry.get("expiry") or ""
@@ -356,15 +597,62 @@ def _deferral_problems(pack, entry, row):
     return problems
 
 
+def _item_strings(value):
+    """Every string value in a plan item, nested. A restriction in
+    a title field is still a restriction; scanning one field only
+    was the bypass."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key == "registry_id":
+                continue
+            yield from _item_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _item_strings(item)
+
+
 def check_plan(pack, plan, now=None,
                max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
-               expected_heads=None, expected_matrix_sha256=None):
-    """Diff a continuation plan against the pack. Drift fails by name."""
-    findings = _check_pack(pack, now=now, max_age_hours=max_age_hours,
-                           expected_heads=expected_heads,
-                           expected_matrix_sha256=expected_matrix_sha256)
+               expected_heads=None, expected_matrix_sha256=None,
+               expected_artefact_paths=None,
+               expected_recorded_owners=None,
+               expected_coordinator_identities=None,
+               expected_pack_sha256=None):
+    """Diff a continuation plan against the pack. Drift fails by name.
+
+    Wiring contract: the coordinator supplies expected heads, matrix
+    hash, artefact paths, recorded owners and coordinator identities
+    independently of the pack, or the expected pack hash recorded
+    outside agent-writable files. Without one of those bindings the
+    checker proves pack internal consistency plus matrix, registry
+    and artefact byte freshness, not coordinator provenance.
+    Restriction tracing proves a row was named, never that the row
+    is relevant; relevance stays human review, and structural
+    invented-rule detection belongs to the S4 detector.
+    """
+    now = now or datetime.now(LAGOS)
+    findings, derived_rows = _check_pack(
+        pack, now=now, max_age_hours=max_age_hours,
+        expected_heads=expected_heads,
+        expected_matrix_sha256=expected_matrix_sha256,
+        expected_artefact_paths=expected_artefact_paths,
+        expected_recorded_owners=expected_recorded_owners,
+        expected_coordinator_identities=expected_coordinator_identities,
+        expected_pack_sha256=expected_pack_sha256)
+    if not isinstance(plan, dict):
+        findings.append(_finding(
+            "malformed_plan", "Continuation plan is not an object."))
+        return {"ok": False, "findings": findings,
+                "checked_at_wat": _now_wat()}
+    source_rows = derived_rows
+    if source_rows is None:
+        source_rows = [r for r in pack.get("registry_rows", [])
+                       if isinstance(r, dict)
+                       and isinstance(r.get("id"), str)]
     rows_by_id = {}
-    for row in pack.get("registry_rows", []):
+    for row in source_rows:
         rows_by_id.setdefault(row["id"], row)
     known_ids = set(rows_by_id)
     if plan.get("basis") != "registry":
@@ -373,14 +661,33 @@ def check_plan(pack, plan, now=None,
             "Plan basis is %r, not the registry. A summary is an "
             "interpretation and cannot authorise continuation."
             % plan.get("basis")))
-    cited = set(plan.get("cited_row_ids") or [])
+    cited_raw = plan.get("cited_row_ids") or []
+    if not isinstance(cited_raw, list) or not all(
+            isinstance(r, str) for r in cited_raw):
+        findings.append(_finding(
+            "malformed_plan",
+            "Plan cited_row_ids is not a list of row id strings."))
+        cited_raw = [r for r in cited_raw if isinstance(r, str)] \
+            if isinstance(cited_raw, list) else []
+    cited = set(cited_raw)
     for row_id in sorted(cited - known_ids):
         findings.append(_finding(
             "unknown_row",
             "Plan cites row %s, which is not in the registry pack."
             % row_id, row_id))
     deferred = {}
-    for entry in plan.get("deferred_rows") or []:
+    deferred_raw = plan.get("deferred_rows") or []
+    if not isinstance(deferred_raw, list):
+        findings.append(_finding(
+            "malformed_plan", "Plan deferred_rows is not a list."))
+        deferred_raw = []
+    for entry in deferred_raw:
+        if not isinstance(entry, dict):
+            findings.append(_finding(
+                "malformed_plan",
+                "Deferred row entry %r is not an object naming "
+                "row_id, owner, reason and review point." % (entry,)))
+            continue
         row_id = entry.get("row_id")
         if row_id not in known_ids:
             findings.append(_finding(
@@ -388,7 +695,9 @@ def check_plan(pack, plan, now=None,
                 "Plan defers row %s, which is not in the registry pack."
                 % row_id, row_id))
             continue
-        problems = _deferral_problems(pack, entry, rows_by_id[row_id])
+        problems = _deferral_problems(
+            pack, entry, rows_by_id[row_id],
+            expected_recorded_owners=expected_recorded_owners)
         if problems:
             findings.append(_finding(
                 "deferral_incomplete",
@@ -397,7 +706,11 @@ def check_plan(pack, plan, now=None,
                 % (row_id, "; ".join(problems)), row_id))
         else:
             deferred[row_id] = entry
-    required = _required_ids(pack)
+    if derived_rows is not None:
+        required = {r["id"] for r in derived_rows
+                    if r.get("status") != "proven"}
+    else:
+        required = _required_ids(pack)
     for row_id in sorted(required):
         if row_id not in cited and row_id not in deferred:
             findings.append(_finding(
@@ -407,18 +720,50 @@ def check_plan(pack, plan, now=None,
                 "recorded owner. The plan drifted from the registry."
                 % row_id, row_id))
     if required and not (required & cited) and required <= set(deferred):
-        countersign = plan.get("deferral_countersign") or {}
-        if not countersign.get("by") or not _parse_wat(
-                countersign.get("at_wat")):
+        countersign = plan.get("deferral_countersign")
+        if expected_coordinator_identities is not None:
+            coordinators = set(expected_coordinator_identities)
+        else:
+            coordinators = set(pack.get("recorded_coordinators") or [])
+        problems = []
+        if not isinstance(countersign, dict):
+            problems.append("no countersign object")
+            countersign = {}
+        if countersign.get("by") not in coordinators:
+            problems.append(
+                "countersign identity %r is not a recorded "
+                "coordinator identity" % countersign.get("by"))
+        signed_at = _parse_wat(countersign.get("at_wat"))
+        if signed_at is None:
+            problems.append("countersign carries no readable "
+                            "Nigerian time")
+        elif signed_at > now + timedelta(minutes=5):
+            problems.append("countersign time is in the future")
+        generated = _parse_wat(pack.get("generated_at_wat"))
+        if signed_at is not None and generated is not None \
+                and signed_at < generated:
+            problems.append("countersign time is before the pack "
+                            "was generated")
+        if problems:
             findings.append(_finding(
                 "deferral_countersign_missing",
                 "Every required row is deferred and none is cited. "
-                "That shape needs a coordinator countersign with "
-                "name and Nigerian time, or the plan cites and "
-                "works a row instead of parking the whole registry."))
-    for item in plan.get("items") or []:
+                "That shape needs a recorded coordinator countersign: "
+                "%s. Or the plan cites and works a row instead of "
+                "parking the whole registry." % "; ".join(problems)))
+    items_raw = plan.get("items") or []
+    if not isinstance(items_raw, list):
+        findings.append(_finding(
+            "malformed_plan", "Plan items is not a list."))
+        items_raw = []
+    for item in items_raw:
+        if not isinstance(item, dict):
+            findings.append(_finding(
+                "malformed_plan",
+                "Plan item %r is not an object." % (item,)))
+            continue
         registry_id = item.get("registry_id")
-        text = item.get("text", "")
+        text = " ".join(_item_strings(item))
         if registry_id and registry_id not in known_ids:
             findings.append(_finding(
                 "unknown_row",
@@ -427,10 +772,12 @@ def check_plan(pack, plan, now=None,
         elif not registry_id and (
                 item.get("kind") == "rule"
                 or RESTRICTION_WORDS.search(text)):
-            # Invented rules arrive as task steps, not only as rules.
-            # Every item text is scanned. The escape is tracing the
-            # item to a registry row, never a waiver flag: a waiver
-            # field is ignored here by design.
+            # Invented rules arrive as task steps and title fields,
+            # not only as rules. Every string value is scanned. The
+            # escape is tracing the item to a registry row, never a
+            # waiver flag: a waiver field is ignored by design.
+            # Tracing proves a row was named, not that it is
+            # relevant; relevance stays human review.
             findings.append(_finding(
                 "orphan_rule",
                 "Plan states a restriction with no registry row "
@@ -439,7 +786,8 @@ def check_plan(pack, plan, now=None,
                 "Trace it to a registry row to pass; there is no "
                 "waiver." % text))
     findings.extend(_check_artefacts(
-        pack, plan.get("artefact_fields_checked")))
+        pack, plan.get("artefact_fields_checked"),
+        expected_artefact_paths=expected_artefact_paths))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
@@ -463,19 +811,38 @@ def make_acknowledgement(pack, agent):
     }
 
 
+
 def verify_acknowledgement(pack, ack, now=None,
                            max_age_hours=DEFAULT_MAX_PACK_AGE_HOURS,
                            expected_heads=None,
-                           expected_matrix_sha256=None):
+                           expected_matrix_sha256=None,
+                           expected_artefact_paths=None,
+                           expected_recorded_owners=None,
+                           expected_coordinator_identities=None,
+                           expected_pack_sha256=None,
+                           expected_agent=None):
     """Verify the acknowledgement against the pack, field by field.
 
     Limit, stated plainly: an acknowledgement proves the agent
     copied the pack fields, not that it read or understood the rows.
     The drift check on the continuation plan is the real control.
+    Wiring supplies the dispatched lane identity as expected_agent;
+    without it any non-empty name is shape only.
     """
-    findings = _check_pack(pack, now=now, max_age_hours=max_age_hours,
-                           expected_heads=expected_heads,
-                           expected_matrix_sha256=expected_matrix_sha256)
+    now = now or datetime.now(LAGOS)
+    findings, derived_rows = _check_pack(
+        pack, now=now, max_age_hours=max_age_hours,
+        expected_heads=expected_heads,
+        expected_matrix_sha256=expected_matrix_sha256,
+        expected_artefact_paths=expected_artefact_paths,
+        expected_recorded_owners=expected_recorded_owners,
+        expected_coordinator_identities=expected_coordinator_identities,
+        expected_pack_sha256=expected_pack_sha256)
+    if not isinstance(ack, dict):
+        findings.append(_finding(
+            "malformed_plan", "Acknowledgement is not an object."))
+        return {"ok": False, "findings": findings,
+                "checked_at_wat": _now_wat()}
     if ack.get("summary_authoritative") is not False:
         findings.append(_finding(
             "summary_basis",
@@ -485,8 +852,19 @@ def verify_acknowledgement(pack, ack, now=None,
         findings.append(_finding(
             "artefact_stale",
             "Acknowledgement read a different matrix than the pack."))
-    read = set(ack.get("row_ids_read") or [])
-    for row_id in sorted(_required_ids(pack)):
+    if derived_rows is not None:
+        required = {r["id"] for r in derived_rows
+                    if r.get("status") != "proven"}
+    else:
+        required = _required_ids(pack)
+    read_raw = ack.get("row_ids_read") or []
+    if not isinstance(read_raw, list):
+        findings.append(_finding(
+            "malformed_plan",
+            "Acknowledgement row_ids_read is not a list."))
+        read_raw = []
+    read = {r for r in read_raw if isinstance(r, str)}
+    for row_id in sorted(required):
         if row_id not in read:
             findings.append(_finding(
                 "missing_row",
@@ -497,6 +875,11 @@ def verify_acknowledgement(pack, ack, now=None,
             "ack_incomplete",
             "Acknowledgement names no agent. An unsigned record "
             "binds nobody."))
+    elif expected_agent is not None and ack.get("agent") != expected_agent:
+        findings.append(_finding(
+            "ack_incomplete",
+            "Acknowledgement agent %r is not the dispatched lane "
+            "identity %r." % (ack.get("agent"), expected_agent)))
     if ack.get("pack_generated_at_wat") != pack.get("generated_at_wat"):
         findings.append(_finding(
             "ack_incomplete",
@@ -518,13 +901,19 @@ def verify_acknowledgement(pack, ack, now=None,
             "ack_incomplete",
             "Acknowledgement carries no readable Nigerian time "
             "stamp."))
+    elif acked > now + timedelta(minutes=5):
+        findings.append(_finding(
+            "ack_incomplete",
+            "Acknowledgement time is in the future. Nobody "
+            "acknowledges a pack tomorrow."))
     elif generated is not None and acked < generated:
         findings.append(_finding(
             "ack_incomplete",
             "Acknowledgement time is before the pack was generated. "
             "Nobody reads a pack before it exists."))
     findings.extend(_check_artefacts(
-        pack, ack.get("artefact_fields_checked")))
+        pack, ack.get("artefact_fields_checked"),
+        expected_artefact_paths=expected_artefact_paths))
     return {"ok": not findings, "findings": findings,
             "checked_at_wat": _now_wat()}
 
@@ -543,6 +932,10 @@ def main(argv=None):
     pack_cmd.add_argument("--recorded-owner", action="append",
                           default=[],
                           help="coordinator-recorded deferral owner")
+    pack_cmd.add_argument("--recorded-coordinator", action="append",
+                          default=[],
+                          help="coordinator identity allowed to "
+                               "countersign a defer-all plan")
     pack_cmd.add_argument("--out", required=True)
     check_cmd = sub.add_parser("check", help="drift-check a plan")
     check_cmd.add_argument("--pack", required=True)
@@ -552,6 +945,16 @@ def main(argv=None):
     check_cmd.add_argument("--expected-head", action="append",
                            default=[], help="name=hash, repeatable")
     check_cmd.add_argument("--expected-matrix-sha256")
+    check_cmd.add_argument("--expected-artefact", action="append",
+                       default=[], help="coordinator-expected "
+                                        "artefact path, repeatable")
+    check_cmd.add_argument("--expected-recorded-owner", action="append",
+                       default=[])
+    check_cmd.add_argument("--expected-coordinator", action="append",
+                       default=[])
+    check_cmd.add_argument("--expected-pack-sha256",
+                       help="pack hash recorded outside "
+                            "agent-writable files")
     ack_cmd = sub.add_parser("ack", help="write an acknowledgement")
     ack_cmd.add_argument("--pack", required=True)
     ack_cmd.add_argument("--agent", required=True)
@@ -564,8 +967,30 @@ def main(argv=None):
     verify_cmd.add_argument("--expected-head", action="append",
                             default=[], help="name=hash, repeatable")
     verify_cmd.add_argument("--expected-matrix-sha256")
+    verify_cmd.add_argument("--expected-artefact", action="append",
+                       default=[], help="coordinator-expected "
+                                        "artefact path, repeatable")
+    verify_cmd.add_argument("--expected-recorded-owner", action="append",
+                       default=[])
+    verify_cmd.add_argument("--expected-coordinator", action="append",
+                       default=[])
+    verify_cmd.add_argument("--expected-pack-sha256",
+                       help="pack hash recorded outside "
+                            "agent-writable files")
+    verify_cmd.add_argument("--expected-agent",
+                            help="dispatched lane identity")
     args = parser.parse_args(argv)
 
+    try:
+        return _run(args)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "findings": [
+            {"code": "malformed_input", "message": str(exc)}]},
+            indent=2))
+        return 2
+
+
+def _run(args):
     if args.command == "pack":
         heads = dict(pair.split("=", 1) for pair in args.head)
         summary = ""
@@ -575,12 +1000,14 @@ def main(argv=None):
         pack = build_pack(args.matrix, args.artefact, heads,
                           json.loads(args.generation_json), summary,
                           args.registry,
-                          recorded_owners=args.recorded_owner)
+                          recorded_owners=args.recorded_owner,
+                          recorded_coordinators=args.recorded_coordinator)
         with open(args.out, "w") as fh:
             json.dump(pack, fh, indent=2)
         print("pack written: %s rows, %s required, summary "
-              "non-authoritative" % (len(pack["registry_rows"]),
-                                     len(pack["required_row_ids"])))
+              "non-authoritative, pack_sha256 %s"
+              % (len(pack["registry_rows"]),
+                 len(pack["required_row_ids"]), pack["pack_sha256"]))
         return 0
     with open(args.pack) as fh:
         pack = json.load(fh)
@@ -596,9 +1023,17 @@ def main(argv=None):
     expected_heads = dict(pair.split("=", 1)
                           for pair in args.expected_head)
     checker = check_plan if args.command == "check"         else verify_acknowledgement
-    result = checker(pack, payload, max_age_hours=args.max_age_hours,
-                     expected_heads=expected_heads or None,
-                     expected_matrix_sha256=args.expected_matrix_sha256)
+    kwargs = dict(
+        max_age_hours=args.max_age_hours,
+        expected_heads=expected_heads or None,
+        expected_matrix_sha256=args.expected_matrix_sha256,
+        expected_artefact_paths=args.expected_artefact or None,
+        expected_recorded_owners=args.expected_recorded_owner or None,
+        expected_coordinator_identities=args.expected_coordinator or None,
+        expected_pack_sha256=args.expected_pack_sha256)
+    if args.command == "verify-ack":
+        kwargs["expected_agent"] = args.expected_agent
+    result = checker(pack, payload, **kwargs)
     print(json.dumps(result, indent=2))
     return 0 if result["ok"] else 2
 
