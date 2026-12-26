@@ -208,7 +208,11 @@ class LegacyCornersTest(unittest.TestCase):
                 manifest)
             applied = gam.apply_backfill_to_events(
                 [dict(HOME_FIRST)], "2026-12-26", run_dir)
-            self.assertEqual(applied["consumed"].get("corners", 0), 1)
+            # One landed side is side consumption; fixture
+            # consumption needs both sides readable.
+            self.assertEqual(
+                applied["consumed_sides"].get("corners", 0), 1)
+            self.assertEqual(applied["consumed"].get("corners", 0), 0)
             # Tampered value no longer matches the bound hash.
             entry["value"] = {"for": 14.9, "against": 0.1,
                               "matches": 9}

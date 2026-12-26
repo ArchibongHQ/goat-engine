@@ -112,9 +112,13 @@ class GoogleApplyGroupingTest(unittest.TestCase):
             with self.subTest(shape=name):
                 entry, manifest_row = derived_entry(entry_ids)
                 applied = apply_case(entry, manifest_row, row_ids)
+                # One landed side is side consumption; fixture
+                # consumption needs both sides readable.
                 self.assertEqual(
-                    applied["consumed"].get("corners", 0), 1,
-                    applied["consumed"])
+                    applied["consumed_sides"].get("corners", 0), 1,
+                    applied["consumed_sides"])
+                self.assertEqual(
+                    applied["consumed"].get("corners", 0), 0)
 
     def test_rate_lawful_shapes_consume(self):
         for name, entry_ids, row_ids in LAWFUL:

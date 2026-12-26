@@ -302,8 +302,12 @@ class EqualBindingTest(unittest.TestCase):
                 / "evidence_manifest_2026-12-26.json", manifest)
             applied = gam.apply_backfill_to_events(
                 [dict(EVENT)], "2026-12-26", run_dir)
-        self.assertEqual(applied["consumed"].get("corners", 0), 1,
-                         applied["consumed"])
+        # One landed side is side consumption; fixture
+        # consumption needs both sides readable.
+        self.assertEqual(
+            applied["consumed_sides"].get("corners", 0), 1,
+            applied["consumed_sides"])
+        self.assertEqual(applied["consumed"].get("corners", 0), 0)
 
 
 if __name__ == "__main__":

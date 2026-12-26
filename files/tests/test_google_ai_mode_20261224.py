@@ -952,7 +952,8 @@ class BackfillPolicyTest(unittest.TestCase):
                 ["Alpha FC", "Beta FC"], {},
                 Path(tmp) / "ai_mode_xg.json", None,
                 ask_routes=routes, sleep_s=0, sleep=lambda s: None,
-                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE,
+                now=FIXED_NOW)
             self.assertFalse(stats["blocked"])
             self.assertTrue(stats["route_blocked"])
             self.assertEqual(stats["blocked_routes"], ["vm"])
@@ -1073,7 +1074,8 @@ class BackfillPolicyTest(unittest.TestCase):
                 Path(tmp) / "google_ai_mode" / "xg" /
                 "ai_mode_xg.json", xg_ask, sleep_s=0,
                 sleep=lambda s: None,
-                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE)
+                team_scopes=xg_scopes(["Alpha FC", "Beta FC"]), date=DATE,
+                now=FIXED_NOW)
             applied = gam.apply_backfill_to_events([event], DATE, tmp)
             filled = applied["events"][0]
             self.assertEqual(applied["consumed"]["stats"], 1)

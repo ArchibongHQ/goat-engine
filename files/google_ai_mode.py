@@ -2641,12 +2641,15 @@ def collect_xg(teams, structured_table, cache_path: Path,
                deadline_epoch: Optional[float] = None,
                ask_routes=None,
                team_priorities=None, team_scopes=None,
-               date=None) -> dict:
+               date=None, now=None) -> dict:
     """Expected goals for every team still missing structured data.
 
     Both teams from every daily fixture enter the queue when their
     structured record is absent. No query cap and no fixed budget
-    cap apply by default. max_queries and budget_s remain explicit
+    cap apply by default. now, when given, stamps fetched_at so a
+    replay or test fixture never reads as fetched after kickoff;
+    production callers leave it unset and the wall clock stamps.
+    max_queries and budget_s remain explicit
     caller controls for tests or a named stage window, never the
     default policy. Cached teams are not re-queried. Empty answers
     do not stop later teams. A captcha blocks that route and the
@@ -2666,6 +2669,10 @@ def collect_xg(teams, structured_table, cache_path: Path,
     table = load_json(cache_path, {})
     residual = residual_xg_teams(teams, structured_table)
     funnel = oracle_tool("xg_funnel")
+    # One stamp for the whole collect: the injected clock when the
+    # caller supplies one, else the wall clock at collect time.
+    fetched_stamp = (now.strftime("%Y-%m-%dT%H:%M:%SZ")
+                     if now is not None else utc_now_iso())
     def _needs_query(team):
         found = funnel.find_record(table, team)
         if found is None:
@@ -2715,7 +2722,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             stats["parsed"] += 1
             if payload:
                 table[key] = dict(payload, src=SOURCE_XG,
-                                  fetched_at=payload.get("fetched_at") or utc_now_iso())
+                                  fetched_at=payload.get("fetched_at") or fetched_stamp)
                 stats["matched"] += 1
             else:
                 table[key] = dict(rec, status="quarantined",
@@ -2903,8 +2910,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
                 "div": "", "src": SOURCE_XG,
                 "status": "quarantined",
                 "quarantine_reasons": found["_quarantine"],
-                "fetched_at": datetime.now(
-                    tz=timezone.utc).date().isoformat(),
+                "fetched_at": fetched_stamp[:10],
             }
             stats["parsed"] += 1
             _xg_stamp_classification(
@@ -2914,7 +2920,7 @@ def collect_xg(teams, structured_table, cache_path: Path,
             continue
         accepted_record = dict(
             found, src=SOURCE_XG,
-            fetched_at=found.get("fetched_at") or utc_now_iso())
+            fetched_at=found.get("fetched_at") or fetched_stamp)
         if candidate_reasons:
             # The accepted later route stands. The rejected
             # earlier candidates stay named on the record for
@@ -7735,7 +7741,8 @@ def run_backfill_stage(events, date: str, run_dir,
         cache_root(run_dir) / "xg" / "ai_mode_xg.json",
         ask_routes=xg_routes, live=False,
         deadline_epoch=deadline, team_priorities=team_priorities,
-        team_scopes=_team_xg_scopes(events, date), date=date)
+        team_scopes=_team_xg_scopes(events, date), date=date,
+        now=now)
     rate_routes = []
     if cloud_answers:
         rate_routes.append(("cloud", cloud_route))
