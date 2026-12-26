@@ -456,9 +456,55 @@ const deadPid = async () => {
 };
 const transactChild = (dir, path, lockWaitMs) => new Promise((resolve) => {
   const here = new URL('.', import.meta.url).pathname;
+  // Module hook swaps node:fs for local-services only and counts
+  // each exact sidecar append and lock read attempt before the
+  // real call throws. The retry count is the bound under test,
+  // not wall time, which also carries child startup and
+  // scheduling delay on a busy machine.
+  writeFileSync(join(dir, 'fs-wrapper.mjs'), `
+import * as real from 'fs';
+export const appendFileSync = (p, ...rest) => {
+  if (String(p) === process.env.B8_DB + '.lock-steals.log')
+    real.appendFileSync(process.env.B8_ATTEMPTS, 'append\\n');
+  return real.appendFileSync(p, ...rest);
+};
+export const closeSync = real.closeSync;
+export const existsSync = real.existsSync;
+export const fsyncSync = real.fsyncSync;
+export const fstatSync = real.fstatSync;
+export const linkSync = real.linkSync;
+export const lstatSync = real.lstatSync;
+export const mkdirSync = real.mkdirSync;
+export const openSync = real.openSync;
+export const readFileSync = (p, ...rest) => {
+  if (String(p) === process.env.B8_DB + '.lock')
+    real.appendFileSync(process.env.B8_ATTEMPTS, 'read\\n');
+  return real.readFileSync(p, ...rest);
+};
+export const readlinkSync = real.readlinkSync;
+export const realpathSync = real.realpathSync;
+export const renameSync = real.renameSync;
+export const statSync = real.statSync;
+export const utimesSync = real.utimesSync;
+export const writeSync = real.writeSync;
+export const unlinkSync = real.unlinkSync;
+`);
+  writeFileSync(join(dir, 'hooks.mjs'), `
+export async function resolve(specifier, context, next) {
+  if (specifier === 'node:fs'
+    && context.parentURL?.includes('local-services')) {
+    return { url: new URL('./fs-wrapper.mjs', import.meta.url).href,
+      shortCircuit: true };
+  }
+  return next(specifier, context);
+}
+`);
   const child = join(dir, 'transact.mjs');
   writeFileSync(child, `
-import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
+import { register } from 'node:module';
+register('./hooks.mjs', import.meta.url);
+const { createLocalDb } = await import(
+  ${JSON.stringify(join(here, '..', 'local-services.mjs'))});
 const db = createLocalDb({ path: process.env.B8_DB,
   lockWaitMs: Number(process.env.B8_WAIT) });
 try {
@@ -472,12 +518,26 @@ try {
     detail: e.detail || null }));
 }
 `);
-  const started = Date.now();
+  const attemptsPath = join(dir, 'attempts.log');
   execFile(process.execPath, [child],
-    { timeout: 5000, killSignal: 'SIGKILL',
-      env: { ...process.env, B8_DB: path, B8_WAIT: String(lockWaitMs) } },
-    (err, stdout) => resolve({ err, elapsedMs: Date.now() - started,
-      out: stdout ? JSON.parse(stdout) : null }));
+    // The hard timeout only stops a true hang. It is generous
+    // because child startup on a loaded machine is not part of
+    // the lock wait bound asserted by attempt count below.
+    { timeout: 30000, killSignal: 'SIGKILL',
+      env: { ...process.env, B8_DB: path, B8_WAIT: String(lockWaitMs),
+        B8_ATTEMPTS: attemptsPath } },
+    (err, stdout) => {
+      const lines = existsSync(attemptsPath)
+        ? readFileSync(attemptsPath, 'utf8').trim().split('\n')
+          .filter(Boolean)
+        : [];
+      resolve({ err,
+        attempts: {
+          append: lines.filter((line) => line === 'append').length,
+          read: lines.filter((line) => line === 'read').length,
+        },
+        out: stdout ? JSON.parse(stdout) : null });
+    });
 });
 
 test('B8 unwritable steal sidecar fails by name inside the wait bound', async () => {
@@ -487,9 +547,14 @@ test('B8 unwritable steal sidecar fails by name inside the wait bound', async ()
     { pid: await deadPid(), token: 'dead-owner', heartbeatAt: Date.now() }));
   // A directory at the sidecar path makes every steal append throw.
   mkdirSync(`${path}.lock-steals.log`);
-  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  const { err, attempts, out } = await transactChild(dir, path, 300);
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  // A 300ms wait with a 25ms pause between retries allows about
+  // thirteen attempts. Starvation can only lower the count, since
+  // the deadline is checked before each pause. Twenty is a safe
+  // ceiling that still catches a spin or an ignored deadline.
+  assert.ok(attempts.append >= 1 && attempts.append <= 20,
+    `append attempts ${attempts.append} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.sidecar, 'append_failed');
@@ -503,9 +568,10 @@ test('B8 unreadable lock path fails by name inside the wait bound', async () => 
   const path = join(dir, 'db.json');
   // A directory at the lock path makes every lock read throw.
   mkdirSync(`${path}.lock`);
-  const { err, elapsedMs, out } = await transactChild(dir, path, 300);
+  const { err, attempts, out } = await transactChild(dir, path, 300);
   assert.equal(err, null, 'child must return, not be killed by timeout');
-  assert.ok(elapsedMs < 4000, `elapsed ${elapsedMs}ms inside hard bound`);
+  assert.ok(attempts.read >= 1 && attempts.read <= 20,
+    `read attempts ${attempts.read} inside retry bound`);
   assert.equal(out.ok, false);
   assert.equal(out.code, 'claim_persistence_failed');
   assert.equal(out.detail?.lock, 'unreadable');
