@@ -122,9 +122,15 @@ REGISTRY = {
     # labelled context only, at weight zero.
     "betfair_exchange": _family(
         "consensus_prediction", "exchange price reference",
-        "Football-data average, maximum, and Betfair Exchange "
-        "closing columns already wired, plus the OddsPapi sharp "
-        "reference route, for closing-line measurement only.",
+        "No producer yet. Football-data Betfair Exchange columns "
+        "exist only on past played matches, with no Sportradar "
+        "event identifier and no upcoming fixture row, so nothing "
+        "converts them into a record for a fixture still to play. "
+        "The family stays missing with this reason named until a "
+        "lawful producer writes exchange records keyed by the "
+        "Sportradar event identifier. Closing-line measurement "
+        "from past matches is a separate scoring use and never "
+        "fills this family.",
         _CONSENSUS_BLOCKER,
         "analysis, selection, confidence, slip ranking, and daily scoring",
         "decision_maker"),

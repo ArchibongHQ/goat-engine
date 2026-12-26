@@ -402,8 +402,12 @@ def records_from_run_files(work_dir, events, retrieved_at):
 
     The live odds consensus family reads the independent book
     comparison file already acquired in the run folder. The Betfair
-    exchange family reads exchange columns when a football data file
-    in the run folder carries them. The fixture intel family reads
+    exchange family has no producer here: football-data Betfair
+    Exchange columns exist only on past played matches, with no
+    Sportradar event identifier and no upcoming fixture row, so
+    this function adds no betfair_exchange record and the family
+    stays missing with the reason named by the restoration
+    module. The fixture intel family reads
     preview records already acquired through the lawful preview
     route. Perplexity, Google AI Mode and Gemini records are never
     synthesised from preview, injury or expected goals rows: those

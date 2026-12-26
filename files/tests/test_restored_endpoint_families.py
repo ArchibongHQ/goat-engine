@@ -147,5 +147,44 @@ class TestAttach(unittest.TestCase):
         self.assertGreater(signal["score"], 0.0)
 
 
+class TestBetfairClaimHonesty(unittest.TestCase):
+    # Lane 1152, 26 Dec 2026. Two written claims said football-data
+    # Betfair Exchange columns were already wired into this family.
+    # No code adds a betfair_exchange record: the columns exist only
+    # on past played matches in parsed rows, with no Sportradar
+    # event identifier and no upcoming fixture row. The claims must
+    # stay honest until a real producer exists.
+    def test_registry_names_missing_betfair_producer(self):
+        route = ref.REGISTRY["betfair_exchange"]["lawful_route"]
+        self.assertNotIn("already wired", route.lower())
+        self.assertIn("no producer", route.lower())
+
+    def test_decision_sources_docstring_names_missing_producer(self):
+        import decision_sources as ds
+        doc = ds.records_from_run_files.__doc__ or ""
+        self.assertNotIn("reads exchange columns", doc)
+        self.assertIn("Betfair", doc)
+        self.assertIn("no producer", doc)
+
+    def test_football_data_columns_yield_no_betfair_record(self):
+        # Synthetic run folder: a football data file carrying
+        # Betfair Exchange columns for a past match must not become
+        # a present record for an upcoming fixture. Identity cannot
+        # be proven, so the family stays missing.
+        import json
+        import tempfile
+        import decision_sources as ds
+        with tempfile.TemporaryDirectory() as work_dir:
+            with open(os.path.join(work_dir, "football_data.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump({"blocks": {"sr:match:12345678": {
+                    "BFEH": 2.0, "BFED": 3.4, "BFEA": 3.8,
+                    "BFECH": 1.95, "BFECD": 3.5, "BFECA": 4.0}}},
+                    handle)
+            records = ds.records_from_run_files(
+                work_dir, [event()], NOW)
+        self.assertNotIn("betfair_exchange", records)
+
+
 if __name__ == "__main__":
     unittest.main()
