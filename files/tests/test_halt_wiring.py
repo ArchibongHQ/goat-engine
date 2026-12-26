@@ -7,6 +7,7 @@ Held diagnostic, record only, and library caller guarded entries
 must carry no top guard, exactly as the inventory states.
 """
 import ast
+import json
 import os
 import sys
 import unittest
@@ -107,6 +108,26 @@ class ShippingWiringTest(unittest.TestCase):
             ("sync_run_folder.py", "sync"),
             ("stage_run_chain.py", "stage_chain"),
         })
+
+
+class ManifestWordingTest(unittest.TestCase):
+    def test_manifest_opening_states_wiring_truth(self):
+        # The manifest note must not claim the checker is unwired
+        # now that every shipping entry imports it. A stale note
+        # can mislead the slot into dropping the checker or its
+        # record from the sync set.
+        path = os.path.join(FILES, "gate_modules_manifest.json")
+        with open(path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        why = manifest["import_closure_why"]
+        self.assertNotIn("neither is imported by a core module",
+                         why)
+        self.assertNotIn("named companion exception", why)
+        self.assertIn(
+            "halt_gate.py is imported inside every shipping "
+            "entry", why)
+        self.assertIn("halt_record.json", manifest["import_closure"])
+        self.assertIn("halt_gate.py", manifest["import_closure"])
 
 
 class BehaviourRefusalTest(unittest.TestCase):
