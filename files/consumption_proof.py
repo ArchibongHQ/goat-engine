@@ -159,6 +159,16 @@ def _fail(failures, mechanism_id, code, message):
                      "message": message})
 
 
+def _record(value):
+    """A record value, or the missing record for anything else.
+
+    A hostile or corrupted ledger can carry a plain string where
+    a record belongs. Reading it as the missing record lets the
+    existing named failures fire instead of crashing.
+    """
+    return value if isinstance(value, dict) else {}
+
+
 def _is_count(value):
     return isinstance(value, int) and not isinstance(value, bool) \
         and value >= 0
@@ -369,7 +379,7 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
 
 
 def _check_counts(row, mechanism_id, failures):
-    counts = row.get("counts") or {}
+    counts = _record(row.get("counts"))
     if not str(row.get("unit") or "").strip():
         _fail(failures, mechanism_id, "unit_missing",
               "The counts carry no unit, so the denominator "
@@ -489,7 +499,7 @@ def _absent_proof_fields(row):
 
 
 def _check_proof_fields(row, mechanism_id, failures):
-    trace = row.get("caller_trace") or {}
+    trace = _record(row.get("caller_trace"))
     path = trace.get("production_path")
     if not str(trace.get("entrypoint") or "").strip() \
             or not isinstance(path, list) or not path \
@@ -506,7 +516,7 @@ def _check_proof_fields(row, mechanism_id, failures):
               "The caller trace carries no evidence kind and hash. "
               "Asserted paths are not a trace.")
 
-    artefact = row.get("artefact") or {}
+    artefact = _record(row.get("artefact"))
     if not str(artefact.get("path") or "").strip() \
             or not str(artefact.get("field") or "").strip():
         _fail(failures, mechanism_id, "artefact_field_missing",
@@ -519,7 +529,7 @@ def _check_proof_fields(row, mechanism_id, failures):
               "so the field claim cannot be checked against the "
               "frozen bytes.")
 
-    reflection = row.get("board_reflection") or {}
+    reflection = _record(row.get("board_reflection"))
     if not str(reflection.get("artefact") or "").strip() \
             or not str(reflection.get("field") or "").strip():
         _fail(failures, mechanism_id, "board_reflection_missing",
@@ -784,7 +794,7 @@ def _extract_field(document, field):
         if isinstance(current, dict) and part in current:
             current = current[part]
         elif isinstance(current, list) and part.isdigit() \
-                and int(part) < len(current):
+                and len(part) <= 10 and int(part) < len(current):
             current = current[int(part)]
         else:
             return _MISSING
@@ -926,8 +936,8 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
                   "The caller expected proof identity for %s %s."
                   % (mechanism_id, fault))
         return True
-    artefact = row.get("artefact") or {}
-    reflection = row.get("board_reflection") or {}
+    artefact = _record(row.get("artefact"))
+    reflection = _record(row.get("board_reflection"))
     for label, claimed, pinned in (
             ("artefact path", artefact.get("path"),
              entry.get("artefact_path")),
@@ -951,7 +961,7 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
 def _verify_trace_evidence(run_dir, row, mechanism_id, failures,
                            verified, required):
     """Returns True when carried trace proof could not be verified."""
-    trace = row.get("caller_trace") or {}
+    trace = _record(row.get("caller_trace"))
     if not required and not _trace_proof_shaped(row):
         return False
     if not str(trace.get("evidence_artefact") or "").strip():
@@ -994,7 +1004,7 @@ def _verify_mutation_evidence(run_dir, row, mechanism_id, failures,
     field extracted from the before and after artefacts. An
     arbitrary file with a correct hash is not a replay.
     """
-    control = row.get("mutation_control") or {}
+    control = _record(row.get("mutation_control"))
     if not required and not _mutation_proof_shaped(row):
         return False
     raws = {}
@@ -1083,14 +1093,14 @@ def _verify_row_proof_at_gate(run_dir, row, mechanism_id, failures,
     if _verify_trace_evidence(run_dir, row, mechanism_id, failures,
                               verified, required):
         unverified.append("caller_trace")
-    artefact = row.get("artefact") or {}
+    artefact = _record(row.get("artefact"))
     if required or _artefact_proof_shaped(row):
         _verify_gate_json_value(
             run_dir, artefact.get("path"), artefact.get("sha256"),
             artefact.get("field"), artefact.get("readback_value"),
             mechanism_id, failures, verified, "artefact readback",
             "gate_readback_mismatch")
-    reflection = row.get("board_reflection") or {}
+    reflection = _record(row.get("board_reflection"))
     if required or _reflection_proof_shaped(row):
         _verify_gate_json_value(
             run_dir, reflection.get("artefact"),
@@ -1237,7 +1247,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
         _today_for_tests=_today_for_tests)
     failures.extend(record["failures"])
 
-    stamp = ledger.get("producer_stamp") or {}
+    stamp = _record(ledger.get("producer_stamp"))
     if not str(expected_producer or "").strip() \
             or stamp.get("producer") != expected_producer:
         _fail(failures, "", "producer_identity_mismatch",
@@ -1263,7 +1273,7 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
         if not isinstance(row, dict):
             continue
         mechanism_id = str(row.get("mechanism_id") or "")
-        counts = row.get("counts") or {}
+        counts = _record(row.get("counts"))
         source = row.get("requeries_source")
         if isinstance(source, dict) and source.get("path"):
             _verify_gate_json_value(
