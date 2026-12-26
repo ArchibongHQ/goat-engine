@@ -441,7 +441,7 @@ function dailyReport(board, tier, slips, freeTrialSlip = null) {
           .map((x) => ({ category: x.category, name: x.name, code: x.code, legs: x.legs,
             combinedOdds: x.combinedOdds, status: x.status, locked: false })),
     note: preview
-      ? 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. Every other code and the full fixtures need a paid plan.'
+      ? 'Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only. It stays visible for 24 hours, then disappears. Every other code and the full fixtures need a paid plan.'
       : 'Daily report for your plan. Empty categories ship empty, never padded.',
   };
 }
@@ -502,12 +502,12 @@ export function boardForTier(board, tier = 'free-trial', { freeTrialSlip = null,
     freeTrialSlip: revealed,
     freeTrialRevealState: revealState,
     freeTrialNote: revealed
-      ? 'Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day.'
+      ? 'Your one Free Trial 3 odds code, sent the day after signup. It stays on your dashboard for 24 hours, then disappears.'
       : revealState === 'already-revealed'
         ? 'Your one Free Trial code has already been shown. It is not shown again.'
         : revealState === 'trial_expired'
-          ? 'Your one coded 3 odds day has passed, so the Free Trial code does not carry to another coded day.'
-          : 'No coded 3 odds slip today. An unavailable day does not use the reveal; the next coded day is the one reveal day, and nothing is padded.',
+          ? 'Your one Free Trial code has had its 24 hours and is gone.'
+          : 'No 3 odds code to send today. Your one Free Trial code is not used up, and nothing is padded.',
     dailyReport: dailyReport(view, 'free-trial', [], revealed),
     feelingLucky,
   };

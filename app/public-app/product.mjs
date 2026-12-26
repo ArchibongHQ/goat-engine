@@ -1,6 +1,11 @@
 // Product surfaces decided 17 Dec 2026 (Decisions 41 to 48), wired
 // into the subscriber app, with Peter's correction of 20 Dec 2026:
 // the Free Trial value is the 3 odds slip code shown one time only.
+// Peter simplified the trial on 26 Dec 2026 to four steps: signup,
+// next day 3 odds code once for a trial user who never received
+// it, shown on the signed-in dashboard, gone after 24 hours. No
+// board identity secret gates the trial path; that proof stays
+// separate for paid surfaces that need it.
 // Referral give 3 get 3, founding badge and price
 // lock, cancellation hard wall, live scores by AI search shape, and
 // conversion fan-out shape. Local beta only: no money moves, no live
@@ -207,8 +212,14 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         revealed: Boolean(row.freeTrialCodeRevealedAt),
         revealedAt: row.freeTrialCodeRevealedAt || null,
         boardDate: row.freeTrialCodeBoardDate || null,
+        // Simple trial: the code is sent once, then visible on
+        // the signed-in dashboard for 24 hours from when it was
+        // sent, then it disappears and never comes back.
+        sentAt: row.freeTrialCodeRevealedAt || null,
+        visibleUntil: row.freeTrialCodeRevealedAt
+          ? row.freeTrialCodeRevealedAt + DAY : null,
       },
-      note: 'One coded 3 odds day only, no card, no chat. Withheld, empty, or unknown days before that coded day do not use the reveal. If the coded day passes unrevealed, it does not carry to another coded day.',
+      note: 'Sign up for the trial and the next day 3 odds code is sent to your dashboard one time only, if you have never received it. It stays visible for 24 hours, then disappears. No card, no chat.',
     };
   };
 
@@ -1035,7 +1046,7 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
     trialStatus(userId) {
       const row = trialRow(userId);
       return row ? { ok: true, trial: trialView(row) }
-        : { ok: true, trial: null, note: 'Trial not started. One coded 3 odds day only, no card, no chat. Withheld or empty days before that coded day do not use the reveal.' };
+        : { ok: true, trial: null, note: 'Trial not started. Sign up and the next day 3 odds code is sent to your dashboard one time only, visible for 24 hours. No card, no chat.' };
     },
     // Publication seam: record one board day in the coded-day
     // registry, hashes only, in date order. Claim evaluation
@@ -1071,13 +1082,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       }
       return { ok: true, dryRun, counts };
     },
+    // Simple trial signup, Peter 26 Dec 2026: record the signup
+    // day only. No board is read, recorded, or bound here, and no
+    // code is shown at signup. The next day board sends the code.
     startTrial(userId) {
-      const board = getBoard();
-      let obs;
-      try { obs = observeBoard(board); } catch {
-        obs = { boardDate: null, status: 'malformed',
-          reason: 'board_malformed', identity: null };
-      }
       const t = now();
       const today = lagosDateOf(t);
       let outcome = null;
@@ -1088,51 +1096,20 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
             outcome = { ok: false, reason: 'trial_already_used' };
             return { commit: false };
           }
-          // SEC-015: a deleted account that rejoins under the same
-          // identity carries this flag from its tombstone, so delete
-          // and rejoin cannot mint a second one-time trial. The
-          // tombstone itself is never changed by B8 migration.
+          // A deleted account that rejoins under the same identity
+          // carries this flag from its tombstone, so delete and
+          // rejoin cannot mint a second one-time trial.
           const owner = (data.users || []).find((u) => u.id === userId);
           if (owner?.trialUsedBeforeDeletion) {
             outcome = { ok: false, reason: 'trial_already_used' };
             return { commit: false };
           }
-          // Lane759: a future board records nothing at start, the
-          // same guard publish applies, so signup on an early board
-          // cannot wedge the registry. A stale board records late in
-          // order, the named unavailable downside, but never binds
-          // the trial to its past date.
-          const futureBoard = Boolean(obs.boardDate && obs.boardDate > today);
-          if (!futureBoard && obs.status !== 'malformed'
-            && !publicationOutOfOrder(data, obs)) {
-            recordObservation(data, obs);
-          }
-          // Started board date is Lagos today, the signup day. Only
-          // a coded board dated today binds available to today; a
-          // stale or future coded board starts carryover pending, so
-          // the sole coded day is the next coded day from today.
-          const startedBoardDate = today;
-          // No code is captured or shown at trial start. Reveal is
-          // one coded day only, claimed through claimFreeTrialCode.
           const row = { userId, startedAt: t, expiresAt: t + TRIAL_DAYS * DAY,
-            boardDate: startedBoardDate,
+            boardDate: today,
             freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null,
-            freeTrialCode: blankState({ startedAt: t }, startedBoardDate) };
-          if (obs.status === 'coded' && obs.boardDate === today) {
-            row.freeTrialCode.state = 'available';
-            row.freeTrialCode.eligibleCodedBoardDate = obs.boardDate;
-            row.freeTrialCode.revealDeadlineDate = obs.boardDate;
-          } else {
-            row.freeTrialCode.carryoverPending = true;
-            row.freeTrialCode.unavailableDays.push({
-              boardDate: startedBoardDate, generationId: null,
-              reason: futureBoard ? 'board_publication_future_date'
-                : obs.status === 'coded' ? 'coded_day_expired'
-                  : obs.reason });
-          }
+            freeTrialCode: blankState({ startedAt: t }, today) };
           data.trials.push(row);
-          appendAudit(data, 'trial.started',
-            { userId, boardDate: startedBoardDate });
+          appendAudit(data, 'trial.started', { userId, boardDate: today });
           outcome = { ok: true, row };
           return { commit: true };
         });
@@ -1142,15 +1119,15 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
       }
       return outcome.ok ? { ok: true, trial: trialView(outcome.row) } : outcome;
     },
-    // The one coded Free Trial claim. Category validation runs
-    // first; Enhanced and every other category refuse by name and
-    // never substitute. Evaluation, registry record, and a claim
-    // intent commit in one locked transaction; the claim journal
-    // row, trial state, and audit row commit together in a second
-    // locked transaction. The slip returns only after that commit.
-    // A crashed or unknown final commit leaves the intent behind,
-    // so a retry refuses and never reshows the code. Trial access
-    // expiry never blocks the preserved sole coded day reveal.
+    // The simple one-time trial code, Peter 26 Dec 2026. A trial
+    // user who has never received it gets the 3 odds slip from
+    // the first coded board dated after the signup day. It then
+    // shows on the signed-in dashboard for 24 hours from when it
+    // was sent, then disappears and never comes back. A board
+    // with no code sends nothing and does not use it up. No board
+    // identity record or vault secret gates this path; the
+    // signed-in account is the identity. The code value itself
+    // is never stored, only its hash in the claim journal.
     claimFreeTrialCode(userId, board, { requestedCategory = 'three_odds' } = {}) {
       if (requestedCategory === 'three_odds_enhanced') {
         return refusal('category_not_free_trial', 'enhanced_not_free_trial');
@@ -1159,10 +1136,10 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
         return refusal('category_not_free_trial', 'category_not_free_trial');
       }
       const slip = boardSlip(board);
-      const obs = observeBoard(board);
-      let phase;
+      const boardDate = validDate(board?.date) ? board.date : null;
+      let result;
       try {
-        phase = runTransact((data) => {
+        result = runTransact((data) => {
           ensureB8(data);
           const row = data.trials.find((x) => x.userId === userId);
           if (!row) {
@@ -1170,143 +1147,61 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
               result: refusal('trial_not_started', 'trial_not_started') };
           }
           const state = ensureState(data, row);
-          if (state.state === 'revealed'
-            || data.freeTrialClaims.some((c) => c.userId === userId)) {
+          const sentAt = row.freeTrialCodeRevealedAt || null;
+          if (sentAt) {
+            // Already sent once. Visible for 24 hours on the
+            // dashboard, then gone for good.
+            if (now() < sentAt + DAY && slip?.code
+              && boardDate === row.freeTrialCodeBoardDate) {
+              return { commit: false,
+                result: { slip, state: 'revealed', reason: null,
+                  boardDate } };
+            }
             return { commit: false,
               result: refusal('already-revealed', 'already_revealed') };
           }
-          if (state.state === 'expired') {
-            return { commit: false,
-              result: refusal('trial_expired', 'coded_day_expired') };
-          }
-          if (data.freeTrialClaimIntents.some((c) => c.userId === userId)) {
-            return { commit: false, result: refusal('already-revealed',
-              'claim_conflict_already_revealed') };
-          }
-          // Lane759 date guard on the claim path. Malformed shape
-          // fails closed by name. A future board reveals nothing
-          // early and records nothing. A coded board dated before
-          // Lagos today is the expired sole coded day: it refuses
-          // trial_expired, journals nothing, and commit false
-          // leaves trial state unchanged. Stale unavailable boards
-          // still record late in order below, the named downside.
-          if (obs.status === 'malformed') {
-            return { commit: false,
-              result: refusal('board_malformed', 'board_malformed') };
-          }
-          const today = lagosDateOf(now());
-          if (obs.boardDate && obs.boardDate > today) {
-            return { commit: false, result: refusal('future_board',
-              'board_publication_future_date') };
-          }
-          if (obs.status === 'coded' && obs.boardDate < today) {
-            return { commit: false,
-              result: refusal('trial_expired', 'coded_day_expired') };
-          }
-          const startedBoardDate = validDate(state.startedBoardDate)
+          const signupDate = validDate(state.startedBoardDate)
             ? state.startedBoardDate
             : lagosDateOf(row.startedAt || now());
-          if (!obs.boardDate || obs.boardDate < startedBoardDate) {
+          if (!boardDate || boardDate <= signupDate) {
+            // Signup day itself, or no dated board: nothing yet.
+            // The code comes with the next day board.
             return { commit: false,
-              result: refusal('empty-today', 'board_unavailable') };
+              result: refusal('awaiting_next_day', 'awaiting_next_day') };
           }
-          // Identity known mismatch names mismatch before order,
-          // even on an earlier date, and records nothing.
-          if (obs.status === 'identity_mismatch') {
+          if (board?.status !== 'published' || !slip?.code
+            || slip.category !== 'three_odds') {
+            // No coded 3 odds slip on this board. Nothing is
+            // sent and the one time code is not used up.
             return { commit: false,
-              result: refusal('empty-today', 'board_identity_mismatch') };
+              result: refusal('empty-today',
+                board?.status === 'withheld' ? 'board_withheld'
+                  : 'three_odds_empty') };
           }
-          if (publicationOutOfOrder(data, obs)) {
-            return { commit: false,
-              result: refusal('publication_out_of_order',
-                'board_publication_out_of_order') };
-          }
-          if (recordObservation(data, obs)) {
-            return { commit: false,
-              result: refusal('empty-today', 'board_identity_mismatch') };
-          }
-          if (obs.status !== 'coded'
-            && !state.unavailableDays.some((u) => u.boardDate === obs.boardDate)) {
-            state.unavailableDays.push({ boardDate: obs.boardDate,
-              generationId: null, reason: obs.reason });
-          }
-          if (!historyComplete(data, row, obs.boardDate)) {
-            return { commit: true, result: refusal('empty-today',
-              'coded_day_history_unavailable') };
-          }
-          const first = firstCodedDate(data, startedBoardDate);
-          if (first && first < obs.boardDate) {
-            state.state = 'expired';
-            state.eligibleCodedBoardDate = first;
-            state.revealDeadlineDate = first;
-            state.carryoverPending = false;
-            return { commit: true,
-              result: refusal('trial_expired', 'coded_day_expired') };
-          }
-          if (obs.status !== 'coded') {
-            state.state = 'awaiting_coded_day';
-            state.carryoverPending = true;
-            return { commit: true, result: refusal('empty-today', obs.reason) };
-          }
-          const carryoverUsed = state.unavailableDays
-            .some((u) => validDate(u.boardDate)
-              && u.boardDate < obs.boardDate);
-          state.state = 'available';
-          state.eligibleCodedBoardDate = obs.boardDate;
-          state.revealDeadlineDate = obs.boardDate;
-          state.carryoverPending = false;
-          const intent = { claimId: `ftc-${randomBytes(8).toString('hex')}`,
-            userId, ...obs.identity, carryoverUsed, createdAt: now() };
-          data.freeTrialClaimIntents.push(intent);
-          return { commit: true, intent };
-        });
-      } catch (e) { return claimFailed(e); }
-      if (phase.result) return phase.result;
-      const intent = phase.intent;
-      try {
-        const final = runTransact((data) => {
-          ensureB8(data);
-          const row = data.trials.find((x) => x.userId === userId);
-          const held = data.freeTrialClaimIntents
-            .find((c) => c.claimId === intent.claimId);
-          if (data.freeTrialClaims.some((c) => c.userId === userId)) {
-            data.freeTrialClaimIntents = data.freeTrialClaimIntents
-              .filter((c) => c.claimId !== intent.claimId);
-            return { commit: true, result: refusal('already-revealed',
-              'claim_conflict_already_revealed') };
-          }
-          if (!row || !held) {
-            return { commit: false, result: refusal('claim_failed',
-              'claim_outcome_unknown') };
-          }
-          const claim = { claimId: held.claimId, userId,
-            category: 'three_odds', boardDate: held.boardDate,
-            generationId: held.generationId,
-            legIdentityHash: held.legIdentityHash ?? null,
-            legIdentityHashLimit: held.legIdentityHashLimit
-              ?? (held.legIdentityHash
-                ? null : 'leg_hash_unproven_stripped_slip'),
-            codeHash: held.codeHash,
-            legCount: held.legCount, combinedOdds: held.combinedOdds,
-            revealedAt: now(), carryoverUsed: held.carryoverUsed };
+          const claim = { claimId: `ftc-${randomBytes(8).toString('hex')}`,
+            userId, category: 'three_odds', boardDate,
+            generationId: board.generationId || board.generation_id || null,
+            legIdentityHash: legIdentityHash(slip),
+            codeHash: b8Hash('code', String(slip.code)),
+            legCount: Array.isArray(slip.legs) ? slip.legs.length
+              : (Number.isInteger(slip.legs) ? slip.legs : null),
+            combinedOdds: slip.combinedOdds ?? slip.combined_odds ?? null,
+            revealedAt: now(), carryoverUsed: false };
           data.freeTrialClaims.push(claim);
-          const state = ensureState(data, row);
           state.state = 'revealed';
           state.claim = claim;
-          state.carryoverUsed = held.carryoverUsed;
+          state.eligibleCodedBoardDate = boardDate;
+          state.revealDeadlineDate = boardDate;
+          state.carryoverPending = false;
           row.freeTrialCodeRevealedAt = claim.revealedAt;
-          row.freeTrialCodeBoardDate = claim.boardDate;
-          data.freeTrialClaimIntents = data.freeTrialClaimIntents
-            .filter((c) => c.claimId !== intent.claimId);
+          row.freeTrialCodeBoardDate = boardDate;
           appendAudit(data, 'trial.free_trial_code_revealed',
-            { userId, boardDate: claim.boardDate,
-              generationId: claim.generationId, claimId: claim.claimId });
-          return { commit: true, revealed: true };
+            { userId, boardDate, claimId: claim.claimId });
+          return { commit: true,
+            result: { slip, state: 'revealed', reason: null, boardDate } };
         });
-        if (final.result) return final.result;
       } catch (e) { return claimFailed(e); }
-      return { slip, state: 'revealed', reason: null,
-        boardDate: intent.boardDate };
+      return result.result;
     },
     // Compatibility wrapper: implicit board reads request only
     // three_odds, never Enhanced.
