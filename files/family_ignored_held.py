@@ -77,6 +77,11 @@ def _judge_prior(prior):
                     "prior_contribution_weight_not_finite_number"})
             ignored_families.add(family)
             continue
+        if any(item["family"] == family for item in valid):
+            ignored.append({
+                "family": _echo_family(family),
+                "reason": "prior_contribution_duplicate_family"})
+            continue
         valid.append(row)
     return valid, ignored, ignored_families
 
@@ -130,7 +135,13 @@ def evaluate_family_ignored(records):
         kept = _fresh_kept(record.get("fresh_votes"),
                            valid_families)
         kept_families = [vote["family"] for vote in kept]
-        wanted = sum(float(vote["weight"]) for vote in kept)
+        wanted = 0.0
+        for vote in kept:
+            weight = float(vote["weight"])
+            if weight > 0 and wanted > sys.float_info.max - weight:
+                wanted = sys.float_info.max
+            else:
+                wanted += weight
         remaining = ds.TOTAL_WEIGHT_CAP - spent
         combined = min(wanted, remaining) if remaining > 0 else 0.0
         moving_again = [_echo_family(name)
@@ -145,12 +156,14 @@ def evaluate_family_ignored(records):
             fails_open_count += 1
         rows.append({
             "index": index,
-            "valid_prior_families": valid_families,
+            "valid_prior_families": [
+                _echo_family(name) for name in valid_families],
             "valid_spent_weight": round(spent, 6),
             "ignored": ignored,
             "ignored_families_moving_again": moving_again,
             "ignored_beside_fresh_movement": ignored_beside_fresh,
-            "fresh_families_kept": kept_families,
+            "fresh_families_kept": [
+                _echo_family(name) for name in kept_families],
             "fresh_wanted_weight": round(wanted, 6),
             "fresh_combined_weight": round(combined, 6),
             "cap": ds.TOTAL_WEIGHT_CAP,

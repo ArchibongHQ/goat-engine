@@ -215,6 +215,45 @@ class TestFamilyIgnoredHeld(unittest.TestCase):
             self.assertTrue(row["fails_open"], prior)
             self.assertEqual(report["fails_open_count"], 1, prior)
 
+    def test_huge_finite_wanted_weights_stay_finite(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [],
+            "fresh_votes": [
+                {"family": "a_family", "weight": 1e308},
+                {"family": "b_family", "weight": 1e308}]}])
+        row = report["records"][0]
+        self.assertTrue(math.isfinite(row["fresh_wanted_weight"]))
+        self.assertTrue(math.isfinite(row["fresh_combined_weight"]))
+        json.dumps(report, allow_nan=False)
+
+    def test_valid_and_fresh_family_echo_bounded(self):
+        name = "y" * 5000
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [{"family": name, "weight": 0.10}],
+            "fresh_votes": [{"family": "z" * 5000, "weight": 0.10}]}])
+        row = report["records"][0]
+        self.assertLessEqual(len(row["valid_prior_families"][0]), 80)
+        self.assertLessEqual(len(row["fresh_families_kept"][0]), 80)
+        self.assertIn("5000 chars", row["valid_prior_families"][0])
+        self.assertIn("5000 chars", row["fresh_families_kept"][0])
+
+    def test_duplicate_valid_prior_named_and_spent_once(self):
+        report = held.evaluate_family_ignored([{
+            "prior_contributions": [
+                {"family": "betfair_exchange", "weight": 0.12},
+                {"family": "betfair_exchange", "weight": 0.12}],
+            "fresh_votes": fresh("live_odds_consensus")}])
+        row = report["records"][0]
+        self.assertEqual(row["valid_prior_families"],
+                         ["betfair_exchange"])
+        self.assertAlmostEqual(row["valid_spent_weight"], 0.12)
+        self.assertEqual(
+            row["ignored"],
+            [{"family": "betfair_exchange",
+              "reason": "prior_contribution_duplicate_family"}])
+        self.assertTrue(all(
+            value is False for value in report["grants"].values()))
+
     def test_command_line_not_a_list_record_counts(self):
         records = [{"prior_contributions": "junk",
                     "fresh_votes": fresh("betfair_exchange")}]
