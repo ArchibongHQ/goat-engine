@@ -146,8 +146,14 @@ def post_share(payload, timeout=60):
             resp = json.loads(out.stdout.decode("utf-8"))
         except ValueError:
             return None, "AMBIGUITY: E3 POST unparseable response — never retried"
-        if resp.get("bizCode") != 10000 or not (resp.get("data") or {}).get("shareCode"):
-            return None, f"E3 business failure: {json.dumps(resp)[:400]}"
+        data_obj = resp.get("data") if isinstance(resp, dict) else None
+        if not isinstance(resp, dict) \
+                or resp.get("bizCode") != 10000 \
+                or not isinstance(data_obj, dict) \
+                or not data_obj.get("shareCode"):
+            return None, (
+                "E3 business failure: %s"
+                % booking_journal.safe_response_label(resp))
         data = resp["data"]
         try:
             code, load_url = booking_links.validated_code_info(data)
@@ -167,10 +173,8 @@ def load_journal():
     if not os.path.exists(JOURNAL):
         return {"date": DATE, "run": "early_pass", "slips": {}}
     try:
-        with open(JOURNAL, encoding="utf-8") as f:
-            data = json.load(f)
-        return booking_journal.validate_journal(data)
-    except (OSError, ValueError) as e:
+        return booking_journal.load_journal_file(JOURNAL)
+    except (OSError, ValueError, RecursionError) as e:
         print(f"ABORT: booking journal {JOURNAL} is corrupt/unreadable: {e}")
         print("A corrupt journal is never treated as empty — it may hold live codes.")
         sys.exit(2)
@@ -305,8 +309,11 @@ def bind_live(leg, event_cache):
         event_cache[eid] = get_json(url)
         time.sleep(PACE)
     d = event_cache[eid]
-    if d.get("bizCode") != 10000 or not d.get("data"):
-        return None, f"fetch_failed:bizCode_{d.get('bizCode')}"
+    if not isinstance(d, dict) or d.get("bizCode") != 10000 \
+            or not isinstance(d.get("data"), dict) \
+            or not d.get("data"):
+        return None, ("fetch_failed:bizCode_%s"
+                      % booking_journal.safe_biz_code_label(d))
     data = d["data"]
     est = data.get("estimateStartTime")
     if est:

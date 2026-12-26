@@ -41,6 +41,7 @@ import sys
 sys.path.insert(0, os.path.expanduser(
     "~/workspace/goals/daily-oracle-report-pipeline/files"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import booking_journal  # noqa: E402
 import slip_builder  # noqa: E402
 
 
@@ -129,8 +130,11 @@ def plan_prune(journal, internal_by_name):
                     to_remove.append(key)
                 else:
                     ambiguous.append(
-                        f"{canon}: alias {key!r} (code {code!r}) does not "
-                        f"match kept {keep!r} (code {keep_code!r}) — left")
+                        f"{canon}: alias {key!r} (code hash "
+                        f"{hashlib.sha256(str(code or "").encode()).hexdigest()[:12]}) does not "
+                        f"match kept {keep!r} (code hash "
+                        f"{hashlib.sha256(str(keep_code or "").encode()).hexdigest()[:12]}) "
+                        f"— left")
                     kept.append(key)
         elif len(display_keys) > 1:
             ambiguous.append(
@@ -158,7 +162,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         with open(args.journal, encoding="utf-8") as f:
-            journal = json.load(f)
+            journal = booking_journal.strict_json_load(f)
     except Exception as e:
         print(f"REFUSED: journal unreadable ({args.journal}): {e}")
         return 2
