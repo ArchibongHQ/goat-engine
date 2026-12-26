@@ -401,7 +401,7 @@ def records_from_rss_news(work_dir, events, retrieved_at,
         if not isinstance(event, dict) or _is_simulated(event):
             continue
         event_id = event.get("eventId")
-        if not event_id or not str(event_id).strip():
+        if not isinstance(event_id, str) or not event_id.strip():
             continue
         identity = (event.get("home"), event.get("away"))
         if event_id in seen_ids:
@@ -453,9 +453,11 @@ def records_from_rss_news(work_dir, events, retrieved_at,
                     "event": event, "spec": spec,
                     "sides": set(), "rows": {}})
             entry["sides"].update(side for _, side in candidates)
-            dedupe_key = row.get("guid") or "%s|%s" % (
-                row.get("summary") or "",
-                row.get("sourceDateUtc") or "")
+            guid = row.get("guid")
+            dedupe_key = guid if isinstance(guid, str) and guid \
+                else "%s|%s" % (
+                    row.get("summary") or "",
+                    row.get("sourceDateUtc") or "")
             entry["rows"].setdefault(dedupe_key, row)
 
     records = {}
