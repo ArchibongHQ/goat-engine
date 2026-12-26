@@ -31,9 +31,13 @@ head. A row counts as done only when every part holds:
   Peter Archibong exactly as decider, a ruling date that parses,
   is not in the future and does not predate the generation date
   in the generation identifier, an affirmative scope naming the
-  generation with no negation word outside the named "not done"
-  disclosure exception, and an expiry or review date today or
-  later in Nigerian time. A ruled
+  generation with no negation or voiding word anywhere in it.
+  The one exception is the honest "not done" disclosure as a
+  trailing clause at the end of the scope, never inside a verb
+  phrase and never mid-scope. A ruling on a generation whose
+  identifier carries no parseable date refuses by name, because
+  its date floor cannot be checked. The ruling also needs an
+  expiry or review date today or later in Nigerian time. A ruled
   row needs mechanism, counts, unit, ruling and a disclosed reader
   sentence. The verdict prints which proof fields are absent under
   the ruling, so the gap stays visible.
@@ -87,7 +91,15 @@ expected generation, head and producer, with
 expected_proof_identity pinning, per mechanism, the artefact path
 and field and the reflection artefact and field that mechanism
 must reflect in, and withhold naming mechanism and failure code.
-The caller never passes a today value or the test clock seam. The
+Every identity entry must carry all four pinned values as
+non-empty strings. An empty or partial entry refuses as
+gate_expected_identity_invalid naming the missing fields, so an
+incompletely built mapping never reads pinned. The command line
+accepts the same mapping as a JSON file argument. A command line
+pass without that pin is never booking permission. The caller
+never passes a today value or the private test clock seam
+_today_for_tests. Wiring review must grep for _today_for_tests
+outside tests and refuse any production caller passing it. The
 checklist will read the same verdict file and hash and never
 recompute a second verdict. The booker will refuse through
 release gate composition before journal entry or code minting
@@ -254,6 +266,16 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
         ok = False
     generation_date = _parse_date(
         str(ledger.get("generation_id") or "")[:10])
+    if generation_date is None:
+        _fail(failures, mechanism_id,
+              "ruling_generation_undated",
+              "The generation identifier %r carries no parseable "
+              "date at its head, so the ruling date floor cannot "
+              "be checked and the ruling cannot excuse this "
+              "board. Generation identifiers are dated, and a "
+              "ruling on an undated one refuses."
+              % (ledger.get("generation_id"),))
+        ok = False
     if ruling_date is not None and generation_date is not None \
             and ruling_date < generation_date:
         _fail(failures, mechanism_id,
@@ -278,17 +300,30 @@ def _ruling_valid(row, mechanism_id, ledger, today, failures):
     bound = meaningful and (
         structured == generation
         or (structured is None and bounded))
-    # Negation is judged clause-wide. The one named exception is
-    # the honest disclosure phrase "not done" or "never done",
-    # with or without "counted as" between. Any other negation
-    # word anywhere in the scope refuses, however long the clause
-    # between the negation and the covering verb.
+    # Negation and voiding words are judged clause-wide. The one
+    # named exception is the honest disclosure phrase "not done"
+    # or "never done", with or without "counted as" between, and
+    # it counts only as a trailing clause at the end of the
+    # scope, set off by punctuation or "and". Inserted into a
+    # verb phrase or mid-scope it erases nothing and the negation
+    # word itself refuses. A scope saying the ruling is void,
+    # inapplicable, fails to cover, leaves the gap exempt or
+    # outside the ruling, or refuses to apply never excuses zero
+    # consumed, however long the clause around the voiding word.
     scope_checked = re.sub(
-        r"\b(not|never)\s+(counted\s+as\s+)?done\b", "done",
-        scope.lower())
+        r"(?:[,;:]\s*|\.\s+|\s+and\s+|\(\s*)"
+        r"(?:not|never)\s+(?:counted\s+as\s+)?done"
+        r"\s*\)?\s*\.?\s*$",
+        "", scope.lower())
     negated = bool(re.search(
         r"\b(not|no|never|without|excluded|excludes|excluding|"
-        r"doesn't|does not|isn't|is not|cannot|can't|won't)\b",
+        r"doesn't|does not|isn't|is not|cannot|can't|won't|"
+        r"void|voided|inapplicable|unapplicable|non-applicable|"
+        r"fails|fail|failed|failing|exempt|exemption|outside|"
+        r"refuse|refuses|refused|refusal|uncovered|invalid|"
+        r"revoked|withdrawn|annulled|cancelled|canceled|"
+        r"superseded|lapsed|expired|inoperative|ineffective|"
+        r"null)\b",
         scope_checked))
     if negated or not bound:
         _fail(failures, mechanism_id, "ruling_scope_unbound",
@@ -605,8 +640,10 @@ def check_consumption_ledger(ledger, expected_generation_id=None,
     judging date is the Nigerian date taken internally. There is
     no caller today argument, so a caller cannot revive an
     expired ruling by choosing the clock. _today_for_tests is a
-    test-only seam for replay tests and wiring must never pass
-    it. This judges the ledger record only. Booking permission
+    private test-only seam for replay tests and wiring must
+    never pass it; wiring review greps for _today_for_tests
+    outside tests. This judges the ledger record only. Booking
+    permission
     needs verify_consumption_gate reading the files on disk.
     """
     failures = []
@@ -772,10 +809,14 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
     """Caller-pinned artefact and reflection identity for one row.
 
     expected maps mechanism_id to artefact_path, artefact_field,
-    reflection_artefact and reflection_field. A row pointing at
-    any other path or field refuses, so a self-authored packet
-    cannot rename its way to done. Returns True when an entry
-    exists for this mechanism.
+    reflection_artefact and reflection_field. Every entry must
+    carry all four pinned values as non-empty strings. An empty
+    or partial entry refuses as gate_expected_identity_invalid
+    naming the missing fields, so a caller that builds the
+    mapping incompletely never gets a pass that reads pinned.
+    A row pointing at any other path or field refuses, so a
+    self-authored packet cannot rename its way to done. Returns
+    True when an entry exists for this mechanism.
     """
     if expected is None:
         return False
@@ -794,6 +835,22 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
               "a record naming artefact and reflection path and "
               "field." % mechanism_id)
         return True
+    missing = [name for name in ("artefact_path", "artefact_field",
+                                 "reflection_artefact",
+                                 "reflection_field")
+               if not isinstance(entry.get(name), str)
+               or not entry.get(name).strip()]
+    if missing:
+        _fail(failures, mechanism_id,
+              "gate_expected_identity_invalid",
+              "The caller expected proof identity for %s does "
+              "not pin %s as non-empty strings. A partial "
+              "identity pin leaves the rest unpinned and never "
+              "reads verified, so the entry must name artefact "
+              "path and field and reflection artefact and field "
+              "in full."
+              % (mechanism_id, ", ".join(missing)))
+        return True
     artefact = row.get("artefact") or {}
     reflection = row.get("board_reflection") or {}
     for label, claimed, pinned in (
@@ -805,7 +862,7 @@ def _check_expected_identity(row, mechanism_id, expected, failures):
              entry.get("reflection_artefact")),
             ("board reflection field", reflection.get("field"),
              entry.get("reflection_field"))):
-        if pinned is not None and claimed != pinned:
+        if claimed != pinned:
             _fail(failures, mechanism_id,
                   "gate_expected_identity_mismatch",
                   "The %s is %r and the caller pins %r for %s. "
@@ -994,10 +1051,14 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
     same way or listed absent under the ruling. The caller may
     pin expected_proof_identity, mapping each mechanism to the
     artefact path and field and reflection artefact and field it
-    must reflect in; a done mechanism with no entry then refuses.
-    The judging date is the Nigerian date taken internally.
-    There is no caller today argument. _today_for_tests is a
-    test-only seam and wiring must never pass it. A forged stamp
+    must reflect in; a done mechanism with no entry then refuses,
+    and an entry missing any of the four pinned values as
+    non-empty strings refuses as gate_expected_identity_invalid
+    naming the missing fields. The judging date is the Nigerian
+    date taken internally. There is no caller today argument.
+    _today_for_tests is a private test-only seam and wiring must
+    never pass it; wiring review greps for _today_for_tests
+    outside tests. A forged stamp
     with invented hashes refuses here even when the record shape
     is perfect. verified_hashes is keyed by relative path, one
     entry per path, not one entry per claim; two rows claiming
@@ -1176,17 +1237,43 @@ def verify_consumption_gate(run_dir, expected_generation_id=None,
 
 
 def main(argv):
-    if len(argv) != 5:
+    if len(argv) not in (5, 6):
         print("Usage: consumption_proof.py RUN_DIR "
-              "EXPECTED_GENERATION EXPECTED_HEAD EXPECTED_PRODUCER")
+              "EXPECTED_GENERATION EXPECTED_HEAD EXPECTED_PRODUCER "
+              "[EXPECTED_IDENTITY_JSON_FILE]")
         print("The gate reads the pinned consumption_ledger.json "
               "beside board_generation.json and recomputes every "
               "hash from disk. There is no standalone mode that "
-              "prints a gate pass from the ledger record alone.")
+              "prints a gate pass from the ledger record alone. "
+              "The optional identity file is a JSON record "
+              "mapping each mechanism to artefact_path, "
+              "artefact_field, reflection_artefact and "
+              "reflection_field, all four as non-empty strings. "
+              "Without that identity pin a command line pass is "
+              "never booking permission, because a self-authored "
+              "packet can name its own artefact and field.")
         return 2
+    identity = None
+    if len(argv) == 6:
+        try:
+            with open(argv[5], encoding="utf-8") as handle:
+                identity = json.load(handle)
+        except (OSError, ValueError) as error:
+            print("The expected identity pin file %r could not "
+                  "be read as JSON: %s. No gate verdict is "
+                  "printed without a readable identity mapping."
+                  % (argv[5], error))
+            return 2
+        if not isinstance(identity, dict):
+            print("The expected identity pin file %r does not "
+                  "hold a JSON record mapping each mechanism to "
+                  "its four pinned identity values. No gate "
+                  "verdict is printed." % (argv[5],))
+            return 2
     result = verify_consumption_gate(
         argv[1], expected_generation_id=argv[2],
-        expected_head=argv[3], expected_producer=argv[4])
+        expected_head=argv[3], expected_producer=argv[4],
+        expected_proof_identity=identity)
     for name in result["done"]:
         print("Done and consumed: %s." % name)
     for name in result["ruled"]:
@@ -1203,6 +1290,12 @@ def main(argv):
                                failure["message"]))
     print("Consumption gate %s." % ("passed" if result["passed"]
                                    else "failed"))
+    if identity is None:
+        print("Note: no expected proof identity pin was "
+              "supplied, so this command line result is never "
+              "booking permission. Booking needs the wired gate "
+              "caller supplying the full identity pin per "
+              "mechanism.")
     return 0 if result["passed"] else 1
 
 
