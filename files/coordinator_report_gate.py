@@ -1,0 +1,226 @@
+"""Reporting caller for the S6 report claim checker.
+
+The coordinator writes a draft report and a facts JSON file holding
+artefact truth read directly, then runs this gate before sending.
+The checker runs exactly once. A pass means the facts record matched
+the checker rules. It never proves the report true, and it grants
+nothing: merge, enablement, booking, delivery, and halt lift stay
+false in every answer. Exit 0 pass, 1 refuse, 2 invalid input.
+
+Facts JSON shape: {"facts": {...}, "expected_codes": [...],
+"grants": {...}}. A flat facts object with no wrapper keys is also
+accepted as the facts mapping itself. Exact codes may also come from
+repeatable --code arguments. Any true grant refuses.
+"""
+
+import argparse
+import json
+import math
+import sys
+
+from report_claim_linter import lint_coordinator_draft
+
+MAX_DRAFT_BYTES = 1024 * 1024
+MAX_FACTS_BYTES = 64 * 1024
+MAX_CODES = 50
+MAX_CODE_CHARS = 128
+
+GRANT_NAMES = ("merge", "enablement", "booking", "delivery", "halt_lift")
+FACT_KEYS = frozenset((
+    "three_odds_manifest", "merged_scope", "oracle_views",
+    "expected_goals_consumed", "merged", "live", "delivered", "proven",
+))
+
+
+def _grants():
+    return {name: False for name in GRANT_NAMES}
+
+
+def _payload(ok, findings):
+    return {"ok": ok, "findings": findings, "grants": _grants()}
+
+
+def _invalid(detail):
+    return 2, _payload(False, [{"code": "INVALID_INPUT", "detail": detail}])
+
+
+def _read_bounded(path, limit, label):
+    with open(path, "rb") as handle:
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(label + " is larger than " + str(limit) + " bytes")
+    return raw.decode("utf-8")
+
+
+def _unknown_detail(label, unknown):
+    lengths = ", ".join(str(len(key)) for key in sorted(unknown))
+    return label + " refused (key lengths only: " + lengths + ")"
+
+
+def _no_duplicates(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key refused "
+                             "(key length " + str(len(key)) + ")")
+        result[key] = value
+    return result
+
+
+def _no_constant(name):
+    raise ValueError("nonstandard JSON constant refused: " + name)
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number refused "
+                         "(length " + str(len(text)) + ")")
+    return value
+
+
+def _parse_facts(raw):
+    data = json.loads(raw, object_pairs_hook=_no_duplicates,
+                      parse_constant=_no_constant,
+                      parse_float=_finite_float)
+    if not isinstance(data, dict):
+        raise ValueError("facts JSON must be one object")
+    if any(key in data for key in ("facts", "expected_codes", "grants")):
+        unknown = set(data) - {"facts", "expected_codes", "grants"}
+        if unknown:
+            raise ValueError(_unknown_detail(
+                "unknown facts wrapper keys", unknown))
+        facts = data.get("facts", {})
+        codes = data.get("expected_codes", [])
+        grants = data.get("grants", {})
+    else:
+        facts, codes, grants = data, [], {}
+    if not isinstance(facts, dict):
+        raise ValueError("facts must be one object")
+    unknown = set(facts) - FACT_KEYS
+    if unknown:
+        raise ValueError(_unknown_detail("unknown fact keys", unknown))
+    if not isinstance(codes, list) or not all(
+            isinstance(code, str) for code in codes):
+        raise ValueError("expected_codes must be a list of strings")
+    if not isinstance(grants, dict):
+        raise ValueError("grants must be one object")
+    unknown = set(grants) - set(GRANT_NAMES)
+    if unknown:
+        raise ValueError(_unknown_detail("unknown grant names", unknown))
+    for name, value in grants.items():
+        if not isinstance(value, bool):
+            raise ValueError("grant " + name + " must be true or false")
+    return facts, codes, grants
+
+
+def _check_codes(codes):
+    if len(codes) > MAX_CODES:
+        raise ValueError("at most " + str(MAX_CODES) + " exact codes")
+    for code in codes:
+        if not code or len(code) > MAX_CODE_CHARS or any(
+                ord(char) < 32 for char in code):
+            raise ValueError("exact code shape is invalid")
+
+
+def run(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Gate one coordinator draft through the S6 checker once.")
+    parser.add_argument("draft", help="Draft report file.")
+    parser.add_argument("--facts", required=True,
+                        help="Facts JSON file with verified artefact truth.")
+    parser.add_argument("--code", action="append", default=[],
+                        help="Exact code that must appear byte for byte. Repeatable.")
+    args = parser.parse_args(argv)
+    try:
+        draft = _read_bounded(args.draft, MAX_DRAFT_BYTES, "draft")
+        facts, codes, grants = _parse_facts(
+            _read_bounded(args.facts, MAX_FACTS_BYTES, "facts"))
+        codes = codes + list(args.code)
+        _check_codes(codes)
+    except OSError:
+        return _invalid("input file could not be read "
+                        "(path length only, value withheld)")
+    except UnicodeDecodeError:
+        return _invalid("input is not valid UTF-8 text")
+    except RecursionError:
+        return _invalid("facts JSON nesting is too deep, refused "
+                        "(detail withheld, lengths only)")
+    except ValueError as error:
+        # Caller JSON errors are built above with lengths only. The
+        # JSON decoder message carries position only, never values.
+        return _invalid(str(error))
+    true_grants = [name for name in GRANT_NAMES if grants.get(name)]
+    try:
+        result = lint_coordinator_draft(draft, facts=facts,
+                                        expected_codes=codes)
+    except RecursionError:
+        return _invalid("facts JSON nesting is too deep, refused "
+                        "(detail withheld, lengths only)")
+    except ValueError as error:
+        # Checker detail can echo a mistyped fact value at full
+        # length. Name the known field and its value length only.
+        message = str(error)
+        for key in sorted(FACT_KEYS, key=len, reverse=True):
+            if "facts['" + key + "']" in message and key in facts:
+                value = facts[key]
+                length = len(value) if isinstance(
+                    value, (str, list, dict)) else len(repr(value))
+                return _invalid("facts field " + key + " is invalid "
+                                "(value length " + str(length) + ")")
+        return _invalid("facts record is invalid "
+                        "(detail withheld, lengths only)")
+    # Draft sentences stay out of the answer, so an exact code in the
+    # draft never echoes into a log through a finding.
+    findings = []
+    for finding in result["findings"]:
+        clean = {key: value for key, value in finding.items()
+                 if key != "sentence"}
+        if clean.get("code") == "EXACT_CODE_NOT_PRESERVED":
+            # The checker detail prints the code itself. A code never
+            # echoes into a log through this caller: length only.
+            lengths = ", ".join(str(len(code)) for code in codes)
+            clean["detail"] = (
+                "An exact code does not appear byte for byte as a "
+                "whole token (code lengths only: " + lengths + "). "
+                "Codes are copied exactly, never retyped.")
+        if clean.get("code") == "DUPLICATE_STAGE_CONTRADICTION":
+            # Checker detail joins the draft stage entries, so a code
+            # in an entry would echo whole. Stage and length only.
+            raw_detail = clean.get("detail")
+            stage = "unknown"
+            if isinstance(raw_detail, str):
+                for name in ("recorded", "built", "merged", "live",
+                             "delivered", "proven"):
+                    if raw_detail.startswith("Stage '" + name + "'"):
+                        stage = name
+                        break
+            length = len(raw_detail) if isinstance(raw_detail, str) else 0
+            clean["detail"] = (
+                "Stage '" + stage + "' carries contradictory entries "
+                "(entry text withheld, detail length " + str(length)
+                + "). One stage, one value, with its own evidence.")
+        detail = clean.get("detail")
+        if isinstance(detail, str) and len(detail) > 300:
+            clean["detail"] = ("Finding detail withheld at length "
+                               + str(len(detail))
+                               + " (length only, value withheld).")
+        findings.append(clean)
+    for name in true_grants:
+        findings.append({
+            "code": "GRANT_TRUE",
+            "detail": "Grant " + name + " is true in the facts record. "
+                      "This gate grants nothing, so the draft refuses.",
+        })
+    ok = not findings
+    return (0 if ok else 1), _payload(ok, findings)
+
+
+def main(argv=None):
+    code, payload = run(argv)
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
