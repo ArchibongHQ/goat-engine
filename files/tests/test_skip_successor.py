@@ -16,8 +16,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import skip_successor  # noqa: E402
 
 HEAD = "a986eff4" + "0" * 32
-FLAGS = ["phase1", "phase2", "phase3", "phase4", "phase5",
-         "phase6", "phase7", "batch_corners"]
+FLAGS = ["GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
+         "GOAT_PHASE3_EDGE_GATE", "GOAT_PHASE4_PRICE_BLIND_RANKING",
+         "GOAT_PHASE5_VERIFIER_FOLDIN", "GOAT_PHASE7_OBJECTIVE",
+         "GOAT_BATCHC_CORNERS_NB", "GOAT_D42_NON_SENIOR_EXCLUSION"]
 
 
 def clean_record():
@@ -127,7 +129,7 @@ class SkipSuccessorTest(unittest.TestCase):
 
     def test_flag_currency_missing_flag_refuses(self):
         record = clean_record()
-        del record["flag_currency"]["flags"]["phase5"]
+        del record["flag_currency"]["flags"]["GOAT_PHASE5_VERIFIER_FOLDIN"]
         _, found = codes(record)
         self.assertIn("flag_currency_set_mismatch", found)
 
@@ -172,6 +174,138 @@ class SkipSuccessorTest(unittest.TestCase):
         record["permission"] = True
         _, found = codes(record)
         self.assertIn("record_fields_mismatch", found)
+
+
+class ReviewBlockerTest(unittest.TestCase):
+    """Lane 1141 findings, each reproduced there by probe."""
+
+    def test_fail_row_never_clean(self):
+        record = clean_record()
+        record["rows"][1]["result"] = "fail"
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("row_failed", found)
+        self.assertEqual(result["counts"]["fail"], 1)
+
+    def test_warn_row_never_clean(self):
+        record = clean_record()
+        record["rows"][1]["result"] = "warn"
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("row_warned", found)
+
+    def test_producer_equal_owner_refuses(self):
+        record = clean_record()
+        record["producer"] = record["owner"]
+        _, found = codes(record)
+        self.assertIn("producer_is_owner", found)
+
+    def test_role_case_and_spacing_variants_refuse(self):
+        for variant in ("LANE-NIGHTLY-OWNER", "lane-nightly-owner ",
+                        " lane-nightly-owner"):
+            record = clean_record()
+            record["evaluator"] = variant
+            _, found = codes(record)
+            self.assertIn("owner_is_evaluator", found, variant)
+
+    def test_row_evaluator_unknown_or_blank_refuses(self):
+        for variant in ("UNKNOWN", "", "  ", "TBD"):
+            record = clean_record()
+            record["rows"][0]["evaluator"] = variant
+            _, found = codes(record)
+            self.assertIn("row_evaluator_unset", found, repr(variant))
+
+    def test_placeholder_owner_variants_refuse(self):
+        variants = ("UNKNOWN.", "(UNKNOWN)", "UNKNOWN owner", "TBD",
+                    "N/A", "none", "lane-280", "\u200bUNKNOWN",
+                    "unknown-owner", "[tbd]")
+        for variant in variants:
+            record = clean_record()
+            record["rows"][0]["owner"] = variant
+            result, found = codes(record)
+            self.assertFalse(result["ok"], variant)
+            self.assertIn("unknown_owner_or_expiry", found, variant)
+
+    def test_blank_check_id_and_reason_refuse(self):
+        record = clean_record()
+        record["rows"][0]["check_id"] = "  "
+        _, found = codes(record)
+        self.assertIn("row_check_id_unset", found)
+        record = clean_record()
+        record["rows"][0]["reason"] = ""
+        _, found = codes(record)
+        self.assertIn("row_reason_unset", found)
+
+    def test_duplicate_check_id_spacing_variant_refuses(self):
+        record = clean_record()
+        record["rows"][1]["check_id"] = "check-alpha "
+        _, found = codes(record)
+        self.assertIn("row_duplicate", found)
+
+    def test_empty_modes_refuse(self):
+        record = clean_record()
+        for mode in record["modes"].values():
+            mode["ran"] = 0
+            mode["skipped"] = 0
+        _, found = codes(record)
+        self.assertIn("mode_ran_zero", found)
+
+    def test_every_test_skipped_refuses(self):
+        record = clean_record()
+        for mode in record["modes"].values():
+            mode["skipped"] = mode["ran"]
+        _, found = codes(record)
+        self.assertIn("mode_all_skipped", found)
+
+    def test_strips_bound_to_expected_flags(self):
+        for strips in ([], ["nonsense"], list(reversed(FLAGS))):
+            record = clean_record()
+            for mode in record["modes"].values():
+                mode["strips"] = list(strips)
+            _, found = codes(record)
+            self.assertIn("mode_strips_mismatch", found, repr(strips))
+
+    def test_expected_flags_must_be_canonical_set(self):
+        record = clean_record()
+        record["expected_flags"] = ["GOAT_PHASE1_NEW_FAMILIES"]
+        record["flag_currency"]["flags"] = {
+            "GOAT_PHASE1_NEW_FAMILIES": True}
+        for mode in record["modes"].values():
+            mode["strips"] = ["GOAT_PHASE1_NEW_FAMILIES"]
+        _, found = codes(record)
+        self.assertIn("expected_flags_not_canonical", found)
+
+    def test_hostile_unhashable_shapes_refuse_never_crash(self):
+        record = clean_record()
+        record["rows"][0]["check_id"] = ["check-alpha"]
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("row_check_id_unset", found)
+        record = clean_record()
+        record["expected_flags"] = [["GOAT_PHASE1_NEW_FAMILIES"]]
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("expected_flags_invalid", found)
+        record = clean_record()
+        record["modes"]["flag_on"]["strips"] = [["x"]]
+        result, found = codes(record)
+        self.assertFalse(result["ok"])
+        self.assertIn("mode_strips_mismatch", found)
+
+    def test_expiry_beyond_ninety_days_refuses(self):
+        record = clean_record()
+        record["rows"][0]["expiry"] = "9999-12-31"
+        _, found = codes(record)
+        self.assertIn("row_expiry_beyond_ninety_days", found)
+
+    def test_parser_keeps_future_site_outside_files_and_app(self):
+        text = ("| Skip site | Reason | Owner | Expiry | Unskip |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| scripts/tool.py:10 | fixture absent | "
+                "named-person | 2027-01-26 | fixture lands |\n")
+        rows = skip_successor.rows_from_register(text)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["owner"], "named-person")
 
 
 if __name__ == "__main__":

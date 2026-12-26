@@ -10,19 +10,27 @@ shippable. Until that caller exists and refuses a bad record while
 passing a clean one through the same path, this module claims no
 gate, no nightly green, and no launch proof.
 
-Rules carried from lanes 905 and 969:
+Rules carried from lanes 905 and 969, hardened by lane 1148
+after the lane 1141 review:
 - UNKNOWN is never truth. A row whose result reads unknown is
-  unjudged, never skipped and never passed. A row with UNKNOWN
-  owner or expiry refuses by name; the tool invents no names.
-- Owner, producer, and evaluator stay separate, in the header and
-  on every row. Self-evaluation refuses.
-- Flag currency is read at the settled head or it refuses. The flag
-  set read must equal the expected set named before the run; a
-  missing flag or a ninth flag appearing after the fact refuses.
-- Both flag modes run on the one settled head, with matching ran
-  and skipped counts, matching boundary strips, and real and
-  wrapper exits recorded separately. Wrapper zero beside a real
-  nonzero exit refuses.
+  unjudged, never skipped and never passed. A failed or warned
+  row refuses by name; no lawful warn rule exists here. A row
+  with UNKNOWN owner or expiry refuses by name, placeholder
+  variants included; the tool invents no names. Expiry sits at
+  most ninety days after the board date.
+- Owner, producer, and evaluator stay pairwise separate after
+  one canonical form, in the header and on every row. Row
+  evaluator, check identity, and reason must be named.
+  Self-evaluation refuses.
+- Flag currency is read at the settled head or it refuses. The
+  expected set is the canonical set named by the caller
+  contract; the flag set read must equal it, and a missing flag
+  or a ninth flag appearing after the fact refuses.
+- Both flag modes run on the one settled head, ran above zero,
+  never every test skipped, with matching counts, boundary
+  strips equal to the expected set, and real and wrapper exits
+  recorded separately. Wrapper zero beside a real nonzero exit
+  refuses. Hostile shapes refuse by name, never crash.
 - Grants are fixed false. This checker can refuse; it can never
   grant a board, a booking, a delivery, or a halt lift.
 
@@ -32,7 +40,8 @@ handed to it; it does not read the register itself.
 """
 
 import re
-from datetime import date
+import unicodedata
+from datetime import date, timedelta
 
 SCHEMA_VERSION = "skip-successor-1"
 RESULT_WORDS = ("pass", "warn", "skip", "unknown", "fail")
@@ -49,11 +58,52 @@ GRANTS = {"board": False, "booking": False, "delivery": False,
           "halt_lift": False}
 _HEAD = re.compile(r"^[0-9a-f]{40}$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Caller contract: the wired caller names this canonical expected
+# flag set before the run, in this order. A record naming any
+# other set refuses; flag currency and boundary strips bind to it.
+CANONICAL_EXPECTED_FLAGS = (
+    "GOAT_PHASE1_NEW_FAMILIES", "GOAT_PHASE2_STORY_FIRST",
+    "GOAT_PHASE3_EDGE_GATE", "GOAT_PHASE4_PRICE_BLIND_RANKING",
+    "GOAT_PHASE5_VERIFIER_FOLDIN", "GOAT_PHASE7_OBJECTIVE",
+    "GOAT_BATCHC_CORNERS_NB", "GOAT_D42_NON_SENIOR_EXCLUSION")
+# Adopted standard: a skip row expiry sits at most ninety days
+# after the board date. Further out is not an expiry, it is a
+# permanent skip wearing a date.
+MAX_EXPIRY_DAYS = 90
+_PLACEHOLDER_WORDS = {"unknown", "tbd", "n/a", "na", "none",
+                      "null", "unset", "pending", "unassigned",
+                      "to be named", "to be decided"}
+_PLACEHOLDER_LANE = re.compile(r"^lane[-_ ]?\d+$")
+
+
+def _canonical(value):
+    """One form for every identity judgement.
+
+    Format characters drop, case folds, whitespace collapses,
+    and surrounding punctuation strips, so UNKNOWN variants,
+    spacing variants, and case variants judge as one identity.
+    """
+    if not isinstance(value, str):
+        return ""
+    kept = "".join(char for char in value
+                   if unicodedata.category(char) != "Cf"
+                   and char != "\u034f")
+    folded = " ".join(kept.casefold().split())
+    return folded.strip(" .()[]{}<>\"'`*_#-:;,|/\\")
+
+
+def _is_placeholder(value):
+    canon = _canonical(value)
+    if not canon or canon in _PLACEHOLDER_WORDS:
+        return True
+    if _PLACEHOLDER_LANE.match(canon):
+        return True
+    first = re.split(r"[\s\-_/]+", canon, maxsplit=1)[0]
+    return first in _PLACEHOLDER_WORDS
 
 
 def _visible(value):
-    return isinstance(value, str) and bool(value.strip()) \
-        and value.strip().upper() != "UNKNOWN"
+    return isinstance(value, str) and not _is_placeholder(value)
 
 
 def _exact_int(value):
@@ -79,13 +129,17 @@ def rows_from_register(register_text):
     """
     rows = []
     for line in register_text.splitlines():
-        if not line.startswith("|") or "UNKNOWN" not in line \
-                and "files/" not in line and "app/" not in line:
+        if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|")
                  .split("|")]
         if len(cells) != 5 or cells[0] in ("Skip site", "---") \
                 or set(cells[0]) <= {"-", " "}:
+            continue
+        # A site is a path, wherever it lives. A future scripts
+        # site with a named owner must parse, never drop silently
+        # for sitting outside files and app paths.
+        if "/" not in cells[0] and "UNKNOWN" not in line:
             continue
         rows.append({
             "check_id": cells[0],
@@ -127,12 +181,17 @@ def judge(record):
     for role in ("producer", "owner", "evaluator"):
         if not _visible(record[role]):
             refuse("role_unset", role + " must be named, never UNKNOWN")
-    if record["owner"] == record["evaluator"]:
+    if _canonical(record["owner"]) == _canonical(record["evaluator"]):
         refuse("owner_is_evaluator",
                "nightly owner must not evaluate its own run")
-    if record["producer"] == record["evaluator"]:
+    if _canonical(record["producer"]) \
+            == _canonical(record["evaluator"]):
         refuse("producer_is_evaluator",
                "register producer must not evaluate its own register")
+    if _canonical(record["producer"]) == _canonical(record["owner"]):
+        refuse("producer_is_owner",
+               "register producer, owner, and evaluator stay "
+               "pairwise separate")
 
     rows = record["rows"]
     if not isinstance(rows, list) or not rows:
@@ -145,39 +204,70 @@ def judge(record):
                    "each row must carry exactly the schema fields")
             continue
         counts["total"] += 1
-        if row["check_id"] in seen:
-            refuse("row_duplicate", str(row["check_id"]))
-        seen.add(row["check_id"])
+        label = row["check_id"] if isinstance(row["check_id"], str) \
+            else "row with unusable check identity"
+        if not _visible(row["check_id"]):
+            refuse("row_check_id_unset",
+                   "check identity must be named, never blank, "
+                   "a placeholder, or a hostile shape")
+        elif _canonical(row["check_id"]) in seen:
+            refuse("row_duplicate", label)
+        else:
+            seen.add(_canonical(row["check_id"]))
+        if not _visible(row["reason"]):
+            refuse("row_reason_unset", label)
         if row["result"] not in RESULT_WORDS:
-            refuse("row_result_unknown_word", str(row["check_id"]))
+            refuse("row_result_unknown_word", label)
         else:
             counts[row["result"]] += 1
             if row["result"] == "unknown":
                 refuse("unknown_unjudged",
-                       str(row["check_id"]) + " is unjudged, "
+                       label + " is unjudged, "
                        "never skipped and never passed")
+            elif row["result"] == "fail":
+                refuse("row_failed",
+                       label + " failed; a failed record is "
+                       "never clean")
+            elif row["result"] == "warn":
+                refuse("row_warned",
+                       label + " warned; no lawful warn rule "
+                       "exists in this schema, so warn refuses")
         if not _visible(row["owner"]) or not _visible(row["expiry"]):
             refuse("unknown_owner_or_expiry",
-                   str(row["check_id"]) + " owner and expiry must "
+                   label + " owner and expiry must "
                    "be named by a person, never invented")
-        if row["owner"] == row["evaluator"]:
-            refuse("row_owner_is_evaluator", str(row["check_id"]))
+        if not _visible(row["evaluator"]):
+            refuse("row_evaluator_unset", label)
+        if _canonical(row["owner"]) == _canonical(row["evaluator"]):
+            refuse("row_owner_is_evaluator", label)
         expiry = _parse_date(row["expiry"])
         if _visible(row["expiry"]) and expiry is None:
-            refuse("row_expiry_invalid", str(row["check_id"]))
+            refuse("row_expiry_invalid", label)
         elif expiry is not None and board_date is not None \
                 and expiry < board_date:
             refuse("row_expired",
-                   str(row["check_id"]) + " expired before the "
+                   label + " expired before the "
                    "board date; expiry never rolls forward")
+        elif expiry is not None and board_date is not None \
+                and expiry > board_date + timedelta(
+                    days=MAX_EXPIRY_DAYS):
+            refuse("row_expiry_beyond_ninety_days",
+                   label + " expiry sits beyond the adopted "
+                   "ninety-day bound")
 
     expected = record["expected_flags"]
     if not isinstance(expected, list) or not expected \
-            or len(set(expected)) != len(expected) \
-            or not all(_visible(name) for name in expected):
+            or not all(isinstance(name, str) and _visible(name)
+                       for name in expected) \
+            or len(set(expected)) != len(expected):
         refuse("expected_flags_invalid",
-               "expected flag set must be named before the run")
+               "expected flag set must be named before the run, "
+               "every name a plain string")
         expected = []
+    elif tuple(expected) != CANONICAL_EXPECTED_FLAGS:
+        refuse("expected_flags_not_canonical",
+               "expected flags must be the canonical set named "
+               "by the caller contract, in order")
     currency = record["flag_currency"]
     if not isinstance(currency, dict) \
             or set(currency) != CURRENCY_FIELDS:
@@ -222,6 +312,21 @@ def judge(record):
         if _exact_int(mode["ran"]) and _exact_int(mode["skipped"]) \
                 and mode["skipped"] > mode["ran"]:
             refuse("mode_skipped_exceeds_ran", name)
+        if _exact_int(mode["ran"]) and mode["ran"] == 0:
+            refuse("mode_ran_zero",
+                   name + " ran zero tests; an empty mode is "
+                   "never a clean mode")
+        elif _exact_int(mode["ran"]) and _exact_int(mode["skipped"]) \
+                and mode["skipped"] == mode["ran"]:
+            refuse("mode_all_skipped",
+                   name + " skipped every test it ran")
+        if not isinstance(mode["strips"], list) \
+                or not all(isinstance(item, str)
+                           for item in mode["strips"]) \
+                or mode["strips"] != list(expected):
+            refuse("mode_strips_mismatch",
+                   name + " boundary strips must equal the "
+                   "expected flag set named before the run")
         if mode["wrapper_exit"] == 0 and mode["real_exit"] != 0:
             refuse("wrapper_masks_real_exit",
                    name + " wrapper zero beside a real nonzero "
