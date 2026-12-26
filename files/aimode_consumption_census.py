@@ -345,6 +345,12 @@ def _has_invalid_identifier(value):
 
 
 def _summary_breach(summary):
+    """Merge breach records from the summary and its nested blocks.
+
+    Conflicting values for one key are kept as a conflict marker so the
+    evaluator refuses by name instead of trusting either copy. Returns an
+    empty mapping when the summary is not a mapping.
+    """
     if not isinstance(summary, dict):
         return {}
     merged = {}
@@ -711,7 +717,7 @@ def evaluate_aimode_entry_breach(
                                in ("true", "yes", "1")):
             fail("BE8_second_breach",
                  "A second breach closes the board and needs new "
-                 "Peter words naming both breaches.")
+                 "owner approval naming both breaches.")
 
     checks = {}
     for number in range(1, 9):

@@ -806,7 +806,7 @@ def validate_rate_record(record, *, field, expected_team,
     # is not plausible measured data for any rate field here. The
     # boundary is both-zero only, sample at least ten, named so a
     # requery can replace it. One zero side alone still passes,
-    # and Peter may rule a wider boundary later.
+    # and the owner may rule a wider boundary later.
     if (rates.get("for") == 0 and rates.get("against") == 0
             and matches is not None and matches >= 10):
         reasons.append("zero_rates_implausible_sample")
