@@ -1118,9 +1118,13 @@ try:
     if _copy_faults:
         note("oracle_copy_joining",
              "copied Oracle file faults: %s" % "; ".join(_copy_faults))
+    _copy_refusals = []
     for _family, _rows in _copy_joining.records_from_copied_outputs(
-            WORK, events, TS()).items():
+            WORK, events, TS(),
+            refusals=_copy_refusals).items():
         _ref_records.setdefault(_family, _rows)
+    for _refusal in _copy_refusals:
+        note("oracle_copy_joining", "refused %s" % _refusal)
     import decision_sources as _decision_sources
     for _family, _rows in _decision_sources.records_from_run_files(
             WORK, events, TS()).items():

@@ -25,6 +25,7 @@ actor, the OpenWeather configuration key, and the OpenClaw gateway.
 import hashlib
 import json
 import os
+import re
 
 COPIED_FILES = {
     "betfair_exchange": ["tools/scrape_live_odds.py"],
@@ -125,15 +126,207 @@ def verify_copied_files(base=None):
     return faults
 
 
-def records_from_copied_outputs(work_dir, events, retrieved_at):
+# Lane 1192: the two language model families are provenance audit
+# only at this bridge. The copied Perplexity writer caches rows keyed
+# "home_slug|away_slug" holding platform prediction lists, a shape
+# the event identifier reader never matched, so the family read
+# missing on every fixture. The copied Gemini code returns odds in
+# memory and writes no file, and a model price must never enter
+# here, because odds reach analysis through bookmaker prices and
+# expected goals through their own validated path. Both bridges
+# refuse odds and expected goals fields by name so nothing is
+# counted twice, and no lean, score, or probability is emitted, so
+# presence is truthful context and no pick moves on it alone.
+_ODDS_KEYS = {"odds", "price", "odds_by_outcome", "book_odds",
+              "exchange_odds", "fair_probs", "probabilities",
+              "probs", "outcome_probs", "probability", "prob",
+              "estimated_probability",
+              "odds_estimate_probability", "lean_probability"}
+_XG_KEYS = {"xg", "xg_home", "xg_away", "expected_goals",
+            "expected_goals_home", "expected_goals_away"}
+
+
+def _team_slug(team):
+    # Interop with the copied writer cache key format only.
+    text = re.sub(r"[^\w]|_", "_", str(team or "").lower().strip(),
+                  flags=re.UNICODE)
+    return re.sub(r"_{2,}", "_", text).strip("_")
+
+
+def _banned_field(value):
+    if not isinstance(value, dict):
+        return None
+    keys = {str(k).lower() for k in value}
+    if keys & _XG_KEYS:
+        return "expected goals field refused at this bridge"
+    if keys & _ODDS_KEYS:
+        return "odds field refused at this bridge"
+    return None
+
+
+def _record(family, filename, event, retrieved_at, value):
+    return {"eventId": event.get("eventId"),
+            "home": event.get("home"), "away": event.get("away"),
+            "retrieved_at": retrieved_at,
+            "source": "copied Oracle code output, %s" % filename,
+            "terms_risk": TERMS_RISKS[family], "value": value}
+
+
+def _perplexity_rows(payload, events, retrieved_at, filename,
+                     refuse):
+    family = "perplexity_platform_predictions"
+    if isinstance(payload, dict) and "predictions" in payload:
+        stamp = str(payload.get("date") or "")[:10]
+        if stamp and stamp != str(retrieved_at)[:10]:
+            refuse(family, "stale platform predictions dated %s"
+                   % stamp)
+            return []
+        payload = payload.get("predictions")
+    if not isinstance(payload, dict):
+        refuse(family, "malformed platform predictions payload")
+        return []
+    by_slug = {}
+    for event in events or []:
+        key = "%s|%s" % (_team_slug(event.get("home")),
+                         _team_slug(event.get("away")))
+        by_slug.setdefault(key, []).append(event)
+    rows = []
+    for key, preds in payload.items():
+        matches = by_slug.get(key) or []
+        if not matches:
+            refuse(family, "outside fixture universe: %s" % key)
+            continue
+        if len(matches) > 1:
+            refuse(family, "ambiguous slug fixture: %s" % key)
+            continue
+        if not isinstance(preds, list) or not preds:
+            refuse(family, "malformed prediction list: %s" % key)
+            continue
+        counts = {"H": 0, "D": 0, "A": 0}
+        ou_counts = {"over": 0, "under": 0}
+        btts_counts = {"yes": 0, "no": 0}
+        platforms = []
+        problem = None
+        for pred in preds:
+            if not isinstance(pred, dict):
+                problem = "malformed prediction row"
+                break
+            problem = _banned_field(pred)
+            if problem:
+                break
+            platform = pred.get("platform")
+            pick = pred.get("pred1x2")
+            ou = pred.get("ou25Lean")
+            btts = pred.get("bttsLean")
+            if (not isinstance(platform, str) or not platform
+                    or pick not in counts
+                    or ou not in (None, "over", "under")
+                    or btts not in (None, "yes", "no")):
+                problem = "malformed prediction row"
+                break
+            platforms.append(platform)
+            counts[pick] += 1
+            if ou:
+                ou_counts[ou] += 1
+            if btts:
+                btts_counts[btts] += 1
+        if problem:
+            refuse(family, "%s: %s" % (problem, key))
+            continue
+        rows.append(_record(family, filename, matches[0],
+                            retrieved_at, {
+                                "platform_count": len(platforms),
+                                "platforms": platforms,
+                                "pred1x2_counts": counts,
+                                "ou25_counts": ou_counts,
+                                "btts_counts": btts_counts}))
+    return rows
+
+
+def _gemini_rows(payload, events, retrieved_at, filename, refuse):
+    family = "gemini_odds_gap_fill"
+    if not isinstance(payload, dict):
+        refuse(family, "malformed gemini estimates payload")
+        return []
+    by_id = {event.get("eventId"): event for event in events or []}
+    rows = []
+    for event_id, value in payload.items():
+        event = by_id.get(event_id)
+        if event is None:
+            refuse(family, "outside fixture universe: %s"
+                   % event_id)
+            continue
+        if not isinstance(value, dict) or not value:
+            refuse(family, "malformed gemini record: %s" % event_id)
+            continue
+        problem = _banned_field(value)
+        if problem is None and all(
+                isinstance(value.get(k), (int, float))
+                and not isinstance(value.get(k), bool)
+                for k in ("home", "draw", "away")):
+            problem = "odds field refused at this bridge"
+        if problem:
+            refuse(family, "%s: %s" % (problem, event_id))
+            continue
+        stamp = str(value.get("date")
+                    or value.get("retrieved_at") or "")[:10]
+        if stamp and stamp != str(retrieved_at)[:10]:
+            refuse(family, "stale gemini record dated %s: %s"
+                   % (stamp, event_id))
+            continue
+        context = {}
+        sources = value.get("sources")
+        if sources is not None:
+            if (not isinstance(sources, list) or not sources
+                    or not all(isinstance(s, str) and s
+                               for s in sources)):
+                refuse(family, "malformed gemini sources: %s"
+                       % event_id)
+                continue
+            context["sources"] = sources
+        confidence = value.get("confidence")
+        if confidence is not None:
+            if (isinstance(confidence, bool)
+                    or not isinstance(confidence, (int, float))
+                    or not 0.0 <= float(confidence) <= 1.0):
+                refuse(family, "malformed gemini confidence: %s"
+                       % event_id)
+                continue
+            context["confidence"] = float(confidence)
+        briefing = value.get("briefing")
+        if briefing is not None:
+            if not isinstance(briefing, str) or not briefing:
+                refuse(family, "malformed gemini briefing: %s"
+                       % event_id)
+                continue
+            context["briefing"] = briefing[:300]
+        if not context:
+            refuse(family, "malformed gemini record, no audit "
+                           "context: %s" % event_id)
+            continue
+        rows.append(_record(family, filename, event, retrieved_at,
+                            context))
+    return rows
+
+
+def records_from_copied_outputs(work_dir, events, retrieved_at,
+                                refusals=None):
     """Decision records from output files the copied tools wrote.
 
     Each output file maps a Sportradar event identifier to the value
-    record the copied tool produced. Records for fixtures outside
+    record the copied tool produced, except the Perplexity cache,
+    which keys platform prediction lists by team slug pair and is
+    bridged to exact fixtures here. Records for fixtures outside
     the SportyBet Nigeria event list are dropped, because SportyBet
     Nigeria is the only fixture universe. A missing output file
-    yields no record for that family and changes nothing.
+    yields no record for that family and changes nothing. Named
+    refusals for the two language model families are appended to
+    the refusals list when one is passed.
     """
+    def refuse(family, reason):
+        if refusals is not None:
+            refusals.append("%s: %s" % (family, reason))
+
     by_id = {event.get("eventId"): event for event in events or []}
     records = {}
     for family, filename in OUTPUT_FILES.items():
@@ -144,21 +337,27 @@ def records_from_copied_outputs(work_dir, events, retrieved_at):
             with open(path, encoding="utf-8") as handle:
                 payload = json.load(handle)
         except Exception:
+            if family in ("perplexity_platform_predictions",
+                          "gemini_odds_gap_fill"):
+                refuse(family, "unreadable output file %s"
+                       % filename)
             continue
-        rows = []
-        items = payload.items() if isinstance(payload, dict) else []
-        for event_id, value in items:
-            event = by_id.get(event_id)
-            if event is None or not isinstance(value, dict):
-                continue
-            rows.append({
-                "eventId": event_id,
-                "home": event.get("home"),
-                "away": event.get("away"),
-                "retrieved_at": retrieved_at,
-                "source": "copied Oracle code output, %s" % filename,
-                "terms_risk": TERMS_RISKS[family],
-                "value": value})
+        if family == "perplexity_platform_predictions":
+            rows = _perplexity_rows(payload, events, retrieved_at,
+                                    filename, refuse)
+        elif family == "gemini_odds_gap_fill":
+            rows = _gemini_rows(payload, events, retrieved_at,
+                                filename, refuse)
+        else:
+            rows = []
+            items = payload.items() if isinstance(
+                payload, dict) else []
+            for event_id, value in items:
+                event = by_id.get(event_id)
+                if event is None or not isinstance(value, dict):
+                    continue
+                rows.append(_record(family, filename, event,
+                                    retrieved_at, value))
         if rows:
             records[family] = rows
     return records
