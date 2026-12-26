@@ -425,7 +425,19 @@ def main():
     if args.book and not args.dry_run:
         if not suite_gate_or_stop(RUN):
             return 2
-    slips_doc = json.load(open(os.path.join(RUN, "early_slips.json")))
+    try:
+        with open(os.path.join(RUN, "early_slips.json"),
+                  encoding="utf-8") as _fh:
+            slips_doc = booking_journal.strict_json_load(_fh)
+    except (OSError, ValueError) as exc:
+        print(f"FATAL: early_slips.json unreadable ({exc}); "
+              "refusing to book")
+        return 2
+    if not isinstance(slips_doc, dict) \
+            or not isinstance(slips_doc.get("slips"), list):
+        print("FATAL: early_slips.json is not a JSON object "
+              "carrying a slips list; refusing to book")
+        return 2
     try:
         generation_id = board_generation.resolve_generation(
             slips_doc,

@@ -1455,9 +1455,9 @@ def create_code(selections, attempts=3):
                 continue
             raise
         last_resp = resp
-        if resp.get("bizCode") == 10000 and \
-                (resp.get("data") or {}).get("shareCode"):
-            data = resp["data"]
+        data = resp.get("data") if isinstance(resp, dict) else None
+        if isinstance(data, dict) and resp.get("bizCode") == 10000 \
+                and data.get("shareCode"):
             try:
                 code, load_url = booking_links.validated_code_info(data)
             except ValueError as exc:
@@ -1465,11 +1465,14 @@ def create_code(selections, attempts=3):
                     "AMBIGUITY: success response carried an "
                     "invalid share code (%s); a code may exist "
                     "server-side, never retried" % exc)
+            ticket = data.get("ticket")
+            ticket_legs = len(ticket["selections"]) if (
+                isinstance(ticket, dict)
+                and isinstance(ticket.get("selections"), list)) else 0
             return {
                 "code": code,
                 "loadUrl": load_url,
-                "ticket_legs": len(
-                    (data.get("ticket") or {}).get("selections") or []),
+                "ticket_legs": ticket_legs,
                 "mint_attempts": attempt,
             }, resp
         if attempt < attempts:
