@@ -848,6 +848,53 @@ class TestBbcRssProducer(unittest.TestCase):
             rows = records["bbc_sport_fixture_discovery"]
             self.assertEqual(rows[0]["value"]["news_count"], 1)
 
+    def test_alias_names_matched_side_and_opponent(self):
+        import tempfile
+        cases = [
+            ({"manchester_united": [self._row(
+                "Man Utd face Arsenal in the cup")]},
+             event(home="Manchester United", away="Arsenal")),
+            ({"arsenal": [self._row(
+                "Arsenal face Spurs in the cup")]},
+             event(home="Arsenal", away="Tottenham Hotspur")),
+            ({"wolverhampton_wanderers": [self._row(
+                "Wolves face Arsenal in the cup")]},
+             event(home="Wolverhampton Wanderers", away="Arsenal")),
+        ]
+        for teams, fixture in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, teams)
+                records = self._produce(tmp, [fixture])
+            rows = records["bbc_sport_fixture_discovery"]
+            self.assertEqual(len(rows), 1, teams)
+            self.assertEqual(rows[0]["eventId"],
+                             fixture["eventId"])
+
+    def test_alias_seniority_and_negative_phrase_refuse(self):
+        import tempfile
+        cases = [
+            ({"manchester_united": [self._row(
+                "Man Utd U21 face Arsenal in the cup")]},
+             event(home="Manchester United", away="Arsenal")),
+            ({"inter": [self._row(
+                "Inter Miami face Arsenal in the cup")]},
+             event(home="Inter", away="Arsenal")),
+            ({"tottenham_hotspur": [self._row(
+                "spurs face Arsenal in the cup")]},
+             event(home="Tottenham Hotspur", away="Arsenal")),
+        ]
+        for teams, fixture in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                self._write(tmp, teams)
+                self.assertEqual(self._produce(tmp, [fixture]),
+                                 {}, teams)
+
+    def test_alias_list_parity_with_news_route(self):
+        import rss_news
+        self.assertEqual(ref._RSS_ALIASES, rss_news.ALIASES)
+        self.assertEqual(ref._RSS_NEGATIVE_PHRASES,
+                         rss_news.NEGATIVE_PHRASES)
+
 
 if __name__ == "__main__":
     unittest.main()
