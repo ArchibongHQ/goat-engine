@@ -27,6 +27,8 @@ LAWFUL_SUMMARIES = (
 _FLAG_FIELDS = ("judge_model_decided", "model_fact_check_ran",
                 "judge_degraded")
 
+ROWS_BOUND = 100
+
 
 def _expected_summary(record):
     """Producer derivation, or None when a flag is malformed."""
@@ -59,7 +61,8 @@ def evaluate(records):
                "contradiction": False}
         if not isinstance(record, dict):
             counts["malformed"] += 1
-            rows.append(row)
+            if len(rows) < ROWS_BOUND:
+                rows.append(row)
             continue
         expected = _expected_summary(record)
         row["expected_summary"] = expected
@@ -83,10 +86,14 @@ def evaluate(records):
             # model name or free text into a held report.
             row["summary_state"] = "invalid"
             counts["invalid_summary"] += 1
-        rows.append(row)
+        if len(rows) < ROWS_BOUND:
+            rows.append(row)
     return {
         "held": True,
-        "total": len(rows),
+        "total": len(records),
+        "rows_echoed": len(rows),
+        "rows_omitted": len(records) - len(rows),
+        "rows_bound": ROWS_BOUND,
         "contradiction_count": counts["contradiction"],
         "agreeing_count": counts["agreeing"],
         "missing_summary_count": counts["missing_summary"],
