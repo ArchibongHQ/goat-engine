@@ -1131,7 +1131,7 @@ try:
     # Context only at weight zero, identity cross-check, no fixture
     # added and no selection moved.
     for _family, _rows in _ref.records_from_rss_news(
-            WORK, events, TS()).items():
+            WORK, events, TS(), run_date=RUN_DATE).items():
         _ref_records.setdefault(_family, _rows)
     restored_summary = _ref.attach_restored_context(
         events, _ref_records, retrieved_at=TS())
