@@ -16,13 +16,15 @@ isolated exact head checkout, merge, push, origin readback, live
 sync drift zero, held reflection codes zero.
 
 Fail closed: missing, malformed, unknown, or duplicate evidence
-refuses. Booleans never count as numbers. The evidence file is
-capped at one megabyte and is only read, never written.
+refuses. Booleans never count as numbers, counts must be whole
+numbers, and not-a-number or infinite values refuse. The evidence
+file is capped at one megabyte, read with that bound, and never
+written.
 """
 
 import json
+import math
 import sys
-from pathlib import Path
 
 EXPECTED_HEAD = "18be08a80d2205b5051b6c866c6e3e7eeb613374"
 EXPECTED_BASE_TREE = "a0076e7f"
@@ -46,9 +48,32 @@ GATE_ORDER = [
 
 TOP_KEYS = {"head", "base_tree", "codes", "gates"}
 
+SEVERITIES = {"critical", "high", "medium", "low"}
+
+GATE_KEYS = {
+    "scanner": {"status", "dirty", "active_findings"},
+    "manifest": {"status", "union", "added", "removed"},
+    "health": {"status", "bound_in_advance", "drift"},
+    "targeted": {"status", "load1_before", "tests", "failures"},
+    "exact_suite": {"status", "workers", "isolated_checkout", "sole_heavy",
+                    "tests", "failures", "errors"},
+    "merge": {"status"},
+    "push": {"status"},
+    "origin_readback": {"status", "readback_head"},
+    "live_sync": {"status", "drift"},
+    "held_reflection": {"status", "codes", "three_odds", "enhanced",
+                        "free_trial_reveals"},
+}
+
 
 def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if type(value) is int:
+        return True
+    return type(value) is float and math.isfinite(value)
+
+
+def _is_count(value):
+    return type(value) is int
 
 
 def _is_zero(value):
@@ -62,16 +87,19 @@ def _gate_failures(name, gate):
     if gate.get("status") != "pass":
         return ["status is not pass"]
     reasons = []
+    unknown = sorted(set(gate) - GATE_KEYS[name])
+    if unknown:
+        reasons.append("unknown keys " + ", ".join(unknown))
     if name == "scanner":
         active = gate.get("active_findings")
-        if not isinstance(active, dict) or not active:
-            reasons.append("active findings by severity are missing")
-        elif any(not _is_number(v) or v != 0 for v in active.values()):
+        if not isinstance(active, dict) or set(active) != SEVERITIES:
+            reasons.append("active findings severities are not exactly critical, high, medium, low")
+        elif any(not _is_zero(v) for v in active.values()):
             reasons.append("active findings are not zero at every severity")
         if gate.get("dirty") is not False:
             reasons.append("scanner tree was not clean")
     elif name == "manifest":
-        if gate.get("union") != EXPECTED_MANIFEST_UNION:
+        if not _is_count(gate.get("union")) or gate.get("union") != EXPECTED_MANIFEST_UNION:
             reasons.append("manifest union is not 393")
         if gate.get("added") != EXPECTED_MANIFEST_ADDED:
             reasons.append("manifest added names are not exactly oracle_native_slips.py")
@@ -84,14 +112,14 @@ def _gate_failures(name, gate):
             reasons.append("health drift is not zero")
     elif name == "targeted":
         load = gate.get("load1_before")
-        if not _is_number(load) or load >= 8:
+        if not _is_number(load) or load < 0 or load >= 8:
             reasons.append("targeted tests did not start below load1 8")
-        if not _is_number(gate.get("tests")) or gate["tests"] <= 0:
+        if not _is_count(gate.get("tests")) or gate["tests"] <= 0:
             reasons.append("targeted test count is missing")
         if not _is_zero(gate.get("failures")):
             reasons.append("targeted failures are not zero")
     elif name == "exact_suite":
-        if gate.get("workers") != 2:
+        if not _is_count(gate.get("workers")) or gate.get("workers") != 2:
             reasons.append("exact suite workers are not two")
         if gate.get("isolated_checkout") is not True:
             reasons.append("exact suite did not run in an isolated checkout")
@@ -99,7 +127,7 @@ def _gate_failures(name, gate):
             reasons.append("exact suite was not the sole heavy work")
         if not _is_zero(gate.get("failures")) or not _is_zero(gate.get("errors")):
             reasons.append("exact suite failures or errors are not zero")
-        if not _is_number(gate.get("tests")) or gate["tests"] < 3000:
+        if not _is_count(gate.get("tests")) or gate["tests"] < 3000:
             reasons.append("exact suite test count is below 3000")
     elif name == "origin_readback":
         if gate.get("readback_head") != EXPECTED_HEAD:
@@ -166,11 +194,17 @@ def _no_duplicates(pairs):
     return record
 
 
+def _refuse_constant(spelling):
+    raise ValueError("non-finite number " + spelling + " is not lawful evidence")
+
+
 def load_evidence(path):
-    raw = Path(path).read_bytes()
+    with open(path, "rb") as handle:
+        raw = handle.read(MAX_EVIDENCE_BYTES + 1)
     if len(raw) > MAX_EVIDENCE_BYTES:
         raise ValueError("evidence file is over one megabyte")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates,
+                      parse_constant=_refuse_constant)
 
 
 def main(argv):

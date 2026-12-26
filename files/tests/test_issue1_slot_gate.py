@@ -2,6 +2,7 @@
 
 import copy
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -120,6 +121,72 @@ class JudgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "evidence.json"
             path.write_text('{"codes": 0, "codes": 0}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.load_evidence(path)
+
+    def test_nonfinite_numbers_refuse(self):
+        cases = [
+            ("targeted", "load1_before", math.nan),
+            ("targeted", "load1_before", math.inf),
+            ("targeted", "load1_before", -math.inf),
+            ("targeted", "load1_before", -1.0),
+            ("targeted", "tests", math.nan),
+            ("exact_suite", "tests", math.nan),
+            ("exact_suite", "tests", math.inf),
+        ]
+        for gate_name, field, value in cases:
+            evidence = passing_evidence()
+            evidence["gates"][gate_name][field] = value
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP", (gate_name, field, value))
+            self.assertTrue(lines[-1].startswith("STOP " + gate_name), (gate_name, field))
+
+    def test_nonfinite_json_spellings_refuse_at_load(self):
+        for spelling in ("NaN", "Infinity", "-Infinity"):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "evidence.json"
+                path.write_text('{"codes": ' + spelling + "}", encoding="utf-8")
+                with self.assertRaises(ValueError, msg=spelling):
+                    gate.load_evidence(path)
+
+    def test_counts_must_be_whole_numbers(self):
+        cases = [
+            ("targeted", "tests", 104.0),
+            ("targeted", "tests", 104.5),
+            ("exact_suite", "tests", 9567.0),
+            ("exact_suite", "workers", 2.0),
+            ("manifest", "union", 393.0),
+        ]
+        for gate_name, field, value in cases:
+            evidence = passing_evidence()
+            evidence["gates"][gate_name][field] = value
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP", (gate_name, field, value))
+            self.assertTrue(lines[-1].startswith("STOP " + gate_name), (gate_name, field))
+
+    def test_scanner_severities_must_be_exact(self):
+        for active in ({"invented": 0},
+                       {"critical": 0, "high": 0, "medium": 0},
+                       {"critical": 0, "high": 0, "medium": 0, "low": 0, "extra": 0},
+                       {"critical": 0.0, "high": 0, "medium": 0, "low": 0}):
+            evidence = passing_evidence()
+            evidence["gates"]["scanner"]["active_findings"] = active
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP", active)
+            self.assertTrue(lines[-1].startswith("STOP scanner"), active)
+
+    def test_extra_gate_keys_refuse(self):
+        for gate_name in passing_evidence()["gates"]:
+            evidence = passing_evidence()
+            evidence["gates"][gate_name]["surprise"] = 1
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP", gate_name)
+            self.assertTrue(lines[-1].startswith("STOP " + gate_name), gate_name)
+
+    def test_oversize_evidence_refuses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evidence.json"
+            path.write_bytes(b" " * (gate.MAX_EVIDENCE_BYTES + 1))
             with self.assertRaises(ValueError):
                 gate.load_evidence(path)
 
