@@ -103,6 +103,22 @@ WARN_BYTES = 8_000_000_000
 MAX_RESTORE_MEMBERS = 100_000
 MAX_RESTORE_EXTRACTED_BYTES = 16_000_000_000
 RESTORE_FREE_RESERVE_BYTES = 1_000_000_000
+# Header data bounds, judged while scanning members. Pax
+# extended, pax global, GNU longname and GNU longlink data
+# are read into one buffer by the tar library before the
+# caller sees a member to judge, so member and extracted
+# caps alone cannot bound that load. One header may declare
+# at most this many bytes, far above a real path or metadata
+# record, and all reads during the member scan together may
+# request at most the scan cap, which also bounds many small
+# headers and sparse extension blocks retained while
+# scanning. A real run day scan reads about 2.6 MB of header
+# blocks for its 5,087 files. Member data is skipped by seek
+# during the scan and is not counted here; extraction reads
+# after the scan are bounded by the extracted and free space
+# caps above.
+MAX_RESTORE_HEADER_BYTES = 1_048_576
+MAX_RESTORE_HEADER_SCAN_BYTES = 67_108_864
 SETTLE_HOURS = 6
 WAT = ZoneInfo("Africa/Lagos")
 # Connector execute timing is variable: live on 20 Dec 2026 list
@@ -566,6 +582,63 @@ def restore_download(key, out_dir):
     return 0
 
 
+class _HeaderBoundError(Exception):
+    """Archive header data over a restore bound."""
+
+
+class _HeaderBoundReader:
+    """Decompressed archive reader bounding scan reads.
+
+    While scanning is true, every read the tar library makes
+    is header data: a 512 byte header block, one padded
+    buffer for pax or GNU longname or longlink data, or a
+    512 byte sparse extension block. Member data is skipped
+    by seek, never read. A single read over the header cap
+    refuses before the buffer is loaded, and scan reads
+    together refuse over the scan cap. After the scan the
+    caller turns scanning off and extraction reads member
+    data, already bounded by the extracted caps.
+    """
+
+    def __init__(self, raw):
+        self._raw = raw
+        self.scanning = True
+        self.scan_bytes = 0
+        self.problem = None
+
+    def read(self, size=-1):
+        if self.scanning:
+            if size is None or size < 0 or \
+                    size > MAX_RESTORE_HEADER_BYTES + 511:
+                self.problem = (
+                    "declares a header over "
+                    f"{MAX_RESTORE_HEADER_BYTES} bytes")
+                raise _HeaderBoundError(self.problem)
+            self.scan_bytes += size
+            if self.scan_bytes > MAX_RESTORE_HEADER_SCAN_BYTES:
+                self.problem = (
+                    "declares over "
+                    f"{MAX_RESTORE_HEADER_SCAN_BYTES} header "
+                    "scan bytes")
+                raise _HeaderBoundError(self.problem)
+        return self._raw.read(size)
+
+    def seek(self, offset, whence=0):
+        return self._raw.seek(offset, whence)
+
+    def tell(self):
+        return self._raw.tell()
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def close(self):
+        self._raw.close()
+
+
 def _extract_tar_xz(archive, out_dir, label, prefix):
     """Judge every member, then extract into out_dir only.
 
@@ -574,17 +647,22 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
     never overwritten, and the archive file itself is never
     deleted here. The caller owns the archive.
     """
+    import lzma
     import tarfile
     # Judge every member before extracting any, so a hostile
     # member refuses the whole restore cleanly by name with
     # nothing partial extracted. The data filter alone raises
     # an uncaught exception part-way through extraction and
     # silently sanitises absolute member names into success.
+    reader = None
     try:
-        with tarfile.open(archive, "r:xz") as tf:
+        reader = _HeaderBoundReader(lzma.LZMAFile(archive, "rb"))
+        with tarfile.open(fileobj=reader, mode="r:") as tf:
             # Read members one at a time and judge the bounds
             # as they arrive, so an archive over a cap refuses
-            # before extraction and never loads without limit.
+            # before extraction. The reader bounds header data
+            # the tar library loads during this scan, so the
+            # scan never loads without limit.
             members = []
             extracted = 0
             over = None
@@ -747,10 +825,12 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                             or parent.is_symlink()):
                         implicit.add(parent)
                     parent = parent.parent
+            reader.scanning = False
             try:
                 tf.extractall(out_dir, members=members,
                               filter="data")
-            except (tarfile.TarError, EOFError, OSError) as exc:
+            except (tarfile.TarError, EOFError, OSError,
+                    lzma.LZMAError) as exc:
                 for target in targets:
                     if target in preexisting:
                         continue
@@ -768,10 +848,18 @@ def _extract_tar_xz(archive, out_dir, label, prefix):
                         except OSError:
                             pass
                 raise
-    except (tarfile.TarError, EOFError, OSError) as exc:
+    except _HeaderBoundError:
+        log(f"{prefix} FAIL {label}: archive {reader.problem}, "
+            "restore refused, nothing extracted")
+        return None
+    except (tarfile.TarError, EOFError, OSError,
+            lzma.LZMAError) as exc:
         log(f"{prefix} FAIL {label}: unreadable archive "
             f"({type(exc).__name__}), restore refused")
         return None
+    finally:
+        if reader is not None:
+            reader.close()
     log(f"{prefix} extracted {label} files={len(members)} "
         f"into {out_dir}")
     return len(members)
