@@ -95,11 +95,31 @@ class SyncCase(unittest.TestCase):
                          # board_gate/validate_board/slip_builder import
                          # it; missing here, run folders gated without
                          # story labels (15 Dec 2026 early WITHHELD).
-                         "story_gate.py", "board_gate.py"):
+                         "story_gate.py", "board_gate.py",
+                         # rss_news.py reads its source list from the
+                         # config beside it; missing here, the sync
+                         # never carried it and the news route fell
+                         # back to two feeds, so ESPN and Sky Sports
+                         # never ran (25 Dec 2026 run folder).
+                         "rss_news.py", "rss_sources_config.json"):
             self.assertIn(required, names)
         for name in names:
             self.assertTrue(os.path.isfile(os.path.join(FILES, name)),
                             f"manifest lists {name} but it is not in files/")
+
+    def test_real_manifest_sync_carries_rss_config_byte_for_byte(self):
+        # Sync the real manifest set from files/ into a fresh folder
+        # and prove the rss config arrives identical, so the news
+        # route in the run folder sees every enabled source.
+        manifest = os.path.join(FILES, "gate_modules_manifest.json")
+        ok, failures, copied = sync_mod.sync(FILES, self.run, manifest)
+        self.assertTrue(ok, failures)
+        self.assertIn("rss_sources_config.json", copied)
+        with open(os.path.join(FILES, "rss_sources_config.json"),
+                  "rb") as a, open(
+                      os.path.join(self.run, "rss_sources_config.json"),
+                      "rb") as b:
+            self.assertEqual(a.read(), b.read())
 
 
 if __name__ == "__main__":

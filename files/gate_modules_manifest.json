@@ -322,6 +322,7 @@
     "results_fetch.py",
     "rss_news.py",
     "rss_news_consumer.py",
+    "rss_sources_config.json",
     "shots_input.py",
     "verify_board.py",
     "xg_fetcher_cli.py",
@@ -410,7 +411,8 @@
     "Canonical automation closure, 24 Dec 2026: pipeline_watchdog.py and sync_saved_crons.py are core modules, and oracle_audit.py and settlement_slot.py are in the import closure. The withheld watcher executes the live watchdog copy and morning scoring executes the audit and settlement slot files, so a repository fix to any of them must sync live and into the run folder like every other executed file. The closure regression test now derives executed files from the withheld watcher, pipeline health, morning scoring and Feeling Lucky cron bodies as well as the board bodies, with the banned batch builders excluded by name.",
     "Oracle deviation P0, 24 Dec 2026: oracle_native_plumbing.py and the named atomic_io shim outside the frozen tree are in the set, so live sync and run folder sync carry the verbatim Oracle invocation plumbing and its deviation table with the code that uses them.",
     "Booking journal integrity, 24 Dec 2026: booking_journal.py is the one journal schema, leg identity hash and atomic writer imported by all three bookers and delivery_receipts.py. It must sync with the gate set or every booker fails closed on import in the run folder.",
-    "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder."
+    "Board generation identity, 24 Dec 2026: board_generation.py is the one helper imported by enrichment, merge, Arbiter, report, suite, checklist, bookers, Feeling Lucky build and book, delivery receipts, verifier result and promotion, withheld emit, tomorrow close, regeneration and rebook reconciliation to stamp every final artefact from one board generation. It must sync with the gate set or those producers fail closed on import in the run folder.",
+    "Rss source config, 26 Dec 2026: rss_sources_config.json is in the set beside rss_news.py, which reads its source list from the config next to it. Without it the sync never carried the config, the 25 Dec 2026 run folder had none, and the news route fell back to BBC Sport and The Athletic only, so ESPN and Sky Sports never ran. Live sync and run folder sync now carry it with the module that reads it, and the sync regression test requires it by name and proves a sync carries it byte for byte."
   ],
   "purpose": "Single canonical list of the executing pipeline set. The repo to live sync and the run folder sync copy exactly this set, and the pre-flight gate diffs live against repo over exactly this set, so the code that builds the board is the code the green suite tested. A module missing from this list is a module the gates can silently lose, so add it here first, then sync.",
   "version": "1.0"
