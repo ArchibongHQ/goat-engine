@@ -1085,6 +1085,22 @@ class TestLivescoreProducerTiming(unittest.TestCase):
                     "2026-12-25T02:00:00+01:00",
                     run_date="2026-12-25"), {})
 
+    def test_producer_import_failure_named_never_raises(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as work:
+            saved = sys.modules.get("livescore_daylist")
+            sys.modules["livescore_daylist"] = None
+            try:
+                out = ref.ensure_livescore_diff(
+                    work, "2026-12-25")
+            finally:
+                if saved is None:
+                    sys.modules.pop("livescore_daylist", None)
+                else:
+                    sys.modules["livescore_daylist"] = saved
+            self.assertEqual(out["status"], "producer_failed")
+            self.assertIn("livescore_daylist", out["reason"])
+
     def test_bad_run_date_refused_without_producer(self):
         import tempfile
         with tempfile.TemporaryDirectory() as work:
