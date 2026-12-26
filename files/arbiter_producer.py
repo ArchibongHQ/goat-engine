@@ -1491,24 +1491,224 @@ def _source_envelope(run_dir, early=False):
         return json.load(fh), True
 
 
-def held_judge_line(result):
-    """Plain held judge line. Checker absence is degraded.
+def held_judge_census_consumer(result):
+    """Consume the held present-class census before any claim.
 
-    Held mode injects no judge checker, so deterministic
-    fallback decides. That is degraded behaviour named in
-    full, never judge approval, whatever the fallback chose.
+    Unknown above zero refuses by name. Present classes, the
+    uncovered list, audit state, and the non-audit proof field
+    recompute from the class counts, so a stated empty uncovered
+    list beside a gap, or a stated proof beside degraded rows,
+    refuses instead of printing coverage. Degraded fallback is
+    never judge approval. Audit absence stays separate: this
+    consumer records no ruling. A coherent census is stamp shape
+    only and never proves a model ran.
     """
-    summary = (result or {}).get("summary") or {}
-    ran = summary.get("model_fact_checks_ran") or 0
-    fallbacks = summary.get("deterministic_fallbacks") or 0
-    if ran:
-        return ("judge: model fact checks ran %s in held "
-                "input, deterministic fallbacks %s, held "
-                "envelope still books and delivers nothing"
-                % (ran, fallbacks))
-    return ("judge: degraded deterministic fallback, "
-            "checker absent in held mode, deterministic "
-            "fallbacks %s, not judge approval" % fallbacks)
+    result = result if isinstance(result, dict) else {}
+    summary = result.get("summary")
+    summary = summary if isinstance(summary, dict) else {}
+    contract = result.get("judge_contract")
+    contract = contract if isinstance(contract, dict) else {}
+    census = summary.get("judge_present_class_census")
+    contract_census = contract.get("judge_present_class_census")
+    if census is not None and contract_census is not None \
+            and census != contract_census:
+        raise ValueError(
+            "held judge census refused: "
+            "judge_present_class_census summary and contract differ")
+    if census is None:
+        census = contract_census
+    if census is None:
+        line = ("judge: degraded deterministic fallback, checker "
+                "absent in held mode, census absent, present-class "
+                "coverage unproven, not judge approval")
+        return {
+            "schema": "held-judge-census-consumer-v1",
+            "state": "absent", "coverage_claim": "unproven",
+            "judge_approval": False,
+            "degraded_is_judge_approval": False,
+            "audit_ruling_recorded": False, "judge_line": line}
+    if not isinstance(census, dict) or census.get("schema") != \
+            "arbiter-judge-present-class-census-v2":
+        raise ValueError(
+            "held judge census refused: judge_present_class_census "
+            "schema is not arbiter-judge-present-class-census-v2")
+
+    def count(field):
+        value = census.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or value < 0:
+            raise ValueError(
+                "held judge census refused: %s is not an exact "
+                "non-negative count" % field)
+        return value
+
+    counts = {field: count(field) for field in (
+        "routed", "model_decided", "degraded", "unknown",
+        "producer_fault", "audit_due", "distinct_decided_fixtures")}
+    if counts["unknown"]:
+        raise ValueError(
+            "held judge census refused: unknown_rows_present, "
+            "unknown %s, coverage claim blocked" % counts["unknown"])
+    fixtures = result.get("fixtures")
+    if isinstance(fixtures, list) and fixtures:
+        records = []
+        for fixture in fixtures:
+            record = fixture.get("record") \
+                if isinstance(fixture, dict) else None
+            if not isinstance(record, dict):
+                raise ValueError(
+                    "held judge census refused: fixture record "
+                    "missing beside census")
+            records.append(record)
+        if arbiter_core.present_class_census(records) != census:
+            raise ValueError(
+                "held judge census refused: census does not "
+                "recompute from fixture records")
+    if counts["model_decided"] != counts["distinct_decided_fixtures"]:
+        raise ValueError(
+            "held judge census refused: model_decided does not "
+            "equal distinct_decided_fixtures")
+    if counts["degraded"] > counts["routed"] \
+            or counts["model_decided"] > counts["routed"]:
+        raise ValueError(
+            "held judge census refused: decided or degraded count "
+            "exceeds routed")
+    fallbacks = summary.get("deterministic_fallbacks")
+    if fallbacks is not None and fallbacks != counts["degraded"]:
+        raise ValueError(
+            "held judge census refused: deterministic_fallbacks "
+            "does not equal census degraded")
+    classes = census.get("classes")
+    if not isinstance(classes, dict) \
+            or set(classes) != set(arbiter_core.JUDGE_TRIGGERS):
+        raise ValueError(
+            "held judge census refused: classes do not name every "
+            "judge trigger class exactly once")
+    clean_classes = {}
+    for name in arbiter_core.JUDGE_TRIGGERS:
+        row = classes.get(name)
+        if not isinstance(row, dict):
+            raise ValueError(
+                "held judge census refused: classes.%s is not a "
+                "record" % name)
+        present = row.get("present")
+        decided = row.get("decided")
+        for field, value in (("present", present),
+                             ("decided", decided)):
+            if isinstance(value, bool) \
+                    or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    "held judge census refused: classes.%s.%s is "
+                    "not an exact non-negative count" % (name, field))
+        if decided > present:
+            raise ValueError(
+                "held judge census refused: classes.%s decided "
+                "exceeds present" % name)
+        uncovered = bool(present) and not decided
+        if row.get("uncovered") is not uncovered:
+            raise ValueError(
+                "held judge census refused: classes.%s uncovered "
+                "does not recompute" % name)
+        clean_classes[name] = {"present": present,
+                               "decided": decided,
+                               "uncovered": uncovered}
+    present_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
+                       if clean_classes[name]["present"]]
+    absent_classes = [name for name in arbiter_core.JUDGE_TRIGGERS
+                      if not clean_classes[name]["present"]]
+    uncovered = [name for name in present_classes
+                 if name != "agreement_audit_sample"
+                 and clean_classes[name]["uncovered"]]
+    for field, recomputed in (
+            ("present_classes", present_classes),
+            ("absent_classes", absent_classes),
+            ("uncovered_present_classes", uncovered)):
+        if census.get(field) != recomputed:
+            raise ValueError(
+                "held judge census refused: %s does not recompute "
+                "from class counts" % field)
+    audit = clean_classes["agreement_audit_sample"]
+    audit_present = audit["present"] > 0
+    audit_covered = audit["decided"] > 0
+    audit_state = ("present_covered" if audit_present and audit_covered
+                   else "present_uncovered" if audit_present
+                   else "absent")
+    if census.get("audit_present") is not audit_present \
+            or census.get("audit_covered") is not audit_covered \
+            or census.get("audit_proof_state") != audit_state:
+        raise ValueError(
+            "held judge census refused: audit state does not "
+            "recompute from class counts")
+    minimum_three_met = counts["distinct_decided_fixtures"] >= 3
+    if census.get("minimum_three_met") is not minimum_three_met:
+        raise ValueError(
+            "held judge census refused: minimum_three_met does "
+            "not recompute")
+    proof_met = bool(present_classes) and not uncovered \
+        and minimum_three_met and counts["producer_fault"] == 0
+    if census.get("non_audit_present_class_proof_met") is not proof_met:
+        raise ValueError(
+            "held judge census refused: "
+            "non_audit_present_class_proof_met does not recompute")
+    if census.get("degraded_wording") != (
+            "Degraded deterministic fallback is not judge approval.") \
+            or census.get("stamp_shape_only") is not True:
+        raise ValueError(
+            "held judge census refused: degraded wording or "
+            "stamp_shape_only does not match the census contract")
+    non_audit_present = [name for name in present_classes
+                         if name != "agreement_audit_sample"]
+    if not proof_met:
+        claim = "unproven"
+    elif not non_audit_present:
+        claim = "audit_only_non_audit_vacuous"
+    elif audit_present and audit_covered:
+        claim = "present_classes_including_audit"
+    else:
+        claim = "non_audit_present_classes_only"
+    audit_words = ("audit absent" if not audit_present else
+                   "audit covered" if audit_covered else
+                   "audit present uncovered")
+    line = (
+        "judge census held: routed %s, model decided %s, degraded "
+        "%s, unknown 0, audit due %s, present classes %s, "
+        "uncovered present classes %s, %s, coverage claim %s, "
+        "degraded deterministic fallback is not judge approval"
+        % (counts["routed"], counts["model_decided"],
+           counts["degraded"], counts["audit_due"],
+           ", ".join(present_classes) or "none",
+           ", ".join(uncovered) or "none", audit_words, claim))
+    return {
+        "schema": "held-judge-census-consumer-v1",
+        "state": "consumed", "routed": counts["routed"],
+        "model_decided": counts["model_decided"],
+        "degraded": counts["degraded"], "unknown": 0,
+        "producer_fault": counts["producer_fault"],
+        "audit_due": counts["audit_due"],
+        "present_classes": present_classes,
+        "absent_classes": absent_classes,
+        "uncovered_present_classes": uncovered,
+        "classes": clean_classes,
+        "distinct_decided_fixtures":
+            counts["distinct_decided_fixtures"],
+        "minimum_three_met": minimum_three_met,
+        "non_audit_present_class_proof_met": proof_met,
+        "audit_present": audit_present,
+        "audit_covered": audit_covered,
+        "audit_proof_state": audit_state,
+        "audit_ruling_recorded": False,
+        "coverage_claim": claim, "judge_approval": False,
+        "degraded_is_judge_approval": False,
+        "stamp_shape_only": True, "judge_line": line}
+
+
+def held_judge_line(result):
+    """Plain held judge line from the consumed census.
+
+    Checker absence is degraded. Unknown census rows refuse
+    through the consumer instead of printing a coverage claim.
+    """
+    return held_judge_census_consumer(result)["judge_line"]
 
 
 def held_envelope(result):
@@ -1517,17 +1717,22 @@ def held_envelope(result):
     Codes empty, code count zero, booking false, withheld
     truthful: a held board is withheld from shipping even
     when verification passes, because no Peter lift has
-    authorised booking or delivery from held proof.
+    authorised booking or delivery from held proof. The judge
+    census consumer runs first, so unknown rows refuse before
+    any held envelope or coverage claim is stamped.
     """
+    census_held = held_judge_census_consumer(result)
     envelope = dict(result or {})
     envelope.update({
         "held": True, "codes": [], "code_count": 0,
         "booking_allowed": False, "withheld": True,
-        "judge_line": held_judge_line(result),
+        "judge_line": census_held["judge_line"],
+        "judge_census_held": census_held,
     })
     contract = dict(envelope.get("judge_contract") or {})
     contract["held_checker_absent"] = True
     contract["judge_line"] = envelope["judge_line"]
+    contract["judge_census_held"] = census_held
     envelope["judge_contract"] = contract
     return envelope
 
