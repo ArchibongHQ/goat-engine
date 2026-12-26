@@ -1163,9 +1163,11 @@ export function createProduct({ db, prices, now = () => Date.now(), getBoard, ti
           const signupDate = validDate(state.startedBoardDate)
             ? state.startedBoardDate
             : lagosDateOf(row.startedAt || now());
-          if (!boardDate || boardDate <= signupDate) {
-            // Signup day itself, or no dated board: nothing yet.
-            // The code comes with the next day board.
+          if (!boardDate || boardDate <= signupDate
+            || boardDate > lagosDateOf(now())) {
+            // Signup day itself, a future board, or no dated
+            // board: nothing yet. The code comes with the next
+            // day board, never early from a future-dated board.
             return { commit: false,
               result: refusal('awaiting_next_day', 'awaiting_next_day') };
           }

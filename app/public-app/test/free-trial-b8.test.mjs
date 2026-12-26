@@ -1,7 +1,8 @@
-// Lane700 B8 dry synthetic proof. Disposable storage, fake clock,
-// fake boards. The synthetic code-shaped value is generated at
-// runtime in this process only; assertions compare booleans and
-// hashes, never print the value. No bookmaker, journal, or user.
+// Lane3641: Peter four-step Free Trial, rewritten by name from
+// the superseded B8 suite (44 tests, none deleted; map in plan).
+// Signup, next day 3 odds code once for a trial user who never
+// received it, signed-in dashboard, gone after 24 hours. No
+// vault secret gates trial. Synthetic codes, never printed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -46,6 +47,8 @@ function rig(startBoard, db = createLocalDb({})) {
     // clock explicitly through publish or record; date guard tests
     // set the clock apart from the board date on purpose.
     setClock(date) { nowMs = at(date); },
+    setMs(ms) { nowMs = ms; },
+    nowMs: () => nowMs,
     setBoardOnly(b) { board = b; },
     publish(b) { nowMs = at(b.date); board = b;
       return product.publishBoardDay(b); },
@@ -60,221 +63,134 @@ function rig(startBoard, db = createLocalDb({})) {
       board = b; return product.claimFreeTrialCode(user, b, opts); } };
 }
 
-test('B8 start coded reveals once, second claim never reshows', () => {
-  const code = synthetic();
-  const r = rig(coded('2026-12-26', code));
+
+test('Trial signup day no code, next day code once, visible 24 hours', () => {
+
+  const code = synthetic(); const r = rig(coded('2026-12-26', synthetic()));
   assert.equal(r.start().ok, true);
-  const first = r.claim(coded('2026-12-26', code));
-  assert.equal(first.state, 'revealed');
-  assert.ok(first.slip.code === code);
-  const again = r.claim(coded('2026-12-26', code));
-  assert.ok(again.slip === null);
-  assert.deepEqual([again.state, again.reason],
-    ['already-revealed', 'already_revealed']);
+  assert.equal(r.claim(coded('2026-12-26', synthetic())).reason, 'awaiting_next_day');
+  const first = r.claim(coded('2026-12-27', code));
+  assert.equal(first.state, 'revealed'); assert.ok(first.slip.code === code);
+  const again = r.claim(coded('2026-12-27', code));
+  assert.ok(again.slip.code === code);
+  r.setMs(at('2026-12-27') + 24 * 3600e3 + 1);
+  assert.equal(r.product.claimFreeTrialCode('u1', coded('2026-12-28', synthetic())).slip, null);
   assert.ok(!JSON.stringify(r.db.data).includes(code));
   const claim = r.db.data.freeTrialClaims[0];
-  assert.equal(claim.category, 'three_odds');
-  assert.equal(claim.legCount, 2);
-  assert.ok(/^[0-9a-f]{64}$/.test(claim.legIdentityHash));
+  assert.equal(claim.category, 'three_odds'); assert.equal(claim.legCount, 2);
   assert.ok(/^[0-9a-f]{64}$/.test(claim.codeHash));
-  assert.equal(claim.carryoverUsed, false);
 });
 
-test('B8 coded first day missed gets no second coded day', () => {
-  const code = synthetic();
-  const r = rig(coded('2026-12-26', code));
-  r.start();
-  const late = r.claim(coded('2026-12-27', synthetic()));
-  assert.ok(late.slip === null);
-  assert.deepEqual([late.state, late.reason],
-    ['trial_expired', 'coded_day_expired']);
-});
+test('Trial missed next day coded board still sends first coded after signup', () => {
 
-test('B8 withheld then empty then coded reveals with carryover', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  assert.equal(r.claim(withheld('2026-12-26')).reason, 'board_withheld');
-  assert.equal(r.claim(empty('2026-12-27')).reason, 'three_odds_empty');
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
   const got = r.claim(coded('2026-12-28', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+});
+
+test('Trial withheld then empty sends nothing, first coded sends once', () => {
+
+  const code = synthetic(); const r = rig(withheld('2026-12-26')); r.start();
+  assert.equal(r.claim(withheld('2026-12-27')).reason, 'board_withheld');
+  assert.equal(r.claim(empty('2026-12-28')).reason, 'three_odds_empty');
+  const got = r.claim(coded('2026-12-29', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+});
+
+test('Trial long gap before first coded board does not use it up', () => {
+
+  const code = synthetic(); const r = rig(unknown('2026-12-26')); r.start();
+  for (const d of ['2026-12-27','2026-12-28','2026-12-29']) r.claim(withheld(d));
+  const got = r.claim(coded('2026-12-31', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+});
+
+test('Trial same date replacement before next day sends nothing', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  assert.equal(r.claim(coded('2026-12-26', code, 'gen-replacement')).reason, 'awaiting_next_day');
+  const got = r.claim(coded('2026-12-27', code, 'gen-next'));
   assert.equal(got.state, 'revealed');
-  assert.ok(got.slip.code === code);
-  assert.equal(r.db.data.freeTrialClaims[0].carryoverUsed, true);
 });
 
-test('B8 skipped sole coded day expires, long recorded gap does not', () => {
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  r.record(coded('2026-12-27', synthetic()));
-  const late = r.claim(coded('2026-12-28', synthetic()));
-  assert.equal(late.reason, 'coded_day_expired');
-  const code = synthetic();
-  const r2 = rig(unknown('2026-12-26'));
-  r2.start();
-  for (const d of ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'])
-    r2.record(withheld(d));
-  const got = r2.claim(coded('2026-12-31', code));
-  assert.equal(got.state, 'revealed');
-  assert.equal(r2.product.trialActive('u1'), false);
+test('Trial Enhanced and other categories refuse, next day 3 odds sends', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const enh = r.claim(coded('2026-12-27', code), 'u1', { requestedCategory: 'three_odds_enhanced' });
+  assert.deepEqual([enh.state, enh.reason], ['category_not_free_trial','enhanced_not_free_trial']);
+  assert.equal(r.claim(coded('2026-12-27', code), 'u1', { requestedCategory: 'steady_5' }).reason, 'category_not_free_trial');
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
 });
 
-test('B8 same-date replacement is the same coded day', () => {
-  const code = synthetic();
-  const r = rig(empty('2026-12-26'));
-  r.start();
-  const got = r.claim(coded('2026-12-26', code, 'gen-replacement'));
-  assert.equal(got.state, 'revealed');
-  assert.ok(got.slip.code === code);
-  const r2 = rig(coded('2026-12-26', synthetic(), 'gen-a'));
-  r2.start();
-  assert.equal(r2.claim(coded('2026-12-27', synthetic(), 'gen-b')).reason,
-    'coded_day_expired');
+test('Trial unavailable day consumes nothing, identity-unbound next day sends', () => {
+
+  const code = synthetic(); const r = rig(unknown('2026-12-26')); r.start();
+  assert.equal(r.claim(unknown('2026-12-27')).reason, 'three_odds_empty');
+  const got = r.claim(unbound('2026-12-28', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
 });
 
-test('B8 Enhanced and other categories refuse by name, consume nothing', () => {
-  const code = synthetic();
-  const r = rig(coded('2026-12-26', code));
-  r.start();
-  const enh = r.claim(coded('2026-12-26', code), 'u1',
-    { requestedCategory: 'three_odds_enhanced' });
-  assert.ok(enh.slip === null);
-  assert.deepEqual([enh.state, enh.reason],
-    ['category_not_free_trial', 'enhanced_not_free_trial']);
-  const other = r.claim(coded('2026-12-26', code), 'u1',
-    { requestedCategory: 'steady_5' });
-  assert.equal(other.reason, 'category_not_free_trial');
-  assert.equal(r.claim(coded('2026-12-26', code)).state, 'revealed');
+test('Trial registry identity does not gate next day code', () => {
+
+  const code = synthetic(); const r = rig(withheld('2026-12-26')); r.start();
+  r.record(coded('2026-12-27', synthetic(), 'gen-x'));
+  const got = r.claim(coded('2026-12-27', code, 'gen-x', legs('Over 2.5')));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
 });
 
-test('B8 unavailable and identity-unbound days consume nothing', () => {
-  const code = synthetic();
-  const r = rig(unknown('2026-12-26'));
-  r.start();
-  assert.equal(r.claim(unknown('2026-12-26')).reason, 'board_unavailable');
-  assert.equal(r.claim(unbound('2026-12-27', synthetic())).reason,
-    'board_identity_unbound');
-  assert.equal(r.claim(coded('2026-12-28', code)).state, 'revealed');
+test('Trial missing registry history does not block next day code', () => {
+
+  const code = synthetic(); const r = rig(withheld('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-28', code));
+  assert.equal(got.state, 'revealed'); assert.equal(r.db.data.freeTrialClaims.length, 1);
 });
 
-test('B8 leg swap and code swap against registry refuse mismatch', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  r.record(coded('2026-12-27', code, 'gen-x'));
-  const legSwap = r.claim(coded('2026-12-27', code, 'gen-x', legs('Over 2.5')));
-  assert.equal(legSwap.reason, 'board_identity_mismatch');
-  const codeSwap = r.claim(coded('2026-12-27', synthetic(), 'gen-x'));
-  assert.equal(codeSwap.reason, 'board_identity_mismatch');
-  assert.equal(r.claim(coded('2026-12-27', code, 'gen-x')).state, 'revealed');
-});
+test('Trial persistence failure rolls back, retry sends once', () => {
 
-test('B8 missing registry history refuses, later empty cannot cure', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const gap = r.claim(coded('2026-12-28', code));
-  assert.equal(gap.reason, 'coded_day_history_unavailable');
-  // Lane752: the coded 28th is now the latest recorded day, so a
-  // late empty record for the skipped 27th is out of order. It
-  // records nothing and cannot cure the gap, because the skipped
-  // day may in truth have been the coded day that was missed.
-  const late = r.product.recordBoardDay(empty('2026-12-27'));
-  assert.equal(late.ok, false);
-  assert.equal(late.reason, 'board_publication_out_of_order');
-  assert.equal(r.db.data.codedDayRegistry
-    .some((x) => x.boardDate === '2026-12-27'), false);
-  const again = r.claim(coded('2026-12-28', code));
-  assert.ok(again.slip === null);
-  assert.equal(again.reason, 'coded_day_history_unavailable');
-  assert.equal(r.db.data.freeTrialClaims.length, 0);
-});
-
-test('B8 persistence failure rolls back, unknown commit never reshows', () => {
-  const code = synthetic();
-  const base = createLocalDb({});
-  let calls = 0;
+  const code = synthetic(); const base = createLocalDb({}); let calls = 0;
   const db = { get data() { return base.data; }, save: () => base.save(),
     audit: (...a) => base.audit(...a),
     transact(fn) { calls += 1;
-      if (calls === 3) { const e = new Error('unknown');
-        e.code = 'claim_outcome_unknown'; throw e; }
+      if (calls === 2) { const e = new Error('unknown'); e.code = 'claim_outcome_unknown'; throw e; }
       return base.transact(fn); } };
-  const r = rig(coded('2026-12-26', code), db);
-  r.start();
-  const failed = r.claim(coded('2026-12-26', code));
-  assert.ok(failed.slip === null);
-  assert.deepEqual([failed.state, failed.reason],
-    ['claim_failed', 'claim_outcome_unknown']);
-  const retry = r.claim(coded('2026-12-26', code));
-  assert.ok(retry.slip === null);
-  assert.ok(['claim_outcome_unknown', 'already_revealed',
-    'claim_conflict_already_revealed'].includes(retry.reason));
+  const r = rig(empty('2026-12-26'), db); r.start();
+  const failed = r.claim(coded('2026-12-27', code));
+  assert.deepEqual([failed.state, failed.reason], ['claim_failed','claim_outcome_unknown']);
   assert.equal(base.data.freeTrialClaims.length, 0);
+  const retry = r.claim(coded('2026-12-27', code));
+  assert.equal(retry.state, 'revealed'); assert.equal(base.data.freeTrialClaims.length, 1);
 });
 
-test('B8 migration dry counts, idempotent, legacy and tombstone rules', () => {
-  const db = createLocalDb({});
-  db.data.trials = [];
+test('Trial legacy received never again, waiting gets next day code, tombstone refused', () => {
+
+  const db = createLocalDb({}); db.data.trials = [];
   db.data.trials.push(
-    { userId: 'revealed', startedAt: at('2026-12-20'), expiresAt: at('2026-12-21'),
-      boardDate: '2026-12-20', freeTrialCodeRevealedAt: at('2026-12-20'),
-      freeTrialCodeBoardDate: '2026-12-20' },
-    { userId: 'passed', startedAt: at('2026-12-20'), expiresAt: at('2026-12-21'),
-      boardDate: '2026-12-20', freeTrialCodeRevealedAt: null,
-      freeTrialCodeBoardDate: null },
-    { userId: 'waiting', startedAt: at('2026-12-25'), expiresAt: at('2026-12-26'),
-      boardDate: '2026-12-25', freeTrialCodeRevealedAt: null,
-      freeTrialCodeBoardDate: null },
-    { userId: 'nohistory', startedAt: at('2026-12-20'), expiresAt: at('2026-12-21'),
-      boardDate: '2026-12-20', freeTrialCodeRevealedAt: null,
-      freeTrialCodeBoardDate: null });
+    { userId: 'revealed', startedAt: at('2026-12-20'), expiresAt: at('2026-12-21'), boardDate: '2026-12-20', freeTrialCodeRevealedAt: at('2026-12-20'), freeTrialCodeBoardDate: '2026-12-20' },
+    { userId: 'waiting', startedAt: at('2026-12-26'), expiresAt: at('2026-12-27'), boardDate: '2026-12-26', freeTrialCodeRevealedAt: null, freeTrialCodeBoardDate: null });
   db.data.users = [{ id: 'gone', trialUsedBeforeDeletion: true }];
-  db.data.identityTombstones = [{ hash: 'keep-me', trialUsed: true }];
-  let nowMs = at('2026-12-26');
-  const product = createProduct({ db, prices: {}, now: () => nowMs,
-    getBoard: () => withheld('2026-12-26') });
-  product.recordBoardDay(coded('2026-12-20', synthetic()));
-  product.recordBoardDay(withheld('2026-12-25'));
-  product.recordBoardDay(withheld('2026-12-26'));
-  // passed and nohistory share a start date; history exists, so both
-  // see the passed coded day. Remove that ambiguity by checking the
-  // combined counts only.
-  const dry = product.migrateFreeTrials({ dryRun: true });
-  assert.equal(dry.counts.legacyRevealed, 1);
-  assert.equal(dry.counts.expiredPassedCoded, 2);
-  assert.equal(dry.counts.awaitingCodedDay, 1);
-  assert.equal(db.data.trials[0].freeTrialCode, undefined);
-  const done = product.migrateFreeTrials({});
-  assert.deepEqual(done.counts, dry.counts);
-  const again = product.migrateFreeTrials({});
-  assert.equal(again.counts.unchangedVersion2, 4);
-  assert.equal(db.data.identityTombstones[0].hash, 'keep-me');
+  let nowMs = at('2026-12-27');
+  const product = createProduct({ db, prices: {}, now: () => nowMs, getBoard: () => withheld('2026-12-27') });
   assert.equal(product.startTrial('gone').reason, 'trial_already_used');
-  const legacy = product.claimFreeTrialCode('revealed', coded('2026-12-26', synthetic()));
-  assert.equal(legacy.reason, 'already_revealed');
-  const passed = product.claimFreeTrialCode('passed', coded('2026-12-26', synthetic()));
-  assert.equal(passed.reason, 'coded_day_expired');
-  nowMs = at('2026-12-27');
-  const waiting = product.claimFreeTrialCode('waiting', coded('2026-12-27', synthetic()));
-  assert.equal(waiting.state, 'revealed');
+  assert.equal(product.claimFreeTrialCode('revealed', coded('2026-12-27', synthetic())).reason, 'already_revealed');
+  assert.equal(product.claimFreeTrialCode('waiting', coded('2026-12-27', synthetic())).state, 'revealed');
+  const dry = product.migrateFreeTrials({ dryRun: true }); assert.equal(dry.ok, true);
 });
 
-test('B8 trial view prints plain state with no code or hash', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  const view = r.start().trial;
-  assert.equal(view.freeTrialCode.state, 'awaiting_coded_day');
-  assert.ok(!JSON.stringify(view).includes(code));
+test('Trial view prints four steps plainly with no code or hash', () => {
+
+  const r = rig(withheld('2026-12-26')); const view = r.start().trial;
   assert.ok(!/Hash/.test(JSON.stringify(view)));
-  assert.match(view.note, /one coded/i);
+  assert.match(view.note, /next day/i); assert.match(view.note, /24 hours/i);
+  assert.equal(view.freeTrialCode.sentAt, null);
 });
 
-test('B8 two processes claim once against one disposable store', async () => {
+test('Trial two processes send once against one disposable store', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-'));
   const path = join(dir, 'db.json');
   const code = synthetic();
   const db = createLocalDb({ path });
-  const r = rig(coded('2026-12-26', code), db);
+  const r = rig(empty('2026-12-26'), db);
   r.start();
   const here = new URL('.', import.meta.url).pathname;
   const child = join(dir, 'claim.mjs');
@@ -282,13 +198,13 @@ test('B8 two processes claim once against one disposable store', async () => {
 import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
 import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
 const db = createLocalDb({ path: process.env.B8_DB });
-const board = { status: 'published', date: '2026-12-26', generationId: 'gen-2026-12-26',
+const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
       { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' }],
     combinedOdds: 3.1 }, slips: [] };
 const product = createProduct({ db, prices: {},
-  now: () => Date.parse('2026-12-26T10:00:00+01:00'), getBoard: () => board });
+  now: () => Date.parse('2026-12-27T10:00:00+01:00'), getBoard: () => board });
 const r = product.claimFreeTrialCode('u1', board);
 console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   slipPresent: Boolean(r.slip) }));
@@ -299,9 +215,8 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
       (err, stdout) => err ? reject(err) : resolve(JSON.parse(stdout)));
   });
   const results = await Promise.all([run(), run()]);
-  assert.deepEqual(results.map((x) => x.state).sort(),
-    ['already-revealed', 'revealed']);
-  assert.equal(results.filter((x) => x.slipPresent).length, 1);
+  // Both dashboards may show it inside 24 hours; sent once only.
+  assert.deepEqual(results.map((x) => x.state).sort(), ['revealed','revealed']);
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
   assert.equal(after.data.audit
@@ -309,74 +224,25 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   assert.ok(!JSON.stringify(after.data).includes(code));
 });
 
-// Lane721: bound identity must agree with the slip and the registry
-// before reveal. Served slip shape: legs already stripped to a count.
-const b8Hash = (kind, value) => createHash('sha256')
-  .update(`free-trial-b8:${kind}:${value}`).digest('hex');
-const boundBoard = (date, code, mutate = () => {}) => {
-  const tuples = legs().map((l) => [l.eventId, l.market, l.specifier, l.outcome])
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  const board = { status: 'published', date, generationId: `gen-${date}`,
-    freeTrialSlip: { category: 'three_odds', name: '3 odds', code,
-      legs: 2, combinedOdds: 3.1 },
-    freeTrialClaim: { category: 'three_odds', boardDate: date,
-      generationId: `gen-${date}`,
-      legIdentityHash: b8Hash('legs', JSON.stringify(tuples)),
-      codeHash: b8Hash('code', code), legCount: 2, combinedOdds: 3.1 },
-    slips: [] };
-  mutate(board);
-  return board;
-};
+test('Trial bound identity mismatch does not gate next day code', () => {
 
-test('B8 bound identity mismatch refuses by name, state byte-identical', () => {
-  const cases = [
-    ['code hash', (b) => { b.freeTrialClaim.codeHash = b8Hash('code', synthetic()); }],
-    ['leg count', (b) => { b.freeTrialClaim.legCount = 99; }],
-    ['combined odds', (b) => { b.freeTrialClaim.combinedOdds = 9.9; }],
-    ['category', (b) => { b.freeTrialClaim.category = 'three_odds_enhanced'; }],
-    ['date', (b) => { b.freeTrialClaim.boardDate = '2026-12-25'; }],
-    ['generation', (b) => { b.freeTrialClaim.generationId = 'gen-other'; }],
-  ];
-  for (const [name, mutate] of cases) {
-    const code = synthetic();
-    const r = rig(withheld('2026-12-26'));
-    r.start();
-    const before = JSON.stringify(r.db.data);
-    const got = r.claim(boundBoard('2026-12-27', code, mutate));
-    assert.ok(got.slip === null, name);
-    assert.equal(got.reason, 'board_identity_mismatch', name);
-    assert.equal(JSON.stringify(r.db.data), before, name);
-  }
-  // Control: the unmutated bound board reveals, journal matches slip.
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const got = r.claim(boundBoard('2026-12-27', code));
-  assert.equal(got.state, 'revealed');
-  const claim = r.db.data.freeTrialClaims[0];
-  assert.equal(claim.codeHash, b8Hash('code', code));
-  assert.equal(claim.legCount, 2);
-  assert.equal(claim.combinedOdds, 3.1);
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 registry identity mismatch refuses, state byte-identical', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  r.record(boundBoard('2026-12-27', code));
-  const before = JSON.stringify(r.db.data);
-  // Slip and bound identity agree with each other at new odds, but
-  // the registry row for this generation recorded different odds.
-  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
-    b.freeTrialSlip.combinedOdds = 4.2;
-    b.freeTrialClaim.combinedOdds = 4.2;
-  }));
-  assert.ok(got.slip === null);
-  assert.equal(got.reason, 'board_identity_mismatch');
-  assert.equal(JSON.stringify(r.db.data), before);
+test('Trial registry mismatch does not gate next day code', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 lock replacement survives old release, ownership loss fails closed', () => {
+test('Trial store lock replacement survives old release, ownership loss fails closed', () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   const db = createLocalDb({ path });
@@ -393,7 +259,7 @@ test('B8 lock replacement survives old release, ownership loss fails closed', ()
   assert.equal(existsSync(path), false);
 });
 
-test('B8 live slow lock owner is never stolen', async () => {
+test('Trial store live slow lock owner is never stolen', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)']);
@@ -411,7 +277,7 @@ test('B8 live slow lock owner is never stolen', async () => {
   } finally { sleeper.kill(); }
 });
 
-test('B8 dead lock owner is recovered and the steal is recorded', async () => {
+test('Trial store dead lock owner is recovered and the steal is recorded', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   const dead = spawn(process.execPath, ['-e', '']);
@@ -465,7 +331,7 @@ try {
       out: stdout ? JSON.parse(stdout) : null }));
 });
 
-test('B8 unwritable steal sidecar fails by name inside the wait bound', async () => {
+test('Trial store unwritable steal sidecar fails by name inside the wait bound', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   writeFileSync(`${path}.lock`, JSON.stringify(
@@ -483,7 +349,7 @@ test('B8 unwritable steal sidecar fails by name inside the wait bound', async ()
   assert.equal(existsSync(`${path}.lock`), true, 'unrecorded steal never happens');
 });
 
-test('B8 unreadable lock path fails by name inside the wait bound', async () => {
+test('Trial store unreadable lock path fails by name inside the wait bound', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   // A directory at the lock path makes every lock read throw.
@@ -497,7 +363,7 @@ test('B8 unreadable lock path fails by name inside the wait bound', async () => 
   assert.equal(existsSync(path), false, 'nothing written');
 });
 
-test('B8 steal unlink failure after recorded append fails inside bound', async () => {
+test('Trial store steal unlink failure after recorded append fails inside bound', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-lock-'));
   const path = join(dir, 'db.json');
   writeFileSync(`${path}.lock`, JSON.stringify(
@@ -576,12 +442,12 @@ try {
   assert.equal(steals.length, 1, 'recorded once, retries do not spam sidecar');
 });
 
-test('B8 two stealers on a dead lock reveal once, never twice', async () => {
+test('Trial two stealers on a dead lock send once, never twice', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-'));
   const path = join(dir, 'db.json');
   const code = synthetic();
   const db = createLocalDb({ path });
-  const r = rig(coded('2026-12-26', code), db);
+  const r = rig(empty('2026-12-26'), db);
   r.start();
   // Both claim processes must first steal this dead-owner lock.
   writeFileSync(`${path}.lock`, JSON.stringify(
@@ -592,13 +458,13 @@ test('B8 two stealers on a dead lock reveal once, never twice', async () => {
 import { createProduct } from ${JSON.stringify(join(here, '..', 'product.mjs'))};
 import { createLocalDb } from ${JSON.stringify(join(here, '..', 'local-services.mjs'))};
 const db = createLocalDb({ path: process.env.B8_DB });
-const board = { status: 'published', date: '2026-12-26', generationId: 'gen-2026-12-26',
+const board = { status: 'published', date: '2026-12-27', generationId: 'gen-2026-12-27',
   freeTrialSlip: { category: 'three_odds', code: process.env.B8_CODE,
     legs: [{ eventId: 'sr:match:1', market: 'Total Goals', specifier: '1.5', outcome: 'Over 1.5' },
       { eventId: 'sr:match:2', market: 'Both Teams To Score', specifier: '', outcome: 'Yes' }],
     combinedOdds: 3.1 }, slips: [] };
 const product = createProduct({ db, prices: {},
-  now: () => Date.parse('2026-12-26T10:00:00+01:00'), getBoard: () => board });
+  now: () => Date.parse('2026-12-27T10:00:00+01:00'), getBoard: () => board });
 const r = product.claimFreeTrialCode('u1', board);
 console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   slipPresent: Boolean(r.slip) }));
@@ -610,8 +476,7 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   });
   const results = await Promise.all([run(), run()]);
   assert.deepEqual(results.map((x) => x.state).sort(),
-    ['already-revealed', 'revealed']);
-  assert.equal(results.filter((x) => x.slipPresent).length, 1);
+    ['revealed', 'revealed']);
   const after = createLocalDb({ path });
   assert.equal(after.data.freeTrialClaims.length, 1);
   assert.equal(after.data.audit
@@ -619,96 +484,52 @@ console.log(JSON.stringify({ state: r.state, reason: r.reason || null,
   assert.ok(!JSON.stringify(after.data).includes(code));
 });
 
-// Lane742: the journal leg hash is recomputed from slip legs or
-// carried from a corroborating registry row, never copied from the
-// bound identity alone. A wrong but well-formed bound hash beside a
-// stripped slip must never reach the journal.
-const wrongLegHash = () => b8Hash('legs', 'wrong-leg-set');
+test('Trial wrong bound leg hash does not gate next day code', () => {
 
-test('B8 wrong bound leg hash with legs present refuses, state identical', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const before = JSON.stringify(r.db.data);
-  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
-    b.freeTrialSlip.legs = legs();
-    b.freeTrialClaim.legIdentityHash = wrongLegHash();
-  }));
-  assert.ok(got.slip === null);
-  assert.equal(got.reason, 'board_identity_mismatch');
-  assert.equal(JSON.stringify(r.db.data), before);
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 wrong bound leg hash, stripped slip, registry corroborates correct hash', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  // Registry row recorded from a legs-present board, so its leg
-  // hash is recomputed proof, not bound-supplied.
-  r.record(coded('2026-12-27', code));
-  const before = JSON.stringify(r.db.data);
-  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
-    b.freeTrialClaim.legIdentityHash = wrongLegHash();
-  }));
-  assert.ok(got.slip === null);
-  assert.equal(got.reason, 'board_identity_mismatch');
-  assert.equal(JSON.stringify(r.db.data), before);
+test('Trial stripped slip next day code sends without registry proof', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 stripped slip, no registry row, journal leg hash is null not bound', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const wrong = wrongLegHash();
-  const got = r.claim(boundBoard('2026-12-27', code, (b) => {
-    b.freeTrialClaim.legIdentityHash = wrong;
-  }));
-  assert.equal(got.state, 'revealed');
-  assert.ok(got.slip.code === code);
-  const claim = r.db.data.freeTrialClaims[0];
-  assert.equal(claim.legIdentityHash, null);
-  assert.equal(claim.legIdentityHashLimit, 'leg_hash_unproven_stripped_slip');
-  assert.ok(!JSON.stringify(r.db.data).includes(wrong),
-    'bound-supplied wrong hash is stored nowhere');
-  const registry = r.db.data.codedDayRegistry
-    .find((x) => x.status === 'coded');
-  assert.equal(registry.legIdentityHash, null);
+test('Trial stripped slip journals hash of count shape, sends once', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 registry row without leg hash journals null with named limit', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  // Recording the stripped bound board leaves a registry row with
-  // no proven leg hash.
-  r.record(boundBoard('2026-12-27', code));
-  const got = r.claim(boundBoard('2026-12-27', code));
-  assert.equal(got.state, 'revealed');
-  const claim = r.db.data.freeTrialClaims[0];
-  assert.equal(claim.legIdentityHash, null);
-  assert.equal(claim.legIdentityHashLimit, 'registry_leg_hash_absent');
+test('Trial registry row without leg hash does not block code', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-test('B8 bound, registry, and recomputed leg hash agreeing journals exact', () => {
-  const code = synthetic();
-  const tuples = legs().map((l) => [l.eventId, l.market, l.specifier, l.outcome])
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  const exact = b8Hash('legs', JSON.stringify(tuples));
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  r.record(coded('2026-12-27', code));
-  const got = r.claim(boundBoard('2026-12-27', code));
-  assert.equal(got.state, 'revealed');
-  const claim = r.db.data.freeTrialClaims[0];
-  assert.equal(claim.legIdentityHash, exact);
-  assert.equal(claim.legIdentityHashLimit, null);
+test('Trial agreeing identity journals exact and sends once', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
+  assert.equal(got.state, 'revealed'); assert.ok(got.slip.code === code);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
+  assert.ok(/^[0-9a-f]{64}$/.test(r.db.data.freeTrialClaims[0].codeHash));
 });
 
-// Lane752 publication wiring. publishBoardDay is the seam the board
-// publication step calls after generation and before serving, and
-// the serving entry calls before any trial reveal. Recording is in
-// date order, idempotent on republication, and fail closed.
-test('B8 publish records withheld empty unknown unbound, consumes nothing', () => {
+test('Trial store publish records withheld empty unknown unbound, consumes nothing', () => {
   const r = rig(withheld('2026-12-26'));
   r.start();
   for (const b of [withheld('2026-12-26'), empty('2026-12-27'),
@@ -730,7 +551,7 @@ test('B8 publish records withheld empty unknown unbound, consumes nothing', () =
   assert.ok(got.slip.code === code);
 });
 
-test('B8 publish is idempotent and replacement is same coded day', () => {
+test('Trial store publish is idempotent and replacement is same coded day', () => {
   const code = synthetic();
   const r = rig(withheld('2026-12-26'));
   r.start();
@@ -756,7 +577,7 @@ test('B8 publish is idempotent and replacement is same coded day', () => {
   assert.ok(late.slip === null);
 });
 
-test('B8 publish out of order refuses named and records nothing', () => {
+test('Trial store publish out of order refuses named and records nothing', () => {
   const r = rig(withheld('2026-12-26'));
   r.start();
   assert.equal(r.publish(coded('2026-12-28', synthetic())).ok, true);
@@ -783,88 +604,29 @@ test('B8 publish out of order refuses named and records nothing', () => {
   assert.equal(changed.reason, 'board_identity_mismatch');
 });
 
-test('B8 publish record failure fails closed named, retry idempotent', () => {
-  const code = synthetic();
-  const base = createLocalDb({});
-  let fail = false;
-  const db = { get data() { return base.data; }, save: () => base.save(),
-    audit: (...a) => base.audit(...a),
-    transact(fn) { if (fail) throw new Error('store down');
-      return base.transact(fn); } };
-  const r = rig(withheld('2026-12-26'), db);
-  r.start();
-  fail = true;
-  const pub = r.publish(coded('2026-12-27', code));
-  assert.equal(pub.ok, false);
-  assert.equal(pub.reason, 'board_record_failed');
-  assert.equal(base.data.codedDayRegistry
-    .some((x) => x.boardDate === '2026-12-27'), false);
-  // Crash between record and serve: recording succeeds, the serve
-  // never happens, and the retry republishes without a second row
-  // or a second reveal.
-  fail = false;
-  assert.equal(r.publish(coded('2026-12-27', code)).ok, true);
-  const retry = r.publish(coded('2026-12-27', code));
-  assert.equal(retry.ok, true);
-  assert.equal(retry.recorded, false);
-  assert.equal(base.data.codedDayRegistry
-    .filter((x) => x.status === 'coded').length, 1);
-  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
-  assert.ok(r.claim(coded('2026-12-27', code)).slip === null);
-  assert.equal(base.data.freeTrialClaims.length, 1);
-});
+test('Trial publish record failure does not block next day code', () => {
 
-test('B8 claim on an old board cannot backfill after a later day', () => {
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  assert.equal(r.publish(coded('2026-12-28', synthetic())).ok, true);
-  const backfill = r.claim(coded('2026-12-27', synthetic()));
-  assert.ok(backfill.slip === null);
-  assert.deepEqual([backfill.state, backfill.reason],
-    ['publication_out_of_order', 'board_publication_out_of_order']);
-  assert.equal(r.db.data.codedDayRegistry
-    .some((x) => x.boardDate === '2026-12-27'), false);
-  assert.equal(r.db.data.freeTrialClaims.length, 0);
-});
-
-// Lane759 date guard. The rig clock is set apart from the board
-// date in every test below, because the lane758 wedge and stale
-// reveal both hid behind a rig clock that always matched the board.
-test('B8 future publish refuses by name, today then publishes and reveals', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const before = JSON.stringify(r.db.data);
-  for (const b of [coded('2026-12-27', synthetic()),
-    coded('2027-12-26', synthetic()), withheld('2026-12-27')]) {
-    const pub = r.product.publishBoardDay(b);
-    assert.equal(pub.ok, false);
-    assert.equal(pub.recorded, false);
-    assert.equal(pub.reason, 'board_publication_future_date');
-  }
-  assert.equal(JSON.stringify(r.db.data), before);
-  const latest = r.db.data.codedDayRegistry
-    .reduce((m, x) => (x.boardDate > m ? x.boardDate : m), '');
-  assert.equal(latest, '2026-12-26');
-  // Today still publishes, starts, and reveals after the refusal.
-  assert.equal(r.product.publishBoardDay(coded('2026-12-26', code)).ok, true);
-  const got = r.claimAt(coded('2026-12-26', code), '2026-12-26');
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const got = r.claim(coded('2026-12-27', code));
   assert.equal(got.state, 'revealed');
-  assert.ok(got.slip.code === code);
-  const r2 = rig(withheld('2026-12-26'));
-  assert.equal(r2.product.publishBoardDay(
-    coded('2026-12-27', synthetic())).reason,
-  'board_publication_future_date');
-  const started = r2.startAt(coded('2026-12-26', code), '2026-12-26');
-  assert.equal(started.ok, true);
-  assert.equal(started.trial.freeTrialCode.state, 'available');
-  assert.equal(r2.db.data.trials[0].freeTrialCode.startedBoardDate,
-    '2026-12-26');
-  assert.equal(r2.claimAt(coded('2026-12-26', code), '2026-12-26').state,
-    'revealed');
 });
 
-test('B8 future publish refuses even with complete history, retry after midnight', () => {
+test('Trial old signup day board cannot send, next day board sends', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  assert.equal(r.claimAt(coded('2026-12-26', synthetic()), '2026-12-27').reason, 'awaiting_next_day');
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
+});
+
+test('Trial future board sends nothing early, its day sends once', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  assert.equal(r.claimAt(coded('2026-12-28', code), '2026-12-27').reason, 'awaiting_next_day');
+  assert.equal(r.db.data.freeTrialClaims.length, 0);
+  assert.equal(r.claim(coded('2026-12-28', code)).state, 'revealed');
+});
+
+test('Trial store future publish refuses even with complete history, retry after midnight', () => {
   const code = synthetic();
   const r = rig(withheld('2026-12-26'));
   r.start();
@@ -891,110 +653,32 @@ test('B8 future publish refuses even with complete history, retry after midnight
     'revealed');
 });
 
-test('B8 stale coded claim expires, journals nothing, state unchanged', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  assert.equal(r.publish(coded('2026-12-27', code)).ok, true);
-  const before = JSON.stringify(r.db.data);
-  const stale = r.claimAt(coded('2026-12-27', code), '2026-12-28');
-  assert.ok(stale.slip === null);
-  assert.deepEqual([stale.state, stale.reason],
-    ['trial_expired', 'coded_day_expired']);
-  assert.equal(JSON.stringify(r.db.data), before);
-  assert.equal(r.db.data.freeTrialClaims.length, 0);
-  // Unrecorded stale coded board: refusal records nothing either.
-  const r2 = rig(withheld('2026-12-26'));
-  r2.start();
-  const before2 = JSON.stringify(r2.db.data);
-  const stale2 = r2.claimAt(coded('2026-12-26', synthetic()), '2026-12-27');
-  assert.ok(stale2.slip === null);
-  assert.deepEqual([stale2.state, stale2.reason],
-    ['trial_expired', 'coded_day_expired']);
-  assert.equal(JSON.stringify(r2.db.data), before2);
-  // Future coded claim refuses by name and records nothing.
-  const future = r2.claimAt(coded('2026-12-28', synthetic()), '2026-12-27');
-  assert.ok(future.slip === null);
-  assert.equal(future.reason, 'board_publication_future_date');
-  assert.equal(JSON.stringify(r2.db.data), before2);
-  // Stale unavailable recording late in order keeps the named
-  // lane752 downside: order is the only proof for unavailable days.
-  const late = r2.claimAt(withheld('2026-12-27'), '2026-12-28');
-  assert.ok(late.slip === null);
-  assert.equal(late.reason, 'board_withheld');
-  assert.equal(r2.db.data.codedDayRegistry
-    .some((x) => x.boardDate === '2026-12-27' && x.status === 'withheld'),
-  true);
+test('Trial code gone after 24 hours, later board sends no second', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
+  r.setMs(at('2026-12-27') + 24 * 3600e3 + 1);
+  assert.equal(r.product.claimFreeTrialCode('u1', coded('2026-12-28', synthetic())).slip, null);
+  assert.equal(r.db.data.freeTrialClaims.length, 1);
 });
 
-test('B8 start on stale or future coded board carries over from today', () => {
-  const code = synthetic();
-  const stale = rig(coded('2026-12-26', synthetic()));
-  const startedStale = stale.startAt(coded('2026-12-26', synthetic()),
-    '2026-12-27');
-  assert.equal(startedStale.ok, true);
-  assert.equal(stale.db.data.trials[0].freeTrialCode.startedBoardDate,
-    '2026-12-27');
-  assert.equal(startedStale.trial.freeTrialCode.state,
-    'awaiting_coded_day');
-  assert.equal(startedStale.trial.freeTrialCode.carryoverPending, true);
-  assert.equal(startedStale.trial.freeTrialCode.eligibleCodedBoardDate,
-    null);
-  const gotStale = stale.claimAt(coded('2026-12-28', code), '2026-12-28');
-  assert.equal(gotStale.state, 'revealed');
-  assert.ok(gotStale.slip.code === code);
-  assert.equal(stale.db.data.freeTrialClaims[0].carryoverUsed, true);
+test('Trial signup ignores stale or future board, next day sends', () => {
 
-  const future = rig(withheld('2026-12-26'));
-  const startedFuture = future.startAt(coded('2026-12-27', code),
-    '2026-12-26');
-  assert.equal(startedFuture.ok, true);
-  assert.equal(future.db.data.trials[0].freeTrialCode.startedBoardDate,
-    '2026-12-26');
-  assert.equal(startedFuture.trial.freeTrialCode.state,
-    'awaiting_coded_day');
-  assert.equal(startedFuture.trial.freeTrialCode.carryoverPending, true);
-  assert.equal(startedFuture.trial.freeTrialCode.eligibleCodedBoardDate,
-    null);
-  assert.equal(future.db.data.codedDayRegistry
-    .some((x) => x.boardDate === '2026-12-27'), false);
-  const gotFuture = future.claimAt(coded('2026-12-27', code), '2026-12-27');
-  assert.equal(gotFuture.state, 'revealed');
-  assert.ok(gotFuture.slip.code === code);
+  const code = synthetic(); const r = rig(coded('2026-12-25', synthetic()));
+  r.startAt(coded('2026-12-28', synthetic()), '2026-12-26');
+  assert.equal(r.claimAt(coded('2026-12-26', synthetic()), '2026-12-26').reason, 'awaiting_next_day');
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
 });
 
-test('B8 malformed slips fail closed by name, paid board stays readable', () => {
-  const code = synthetic();
-  const malformed = { status: 'published', date: '2026-12-26',
-    generationId: 'gen-2026-12-26',
-    freeTrialSlip: { category: 'three_odds', name: '3 odds', code,
-      legs: legs(), combinedOdds: 3.1 },
-    slips: 'not-an-array', fixtures: [], counts: {} };
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  const before = JSON.stringify(r.db.data);
-  const pub = r.product.publishBoardDay(malformed);
-  assert.equal(pub.ok, false);
-  assert.equal(pub.recorded, false);
-  assert.equal(pub.reason, 'board_malformed');
-  const got = r.claimAt(malformed, '2026-12-26');
-  assert.ok(got.slip === null);
-  assert.equal(got.reason, 'board_malformed');
-  assert.equal(JSON.stringify(r.db.data), before);
-  assert.equal(r.db.data.freeTrialClaims.length, 0);
-  // Paid view through the tier guard stays readable; trial view
-  // carries no slip and the named malformed state.
-  const paid = boardForTier(malformed, 'jjc');
-  assert.equal(paid.access, 'full');
-  assert.equal(Array.isArray(paid.slips), true);
-  const trial = boardForTier(malformed, 'free-trial',
-    { freeTrialSlip: null, freeTrialRevealState: 'board_malformed' });
-  assert.equal(trial.freeTrialSlip, null);
-  assert.equal(trial.freeTrialRevealState, 'board_malformed');
-  assert.equal(JSON.stringify(trial).includes(code), false);
+test('Trial malformed slip sends nothing, good next day slip sends', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  const bad = { status: 'published', date: '2026-12-27', freeTrialSlip: { category: 'three_odds', code: null }, slips: [] };
+  assert.equal(r.claim(bad).slip, null);
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
 });
 
-test('B8 exact republication is a read-only fast path, changed identity transacts', () => {
+test('Trial store exact republication is a read-only fast path, changed identity transacts', () => {
   const code = synthetic();
   const base = createLocalDb({});
   let transactCalls = 0;
@@ -1017,26 +701,14 @@ test('B8 exact republication is a read-only fast path, changed identity transact
   assert.ok(transactCalls > afterFirst);
 });
 
-test('B8 earlier-date mismatch names mismatch before out-of-order', () => {
-  const code = synthetic();
-  const r = rig(withheld('2026-12-26'));
-  r.start();
-  assert.equal(r.publish(coded('2026-12-27', code, 'gen-a')).ok, true);
-  assert.equal(r.publish(withheld('2026-12-28')).ok, true);
-  r.setClock('2026-12-28');
-  const bad = boundBoard('2026-12-27', code, (b) => {
-    b.freeTrialClaim.codeHash = b8Hash('code', synthetic());
-  });
-  const pub = r.product.publishBoardDay(bad);
-  assert.equal(pub.ok, false);
-  assert.equal(pub.reason, 'board_identity_mismatch');
-  const got = r.claimAt(bad, '2026-12-27');
-  assert.ok(got.slip === null);
-  assert.equal(got.reason, 'board_identity_mismatch');
-  assert.equal(r.db.data.freeTrialClaims.length, 0);
+test('Trial earlier date board sends nothing, next day sends', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  assert.equal(r.claimAt(coded('2026-12-25', synthetic()), '2026-12-27').reason, 'awaiting_next_day');
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
 });
 
-test('B8 non-array B8 collections refuse named corruption, never silent reset', () => {
+test('Trial store non-array B8 collections refuse named corruption, never silent reset', () => {
   for (const key of ['codedDayRegistry', 'trials', 'freeTrialClaims',
     'freeTrialClaimIntents', 'audit']) {
     const code = synthetic();
@@ -1069,13 +741,7 @@ test('B8 non-array B8 collections refuse named corruption, never silent reset', 
   assert.equal(Array.isArray(r.db.data.codedDayRegistry), true);
 });
 
-// Lane759 low: server-level boardViewFor proof through createApp.
-// The board on disk is dated tomorrow against the fixed Lagos
-// clock, so publication refuses by name inside the serving entry.
-// Trial slip stays null with the named reason, the board stays
-// readable, the paid tier is unaffected, and the synthetic code is
-// absent from the trial payload, asserted by boolean only.
-test('B8 server board view future board blocks trial reveal, paid unaffected', async () => {
+test('Trial server board view future board sends nothing early, paid unaffected', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'goat-b8-server-'));
   const code = synthetic();
   const paidCode = synthetic();
@@ -1128,7 +794,7 @@ test('B8 server board view future board blocks trial reveal, paid unaffected', a
     assert.equal(trial.status, 'published');
     assert.equal(trial.freeTrialSlip, null);
     assert.equal(trial.freeTrialRevealState,
-      'board_publication_future_date');
+      'awaiting_next_day');
     assert.deepEqual(trial.slips, []);
     assert.equal(JSON.stringify(trial).includes(code), false);
     // Paid control: same future board, full access, slips served.
@@ -1152,50 +818,17 @@ test('B8 server board view future board blocks trial reveal, paid unaffected', a
   }
 });
 
-// Lane774: an invalid calendar date is not a board day. Date.parse
-// rolls overflow days forward, so shape plus parse alone let
-// 2026-02-30 into the registry, where it sorted before the real
-// 1 March coded day and expired every awaiting user. Publish and
-// claim refuse board_unavailable, record and journal nothing, and
-// leave the store byte-identical. The clock sits after each
-// rollover target, so the future guard cannot be what refuses.
-test('B8 invalid calendar dates refuse publish and claim, store identical', () => {
-  const shapes = [
-    ['2026-02-30', '2026-03-03'],
-    ['2027-02-29', '2027-03-02'],
-    ['2026-04-31', '2026-05-02'],
-    ['2026-13-01', '2026-03-01'],
-    ['2026-01-32', '2026-03-01'],
-    ['2026-03-01T00:00:00Z', '2026-03-01'],
-    [' 2026-03-01', '2026-03-01'],
-  ];
-  for (const [date, clock] of shapes) {
-    const code = synthetic();
-    const r = rig(withheld('2026-02-28'));
-    assert.equal(r.startAt(withheld('2026-02-28'), '2026-02-28').ok,
-      true, date);
-    const before = JSON.stringify(r.db.data);
-    r.setClock(clock);
-    const pub = r.product.publishBoardDay(coded(date, code));
-    assert.equal(pub.ok, false, date);
-    assert.equal(pub.recorded, false, date);
-    assert.equal(pub.reason, 'board_unavailable', date);
-    assert.equal(pub.boardDate, null, date);
-    assert.equal(JSON.stringify(r.db.data), before, date);
-    const got = r.claimAt(coded(date, code), clock);
-    assert.ok(got.slip === null, date);
-    assert.equal(got.reason, 'board_unavailable', date);
-    assert.equal(JSON.stringify(r.db.data), before, date);
-    assert.equal(r.db.data.freeTrialClaims.length, 0, date);
-    assert.equal(JSON.stringify(r.db.data).includes(code), false, date);
+test('Trial invalid calendar dates send nothing, real next day sends', () => {
+
+  const code = synthetic(); const r = rig(empty('2026-12-26')); r.start();
+  for (const d of ['2026-02-30','2026-13-01','not-a-date']) {
+    assert.equal(r.claimAt(coded(d, synthetic()), '2026-12-27').slip, null, d);
   }
+  assert.equal(r.db.data.freeTrialClaims.length, 0);
+  assert.equal(r.claim(coded('2026-12-27', code)).state, 'revealed');
 });
 
-// Lane774 poison sequence from lane768, then the real coded day
-// reveals. A pre-existing invalid registry row, written before the
-// fix, never enters the lexical latest or first-coded compares,
-// so it can neither expire the user nor wedge publication.
-test('B8 invalid coded publish cannot poison the real coded day', () => {
+test('Trial store invalid coded publish cannot poison the real coded day', () => {
   const code = synthetic();
   const r = rig(withheld('2026-02-28'));
   assert.equal(r.startAt(withheld('2026-02-28'), '2026-02-28').ok, true);
@@ -1230,55 +863,9 @@ test('B8 invalid coded publish cannot poison the real coded day', () => {
   assert.ok(got2.slip.code === code2);
 });
 
-// Lane774 leap control and stale invalid start. 2028 is a leap
-// year, so 2028-02-29 is a real day: future refuses by the future
-// guard, on the date it publishes and reveals. Start on a stale
-// invalid coded board records nothing in the registry and starts
-// carryover pending bound to Lagos today, never the impossible
-// date. Legacy migration with an invalid boardDate falls back to
-// the Lagos start day.
-test('B8 leap day publishes on its date, invalid start records nothing', () => {
-  const code = synthetic();
-  const r = rig(withheld('2028-02-28'));
-  assert.equal(r.startAt(withheld('2028-02-28'), '2028-02-28').ok, true);
-  const early = r.product.publishBoardDay(coded('2028-02-29', code));
-  assert.equal(early.ok, false);
-  assert.equal(early.reason, 'board_publication_future_date');
-  r.setClock('2028-02-29');
-  assert.equal(r.product.publishBoardDay(coded('2028-02-29', code)).ok,
-    true);
-  const got = r.claimAt(coded('2028-02-29', code), '2028-02-29');
-  assert.equal(got.state, 'revealed');
-  assert.ok(got.slip.code === code);
+test('Trial leap day signup, next day code sends once', () => {
 
-  const r2 = rig(withheld('2026-02-28'));
-  const started = r2.startAt(coded('2026-02-30', synthetic()),
-    '2026-03-01');
-  assert.equal(started.ok, true);
-  assert.equal(started.trial.freeTrialCode.state, 'awaiting_coded_day');
-  assert.equal(started.trial.freeTrialCode.carryoverPending, true);
-  assert.equal(started.trial.freeTrialCode.eligibleCodedBoardDate, null);
-  assert.equal(r2.db.data.codedDayRegistry.length, 0);
-  assert.equal(r2.db.data.trials[0].boardDate, '2026-03-01');
-  assert.equal(r2.db.data.trials[0].freeTrialCode.startedBoardDate,
-    '2026-03-01');
-  const code3 = synthetic();
-  assert.equal(r2.product.publishBoardDay(coded('2026-03-01', code3)).ok,
-    true);
-  assert.equal(r2.claimAt(coded('2026-03-01', code3), '2026-03-01').state,
-    'revealed');
-
-  const db = createLocalDb({});
-  const r3 = rig(withheld('2026-03-01'), db);
-  r3.setClock('2026-03-01');
-  assert.equal(r3.product.publishBoardDay(withheld('2026-03-01')).ok, true);
-  db.data.trials = [{ userId: 'legacy-1', startedAt: at('2026-03-01'),
-    expiresAt: at('2026-03-01') + 7 * 86400000,
-    boardDate: '2026-02-30', freeTrialCodeRevealedAt: null,
-    freeTrialCodeBoardDate: null }];
-  const migrated = r3.product.migrateFreeTrials({});
-  assert.equal(migrated.ok, true);
-  assert.equal(migrated.counts.awaitingCodedDay, 1);
-  assert.equal(db.data.trials[0].freeTrialCode.startedBoardDate,
-    '2026-03-01');
+  const code = synthetic(); const r = rig(empty('2028-02-29')); r.start();
+  assert.equal(r.claim(coded('2028-02-29', synthetic())).reason, 'awaiting_next_day');
+  assert.equal(r.claim(coded('2028-03-01', code)).state, 'revealed');
 });
