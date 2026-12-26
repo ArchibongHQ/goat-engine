@@ -99,6 +99,38 @@ class TestLeanWordHeld(unittest.TestCase):
         self.assertEqual(report["recorded_readings"], 4)
         self.assertEqual(report["recorded_rows"], 3)
 
+    def test_ignored_invalid_fields_named_like_live(self):
+        # Live restored code names each malformed score field
+        # on the contribution, even beside a valid recorded
+        # score. The held census must not lose that name.
+        report = held.evaluate([
+            {"family": "f", "value": {"lean": "home",
+                                      "score": 0.5,
+                                      "lean_score": "junk"}},
+            {"family": "f", "value": {"lean": "home",
+                                      "score": True,
+                                      "lean_score": -0.25}},
+            {"family": "f", "value": {"lean": "home",
+                                      "score": "junk"}},
+            {"family": "f", "value": {"lean": "home",
+                                      "score": 0.5}},
+        ])
+        rows = report["rows"]
+        self.assertEqual(rows[0]["ignored_invalid_fields"],
+                         ["lean_score"])
+        self.assertEqual(rows[0]["restored_raw_lean"], 0.5)
+        self.assertEqual(rows[1]["ignored_invalid_fields"],
+                         ["score"])
+        self.assertEqual(rows[1]["restored_raw_lean"], -0.25)
+        self.assertEqual(rows[2]["ignored_invalid_fields"],
+                         ["score"])
+        self.assertEqual(rows[2]["reading"],
+                         "blocked_invalid_numeric")
+        self.assertNotIn("ignored_invalid_fields", rows[3])
+        # Site counters count each row once per site.
+        self.assertEqual(report["blocked_invalid_numeric"], 1)
+        self.assertEqual(report["recorded_rows"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

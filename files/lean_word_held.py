@@ -154,22 +154,27 @@ def evaluate(rows):
                  "reading": "none"}
         recorded = None
         row_recorded = False
-        invalid = False
+        ignored_invalid = []
         for field in ("score", "lean_score"):
             candidate = value.get(field)
             if candidate is None:
                 continue
             number = _finite(candidate)
             if number is None:
-                invalid = True
+                ignored_invalid.append(field)
             elif recorded is None:
                 recorded = max(-1.0, min(1.0, number))
+        if ignored_invalid:
+            # Mirror live restored code, which names each
+            # malformed field on the contribution even beside
+            # a valid recorded score.
+            entry["ignored_invalid_fields"] = ignored_invalid
         if recorded is not None:
             entry["restored_raw_lean"] = recorded
             entry["reading"] = "recorded"
             report["recorded_readings"] += 1
             row_recorded = True
-        elif invalid:
+        elif ignored_invalid:
             entry["reading"] = "blocked_invalid_numeric"
             report["blocked_invalid_numeric"] += 1
         elif lean in POSITIVE or lean in NEGATIVE:
