@@ -34,7 +34,7 @@ export const TEMPLATES = Object.freeze({
   }),
   trial_started: () => ({
     subject: 'Your Defter Free Trial has started',
-    text: `Your Free Trial is active. Free Trial is one coded 3 odds opportunity in total. Days with no code before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. The code is shown inside the app. It is not sent by email.${FOOT}`,
+    text: `Your Free Trial is active. Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. The code is shown inside the app. It is not sent by email.${FOOT}`,
   }),
   pass_activated: ({ plan, endsOn } = {}) => ({
     subject: 'Your Defter pass is active',

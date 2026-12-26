@@ -20,7 +20,7 @@ One account per person; do not share credentials or resell access.
 
 ## 4. Tiers, prices and quotas
 
-Free Trial is one coded 3 odds opportunity in total. Withheld, empty, unknown, or identity-unbound days before your first coded day do not use it up. Your first coded day is your only chance to reveal it, and it expires at the end of that Lagos board date. If you miss that day, there is no second chance. A replacement board on the same date is the same coded day. JJC, Ọbọñg Owo (Pro) and Òdógwú (Premium) as described on the pricing page. Quotas are stated per tier; no tier is unlimited.
+Free Trial is simple: sign up, and the next day 3 odds code is sent to your dashboard one time only if you have never received it. It stays visible for 24 hours, then disappears. JJC, Ọbọñg Owo (Pro) and Òdógwú (Premium) as described on the pricing page. Quotas are stated per tier; no tier is unlimited.
 
 ## 5. Payment and activation
 
