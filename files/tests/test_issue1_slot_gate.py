@@ -1,0 +1,138 @@
+"""Lane 2515 Issue 1 slot gate judge tests."""
+
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import issue1_slot_gate as gate
+
+
+def passing_evidence():
+    return {
+        "head": gate.EXPECTED_HEAD,
+        "base_tree": gate.EXPECTED_BASE_TREE,
+        "codes": 0,
+        "gates": {
+            "scanner": {"status": "pass", "dirty": False,
+                        "active_findings": {"critical": 0, "high": 0, "medium": 0, "low": 0}},
+            "manifest": {"status": "pass", "union": 393,
+                         "added": ["oracle_native_slips.py"], "removed": []},
+            "health": {"status": "pass", "bound_in_advance": True, "drift": 0},
+            "targeted": {"status": "pass", "load1_before": 3.5, "tests": 104, "failures": 0},
+            "exact_suite": {"status": "pass", "workers": 2, "isolated_checkout": True,
+                            "sole_heavy": True, "tests": 9567, "failures": 0, "errors": 0},
+            "merge": {"status": "pass"},
+            "push": {"status": "pass"},
+            "origin_readback": {"status": "pass", "readback_head": gate.EXPECTED_HEAD},
+            "live_sync": {"status": "pass", "drift": 0},
+            "held_reflection": {"status": "pass", "codes": 0, "three_odds": "filled",
+                                "enhanced": "different", "free_trial_reveals": 1},
+        },
+    }
+
+
+class JudgeTests(unittest.TestCase):
+    def test_full_passing_evidence_goes(self):
+        verdict, lines = gate.judge(passing_evidence())
+        self.assertEqual(verdict, "GO")
+        self.assertEqual(lines[0], "PASS exact_head")
+        self.assertIn("PASS held_reflection", lines)
+
+    def test_first_red_gate_stops_and_later_gates_unjudged(self):
+        evidence = passing_evidence()
+        evidence["gates"]["manifest"]["added"] = ["oracle_native_slips.py", "extra.py"]
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP manifest"))
+        self.assertNotIn("PASS health", lines)
+
+    def test_wrong_head_stops_first(self):
+        evidence = passing_evidence()
+        evidence["head"] = "0" * 40
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP exact_head"))
+
+    def test_scanner_active_finding_stops(self):
+        evidence = passing_evidence()
+        evidence["gates"]["scanner"]["active_findings"]["high"] = 1
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP scanner"))
+
+    def test_targeted_at_ceiling_stops(self):
+        evidence = passing_evidence()
+        evidence["gates"]["targeted"]["load1_before"] = 8
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP targeted"))
+
+    def test_boolean_load_is_not_a_number(self):
+        evidence = passing_evidence()
+        evidence["gates"]["targeted"]["load1_before"] = True
+        verdict, _ = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+
+    def test_nonzero_codes_stop(self):
+        evidence = passing_evidence()
+        evidence["codes"] = 1
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP codes"))
+
+    def test_missing_gate_stops_by_name(self):
+        evidence = passing_evidence()
+        del evidence["gates"]["health"]
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP health"))
+
+    def test_unknown_key_and_gate_refuse(self):
+        evidence = passing_evidence()
+        evidence["surprise"] = 1
+        self.assertEqual(gate.judge(evidence)[0], "STOP")
+        evidence = passing_evidence()
+        evidence["gates"]["surprise"] = {"status": "pass"}
+        self.assertEqual(gate.judge(evidence)[0], "STOP")
+
+    def test_suite_shape_refuses(self):
+        for field, value in (("workers", 4), ("isolated_checkout", False),
+                             ("sole_heavy", False), ("tests", 100)):
+            evidence = passing_evidence()
+            evidence["gates"]["exact_suite"][field] = value
+            verdict, lines = gate.judge(evidence)
+            self.assertEqual(verdict, "STOP", field)
+            self.assertTrue(lines[-1].startswith("STOP exact_suite"), field)
+
+    def test_held_states_refuse(self):
+        evidence = passing_evidence()
+        evidence["gates"]["held_reflection"]["free_trial_reveals"] = 2
+        verdict, lines = gate.judge(evidence)
+        self.assertEqual(verdict, "STOP")
+        self.assertTrue(lines[-1].startswith("STOP held_reflection"))
+
+    def test_duplicate_json_key_refuses(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evidence.json"
+            path.write_text('{"codes": 0, "codes": 0}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.load_evidence(path)
+
+    def test_cli_go_and_stop_exit_codes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "evidence.json"
+            path.write_text(json.dumps(passing_evidence()), encoding="utf-8")
+            self.assertEqual(gate.main(["issue1_slot_gate.py", str(path)]), 0)
+            broken = copy.deepcopy(passing_evidence())
+            broken["gates"]["push"]["status"] = "fail"
+            path.write_text(json.dumps(broken), encoding="utf-8")
+            self.assertEqual(gate.main(["issue1_slot_gate.py", str(path)]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
