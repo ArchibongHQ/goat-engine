@@ -290,6 +290,44 @@ class TestGradingPreflight(unittest.TestCase):
         self.assertEqual(counts["unique_picks"], 59)
         self.assertEqual(counts["gradeable_instances"], 109)
 
+    def test_huge_market_echo_bounded_with_full_length_named(self):
+        huge = "Z" * 100000
+        pick = selection(eventId="sr:match:31", market=huge,
+                         market_family="unmapped", outcome="Yes")
+        report = gp.assess_board(verdicts=[pick])
+        row = report["rows"][0]
+        self.assertEqual(row["status"], "unmapped_hard_incident")
+        self.assertIn("100000", row["label"])
+        self.assertNotIn("Z" * 1000, row["label"])
+        self.assertLess(len(row["label"]), 3000)
+        self.assertLess(len(json.dumps(report)), 10000)
+        lines = gp.format_lines(report)
+        self.assertLess(max(len(line) for line in lines), 3000)
+
+    def test_huge_label_fields_bounded_and_lawful_unchanged(self):
+        lawful = gp.assess_board(verdicts=[selection(
+            eventId="sr:match:3", market="Invented Market Zebra",
+            market_family="unmapped", outcome="Yes")])["rows"][0]
+        self.assertIn("market 'Invented Market Zebra'", lawful["label"])
+        self.assertNotIn("echo bounded", lawful["label"])
+        huge = "Y" * 5000
+        pick = selection(eventId=huge, home=huge, away=huge,
+                         market="Invented Market Zebra",
+                         market_family="unmapped", outcome=huge,
+                         specifier=huge)
+        row = gp.assess_board(verdicts=[pick])["rows"][0]
+        self.assertIn("5000", row["label"])
+        self.assertNotIn("Y" * 1000, row["label"])
+        self.assertLess(len(row["label"]), 3000)
+
+    def test_huge_non_record_leg_echo_bounded(self):
+        report = gp.assess_board(verdicts=["X" * 100000])
+        row = report["rows"][0]
+        self.assertEqual(row["status"], "malformed_hard_incident")
+        self.assertIn("100000", row["label"])
+        self.assertNotIn("X" * 1000, row["label"])
+        self.assertLess(len(json.dumps(report)), 10000)
+
     def test_manifest_carries_preflight_module(self):
         with open(os.path.join(FILES, "gate_modules_manifest.json"),
                   encoding="utf-8") as handle:
