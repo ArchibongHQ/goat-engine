@@ -1126,11 +1126,11 @@ try:
     for _family, _rows in _decision_sources.records_from_run_files(
             WORK, events, TS()).items():
         _ref_records.setdefault(_family, _rows)
-    # ESPN and Sky Sports fixture discovery: convert the ESPN and
-    # Sky Sports rows the news route already wrote in this run
-    # folder into restored family records. Context only at weight
-    # zero, identity cross-check, no fixture added and no selection
-    # moved.
+    # ESPN, Sky Sports, and BBC Sport fixture discovery: convert
+    # the rows the news route already wrote in this run folder
+    # into restored family records through the one shared rss
+    # conversion. Context only at weight zero, identity
+    # cross-check, no fixture added and no selection moved.
     for _family, _rows in _ref.records_from_rss_news(
             WORK, events, TS(), run_date=RUN_DATE).items():
         _ref_records.setdefault(_family, _rows)
