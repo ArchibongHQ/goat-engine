@@ -534,10 +534,55 @@ def restore_download(key, out_dir):
     log(f"restore-download ok {key} size={entry['size']} "
         f"parts={len(parts)} sha256={entry['sha256']}")
     if key.endswith(".tar.xz"):
-        with tarfile.open(joined, "r:xz") as tf:
-            names = tf.getnames()
-            tf.extractall(out_dir, filter="data")
-        log(f"restore-download extracted {key} files={len(names)} "
+        # Judge every member before extracting any, so a hostile
+        # member refuses the whole restore cleanly by name with
+        # nothing partial extracted. The data filter alone raises
+        # an uncaught exception part-way through extraction and
+        # silently sanitises absolute member names into success.
+        try:
+            with tarfile.open(joined, "r:xz") as tf:
+                members = tf.getmembers()
+                hostile = None
+                for member in members:
+                    if member.name.startswith("/") or \
+                            ".." in member.name.split("/"):
+                        hostile = member.name
+                        break
+                    try:
+                        tarfile.data_filter(member, str(out_dir))
+                    except tarfile.FilterError:
+                        hostile = member.name
+                        break
+                if hostile is not None:
+                    log(f"restore-download FAIL {key}: hostile "
+                        f"archive member {hostile!r:.120} refused, "
+                        "nothing extracted")
+                    joined.unlink(missing_ok=True)
+                    return 1
+                targets = [out_dir / m.name for m in members]
+                preexisting = {t for t in targets
+                               if t.exists() or t.is_symlink()}
+                try:
+                    tf.extractall(out_dir, members=members,
+                                  filter="data")
+                except (tarfile.TarError, EOFError, OSError) as exc:
+                    for target in sorted(targets, reverse=True):
+                        if target in preexisting:
+                            continue
+                        if target.is_dir() and not target.is_symlink():
+                            try:
+                                target.rmdir()
+                            except OSError:
+                                pass
+                        else:
+                            target.unlink(missing_ok=True)
+                    raise
+        except (tarfile.TarError, EOFError, OSError) as exc:
+            log(f"restore-download FAIL {key}: unreadable archive "
+                f"({type(exc).__name__}), restore refused")
+            joined.unlink(missing_ok=True)
+            return 1
+        log(f"restore-download extracted {key} files={len(members)} "
             f"into {out_dir}")
     return 0
 
