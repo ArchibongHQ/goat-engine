@@ -41,6 +41,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/auth/telegram/redeem', 'public', 'Retired, returns 410: a caller-supplied Telegram identifier is never bound (SEC-014)'],
   ['POST', '/api/auth/telegram/unlink', 'user', 'Unlink Telegram'],
   ['GET', '/api/telegram/parity', 'webhook', 'Bot parity read, shared secret header'],
+  ['POST', '/api/internal/board-identity', 'webhook', 'Internal board identity publish, server to server, x-board-identity-secret header, identity fields only with booking code stripped'],
   ['GET', '/api/auth/me', 'user', 'Current user and entitlement'],
   ['POST', '/api/payments/checkout', 'user', 'Start checkout, entitlement by webhook only'],
   ['POST', '/api/payments/webhook', 'webhook', 'Signed provider webhook, only path that grants'],
@@ -165,6 +166,68 @@ export const PUBLIC_ROUTES = Object.freeze([
   ['POST', '/api/v1/convert', 'user', 'Convert supplied legs with an API key and idempotency key (CP-35)'],
 ].map(([method, path, auth, summary]) => Object.freeze({ method, path, auth, summary })));
 
+// Lane1791: the one internal route carries its exact server
+// shape. Header name only, never a secret value. Identity fields
+// only: a code, shareCode, or loadUrl field refuses by name
+// board_identity_code_forbidden, because the booking code is
+// stripped before the request is made. Responses are the exact
+// answers server.mjs and publishBoardIdentity return.
+const BOARD_IDENTITY_OPERATION = Object.freeze({
+  parameters: [{
+    name: 'x-board-identity-secret', in: 'header', required: true,
+    description: 'Shared secret header, name only. The value comes '
+      + 'from the secure vault through the environment at deploy '
+      + 'and is never documented, logged, or returned. Deployed '
+      + 'mode with the secret unset refuses every call.',
+    schema: { type: 'string' },
+  }],
+  requestBody: {
+    required: true,
+    content: { 'application/json': { schema: {
+      type: 'object', additionalProperties: false,
+      required: ['boardDate', 'status', 'generationId', 'category',
+        'codeHash', 'legIdentityHash', 'legIdentityHashLimit',
+        'legCount', 'combinedOdds'],
+      properties: {
+        boardDate: { type: 'string', format: 'date' },
+        status: { type: 'string',
+          enum: ['coded', 'withheld', 'empty', 'unknown',
+            'identity_unbound'] },
+        generationId: { type: ['string', 'null'], maxLength: 200 },
+        category: { type: 'string', enum: ['three_odds'] },
+        codeHash: { type: ['string', 'null'],
+          description: 'Hash of the code, never the code itself. '
+            + 'Coded days carry the 64 hex hash, other days null.' },
+        legIdentityHash: { type: ['string', 'null'] },
+        legIdentityHashLimit: { type: ['string', 'null'],
+          enum: ['leg_hash_unproven_stripped_slip',
+            'registry_leg_hash_absent', null] },
+        legCount: { type: ['integer', 'null'],
+          minimum: 1, maximum: 50 },
+        combinedOdds: { type: ['number', 'null'],
+          exclusiveMinimum: 0 },
+        legTuples: { type: ['array', 'null'], maxItems: 50,
+          items: { type: 'array', minItems: 4, maxItems: 4,
+            items: { type: 'string', maxLength: 500 } },
+          description: 'Event, market, specifier, outcome tuples. '
+            + 'Recomputed server side, never trusted alone.' },
+      },
+    } } },
+  },
+  responses: {
+    200: { description: 'Identity recorded, or exact republication '
+      + 'with recorded false. Body carries ok, recorded, status, '
+      + 'reason, boardDate, and mismatch false. No code is returned.' },
+    400: { description: 'invalid_json: body is not valid JSON' },
+    401: { description: 'board_identity_auth_required: secret '
+      + 'header missing or wrong, or secret unset in deployed mode' },
+    422: { description: 'Refused and nothing recorded, plain '
+      + 'reason named: board_identity_code_forbidden, '
+      + 'board_identity_malformed, board_identity_mismatch, '
+      + 'board_malformed, or a publish refusal reason' },
+  },
+});
+
 export function buildOpenApi() {
   const paths = {};
   for (const r of PUBLIC_ROUTES) {
@@ -172,11 +235,13 @@ export function buildOpenApi() {
     paths[r.path][r.method.toLowerCase()] = {
       summary: r.summary,
       'x-auth': r.auth,
-      responses: {
-        200: { description: 'OK' },
-        ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
-        422: { description: 'Refused with a plain reason' },
-      },
+      ...(r.path === '/api/internal/board-identity'
+        ? BOARD_IDENTITY_OPERATION
+        : { responses: {
+          200: { description: 'OK' },
+          ...(r.auth === 'user' ? { 401: { description: 'auth_required' } } : {}),
+          422: { description: 'Refused with a plain reason' },
+        } }),
     };
   }
   return {
